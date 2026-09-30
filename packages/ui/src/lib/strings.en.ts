@@ -545,6 +545,7 @@ export const strings = {
     empty: 'No Claude Code session for this folder.',
     imported: 'Imported',
     importing: 'Importing',
+    retry: 'Try again',
     close: 'Close'
   },
 

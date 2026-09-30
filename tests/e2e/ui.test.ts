@@ -27,6 +27,8 @@ const MENTION_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-mention-menu.
 const WORKTREE_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-worktree.png');
 const KEYBOARD_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-keyboard.png');
 const RETITLE_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-retitle.png');
+const IMPORT_SCREENSHOT = join(process.env.BOITE_E2E_CAPTURE_DIR ?? join(import.meta.dir, '.artifacts'), 'claude-import-desktop.png');
+const IMPORT_PHONE_SCREENSHOT = join(process.env.BOITE_E2E_CAPTURE_DIR ?? join(import.meta.dir, '.artifacts'), 'claude-import-phone.png');
 const EXPERIMENTS_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-experiments.png');
 /** The cache `public/sw.js` opens, before the build appends its id; every other cache is deleted on activate. */
 const UI_CACHE_PREFIX = 'boite-ui-v3-';
@@ -190,7 +192,7 @@ test(
 );
 
 test(
-  'retired imports stay absent and older imported conversations remain readable',
+  'a renamed Claude transcript imports through the project menu on desktop and phone',
   async () => {
     // An isolated claude account: its transcripts live in the core's data
     // directory, filed where the CLI would file this project's sessions.
@@ -200,44 +202,57 @@ test(
       if (account.isolationDir === null) throw new Error('the account must be isolated');
       const folder = join(account.isolationDir, 'projects', claudeProjectFolder(projectDir));
       mkdirSync(folder, { recursive: true });
-      writeFileSync(join(folder, `${FIXTURE_SESSION_ID}.jsonl`), claudeSessionFixture(projectDir, { aiTitle: 'Folder listing' }));
+      writeFileSync(join(folder, `${FIXTURE_SESSION_ID}.jsonl`), `${JSON.stringify({ type: 'user', isMeta: true, cwd: '/hook-cwd', message: { content: 'Hook context' } })}\n${claudeSessionFixture(projectDir, { aiTitle: 'Automatic title' })}${JSON.stringify({ type: 'custom-title', customTitle: 'Folder listing' })}\n`);
     } finally {
       client.close();
     }
 
-    // A saved experiment cannot restore the retired import entry.
-    await page.evaluate(`localStorage.setItem('boite.experiments', JSON.stringify(['session-import']))`);
+    // The import sits behind an experiment: the menu has no row until the
+    // switch on the Experiments page is on, and the row is there the moment it is.
+    const openProjectMenu = `(() => { document.querySelector('${testid('project-row')}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 60 })); return null; })()`;
+    await page.evaluate<null>(openProjectMenu);
+    await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=copy]')`);
+    await page.click(`${testid('context-menu')} [data-value=manage]`);
+    await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=back]')`);
+    expect(await page.evaluate<boolean>(`document.querySelector('${testid('context-menu')} [data-value=import]') === null`)).toBe(true);
+    await page.evaluate<null>(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return null; })()`);
+    await page.waitFor(`!document.querySelector('${testid('context-menu')}')`);
+
     await page.click(testid('nav-settings'));
     await page.click(testid('settings-tab-experiments'));
-    await page.waitFor(`document.querySelector('${testid('experiments-page')}')`);
-    expect(await page.evaluate(`document.querySelector('[data-testid="experiment-session-import"]') === null`)).toBe(true);
+    await page.click(testid('experiment-session-import'));
+    await page.waitFor(`document.querySelector('${testid('experiment-session-import')}').checked`);
     await page.screenshot(EXPERIMENTS_SCREENSHOT);
     await page.click(testid('settings-back'));
     await page.waitFor(`document.querySelector('${testid('chat')}')`);
-    await page.evaluate(`document.querySelector('${testid('project-row')}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 60 }))`);
+
+    await page.evaluate<null>(openProjectMenu);
     await page.click(`${testid('context-menu')} [data-value=manage]`);
-    expect(await page.evaluate(`document.querySelector('${testid('context-menu')} [data-value=import]') === null`)).toBe(true);
-    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    // Compatibility RPCs still expose conversations imported by an older client.
-    const legacy = await connect(core.url, core.token);
-    try {
-      const projectId = (await legacy.call('projects.list', {})).find(p => p.path === projectDir)!.id;
-      const sessions = await legacy.call('imports.list', { projectId });
-      const session = sessions.find(s => s.sessionId === FIXTURE_SESSION_ID)!;
-      const imported = await legacy.call('imports.run', { projectId, accountId: session.accountId, sessionId: session.sessionId });
-      await page.waitFor(`document.querySelector('[data-testid=thread-row][data-thread-id="${imported.id}"]')`);
-      await page.click(`[data-testid=thread-row][data-thread-id="${imported.id}"]`);
-    } finally { legacy.close(); }
+    await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=import]')`);
+    await page.click(`${testid('context-menu')} [data-value=import]`);
+    await page.waitFor(`document.querySelectorAll('${testid('import-row')}').length === 1`);
+    expect(await page.evaluate<string>(`document.querySelector('${testid('import-row')} .title').textContent`)).toBe('Folder listing');
+    await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))])`);
+    await page.screenshot(IMPORT_SCREENSHOT);
+
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    await page.screenshot(IMPORT_PHONE_SCREENSHOT);
+    expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
+
+    await page.click(testid('import-row'));
+    await page.waitFor(`!document.querySelector('${testid('import-dialog')}')`);
     await page.waitFor(`${textOf('thread-title')} === 'Folder listing'`);
     await page.waitFor(`document.querySelectorAll('${testid('message')}').length === 4`);
     expect(await page.evaluate<string>(ASSISTANT_TEXT)).toContain('Two files. Hello.');
+    await page.send('Emulation.clearDeviceMetricsOverride', {});
 
     const reader = await connect(core.url, core.token);
     try {
       const threads = await reader.call('threads.list', {});
       const imported = threads.find((thread) => thread.sessionId === FIXTURE_SESSION_ID);
       if (imported === undefined) throw new Error('the imported thread is not listed');
-      expect(imported).toMatchObject({ title: 'Folder listing', titleSource: 'agent', status: 'idle' });
+      expect(imported).toMatchObject({ title: 'Folder listing', titleSource: 'user', status: 'idle' });
       // Out of the way: the tests after this one type into the echo thread and
       // count the rows of the sidebar.
       await reader.call('threads.archive', { threadId: imported.id, archived: true });

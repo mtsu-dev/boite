@@ -13,7 +13,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Account, AccountId, ImportableSession, Project, ProjectId, ThreadSummary } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { notFound, refused } from './errors.ts';
+import { messageOf, notFound, refused } from './errors.ts';
 import { claudeProjectFolder, listTranscript, readTranscript } from './imports/claude.ts';
 import type { TranscriptListing } from './imports/claude.ts';
 import { currentOs } from './paths.ts';
@@ -60,8 +60,15 @@ export class ImportStore {
     return out;
   }
 
+  private folders(dir: string, project: Project): string[] {
+    // Keep sessions written before Claude introduced the long-path suffix readable.
+    return [...new Set([claudeProjectFolder(project.path), project.path.replace(/[^A-Za-z0-9]/g, '-')])]
+      .map(folder => join(dir, 'projects', folder));
+  }
+
   private sessionFile(dir: string, project: Project, sessionId: string): string {
-    return join(dir, 'projects', claudeProjectFolder(project.path), `${sessionId}.jsonl`);
+    const candidates = this.folders(dir, project).map(folder => join(folder, `${sessionId}.jsonl`));
+    return candidates.find(file => existsSync(file)) ?? candidates[0]!;
   }
 
   list(projectId: ProjectId): Promise<ImportableSession[]> {
@@ -80,41 +87,52 @@ export class ImportStore {
     }
     const out: ImportableSession[] = [];
     for (const { account, dir } of this.roots()) {
-      const folder = join(dir, 'projects', claudeProjectFolder(project.path));
-      if (!existsSync(folder)) {
-        this.listed.delete(folder);
-        continue;
-      }
-      const before = this.listed.get(folder);
-      const now = new Map<string, { size: number; mtimeMs: number; listing: TranscriptListing | null }>();
-      for (const name of readdirSync(folder)) {
-        if (!name.endsWith('.jsonl')) continue;
-        const sessionId = name.slice(0, -'.jsonl'.length);
-        const file = join(folder, name);
-        const stat = statSync(file);
-        if (!stat.isFile()) continue;
-        const kept = before?.get(name);
-        const head =
-          kept !== undefined && kept.size === stat.size && kept.mtimeMs === stat.mtimeMs ? kept.listing : await listTranscript(file);
-        now.set(name, { size: stat.size, mtimeMs: stat.mtimeMs, listing: head });
-        if (head === null) continue;
-        if (head.cwd !== null && !sameFolder(head.cwd, project.path)) {
-          this.core.log('warn', `import: ${file} was recorded in ${head.cwd}, not ${project.path}; skipped`);
+      for (const folder of this.folders(dir, project)) {
+        if (!existsSync(folder)) {
+          this.listed.delete(folder);
           continue;
         }
-        out.push({
-          providerId: account.providerId,
-          accountId: account.id,
-          sessionId,
-          file,
-          title: head.agentTitle ?? titleFromPrompt(head.prompt),
-          startedAt: head.promptAt,
-          updatedAt: stat.mtimeMs,
-          bytes: stat.size,
-          threadId: known.get(sessionId) ?? null,
-        });
+        const before = this.listed.get(folder);
+        const now = new Map<string, { size: number; mtimeMs: number; listing: TranscriptListing | null }>();
+        let names: string[];
+        try { names = readdirSync(folder); }
+        catch (error) { this.core.log('warn', `import: cannot list ${folder}: ${messageOf(error)}`); continue; }
+        for (const name of names) {
+          if (!name.endsWith('.jsonl')) continue;
+          const sessionId = name.slice(0, -'.jsonl'.length);
+          const file = join(folder, name);
+          let stat: ReturnType<typeof statSync>;
+          let head: TranscriptListing | null;
+          try {
+            stat = statSync(file);
+            if (!stat.isFile()) continue;
+            const kept = before?.get(name);
+            head = kept !== undefined && kept.size === stat.size && kept.mtimeMs === stat.mtimeMs ? kept.listing : await listTranscript(file);
+          } catch (error) {
+            this.core.log('warn', `import: cannot read ${file}: ${messageOf(error)}`);
+            continue;
+          }
+          now.set(name, { size: stat.size, mtimeMs: stat.mtimeMs, listing: head });
+          if (head === null) continue;
+          if (head.cwd !== null && !sameFolder(head.cwd, project.path)) {
+            this.core.log('warn', `import: ${file} was recorded in ${head.cwd}, not ${project.path}; skipped`);
+            continue;
+          }
+          if (out.some(session => session.accountId === account.id && session.sessionId === sessionId)) continue;
+          out.push({
+            providerId: account.providerId,
+            accountId: account.id,
+            sessionId,
+            file,
+            title: head.agentTitle ?? titleFromPrompt(head.prompt),
+            startedAt: head.promptAt,
+            updatedAt: stat.mtimeMs,
+            bytes: stat.size,
+            threadId: known.get(sessionId) ?? null,
+          });
+        }
+        this.listed.set(folder, now);
       }
-      this.listed.set(folder, now);
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt);
   }
@@ -143,6 +161,9 @@ export class ImportStore {
     try {
       const transcript = await readTranscript(file);
       if (transcript.turns.length === 0) throw refused('this transcript has no prompt to import', { file });
+      if (transcript.cwd !== null && !sameFolder(transcript.cwd, project.path)) {
+        throw refused(`the transcript was recorded in ${transcript.cwd}, expected ${project.path}`, { file, cwd: transcript.cwd, expected: project.path });
+      }
       const first = transcript.turns[0]!;
       const known = transcript.model !== null && provider.models.some((model) => model.id === transcript.model);
       const summary = this.core.threads.createImported(
@@ -156,7 +177,7 @@ export class ImportStore {
         },
         {
           sessionId: params.sessionId,
-          titleSource: transcript.agentTitle === null ? 'prompt' : 'agent',
+          titleSource: transcript.titleSource,
           turns: transcript.turns,
         },
       );

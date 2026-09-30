@@ -1,9 +1,10 @@
-import { Archive, ArrowDown, ArrowLeft, ArrowUp, Copy, GitBranch, History, Plus, RefreshCw, Settings, Trash2 } from '@lucide/svelte';
+import { Archive, ArrowDown, ArrowLeft, ArrowUp, Copy, GitBranch, History, Import, Plus, RefreshCw, Settings, Trash2 } from '@lucide/svelte';
 import type { Project } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { workspace } from './workspace.svelte';
 import { confirm } from './confirm.svelte';
 import { contextMenu } from './context-menu.svelte';
+import { experimentOn } from './experiments.svelte';
 import { separator, type MenuItem } from './menu';
 import { fill, strings } from './strings';
 import { projectName } from './format';
@@ -24,6 +25,7 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
     ] : []),
     ...(owner.owner
       ? [
+          ...(experimentOn('session-import') ? [{ id: 'import', label: strings.sidebar.importSession, glyph: Import }] : []),
           ...(project.kind !== 'drafts' && project.repository !== false ? [{ id: 'worktrees', label: strings.settings.worktrees.heading, glyph: GitBranch }] : []),
           ...(project.kind === 'drafts' ? [] : [{ id: 'refresh-icon', label: strings.sidebar.refreshIcon, glyph: RefreshCw }])
         ]
@@ -62,6 +64,10 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
         owner.showSettings('general', 'worktrees');
       }
       if (action === 'refresh-icon') await owner.refreshProjectIcon(project.id);
+      if (action === 'import') {
+        await workspace.select(owner);
+        await owner.openImports(project.id);
+      }
       if (
         action === 'remove' &&
         (await confirm.ask({

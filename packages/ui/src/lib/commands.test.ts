@@ -31,7 +31,7 @@ function ids(): string[] {
 }
 
 test('the list carries every app command, the thread ones only while one is open', async () => {
-  // Retired imports stay absent; persistent agents only have their launcher.
+  // Session imports are opt-in; persistent agents only have their launcher.
   expect(ids()).not.toContain('import-session');
   expect(ids()).not.toContain('agents');
   setExperiment('session-import', true);
@@ -39,6 +39,7 @@ test('the list carries every app command, the thread ones only while one is open
   expect(ids()).toEqual([
     'new-thread',
     'add-project',
+    'import-session',
     'sidebar',
     'settings',
     'appearance',
@@ -56,6 +57,7 @@ test('the list carries every app command, the thread ones only while one is open
   expect(ids()).toEqual([
     'new-thread',
     'add-project',
+    'import-session',
     'pin',
     'rename',
     'retitle',

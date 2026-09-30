@@ -1,12 +1,12 @@
 # Importing a session
 
-The Claude Code import entry has been removed from the project menu, command
-palette and Experiments settings. A saved `session-import` experiment or shortcut
-cannot restore it. Conversations imported by an older version retain their
-history and native session id and remain readable and resumable.
-
-The core retains `imports.list` and `imports.run` for compatibility with older
-clients. The following sections describe that retained protocol.
+Enable Claude Code session import in Settings > Experiments, then choose
+Import a Claude Code session in a project's Manage project menu or the command
+palette. The same menu is available from the phone's project header. The
+dialog lists sessions from the accounts on the machine that owns the project.
+Choosing one creates a thread with its history and native session id, so the
+next turn continues the CLI's own conversation. Already imported sessions
+remain readable and cannot be imported twice.
 
 ## Where the sessions come from
 
@@ -16,17 +16,22 @@ working directory with every character outside `A-Za-z0-9` replaced by `-`
 (`D:\Dev\Collab\boite` becomes `D--Dev-Collab-boite`). The config directory is
 the account's: its isolation directory for an isolated account, `~/.claude`
 (or `CLAUDE_CONFIG_DIR`) for the default login ([accounts.md](accounts.md)).
+For names over 200 characters, Claude Code truncates the readable prefix to
+200 and appends the absolute value of its signed 32-bit path hash in base 36.
+Boite also checks the older
+untruncated folder for existing sessions.
 
 `imports.list` takes a project and walks that folder for every Claude account,
 newest file first. Each entry names the account, the session id, the file, its
 size and last write, the time of the first prompt, the title, and the thread
 that already carries the session if one does. A file with no prompt is left
 out, and one whose first prompt was recorded in another directory is skipped
-with a line on the log. The listing reads a file from its start up to the
-first prompt, then its last 256 KB for the latest title record, since the CLI
-writes that record again all along the session. A file whose tail holds no
-title, such as an old transcript with one `summary` near its start, is read
-whole. The core keeps each file's entry while its size and last write stay the
+with a line on the log. A missing or unreadable file does not prevent the
+other sessions from appearing; the core logs its path and the read failure.
+The listing streams the first real prompt and title records without keeping
+assistant payloads. It reads the whole file because a chosen `custom-title`
+can occur long before a later automatic title. The core keeps each file's
+entry while its size and last write stay the
 same, and a second `imports.list` for a project that is still being listed
 waits for the same answer, so reopening the list reads only what changed.
 
@@ -45,11 +50,12 @@ so no client ever sees it empty:
   recorded, `done` or `error` as the CLI marked it, the output cut at 20 KB)
   and the text, consecutive text blocks joined;
 - subagent conversations (the `isSidechain` records) left out;
+- technical user records marked `isMeta` or `isCompactSummary` left out;
 - a call the transcript never answered closed as an error, "no result in the
   transcript";
-- the title: the CLI's own (`ai-title` or `summary` record, source `agent`)
-  when it wrote one, the first line of the first prompt otherwise (source
-  `prompt`, [titles.md](titles.md));
+- the title: the last chosen `custom-title` (source `user`), otherwise the
+  CLI's latest `ai-title` or `summary` (source `agent`), otherwise the first
+  line of the first prompt (source `prompt`, [titles.md](titles.md));
 - the model the last answer names when the provider lists it, the default
   otherwise;
 - `sessionId` set, so the first turn started on the thread passes `resume` to
@@ -58,11 +64,13 @@ so no client ever sees it empty:
 Usage is not recovered: the turns carry none, and the Usage page counts only
 what Boite ran itself.
 
-## Existing conversations
+## Errors and retries
 
-Existing imported threads open through the conversation list. Their native
-session resumes on the next request, using the original account. Removing
-the import entry does not archive or delete these threads.
+If listing or importing fails, the dialog stays open with the error and Try
+again. A failure does not erase its session list. Closing and reopening the
+dialog invalidates previous reads, including reads of the same project, so an
+old answer cannot clear a new list or close a reopened dialog. Rows stay
+disabled while an import runs.
 
 ## What is refused, by name
 
@@ -70,15 +78,18 @@ the import entry does not archive or delete these threads.
 - the session id carries anything but letters, digits, dashes and underscores;
 - no file at the path the folder rule gives, which the error prints;
 - the file has no prompt;
+- the first real prompt belongs to a different working directory;
 - the session is already a thread, which the error names.
 
 ## Proof
 
 `packages/core/test/imports.test.ts` files a fixture transcript under an
-isolated account and checks the listing, the import, the second attempt and
-each refusal. The browser e2e checks that saved experiment preferences cannot
-restore the import entry, then opens a thread imported through the compatibility
-RPC and checks its title and history. `claude.live.test.ts`, behind
-`BOITE_E2E_CLAUDE=1`, runs one real turn,
+isolated account and checks current folder names, custom titles, metadata,
+missing files, caching, the import, the second attempt and each refusal.
+The UI tests cover stale reads and retries. The production browser scenario
+imports a renamed session from the project menu at phone width and captures
+the dialog at desktop and phone widths. `claude.session.test.ts` checks that
+the imported thread resumes its original id on its original isolated account
+through a scripted SDK. `claude.live.test.ts`, behind `BOITE_E2E_CLAUDE=1`, runs one real turn,
 removes the project so the session is free, imports it from the user's own
 `~/.claude/projects` and resumes it: the agent repeats the word it said.

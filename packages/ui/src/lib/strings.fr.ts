@@ -533,6 +533,7 @@ export const fr: Translation = {
     empty: 'Aucune session Claude Code pour ce dossier.',
     imported: 'Importée',
     importing: 'Import en cours',
+    retry: 'Réessayer',
     close: 'Fermer'
   },
 

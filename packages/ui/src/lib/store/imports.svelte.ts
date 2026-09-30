@@ -5,7 +5,8 @@ import type { StoreContext } from './context';
 /** The import dialog: agent sessions found on disk, brought in as threads. */
 export class Imports {
   /** The import dialog while it is open: the project, what `imports.list` found, the session being imported. */
-  imports = $state<{ projectId: ProjectId; sessions: ImportableSession[]; loading: boolean; running: string | null } | null>(null);
+  imports = $state<{ projectId: ProjectId; sessions: ImportableSession[]; loading: boolean; running: string | null; error: string | null } | null>(null);
+  private revision = 0;
 
   constructor(private readonly ctx: StoreContext) {}
 
@@ -16,19 +17,19 @@ export class Imports {
    */
   async openImports(projectId: ProjectId): Promise<void> {
     const client = this.ctx.client;
-    if (!client || !isExperimentEnabled('session-import')) return;
-    this.imports = { projectId, sessions: [], loading: true, running: null };
+    if (!client || !this.ctx.store.owner || !isExperimentEnabled('session-import') || this.imports?.running) return;
+    const revision = ++this.revision;
+    this.imports = { projectId, sessions: [], loading: true, running: null, error: null };
     try {
       const sessions = await client.call('imports.list', { projectId });
-      if (this.imports?.projectId === projectId) this.imports = { ...this.imports, sessions, loading: false };
+      if (revision === this.revision && this.ctx.client === client && this.imports?.projectId === projectId) this.imports = { ...this.imports, sessions, loading: false };
     } catch (error) {
-      this.imports = null;
-      this.ctx.fail(error);
+      if (revision === this.revision && this.ctx.client === client && this.imports?.projectId === projectId) this.imports = { ...this.imports, loading: false, error: this.ctx.reason(error) };
     }
   }
 
   closeImports(): void {
-    if (this.imports?.running === null) this.imports = null;
+    if (this.imports?.running === null) { this.revision++; this.imports = null; }
   }
 
   /** One session into a new thread, opened on arrival; the dialog closes with it. */
@@ -36,7 +37,7 @@ export class Imports {
     const client = this.ctx.client;
     const dialog = this.imports;
     if (!client || !dialog || dialog.running !== null) return;
-    this.imports = { ...dialog, running: sessionId };
+    this.imports = { ...dialog, running: sessionId, error: null };
     try {
       const summary = await client.call('imports.run', { projectId: dialog.projectId, accountId, sessionId });
       this.imports = null;
@@ -44,8 +45,7 @@ export class Imports {
       this.ctx.store.showChat();
       await this.ctx.store.open(summary.id);
     } catch (error) {
-      this.imports = { ...dialog, running: null };
-      this.ctx.fail(error);
+      this.imports = { ...dialog, running: null, error: this.ctx.reason(error) };
     }
   }
 }

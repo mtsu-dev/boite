@@ -89,7 +89,7 @@
       <div class="list" bind:this={list}>
         {#if dialog.loading}
           <p class="muted empty" data-testid="import-loading">{strings.imports.loading}</p>
-        {:else if dialog.sessions.length === 0}
+        {:else if dialog.sessions.length === 0 && !dialog.error}
           <p class="muted empty" data-testid="import-empty">{strings.imports.empty}</p>
         {:else}
           {#each dialog.sessions as session (session.accountId + session.sessionId)}
@@ -110,7 +110,9 @@
           {/each}
         {/if}
       </div>
+      {#if dialog.error}<p class="error" role="alert" data-testid="import-error">{dialog.error}</p>{/if}
       <div class="actions">
+        {#if dialog.error}<button type="button" class="ghost" data-testid="import-retry" disabled={dialog.running !== null} onclick={() => void store.openImports(dialog.projectId)}>{strings.imports.retry}</button>{/if}
         <button type="button" class="ghost" data-testid="import-close" disabled={dialog.running !== null} onclick={() => store.closeImports()}>
           {strings.imports.close}
         </button>
@@ -228,5 +230,13 @@
     justify-content: flex-end;
     padding: 8px 12px 10px;
     border-top: 1px solid var(--color-border);
+  }
+
+  .error { margin: 6px 18px; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
+
+  @media (max-width: 720px) {
+    .row { min-height: var(--control-touch); height: auto; flex-wrap: wrap; padding: 10px; gap: 4px 10px; }
+    .title { flex-basis: 100%; }
+    .hint { margin-left: auto; }
   }
 </style>

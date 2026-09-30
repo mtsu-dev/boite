@@ -29,8 +29,9 @@ export interface TranscriptTurn {
 
 export interface Transcript {
   turns: TranscriptTurn[];
-  /** The agent's own title, from the last `ai-title` or `summary` record. */
+  /** The chosen custom title, otherwise the latest `ai-title` or `summary`. */
   agentTitle: string | null;
+  titleSource: 'prompt' | 'agent' | 'user';
   /** The working directory the first prompt was sent from. */
   cwd: string | null;
   /** The model the last assistant record names. */
@@ -39,15 +40,23 @@ export interface Transcript {
 
 /** The folder name Claude Code files a working directory's sessions under. */
 export function claudeProjectFolder(cwd: string): string {
-  return cwd.replace(/[^A-Za-z0-9]/g, '-');
+  const folder = cwd.replace(/[^A-Za-z0-9]/g, '-');
+  if (folder.length <= 200) return folder;
+  // Claude Code caps the readable prefix and appends its signed 32-bit path hash.
+  let hash = 0;
+  for (let index = 0; index < cwd.length; index++) hash = ((hash << 5) - hash + cwd.charCodeAt(index)) | 0;
+  return `${folder.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
 }
 
 interface Record {
   type?: unknown;
   isSidechain?: unknown;
+  isMeta?: unknown;
+  isCompactSummary?: unknown;
   timestamp?: unknown;
   cwd?: unknown;
   aiTitle?: unknown;
+  customTitle?: unknown;
   summary?: unknown;
   message?: { content?: unknown; model?: unknown };
 }
@@ -76,6 +85,7 @@ function resultText(content: unknown): string {
 
 /** The prompt of a `user` record, or null when the record answers a tool. */
 function promptOf(record: Record): { text: string; images: TranscriptTurn['images'] } | null {
+  if (record.isMeta === true || record.isCompactSummary === true) return null;
   const content = record.message?.content;
   if (typeof content === 'string') return { text: content, images: [] };
   const blocks = blocksOf(content);
@@ -108,11 +118,12 @@ function parse(line: string): Record | null {
 
 /** A substring test that lets most lines by without a parse. */
 function mayBeTitle(line: string): boolean {
-  return line.includes('"ai-title"') || line.includes('"summary"');
+  return line.includes('"ai-title"') || line.includes('"custom-title"') || line.includes('"summary"');
 }
 
-/** The agent's title an `ai-title` or `summary` record carries, else null. */
+/** The name a custom or automatic title record carries, else null. */
 function titleOf(record: Record): string | null {
+  if (record.type === 'custom-title' && typeof record.customTitle === 'string' && record.customTitle.trim().length > 0) return record.customTitle;
   if (record.type === 'ai-title' && typeof record.aiTitle === 'string' && record.aiTitle.length > 0) return record.aiTitle;
   if (record.type === 'summary' && typeof record.summary === 'string' && record.summary.length > 0) return record.summary;
   return null;
@@ -122,6 +133,7 @@ function titleOf(record: Record): string | null {
 export class TranscriptReader {
   private readonly turns: TranscriptTurn[] = [];
   private agentTitle: string | null = null;
+  private customTitle: string | null = null;
   private cwd: string | null = null;
   private model: string | null = null;
   private readonly tools = new Map<string, Extract<MessagePart, { type: 'tool' }>>();
@@ -136,19 +148,23 @@ export class TranscriptReader {
    * is in hand, every other line is skipped on a substring test, no parse.
    */
   lineForListing(line: string): void {
-    if (this.hasPrompt && !mayBeTitle(line)) return;
+    if (this.hasPrompt) {
+      if (!mayBeTitle(line)) return;
+      const record = parse(line);
+      if (record === null || titleOf(record) === null) return;
+    }
     this.line(line);
   }
 
   line(line: string): void {
     const record = parse(line);
-    if (record === null) return;
+    if (record === null || record.isSidechain === true) return;
     const title = titleOf(record);
     if (title !== null) {
-      this.agentTitle = title;
+      if (record.type === 'custom-title') this.customTitle = title;
+      else this.agentTitle = title;
       return;
     }
-    if (record.isSidechain === true) return;
     if (record.type === 'user') this.user(record);
     else if (record.type === 'assistant') this.assistant(record);
   }
@@ -213,7 +229,8 @@ export class TranscriptReader {
       tool.output = 'no result in the transcript';
     }
     this.tools.clear();
-    return { turns: this.turns, agentTitle: this.agentTitle, cwd: this.cwd, model: this.model };
+    return { turns: this.turns, agentTitle: this.customTitle ?? this.agentTitle,
+      titleSource: this.customTitle !== null ? 'user' : this.agentTitle !== null ? 'agent' : 'prompt', cwd: this.cwd, model: this.model };
   }
 }
 
@@ -256,52 +273,24 @@ async function readLines(file: string, take: (line: string) => boolean | void): 
   }
 }
 
-/** How much of a transcript's end a listing reads to find its last title record. */
-export const LISTING_TAIL_BYTES = 256 * 1024;
-
 /** What a list of sessions shows of one transcript. */
 export interface TranscriptListing {
   prompt: string;
   promptAt: number;
   /** The working directory the first prompt was sent from. */
   cwd: string | null;
-  /** The last `ai-title` or `summary` record, as a full read would give it. */
+  /** The chosen custom or automatic title, as a full read would give it. */
   agentTitle: string | null;
 }
 
 /**
- * The first prompt, read from the head up to that prompt, and the last title,
- * read from the last 256 KB: a long session is tens of megabytes, and the CLI
- * writes its `ai-title` record again all along the file. A tail with no title
- * falls back to reading the whole file, which old transcripts with a single
- * `summary` near the head need. Null when the transcript has no prompt.
+ * Streams metadata without keeping assistant payloads. A custom title can
+ * precede later automatic titles by many megabytes, so a tail-only read can
+ * lose the user's chosen name. ImportStore caches unchanged files.
  */
 export async function listTranscript(file: string): Promise<TranscriptListing | null> {
-  const reader = new TranscriptReader();
-  const whole = await readLines(file, (line) => {
-    reader.lineForListing(line);
-    return !reader.hasPrompt;
-  });
-  const head = reader.finish();
+  const head = await readTranscript(file, true);
   const first = head.turns[0];
   if (first === undefined) return null;
-  const listing = { prompt: first.prompt, promptAt: first.promptAt, cwd: head.cwd };
-  // The head reached the end: it saw every title record already.
-  if (whole) return { ...listing, agentTitle: head.agentTitle };
-  const blob = Bun.file(file);
-  const size = blob.size;
-  const start = Math.max(0, size - LISTING_TAIL_BYTES);
-  // One byte before the window tells whether it starts on a line; the first
-  // piece is dropped either way, a cut line or a cut character with it.
-  const lines = (await blob.slice(start === 0 ? 0 : start - 1, size).text()).split('\n');
-  if (start > 0) lines.shift();
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index]!;
-    if (!mayBeTitle(line)) continue;
-    const record = parse(line);
-    const title = record === null ? null : titleOf(record);
-    if (title !== null) return { ...listing, agentTitle: title };
-  }
-  if (start === 0) return { ...listing, agentTitle: null };
-  return { ...listing, agentTitle: (await readTranscript(file, true)).agentTitle };
+  return { prompt: first.prompt, promptAt: first.promptAt, cwd: head.cwd, agentTitle: head.agentTitle };
 }

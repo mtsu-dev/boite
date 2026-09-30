@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { claudeProjectFolder } from '../src/imports/claude.ts';
+import { claudeSessionFixture, FIXTURE_SESSION_ID } from './fixtures/claude-session.ts';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { waitFor } from './harness.ts';
 import {
@@ -21,6 +23,31 @@ import {
 useClaudeHarness();
 
 describe('claude driver', () => {
+  test('the first turn after importing resumes the original session on its isolated account', async () => {
+    const client = await harness.connect();
+    const original = await client.call('threads.get', { threadId: await claudeThread(client) });
+    const projectId = original.projectId;
+    if (projectId === null) throw new Error('the source thread must belong to a folder project');
+    const account = harness.core.accounts.require(original.accountId);
+    if (account.isolationDir === null) throw new Error('the account must be isolated');
+    const cwd = original.cwd ?? harness.core.projects.require(projectId).path;
+    if (cwd === null) throw new Error('the imported session must have a working directory');
+    const folder = join(account.isolationDir, 'projects', claudeProjectFolder(cwd));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, `${FIXTURE_SESSION_ID}.jsonl`), claudeSessionFixture(cwd, { aiTitle: 'Imported session' }));
+    const imported = await client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID });
+    await client.call('threads.subscribe', { threadId: imported.id });
+    scripted(() => undefined, answerEach(FIXTURE_SESSION_ID));
+    expect(await runTurn(client, imported.id, 'Continue this session')).toBe('done');
+    expect(calls[0]?.options.resume).toBe(FIXTURE_SESSION_ID);
+    expect(calls[0]?.options.cwd).toBe(cwd);
+    expect(calls[0]?.options.env?.['CLAUDE_CONFIG_DIR']).toBe(account.isolationDir);
+    const history = await client.call('threads.get', { threadId: imported.id });
+    expect(history.turns).toHaveLength(3);
+    expect(history.sessionId).toBe(FIXTURE_SESSION_ID);
+    expect(history.messages[1]?.parts.at(-1)).toEqual({ type: 'text', text: 'Two files. Hello.' });
+  });
+
   /** One plain turn on a thread set to `effort`, so the test can read what the SDK got. */
   async function turnWithEffort(effort: string | null): Promise<{ options: Options; prompt: string }> {
     const client = await harness.connect();

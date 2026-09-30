@@ -1,14 +1,15 @@
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { Account, MessagePart } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
-import { LISTING_TAIL_BYTES, claudeProjectFolder, listTranscript } from '../src/imports/claude.ts';
+import { claudeProjectFolder, listTranscript, readTranscript } from '../src/imports/claude.ts';
 import { claudeSessionFixture, FIXTURE_SESSION_ID } from './fixtures/claude-session.ts';
 import { startTestCore, testProject } from './harness.ts';
 import type { TestCore } from './harness.ts';
 
 let harness: TestCore;
+const LISTING_TAIL_BYTES = 256 * 1024;
 
 beforeEach(async () => {
   harness = await startTestCore();
@@ -36,6 +37,54 @@ async function seeded(
 test('the folder name is the working directory with every other character turned into a dash', () => {
   expect(claudeProjectFolder('C:\\src\\boite')).toBe('C--src-boite');
   expect(claudeProjectFolder('/home/me/my app')).toBe('-home-me-my-app');
+});
+
+test('long project folders use Claude Code\'s 200-character prefix and path hash', () => {
+  // The installed Claude SDK uses this folder for this path.
+  const path = `/workspace/${'very-long-project/'.repeat(12)}app`;
+  expect(claudeProjectFolder(path)).toBe(`${path.replace(/[^A-Za-z0-9]/g, '-').slice(0, 200)}-mlarqg`);
+});
+
+test('metadata and compaction summaries are not imported as user turns or used to select the folder', async () => {
+  const client = await harness.connect();
+  const { projectId, account, file } = await seeded(client);
+  const body = readFileSync(file, 'utf8');
+  writeFileSync(file, `${JSON.stringify({ type: 'user', isMeta: true, cwd: '/another-project', message: { content: 'Hook context' } })}\n${body}${JSON.stringify({ type: 'user', isCompactSummary: true, message: { content: 'Compacted context' } })}\n`);
+  expect(await client.call('imports.list', { projectId })).toHaveLength(1);
+  const imported = await client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID });
+  const thread = await client.call('threads.get', { threadId: imported.id });
+  expect(thread.turns).toHaveLength(2);
+  expect(thread.messages.filter(m => m.role === 'user').flatMap(m => m.parts)).toEqual([
+    { type: 'text', text: 'List the files of this folder, then say hello' },
+    { type: 'text', text: 'Thanks, bye' },
+  ]);
+});
+
+test('a disappeared transcript does not prevent listing the remaining sessions', async () => {
+  const client = await harness.connect();
+  const { projectId, file } = await seeded(client);
+  symlinkSync(join(harness.dataDir, 'gone'), join(file, '..', 'gone.jsonl'), 'junction');
+  expect((await client.call('imports.list', { projectId })).map(s => s.sessionId)).toEqual([FIXTURE_SESSION_ID]);
+});
+
+test('a custom session title wins over later automatic titles in the list and imported history', async () => {
+  const client = await harness.connect();
+  const { projectId, account, file } = await seeded(client, { aiTitle: 'Automatic title' });
+  writeFileSync(file, `${readFileSync(file, 'utf8')}${JSON.stringify({ type: 'custom-title', customTitle: 'My session' })}\n${title('New automatic title')}`);
+  expect((await listTranscript(file))?.agentTitle).toBe('My session');
+  expect((await readTranscript(file)).agentTitle).toBe('My session');
+  const imported = await client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID });
+  expect(imported).toMatchObject({ title: 'My session', titleSource: 'user' });
+});
+
+test('a transcript belonging to another working directory is refused on a direct import too', async () => {
+  const client = await harness.connect();
+  const { projectId, account, file } = await seeded(client);
+  const project = harness.core.projects.require(projectId);
+  writeFileSync(file, claudeSessionFixture(join(project.path, 'another')));
+  expect(await client.call('imports.list', { projectId })).toEqual([]);
+  await expect(client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID })).rejects.toThrow(`expected ${project.path}`);
+  expect(await client.call('threads.list', { projectId })).toEqual([]);
 });
 
 test('a transcript is listed from its head, imported whole, and never twice', async () => {
@@ -153,7 +202,7 @@ function title(text: string): string {
   return `${JSON.stringify({ type: 'ai-title', aiTitle: text, sessionId: FIXTURE_SESSION_ID })}\n`;
 }
 
-test('a long transcript is listed from its head and its tail, and gives the last title a full read gives', async () => {
+test('long transcripts keep old summaries and custom names before later automatic titles', async () => {
   const client = await harness.connect();
   const project = await testProject(harness, client);
   const head = claudeSessionFixture(project.path, { aiTitle: 'Early title' });
@@ -183,6 +232,9 @@ test('a long transcript is listed from its head and its tail, and gives the last
   const summary = join(dir, 'summary.jsonl');
   writeFileSync(summary, `${JSON.stringify({ type: 'summary', summary: 'Old summary', leafUuid: 'x' })}\n${claudeSessionFixture(project.path)}${padding(LISTING_TAIL_BYTES * 2)}`);
   expect((await listTranscript(summary))?.agentTitle).toBe('Old summary');
+
+  writeFileSync(summary, `${head}${JSON.stringify({ type: 'custom-title', customTitle: 'My older name' })}\n${padding(LISTING_TAIL_BYTES * 2)}${title('Later automatic title')}`);
+  expect((await listTranscript(summary))?.agentTitle).toBe('My older name');
 
   // A short file the head read to its end, one with no title at all, one with no prompt.
   const short = join(dir, 'short.jsonl');
