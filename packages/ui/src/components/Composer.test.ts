@@ -321,7 +321,7 @@ function effortDots(): (string | null)[] {
 async function openDraft(): Promise<void> {
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Fable 5.1') === true);
 }
 
 test('the reasoning chip reads the model default level and saves the pick on the open thread', async () => {
@@ -359,7 +359,7 @@ test('the reasoning chip remembers the level a draft picks', async () => {
   query<HTMLButtonElement>('[data-testid=composer-effort-menu] [data-value=xhigh]').click();
   await waitFor(() => store.prefs.effort === 'xhigh');
   expect(JSON.parse(window.localStorage.getItem(PREFS_STORAGE_KEY) ?? 'null')).toMatchObject({
-    model: 'claude-opus-5',
+    model: 'claude-fable-5-1',
     effort: 'xhigh'
   });
   await waitFor(() => effortChip()?.textContent?.trim() === 'Xhigh');
@@ -423,13 +423,17 @@ test('a first run shows the reasoning, mode and worktree chips at their defaults
   work.load();
   await mountOnFake();
   store.startDraft('p-boite');
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Fable 5.1') === true);
   // The calm preset hides nothing from the bar: every chip is there at the model's default.
   await waitFor(() => effortChip() !== null);
   query('[data-testid=composer-mode]');
   expect(query('[data-testid=composer-worktree]').getAttribute('aria-pressed')).toBe('false');
   expect(document.querySelector('[data-testid=composer-more]')).toBeNull();
 
+  // Select the model whose native Fast capability this scenario exercises.
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => document.querySelector('[data-model="claude-opus-5"]') !== null);
+  query<HTMLButtonElement>('[data-model="claude-opus-5"]').click();
   effortChip()!.click();
   await waitFor(() => document.querySelector('[data-testid=composer-effort-menu]') !== null);
   expect(document.querySelector('[data-testid=composer-pin-effort]')).toBeNull();

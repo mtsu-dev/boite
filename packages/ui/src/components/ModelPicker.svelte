@@ -165,11 +165,12 @@
     return words.every((word) => hay.includes(word));
   }
 
-  /** The descriptor's default: on an ACP provider it is "let the agent choose", so it never filters out. */
+  /** The account's default above the groups, when it matches the search. */
   let pinnedModel = $derived.by((): ModelInfo | null => {
     if (!searchable || !shown) return null;
-    const id = store.defaultModelOf(shown);
-    return shownModels.find((m) => m.id === id) ?? null;
+    const id = store.defaultModelOf(shown, shownAccountId ?? undefined);
+    const model = shownModels.find((m) => m.id === id);
+    return model && matches(model) ? model : null;
   });
 
   let filteredCurrent = $derived(
@@ -215,7 +216,7 @@
   function pickSeat(seat: Account) {
     if (!shown) return;
     modelQuery = '';
-    onpick({ providerId: shown.id, accountId: seat.id, model: store.defaultModelOf(shown) });
+    onpick({ providerId: shown.id, accountId: seat.id, model: store.defaultModelOf(shown, seat.id) });
   }
 
   async function pickModel(model: ModelInfo) {

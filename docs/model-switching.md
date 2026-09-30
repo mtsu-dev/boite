@@ -17,6 +17,15 @@ the provider contract for existing sessions. It lists named models by family
 tier and numeric version, with legacy models folded away. This is a display
 heuristic, not a benchmark ranking.
 
+New conversations on Claude, Codex and Grok use the first current named model
+in that same order, with its advertised default effort. The account's live
+catalog replaces the descriptor fallback once discovery completes, including
+before the first prompt is sent. No model generation is pinned in Boite's
+automatic defaults. Other providers keep their own recommended default.
+Changing permissions or connecting a provider keeps discovery automatic;
+choosing a model, effort or speed preserves that selection. Explicit per-provider
+presets and named models on existing conversations remain unchanged.
+
 Each model has a star. The first provider-rail entry, Favorites, contains only
 starred models and shows their associated account. Favorites persist in the
 client's local storage, not across devices. Selecting a dynamic favorite checks

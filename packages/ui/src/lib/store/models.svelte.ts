@@ -1,5 +1,5 @@
 import type { ModelInfo, ProviderId, ProviderSummary } from '@boite/contracts';
-import { DEFAULT_MODEL_NAMES, INITIAL_MODEL_DEFAULTS, writeModelDefaults, resolveModelDefault, type ModelDefaults } from '../model-defaults';
+import { DEFAULT_MODEL_NAMES, writeModelDefaults, resolveModelDefault, type ModelDefaults } from '../model-defaults';
 import { FAVORITES_KEY, isNamedModel, readFavorites, type FavoriteModel } from '../model-order';
 import { defaultPrefs, writePrefs, type ComposerPrefs } from '../prefs';
 import { strings } from '../strings';
@@ -79,7 +79,7 @@ export class Models {
     if (!choice) return null;
     const offered = this.ctx.store.modelsOf(choice.providerId, choice.accountId).find((m) => m.id === choice.model);
     if (offered) return offered;
-    const preferred = this.modelDefaults[choice.providerId] ?? INITIAL_MODEL_DEFAULTS[choice.providerId];
+    const preferred = this.modelDefaults[choice.providerId];
     // Display the configured target before probing. It never joins modelsOf's selectable list.
     return choice.model && choice.model === preferred?.model
       ? { id: choice.model, name: DEFAULT_MODEL_NAMES[choice.model] ?? choice.model } : null;
@@ -163,7 +163,7 @@ export class Models {
 
   defaultModelOf(provider: ProviderSummary, accountId?: string): string | null {
     const models = accountId ? this.ctx.store.modelsOf(provider.id, accountId) : provider.models;
-    const preferred = this.modelDefaults[provider.id] ?? INITIAL_MODEL_DEFAULTS[provider.id];
+    const preferred = this.modelDefaults[provider.id];
     return preferred?.model ?? resolveModelDefault(provider.id, models, this.modelDefaults)?.model ?? null;
   }
 
@@ -181,7 +181,7 @@ export class Models {
   defaultEffortOf(providerId: string, accountId: string, model: string | null): string | null {
     const s = this.ctx.store;
     const offered = s.modelsOf(providerId, accountId);
-    const configured = this.modelDefaults[providerId] ?? INITIAL_MODEL_DEFAULTS[providerId];
+    const configured = this.modelDefaults[providerId];
     if (configured?.model === model && (!offered.some((entry) => entry.id === model) ||
       (s.providerOf(providerId)?.protocol === 'claude-sdk' && !this.probedModels[probeKey(providerId, accountId)]))) return configured.effort;
     const preferred = resolveModelDefault(providerId, offered, this.modelDefaults);
@@ -247,7 +247,7 @@ export class Models {
       model,
       effort: s.defaultEffortOf(providerId, account.id, model),
       speed: null
-    });
+    }, true);
     return true;
   }
 
@@ -267,8 +267,17 @@ export class Models {
     if (s.draft && !s.openThread) s.setDraftProject(profile === 'everyday' ? null : s.lastProject());
   }
 
-  remember(choice: Choice): void {
-    if (this.ctx.store.draft) this.draftChoice = { ...choice };
+  remember(choice: Choice, followDefault = false): void {
+    const s = this.ctx.store;
+    if (s.draft) {
+      const provider = s.providerOf(choice.providerId);
+      // A permission-only change or a newly connected provider keeps discovery automatic.
+      const automatic = followDefault && this.draftChoice === null && provider !== null &&
+        choice.model === s.defaultModelOf(provider, choice.accountId) &&
+        choice.effort === s.defaultEffortOf(choice.providerId, choice.accountId, choice.model) &&
+        !choice.speed;
+      if (!automatic) this.draftChoice = { ...choice };
+    }
     this.prefs = { ...choice };
     writePrefs(this.prefs);
   }
@@ -282,9 +291,16 @@ export class Models {
     const s = this.ctx.store;
     const provider = s.providerOf(choice.providerId);
     if (!choice.model || !provider) return choice;
+    const requestedModel = choice.model;
+    const automatic = !this.modelDefaults[provider.id] && (
+      !isNamedModel({ id: choice.model, name: choice.model }) ||
+      (s.draft !== null && s.openThread === null && this.draftChoice === null) ||
+      (s.openThread !== null && !isNamedModel({ id: s.openThread.model ?? 'default', name: s.openThread.model ?? 'default' }))
+    );
+    await this.probeRequests.get(probeKey(provider.id, choice.accountId));
     const models = s.modelsOf(choice.providerId, choice.accountId);
-    if ((!models.some((model) => model.id === choice.model) ||
-      (provider.protocol === 'claude-sdk' && !this.probedModels[probeKey(provider.id, choice.accountId)])) &&
+    if ((!this.probedModels[probeKey(provider.id, choice.accountId)] ||
+      (!automatic && !models.some((model) => model.id === choice.model))) &&
       ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi', 'agy'].includes(provider.protocol)) {
       const client = this.ctx.client;
       if (!client) return null;
@@ -293,8 +309,12 @@ export class Models {
         this.probedModels = { ...this.probedModels, [probeKey(choice.providerId, choice.accountId)]: result.models };
       } catch (error) { this.ctx.fail(error); return null; }
     }
+    if (automatic) {
+      const model = s.defaultModelOf(provider, choice.accountId);
+      choice = { ...choice, model, effort: s.defaultEffortOf(provider.id, choice.accountId, model), speed: null };
+    }
     if (!s.modelsOf(provider.id, choice.accountId).some((model) => model.id === choice.model)) {
-      s.error = strings.settings.modelDefaultUnavailable.replace('{model}', choice.model).replace('{provider}', provider.name);
+      s.error = strings.settings.modelDefaultUnavailable.replace('{model}', choice.model ?? requestedModel).replace('{provider}', provider.name);
       return null;
     }
     return choice;

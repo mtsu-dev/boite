@@ -378,7 +378,7 @@ test('the picker rails the providers as logos and gives the shown one its accoun
   await waitFor(() => store.draft !== null);
 
   // A draft opens on the first available provider, its default model.
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Fable 5.1') === true);
 
   query<HTMLButtonElement>('[data-testid=composer-picker]').click();
   await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
@@ -419,7 +419,7 @@ test('the picker reads an ACP agent models, showing the descriptor and a probing
   await mountOnFake();
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Fable 5.1') === true);
 
   query<HTMLButtonElement>('[data-testid=composer-picker]').click();
   await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
@@ -463,7 +463,7 @@ test('past twelve models the column gets a search field, prefix groups and keybo
   await mountOnFake();
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Fable 5.1') === true);
 
   query<HTMLButtonElement>('[data-testid=composer-picker]').click();
   await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
@@ -474,7 +474,9 @@ test('past twelve models the column gets a search field, prefix groups and keybo
   await waitFor(() => document.querySelector('[data-testid=picker-probing]') === null);
   await waitFor(() => document.querySelector('[data-testid=picker-search]') !== null);
   expect(shownModels().length).toBe(22);
-  expect(groupLabels().sort()).toEqual(['anthropic', 'nvidia', 'openai', 'opencode', 'openrouter']);
+  // The account's recommended model is pinned above the prefix groups.
+  expect(document.querySelector('[data-model="anthropic/claude-sonnet-5"]')).not.toBeNull();
+  expect(groupLabels().sort()).toEqual(['nvidia', 'openai', 'opencode', 'openrouter']);
   // The column opens on a long list, so the field already has the caret.
   const search = query<HTMLInputElement>('[data-testid=picker-search]');
   expect(document.activeElement).toBe(search);
@@ -487,7 +489,7 @@ test('past twelve models the column gets a search field, prefix groups and keybo
     'opencode/claude-sonnet-5',
     'openrouter/anthropic/claude-sonnet-4-5'
   ]);
-  expect(groupLabels()).toEqual(['anthropic', 'opencode', 'openrouter']);
+  expect(groupLabels()).toEqual(['opencode', 'openrouter']);
 
   // Down onto the first named match, Enter to take it.
   press('ArrowDown');
@@ -525,7 +527,7 @@ test('the reasoning slider sets the effort of the picked model, and the chip fol
   await mountOnFake();
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Fable 5.1') === true);
 
   await waitFor(() => document.querySelector('[data-testid=composer-effort]') !== null);
   query<HTMLButtonElement>('[data-testid=composer-effort]').click();
@@ -541,7 +543,7 @@ test('the reasoning slider sets the effort of the picked model, and the chip fol
   // Picking a level keeps the popover open: it is a setting of the model, not a choice of its own.
   expect(document.querySelector('[data-testid=composer-effort-menu]')).not.toBeNull();
   // The level reads on its own chip; the picker's label names the model alone.
-  expect(query('[data-testid=composer-picker]').textContent).toContain('Opus 5');
+  expect(query('[data-testid=composer-picker]').textContent).toContain('Fable 5.1');
   expect(query('[data-testid=composer-picker]').textContent).not.toContain('Xhigh');
   await waitFor(() => query('[data-testid=composer-effort]').textContent?.trim() === 'Xhigh');
 

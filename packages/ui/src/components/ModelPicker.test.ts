@@ -67,7 +67,7 @@ test('a column of hundreds of models draws its first rows until asked for all', 
 
   // The pinned default, if any, sits above the first rows.
   expect(rows()).toBeLessThanOrEqual(FIRST_MODELS + 2);
-  expect(showAll()!.textContent).toContain('534');
+  expect(showAll()!.textContent).toContain('533');
 
   // A query searches all of them.
   const search = document.querySelector<HTMLInputElement>('[data-testid=picker-search]')!;
