@@ -62,29 +62,23 @@ dropping their content. The combined prefix is limited to 128 KiB.
 
 ### Boite guide
 
-Boite injects its environment guide before the first request of every native
-agent session, including when no brain is connected or sharing is disabled.
-The guide covers the CLI, panel, attachments, tasks and project todos. It lives
-in `packages/core/src/agent-guide.ts`; no instruction file is created. A resumed
-session keeps the guide; a replacement session receives it again. The brain's
-own instructions still go every normal turn while sharing is enabled.
-The base guide is 569 bytes, or 724 with asynchronous questions. Coordination
-and delegation add only the instructions for enabled features; the full command
-formats stay behind `boite help` and `boite workflow help`.
-The Boite guide switch retains its saved preference independently of sharing.
-With the guide on, the separate `boite ask` note is not added, and with
-"Asynchronous questions" off, the guide leaves its `boite ask` line out. The
+Boite injects its environment guide before every normal request, including
+resumed sessions and requests made without a connected brain. The guide covers
+the CLI, panel, attachments, tasks and project todos. It lives in
+`packages/core/src/agent-guide.ts`; no instruction file is created or edited.
+There is no guide switch in Brain settings. Older saved `boiteGuide` values
+remain readable by older clients but cannot turn off automatic injection.
+
+With "Asynchronous questions" off, the guide omits the `boite ask` line. The
 test-only echo driver always omits that line because it parses question text
 as a test directive. Real drivers follow the asynchronous-questions setting.
-The guide exists only in the turn prefix: it is never written into the brain
-folder, so the brain's Git status and the global links stay untouched, and a
-harness started outside Boite never reads it.
+The guide exists only in the turn prefix: the brain's Git status and global
+instruction links stay untouched. A harness started outside Boite never reads it.
 
 Native slash commands, compaction and coordination turns in existing sessions
-do not receive this prefix. Disconnecting a brain stops its instructions,
-but keeps Boite's environment guide enabled unless its switch is off.
-Instructions already in a session's history remain there; start a new thread
-when previous instructions must leave the context.
+do not receive this prefix. Disconnecting a brain stops its shared instructions
+and keeps Boite's environment guide. Instructions already in session history
+remain there; start a new thread to remove them from context.
 
 Coordination and delegation add compact instructions only when enabled for
 the thread, independently of the brain. These name authorized contacts and

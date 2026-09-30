@@ -154,7 +154,7 @@
   </header>
 {/snippet}
 
-<section class="agents-page" class:detail-open={!!chosen || !!creating} class:empty={!!snapshot && !chats.length} data-testid="agents-page">
+<section class="agents-page" style:--sidebar={`${store.sidebarWidth}px`} class:detail-open={!!chosen || !!creating} class:no-chats={!!snapshot && !chats.length} data-testid="agents-page">
   <AgentsRail {view} {chats} {active} attention={attention.work.length + attention.review.length} onfocus={next => open(next)} oncreate={kind => { creating = { kind }; }} />
 
   <main class="agents-main framed">

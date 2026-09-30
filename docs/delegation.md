@@ -73,7 +73,10 @@ existing child to reuse its session.
 
 ## Controls and usage
 
-Delegation starts disabled. Only the owner can configure profiles or resume
+Delegation starts disabled for each conversation. Enabling it on one thread
+does not enable another thread or the Persistent agents page. The Team switch
+shows the saved configuration; a read started before a change cannot replace
+that change. Only the owner can configure profiles or resume
 a paused team. A paired phone can inspect, message and stop an enabled team.
 
 Boite imposes no quota on the number of children, their concurrent turns, total

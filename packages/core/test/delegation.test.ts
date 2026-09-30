@@ -214,6 +214,7 @@ test('a fresh delegated session receives the configured brain instructions', asy
   mkdirSync(path);
   writeFileSync(join(path, 'AGENTS.md'), 'Run parser checks before reporting completion.');
   await owner.call('brain.configure', { path, enabled: true, boiteGuide: true });
+  Reflect.deleteProperty(h.core.threads.contexts, 'environmentGuide');
   const child = await spawn();
   expect(runs.get(child.thread.id)?.ctx.sessionId).toBeNull();
   expect(runs.get(child.thread.id)?.ctx.prompt).toContain('Run parser checks before reporting completion.');
@@ -223,6 +224,7 @@ test('a fresh delegated session receives the configured brain instructions', asy
 test('the parent learns dynamic workflows and coordination within a compact prompt', async () => {
   const runs = scripted(); const { h, owner, threadId } = await setup();
   await owner.call('brain.configure', { path: null, enabled: false, boiteGuide: true });
+  Reflect.deleteProperty(h.core.threads.contexts, 'environmentGuide');
   h.core.settings.set({ asyncQuestions: true });
   h.core.coordination.configure(threadId, { mode: 'brief', resources: '', remote: false, paused: false });
   await owner.call('turns.start', { threadId, prompt: 'Review the parser' });
@@ -233,7 +235,7 @@ test('the parent learns dynamic workflows and coordination within a compact prom
   await waitFor(() => h.core.threads.require(threadId).status === 'idle');
   await owner.call('turns.start', { threadId, prompt: 'Continue' });
   const resumed = runs.get(threadId)!.ctx;
-  expect(resumed.prompt).not.toContain('boite where');
+  expect(resumed.prompt).toContain('boite where');
   expect(resumed.continuation!().prompt).toContain('boite where');
 });
 

@@ -373,12 +373,13 @@ test('a new Claude session learns `boite ask` once, and the setting turns it off
   expect(calls.at(-1)!.prompts[0]).toBe('third');
 });
 
-test('with a brain, a new Claude session reads the Boite guide once and learns `boite ask` from it alone', async () => {
+test('with a brain, every Claude turn reads the Boite guide and learns `boite ask` from it alone', async () => {
   harness.core.settings.set({ asyncQuestions: true, warmProcessMinutes: 5 });
   const brain = join(harness.dataDir, 'brain');
   mkdirSync(brain);
   writeFileSync(join(brain, 'AGENTS.md'), 'Shared convention');
-  await harness.core.brain.configure({ path: brain, enabled: true, boiteGuide: true });
+  await harness.core.brain.configure({ path: brain, enabled: true });
+  Reflect.deleteProperty(harness.core.threads.contexts, 'environmentGuide');
   scripted(() => undefined, answerEach('sess-guide'));
   const client = await harness.connect();
   const threadId = await claudeThread(client);
@@ -388,7 +389,7 @@ test('with a brain, a new Claude session reads the Boite guide once and learns `
   expect(first).toContain('boite where');
   expect(first!.split('boite ask').length).toBe(2);
   expect(second).toContain('Shared convention');
-  expect(second).not.toContain('boite where');
+  expect(second).toContain('boite where');
   harness.core.settings.set({ asyncQuestions: false });
   const other = await claudeThread(client);
   expect(await runTurn(client, other, 'third')).toBe('done');

@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ThreadSummary, Turn } from '../../../packages/contracts/src/index.ts';
 import { connect } from '../../../packages/core/src/client.ts';
+import { agentGuide } from '../../../packages/core/src/agent-guide.ts';
 import { freshDataDir, startCore } from '../../e2e/lib/core.ts';
 import { pidAlive, snapshot, tree } from '../../../bench/lib/proc.ts';
 
@@ -43,7 +44,6 @@ export async function protocolLoad(perProvider: number): Promise<void> {
   });
   const pids = new Set<number>();
   try {
-    await client.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
     await client.call('settings.set', { warmProcessMinutes: 1, asyncQuestions: false });
     const project = await client.call('projects.add', { path: dataDir, name: 'Protocol stress' });
     const threads: ThreadSummary[] = [];
@@ -52,6 +52,7 @@ export async function protocolLoad(perProvider: number): Promise<void> {
       for (let i = 0; i < perProvider; i++) {
         const thread = await client.call('threads.create', { projectId: project.id, providerId: `${protocol}-stress`, accountId: account.id });
         await client.call('threads.update', { threadId: thread.id, title: `Protocol ${protocol} ${i}` });
+        await client.call('collaboration.configure', { threadId: thread.id, config: { mode: 'off', resources: '', remote: false, paused: false } });
         await client.call('threads.subscribe', { threadId: thread.id });
         threads.push(thread);
       }
@@ -72,7 +73,7 @@ export async function protocolLoad(perProvider: number): Promise<void> {
           const thread = await client.call('threads.get', { threadId: turn.threadId });
           const answer = thread.messages.filter(m => m.turnId === turn.id && m.role === 'assistant')
             .flatMap(m => m.parts).filter(p => p.type === 'text').map(p => p.text).join('');
-          assert.equal(answer, `${prefix}-${turn.threadId}`, 'cross-thread or duplicated stream');
+          assert.equal(answer, `${agentGuide(false)}User request:\n${prefix}-${turn.threadId}`, 'cross-thread or duplicated stream');
         }
       }
     };

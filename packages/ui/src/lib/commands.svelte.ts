@@ -60,7 +60,6 @@ export function appCommands(store: Store, inShell: boolean): PaletteItem[] {
   // Providers and pairing do are the owner's: `packages/core/src/access.ts`
   // refuses them to a paired device, so they are not offered to one.
   if (store.owner) items.push(row('add-project', strings.palette.addProject, 'folder open'));
-  if (store.owner && store.projects.length > 0 && experimentOn('session-import')) items.push(row('import-session', strings.palette.importSession, 'transcript history resume'));
   if (open) {
     items.push(row('pin', open.pinned ? strings.palette.unpin : strings.palette.pin, 'favourite top'));
     items.push(row('rename', strings.palette.rename, 'title'));
@@ -187,12 +186,7 @@ export function runCommand(store: Store, id: string, inShell: boolean): void {
       if (target) { store.showChat(); void workspace.select(target.store, target.threadId); }
       break;
     }
-    case 'import-session': {
-      // The open thread's project, else the draft's, else the first one.
-      const projectId = open?.projectId ?? store.draft?.projectId ?? store.projects[0]?.id;
-      if (projectId !== undefined) void store.openImports(projectId);
-      break;
-    }
+    case 'import-session': break;
     default: break;
   }
 }

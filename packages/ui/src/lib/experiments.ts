@@ -10,9 +10,9 @@
  * Nothing in this module imports a feature it gates. The dependency runs the
  * other way, `theme.ts` asks here whether `theme-grain` is on and subscribes so
  * a switch flipped on the Experiments page repaints without a reload, and the
- * sidebar, the palette and the store ask `experiments.svelte.ts` whether
- * `session-import` is on before showing or running the import, and the
- * context meter asks the same of `prompt-cache` before drawing its timer. The
+ * context meter asks `experiments.svelte.ts` about `prompt-cache` before
+ * drawing its timer. The retired `session-import` id remains in the type for
+ * compatibility, but is absent from the catalog and cannot be enabled. The
  * bottom-left launchers and the store ask `resident-agents` before offering
  * the dedicated Agents interface.
  */
@@ -22,7 +22,7 @@ export type ExperimentId = 'theme-grain' | 'session-import' | 'prompt-cache' | '
 export const EXPERIMENTS_STORAGE_KEY = 'boite.experiments';
 
 /** Every experiment this build ships, in the order the page lists them. */
-export const EXPERIMENT_IDS: ExperimentId[] = ['theme-grain', 'session-import', 'prompt-cache', 'chat-artifacts', 'preview-comments', 'resident-agents', 'whip'];
+export const EXPERIMENT_IDS: ExperimentId[] = ['theme-grain', 'prompt-cache', 'chat-artifacts', 'preview-comments', 'resident-agents', 'whip'];
 
 type Listener = (enabled: ExperimentId[]) => void;
 

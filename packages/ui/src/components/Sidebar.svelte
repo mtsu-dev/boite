@@ -153,7 +153,9 @@
   class:collapsed={store.sidebarCollapsed}
   style:--sidebar-width={`${store.sidebarWidth}px`}
   data-testid="sidebar"
+  inert={store.sidebarCollapsed && !store.sidebarOpen}
 >
+  <div class="sidebar-content">
   <div class="views"><ProjectViews entries={groups} {store} /></div>
   <div class="scroll">
     {#if groups.length === 0}<p class="empty">{strings.sidebar.noProjects}</p>{/if}
@@ -217,6 +219,14 @@
                 >{/if}{#if multi}<span class="host" title={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} /></span>{/if}
             </button>
             <button
+              type="button"
+              class="ghost small icon project-actions"
+              data-testid="project-new-thread"
+              title={strings.sidebar.newThread}
+              aria-label={fill(strings.sidebar.newThreadIn, { project: projectName(project) })}
+              onclick={() => void workspace.select(owner, undefined, project.id)}><Plus size={15} /></button
+            >
+            <button
               class="ghost small icon project-actions"
               data-testid="project-menu"
               title={strings.sidebar.projectMenu}
@@ -261,6 +271,7 @@
       onclick={() => store.showSettings()}><Settings size={16} /></button
     >
   </div>
+  </div>
   <button
     class="resize"
     aria-label={strings.sidebar.resize}
@@ -286,6 +297,14 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+  }
+
+  .sidebar-content {
+    width: var(--sidebar-width);
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   .views { margin: 0 10px; }
@@ -370,8 +389,8 @@
   .project-actions {
     opacity: 0;
   }
-  .head:hover .project-actions,
-  .head:focus-within .project-actions {
+  .project:hover .project-actions,
+  .project:focus-within .project-actions {
     opacity: 1;
   }
   .fold {
@@ -415,12 +434,6 @@
     height: var(--control-sm);
   }
 
-  @keyframes leave {
-    to {
-      opacity: 0;
-      transform: translateY(4px);
-    }
-  }
   /* Centred in the frame's gap between the sidebar and the chat card. */
   .resize {
     position: absolute;
@@ -441,16 +454,23 @@
     background: var(--color-edge);
   }
   @media (min-width: 721px) {
+    .sidebar-content {
+      clip-path: inset(0);
+      transition: clip-path var(--dur-3) var(--ease-out-quint);
+    }
+    .sidebar.collapsed .sidebar-content { clip-path: inset(0 100% 0 0); }
     .sidebar {
-      transition: opacity var(--dur-3) var(--ease-out-quint), transform var(--dur-3) var(--ease-out-quint), display var(--dur-3) allow-discrete;
+      transition: width var(--dur-3) var(--ease-out-quint), margin-right var(--dur-3) var(--ease-out-quint), opacity var(--dur-3) var(--ease-out-quint), visibility var(--dur-3);
     }
     .sidebar.collapsed {
-      display: none;
+      width: 0;
+      margin-right: calc(-1 * var(--frame-gap));
+      overflow: clip;
+      visibility: hidden;
       pointer-events: none;
       opacity: 0;
-      transform: translateY(4px);
     }
-    @starting-style { .sidebar:not(.collapsed) { opacity: 0; transform: translateY(4px); } }
+    .sidebar.collapsed .resize { display: none; }
   }
   @media (max-width: 720px) {
     .sidebar {
@@ -473,6 +493,7 @@
       opacity: 1;
       transform: none;
     }
+    .sidebar-content { width: 100%; }
     .project-actions {
       opacity: 1;
     }
@@ -480,4 +501,5 @@
       display: none;
     }
   }
+  @media (pointer: coarse) { .project-actions { opacity: 1; } }
 </style>

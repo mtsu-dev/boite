@@ -27,7 +27,6 @@ const MENTION_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-mention-menu.
 const WORKTREE_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-worktree.png');
 const KEYBOARD_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-keyboard.png');
 const RETITLE_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-retitle.png');
-const IMPORT_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-import.png');
 const EXPERIMENTS_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-experiments.png');
 /** The cache `public/sw.js` opens, before the build appends its id; every other cache is deleted on activate. */
 const UI_CACHE_PREFIX = 'boite-ui-v3-';
@@ -191,7 +190,7 @@ test(
 );
 
 test(
-  'a claude code transcript filed for the project is imported as a thread from the project menu',
+  'retired imports stay absent and older imported conversations remain readable',
   async () => {
     // An isolated claude account: its transcripts live in the core's data
     // directory, filed where the CLI would file this project's sessions.
@@ -206,35 +205,29 @@ test(
       client.close();
     }
 
-    // The import sits behind an experiment: the menu has no row until the
-    // switch on the Experiments page is on, and the row is there the moment it is.
-    const openProjectMenu = `(() => { document.querySelector('${testid('project-row')}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 60 })); return null; })()`;
-    await page.evaluate<null>(openProjectMenu);
-    await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=copy]')`);
-    await page.click(`${testid('context-menu')} [data-value=manage]`);
-    await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=back]')`);
-    expect(await page.evaluate<boolean>(`document.querySelector('${testid('context-menu')} [data-value=import]') === null`)).toBe(true);
-    await page.evaluate<null>(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return null; })()`);
-    await page.waitFor(`!document.querySelector('${testid('context-menu')}')`);
-
+    // A saved experiment cannot restore the retired import entry.
+    await page.evaluate(`localStorage.setItem('boite.experiments', JSON.stringify(['session-import']))`);
     await page.click(testid('nav-settings'));
     await page.click(testid('settings-tab-experiments'));
-    await page.click(testid('experiment-session-import'));
-    await page.waitFor(`document.querySelector('${testid('experiment-session-import')}').checked`);
+    await page.waitFor(`document.querySelector('${testid('experiments-page')}')`);
+    expect(await page.evaluate(`document.querySelector('[data-testid="experiment-session-import"]') === null`)).toBe(true);
     await page.screenshot(EXPERIMENTS_SCREENSHOT);
     await page.click(testid('settings-back'));
     await page.waitFor(`document.querySelector('${testid('chat')}')`);
-
-    await page.evaluate<null>(openProjectMenu);
+    await page.evaluate(`document.querySelector('${testid('project-row')}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 60 }))`);
     await page.click(`${testid('context-menu')} [data-value=manage]`);
-    await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=import]')`);
-    await page.click(`${testid('context-menu')} [data-value=import]`);
-    await page.waitFor(`document.querySelectorAll('${testid('import-row')}').length === 1`);
-    expect(await page.evaluate<string>(`document.querySelector('${testid('import-row')} .title').textContent`)).toBe('Folder listing');
-    await page.screenshot(IMPORT_SCREENSHOT);
-
-    await page.click(testid('import-row'));
-    await page.waitFor(`!document.querySelector('${testid('import-dialog')}')`);
+    expect(await page.evaluate(`document.querySelector('${testid('context-menu')} [data-value=import]') === null`)).toBe(true);
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    // Compatibility RPCs still expose conversations imported by an older client.
+    const legacy = await connect(core.url, core.token);
+    try {
+      const projectId = (await legacy.call('projects.list', {})).find(p => p.path === projectDir)!.id;
+      const sessions = await legacy.call('imports.list', { projectId });
+      const session = sessions.find(s => s.sessionId === FIXTURE_SESSION_ID)!;
+      const imported = await legacy.call('imports.run', { projectId, accountId: session.accountId, sessionId: session.sessionId });
+      await page.waitFor(`document.querySelector('[data-testid=thread-row][data-thread-id="${imported.id}"]')`);
+      await page.click(`[data-testid=thread-row][data-thread-id="${imported.id}"]`);
+    } finally { legacy.close(); }
     await page.waitFor(`${textOf('thread-title')} === 'Folder listing'`);
     await page.waitFor(`document.querySelectorAll('${testid('message')}').length === 4`);
     expect(await page.evaluate<string>(ASSISTANT_TEXT)).toContain('Two files. Hello.');
@@ -413,8 +406,9 @@ test(
     // The strip is empty again, the echo names the image it was given, and the
     // user bubble carries the thumbnail as a part of the journalled message.
     expect(await page.evaluate<number>(`document.querySelectorAll('${testid('composer-attachment')}').length`)).toBe(0);
-    const assistant = await page.evaluate<string>(ASSISTANT_TEXT);
-    expect(assistant).toMatch(/\[image image\/png, \d+ bytes, square\.png\] what is this square/);
+    const assistant = await page.evaluate<string>(`Array.from(document.querySelectorAll('${testid('message')}[data-role=assistant] ${testid('text-part')}')).at(-1).textContent`);
+    expect(assistant).toMatch(/\[image image\/png, \d+ bytes, square\.png\]/);
+    expect(assistant).toContain('User request:\nwhat is this square');
     const images = await page.evaluate<string[]>(
       `Array.from(document.querySelectorAll('${testid('message')}[data-role=user] ${testid('image-part')}')).map((img) => img.getAttribute('src').slice(0, 22))`,
     );

@@ -219,7 +219,7 @@ test('normal turns receive current instructions and skill paths without changing
   expect(h.core.brain.instructions()).toContain('Shared convention two');
 });
 
-test.each(['connected', 'disabled', 'disconnected'] as const)('Boite guide reaches the first session turn with a %s brain', async state => {
+test.each(['connected', 'disabled', 'disconnected'] as const)('Boite guide reaches every normal turn with a %s brain', async state => {
   const owner = await h.connect();
   const { threadId } = await echoThread(h, owner);
   file(join(root, 'AGENTS.md'), 'Shared convention');
@@ -245,10 +245,10 @@ test.each(['connected', 'disabled', 'disconnected'] as const)('Boite guide reach
   expect(h.core.journal.listMessages(threadId).filter(m => m.role === 'user')[0]?.parts).toEqual([{ type: 'text', text: 'Hello' }]);
   const second = await run('Again');
   if (state === 'connected') expect(second).toContain('Shared convention');
-  expect(second).not.toContain('boite where');
+  expect(second).toContain('boite where');
 });
 
-test('the Boite guide switch persists, and echo never receives the ask command', async () => {
+test('legacy guide preferences cannot disable automatic context, and echo omits the ask command', async () => {
   const owner = await h.connect();
   file(join(root, 'AGENTS.md'), 'Shared convention');
   await owner.call('brain.configure', { path: root, enabled: true });
@@ -273,8 +273,8 @@ test('the Boite guide switch persists, and echo never receives the ask command',
   expect(await run()).not.toContain('boite ask');
   const off = await owner.call('brain.configure', { path: root, enabled: true, boiteGuide: false });
   expect(off.config.boiteGuide).toBe(false);
-  expect(await run()).not.toContain('boite where');
-  // Leaving the field out keeps the switch where it was.
+  expect(await run()).toContain('boite where');
+  // Leaving the field out preserves the legacy value for older clients.
   expect((await owner.call('brain.configure', { path: root, enabled: true })).config.boiteGuide).toBe(false);
   await expect(owner.call('brain.configure', { path: root, enabled: true, boiteGuide: 'yes' as never })).rejects.toThrow('boiteGuide');
 });

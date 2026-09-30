@@ -103,7 +103,8 @@ describe('recording a chord on the Keyboard page', () => {
     expect(chordParts(resolveBindings({}).tasks.chord!, false)).toEqual(['Ctrl', 'Shift', 'K']);
     expect(chordParts(resolveBindings({}).tasks.chord!, true)).toEqual(['Shift', 'Cmd', 'K']);
     const listed = COMMAND_GROUPS.flatMap((group) => group.commands);
-    expect([...listed].sort()).toEqual([...KEYBINDING_COMMANDS].sort());
+    // Older saved import shortcuts are accepted for compatibility but have no UI action.
+    expect([...listed].sort()).toEqual(KEYBINDING_COMMANDS.filter(command => command !== 'import-session').sort());
     expect(new Set(listed).size).toBe(listed.length);
   });
 });

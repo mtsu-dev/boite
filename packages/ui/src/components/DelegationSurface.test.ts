@@ -1,8 +1,39 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import DelegationSurface from './DelegationSurface.svelte';
+
+test('a read started before enabling delegation cannot restore the disabled state', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  const call = client.call.bind(client);
+  let release!: () => void;
+  let captured = false;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let pending: Promise<void> | undefined;
+  try {
+    await store.connect();
+    await store.open('t-trace');
+    await store.loadDelegation();
+    client.call = (async (method, params) => {
+      const result = await call(method, params);
+      if (method === 'delegation.get' && !captured) { captured = true; await gate; }
+      return result;
+    }) as typeof client.call;
+    pending = store.loadDelegation();
+    await vi.waitFor(() => expect(captured).toBe(true));
+    await store.configureDelegation({ enabled: true, paused: false, profiles: [{ id: 'worker', name: 'Worker', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-sonnet-5', effort: 'high' }] });
+    expect(store.delegation?.config.enabled).toBe(true);
+    release();
+    await pending;
+    expect(store.delegation?.config.enabled).toBe(true);
+  } finally {
+    release(); await pending;
+    store.detach(); client.close();
+  }
+});
 
 test('reloading the same thread preserves the launch task and selected profile', async () => {
   const client = new FakeClient({ delayMs: 0, delegationDemo: true });

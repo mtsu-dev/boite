@@ -3,7 +3,7 @@
   import { Activity, ArrowLeft, Bot, ChevronDown, Ellipsis, MessageSquare, PencilLine, Pin, Plus, Search, Settings } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { workspace } from '../lib/workspace.svelte';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import { experimentOn } from '../lib/experiments.svelte';
   import { projectName } from '../lib/format';
   import { hasUnsentDraft } from '../lib/composer-queue';
@@ -146,6 +146,9 @@
         <section data-testid="mobile-project-group" data-project-id={group.project.id} data-machine-id={group.machine.id}>
           <div class="project-heading">
             <h2>{projectName(group.project)}{#if several}<span>{group.machine.label}</span>{/if}</h2>
+            <button type="button" class="ghost icon" data-testid="project-new-thread"
+              aria-label={fill(strings.sidebar.newThreadIn, { project: projectName(group.project) })}
+              onclick={async () => { await workspace.select(group.machine.store, undefined, group.project.id); show('chat'); }}><Plus size={20} /></button>
             {#if projectView.order === 'manual'}
               <Menu items={[
                 { id: 'up', label: strings.sidebar.moveProjectUp, disabled: projectKey(groups[0]!) === projectKey(group) },

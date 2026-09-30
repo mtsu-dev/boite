@@ -66,7 +66,7 @@ export async function startTestCore(options: TestCoreOptions = {}): Promise<Test
   // would ride along in every reply: a test that wants it turns it back on.
   core.settings.set({ asyncQuestions: false, ...options.settings });
   // Keep scripted replies limited to test input unless testing session context.
-  if (!options.boiteGuide) core.journal.setSetting('brain', { path: null, enabled: false, boiteGuide: false });
+  if (!options.boiteGuide) core.threads.contexts.environmentGuide = () => '';
 
   const server = startServer({
     core,

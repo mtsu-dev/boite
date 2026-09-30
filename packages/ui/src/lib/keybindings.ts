@@ -161,9 +161,9 @@ export function chordFromEvent(event: KeyboardEvent, mac: boolean = isMac()): st
   return parts.join('+');
 }
 
-/** The Keyboard page's sections. Every command sits in exactly one; a test holds that. */
+/** The Keyboard page's sections. Every active command sits in exactly one; a test holds that. */
 export const COMMAND_GROUPS: { id: 'general' | 'surfaces' | 'thread' | 'jump' | 'theme'; commands: KeybindingCommand[] }[] = [
-  { id: 'general', commands: ['new-thread', 'palette', 'sidebar', 'panel', 'settings', 'providers', 'appearance', 'add-project', 'pair', 'import-session'] },
+  { id: 'general', commands: ['new-thread', 'palette', 'sidebar', 'panel', 'settings', 'providers', 'appearance', 'add-project', 'pair'] },
   { id: 'surfaces', commands: ['terminal', 'browser', 'changes', 'files', 'tasks', 'trace', 'close-surface'] },
   { id: 'thread', commands: ['send-and-draft', 'stash', 'pin', 'rename', 'retitle', 'archive', 'reopen-thread', 'copy-answer', 'find'] },
   { id: 'jump', commands: ['thread-1', 'thread-2', 'thread-3', 'thread-4', 'thread-5', 'thread-6', 'thread-7', 'thread-8', 'thread-9'] },

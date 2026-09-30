@@ -48,7 +48,6 @@
     RightPanel: () => import('./components/RightPanel.svelte'),
     CommandPalette: () => import('./components/CommandPalette.svelte'),
     ProjectPicker: () => import('./components/ProjectPicker.svelte'),
-    ImportDialog: () => import('./components/ImportDialog.svelte'),
     ConnectFlow: () => import('./components/ConnectFlow.svelte'),
     Onboarding: () => import('./components/Onboarding.svelte'),
     // xterm.js and its stylesheet: only once a terminal is asked for.
@@ -69,7 +68,6 @@
       .catch(() => {
         requested.delete(name);
         if (name === 'ProjectPicker' && store.projectPickerOpen) store.projectPickerOpen = false;
-        else if (name === 'ImportDialog' && store.imports) store.closeImports();
         else if (name === 'ConnectFlow' && store.connectDialog) store.closeConnect();
         else if (name === 'CommandPalette' && store.paletteOpen) store.paletteOpen = false;
         else return;
@@ -126,7 +124,6 @@
   $effect(() => {
     if (store.paletteOpen) need('CommandPalette');
     if (store.projectPickerOpen) need('ProjectPicker');
-    if (store.imports) need('ImportDialog');
     if (store.connectDialog) need('ConnectFlow');
     if (tour) need('Onboarding');
   });
@@ -562,7 +559,6 @@
 {#if tour && deferred.Onboarding}{@const Onboarding = deferred.Onboarding}<Onboarding {store} />{/if}
 {#if deferred.ProjectPicker}{@const ProjectPicker = deferred.ProjectPicker}<ProjectPicker {store} />{/if}
 <ConfirmDialog />
-{#if deferred.ImportDialog}{@const ImportDialog = deferred.ImportDialog}<ImportDialog {store} />{/if}
 {#if deferred.ConnectFlow}{@const ConnectFlow = deferred.ConnectFlow}<ConnectFlow {store} />{/if}
 {#if deferred.CommandPalette}{@const CommandPalette = deferred.CommandPalette}<CommandPalette {store} />{/if}
 
@@ -601,6 +597,7 @@
     .body {
       gap: var(--frame-gap);
       padding: 0 var(--frame-gap) var(--frame-gap) 0;
+      transition: padding-left var(--dur-3) var(--ease-out-quint);
     }
 
     .body:has(> :global(.sidebar.collapsed)) {

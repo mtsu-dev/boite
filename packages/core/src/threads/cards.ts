@@ -305,8 +305,6 @@ export class ThreadCards {
     if (thread.sessionId !== null || turn.execution?.operation || nativeCommandPrompt(prompt)) return '';
     if (provider.protocol === 'codex-appserver' || provider.protocol === 'echo') return '';
     if (this.core.settings.get().asyncQuestions === false) return '';
-    // Boite's guide already teaches the command in the same prompt.
-    if (this.core.brain.config().boiteGuide !== false) return '';
     return ASK_INSTRUCTIONS;
   }
 }

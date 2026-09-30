@@ -153,8 +153,8 @@ into the running turn when the agent takes steering (Codex, pi, Muse, Grok),
 handed to Claude at the main agent's next tool call through the PostToolUse
 hook, otherwise sent as the next prompt once the thread is idle. A prompt the
 user queued meanwhile goes out after that turn, not in its place. Agents
-without asynchronous questions of their own are told about the command once per session, unless the "Asynchronous
-questions" setting is off. Codex asks natively (`delivery: "async"`), and
+receive the command in the environment guide on each normal request, unless
+the "Asynchronous questions" setting is off. Codex asks natively (`delivery: "async"`), and
 Boite draws those cards the same way.
 
 Exit codes: 0, 1 on a refusal or a failure (`error: ...` on stderr), 2 on a

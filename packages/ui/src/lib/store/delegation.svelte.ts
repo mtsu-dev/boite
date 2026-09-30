@@ -202,6 +202,9 @@ export class Delegation {
     const threadId = this.#delegationRootId();
     if (!client || !threadId || !s.owner || this.delegationSaving) return;
     const epoch = ++this.delegationConfigureEpoch;
+    // A snapshot requested before this mutation must not replace its saved configuration.
+    this.delegationEpoch++;
+    this.delegationLoading = false;
     this.delegationSaving = true;
     this.delegationError = null;
     try {

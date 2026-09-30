@@ -43,6 +43,10 @@ export interface CarriedInput {
 export class TurnContexts {
   constructor(private readonly core: Core, private readonly threads: ThreadStore) {}
 
+  environmentGuide(provider: ProviderDescriptor): string {
+    return agentGuide(provider.protocol !== 'echo' && this.core.settings.get().asyncQuestions !== false);
+  }
+
   makeContext(
     thread: ThreadSummary,
     provider: ProviderDescriptor,
@@ -125,12 +129,10 @@ export class TurnContexts {
     const compose = (body: string, sessionId: string | null): string => {
       const inject = !((operation && sessionId !== null) || nativeCommandPrompt(body));
       // Echo treats "question" as a test directive, including in injected help.
-      const guideEnabled = this.core.brain.config().boiteGuide !== false;
-      const coordinationGuide = inject && operation !== 'compact' && guideEnabled ? this.core.coordination.instructions(threadId) : '';
-      const guide = inject && sessionId === null && guideEnabled
-        ? agentGuide(provider.protocol !== 'echo' && this.core.settings.get().asyncQuestions !== false) : '';
+      const guide = inject && operation !== 'compact' ? this.environmentGuide(provider) : '';
+      const coordinationGuide = guide ? this.core.coordination.instructions(threadId) : '';
       const prefix = (inject ? this.core.brain.instructions(provider.id) : '') + guide;
-      return carried.memory + prefix + (prefix ? 'User request:\n' : '') + deferred + body + coordinationGuide + tail + this.threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
+      return carried.memory + prefix + (prefix ? 'User request:\n' : '') + deferred + body + coordinationGuide + tail + (guide ? '' : this.threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body));
     };
     return {
       thread,

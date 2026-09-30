@@ -245,7 +245,9 @@ owner-only.
 The project menu keeps New thread, Copy path, View archived threads and Manage
 project, with distinct icons. The phone opens the same menu from the project's
 header action button. Manage project opens a second menu with Back,
-worktrees, icon refresh, session import when enabled, archive and removal.
+worktrees, icon refresh, archive and removal. A plus button on each project
+card opens a draft in that project. It appears on hover or keyboard focus and
+stays visible on touch devices.
 Actions keep their owner restrictions; project archiving stays available to
 paired devices. Copy path shows the path on hover.
 

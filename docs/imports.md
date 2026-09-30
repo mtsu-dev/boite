@@ -1,8 +1,12 @@
 # Importing a session
 
-A conversation started in Claude Code's own terminal can become a Boite
-thread: its history is read from the transcript the CLI kept, and the thread
-carries the CLI's session id, so the next turn resumes it.
+The Claude Code import entry has been removed from the project menu, command
+palette and Experiments settings. A saved `session-import` experiment or shortcut
+cannot restore it. Conversations imported by an older version retain their
+history and native session id and remain readable and resumable.
+
+The core retains `imports.list` and `imports.run` for compatibility with older
+clients. The following sections describe that retained protocol.
 
 ## Where the sessions come from
 
@@ -54,20 +58,11 @@ so no client ever sees it empty:
 Usage is not recovered: the turns carry none, and the Usage page counts only
 what Boite ran itself.
 
-## From the UI
+## Existing conversations
 
-The import is an experiment: it shows once `Claude Code session import` is on
-in Settings, Experiments, a switch kept per machine in the browser's
-`localStorage` ([the Experiments page](../packages/ui/src/lib/experiments.ts)
-lists the ids). With it off, the menu has no row, the palette no command, and
-the `import-session` chord does nothing.
-
-`Import a Claude Code session` sits in a project's menu (right click, or the
-dots beside its name) and in the palette, where it takes the open thread's
-project, else the draft's, else the first one. The dialog lists the sessions
-with the account and the time of the last write; a session already imported
-is greyed with `Imported`; picking one imports it and opens the thread. The
-`import-session` command has no default chord ([keybindings.md](keybindings.md)).
+Existing imported threads open through the conversation list. Their native
+session resumes on the next request, using the original account. Removing
+the import entry does not archive or delete these threads.
 
 ## What is refused, by name
 
@@ -81,7 +76,9 @@ is greyed with `Imported`; picking one imports it and opens the thread. The
 
 `packages/core/test/imports.test.ts` files a fixture transcript under an
 isolated account and checks the listing, the import, the second attempt and
-each refusal. The browser e2e does the same from the project menu on the real
-core. `claude.live.test.ts`, behind `BOITE_E2E_CLAUDE=1`, runs one real turn,
+each refusal. The browser e2e checks that saved experiment preferences cannot
+restore the import entry, then opens a thread imported through the compatibility
+RPC and checks its title and history. `claude.live.test.ts`, behind
+`BOITE_E2E_CLAUDE=1`, runs one real turn,
 removes the project so the session is free, imports it from the user's own
 `~/.claude/projects` and resumes it: the agent repeats the word it said.

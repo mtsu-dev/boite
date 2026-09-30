@@ -1882,7 +1882,7 @@ export interface BrainConfig {
   autoPull?: { onStartup: boolean; intervalMinutes: number };
   /** Link the root AGENTS.md into user-level harness profiles on this machine. */
   globalInstructions?: boolean;
-  /** Inject Boite's guide once per agent session, even without a brain. Defaults to on. */
+  /** @deprecated Boite injects its guide automatically. Retained for older clients. */
   boiteGuide?: boolean;
 }
 
