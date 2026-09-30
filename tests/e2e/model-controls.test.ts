@@ -18,32 +18,31 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => { await page?.close(); await server?.close(); }, 15_000);
 
-test.each([1440, 390])('new drafts follow the current catalog until a model is chosen at %ipx', async width => {
+test.each([1440, 390])('catalogs without legacy metadata keep new models in the main list at %ipx', async width => {
   await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 720 });
   await page.navigate(url);
-  await page.click(width < 720 ? '[data-testid=mobile-new]' : '[data-testid=new-thread]');
-  await page.waitFor(`document.querySelector('[data-testid=composer-picker]')?.textContent.includes('Fable 5.1')`);
-  await page.waitFor(`(() => { const s = globalThis.__boiteTest.workspace.active; const c = s.defaultChoice(); return !s.isProbing(c.providerId, c.accountId); })()`);
-  await page.evaluate(`(() => {
-    const s = globalThis.__boiteTest.workspace.active;
-    const choice = s.defaultChoice();
-    const key = choice.providerId + '::' + choice.accountId;
-    const models = s.modelsOf(choice.providerId, choice.accountId);
-    const latest = {...models.find(model => model.id === 'claude-fable-5-1'), id: 'claude-fable-5-2', name: 'Fable 5.2'};
-    s.probedModels = {...s.probedModels, [key]: [...models, latest]};
-  })()`);
-  await page.waitFor(`document.querySelector('[data-testid=composer-picker]')?.textContent.includes('Fable 5.2')`);
-  await capture(`model-default-current-${width}.png`);
   await page.click('[data-testid=composer-picker]');
-  await page.waitFor(`document.querySelector('[data-model="claude-opus-5"]')`);
-  await page.click('[data-model="claude-opus-5"]');
-  await page.waitFor(`document.querySelector('[data-testid=composer-picker]')?.textContent.includes('Opus 5')`);
+  await page.click('[data-provider=claude]');
+  await page.waitFor(`!document.querySelector('[data-testid=picker-probing]')`);
   await page.evaluate(`(() => {
     const s = globalThis.__boiteTest.workspace.active;
-    s.probedModels = {...s.probedModels};
+    const accountId = s.accountsOf('claude')[0].id;
+    const models = s.modelsOf('claude', accountId).filter(model => !model.legacy);
+    s.probedModels = {...s.probedModels, ['claude::' + accountId]: models};
   })()`);
-  expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.defaultChoice().model`)).toBe('claude-opus-5');
+  await page.waitFor(`!document.querySelector('[data-testid=picker-legacy]') && document.querySelector('[data-model="claude-fable-5-1"]')`);
+  await page.evaluate(`(() => {
+    const s = globalThis.__boiteTest.workspace.active;
+    const accountId = s.accountsOf('claude')[0].id;
+    const models = s.modelsOf('claude', accountId);
+    const next = {...models.find(model => model.id === 'claude-fable-5-1'), id: 'claude-fable-6', name: 'Fable 6'};
+    s.probedModels = {...s.probedModels, ['claude::' + accountId]: [...models, next]};
+  })()`);
+  await page.waitFor(`document.querySelector('[data-testid=composer-picker-menu] [data-model="claude-fable-6"]')`);
+  expect(await page.evaluate(`document.querySelector('[data-testid=picker-legacy]') === null`)).toBe(true);
+  await capture(`picker-no-legacy-${width}.png`);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await page.navigate(url);
 }, 30_000);
 
 test.each([1440, 390])('provider switching keeps the picker frame still at %ipx', async (width) => {

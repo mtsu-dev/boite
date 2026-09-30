@@ -164,7 +164,7 @@
     if (!choice || picking) return;
     choice = { ...choice, permissionMode: mode };
     if (bound) void store.setPermissionMode(mode);
-    else store.remember(choice, true);
+    else store.remember(choice);
   }
 
   function onchoose(event: Event) {

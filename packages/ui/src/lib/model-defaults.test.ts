@@ -1,74 +1,19 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { ModelInfo } from '@boite/contracts';
-import { MODEL_DEFAULTS_KEY, readModelDefaults, resolveModelDefault, writeModelDefaults } from './model-defaults';
+import { INITIAL_MODEL_DEFAULTS, MODEL_DEFAULTS_KEY, readModelDefaults, resolveModelDefault, writeModelDefaults } from './model-defaults';
 import { Store } from './store.svelte';
 import { FakeClient } from './fake-client';
 
 beforeEach(() => localStorage.clear());
 const levels = ['low', 'medium', 'high'].map((id) => ({ id, label: id }));
 
-test('automatic defaults follow the current catalog instead of a pinned older generation', () => {
-  const models: ModelInfo[] = [
-    { id: 'gpt-5.6-sol', name: 'GPT 5.6 Sol', legacy: true, effort: { levels, default: 'medium' } },
-    { id: 'gpt-6.1-sol', name: 'GPT 6.1 Sol', default: true, effort: { levels, default: 'high' } }
-  ];
-  expect(resolveModelDefault('codex', models, {})).toEqual({ model: 'gpt-6.1-sol', effort: 'high' });
-  expect(resolveModelDefault('codex', models, { codex: { model: 'gpt-5.6-sol', effort: 'low' } }))
-    .toEqual({ model: 'gpt-5.6-sol', effort: 'low' });
-});
-
-test('the store never returns a removed preset over the account catalog', async () => {
-  const store = new Store();
-  store.attach(new FakeClient({ delayMs: 0 }));
-  await store.connect();
-  const provider = store.providerOf('codex')!;
-  const account = store.accountsOf(provider.id)[0]!;
-  store.probedModels = { [`${provider.id}::${account.id}`]: [
-    { id: 'gpt-6.1-sol', name: 'GPT 6.1 Sol', default: true, effort: { levels, default: 'high' } }
-  ] };
-  expect(store.defaultModelOf(provider, account.id)).toBe('gpt-6.1-sol');
-  expect(store.defaultEffortOf(provider.id, account.id, 'gpt-6.1-sol')).toBe('high');
-  store.detach();
-});
-
-test('the first send waits for discovery to replace a cached automatic default', async () => {
-  const client = new FakeClient({ delayMs: 0 });
-  const store = new Store();
-  store.attach(client);
-  await store.connect();
-  const account = store.accountsOf('claude')[0]!;
-  store.probedModels = { [`claude::${account.id}`]: [
-    { id: 'claude-fable-5-1', name: 'Fable 5.1' }
-  ] };
-  store.startDraft();
-  let answer!: (result: { models: ModelInfo[]; probedAt: number }) => void;
-  const call = vi.spyOn(client, 'call').mockImplementation((method) => {
-    if (method === 'providers.probe') return new Promise(resolve => { answer = resolve; }) as never;
-    return Promise.resolve([]) as never;
-  });
-  const discovery = store.probeModels('claude', account.id);
-  let finished = false;
-  const prepared = store.prepareDraftChoice(store.defaultChoice()!).then(choice => { finished = true; return choice; });
-  await Promise.resolve();
-  await Promise.resolve();
-  const waited = !finished;
-  answer({ models: [{ id: 'claude-fable-5-2', name: 'Fable 5.2', effort: { levels, default: 'high' } }], probedAt: 0 });
-  await discovery;
-  const choice = await prepared;
-  call.mockRestore();
-  store.detach();
-  expect(waited).toBe(true);
-  expect(choice).toMatchObject({ model: 'claude-fable-5-2', effort: 'high' });
-});
-
 test('an old default alias uses the configured target without changing an explicit model', async () => {
   const store = new Store();
   store.attach(new FakeClient({ delayMs: 0 }));
   await store.connect();
   const account = store.accountsOf('codex')[0]!;
-  await store.probeModels('codex', account.id);
   const alias = { providerId: 'codex', accountId: account.id, model: 'default', effort: null, permissionMode: 'default' as const };
-  expect(store.composerChoice(alias)).toMatchObject({ model: 'codex-demo', effort: 'high' });
+  expect(store.composerChoice(alias)).toMatchObject({ model: 'gpt-5.6-sol', effort: 'medium' });
   const explicit = { ...alias, model: 'codex-demo', effort: 'low' };
   expect(store.composerChoice(explicit)).toEqual(explicit);
   store.setModelDefault('codex', account.id, 'default', null);
@@ -96,16 +41,11 @@ test('sending on an old alias saves the named preset before starting the turn', 
   store.detach();
 });
 
-test.each([
-  ['claude', 'claude-opus-5', 'Opus 5', 'claude-fable-5-1', 'Fable 5.1'],
-  ['codex', 'gpt-5.6-sol', 'GPT 5.6 Sol', 'gpt-6.1-sol', 'GPT 6.1 Sol'],
-  ['grok', 'grok-4.6', 'Grok 4.6', 'grok-4.7', 'Grok 4.7']
-])('the automatic %s default uses the current picker order and effort', (provider, oldId, oldName, id, name) => {
+test.each(Object.entries(INITIAL_MODEL_DEFAULTS))('resolves the requested %s default after the account offers it', (provider, choice) => {
   const models: ModelInfo[] = [{ id: 'default', name: 'Default', default: true },
-    { id: oldId!, name: oldName!, default: true },
-    { id: id!, name: name!, effort: { levels, default: 'high' } }];
-  expect(resolveModelDefault(provider!, models, {})).toEqual({ model: id, effort: 'high' });
-  expect(resolveModelDefault(provider!, models.slice(0, 1), {})).toEqual({ model: 'default', effort: null });
+    { id: choice.model, name: choice.model, effort: { levels, default: 'low' } }];
+  expect(resolveModelDefault(provider, models, {})).toEqual(choice);
+  expect(resolveModelDefault(provider, models.slice(0, 1), {})).toEqual({ model: 'default', effort: null });
 });
 
 test('persists an override and drops an effort the account no longer offers', () => {
@@ -148,28 +88,22 @@ test('the first draft probes its default and preserves a later explicit selectio
   await store.connect();
   const provider = store.providerOf('claude')!;
   provider.protocol = 'codex-appserver';
-  provider.models = [{ id: 'claude-opus-5', name: 'Opus 5', default: true }];
+  provider.models = [{ id: 'default', name: 'Default', default: true }];
   const account = store.accountsOf(provider.id)[0]!;
   store.prefs.providerId = provider.id;
   store.prefs.accountId = account.id;
   store.startDraft();
-  expect(store.defaultChoice()).toMatchObject({ model: 'claude-opus-5', effort: null });
-  expect(store.modelsOf(provider.id, account.id).map((model) => model.id)).toEqual(['claude-opus-5']);
+  expect(store.defaultChoice()).toMatchObject({ model: 'claude-opus-5', effort: 'high' });
+  expect(store.modelOf(store.defaultChoice())?.name).toBe('Opus 5');
+  expect(store.modelsOf(provider.id, account.id).map((model) => model.id)).toEqual(['default']);
   const call = vi.spyOn(client, 'call').mockResolvedValue({ models: [
-    { id: 'claude-fable-5-1', name: 'Fable 5.1', effort: { levels, default: 'high' } }
+    { id: 'claude-opus-5', name: 'Opus 5', effort: { levels, default: 'low' } }
   ] } as never);
   // Changing permissions must not skip the first model probe.
-  store.remember({ ...store.defaultChoice()!, permissionMode: 'bypassPermissions' }, true);
+  store.remember({ ...store.defaultChoice()!, permissionMode: 'bypassPermissions' });
   const prepared = await store.prepareDraftChoice(store.defaultChoice()!);
   expect(call).toHaveBeenCalledWith('providers.probe', { providerId: provider.id, accountId: account.id });
-  expect(prepared).toMatchObject({ model: 'claude-fable-5-1', effort: 'high' });
-  // Choosing the current default explicitly pins it even when discovery advances.
-  store.remember(prepared!);
-  const key = `${provider.id}::${account.id}`;
-  store.probedModels = { ...store.probedModels, [key]: [...store.modelsOf(provider.id, account.id),
-    { id: 'claude-fable-5-2', name: 'Fable 5.2', effort: { levels, default: 'high' } }
-  ] };
-  expect(store.defaultChoice()).toEqual(prepared);
+  expect(prepared).toMatchObject({ model: 'claude-opus-5', effort: 'high' });
   const explicit = { ...prepared!, effort: 'low' };
   store.remember(explicit);
   expect(await store.prepareDraftChoice(explicit)).toEqual(explicit);
