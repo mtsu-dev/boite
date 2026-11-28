@@ -13,7 +13,7 @@
  */
 import { markFeature } from '@boite/contracts';
 import { createConnection, type Socket } from 'node:net';
-import { join } from 'node:path';
+import { posix } from 'node:path';
 
 markFeature('boite-feature:discord-presence');
 
@@ -71,13 +71,13 @@ const SANDBOXES = [
   '.flatpak/dev.vencord.Vesktop/xdg-run',
 ];
 
-/** Every socket path to try on this machine, without duplicates, lowest number first. */
+/** Every socket path to try on this machine, without duplicates, lowest number first. A Unix socket path is POSIX whatever the host, so a test on Windows reads the Linux list as Linux builds it. */
 export function socketCandidates(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
   const numbers = Array.from({ length: 10 }, (_, n) => n);
   if (platform === 'win32') return numbers.map(n => `\\\\.\\pipe\\discord-ipc-${n}`);
   const bases = [...new Set([env.XDG_RUNTIME_DIR, env.TMPDIR, env.TMP, env.TEMP, '/tmp'].filter((dir): dir is string => typeof dir === 'string' && dir.length > 0))];
   const paths: string[] = [];
-  for (const n of numbers) for (const base of bases) for (const box of SANDBOXES) paths.push(join(base, box, `discord-ipc-${n}`));
+  for (const n of numbers) for (const base of bases) for (const box of SANDBOXES) paths.push(posix.join(base, box, `discord-ipc-${n}`));
   return [...new Set(paths)];
 }
 
