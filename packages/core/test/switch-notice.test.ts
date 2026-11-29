@@ -68,7 +68,7 @@ test('a turn on another account says what its new session was handed, and a swit
   await run('one');
   await run('two');
   await client.call('threads.update', { threadId, accountId: 'second-account', model: 'echo' });
-  const heard: TurnSwitch[] = [];
+  const heard: (TurnSwitch | null)[] = [];
   client.on('turn.switched', event => heard.push(event.switched));
   const moved = await run('three');
   // Four messages went: three whole, the 13,000-character answer with its middle cut.

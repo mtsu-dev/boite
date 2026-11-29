@@ -1,4 +1,5 @@
 import type { AccountId, ModelInfo, ProviderId } from '@boite/contracts';
+import { refused } from '../errors.ts';
 import type { ProbeContext, ProbeFilter, ProbeResult } from './types.ts';
 
 interface Entry {
@@ -27,6 +28,7 @@ export class ModelProbes {
   }
 
   async probe(context: ProbeContext): Promise<ProbeResult> {
+    context.checkCatalog?.();
     const key = this.key(context.provider.id, context.accountId);
     const entry = this.current(key) ?? {
       providerId: context.provider.id, accountId: context.accountId, running: null, result: null,
@@ -39,8 +41,12 @@ export class ModelProbes {
     else entry.input = { read: now(), now };
 
     // Start in a microtask so synchronous reader failures follow the same cleanup path.
-    const running = Promise.resolve().then(() => this.read(context))
-      .then(models => ({ models, probedAt: Date.now() }));
+    const input = entry.input;
+    const running = Promise.resolve().then(() => this.read(context)).then(models => {
+      if (input !== undefined && input.now() !== input.read) throw refused("pi's models.json changed during discovery; refresh models");
+      context.checkCatalog?.();
+      return { models, probedAt: Date.now() };
+    });
     entry.running = running;
     try {
       const result = await running;

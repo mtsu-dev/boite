@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, stat, writeFile, rm, symlink, readlink, realpath, utimes } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, stat, writeFile, rm, symlink, readlink, realpath, utimes } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -757,8 +757,11 @@ test('the restored view reads every link-free path as the restore leaves it, and
     const link = (target: string): FileEntry => ({ hash: sha(target), mode: 0o777, link: target });
     const now = async (name: string): Promise<FileEntry> => {
       const path = join(root, name);
-      const target = await readlink(path).catch(() => null);
-      return target === null ? { hash: sha(await readFile(path, 'utf8')), mode: (await stat(path)).mode & 0o777 } : link(target);
+      // Windows reports junctions without Unix executable mode bits.
+      const info = await lstat(path, { bigint: true });
+      const mode = Number(info.mode) & 0o777;
+      if (!info.isSymbolicLink()) return { hash: sha(await readFile(path, 'utf8')), mode };
+      return { ...link(await readlink(path)), mode };
     };
     const dirLink = process.platform === 'win32' ? 'junction' : 'dir';
     // The disk the removed turns left.

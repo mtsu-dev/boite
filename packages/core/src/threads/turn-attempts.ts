@@ -1,7 +1,7 @@
-import type { Account, MessageId, ModelInfo, ProviderDescriptor, ProviderId, RpcEvents, ThreadId, ThreadRetry, ThreadSummary, Turn, TurnId, Usage } from '@boite/contracts';
+import type { Account, MessageId, ProviderDescriptor, ProviderId, RpcEvents, ThreadId, ThreadRetry, ThreadSummary, Turn, TurnId, Usage } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { assertDriverRunnable, releaseThread } from '../drivers/index.ts';
-import type { Driver, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
+import type { Driver, PiCatalog, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
 import type { Resume } from '../providers/update-resume.ts';
 import type { ThreadStore } from '../threads.ts';
 import { costOrRates, implausibleCost, sumUsage, totalTokens } from '../usage.ts';
@@ -16,6 +16,7 @@ import type { CarriedInput, TurnContinuation } from './turn-context.ts';
 import { userStopKey } from './turn-settlement.ts';
 import { TurnSteering } from './steering.ts';
 import { abortable } from '../abortable.ts';
+import { reconcileTurnSwitch } from './switch-notice.ts';
 
 /** The current attempt snapshots, shared with live controls and final settlement. */
 export interface TurnAttemptState {
@@ -69,7 +70,7 @@ function sameSelectionTarget(a: ThreadSummary, b: ThreadSummary): boolean {
 export class TurnAttempts {
   readonly handles = new Map<ThreadId, TurnHandle>();
   /** The model list each running attempt was given: what its pi process runs, which input steered into it must suit. */
-  readonly catalogs = new WeakMap<TurnHandle, readonly ModelInfo[] | null>();
+  readonly catalogs = new WeakMap<TurnHandle, PiCatalog | null>();
   readonly steering = new TurnSteering();
   readonly #livePermissions = new Map<ThreadId, LivePermissions>();
   readonly #liveSettings = new Map<ThreadId, { state: TurnAttemptState; settings: LiveSettings; selectionVersion: number }>();
@@ -223,6 +224,7 @@ export class TurnAttempts {
     let afterUpdate: Resume | null = null;
     let retryContinuation: TurnContinuation | undefined;
     let promptDispatched = false;
+    let promptEffortConfirmed = false;
     let attempt = 0;
     /** What started the next attempt, set where the loop goes round again. */
     let because = 'first attempt';
@@ -357,6 +359,24 @@ export class TurnAttempts {
       }));
       assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
       const settings = this.#liveSettings.get(threadId)?.settings;
+      if (settings) context.promptEffort = {
+        read: () => settings.readEffort(),
+        confirm: effort => {
+          const first = !promptEffortConfirmed;
+          promptEffortConfirmed = true;
+          if (state.thread.effort === effort) return;
+          state.thread = { ...state.thread, effort };
+          const execution = state.running.execution;
+          if (execution) {
+            state.running.execution = first ? { ...execution, effort } : {
+              startedOn: { effort: execution.effort, speed: execution.speed ?? null }, ...execution, effort,
+            };
+            if (first) reconcileTurnSwitch(this.#core, state.running);
+          }
+          this.#core.journal.putTurn(state.running);
+          if (first && execution) this.#core.bus.emit('turn.switched', { threadId, turnId, switched: state.running.switched ?? null, effort });
+        },
+      };
       try {
         signal.throwIfAborted();
         // Before the turn starts: the title waits for the agent's first message, which may come at once.

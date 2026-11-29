@@ -5,7 +5,7 @@ import type { ProbeContext } from '../types.ts';
 import { probeModels } from '../model-probe.ts';
 import { piArgs, piArgValue } from './args.ts';
 import { piModelOf, providerLabel } from './catalog-name.ts';
-import { agentEnv, modelsFileStamp, piAgentDir, piAgentDirFollowsCwd, textOf } from './mapping.ts';
+import { agentEnv, piAgentDir, piAgentDirFollowsCwd, textOf } from './mapping.ts';
 import { AGENT_OWN_MODEL, PROBE_TIMEOUT_MS, STDERR_MAX, THINKING_LEVELS, VIRTUAL_API } from './protocol.ts';
 import type { PiModel } from './protocol.ts';
 import { dataOf, PiPeer } from './rpc.ts';
@@ -41,7 +41,7 @@ function effortLabel(id: string): string {
  * hundred `set_model` round trips. The session's own answer is still read, as
  * the cross-check below.
  */
-function supportedLevels(model: PiModel): string[] {
+export function supportedLevels(model: PiModel): string[] {
   if (model.reasoning !== true) return ['off'];
   return THINKING_LEVELS.filter((level) => {
     const mapped = model.thinkingLevelMap?.[level];
@@ -232,10 +232,6 @@ export async function readModels(ctx: ProbeContext): Promise<ModelInfo[]> {
   const choices = piLaunchChoices(profile?.launch?.args ?? []);
   const ownPick = () => folderStartModel(piAgentDir(env, ctx.cwd), ctx.cwd, null, choices) === 'account';
   const pickedBefore = choices.model || ownPick();
-  // pi reads each model's inputs from `models.json` as it starts: a file written while the probe ran may not be the one
-  // it read, so the list then marks nothing text-only.
-  const modelsFile = () => modelsFileStamp(piAgentDir(env, ctx.cwd));
-  const modelsBefore = modelsFile();
   const child = ctx.spawnChild(launch.executable, [...launch.prefix, ...(profile?.launch?.args ?? []), '--no-session'], {
     cwd: ctx.cwd,
     env,
@@ -268,8 +264,7 @@ export async function readModels(ctx: ProbeContext): Promise<ModelInfo[]> {
     return listing;
   }, (listing) => {
     checkLevels(ctx, listing);
-    const imagesKnown = !piAgentDirFollowsCwd(env) && modelsFile() === modelsBefore;
-    return modelsFrom(ctx.provider, listing, imagesKnown, pickedBefore && (choices.model || ownPick()));
+    return modelsFrom(ctx.provider, listing, !piAgentDirFollowsCwd(env), pickedBefore && (choices.model || ownPick()));
   });
 }
 

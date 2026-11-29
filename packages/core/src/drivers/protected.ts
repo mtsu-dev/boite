@@ -6,6 +6,7 @@ export interface ProtectedDriverExecution {
   readonly fingerprint: string;
   readonly toolsAllowed?: boolean;
   check(): void;
+  revoke?(): Promise<void>;
   execute(command: string, args: string[], cwd?: string): Promise<{code: number; stdout: string; stderr: string}>;
   commit?(message: string): Promise<string>;
 }

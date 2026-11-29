@@ -1,8 +1,8 @@
-import {homedir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {join} from 'node:path';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import type {SessionContext} from '../types.ts';
 import {linkAccountFiles, protectedBridge, protectedControlEnvironment, selectionSettings, type ProtectedHead} from '../protected-bridge.ts';
+import {modelsContentStamp, piAgentDir} from './mapping.ts';
 
 /** pi's native extension API gates even forged calls and nested tool execution. */
 export function protectedPi(ctx: SessionContext, head: ProtectedHead, declared: string[]) {
@@ -10,19 +10,22 @@ export function protectedPi(ctx: SessionContext, head: ProtectedHead, declared: 
   if (!['yolo', 'bypassPermissions'].includes(ctx.thread.permissionMode)) throw new Error('execution.pi.permissionMode: pi supports protected automatic tools only in yolo or bypassPermissions; RPC has no native approval mode');
   if (JSON.stringify(declared) !== JSON.stringify(['--mode', 'rpc'])) throw new Error('execution.pi.launch.args: expected only --mode rpc for protected execution');
   const selectedEnv = protectedControlEnvironment(ctx);
-  const bridge = protectedBridge(ctx, head);
+  const bridge = protectedBridge(ctx, head, {revokePendingOnClose: true});
   try {
-    const home = selectedEnv['HOME'] || homedir();
-    const configured = selectedEnv['PI_CODING_AGENT_DIR'] || join(home, '.pi', 'agent');
-    const source = resolve(ctx.thread.cwd, configured === '~' ? home : configured.startsWith('~/') ? join(home, configured.slice(2)) : configured);
+    const source = piAgentDir(selectedEnv, ctx.thread.cwd);
     const agentDir = join(bridge.directory, 'agent');
     mkdirSync(agentDir);
+    let modelsStamp: string | null = null;
     for (const name of ['auth.json', 'models.json']) {
       if (!existsSync(join(source, name))) continue;
-      const value: unknown = Bun.JSON5.parse(readFileSync(join(source, name), 'utf8'));
+      const content = readFileSync(join(source, name));
+      const value: unknown = Bun.JSON5.parse(content.toString('utf8'));
       rejectCommandValues(value, name);
       // Freeze model selection; an editable catalog must not change after admission.
-      if (name === 'models.json') writeFileSync(join(agentDir, 'models.json'), JSON.stringify(value), {mode: 0o600});
+      if (name === 'models.json') {
+        writeFileSync(join(agentDir, 'models.json'), JSON.stringify(value), {mode: 0o600});
+        modelsStamp = modelsContentStamp(content);
+      }
     }
     linkAccountFiles(source, agentDir, ['auth.json']);
     writeFileSync(join(agentDir, 'settings.json'), JSON.stringify(selectionSettings(join(source, 'settings.json'), ['defaultProvider', 'defaultModel', 'defaultThinkingLevel', 'cacheWarming'])));
@@ -51,7 +54,12 @@ export default function(pi) {
   });
 }
 `);
-    return {...bridge, env: {PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: '1'}, args: ['--no-builtin-tools', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-themes', '--no-approve', '--extension', extension]};
+    return {
+      ...bridge,
+      sourceModels: {dir: source, stamp: modelsStamp},
+      env: {PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: '1'},
+      args: ['--no-builtin-tools', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-themes', '--no-approve', '--extension', extension],
+    };
   } catch (error) {bridge.close(); throw error;}
 }
 

@@ -2,7 +2,7 @@ import { dlopen, FFIType } from 'bun:ffi';
 import { KILL_EXIT_CODE } from '@boite/contracts';
 import { listJobPids } from './jobs-packets.ts';
 import { creationIdentityOf, parentPidOf, type ProcessReads } from './process-reads.ts';
-import type { SubtreeLineage } from '../types.ts';
+import type { CapturedProcessTree, SubtreeLineage } from '../types.ts';
 import { snapshotChildren, type ProcessSnapshotApi } from './process-snapshot.ts';
 
 type JobProcesses = ProcessReads & Parameters<typeof listJobPids>[0] & {
@@ -29,11 +29,21 @@ export const MAX_EARLY_DESCENDANTS = 256;
  * left alone. A failed or partial snapshot adds nothing.
  */
 export function killJobSubtree(api: JobProcesses, job: number, rootPid: number, lineage?: SubtreeLineage, foreign: (handle: number) => boolean = () => false): void {
+  captureJobSubtree(api, job, rootPid, lineage, foreign)?.stop();
+}
+
+/** Hold verified process objects across EOF so no later action needs to reopen the old PID. */
+export function captureJobSubtree(api: JobProcesses, job: number, rootPid: number, lineage?: SubtreeLineage, foreign: (handle: number) => boolean = () => false): CapturedProcessTree | undefined {
   const access = 0x0401; // PROCESS_QUERY_INFORMATION | PROCESS_TERMINATE
   const root = api.openProcess(access, rootPid);
   if (!root) return;
   const handles = [root];
   const roots = new Map<number, { handle: number; birth: bigint; parent: number | null }>();
+  const release = () => {
+    for (const handle of handles) api.close(handle);
+    handles.length = 0;
+  };
+  let captured = false;
   try {
     const members = listJobPids(api, job);
     if (!members?.has(rootPid) || !api.inJob(job, root)) return;
@@ -68,10 +78,19 @@ export function killJobSubtree(api: JobProcesses, job: number, rootPid: number, 
     }
     for (const pid of subtree) for (const child of children.get(pid) ?? []) subtree.add(child);
     const early = earlyDescendants(api, job, new Map([...subtree].map(pid => [pid, roots.get(pid)!.birth])), roots, handles, foreign);
-    for (const handle of [...early].reverse()) api.terminateProcess(handle, KILL_EXIT_CODE);
-    for (const pid of [...subtree].reverse()) api.terminateProcess(roots.get(pid)!.handle, KILL_EXIT_CODE);
+    const victims = early.reverse().concat([...subtree].reverse().map(pid => roots.get(pid)!.handle));
+    const retained = new Set(victims);
+    for (const handle of handles) if (!retained.has(handle)) api.close(handle);
+    handles.length = 0;
+    for (const handle of victims) handles.push(handle);
+    captured = true;
+    return {release, stop() {
+      if (handles.length === 0) return;
+      try { for (const handle of victims) api.terminateProcess(handle, KILL_EXIT_CODE); }
+      finally { release(); }
+    }};
   } finally {
-    for (const handle of handles) api.close(handle);
+    if (!captured) release();
   }
 }
 

@@ -1,9 +1,10 @@
 import { piListsPair } from './models.ts';
 import { piLaunchChoices } from './start-model.ts';
 import type { PiModel } from './protocol.ts';
+import type { StdioRequestOptions } from '../stdio.ts';
 import { dataOf, type PiPeer } from './rpc.ts';
 
-type Options = { signal?: AbortSignal; readMs?: number; writeMs?: number };
+type Options = { signal?: AbortSignal; readMs?: number; writeMs?: number; onSelected?: StdioRequestOptions['onAccepted'] };
 
 /** pi does not list the catalog's pair, whatever it started on, so nothing can switch to it. */
 export class LaunchPairMissing extends Error {}
@@ -22,7 +23,7 @@ export function launchLevel(args: readonly string[]): string | null {
  * default, else the level it ran), as when its user switches models. A pair pi does not list is refused, never left
  * to pi's own pick.
  */
-export async function alignLaunchedPair(peer: PiPeer, state: Record<string, unknown>, pair: { provider: string; modelId: string }, level: string | null, options: Options = {}): Promise<void> {
+export async function alignLaunchedPair(peer: PiPeer, state: Record<string, unknown>, pair: { provider: string; modelId: string }, level: string | null, options: Options = {}): Promise<boolean> {
   const loaded = state['model'] as PiModel | null | undefined;
   const bound = (timeoutMs: number | undefined) => ({ ...(options.signal ? { signal: options.signal } : {}), ...(timeoutMs === undefined ? {} : { timeoutMs }) });
   const read = bound(options.readMs), write = bound(options.writeMs);
@@ -34,7 +35,8 @@ export async function alignLaunchedPair(peer: PiPeer, state: Record<string, unkn
     const started = same ? '' : `started on ${loaded ? `${loaded.provider}/${loaded.id}` : 'no model'} and `;
     throw new LaunchPairMissing(`pi ${started}does not list ${named}: its models changed or its provider is no longer signed in; refresh the models list`);
   }
-  if (loaded?.provider === pair.provider && loaded?.id === pair.modelId) return;
-  await peer.command('set_model', pair, write);
+  if (loaded?.provider === pair.provider && loaded?.id === pair.modelId) return false;
+  await peer.command('set_model', pair, { ...write, onAccepted: options.onSelected });
   if (level !== null) await peer.command('set_thinking_level', { level }, write);
+  return true;
 }

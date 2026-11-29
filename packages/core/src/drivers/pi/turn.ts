@@ -10,6 +10,8 @@ import type { PiUsage, ToolView } from './protocol.ts';
  */
 export class PiTurn extends DecidedTurnParts {
   readonly #tools = new ToolCards(this);
+  readonly #settingsReady = Promise.withResolvers<boolean>();
+  readonly settingsReady = this.#settingsReady.promise;
 
   #status: TurnResult['status'] = 'done';
   #error: string | null = null;
@@ -42,6 +44,10 @@ export class PiTurn extends DecidedTurnParts {
 
   noteSession(sessionId: string): void {
     this.sessionId = sessionId;
+  }
+
+  allowLiveSettings(): void {
+    this.#settingsReady.resolve(!this.isStopped && !this.decided);
   }
 
   /**
@@ -93,6 +99,7 @@ export class PiTurn extends DecidedTurnParts {
     if (this.settled) return;
     this.settled = true;
     this.decided = true;
+    this.#settingsReady.resolve(false);
     this.wake();
     this.decide();
     this.resolve(this.#status, () => ({

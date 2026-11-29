@@ -2,9 +2,10 @@ import { join } from 'node:path';
 import { resolveModelSelection } from '@boite/contracts';
 import type { AccountId, AgentProfile, AgentSelection, ModelInfo, Protocol, ProviderDescriptor, Thread } from '@boite/contracts';
 import type { Core } from '../core.ts';
+import type { PiCatalog } from '../drivers/types.ts';
 import { antigravityVariant } from '../drivers/acp/antigravity-catalog.ts';
 import { isAntigravity } from '../drivers/antigravity.ts';
-import { agentEnv as piLaunchEnv, piAgentDir, piAgentDirFollowsCwd, sessionDirOf } from '../drivers/pi/mapping.ts';
+import { agentEnv as piLaunchEnv, piAgentDir, piAgentDirFollowsCwd, piCatalogModels, piModelsFile, sessionDirOf } from '../drivers/pi/mapping.ts';
 import { AGENT_OWN_MODEL } from '../drivers/pi/protocol.ts';
 import { piModelOf } from '../drivers/pi/models.ts';
 import { sessionModelOf } from '../drivers/pi/session-model.ts';
@@ -52,15 +53,13 @@ export function selectionFor(provider: ProviderDescriptor, accountId: AccountId,
 }
 
 /**
- * The pi account's models as image admission and the launch read them: the probe, or a list held while it refreshes,
- * else the list saved before a restart. Every probe saves its list, which holds only while pi's `models.json` does
- * (`readSavedCatalog`): without it, a list in memory may name a pair pi no longer has, and pi resolves the text.
- * Undefined for another protocol, whose driver reads its own.
+ * The pair a pi launch may name, with the file the catalog was read from. A turn can hold this across preparation
+ * or a reopen, so the driver checks the file again when it uses the list. Undefined for the other protocols.
  */
-export function piCatalogOf(core: Core, provider: ProviderDescriptor, accountId: AccountId): ModelInfo[] | null | undefined {
+export function piCatalogOf(core: Core, provider: ProviderDescriptor, accountId: AccountId): PiCatalog | null | undefined {
   if (provider.protocol !== 'pi') return undefined;
   const saved = readSavedCatalog(core, provider.id, accountId);
-  return saved === null ? null : probedModelsOf(provider.protocol, provider.id, accountId) ?? saved.models;
+  return saved?.piFile === undefined ? null : { models: saved.models, file: saved.piFile };
 }
 
 /**
@@ -80,13 +79,13 @@ export function imageInputModel(
    * For pi, the list a running turn was given (`piCatalogOf` then): its process runs the pair that list named, which
    * a refresh since does not move. Undefined reads the account's list now.
    */
-  launched?: readonly ModelInfo[] | null,
+  launched?: PiCatalog | null,
 ): ModelInfo | undefined {
   const pi = provider.protocol === 'pi';
   const wanted = model ?? (pi ? AGENT_OWN_MODEL : null);
   if (!wanted || !provider.capabilities.images) return undefined;
   const held = pi && launched !== undefined;
-  const probed = !pi ? null : held ? launched : probedModelsOf(provider.protocol, provider.id, accountId);
+  const probed = !pi ? null : held ? launched?.models ?? null : probedModelsOf(provider.protocol, provider.id, accountId);
   const saved = pi && !held && probed === null ? readSavedCatalog(core, provider.id, accountId) : null;
   const launch = piLaunchChoices(pi ? profileFor(provider)?.launch?.args ?? [] : []);
   const account = pi ? core.accounts.list().find(entry => entry.id === accountId) : undefined;
@@ -102,8 +101,10 @@ export function imageInputModel(
   // configuration folder inside the project: until a probe reads that file, pi alone tells.
   const textOnly = (entry: ModelInfo | undefined) => {
     if (!env || entry?.images !== false) return entry;
-    const file = join(piAgentDir(env, cwd ?? '/'), 'models.json');
+    const dir = piAgentDir(env, cwd ?? '/');
+    const file = join(dir, 'models.json');
     if (view.linked(file) || view.read(file) !== DISK_VIEW.read(file)) return undefined;
+    if (held) return piCatalogModels(launched, piModelsFile(dir)) === null ? undefined : entry;
     return readSavedCatalog(core, provider.id, accountId) === null ? undefined : entry;
   };
   const listed = (choice: string) => textOnly(held

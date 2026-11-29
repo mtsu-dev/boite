@@ -431,10 +431,11 @@ OpenCode's descriptor, with the `linux` and `macos` profiles, `shared` and
   marks it from that model, from `get_state` when the list leaves that model
   out (`drivers/pi/start-model.ts`). pi reads each model's inputs from
   `models.json` as it starts, so a list holds only for that file's content.
-  A list read while it changed marks no model text-only. Once it is written,
-  replaced or removed after the probe, the list in memory and the saved one
-  stop counting: the next probe reads again, a launch passes the model as text
-  for pi to resolve, and images go to pi. An edit's restore that would put
+  A probe discards its result when the file changes while it reads. Once the
+  file is written, replaced or removed, neither the saved list nor any list
+  held after a failed refresh applies. The next probe reads again. Until then,
+  a launch passes the model as text for pi to resolve, including a turn that
+  already captured the old list. An edit's restore that would put
   back another one in a configuration folder inside the project does the same,
   and a warm pi started on another file opens again before it takes an image. pi reads `<folder>/.pi/settings.json` over the
   account's `settings.json` only for a trusted folder: the profile's
@@ -442,7 +443,7 @@ OpenCode's descriptor, with the `linux` and `macos` profiles, `shared` and
   parent in the account's `trust.json`, else `defaultProjectTrust: "always"`; in
   RPC mode "ask" means no. Both files sit in the configuration folder of the
   environment the driver starts pi with (`PI_CODING_AGENT_DIR` from the core's
-  environment or the profile's, else `~/.pi/agent`); a relative folder is another
+  environment or the profile's, as a path or `file://` URL, else `~/.pi/agent`); a relative folder is another
   one in each folder pi starts in, so neither the probe's model nor its catalog
   says anything there, for a resumed session as for a new one, and pi decides;
   that catalog marks no model text-only either, since the folder's own
@@ -1893,9 +1894,10 @@ pi's RPC mode: JSON lines over the stdio of `pi --mode rpc`.
   are not drawn.
 - A new process takes a listed model as `--provider <provider> --model
   <provider>/<id>`, the pair the catalog names, which pi reads as that exact
-  pair rather than by a partial match, and the level as `--thinking`, never as a
-  `:<level>` tail pi could read as part of an id; a model no probe listed goes
-  as `--model` alone. The catalog is the one image admission reads: the probe,
+  pair rather than by a partial match. A model no probe listed goes as `--model`
+  alone. Titles and side questions pass their launch effort as `--thinking`.
+  Conversation turns apply the thread's effort over RPC before the prompt.
+  The catalog is the one image admission reads: the probe,
   the list held while it refreshes, else the list saved before a restart. With a
   relative configuration folder the probe read another folder's providers, so
   the model goes as `--model` alone there too. Titles, `/btw` and a contact
@@ -1910,11 +1912,29 @@ pi's RPC mode: JSON lines over the stdio of `pi --mode rpc`.
   where a switch would only reset pi's own level. pi matches `--model` without
   regard to case, so a launch where two ids differ only by it may start on the
   other one. Every process, a reopened one and a title or side question
-  included, then switches to the catalog's pair before its first prompt, and
-  sends again the level its launch asked for (the last valid `--thinking` as
-  pi's parser walks the arguments, the thread's effort or the profile's): `set_model` replaces it with the model's
-  own, and pi bounded the first one to the other model. A launch that asked for
-  none keeps the level pi picks on a switch, as when its user switches models.
+  included, then switches to the catalog's pair before its first prompt.
+  For conversation turns, only the profile supplies a launch `--thinking`.
+  The last valid one takes precedence over Pi's configured model and account
+  defaults. Without a launch effort, a corrected pair uses the level that
+  `get_state` reports after the model selection hooks, with the exact pair's
+  hook report as a fallback. Boite applies the thread's selected effort over
+  RPC on the final model. Pi's `model_select` hook supplies the current model's
+  effort scale, including when an extension selects the model. Boite reads the
+  hook report, state snapshots and model selection replies in their wire order.
+  Later Pi hook changes update the warm session's automatic effort. Boite's own effort writes
+  preserve that default for when the explicit selection is cleared. Boite
+  follows each sent setter's reply by RPC id, even if its local wait has ended.
+  Pi can emit the changes from several setters before sending their replies.
+  Boite keeps the batch until its replies settle, then matches echoes in send
+  order between each write and its reply. A later reply bounds an earlier
+  write whose reply is missing. A no-op emits no event. The level before each
+  change lets Boite recognize no-ops alongside native changes. A model
+  selection report establishes the new model's effort. Setters already sent
+  can still run on that model, using its supported levels.
+  Pi's effort events carry no source id. A hook selecting the same effective
+  level as a pending setter can look identical to that setter's echo. Titles and
+  side questions keep their launch effort and reapply it if `set_model`
+  changed the model.
   Every start also checks that pi lists the catalog's pair, even when pi
   reports it: for an id its provider no longer lists, pi runs a custom model of
   that id with another model's capabilities. A process that does not list it
@@ -1926,14 +1946,52 @@ pi's RPC mode: JSON lines over the stdio of `pi --mode rpc`.
   lists starts pi on a custom model of it, and the request fails. pi reads its models once, at
   start: a pair the catalog found since (a `models.json` edited after the
   launch) is not in the running process's listing, so a new process opens the
-  same session on it with `--provider` once the old one has exited (pi runs its
-  shutdown hooks first, and they may still write the session file), and only
-  pi itself stops, not what its tools left running. The listing is a control
+  same session on it with `--provider` once the old one has exited. Boite ends
+  pi's input so its shutdown hooks can finish writing the session file on
+  every platform. The listing is a control
   read, bounded like `get_state`; `set_model` and `set_thinking_level`, which pi
-  answers after its `model_select` hooks, are bounded by the stop deadline, and
-  one unanswered fails the turn and drops the process. A stop or a close meanwhile
-  drops the session as during a cold start, without waiting for that exit: the
-  old process goes down with the thread's processes. The thread's next pi
+  answers after its `model_select` hooks, are bounded by the stop deadline during
+  setup. An unanswered setup command fails the turn and drops the process. On a running
+  turn, the core cancels an unanswered effort change after three seconds. A later
+  selection can reapply the last confirmed level if pi applied the expired change.
+  Live changes made during preparation keep the latest selection until the final
+  peer is ready. The three-second write deadline starts when the core sends the
+  change. Before the first prompt, Boite reads the latest setting for the turn's
+  model and account, then records the applied effort and updates the transcript
+  divider when it sends the prompt.
+  If a newer choice replaces a write in flight, Boite cancels the wait and sends
+  the new choice in RPC order within the original setup deadline. A refusal fails
+  the turn while the refused effort is still selected.
+  Boite records the native level at startup and after a warm model switch.
+  Its startup extension uses Pi's CLI model resolver to tell an effort suffix
+  from a literal or partial model match. The same explicit level is used if
+  Boite must align Pi to the exact catalog model.
+  On a resumed launch without an explicit profile effort, Boite's first Pi
+  extension restores the loaded model's default from Pi's effective settings.
+  Pi dispatches `session_start` in extension load order, so later hooks see that
+  default and can choose another level. Boite restores a known native level
+  before a warm switch if an earlier Boite choice is still applied. A model
+  without a configured level can inherit the current one. Boite processes
+  `get_state` replies and Pi effort events in their arrival order. If a reply
+  times out, Boite uses the exact pair's latest report or applies an explicit
+  choice. Pi emits no model selection event when `set_model` names
+  the already active pair. Boite confirms a return to the default only when
+  it knows which level to restore.
+  A stop or a close meanwhile ends the turn's wait as during a cold start. If the
+  old process stays alive past the shutdown grace period, Boite stops its process
+  subtree. If reopening is abandoned or fails, Boite stops the tool processes
+  identified under the old pi before EOF, after it exits. A successful ordinary
+  reopen defers cleanup of those captured tools until the session closes.
+  The orphan sweep can still stop tools whose parent exited, especially on Windows
+  where native job events track descendants. On macOS, the capture
+  follows current parent links, so tools reparented before the capture are outside
+  its scope. A planned protected reopen stops admitting calls to the old channel
+  and gives Bun up to the stop deadline to drain it. Bun's graceful stop
+  waits for accepted handlers to return and lets the connection send their responses.
+  The stop promise does not confirm the client received the whole response body.
+  An expired drain revokes the capability before waiting for the old process to exit.
+  Losing the channel with a tool pending also revokes the captured capability.
+  The thread's next pi
   process, whatever closed the last one, a session closed before it launched
   pi included, starts only once every earlier process has exited; one still
   running at the stop deadline fails the turn that would open it, and a stop
@@ -1942,7 +2000,9 @@ pi's RPC mode: JSON lines over the stdio of `pi --mode rpc`.
   it without a run), waits for the next turn: the process may still be replaced
   or fail its switch, and pi would open a run of its own for it. Images steered into a running turn are checked
   against the list that turn was given, the one its process runs, not a list
-  refreshed since.
+  refreshed since. A protected process reads a private copy of the model
+  configuration. An edit to its source opens a new process before the next prompt.
+  The catalog can name a pair only if it matches the source bytes used for the new copy.
 - Before a prompt with images of its own, the driver asks pi (`get_state`)
   whether the model it runs reads them: admission checked the list the turn
   was sent under, and a later attempt may run another pair. When the catalog

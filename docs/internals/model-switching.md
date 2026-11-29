@@ -342,7 +342,9 @@ The line is a field of the turn (`turns.switched`, schema 51), not a message.
 No agent reads it, a transfer's excerpts never hold it, message counts and
 `threads.get` paging do not move, and every client reads it with the turn:
 after a reload, a core restart and on a paired device (`turn.started`, then
-`turn.switched` when the detail below lands).
+`turn.switched` when preparation changes the divider). When Pi applies a new
+effort before the first prompt, the same event updates the effort and the
+divider together. A `null` divider in `turn.switched` removes it.
 
 When the account changed, the line says the context was handed over and
 unfolds on what went. `handover.session` is `fresh` for a new session and

@@ -26,11 +26,6 @@ export function createPiDriver(): Driver {
     const dir = piAgentDir(env, ctx.cwd);
     return () => modelsFileStamp(dir);
   });
-  // The core's catalog, the one image admission reads, names a launch's pair only where pi reads the same configuration
-  // folder: a relative one is another one in each folder pi starts in, so there the model goes as its text and pi resolves it.
-  const catalog = (ctx: { accountEnv: Record<string, string>; catalog?: readonly ModelInfo[] | null }) =>
-    piAgentDirFollowsCwd(agentEnv(ctx.accountEnv)) ? null : ctx.catalog ?? null;
-
   function acquire(ctx: SessionContext): PiSession {
     const threadId = ctx.thread.id;
     const warmMs = Math.max(0, ctx.warmProcessMinutes) * MINUTE_MS;
@@ -52,7 +47,7 @@ export function createPiDriver(): Driver {
         sessions.ended(threadId, ended);
         exits.set(threadId, ended.gone);
         void ended.gone.then(() => { if (exits.get(threadId) === ended.gone) exits.delete(threadId); });
-      }, compaction, catalog, exits.get(threadId));
+      }, compaction, exits.get(threadId));
       sessions.current.set(threadId, session);
     }
     const running = session;
@@ -61,8 +56,8 @@ export function createPiDriver(): Driver {
   }
 
   return {
-    title: ctx => title(ctx, catalog(ctx)),
-    sideQuestion: ctx => sideQuestion(ctx, catalog(ctx)),
+    title,
+    sideQuestion,
     forkSession,
     prepare: (ctx, options) => acquire(ctx).prepare(ctx, options?.forTurn),
     setViewed: sessions.setViewed,
@@ -87,8 +82,9 @@ export function createPiDriver(): Driver {
       running.attach(turn, warmMs);
       return {
         done: turn.done,
+        settingsReady: turn.settingsReady,
         steer: (message, attachments, onAccepted, signal) => running.steer(turn, message, attachments, onAccepted, signal),
-        applySettings: change => running.applySettings(turn, change),
+        applySettings: (change, signal) => running.applySettings(turn, change, signal),
         stop: (): void => {
           running.stopTurn(turn);
         },

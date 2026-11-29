@@ -1,17 +1,22 @@
-import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { TOOL_FREE_CONTEXT } from '@boite/contracts';
 import type { FileAttachment, ImageAttachment, MessagePart, ModelInfo, RpcEvents, RpcParams, Settings } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import type { SharedAccess } from '../src/contacts/access-policy.ts';
-import { forgetProbes, getDriver, probedModelsOf } from '../src/drivers/index.ts';
+import { forgetProbes, getDriver, holdModels, probedModelsOf } from '../src/drivers/index.ts';
+import { unavailable } from '../src/errors.ts';
+import { removeDir } from '../src/fs-retry.ts';
+import { linuxStartKey } from '../src/platform/linux-load.ts';
 import { setPiReadDeadlineForTests, setPiStopDeadlineForTests } from '../src/drivers/pi/session.ts';
 import { piArgs } from '../src/drivers/pi/args.ts';
+import { piPathFollowsCwd } from '../src/drivers/pi/mapping.ts';
 import { piProfileArgs, piProfilePins } from '../src/drivers/pi/models.ts';
 import { folderExtends, folderStartModel, piLaunchChoices } from '../src/drivers/pi/start-model.ts';
+import { LIVE_SETTINGS_TIMEOUT_MS } from '../src/drivers/types.ts';
 import { diskView } from '../src/threads/checkpoint-files.ts';
 import { forgetSavedCatalog, readSavedCatalog } from '../src/providers/saved-catalogs.ts';
 import { BACKGROUND_COMPACT } from '../src/threads/background-compact.ts';
@@ -24,6 +29,15 @@ import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider }
 
 /** The fake pi in RPC mode: a real JSON-lines process over stdio, run by bun. */
 const FAKE_AGENT = fileURLToPath(new URL('./fixtures/pi-agent.ts', import.meta.url));
+
+test('a Windows Pi catalog can only be shared for paths that name their drive or share', () => {
+  for (const path of ['config', 'C:config', '\\config', '/config']) {
+    expect(piPathFollowsCwd(path, 'win32')).toBe(true);
+  }
+  for (const path of ['C:\\config', 'C:/config', '\\\\server\\share\\config']) {
+    expect(piPathFollowsCwd(path, 'win32')).toBe(false);
+  }
+});
 
 test('pi subagent extension calls reach the native team through the real protocol', async () => {
   const { client, threadId } = await startThread();
@@ -608,6 +622,124 @@ test('a text-only pi model refuses images on start and steer and still accepts f
   expect(probes()).toBe(read + 1);
 });
 
+test('a pi probe discards its list when models.json changes before it answers', async () => {
+  const client = await startCore();
+  const { accountId } = await piAccount(client);
+  const providerId = 'pi-fake';
+  const { core } = harness!;
+  const modelsFile = join(process.env['PI_CODING_AGENT_DIR']!, 'models.json');
+  mkdirSync(dirname(modelsFile), { recursive: true });
+  writeFileSync(modelsFile, '{}');
+  await client.call('providers.probe', { providerId, accountId });
+  // The fake process removes the file on its first RPC, after it took its model list at startup.
+  process.env['PI_FAKE_STATE_REMOVES'] = modelsFile;
+  const refresh = await rejection(client.call('providers.probe', { providerId, accountId, refresh: true }));
+  expect(refresh.reason).toMatchObject({ rpc: { message: expect.stringContaining('models.json changed') } });
+  expect(readSavedCatalog(core, providerId, accountId)).toBeNull();
+  expect(selection.piCatalogOf(core, core.providers.require(providerId), accountId)).toBeNull();
+  delete process.env['PI_FAKE_STATE_REMOVES'];
+  const answer = await client.call('providers.probe', { providerId, accountId });
+  expect(readSavedCatalog(core, providerId, accountId)?.probedAt).toBe(answer.probedAt);
+});
+
+test('a failed pi refresh keeps the list only while its models.json still matches', async () => {
+  process.env['PI_FAKE_LITERAL'] = '1';
+  const client = await startCore();
+  const { accountId } = await piAccount(client);
+  const providerId = 'pi-fake';
+  const modelsFile = join(process.env['PI_CODING_AGENT_DIR']!, 'models.json');
+  mkdirSync(dirname(modelsFile), { recursive: true });
+  const list = () => client.call('providers.probe', { providerId, accountId });
+  const original = await list();
+  expect(original.models.find(row => row.id === 'fake-a/team/base')?.name).toBe('Fake-a/team / Fake Base');
+  const failure = spyOn(getDriver('pi'), 'probe').mockRejectedValueOnce(unavailable('pi did not list its models'));
+  try {
+    expect((await rejection(client.call('providers.probe', { providerId, accountId, refresh: true }))).reason)
+      .toMatchObject({ rpc: { message: expect.stringContaining('pi did not list its models') } });
+  } finally {
+    failure.mockRestore();
+  }
+  expect(await list()).toEqual(original);
+  writeFileSync(modelsFile, '{}');
+  expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
+  process.env['PI_FAKE_NO_TEAM'] = '1';
+  expect((await list()).models.find(row => row.id === 'fake-a/team/base')?.name).toBe('Fake-a / Fake Team Base');
+  rmSync(modelsFile);
+  expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
+});
+
+test.each([undefined, 'fake-a/team/base'])('a full pi probe without refresh (model %s) retires a list held after a failed refresh on restart', async model => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'boite-pi-restart-'));
+  process.env['PI_FAKE_LITERAL'] = '1';
+  const providerId = 'pi-fake';
+  try {
+    const first = await startCore(undefined, dataDir);
+    const { accountId } = await piAccount(first);
+    const params = { providerId, accountId };
+    const original = await first.call('providers.probe', params);
+    await stopCore();
+    const second = await startCore(undefined, dataDir);
+    const failure = spyOn(getDriver('pi'), 'probe').mockRejectedValue(unavailable('pi did not list its models'));
+    try {
+      expect(await second.call('providers.probe', params)).toEqual(original);
+      expect((await rejection(second.call('providers.probe', { ...params, refresh: true }))).reason)
+        .toMatchObject({ rpc: { message: expect.stringContaining('pi did not list its models') } });
+    } finally { failure.mockRestore(); }
+    expect(probedModelsOf('pi', providerId, accountId)).toEqual(original.models);
+
+    const modelsFile = join(process.env['PI_CODING_AGENT_DIR']!, 'models.json');
+    mkdirSync(dirname(modelsFile), { recursive: true });
+    writeFileSync(modelsFile, '{}');
+    process.env['PI_FAKE_NO_TEAM'] = '1';
+    const updated = await second.call('providers.probe', {...params, model});
+    expect(updated.models.find(row => row.id === 'fake-a/team/base')?.name).toBe('Fake-a / Fake Team Base');
+    // The new catalog has the other stamp. Returning to the first stamp cannot bring back the retired list.
+    rmSync(modelsFile);
+    expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
+  } finally {
+    await stopCore();
+    await removeDir(dataDir);
+  }
+});
+
+test('a stale held model list does not block a valid replacement', () => {
+  const providerId = 'pi-fixture';
+  const accountId = 'synthetic-account';
+  const original = [{id: 'fixture/initial', name: 'Initial'}];
+  const latest = [{id: 'fixture/current', name: 'Current'}];
+  try {
+    holdModels(providerId, accountId, original, () => false);
+    holdModels(providerId, accountId, latest, () => true);
+    expect(probedModelsOf('pi', providerId, accountId)).toEqual(latest);
+  } finally {
+    forgetProbes({providerId, accountId});
+  }
+});
+
+test('a rejected Pi probe does not cache a list read after the catalog provenance changed', async () => {
+  const client = await startCore();
+  const {accountId} = await piAccount(client);
+  const providerId = 'pi-fake';
+  const {core} = harness!;
+  const file = join(process.env['PI_CODING_AGENT_DIR']!, 'models.json');
+  mkdirSync(dirname(file), {recursive: true});
+  writeFileSync(file, '{"marker":"initial"}');
+  const getEnv = core.accounts.accountEnv.bind(core.accounts);
+  const changed = spyOn(core.accounts, 'accountEnv').mockImplementationOnce((...args) => {
+    writeFileSync(file, '{"marker":"replacement"}');
+    return getEnv(...args);
+  });
+  try {
+    const refused = await rejection(client.call('providers.probe', {providerId, accountId}));
+    expect(refused.reason).toMatchObject({rpc: {message: expect.stringContaining('models.json changed')}});
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
+    expect(readSavedCatalog(core, providerId, accountId)).toBeNull();
+  } finally {
+    changed.mockRestore();
+  }
+});
+
 test('input steered into a turn is checked against the model that turn runs on', async () => {
   process.env['PI_FAKE_LITERAL'] = '1';
   const { client, threadId } = await startThread(undefined, 'fake-a/smart');
@@ -651,18 +783,33 @@ afterEach(async () => {
   delete process.env['PI_CODING_AGENT_DIR'];
   delete process.env['PI_FAKE_VIRTUAL'];
   delete process.env['PI_FAKE_LITERAL'];
+  delete process.env['PI_FAKE_PARTIAL_SUFFIX'];
   delete process.env['PI_FAKE_SHADOW'];
   delete process.env['PI_FAKE_NO_TEAM'];
   delete process.env['PI_FAKE_PLAIN_IMAGES'];
   delete process.env['PI_FAKE_SLOW_EXIT'];
   delete process.env['PI_FAKE_SLOW_STATE'];
+  delete process.env['PI_FAKE_SLOW_EFFORT'];
+  delete process.env['PI_FAKE_EFFORT_ACK_ORDER'];
+  delete process.env['PI_FAKE_TEXT_ONLY_SMART'];
+  delete process.env['PI_FAKE_LATE_MODEL_REPORT'];
+  delete process.env['PI_FAKE_EFFORT_DEFAULTS'];
+  delete process.env['PI_FAKE_AFTER_MODEL_EFFORT'];
+  delete process.env['PI_FAKE_STARTUP_EFFORT'];
+  delete process.env['PI_FAKE_STARTUP_EFFORT_FROM'];
+  delete process.env['PI_FAKE_DURING_MODEL_STATE_EFFORT'];
+  delete process.env['PI_FAKE_MODEL_STATE_ORDER'];
+  delete process.env['PI_FAKE_PERSIST_EFFORT'];
+  delete process.env['PI_FAKE_REFUSE_EFFORT'];
+  delete process.env['PI_FAKE_REFUSE_STATE'];
+  delete process.env['PI_FAKE_INHERIT_EFFORT'];
   delete process.env['PI_FAKE_SILENT'];
   delete process.env['PI_FAKE_END_ON_STATE'];
   if (open !== null) await open.stop();
 });
 
-async function startCore(settings?: Partial<Settings>): Promise<CoreClient> {
-  const started = await startTestCore(settings === undefined ? {} : { settings });
+async function startCore(settings?: Partial<Settings>, dataDir?: string): Promise<CoreClient> {
+  const started = await startTestCore({ settings, dataDir });
   harness = started;
   logFile = join(started.dataDir, 'pi-fake.log');
   // `spawnChild` gets `process.env` plus the account environment, so this is
@@ -962,6 +1109,8 @@ test.each([
   { args: ['--provider', 'fake-b', '--append-system-prompt', '--model'], expected: '--provider with a --model, or neither' },
   { args: ['--model', 'fake-b/plain', '--append-system-prompt'], expected: 'a value after --append-system-prompt' },
   { args: ['--mode', 'rpc', '--'], expected: 'no --' },
+  { args: ['--', '--session'], expected: 'no --', at: 0 },
+  { args: ['--', '--api-key', 'ignored'], expected: 'no --', at: 0 },
   { args: ['--append-system-prompt', '--provider'], expected: null },
   { args: ['--append-system-prompt', '--api-key'], expected: null },
   // Boite gives each launch its session: pi exits on --session-id beside these, or loses the transcript.
@@ -970,11 +1119,12 @@ test.each([
   { args: ['--session', 'old.jsonl'], expected: 'no --session: Boite opens and resumes each thread\'s session itself' },
   { args: ['--no-session'], expected: 'no --no-session: Boite opens and resumes each thread\'s session itself' },
   { args: ['--append-system-prompt', '--continue'], expected: null },
-])('a pi profile $args is refused when pi would exit on it or read a Boite argument as its value', async ({ args, expected }) => {
+])('a pi profile $args is refused when pi would exit on it or read a Boite argument as its value', async ({ args, expected, at }) => {
   const client = await startCore();
   const { accountId } = await piAccount(client);
   const descriptorFile = join(harness!.dataDir, 'providers', 'pi-fake.json');
   const descriptor = JSON.parse(readFileSync(descriptorFile, 'utf8')) as { profiles: Record<string, { launch: { args: string[] } }> };
+  const argumentIndex = at === undefined ? null : Object.values(descriptor.profiles)[0]!.launch.args.length + at;
   for (const profile of Object.values(descriptor.profiles)) profile.launch.args.push(...args);
   writeFileSync(descriptorFile, JSON.stringify(descriptor));
   const { rejected } = await client.call('providers.reload', {});
@@ -982,7 +1132,10 @@ test.each([
   if (expected === null) {
     expect(rejected).toEqual([]);
     expect((await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true })).models.length).toBeGreaterThan(0);
-  } else expect(rejected).toEqual([expect.objectContaining({ field: expect.stringMatching(/^profiles\.\w+\.launch\.args\[\d+\]$/), expected })]);
+  } else {
+    const field = argumentIndex === null ? /^profiles\.\w+\.launch\.args\[\d+\]$/ : new RegExp(`^profiles\\.\\w+\\.launch\\.args\\[${argumentIndex}\\]$`);
+    expect(rejected).toEqual([expect.objectContaining({ field: expect.stringMatching(field), expected })]);
+  }
 });
 
 test('a pi profile with --api-key is refused with its field and what to use instead, its key never echoed', async () => {
@@ -1391,19 +1544,20 @@ describe('pi driver', () => {
     expect(existsSync(expected)).toBe(true);
   });
 
-  test('the model and the effort ride on the command line, as pi takes them', async () => {
+  test('the model goes on the command line and the explicit effort reaches the first prompt', async () => {
     process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = '{"defaultThinkingLevel":"low"}';
     const { client, threadId } = await startThread(undefined, 'anthropic/claude-sonnet-5', 'high');
-    await runTurn(client, threadId, 'first');
-    // A model no probe listed goes as its text; the level as `--thinking`, never a `:high` tail pi may read as an id.
-    expect(argvLines()[0]).toContain('model=anthropic/claude-sonnet-5 provider= thinking=high');
+    await runTurn(client, threadId, '[read-effort]');
+    // A model no probe listed goes as its text, without a `:high` tail pi may read as an id.
+    expect(argvLines()[0]).toContain('model=anthropic/claude-sonnet-5 provider= thinking=');
     // A listed model goes as its exact pair: `fake-a/smart` with `high` is not the text-only `fake-a` + `smart:high`,
     // and `fake-a/team/base` is `base` on `fake-a/team`, the pair the catalog keeps.
     const { accountId } = harness!.core.threads.require(threadId);
     await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
-    for (const [model, line] of [['fake-a/smart', 'model=fake-a/smart provider=fake-a thinking=high'], ['fake-a/team/base', 'model=fake-a/team/base provider=fake-a/team thinking=high']] as const) {
+    for (const [model, line] of [['fake-a/smart', 'model=fake-a/smart provider=fake-a thinking='], ['fake-a/team/base', 'model=fake-a/team/base provider=fake-a/team thinking=']] as const) {
       const id = await piThread(client, model, 'high');
-      await runTurn(client, id, 'first');
+      await runTurn(client, id, '[read-effort]');
       expect(argvLines().find(entry => entry.startsWith(`argv sessionId=${harness!.core.threads.require(id).sessionId} `))).toContain(line);
     }
     // A thread made before a restart runs before the next probe on the list saved before, as image admission does.
@@ -1414,10 +1568,10 @@ describe('pi driver', () => {
       await client.call('threads.subscribe', { threadId: id });
       if (restart) forgetProbes({ providerId: 'pi-fake', accountId });
       if (restart) expect(probedModelsOf('pi', 'pi-fake', accountId)).toBeNull();
-      await runTurn(client, id, 'first');
+      await runTurn(client, id, '[read-effort]');
       return argvLines().find(entry => entry.startsWith(`argv sessionId=${harness!.core.threads.require(id).sessionId} `)) ?? '';
     };
-    expect(await onAccount('fake-a/team/base', true)).toContain('model=fake-a/team/base provider=fake-a/team thinking=high');
+    expect(await onAccount('fake-a/team/base', true)).toContain('model=fake-a/team/base provider=fake-a/team thinking=');
     // That list holds for the configuration folder pi read it in: another one, which the core's own environment may
     // name after a restart, sets it aside until a probe reads that folder.
     expect(readSavedCatalog(harness!.core, 'pi-fake', accountId)).not.toBeNull();
@@ -1432,7 +1586,8 @@ describe('pi driver', () => {
     expect((await client.call('providers.reload', {})).rejected).toEqual([]);
     await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
     // On the probed account itself: `piThread` would rewrite the descriptor and add an unprobed account.
-    expect(await onAccount('fake-a/smart')).toContain('model=fake-a/smart provider= thinking=high');
+    expect(await onAccount('fake-a/smart')).toContain('model=fake-a/smart provider= thinking=');
+    expect(fakeLog().split('\n').filter(line => line.startsWith('prompt effort '))).toEqual(Array<string>(5).fill('prompt effort high'));
   });
 
   test('a conversation that must run no tool starts pi with none, and no extension, context file, skill or template', async () => {
@@ -1748,9 +1903,10 @@ describe('pi driver', () => {
     expect(thread.effort).toBe('high');
 
     await client.call('threads.subscribe', { threadId: thread.id });
-    await runTurn(client, thread.id, 'first');
+    await runTurn(client, thread.id, '[read-effort]');
     const turnProcess = argvLines().find(line => line.startsWith(`argv sessionId=${harness!.core.threads.require(thread.id).sessionId} `));
-    expect(turnProcess).toContain('model=fake-a/quick provider=fake-a thinking=high');
+    expect(turnProcess).toContain('model=fake-a/quick provider=fake-a thinking=');
+    expect(fakeLog()).toContain('prompt effort high');
   });
 
   test('a 529 that pi retried by itself ends the turn done, with no error card', async () => {
@@ -1950,7 +2106,7 @@ describe('pi driver', () => {
     });
     const threadId = created.id;
     await client.call('threads.subscribe', { threadId });
-    await runTurn(client, threadId, 'first');
+    await runTurn(client, threadId, '[read-effort]');
     // The title's one-shot pi writes the same log: it ends first, so the warm process's commands read in order.
     await waitFor(() => harness!.core.threads.require(threadId).titleSource === 'agent');
     await client.call('threads.update', { threadId, effort: 'high' });
@@ -1959,9 +2115,10 @@ describe('pi driver', () => {
     await runTurn(client, threadId, 'third');
     const turnProcesses = argvLines().filter((line) => !line.includes('sessionId= '));
     expect(turnProcesses).toHaveLength(1);
-    expect(turnProcesses[0]).toContain('model=fake-a/smart provider=fake-a thinking=low');
+    expect(turnProcesses[0]).toContain('model=fake-a/smart provider=fake-a thinking=');
+    expect(fakeLog()).toContain('prompt effort low');
     expect(fakeLog()).toContain('level high\n');
-    expect(fakeLog()).toContain('model fake-a quick\nset_thinking_level\nlevel high\n');
+    expect(fakeLog()).toContain('model fake-a quick\nget_state\nset_thinking_level\nlevel high\n');
     // pi's listing names the pair of a text two pairs spell: `base` on `fake-a/team`, as at a cold start.
     await client.call('threads.update', { threadId, model: 'fake-a/team/base', effort: 'high' });
     await runTurn(client, threadId, 'fourth');
@@ -1976,26 +2133,808 @@ describe('pi driver', () => {
     expect(fakeLog()).toContain('model fake-a team/base\n');
   });
 
+  test.each([
+    { source: 'account', settings: {defaultThinkingLevel: 'low'}, native: 'low' },
+    { source: 'model', settings: {defaultThinkingLevel: 'low', modelThinkingLevels: {'fake-a/smart': 'minimal'}}, native: 'minimal' },
+  ])('Pi restores the $source default before the first prompt when explicit effort is cleared at startup', async ({settings, native}) => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_SLOW_STATE'] = '600';
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = JSON.stringify(settings);
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'high');
+    const { finished } = await startTurn(client, threadId, '[read-effort]', 15_000);
+    await waitFor(() => fakeLog().includes('get_state\nstate asked\n'));
+    expect(fakeLog()).not.toContain('prompt effort');
+    await client.call('threads.update', { threadId, effort: null });
+    expect(await finished).toMatchObject({ status: 'done' });
+    expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual([`prompt effort ${native}`]);
+    await runTurn(client, threadId, '[read-effort]');
+    expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual([`prompt effort ${native}`, `prompt effort ${native}`]);
+  }, 15_000);
+
+  test('a reopened Pi uses the model default after Boite clears a persisted RPC effort', async () => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_PERSIST_EFFORT'] = '1';
+    process.env['PI_FAKE_SLOW_STATE'] = '250';
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = '{"defaultThinkingLevel":"low","modelThinkingLevels":{"fake-a/smart":"minimal"}}';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 }, 'fake-a/smart', 'high');
+    await runTurn(client, threadId, '[read-effort]');
+    const transcript = piSessionFile(threadId);
+    const original = readFileSync(transcript, 'utf8');
+    expect(original).toContain('"thinkingLevel":"high"');
+    expect(fakeLog()).toContain('level high\n');
+    const reads = countLines('state asked');
+    const { finished } = await startTurn(client, threadId, '[read-effort]', 15_000);
+    await waitFor(() => countLines('state asked') > reads);
+    await client.call('threads.update', { threadId, effort: null });
+    expect(await finished).toMatchObject({ status: 'done', execution: { effort: null } });
+    await runTurn(client, threadId, '[read-effort]');
+    const sessionId = (await client.call('threads.get', { threadId })).sessionId;
+    expect(argvLines().filter(line => line.startsWith(`argv sessionId=${sessionId} `))).toHaveLength(3);
+    expect(piSessionFile(threadId)).toBe(transcript);
+    expect(readFileSync(transcript, 'utf8').startsWith(original)).toBe(true);
+    expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual(['prompt effort high', 'prompt effort minimal', 'prompt effort minimal']);
+  }, 15_000);
+
+  test.each([true, false])('Pi fails a refused startup effort only when it is still selected (cleared %s)', async cleared => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_SLOW_STATE'] = '600';
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = '{"defaultThinkingLevel":"low"}';
+    process.env['PI_FAKE_REFUSE_EFFORT'] = 'high';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'high');
+    const { finished } = await startTurn(client, threadId, '[read-effort]', 15_000);
+    await waitFor(() => fakeLog().includes('get_state\nstate asked\n'));
+    if (cleared) {
+      await client.call('threads.update', { threadId, effort: null });
+      expect(await finished).toMatchObject({ status: 'done', execution: { effort: null } });
+      await runTurn(client, threadId, '[read-effort]');
+      expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual(['prompt effort low', 'prompt effort low']);
+      expect(fakeLog()).not.toContain('refused effort');
+    } else {
+      expect(await finished).toMatchObject({ status: 'error', error: 'synthetic high effort refusal' });
+      expect(fakeLog()).toContain('refused effort high');
+      expect(fakeLog()).not.toContain('prompt effort');
+    }
+  }, 15_000);
+
+  test.each(['ready', 'slow', 'stopped', 'failed'] as const)('Pi handles effort updates during cold startup (%s)', async outcome => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_SLOW_STATE'] = outcome === 'slow' ? '3800' : '600';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart');
+    const refusal = join(harness!.dataDir, 'refuse-state');
+    process.env['PI_FAKE_REFUSE_STATE'] = refusal;
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 15_000);
+    const turn = await client.call('turns.start', { threadId, prompt: '[read-effort]' });
+    await waitFor(() => fakeLog().includes('get_state\nstate asked\n'));
+    expect(fakeLog()).not.toContain('prompt effort');
+
+    if (outcome !== 'slow') await client.call('threads.update', { threadId, effort: 'high' });
+    await client.call('threads.update', { threadId, effort: 'low' });
+    if (outcome === 'stopped') await client.call('turns.stop', { threadId });
+    if (outcome === 'failed') writeFileSync(refusal, '');
+    const result = await finished;
+    const writes = fakeLog().match(/^(?:level|prompt effort) .*$/gm) ?? [];
+    const opens = outcome === 'ready' || outcome === 'slow';
+    if (opens) {
+      expect(result.status).toBe('done');
+      expect(writes).toEqual(['level low', 'prompt effort low']);
+    } else {
+      if (outcome === 'stopped') expect(result.status).toBe('stopped');
+      else expect(result).toMatchObject({ status: 'error', error: 'synthetic get_state refusal' });
+      expect(writes).toEqual([]);
+    }
+    expect(harness!.core.journal.getTurn(turn.id)?.execution?.effort).toBe(opens ? 'low' : null);
+  }, 15_000);
+
+  test('the first prompt takes a live effort queued during long warm preparation', async () => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_SLOW_STATE'] = '3800';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart');
+    await runTurn(client, threadId, 'Warm up');
+    await client.call('threads.update', { threadId, model: 'fake-a/quick' });
+    const { finished } = await startTurn(client, threadId, '[read-effort]', 15_000);
+    await waitFor(() => fakeLog().includes('model fake-a quick\nget_state\nstate asked\n'));
+    await client.call('threads.update', { threadId, effort: 'low' });
+
+    expect(await finished).toMatchObject({ status: 'done' });
+    expect(fakeLog().match(/^(?:level|prompt effort) .*$/gm)).toEqual(['level low', 'prompt effort low']);
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+  }, 20_000);
+
+  test('a Pi turn joining a prepared launch after model alignment started takes the live effort', async () => {
+    process.env['PI_FAKE_CASE'] = 'reasoning';
+    try {
+      const client = await startCore({ warmProcessMinutes: 5 });
+      const { projectId, accountId } = await piAccount(client);
+      await client.call('providers.probe', { providerId: 'pi-fake', accountId });
+      process.env['PI_FAKE_SLOW_STATE'] = '800';
+      const { id: threadId } = await client.call('threads.create', { projectId, accountId, providerId: 'pi-fake', title: 'Prepared', model: 'fake-b/plain' });
+      await client.call('threads.focus', { threadId, protectedThreadIds: [threadId] });
+      await waitFor(() => fakeLog().includes('model fake-b plain\nget_state\nstate asked'));
+      expect(countLines('prompt')).toBe(0);
+
+      const { finished } = await startTurn(client, threadId, '[read-effort]', 10_000);
+      await client.call('threads.update', { threadId, effort: 'low' });
+      expect(await finished).toMatchObject({ status: 'done', execution: { effort: 'low' } });
+      expect(fakeLog()).toContain('prompt on fake-b/plain low');
+      expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+    } finally {
+      delete process.env['PI_FAKE_CASE'];
+    }
+  });
+
+  test.each(['coalesced', 'responded', 'unanswered', 'stopped'] as const)('the first prompt on a warm model waits for the latest live effort (%s)', async outcome => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_SLOW_STATE'] = '600';
+    if (outcome === 'responded') process.env['PI_FAKE_SLOW_EFFORT'] = '500';
+    const silent = join(tmpdir(), `pi-prompt-effort-${process.pid}-${Date.now()}`);
+    process.env['PI_FAKE_SILENT'] = silent;
+    if (outcome === 'unanswered') setPiStopDeadlineForTests(400);
+    try {
+      const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart');
+      await runTurn(client, threadId, 'Warm up');
+      await client.call('threads.update', { threadId, model: 'fake-a/quick' });
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, 15_000);
+      await client.call('turns.start', { threadId, prompt: '[slow] [read-effort]' });
+      await waitFor(() => fakeLog().includes('model fake-a quick\nget_state\nstate asked\n'));
+      if (outcome === 'unanswered') writeFileSync(silent, 'set_thinking_level');
+      await client.call('threads.update', { threadId, effort: 'high' });
+      if (outcome === 'responded') await waitFor(() => fakeLog().includes('level high'));
+      if (outcome === 'unanswered') {
+        await waitFor(() => fakeLog().includes('unanswered effort high'));
+        rmSync(silent);
+      }
+      await client.call('threads.update', { threadId, effort: 'low' });
+      if (outcome !== 'stopped') await waitFor(() => fakeLog().includes('waiting for abort'));
+      await client.call('turns.stop', { threadId });
+      expect(await finished).toMatchObject({ status: 'stopped' });
+      const writes = fakeLog().match(/^(?:unanswered effort|level|prompt effort) .*$/gm) ?? [];
+      if (outcome === 'stopped') expect(writes).toEqual([]);
+      else if (outcome === 'coalesced') expect(writes).toEqual(['level low', 'prompt effort low']);
+      else expect(writes).toEqual([outcome === 'unanswered' ? 'unanswered effort high' : 'level high', 'level low', 'prompt effort low']);
+    } finally {
+      setPiStopDeadlineForTests(null);
+      rmSync(silent, { force: true });
+    }
+  }, 15_000);
+
+  test.each([false, true])('a warm model without an effort default inherits the previous native effort (unanswered %s)', async unanswered => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_INHERIT_EFFORT'] = '1';
+    process.env['PI_FAKE_SLOW_STATE'] = '80';
+    const silent = join(tmpdir(), `pi-inherit-effort-${process.pid}-${Date.now()}`);
+    const endOnState = silent + '-settle';
+    process.env['PI_FAKE_SILENT'] = silent;
+    process.env['PI_FAKE_END_ON_STATE'] = endOnState;
+    setPiStopDeadlineForTests(250);
+    try {
+      const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart');
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+      const started = await client.call('turns.start', { threadId, prompt: '[slow] [read-effort]' });
+      await waitFor(() => fakeLog().includes('waiting for abort'));
+      const { core } = harness!;
+      const handle = core.threads.runner.handles.get(threadId)!;
+      const apply = handle.applySettings!;
+      let refusal: unknown;
+      handle.applySettings = (change, signal) => apply(change, signal).catch(error => { refusal = error; throw error; });
+      if (unanswered) writeFileSync(silent, 'set_thinking_level');
+      await client.call('threads.update', { threadId, effort: 'high' });
+      if (unanswered) {
+        await waitFor(() => refusal !== undefined);
+        expect(fakeLog()).toContain('unanswered effort high');
+        rmSync(silent);
+      } else await waitFor(() => core.journal.getTurn(started.id)?.execution?.effort === 'high');
+      writeFileSync(endOnState, '');
+      const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
+      expect(await handle.steer!('Use this', [image])).toBe(false);
+      expect(await finished).toMatchObject({ status: 'done' });
+      await client.call('threads.update', { threadId, model: 'fake-a/quick', effort: null });
+      await runTurn(client, threadId, '[read-effort]');
+      expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual(['prompt effort medium', 'prompt effort medium']);
+      expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+    } finally {
+      setPiStopDeadlineForTests(null);
+      rmSync(silent, { force: true });
+      rmSync(endOnState, { force: true });
+    }
+  }, 15_000);
+
+  test('a replacement effort reaches the first prompt when the initial write never answers', async () => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_SLOW_EFFORT'] = '150';
+    const silent = join(tmpdir(), `pi-replace-effort-${process.pid}-${Date.now()}`);
+    process.env['PI_FAKE_SILENT'] = silent;
+    setPiStopDeadlineForTests(LIVE_SETTINGS_TIMEOUT_MS);
+    try {
+      const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'high');
+      writeFileSync(silent, 'set_thinking_level');
+      const { finished } = await startTurn(client, threadId, '[read-effort]');
+      await waitFor(() => fakeLog().includes('unanswered effort high'));
+      rmSync(silent);
+      await client.call('threads.update', { threadId, effort: 'low' });
+      expect(await finished).toMatchObject({ status: 'done', execution: { effort: 'low' } });
+      expect(fakeLog().match(/^(?:unanswered effort|level|prompt effort) .*$/gm)).toEqual([
+        'unanswered effort high', 'level low', 'prompt effort low',
+      ]);
+    } finally {
+      setPiStopDeadlineForTests(null);
+      rmSync(silent, { force: true });
+    }
+  }, 15_000);
+
+  test('the first prompt records its effort without waiting for live settings', async () => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_SLOW_STATE'] = '600';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'high');
+    const { finished } = await startTurn(client, threadId, '[read-effort]');
+    await waitFor(() => fakeLog().includes('state asked'));
+    const handle = harness!.core.threads.runner.handles.get(threadId)!;
+    // This turn can finish while the live queue is still waiting on the driver.
+    const release = Promise.withResolvers<void>();
+    const apply = handle.applySettings!;
+    handle.applySettings = async (change, signal) => {
+      await release.promise;
+      return apply(change, signal);
+    };
+    try {
+      await client.call('threads.update', { threadId, effort: 'low' });
+      const turn = await finished;
+      expect(fakeLog()).toContain('prompt effort low');
+      expect(turn).toMatchObject({ status: 'done', execution: { effort: 'low' } });
+      expect(turn.execution?.startedOn).toBeUndefined();
+    } finally {
+      release.resolve();
+    }
+  }, 15_000);
+
+  test('a warm model can restore its own default after the state read times out', async () => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = JSON.stringify({ modelThinkingLevels: { 'fake-a/quick': 'minimal' } });
+    const silent = join(tmpdir(), `pi-model-default-${process.pid}-${Date.now()}`);
+    process.env['PI_FAKE_SILENT'] = silent;
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'low');
+    await runTurn(client, threadId, 'Warm up');
+    await client.call('threads.update', { threadId, model: 'fake-a/quick', effort: 'high' });
+    setPiReadDeadlineForTests(200);
+    try {
+      writeFileSync(silent, 'get_state');
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+      const turn = await client.call('turns.start', { threadId, prompt: '[slow] [read-effort]' });
+      await waitFor(() => fakeLog().includes('model fake-a quick\nget_state\nget_state unanswered\n'));
+      rmSync(silent);
+      await waitFor(() => fakeLog().includes('waiting for abort'));
+      expect(fakeLog()).toContain('prompt effort high');
+      await client.call('threads.update', { threadId, effort: null });
+      await waitFor(() => harness!.core.journal.getTurn(turn.id)?.execution?.effort === null, 1_500);
+      expect(fakeLog().match(/^level .*$/gm)?.at(-1)).toBe('level minimal');
+      expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+      await client.call('turns.stop', { threadId });
+      expect(await finished).toMatchObject({ status: 'stopped', execution: { effort: null } });
+      await runTurn(client, threadId, '[read-effort]');
+      expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual(['prompt effort high', 'prompt effort minimal']);
+    } finally {
+      setPiReadDeadlineForTests(null);
+      rmSync(silent, { force: true });
+    }
+  }, 15_000);
+
+  test('a warm model already active in Pi keeps its default when the state read times out', async () => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = JSON.stringify({ modelThinkingLevels: { 'fake-a/quick': 'minimal' } });
+    const silent = join(tmpdir(), `pi-same-model-default-${process.pid}-${Date.now()}`);
+    process.env['PI_FAKE_SILENT'] = silent;
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'low');
+    await runTurn(client, threadId, 'Warm up [switch-quick]');
+    await client.call('threads.update', { threadId, model: 'fake-a/quick', effort: 'high' });
+    setPiReadDeadlineForTests(800);
+    try {
+      writeFileSync(silent, 'get_state');
+      const { finished } = await startTurn(client, threadId, '[read-effort]', 10_000);
+      await waitFor(() => fakeLog().includes('model fake-a quick\nget_state\nget_state unanswered\n'));
+      expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+      await client.call('threads.update', { threadId, effort: null });
+      expect(await finished).toMatchObject({ status: 'done', execution: { effort: null } });
+      expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual(['prompt effort minimal']);
+    } finally {
+      setPiReadDeadlineForTests(null);
+      rmSync(silent, { force: true });
+    }
+    await runTurn(client, threadId, '[read-effort]');
+    expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual(['prompt effort minimal', 'prompt effort minimal']);
+  }, 15_000);
+
+  test.each([false, true])('a warm model already active in Pi keeps the later hook effort (state unanswered %s)', async silent => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_INHERIT_EFFORT'] = '1';
+    process.env['PI_FAKE_AFTER_MODEL_EFFORT'] = 'high';
+    process.env['PI_FAKE_SLOW_STATE'] = '200';
+    if (silent) process.env['PI_FAKE_SILENT_MODEL_STATE'] = '1';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'low');
+    await runTurn(client, threadId, 'Warm up [switch-quick]');
+    const writes = fakeLog().match(/^level .*$/gm);
+    expect(writes).toEqual(['level low']);
+    expect(fakeLog()).toContain('later hook effort high');
+    await client.call('threads.update', { threadId, model: 'fake-a/quick', effort: 'high' });
+    setPiReadDeadlineForTests(800);
+    try {
+      const { finished } = await startTurn(client, threadId, '[read-effort]', 10_000);
+      const read = silent ? 'model state unanswered' : 'state asked';
+      await waitFor(() => fakeLog().includes(`model fake-a quick\nget_state\n${read}\n`));
+      await client.call('threads.update', { threadId, effort: null });
+      expect(await finished).toMatchObject({ status: 'done', execution: { effort: null } });
+      expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual(['prompt effort high']);
+      expect(fakeLog().match(/^level .*$/gm)).toEqual(writes);
+      expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+    } finally {
+      delete process.env['PI_FAKE_SILENT_MODEL_STATE'];
+      setPiReadDeadlineForTests(null);
+    }
+  }, 15_000);
+
+  test('a warm model follows the level set by a later model_select hook', async () => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_AFTER_MODEL_EFFORT'] = 'low';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart');
+    await runTurn(client, threadId, 'Warm up');
+    await client.call('threads.update', { threadId, model: 'fake-a/quick', effort: null });
+    await runTurn(client, threadId, '[read-effort]');
+    expect(fakeLog()).toContain('model fake-a quick\nlater hook effort low\nget_state\n');
+    expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual(['prompt effort low']);
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+  });
+
+  test.each([null, 'low'])('a warm model sees Pi effort changes during an unanswered state read (selected %s)', async effort => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_INHERIT_EFFORT'] = '1';
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = '{"modelThinkingLevels":{"fake-a/smart":"low"}}';
+    process.env['PI_FAKE_SILENT_MODEL_STATE'] = '1';
+    process.env['PI_FAKE_DURING_MODEL_STATE_EFFORT'] = 'high';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'low');
+    await runTurn(client, threadId, 'Warm up');
+    await client.call('threads.update', { threadId, model: 'fake-a/quick', effort: 'low' });
+    setPiReadDeadlineForTests(800);
+    try {
+      const { finished } = await startTurn(client, threadId, '[read-effort]', 10_000);
+      if (effort === null) {
+        await waitFor(() => fakeLog().includes('effort during state read high'));
+        await client.call('threads.update', { threadId, effort });
+      }
+      expect(await finished).toMatchObject({ status: 'done', execution: { effort } });
+      const writes = effort === null ? '' : 'set_thinking_level\nlevel low\n';
+      expect(fakeLog()).toContain(`model fake-a quick\nget_state\nmodel state unanswered\neffort during state read high\n${writes}prompt\nprompt effort ${effort ?? 'high'}`);
+      expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+    } finally {
+      delete process.env['PI_FAKE_SILENT_MODEL_STATE'];
+      setPiReadDeadlineForTests(null);
+    }
+  }, 15_000);
+
+  test.each([
+    { order: 'state-first', selected: null, expected: 'high', log: 'state low then effort high', write: '' },
+    { order: 'state-first', selected: 'low', expected: 'low', log: 'state low then effort high', write: 'set_thinking_level\nlevel low\n' },
+    { order: 'event-first', selected: null, expected: 'low', log: 'effort high then state low', write: '' },
+  ])('a warm model uses the newest effort in one RPC read ($order, picked $expected)', async ({ order, selected, expected, log, write }) => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_INHERIT_EFFORT'] = '1';
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = '{"modelThinkingLevels":{"fake-a/smart":"low"}}';
+    process.env['PI_FAKE_MODEL_STATE_ORDER'] = order;
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', selected ?? undefined);
+    await runTurn(client, threadId, 'Warm up');
+    await client.call('threads.update', { threadId, model: 'fake-a/quick', effort: selected });
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+    const started = await client.call('turns.start', { threadId, prompt: '[slow] [read-effort]' });
+    await waitFor(() => fakeLog().includes('waiting for abort'));
+    expect(fakeLog()).toContain(`model fake-a quick\nget_state\n${log}\n${write}prompt\nprompt effort ${expected}`);
+    if (selected === null) {
+      await client.call('threads.update', { threadId, effort: 'minimal' });
+      await waitFor(() => harness!.core.journal.getTurn(started.id)?.execution?.effort === 'minimal');
+      await client.call('threads.update', { threadId, effort: null });
+      await waitFor(() => harness!.core.journal.getTurn(started.id)?.execution?.effort === null);
+      expect(fakeLog().match(/^level .*$/gm)).toEqual(['level minimal', `level ${expected}`]);
+    }
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+    await client.call('turns.stop', { threadId });
+    expect(await finished).toMatchObject({ status: 'stopped', execution: { effort: selected } });
+  });
+
+  test('a warm Pi in automatic mode keeps the level selected by a hook between prompts', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart');
+    await runTurn(client, threadId, '[end-effort-high] Warm up');
+    await runTurn(client, threadId, '[read-effort]');
+    expect(fakeLog()).toContain('end hook effort high');
+    expect(fakeLog().match(/^(?:level|prompt effort) .*$/gm)).toEqual(['prompt effort high']);
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+  });
+
+  test('a warm Pi applies explicit effort using the model selected by an extension', async () => {
+    process.env['PI_FAKE_TEXT_ONLY_SMART'] = '1';
+    process.env['PI_FAKE_INHERIT_EFFORT'] = '1';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'low');
+    await runTurn(client, threadId, '[read-effort] [switch-quick]');
+    await client.call('threads.update', { threadId, effort: 'high' });
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+    const turn = await client.call('turns.start', { threadId, prompt: '[slow] [read-effort]' });
+    await waitFor(() => fakeLog().includes('waiting for abort'));
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+    expect(fakeLog().match(/^prompt on .*$/gm)).toEqual(['prompt on fake-a/smart off', 'prompt on fake-a/quick high']);
+    await client.call('threads.update', { threadId, effort: 'low' });
+    await waitFor(() => harness!.core.journal.getTurn(turn.id)?.execution?.effort === 'low');
+    await client.call('threads.update', { threadId, effort: null });
+    await waitFor(() => harness!.core.journal.getTurn(turn.id)?.execution?.effort === null);
+    expect(fakeLog().match(/^level .*$/gm)).toEqual(['level high', 'level medium', 'level off']);
+    await client.call('turns.stop', { threadId });
+    expect(await finished).toMatchObject({ status: 'stopped', execution: { effort: null } });
+  });
+
+  test.each(['get_state', 'set_model'])('Pi uses the model reported after %s in the same read', async command => {
+    process.env['PI_FAKE_TEXT_ONLY_SMART'] = '1';
+    process.env['PI_FAKE_INHERIT_EFFORT'] = '1';
+    process.env['PI_FAKE_LATE_MODEL_REPORT'] = command;
+    const warm = command === 'set_model';
+    if (warm) process.env['PI_FAKE_SILENT_MODEL_STATE'] = '1';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, warm ? 'fake-a/quick' : 'fake-a/smart', 'high');
+    if (warm) {
+      await runTurn(client, threadId, 'Warm up');
+      await client.call('threads.update', { threadId, model: 'fake-a/smart', effort: 'high' });
+    }
+    setPiReadDeadlineForTests(800);
+    try {
+      await runTurn(client, threadId, '[read-effort]');
+    } finally {
+      delete process.env['PI_FAKE_SILENT_MODEL_STATE'];
+      setPiReadDeadlineForTests(null);
+    }
+    expect(fakeLog()).toContain(`${command} then model_select fake-a/quick`);
+    if (warm) expect(fakeLog()).toContain('model state unanswered');
+    expect(fakeLog().match(/^prompt on .*$/gm)).toEqual(['prompt on fake-a/quick high']);
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+  });
+
+  test('a warm Pi can select its former default explicitly after a restore and a later hook', async () => {
+    process.env['PI_FAKE_SLOW_STATE'] = '400';
+    const client = await startCore({ warmProcessMinutes: 5 });
+    const marker = join(harness!.dataDir, 'end-on-state');
+    process.env['PI_FAKE_END_ON_STATE'] = marker;
+    const threadId = await piThread(client, 'fake-a/smart');
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+    const warm = await client.call('turns.start', { threadId, prompt: '[slow] [end-effort-high] Warm up' });
+    await waitFor(() => fakeLog().includes('waiting for abort'));
+    for (const effort of ['high', null] as const) {
+      await client.call('threads.update', { threadId, effort });
+      await waitFor(() => harness!.core.journal.getTurn(warm.id)?.execution?.effort === effort);
+    }
+    // An image steer reads state. The fake settles the run before answering it, without stopping the warm peer.
+    writeFileSync(marker, '');
+    const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
+    expect(await harness!.core.threads.runner.handles.get(threadId)!.steer!('Read', [image])).toBe(false);
+    expect(await finished).toMatchObject({ status: 'done', execution: { effort: null } });
+
+    const reads = countLines('state asked');
+    const next = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+    await client.call('turns.start', { threadId, prompt: '[read-effort]', attachments: [image] });
+    await waitFor(() => countLines('state asked') > reads);
+    await client.call('threads.update', { threadId, effort: 'medium' });
+    expect(await next).toMatchObject({ status: 'done', execution: { effort: 'medium' } });
+    expect(fakeLog().match(/^(?:level|end hook effort|prompt effort) .*$/gm)).toEqual([
+      'level high', 'level medium', 'end hook effort high', 'level medium', 'prompt effort medium',
+    ]);
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+  });
+
+  test.each([
+    { order: 'ack-first', held: [], selected: 'low', native: 'high' },
+    { order: 'event-first', held: [], selected: 'low', native: 'high' },
+    { order: 'hook-first', held: [], selected: 'low', native: 'high' },
+    { order: 'superseded', held: ['high'], selected: 'low', native: 'medium' },
+    { order: 'coalesced', held: ['high'], selected: 'low', native: 'medium' },
+    { order: 'crossed', held: ['high'], selected: 'low', native: 'medium' },
+    { order: 'chain', held: ['high', 'low'], selected: 'high', native: 'minimal' },
+    { order: 'clamped', held: [], selected: 'low', effective: 'medium', native: 'high' },
+    { order: 'clamped-noop', held: ['high'], selected: 'low', effective: 'medium', native: 'medium' },
+  ])('Pi preserves selected and automatic effort across several records in one read ($order)', async ({ order, held, selected, effective = selected, native }) => {
+    process.env['PI_FAKE_EFFORT_ACK_ORDER'] = order;
+    process.env['PI_FAKE_SLOW_STATE'] = '400';
+    if (order === 'clamped') process.env['PI_FAKE_EFFORT_DEFAULTS'] = '{"defaultThinkingLevel":"minimal"}';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart');
+    await runTurn(client, threadId, 'Warm up');
+    const reads = countLines('state asked');
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+    const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
+    await client.call('turns.start', { threadId, prompt: '[read-effort]', attachments: [image] });
+    await waitFor(() => countLines('state asked') > reads);
+    for (const effort of held) {
+      await client.call('threads.update', { threadId, effort });
+      await waitFor(() => fakeLog().includes(`held effort output ${effort}`));
+    }
+    await client.call('threads.update', { threadId, effort: selected });
+    expect(await finished).toMatchObject({ status: 'done', execution: { effort: selected } });
+    await client.call('threads.update', { threadId, effort: null });
+    await runTurn(client, threadId, '[read-effort]');
+    const levels = [...(fakeLog().match(/^(?:level|effort ACK hook|held effort output|prompt effort) .*$/gm) ?? [])];
+    expect(levels).toEqual([
+      ...(held.length ? held.map(effort => `held effort output ${effort}`) : ['effort ACK hook high']),
+      ...(order === 'hook-first' || order === 'clamped' ? [] : [`level ${effective}`]),
+      `prompt effort ${effective}`, ...(native === effective ? [] : [`level ${native}`]), `prompt effort ${native}`,
+    ]);
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+  });
+
+  test.each([
+    { order: 'clamped-coalesced-noop', third: 'high' },
+    { order: 'clamped-coalesced-missing-refusal', third: 'minimal' },
+    { order: 'clamped-coalesced-native', third: 'high', native: 'xhigh' },
+  ])('a setter without an echo leaves the later echoes for their own replies ($order)', async ({ order, third, native = 'off' }) => {
+    process.env['PI_FAKE_EFFORT_ACK_ORDER'] = order;
+    process.env['PI_FAKE_SLOW_STATE'] = '400';
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = '{"defaultThinkingLevel":"off"}';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'high');
+    await runTurn(client, threadId, 'Warm up');
+    await client.call('threads.update', { threadId, effort: 'medium' });
+    const reads = countLines('state asked');
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+    const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
+    const turn = await client.call('turns.start', { threadId, prompt: '[slow] [read-effort]', attachments: [image] });
+    await waitFor(() => countLines('state asked') > reads);
+    for (const effort of ['medium', 'low', third]) {
+      if (effort !== 'medium') await client.call('threads.update', { threadId, effort });
+      await waitFor(() => fakeLog().includes(`held effort output ${effort}`));
+    }
+    await client.call('threads.update', { threadId, effort: 'medium' });
+    await waitFor(() => fakeLog().includes('waiting for abort'));
+    expect(harness!.core.journal.getTurn(turn.id)?.execution?.effort).toBe('medium');
+    await client.call('threads.update', { threadId, effort: null });
+    await waitFor(() => harness!.core.journal.getTurn(turn.id)?.execution?.effort === null);
+    expect(fakeLog().match(/^(?:level|held effort output|native effort|prompt effort) .*$/gm)).toEqual([
+      'level high', 'held effort output medium', ...(native === 'off' ? [] : [`native effort ${native}`]),
+      'held effort output low', `held effort output ${third}`, 'level medium', 'prompt effort medium', `level ${native}`,
+    ]);
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+    await client.call('turns.stop', { threadId });
+    expect(await finished).toMatchObject({ status: 'stopped', execution: { effort: null } });
+  });
+
+  test.each([
+    { order: 'model-first', requested: 'high', effective: 'high' },
+    { order: 'model-first-clamped', requested: 'low', effective: 'medium' },
+  ])('live Pi effort preserves the default when a model report precedes the setter ($order)', async ({ order, requested, effective }) => {
+    process.env['PI_FAKE_EFFORT_ACK_ORDER'] = order;
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = '{"modelThinkingLevels":{"fake-a/quick":"off"}}';
+    process.env['PI_FAKE_SLOW_STATE'] = '100';
+    const client = await startCore({ warmProcessMinutes: 5 });
+    const marker = join(harness!.dataDir, 'end-on-state');
+    process.env['PI_FAKE_END_ON_STATE'] = marker;
+    const threadId = await piThread(client, 'fake-a/smart');
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+    const turn = await client.call('turns.start', { threadId, prompt: '[slow] [read-effort]' });
+    await waitFor(() => fakeLog().includes('waiting for abort'));
+    for (const effort of [requested, null]) {
+      await client.call('threads.update', { threadId, effort });
+      await waitFor(() => harness!.core.journal.getTurn(turn.id)?.execution?.effort === effort);
+    }
+    writeFileSync(marker, '');
+    const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
+    expect(await harness!.core.threads.runner.handles.get(threadId)!.steer!('Read', [image])).toBe(false);
+    expect(await finished).toMatchObject({ status: 'done', execution: { effort: null } });
+    await runTurn(client, threadId, '[read-effort]');
+    expect(fakeLog().match(/^(?:model_select|level|prompt on) .*$/gm)).toEqual([
+      'prompt on fake-a/smart medium', `model_select fake-a/quick before effort ${requested}`,
+      `level ${effective}`, 'level off', 'prompt on fake-a/quick off',
+    ]);
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+  });
+
+  test('a refused effort write leaves a subsequent Pi hook at that level as the default', async () => {
+    process.env['PI_FAKE_REFUSE_EFFORT'] = 'high';
+    process.env['PI_FAKE_SLOW_STATE'] = '100';
+    const client = await startCore({ warmProcessMinutes: 5 });
+    const marker = join(harness!.dataDir, 'end-on-state');
+    process.env['PI_FAKE_END_ON_STATE'] = marker;
+    const threadId = await piThread(client, 'fake-a/smart');
+    const { finished } = await startTurn(client, threadId, '[slow] [end-effort-high]', 10_000);
+    await waitFor(() => fakeLog().includes('waiting for abort'));
+    await client.call('threads.update', { threadId, effort: 'high' });
+    await waitFor(() => fakeLog().includes('refused effort high'));
+    writeFileSync(marker, '');
+    const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
+    expect(await harness!.core.threads.runner.handles.get(threadId)!.steer!('Read', [image])).toBe(false);
+    expect(await finished).toMatchObject({ status: 'done', execution: { effort: null } });
+    await client.call('threads.update', { threadId, effort: null });
+    await runTurn(client, threadId, '[read-effort]');
+    expect(fakeLog().match(/^(?:refused effort|end hook effort|level|prompt effort) .*$/gm)).toEqual([
+      'refused effort high', 'end hook effort high', 'prompt effort high',
+    ]);
+    expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+  });
+
+  test.each([
+    { change: 'updates', before: 'high', sent: 'medium', moved: false },
+    { change: 'adds', before: 'low', sent: 'medium', moved: false },
+    { change: 'clears', before: 'high', sent: 'low', moved: false },
+    { change: 'keeps handover on', before: 'high', sent: null, moved: true },
+  ])('the first Pi prompt $change its selection divider', async ({ before, sent, moved }) => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_SLOW_STATE'] = '600';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 }, 'fake-a/smart', 'low');
+    await runTurn(client, threadId, 'Original turn');
+    const account = moved ? await client.call('accounts.add', { providerId: 'pi-fake', label: 'Other', useDefaultLocation: true }) : null;
+    await client.call('threads.update', { threadId, model: 'fake-a/smart', effort: before, ...(account ? { accountId: account.id } : {}) });
+    const precedingReads = countLogLines(fakeLog(), 'state asked');
+    const events: RpcEvents['turn.switched'][] = [];
+    client.on('turn.switched', event => events.push(event));
+    const starting = client.next('turn.started', turn => turn.threadId === threadId, 10_000);
+    const { finished } = await startTurn(client, threadId, '[read-effort]', 10_000);
+    const started = await starting;
+    expect(started.switched?.to.effort).toBe(before === 'low' && !moved ? undefined : before);
+    await waitFor(() => countLogLines(fakeLog(), 'state asked') > precedingReads);
+    await client.call('threads.update', { threadId, model: 'fake-a/smart', effort: sent });
+    expect(await finished).toMatchObject({ status: 'done', execution: { effort: sent } });
+    expect(fakeLog()).toContain(`prompt effort ${sent ?? 'medium'}`);
+    const stored = harness!.core.journal.getTurn(started.id)!;
+    if (sent === 'low') expect(stored.switched).toBeUndefined();
+    else expect(stored.switched).toMatchObject({ from: { effort: 'low' }, to: { effort: sent } });
+    expect(events.at(-1)).toEqual({ threadId, turnId: started.id, switched: stored.switched ?? null, effort: sent });
+    if (moved) {
+      const handover = events[0]?.switched?.handover;
+      expect(handover).toMatchObject({ session: 'fresh', full: 2 });
+      expect(stored.switched?.handover).toEqual(handover);
+    }
+    expect((await client.call('threads.get', { threadId })).turns.find(turn => turn.id === started.id)?.switched).toEqual(stored.switched);
+  }, 15_000);
+
+  test.each([
+    { bound: 'pi', deadline: 250, error: 'timed out', nextEffort: 'medium' },
+    { bound: 'core', deadline: null, error: 'cancelled', nextEffort: 'low' },
+  ])('an unanswered live effort change expires in $bound and the running turn can take the next change', async ({ deadline, error, nextEffort }) => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    const silent = join(tmpdir(), `pi-live-effort-${process.pid}-${Date.now()}`);
+    process.env['PI_FAKE_SILENT'] = silent;
+    setPiStopDeadlineForTests(deadline);
+    try {
+      const { client, threadId } = await startThread(undefined, 'fake-a/smart', 'low');
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+      const started = await client.call('turns.start', { threadId, prompt: '[slow] Stay running' });
+      await waitFor(() => fakeLog().includes('waiting for abort'));
+      const { core } = harness!;
+      const handle = core.threads.runner.handles.get(threadId)!;
+      const apply = handle.applySettings!;
+      let refusal: unknown;
+      handle.applySettings = (change, signal) => apply(change, signal).catch(error => { refusal = error; throw error; });
+      writeFileSync(silent, 'set_thinking_level');
+      await client.call('threads.update', { threadId, effort: 'high' });
+      await waitFor(() => fakeLog().includes('set_thinking_level unanswered'));
+      await waitFor(() => refusal !== undefined, 5_000);
+      expect(refusal).toMatchObject({ message: `pi agent: request ${error}` });
+      expect(core.journal.getTurn(started.id)).toMatchObject({ status: 'running', execution: { effort: 'low' } });
+
+      rmSync(silent);
+      await client.call('threads.update', { threadId, effort: nextEffort });
+      await waitFor(() => fakeLog().includes(`level ${nextEffort}`));
+      await waitFor(() => core.journal.getTurn(started.id)?.execution?.effort === nextEffort);
+      await waitFor(() => fakeLog().includes('late effort reply'));
+      expect(core.journal.getTurn(started.id)?.execution?.effort).toBe(nextEffort);
+      expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
+      await client.call('turns.stop', { threadId });
+      expect(await finished).toMatchObject({ status: 'stopped' });
+    } finally {
+      setPiStopDeadlineForTests(null);
+      rmSync(silent, { force: true });
+    }
+  }, 20_000);
+
+  test.each([
+    { scenario: 'on a new process', switchModel: false, explicit: false },
+    { scenario: 'while switching models on a warm process', switchModel: true, explicit: false },
+    { scenario: 'after switching a warm process to a model with an explicit effort', switchModel: true, explicit: true },
+  ])('an unanswered live effort returns to the native default $scenario', async ({ switchModel, explicit }) => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    const silent = join(tmpdir(), `pi-default-effort-${process.pid}-${Date.now()}`);
+    const endOnState = silent + '-settle';
+    process.env['PI_FAKE_SILENT'] = silent;
+    process.env['PI_FAKE_END_ON_STATE'] = endOnState;
+    process.env['PI_FAKE_SLOW_STATE'] = switchModel ? '400' : '80';
+    setPiStopDeadlineForTests(250);
+    try {
+      const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', explicit ? 'low' : undefined);
+      if (switchModel) {
+        await runTurn(client, threadId, 'Warm up');
+        await client.call('threads.update', { threadId, model: 'fake-a/quick', ...(explicit ? { effort: 'high' } : {}) });
+      }
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+      const started = await client.call('turns.start', { threadId, prompt: '[slow] [read-effort]' });
+      const { core } = harness!;
+      if (switchModel && !explicit) {
+        // Change the live effort once the new model is on, while Pi is still answering the default-level read.
+        await waitFor(() => fakeLog().includes('model fake-a quick\nget_state\nstate asked\n'));
+        await client.call('threads.update', { threadId, effort: 'high' });
+        await waitFor(() => core.journal.getTurn(started.id)?.execution?.effort === 'high');
+      }
+      await waitFor(() => fakeLog().includes('waiting for abort'));
+      const promptEffort = switchModel ? 'high' : 'medium';
+      const unansweredEffort = switchModel ? 'low' : 'high';
+      expect(fakeLog()).toContain(`prompt effort ${promptEffort}`);
+      const handle = core.threads.runner.handles.get(threadId)!;
+      const apply = handle.applySettings!;
+      let refusal: unknown;
+      handle.applySettings = (change, signal) => apply(change, signal).catch(error => { refusal = error; throw error; });
+      writeFileSync(silent, 'set_thinking_level');
+      await client.call('threads.update', { threadId, effort: unansweredEffort });
+      await waitFor(() => fakeLog().includes('set_thinking_level unanswered'));
+      await waitFor(() => refusal !== undefined);
+      expect(refusal).toMatchObject({ message: 'pi agent: request timed out' });
+      expect(fakeLog()).toContain(`unanswered effort ${unansweredEffort}`);
+      rmSync(silent);
+      await client.call('threads.update', { threadId, effort: null });
+      await waitFor(() => fakeLog().includes('late effort reply'));
+      await waitFor(() => core.journal.getTurn(started.id)?.execution?.effort === null);
+      expect(fakeLog().match(/^level .*$/gm)?.at(-1)).toBe('level medium');
+      writeFileSync(endOnState, '');
+      const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
+      expect(await handle.steer!('Use this', [image])).toBe(false);
+      expect(await finished).toMatchObject({ status: 'done' });
+      const turnProcesses = () => argvLines().filter(line => !line.includes('sessionId= '));
+      expect(turnProcesses()).toHaveLength(1);
+      await runTurn(client, threadId, '[read-effort]');
+      expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual([`prompt effort ${promptEffort}`, 'prompt effort medium']);
+      // A launch with an explicit effort has a different warm-session key from one without it.
+      expect(turnProcesses()).toHaveLength(explicit ? 2 : 1);
+    } finally {
+      setPiStopDeadlineForTests(null);
+      rmSync(silent, { force: true });
+      rmSync(endOnState, { force: true });
+    }
+  }, 20_000);
+
   test('a pair pi listed only after the warm process started opens a new process on it, in the same session', async () => {
     process.env['PI_FAKE_LITERAL'] = '1';
     process.env['PI_FAKE_NO_TEAM'] = '1';
     const client = await startCore({ warmProcessMinutes: 5 });
     const { projectId, accountId } = await piAccount(client);
     await client.call('providers.probe', { providerId: 'pi-fake', accountId });
-    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'pi-fake', accountId, title: 'refreshed', model: 'fake-a/team/base', effort: 'high' });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'pi-fake', accountId, model: 'fake-a/team/base', effort: 'high' });
+    await client.call('threads.update', { threadId, title: 'refreshed' });
     await client.call('threads.subscribe', { threadId });
-    await runTurn(client, threadId, 'first');
+    await runTurn(client, threadId, '[read-effort]');
     // pi's models gain `base` on `fake-a/team`, which the catalog then keeps for that text: the running pi read its
     // models at start and would refuse it.
     delete process.env['PI_FAKE_NO_TEAM'];
     await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
-    await runTurn(client, threadId, 'second');
+    await runTurn(client, threadId, '[read-effort]');
     const launched = argvLines().filter((line) => !line.includes('sessionId= '));
     expect(launched).toHaveLength(2);
-    expect(launched[0]).toContain('model=fake-a/team/base provider=fake-a thinking=high');
-    expect(launched[1]).toContain('model=fake-a/team/base provider=fake-a/team thinking=high');
+    expect(launched[0]).toContain('model=fake-a/team/base provider=fake-a thinking=');
+    expect(launched[1]).toContain('model=fake-a/team/base provider=fake-a/team thinking=');
+    expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual(['prompt effort high', 'prompt effort high']);
     expect(launched[1]!.split(' ')[1]).toBe(launched[0]!.split(' ')[1]!);
     expect(fakeLog()).not.toContain('model fake-a/team base\n');
+  });
+
+  test.skipIf(process.platform !== 'linux')('closing a reopened Pi stops tools left by its previous process', async () => {
+    process.env['PI_FAKE_LITERAL'] = '1';
+    process.env['PI_FAKE_NO_TEAM'] = '1';
+    process.env['PI_FAKE_SLOW_EXIT'] = '30';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/team/base');
+    const { core } = harness!;
+    const { accountId } = core.threads.require(threadId);
+    await client.call('providers.probe', { providerId: 'pi-fake', accountId });
+    await runTurn(client, threadId, '[lingering-tool] Open a tool');
+    const pid = Number(fakeLog().match(/^lingering tool (\d+)$/m)?.[1]);
+    const birth = linuxStartKey(pid);
+    const alive = () => {
+      if (birth === null || linuxStartKey(pid) !== birth) return false;
+      try { return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
+    };
+    try {
+      expect(alive()).toBe(true);
+      delete process.env['PI_FAKE_NO_TEAM'];
+      await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+      await runTurn(client, threadId, 'Use the replacement');
+      expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(2);
+      expect(alive()).toBe(true);
+      getDriver('pi').releaseThread?.(threadId);
+      await waitFor(() => core.procs.liveCount(threadId) === 0);
+      expect(await thrown(waitFor(() => !alive(), 750))).not.toThrow();
+    } finally {
+      if (alive()) process.kill(pid, 'SIGKILL');
+    }
   });
 
   test('a reopen waits for the old pi to exit, and a stop meanwhile opens no new one', async () => {
@@ -2027,7 +2966,7 @@ describe('pi driver', () => {
     const other = harness!.core.threads.require(stopped).sessionId;
     await waitFor(() => fakeLog().includes(`shutting down ${other}`));
     await client.call('turns.stop', { threadId: stopped });
-    // The stop does not wait for the old pi's shutdown: it ends the turn and takes that process down at once.
+    // The stop ends the turn while the old pi finishes shutting down.
     expect((await finished).status).toBe('stopped');
     expect(fakeLog()).not.toContain(`exited ${other}`);
     await new Promise(resolve => setTimeout(resolve, 300));
@@ -2206,10 +3145,10 @@ describe('pi driver', () => {
     expect(fakeLog()).toContain('image image/png');
   });
 
-  test('images reach a warm pi through a new process once its models.json changed, before any probe reads it', async () => {
+  test.each(['path', 'file URL'] as const)('images reach warm pi after models.json changes, with its agent dir given as a %s', async (kind) => {
     const client = await startCore({ warmProcessMinutes: 5 });
-    const agentDir = join(harness!.dataDir, 'pi-agent');
-    process.env['PI_CODING_AGENT_DIR'] = agentDir;
+    const agentDir = join(harness!.dataDir, 'pi agent');
+    process.env['PI_CODING_AGENT_DIR'] = kind === 'file URL' ? pathToFileURL(agentDir).href : agentDir;
     mkdirSync(agentDir, { recursive: true });
     const { projectId, accountId } = await piAccount(client);
     await client.call('providers.probe', { providerId: 'pi-fake', accountId });
@@ -2230,7 +3169,7 @@ describe('pi driver', () => {
     expect(fakeLog()).toContain('image image/png');
   });
 
-  test('a warm pi that reads images opens again once its models.json changed, which may have taken them', async () => {
+  test('a prepared image turn drops its captured catalog when warm pi has to reopen', async () => {
     const client = await startCore({ warmProcessMinutes: 5 });
     const agentDir = join(harness!.dataDir, 'pi-agent');
     process.env['PI_CODING_AGENT_DIR'] = agentDir;
@@ -2240,12 +3179,23 @@ describe('pi driver', () => {
     const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'pi-fake', accountId, title: 'taken', model: 'fake-a/smart' });
     await client.call('threads.subscribe', { threadId });
     await runTurn(client, threadId, 'first');
-    writeFileSync(join(agentDir, 'models.json'), '{}');
     const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
-    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
-    await client.call('turns.start', { threadId, prompt: 'Read this', attachments: [image] });
-    expect(await finished).toMatchObject({ status: 'done', error: null });
-    expect(argvLines().filter((line) => !line.includes('sessionId= '))).toHaveLength(2);
+    // The turn has captured the old list when the file changes, before the driver reopens the process.
+    const readCatalog = selection.piCatalogOf;
+    const catalog = spyOn(selection, 'piCatalogOf').mockImplementationOnce((...args) => {
+      const captured = readCatalog(...args);
+      writeFileSync(join(agentDir, 'models.json'), '{}');
+      return captured;
+    });
+    try {
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+      await client.call('turns.start', { threadId, prompt: 'Read this', attachments: [image] });
+      expect(await finished).toMatchObject({ status: 'done', error: null });
+    } finally { catalog.mockRestore(); }
+    const launched = argvLines().filter(line => !line.includes('sessionId= '));
+    expect(launched).toHaveLength(2);
+    expect(launched[0]).toContain('model=fake-a/smart provider=fake-a ');
+    expect(launched[1]).toContain('model=fake-a/smart provider= ');
   });
 
   test('an image admitted on a list a later attempt no longer runs fails that attempt instead of reaching a text-only pi', async () => {
@@ -2255,7 +3205,7 @@ describe('pi driver', () => {
     // The list an attempt is given (a retry's, after a refresh) keeps `base` on `fake-a/team`, which reads no images,
     // while admission read the one where `fake-a/team/base` is `team/base` on `fake-a`, which does.
     await client.call('providers.probe', { providerId: 'pi-fake', accountId });
-    const given = probedModelsOf('pi', 'pi-fake', accountId);
+    const given = selection.piCatalogOf(harness!.core, harness!.core.providers.require('pi-fake'), accountId);
     process.env['PI_FAKE_NO_TEAM'] = '1';
     await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
     delete process.env['PI_FAKE_NO_TEAM'];
@@ -2380,31 +3330,126 @@ describe('pi driver', () => {
     expect(statuses).toEqual(['stopped']);
   }, 20000);
 
-  test('a launch pi resolved to another case of the id switches to the catalog\'s pair before the first prompt', async () => {
+  test.each([
+    { source: 'explicit profile', profile: true, silent: false, level: 'high' },
+    { source: 'state after all hooks', profile: false, silent: false, level: 'low' },
+    { source: 'exact pair report on timeout', profile: false, silent: true, level: 'medium' },
+  ])('a launch pi resolved to another case switches to the catalog\'s pair with effort from $source', async ({ profile, silent, level }) => {
     process.env['PI_FAKE_CASE'] = '1';
+    if (!silent) process.env['PI_FAKE_AFTER_MODEL_EFFORT'] = 'low';
     try {
       const client = await startCore();
       const { projectId, accountId } = await piAccount(client);
-      // The profile's level, which `set_model` would replace with the model's own: pi reads the first `--thinking` as
-      // the prompt's text and warns of the invalid one after `high`.
-      const descriptorFile = join(harness!.dataDir, 'providers', 'pi-fake.json');
-      const descriptor = JSON.parse(readFileSync(descriptorFile, 'utf8')) as { profiles: Record<string, { launch: { args: string[] } }> };
-      for (const profile of Object.values(descriptor.profiles)) profile.launch.args.push('--append-system-prompt', '--thinking', '--thinking', 'high', '--thinking', 'typo');
-      writeFileSync(descriptorFile, JSON.stringify(descriptor));
-      expect((await client.call('providers.reload', {})).rejected).toEqual([]);
+      if (profile) {
+        // Pi reads the first `--thinking` as prompt text and warns about the invalid value after `high`.
+        const descriptorFile = join(harness!.dataDir, 'providers', 'pi-fake.json');
+        const descriptor = JSON.parse(readFileSync(descriptorFile, 'utf8')) as { profiles: Record<string, { launch: { args: string[] } }> };
+        for (const entry of Object.values(descriptor.profiles)) entry.launch.args.push('--append-system-prompt', '--thinking', '--thinking', 'high', '--thinking', 'typo');
+        writeFileSync(descriptorFile, JSON.stringify(descriptor));
+        expect((await client.call('providers.reload', {})).rejected).toEqual([]);
+      }
       await client.call('providers.probe', { providerId: 'pi-fake', accountId });
+      if (silent) {
+        process.env['PI_FAKE_SILENT_MODEL_STATE'] = '1';
+        setPiReadDeadlineForTests(400);
+      }
       const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'pi-fake', accountId, model: 'fake-b/plain' });
       expect((await client.call('threads.get', { threadId })).effort).toBeNull();
       await client.call('threads.subscribe', { threadId });
       await runTurn(client, threadId, 'hello');
       await settle(() => harness!.core.threads.require(threadId).titleSource === 'agent');
       // pi started on `fake-b/Plain`, which reads images; the thread and image admission are on `fake-b/plain`. The
-      // conversation keeps the profile's level, and the title, a process of its own, goes to the same pair.
+      // title, a process of its own, goes to the same pair at its own effort.
       const prompts = fakeLog().split('\n').filter(line => line.startsWith('prompt on '));
-      expect(prompts).toEqual(['prompt on fake-b/plain high', 'prompt on fake-b/plain low one-shot']);
+      expect(fakeLog()).toContain(`model fake-b plain\n${silent ? '' : 'later hook effort low\n'}get_state\n`);
+      if (silent) expect(fakeLog()).toContain('get_state\nmodel state unanswered\n');
+      expect(prompts).toEqual([`prompt on fake-b/plain ${level}`, 'prompt on fake-b/plain low one-shot']);
+    } finally {
+      delete process.env['PI_FAKE_CASE'];
+      delete process.env['PI_FAKE_SILENT_MODEL_STATE'];
+      setPiReadDeadlineForTests(null);
+    }
+  });
+
+  test.each([
+    { source: 'persisted effort', prior: 'high', startup: false, later: false, expected: 'medium' },
+    { source: 'model hook after persisted effort', prior: 'high', startup: false, later: true, expected: 'low' },
+    { source: 'startup hook', prior: null, startup: true, later: false, expected: 'high' },
+    { source: 'startup hook reselecting the stored effort', prior: 'high', startup: true, later: false, expected: 'high' },
+    { source: 'profile effort', prior: 'high', startup: true, later: false, expected: 'low', profile: true },
+  ])('a case correction on cold resume distinguishes $source', async ({ prior, startup, later, expected, profile }) => {
+    process.env['PI_FAKE_CASE'] = 'reasoning';
+    process.env['PI_FAKE_INHERIT_EFFORT'] = '1';
+    process.env['PI_FAKE_PERSIST_EFFORT'] = '1';
+    try {
+      const client = await startCore({ warmProcessMinutes: 0 });
+      const { projectId, accountId } = await piAccount(client);
+      await client.call('providers.probe', { providerId: 'pi-fake', accountId });
+      const { id: threadId } = await client.call('threads.create', { projectId, accountId, providerId: 'pi-fake', title: 'Case', model: 'fake-b/plain', effort: prior });
+      await client.call('threads.subscribe', { threadId });
+      await runTurn(client, threadId, 'First');
+      const path = piSessionFile(threadId);
+      const original = readFileSync(path, 'utf8');
+      expect(original).toContain(`"thinkingLevel":"${prior ?? 'medium'}"`);
+      const priorLog = fakeLog().length;
+      if (startup) process.env['PI_FAKE_STARTUP_EFFORT'] = 'high';
+      if (later) process.env['PI_FAKE_AFTER_MODEL_EFFORT'] = 'low';
+      if (profile) {
+        const descriptorFile = join(harness!.dataDir, 'providers', 'pi-fake.json');
+        const descriptor = JSON.parse(readFileSync(descriptorFile, 'utf8')) as { profiles: Record<string, { launch: { args: string[] } }> };
+        for (const entry of Object.values(descriptor.profiles)) entry.launch.args.push('--thinking', 'low', '-e', 'first.mjs', '--extension', 'second.mjs');
+        writeFileSync(descriptorFile, JSON.stringify(descriptor));
+        expect((await client.call('providers.reload', {})).rejected).toEqual([]);
+      }
+      await client.call('threads.update', { threadId, effort: null });
+      await runTurn(client, threadId, 'Resumed');
+      const resumedLog = fakeLog().slice(priorLog);
+      expect(resumedLog).toContain(`prompt on fake-b/plain ${expected}`);
+      if (profile) {
+        expect(resumedLog).not.toContain('startup native effort');
+        expect(resumedLog).toMatch(/extension .*pi-effort-default\.mjs\nextension first\.mjs\nextension second\.mjs\n/);
+      }
+      else {
+        const hookLog = startup ? 'startup hook effort high\n' : '';
+        expect(resumedLog).toContain(`startup native effort medium\n${hookLog}get_commands\nget_state\n`);
+        expect(resumedLog).not.toContain('set_thinking_level');
+      }
+      expect(piSessionFile(threadId)).toBe(path);
+      expect(readFileSync(path, 'utf8').startsWith(original)).toBe(true);
     } finally {
       delete process.env['PI_FAKE_CASE'];
     }
+  });
+
+  test.each([
+    { source: 'thinking suffix', model: 'fake-a/smart:high ', expectedModel: 'smart', expected: 'low' },
+    { source: 'literal model id', model: 'fake-a/smart:high ', literal: true, expectedModel: 'smart:high', expected: 'medium' },
+    { source: 'partial match', model: 'fake-a/smart:high ', partial: true, expectedModel: 'smart:high-preview', expected: 'medium' },
+    { source: 'suffix on a literal id', model: 'smart:high:high ', literal: true, flags: ['--provider', 'fake-a'], expectedModel: 'smart:high', expected: 'low' },
+    { source: 'explicit --thinking', model: 'fake-a/smart:high ', flags: ['--thinking', 'minimal'], expectedModel: 'smart', expected: 'minimal' },
+  ])("a cold resume follows Pi's $source when the profile model has trailing space", async ({ model, literal, partial, flags, expectedModel, expected }) => {
+    process.env['PI_FAKE_PERSIST_EFFORT'] = '1';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 }, 'fake-a/smart', 'high');
+    await runTurn(client, threadId, 'First');
+    const path = piSessionFile(threadId);
+    expect(readFileSync(path, 'utf8')).toContain('"thinkingLevel":"high"');
+
+    if (literal) process.env['PI_FAKE_LITERAL'] = '1';
+    if (partial) process.env['PI_FAKE_PARTIAL_SUFFIX'] = '1';
+    process.env['PI_FAKE_STARTUP_EFFORT_FROM'] = 'high';
+    process.env['PI_FAKE_STARTUP_EFFORT'] = 'low';
+    const descriptorFile = join(harness!.dataDir, 'providers', 'pi-fake.json');
+    const descriptor = JSON.parse(readFileSync(descriptorFile, 'utf8')) as { profiles: Record<string, { launch: { args: string[] } }> };
+    for (const entry of Object.values(descriptor.profiles)) entry.launch.args.push('--model', model, ...(flags ?? []));
+    writeFileSync(descriptorFile, JSON.stringify(descriptor));
+    expect((await client.call('providers.reload', {})).rejected).toEqual([]);
+    await client.call('threads.update', { threadId, model: 'default', effort: null });
+    await runTurn(client, threadId, '[read-effort] Resumed');
+
+    expect(argvLines().filter(line => !line.includes('sessionId= ')).at(-1)).toContain(`model=${model} provider=`);
+    expect(piSessionFile(threadId)).toBe(path);
+    expect(fakeLog().match(/^prompt effort .*$/gm)).toEqual([`prompt effort ${expected}`]);
+    expect(fakeLog().match(/^prompt on .*$/gm)).toEqual([`prompt on fake-a/${expectedModel} ${expected}`]);
   });
 
   test('a process reopened for a pair that gained images lands on the catalog\'s case of the id', async () => {

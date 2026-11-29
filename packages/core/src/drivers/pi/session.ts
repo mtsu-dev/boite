@@ -2,10 +2,10 @@ import { logMessageOf } from '../../log-errors.ts';
 import { mkdirSync } from 'node:fs';
 import {join} from 'node:path';
 import { messageOf, unavailable } from '../../errors.ts';
+import type { CapturedProcessTree } from '../../platform/types.ts';
 import type { SpawnedChild } from '../../procs.ts';
 import { profileFor, resolveLaunch } from '../../providers/resolve.ts';
-import type { ModelInfo } from '@boite/contracts';
-import type { LiveTurnSettings, SessionContext, TurnContext } from '../types.ts';
+import type { LiveTurnSettings, PiModelsFile, SessionContext, TurnContext } from '../types.ts';
 import { exitSentence, exitWithin } from '../exit.ts';
 import { IdleTimer } from '../idle-timer.ts';
 import { SessionTurns } from '../session-turns.ts';
@@ -20,13 +20,14 @@ import {
   numberOf,
   piAgentDir,
   piCacheLife,
+  piCatalogModels,
+  piModelsFile,
   sessionDirOf,
   textOf,
 } from './mapping.ts';
 import { AGENT_OWN_MODEL, EXIT_GRACE_MS, STDERR_MAX } from './protocol.ts';
 import type { PiAssistantMessage, PiCommand, PiModel } from './protocol.ts';
 import { dataOf, PiPeer } from './rpc.ts';
-import { alignLaunchedPair, launchLevel } from './launch-pair.ts';
 import { piCatalogPair, piListsPair, piModelArgs, piModelOf, piPairOf, piProfileArgs, piReadsImages } from './models.ts';
 import { checkpointOf } from './session-files.ts';
 import type { PiTurn } from './turn.ts';
@@ -35,6 +36,10 @@ import { drawCompaction, drawEntry } from './compaction-events.ts';
 import { noteReady } from '../driver-log.ts';
 import { SessionRetention } from '../session-retention.ts';
 import { endOnClose, releaseChild } from '../session-close.ts';
+import { drainPiChild, finishPiDrain, PI_STOP_DEADLINE_MS, stopPiChild } from './session-process.ts';
+import { PiEffort } from './session-effort.ts';
+import { RESTORE_EFFORT_ENV, startupEffortSetting, writeEffortExtension } from './effort-default.ts';
+import { piArgs } from './args.ts';
 import {protectedPi} from './protected.ts';
 import { writeCacheWarmingExtension } from './cache-warming.ts';
 import { COMPACTION_ENV, compactOrNothing, extensionWriter, writeCompactionExtension } from './compaction.ts';
@@ -46,15 +51,14 @@ type Timer = ReturnType<typeof setTimeout>;
  * process is closed. pi's abort waits for its tool trees to die, and a Windows
  * taskkill can take seconds. Leave the core's 10 s deadline as a backstop.
  */
-const STOP_DEADLINE_MS = 9_000;
-let stopDeadlineMs = STOP_DEADLINE_MS;
+let stopDeadlineMs = PI_STOP_DEADLINE_MS;
 /** Control reads are bounded; the prompt and actual model run are not. */
 const READ_DEADLINE_MS = 5_000;
 let readDeadlineMs = READ_DEADLINE_MS;
 
 /** Tests shorten the stop deadline; `null` puts the default back. */
 export function setPiStopDeadlineForTests(ms: number | null): void {
-  stopDeadlineMs = ms ?? STOP_DEADLINE_MS;
+  stopDeadlineMs = ms ?? PI_STOP_DEADLINE_MS;
 }
 
 /** Tests shorten control reads without putting a deadline on model prompts. */
@@ -71,8 +75,11 @@ export function setPiReadDeadlineForTests(ms: number | null): void {
  */
 export class PiSession {
   #child: SpawnedChild | null = null;
-  /** The old process `#reopen` waits on, which a stop or a close kills, and the wake that ends that wait. */
-  #draining: { child: SpawnedChild | null; exited: Promise<number | null> | null; wake: () => void } | null = null;
+  /** A stop or close ends the turn's wait while the previous process finishes shutting down. */
+  #wakeDrain: (() => void) | null = null;
+  #retiring: Promise<void> | null = null;
+  /** An ordinary reopen keeps its tools with this session, even after their original parent exits. */
+  readonly #previousTools: (() => Promise<void>)[] = [];
   #markGone: () => void = () => {};
   /** Settles once this session has closed and its pi processes and every one before them have exited. */
   readonly gone = new Promise<void>((resolve) => { this.#markGone = resolve; });
@@ -112,13 +119,14 @@ export class PiSession {
   #ended = false;
   /** Ends every process of the thread: the agent and whatever its tools left running. */
   #killTree: (() => void) | null = null;
+  #stopChild: SessionContext['stopChild'];
   /** The model and the thinking level the process is on, so a warm turn only sends a change. */
   #model: string | null = null;
   /** The pair pi runs `#model` as when the catalog named it, as `provider` and `modelId` in JSON; null when pi resolved the text. */
   #pair: string | null = null;
-  /** Where the running pi read each model's inputs, and that `models.json` as it started. */
-  #modelsFile: { dir: string; stamp: string | null } | null = null;
-  #effort: string | null = null;
+  /** The ordinary session's model configuration at launch. Protected sessions track the source of their private copy. */
+  #modelsFile: PiModelsFile | null = null;
+  readonly #effort = new PiEffort();
   #protection: ReturnType<typeof protectedPi> = null;
 
   constructor(
@@ -127,8 +135,6 @@ export class PiSession {
     private readonly onEnded: (session: PiSession) => void,
     /** `BOITE_COMPACTION` for this process, null for none (`compaction.ts`). */
     readonly compaction: string | null = null,
-    /** The account's probed catalog, which names the pi pair behind a model at launch. */
-    private readonly catalog: (ctx: SessionContext) => readonly ModelInfo[] | null = () => null,
     /** The thread's previous session's `gone`: its pi may still write the session file this one opens. */
     previousGone: Promise<void> = Promise.resolve(),
   ) {
@@ -271,24 +277,11 @@ export class PiSession {
     return true;
   }
 
-  /**
-   * The thinking level for the model calls the running turn has not made yet.
-   * pi answers `set_thinking_level` at any time and its loop reads the level
-   * again before each following call (`prepareNextTurn` in pi-agent-core
-   * 1.0.4, read on 2026-10-07; no live run on a pi account). pi has no speed,
-   * and no level to send for a thread without effort.
-   */
-  async applySettings(turn: PiTurn, change: LiveTurnSettings): Promise<LiveTurnSettings> {
-    if (this.#current !== turn || turn.settled || turn.isStopped || !this.#peer) return {};
-    const effort = change.effort;
-    if (typeof effort !== 'string' || effort.length === 0) return {};
-    if (effort !== this.#effort) {
-      // Live settings give up on it after their own bound; this one frees the request pi never answers.
-      await this.#peer.command('set_thinking_level', { level: effort }, { timeoutMs: stopDeadlineMs });
-      this.#effort = effort;
-    }
-    turn.ctx.thread.effort = effort;
-    return { effort };
+  /** Pi reads the thinking level before each model call in the running turn. */
+  async applySettings(turn: PiTurn, change: LiveTurnSettings, signal: AbortSignal): Promise<LiveTurnSettings> {
+    if (this.#current !== turn) return {};
+    const activePeer = () => this.#current === turn && !turn.decided && !turn.isStopped ? this.#peer : null;
+    return this.#effort.apply(turn, change, activePeer, signal, stopDeadlineMs);
   }
 
   /** Archive, shutdown, an idle window, a changed setup: the process goes. */
@@ -308,6 +301,7 @@ export class PiSession {
       this.#endTurn(turn, false);
       return;
     }
+    const wasOpen = this.#peer !== null;
     this.#opening = turn;
     try {
       turn.ctx.protectedExecution?.check();
@@ -321,9 +315,9 @@ export class PiSession {
       this.#opening = null;
     }
 
-    let peer = this.#peer;
+    const initialPeer = this.#peer;
     const sessionId = this.#sessionId;
-    if (peer === null || sessionId === null) {
+    if (initialPeer === null || sessionId === null) {
       turn.fail('the pi session went away before the turn');
       this.#endTurn(turn, true);
       return;
@@ -338,16 +332,27 @@ export class PiSession {
     this.#current = turn;
     this.#steered = false;
     turn.awaitingPi = true;
+    let peer = initialPeer;
     try {
       // A model pi registered after this process started takes a new one, which may hold another session id.
-      peer = await this.#align(turn, peer);
+      const compact = turn.ctx.turn.execution?.operation === 'compact';
+      const ownImages = turn.ctx.ownImages ?? imagesOf(turn.ctx.attachments).length;
+      peer = await this.#align(turn, peer, wasOpen);
+      if (!turn.isStopped && !compact && ownImages !== 0) peer = await this.#imagesReach(turn, peer);
+      let prompt = turn.ctx.prompt, attachments = turn.ctx.attachments;
+      if (!turn.isStopped && !compact && this.#replaces !== null && this.#replaces === turn.ctx.sessionId) {
+        this.#replaces = null;
+        const carried = await turn.ctx.continuation?.();
+        if (!carried) throw new Error('execution.pi.history: a protected cold start requires the captured conversation continuation');
+        prompt = carried.prompt; attachments = carried.attachments;
+      }
       if (turn.isStopped) {
         turn.settleRun();
-      } else if (turn.ctx.turn.execution?.operation === 'compact') {
-        const outcome = await compactOrNothing(peer);
-        if ('nothing' in outcome) {
+      } else if (compact) {
+        const outcome = await this.#effort.beforePrompt(peer, turn, stopDeadlineMs, () => compactOrNothing(peer));
+        if (outcome && 'nothing' in outcome) {
           turn.part(turn.takeIndex(), { type: 'notice', notice: { kind: 'nothing_to_compact' }, detail: outcome.nothing });
-        } else {
+        } else if (outcome) {
           const { result } = outcome;
           if (result.usage !== undefined && result.usage !== null) turn.addUsage(result.usage);
           turn.part(turn.takeIndex(), {
@@ -359,20 +364,12 @@ export class PiSession {
         }
         turn.settleRun();
       } else {
-        if ((turn.ctx.ownImages ?? imagesOf(turn.ctx.attachments).length) > 0) peer = await this.#imagesReach(turn, peer);
-        let prompt = turn.ctx.prompt, attachments = turn.ctx.attachments;
-        if (this.#replaces !== null && this.#replaces === turn.ctx.sessionId) {
-          this.#replaces = null;
-          const carried = await turn.ctx.continuation?.();
-          if (!carried) throw new Error('execution.pi.history: a protected cold start requires the captured conversation continuation');
-          prompt = carried.prompt; attachments = carried.attachments;
-        }
-        if (turn.isStopped) turn.settleRun();
+        const accepted = await this.#effort.beforePrompt(peer, turn, stopDeadlineMs, () => peer.command('prompt', {
+          message: prompt,
+          ...(attachments.length === 0 ? {} : { images: imagesOf(attachments) }),
+        }));
+        if (accepted === null) turn.settleRun();
         else {
-          const accepted = await peer.command('prompt', {
-            message: prompt,
-            ...(attachments.length === 0 ? {} : { images: imagesOf(attachments) }),
-          });
           // pi 1.6.1 answers `handled` for a prompt an extension command or an input hook took without a run.
           if (dataOf(accepted)['disposition'] !== 'handled') this.#prompted = turn;
           turn.ctx.inputReady?.();
@@ -407,14 +404,17 @@ export class PiSession {
    * start) opens a new process on it. A refusal fails the turn with pi's own
    * sentence and drops the process. Returns the peer the turn talks to.
    */
-  async #align(turn: PiTurn, peer: PiPeer): Promise<PiPeer> {
+  async #align(turn: PiTurn, peer: PiPeer, wasOpen: boolean): Promise<PiPeer> {
     const ctx = turn.ctx;
+    const source = this.#protection?.sourceModels;
+    // A warm protected process only sees its private copy. Check its origin before reusing it, and let the
+    // new copy's fingerprint decide whether the catalog may name a launch pair.
+    if (wasOpen && source && !turn.isStopped && modelsFileStamp(source.dir) !== source.stamp) return await this.#reopen(turn);
     const model = ctx.thread.model;
     if (model === null || model === AGENT_OWN_MODEL) return peer;
-    let changed = false;
     // The catalog's pair is the one image admission checked. A refresh can put another pair behind the same id, so
     // the process follows it even when the id did not change.
-    const named = piCatalogPair(model, this.catalog(ctx));
+    const named = piCatalogPair(model, this.#catalog(ctx));
     if (model !== this.#model || (named !== undefined && JSON.stringify(named) !== this.#pair)) {
       const listed: unknown = dataOf(await peer.command('get_available_models', {}, { timeoutMs: readDeadlineMs }))['models'];
       if (named !== undefined && !piListsPair(listed, named)) return turn.isStopped ? peer : await this.#reopen(turn);
@@ -425,56 +425,65 @@ export class PiSession {
       // would only reset a level pi keeps itself.
       const running = model === this.#model ? dataOf(await peer.command('get_state', {}, { timeoutMs: readDeadlineMs }))['model'] as { provider?: unknown; id?: unknown } | null | undefined : undefined;
       if (running?.provider !== pair.provider || running?.id !== pair.modelId) {
-        // pi answers once its `model_select` hooks ran: one that never ends fails the turn and drops the process.
-        await peer.command('set_model', pair, { timeoutMs: stopDeadlineMs });
-        changed = true;
+        await this.#effort.switchModel(peer, pair, turn, readDeadlineMs, stopDeadlineMs);
       }
       this.#model = model;
       this.#pair = named === undefined ? null : JSON.stringify(named);
     }
-    const effort = ctx.thread.effort;
-    if (effort !== null && (changed || effort !== this.#effort)) {
-      await peer.command('set_thinking_level', { level: effort }, { timeoutMs: stopDeadlineMs });
-      this.#effort = effort;
-    }
     return peer;
   }
 
-  /**
-   * The process goes, the session stays: a new process opens this turn's session with the thread's model and level,
-   * as a cold turn does, once the old one has exited, since pi's shutdown hooks may still write the session file. Only
-   * pi itself is stopped, not what its tools left running. A stop meanwhile drops the session, as during a cold start.
-   */
+  /** Wait for Pi to flush its session. Clean up its tools if no replacement opens. */
   async #reopen(turn: PiTurn): Promise<PiPeer> {
+    const child = this.#child, exited = this.#exited, closed = this.#processClosed, stopChild = this.#stopChild;
+    if (child === null || exited === null) throw new Error('the pi session went away before it could reopen');
+    const retiring = Promise.withResolvers<void>();
+    const protection = this.#protection;
     this.#opening = turn;
+    let tree: CapturedProcessTree | undefined;
+    let reopened = false;
     try {
-      const child = this.#child, exited = this.#exited, closed = this.#processClosed;
-      this.#protection?.close(exited ?? closed);
+      if (protection) {
+        const completed = await Promise.race([exitWithin(protection.drain().then(() => 0), stopDeadlineMs), this.#dropped]);
+        if (turn.isStopped || this.#ended) throw new Error('the pi turn was stopped before its new process started');
+        if (completed === undefined) {
+          protection.close(exited, {drainExpired: true});
+          throw new Error('the previous pi process did not finish its protected tools before reopening');
+        }
+      }
+      tree = turn.ctx.captureChildTree?.(child);
+      this.#retiring = retiring.promise;
+      protection?.close(exited ?? closed);
       this.#peer?.fail('the pi process was replaced');
       this.#protection = null; this.#peer = null; this.#child = null; this.#starting = null;
       // What a failure from here reports is the new process's exit, not the old one's, a stuck old one included.
       this.#exited = null; this.#processClosed = Promise.resolve(); this.#exitCode = null; this.#lastStderr = '';
-      releaseChild(child);
-      if (exited !== null) this.#before = Promise.all([this.#before, exited]);
-      const code = await new Promise<number | null | undefined | 'dropped'>((resolve) => {
-        this.#draining = { child, exited, wake: () => resolve('dropped') };
-        // Its exit, not its pipes' close: what its tools left running may hold them.
-        void exitWithin(exited, stopDeadlineMs).then(resolve);
-      }).finally(() => { this.#draining = null; });
-      if (code === undefined && exited !== null) {
-        releaseChild(child, this.#killTree);
+      this.#before = Promise.all([this.#before, exited]);
+      drainPiChild(child, exited, stopChild);
+      // Its exit, not its pipes' close: what its tools left running may hold them.
+      const dropped = new Promise<'dropped'>(resolve => { this.#wakeDrain = () => resolve('dropped'); });
+      const code = await Promise.race([exitWithin(exited, stopDeadlineMs), dropped]).finally(() => { this.#wakeDrain = null; });
+      if (code === undefined) {
         throw new Error('the pi process on the previous model did not exit, so its session cannot be reopened yet');
       }
       if (turn.isStopped || this.#ended) throw new Error('the pi turn was stopped before its new process started');
       turn.ctx.log('info', `pi session: ${turn.ctx.thread.model} needs what the running process lacks, a new process opens on it`);
       await this.#start(turn.ctx);
+      const peer = this.#peer, sessionId = this.#sessionId;
+      if (peer === null || sessionId === null || this.#ended) throw new Error('the pi session went away before the turn');
+      turn.noteSession(sessionId);
+      reopened = true;
+      return peer;
     } finally {
       this.#opening = null;
+      if (reopened) this.#retiring = null;
+      const finish = (stopTools: boolean) => finishPiDrain(tree, stopTools, exited)
+        .catch(error => turn.ctx.log('warn', `pi: cleaning up the previous process's tools: ${messageOf(error)}`));
+      if (reopened && tree && !protection) {
+        this.#previousTools.push(() => finish(true));
+        retiring.resolve();
+      } else void finish(!reopened).finally(retiring.resolve);
     }
-    const peer = this.#peer, sessionId = this.#sessionId;
-    if (peer === null || sessionId === null) throw new Error('the pi session went away before the turn');
-    turn.noteSession(sessionId);
-    return peer;
   }
 
   /**
@@ -493,7 +502,7 @@ export class PiSession {
     let model = await running(peer);
     if (piReadsImages(model) !== false) return peer;
     const ran = model;
-    const listed = this.catalog(turn.ctx)?.find(entry => { const pair = piModelOf(entry); return pair !== undefined && pair.provider === ran?.provider && pair.id === ran?.id; });
+    const listed = this.#catalog(turn.ctx)?.find(entry => { const pair = piModelOf(entry); return pair !== undefined && pair.provider === ran?.provider && pair.id === ran?.id; });
     if (!reopened && listed !== undefined && listed.images !== false && !turn.isStopped) {
       peer = await this.#reopen(turn);
       model = await running(peer);
@@ -584,6 +593,12 @@ export class PiSession {
     return this.#starting;
   }
 
+  #catalog(ctx: SessionContext) {
+    if (!ctx.catalog) return null;
+    const file = this.#protection?.sourceModels ?? piModelsFile(piAgentDir(agentEnv(ctx.accountEnv), ctx.thread.cwd));
+    return piCatalogModels(ctx.catalog, file);
+  }
+
   async #open(ctx: SessionContext): Promise<void> {
     // A stop meanwhile ends the wait at once; what it waited for still holds the next session (`#drop`).
     const exited = await Promise.race([exitWithin(this.#before.then(() => 0), stopDeadlineMs), this.#dropped]);
@@ -610,6 +625,10 @@ export class PiSession {
       });
     }
 
+    const accountEnv = agentEnv(ctx.accountEnv);
+    const accountModels = this.#protection?.sourceModels ?? piModelsFile(piAgentDir(accountEnv, ctx.thread.cwd));
+    const catalog = piCatalogModels(ctx.catalog, accountModels);
+    const resumes = !this.#protection && ctx.sessionId !== null;
     const args = [
       ...launch.prefix,
       ...piProfileArgs(profile?.launch?.args ?? [], ctx.thread.model),
@@ -617,32 +636,35 @@ export class PiSession {
       sessionId,
       '--session-dir',
       sessionDir,
-      ...piModelArgs(ctx.thread.model, ctx.thread.effort, this.catalog(ctx)),
+      ...piModelArgs(ctx.thread.model, null, catalog),
       // Protected launch already removes every native/discovered resource.
       // --no-tools would also suppress its mandatory registered tools; the
       // captured toolsAllowed field still enforces a host tool-free context.
       ...(this.#protection ? [] : contextArgs(ctx.thread.contextMode)),
     ];
+    const writeExtension = this.#protection?.asset ?? extensionWriter();
+    // Explicit extensions precede discovery. Put effort first without moving launcher arguments or user hooks.
+    const firstExtension = piArgs(args).find(({ words: [arg] }) => arg === '--extension' || arg === '-e')?.at ?? args.length;
+    args.splice(firstExtension, 0, '--extension', writeEffortExtension(writeExtension));
     if (this.#protection) args.push(...this.#protection.args);
     // `--extension` loads even under `--no-extensions`, as the protected one does.
-    const writeExtension = this.#protection?.asset ?? extensionWriter();
     if (this.compaction !== null) args.push('--extension', writeCompactionExtension(writeExtension));
     args.push('--extension', writeCacheWarmingExtension(writeExtension));
-    const env = {...agentEnv(ctx.accountEnv), ...this.#protection?.env, ...(this.compaction === null ? {} : {[COMPACTION_ENV]: this.compaction})};
+    const env = {...accountEnv, ...this.#protection?.env, [RESTORE_EFFORT_ENV]: startupEffortSetting(args, resumes),
+      ...(this.compaction === null ? {} : {[COMPACTION_ENV]: this.compaction})};
     const cwd = this.#protection?.cwd ?? ctx.thread.cwd;
-    const modelsDir = piAgentDir(env, cwd);
-    this.#modelsFile = { dir: modelsDir, stamp: modelsFileStamp(modelsDir) };
+    this.#modelsFile = this.#protection ? null : accountModels;
     const child = ctx.spawnChild(launch.executable, args, { cwd, env });
     this.#child = child;
+    this.#stopChild = ctx.stopChild;
     this.#killTree = ctx.killTree ?? null;
     this.#model = ctx.thread.model;
-    const launched = ctx.thread.model === null ? undefined : piCatalogPair(ctx.thread.model, this.catalog(ctx));
+    const launched = ctx.thread.model === null ? undefined : piCatalogPair(ctx.thread.model, catalog);
     this.#pair = launched === undefined ? null : JSON.stringify(launched);
-    this.#effort = ctx.thread.effort;
+    this.#effort.beginLaunch();
     const peer = new PiPeer(child, {
       event: (message) => {
-        if (this.#child !== child) return;
-        this.#onEvent(ctx, message);
+        if (this.#child === child && !this.#effort.acceptReport(message)) this.#onEvent(ctx, message);
       },
       log: (level, message, context) => {
         if (this.#child !== child) return;
@@ -653,16 +675,12 @@ export class PiSession {
     this.#peer = peer;
     this.#sessionId = sessionId;
     this.#watch(child, ctx, peer);
-    // pi's RPC mode has no approval call: there is nothing to gate a tool on, so
-    // the thread's permission mode is a preference the agent never sees.
     ctx.log('info', this.#protection ? 'pi session: protected automatic tools use the captured OS capability; native approvals remain unavailable' : 'pi session: the permission mode is not enforced, pi has no approval gate in rpc mode');
-    // Once per process, not per turn: `open` runs once for the life of the
-    // session, memoized behind `start`. Not awaited, so a slow or unknown
-    // command never holds up the turn that started this process.
     void this.#fetchCommands(ctx, peer);
-    const state = dataOf(await peer.command('get_state', {}, { timeoutMs: 20_000 }));
-    // Every start, a reopened process included, lands on the catalog's pair before a prompt can reach it.
-    if (launched !== undefined) await alignLaunchedPair(peer, state, launched, launchLevel(args), { readMs: readDeadlineMs, writeMs: stopDeadlineMs });
+    const state = dataOf(await this.#effort.readStartupState(peer));
+    const selection = (this.#opening ?? this.#current)?.ctx.promptEffort;
+    const requested = () => selection ? selection.read().effort : ctx.thread.effort;
+    await this.#effort.launched(peer, state, { pair: launched, requested, readMs: readDeadlineMs, writeMs: stopDeadlineMs });
     this.#protection?.assertReady();
   }
 
@@ -719,6 +737,7 @@ export class PiSession {
   async #transportFault(child: SpawnedChild, reason: string): Promise<void> {
     if (this.#child !== child) return;
     this.#closing = true;
+    this.#protection?.close(this.#exited ?? this.#processClosed);
     const code = await exitWithin(this.#exited, EXIT_GRACE_MS, this.#processClosed);
     if (this.#child !== child) return;
     this.#failCurrent(code === undefined ? reason : this.#exitSentence(code), code === undefined ? reason : this.#exitSentence(code, true));
@@ -745,6 +764,7 @@ export class PiSession {
     if (this.#ended) return;
     this.#ended = true;
     this.#closing = true;
+    const protectedProcess = this.#protection !== null;
     this.#protection?.close(this.#exited ?? this.#processClosed);
     this.#protection = null;
     this.#idle.clear();
@@ -753,18 +773,16 @@ export class PiSession {
     endOnClose(turn, 'the pi session was closed');
     this.#peer?.fail('the pi session was closed');
     this.#peer = null;
-    const child = this.#child ?? this.#draining?.child ?? null;
+    const child = this.#child;
     this.#child = null;
     // The thread's next session opens once this process and those it waited for have exited: their shutdown hooks may
     // still write the session file. Their exit, not their pipes' close, which a stuck grandchild may hold.
-    void Promise.all([this.#before, this.#exited]).then(() => this.#markGone());
+    const previousTools = this.#previousTools.splice(0).map(stop => stop());
+    void Promise.all([this.#before, this.#exited, this.#retiring, ...previousTools]).then(() => this.#markGone());
     this.#wakeOpen();
-    this.#draining?.wake();
-    this.#draining = null;
-    // The bash tool's children (a dev server started with `&`) are not pi's to
-    // reap once bash exits; the thread's tree is. On Linux and macOS the tree
-    // is the direct children only, which is `kill()`.
-    releaseChild(child, this.#killTree);
+    this.#wakeDrain?.();
+    if ((protectedProcess || this.#retiring !== null) && child !== null) releaseChild(child, () => { void stopPiChild(child, this.#stopChild); });
+    else releaseChild(child, this.#killTree);
     this.onEnded(this);
   }
 

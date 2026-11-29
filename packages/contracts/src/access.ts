@@ -297,7 +297,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'thread.load',
   'thread.progress', // The active turn's progress already visible in thread.updated.
   'turn.started', 'turn.finished',
-  'turn.switched', // The divider of a turn the device already reads, with what its new session was handed.
+  'turn.switched', // An update to the divider of a turn the device already reads.
   'turn.toolCompleted',
   'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated',
   'permission.requested', 'permission.resolved', 'question.asked', 'question.answered',

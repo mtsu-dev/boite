@@ -112,8 +112,15 @@ export function probeModels(protocol: Protocol, ctx: ProbeContext): Promise<Prob
  * that read settles. A model picked from the list on screen while the agent is
  * still answering is then accepted instead of refused for an empty catalog.
  */
-const refreshing = new Map<string, { providerId: ProviderId; accountId: AccountId; models: ModelInfo[] }>();
+const refreshing = new Map<string, { providerId: ProviderId; accountId: AccountId; models: ModelInfo[]; valid?: () => boolean }>();
 const refreshKey = (providerId: ProviderId, accountId: AccountId): string => JSON.stringify([providerId, accountId]);
+
+function heldCatalog(key: string) {
+  const held = refreshing.get(key);
+  if (held?.valid?.() !== false) return held;
+  refreshing.delete(key);
+  return undefined;
+}
 
 const externalModels = new Map<string, { providerId: ProviderId; accountId: AccountId; models: ModelInfo[] }>();
 
@@ -137,9 +144,9 @@ export function probedModelsOf(
   providerId: ProviderId,
   accountId: AccountId,
 ): ModelInfo[] | null {
-  return readModelsOf(protocol, providerId, accountId)
-    ?? refreshing.get(refreshKey(providerId, accountId))?.models
-    ?? null;
+  const models = readModelsOf(protocol, providerId, accountId);
+  if (models !== null) return models;
+  return heldCatalog(refreshKey(providerId, accountId))?.models ?? null;
 }
 
 /**
@@ -169,20 +176,20 @@ export function forgetProbes(filter: ProbeFilter = {}): void {
  * had answers model checks until `settleRefresh`. Nothing changed about the
  * account, so its last list is still the best one known.
  */
-export function refreshProbes(protocol: Protocol, providerId: ProviderId, accountId: AccountId): void {
+export function refreshProbes(protocol: Protocol, providerId: ProviderId, accountId: AccountId, valid?: () => boolean): void {
   const current = probedModelsOf(protocol, providerId, accountId);
   externalModels.delete(JSON.stringify([protocol, providerId, accountId]));
   for (const driver of DRIVERS.values()) driver.forgetProbes?.({ providerId, accountId, refresh: true });
-  if (current !== null) refreshing.set(refreshKey(providerId, accountId), { providerId, accountId, models: current });
+  if (current !== null) refreshing.set(refreshKey(providerId, accountId), { providerId, accountId, models: current, valid });
 }
 
 /**
  * A list saved by an earlier core stands for the account until the read that
  * replaces it settles, as a refreshed one does. A list already read wins.
  */
-export function holdModels(providerId: ProviderId, accountId: AccountId, models: ModelInfo[]): void {
+export function holdModels(providerId: ProviderId, accountId: AccountId, models: ModelInfo[], valid?: () => boolean): void {
   const key = refreshKey(providerId, accountId);
-  if (!refreshing.has(key)) refreshing.set(key, { providerId, accountId, models });
+  if (heldCatalog(key) === undefined) refreshing.set(key, { providerId, accountId, models, valid });
 }
 
 /**

@@ -128,6 +128,43 @@ describe('procs', () => {
       await live.exited;
     } finally { await registry.close(); }
   });
+  test.skipIf(process.platform !== 'linux')('a captured subtree stops orphaned tools after EOF and leaves the next process on the thread', async () => {
+    const registry = harness.core.procs;
+    const threadId = 'captured-old-subtree';
+    const root = registry.spawnChild(threadId, process.execPath, ['-e', `
+      const wrapper = Bun.spawn([process.execPath, '-e', ${JSON.stringify(`
+        const tool = Bun.spawn([process.execPath, '-e', 'setTimeout(() => {}, 30000)'], {
+          stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
+        });
+        tool.unref();
+        console.log(tool.pid);
+      `)}], {stdout: 'pipe'});
+      const pid = (await new Response(wrapper.stdout).text()).trim();
+      await wrapper.exited;
+      console.log(pid);
+      process.stdin.resume();
+    `]);
+    const exited = new Promise(resolve => root.once('exit', resolve));
+    const pid = Number(await new Promise(resolve => root.stdout.once('data', data => resolve(String(data).trim()))));
+    try {
+      expect(pid).toBeGreaterThan(1);
+      expect(isAlive(pid)).toBe(true);
+      const tree = registry.captureChildTree(root);
+      expect(tree).toBeDefined();
+      root.stdin.end();
+      await exited;
+      const sibling = registry.spawn(threadId, process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {agentRoot: false});
+      await tree!.stop();
+      tree!.release();
+      expect(isAlive(pid)).toBe(false);
+      expect(isAlive(sibling.record.pid)).toBe(true);
+      await sibling.stop();
+    } finally {
+      if (Number.isSafeInteger(pid) && pid > 1 && isAlive(pid)) process.kill(pid, 'SIGKILL');
+      root.stdin.end();
+      await exited;
+    }
+  });
   test('a managed stop of an assigned root never calls the unassigned tree fallback', async () => {
     const fallback = spyOn({ stop() {} }, 'stop');
     const registry = new ProcRegistry(harness.core.journal, new Bus(), {

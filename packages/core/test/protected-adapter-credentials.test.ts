@@ -2,6 +2,7 @@ import {afterEach, describe, expect, spyOn, test} from 'bun:test';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {SharedNativeExecution} from '../src/contacts/native-execution.ts';
 import type {AccessBinding} from '../src/contacts/access-scopes.ts';
 import {captureExecutionPolicy} from '../src/execution-policy.ts';
@@ -11,18 +12,24 @@ import {startTestCore, type TestCore} from './harness.ts';
 let h: TestCore | undefined;
 afterEach(async () => {await h?.stop(); h = undefined;});
 
-test.skipIf(process.platform !== 'linux')('a protected checkout containing the core data directory omits the whole directory', async () => {
+test.skipIf(process.platform !== 'linux')('a protected checkout omits the core data directory and a Pi configuration named by a file URL', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'boite-core-credentials-')));
   try {
     const dataDir = join(root, 'local-state');
     mkdirSync(dataDir);
     h = await startTestCore({dataDir});
+    const piConfig = join(root, 'pi config');
+    mkdirSync(piConfig);
+    writeFileSync(join(piConfig, 'selection.marker'), 'Pi selection fixture');
     writeFileSync(join(dataDir, 'ordinary-name.txt'), 'Core state fixture');
     writeFileSync(join(root, 'project.txt'), 'Project fixture');
     const client = await h.connect(), project = await client.call('projects.add', {path: root});
     const echo = h.core.accounts.list().find(account => account.providerId === 'echo')!;
     const thread = await client.call('threads.create', {projectId: project.id, providerId: 'echo', accountId: echo.id});
     const account = {...echo, id: 'synthetic-native-account', providerId: 'pi', isolationDir: null};
+    for (const profile of Object.values(h.core.providers.require('pi').profiles)) {
+      if (profile) profile.env = {...profile.env, PI_CODING_AGENT_DIR: pathToFileURL(piConfig).href};
+    }
     h.core.journal.putAccount(account);
     h.core.journal.putThread({...thread, providerId: 'pi', accountId: account.id, permissionMode: 'yolo'});
     const binding = {threadId: thread.id, checkoutPath: root, job: {id: null, sharedProjectId: 'synthetic-association', grantRevision: 1}} as AccessBinding;
@@ -36,12 +43,14 @@ test.skipIf(process.platform !== 'linux')('a protected checkout containing the c
       try {
         expect(readFileSync(join(checkout.root, 'project.txt'), 'utf8')).toBe('Project fixture');
         expect(existsSync(join(checkout.root, 'local-state'))).toBe(false);
+        expect(existsSync(join(checkout.root, 'pi config'))).toBe(false);
       } finally { checkout.close(); }
       installed = policy;
       return policy;
     });
     await new SharedNativeExecution(h.core, () => binding, () => {}).prepare(thread.id);
     expect(install).toHaveBeenCalledTimes(1);
+    expect(readFileSync(join(piConfig, 'selection.marker'), 'utf8')).toBe('Pi selection fixture');
   } finally {
     await h?.stop();
     h = undefined;

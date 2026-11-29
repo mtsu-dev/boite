@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join, posix, resolve, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { AgentCommand, ImageAttachment, ThreadContextMode } from '@boite/contracts';
 import { stringify } from '../tool-text.ts';
 import { resolveDataDir } from '../../paths.ts';
 import { ANTHROPIC_DEFAULT, openAiCacheLife } from '../../prompt-cache.ts';
-import type { PromptCacheLife, SessionContext } from '../types.ts';
+import type { PiCatalog, PiModelsFile, PromptCacheLife, SessionContext } from '../types.ts';
 import { AGENT_ENV, AGENT_OWN_MODEL, SESSION_ROOT } from './protocol.ts';
 import type { PiAssistantMessage, PiCommand } from './protocol.ts';
 
@@ -118,10 +119,10 @@ export function contextArgs(mode: ThreadContextMode | null | undefined): string[
  * own, because pi reads all of it once, on the command line. A change from one
  * named model or level to another is not in here: pi's RPC mode takes both on
  * a running session (`set_model`, `set_thinking_level`), which `align` sends.
- * Going back to pi's own model, or to no level at all, has no RPC call, so
- * whether the thread names each one is in the key. The permission mode is not
- * in here: pi has no approval gate in RPC mode, so nothing about it ever
- * reaches the agent and changing it would drop a process for nothing.
+ * Going back to pi's own model or effort uses its startup selection, so whether
+ * the thread names each one is in the key. The permission mode is not in here:
+ * pi has no approval gate in RPC mode, so nothing about it ever reaches the
+ * agent and changing it would drop a process for nothing.
  */
 export function sessionKey(ctx: SessionContext): string {
   const model = ctx.thread.model;
@@ -137,11 +138,21 @@ export function sessionKey(ctx: SessionContext): string {
   });
 }
 
-/** `PI_CODING_AGENT_DIR` with its `~` expanded, else pi's own folder in the home. */
+/** `PI_CODING_AGENT_DIR` as pi 1.6.1 normalizes it, else its own folder in the home. */
 export function configuredAgentDir(env: Record<string, string | undefined>): string {
   const home = env['HOME'] || homedir();
   const configured = env['PI_CODING_AGENT_DIR'] || join(home, '.pi', 'agent');
-  return configured === '~' ? home : configured.startsWith('~/') ? join(home, configured.slice(2)) : configured;
+  if (configured === '~') return home;
+  if (configured.startsWith('~/') || (process.platform === 'win32' && configured.startsWith('~\\'))) return join(home, configured.slice(2));
+  // Invalid URLs still go to pi, which reports the configuration error. They cannot name a catalog in Boite.
+  if (configured.startsWith('file://')) {
+    try { return fileURLToPath(configured); } catch { return configured; }
+  }
+  if (process.platform === 'win32' && !configured.includes('\\')) {
+    const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(configured);
+    if (drive) return `${drive[1]!.toUpperCase()}:\\${(drive[2] ?? '').replaceAll('/', '\\')}`;
+  }
+  return configured;
 }
 
 /** Where pi keeps an account's settings and trust decisions, from the environment it starts with. */
@@ -151,7 +162,12 @@ export function piAgentDir(env: Record<string, string | undefined>, cwd: string)
 
 /** Whether that folder is relative, so each folder pi starts in has its own: the account's probe, run elsewhere, read another one. */
 export function piAgentDirFollowsCwd(env: Record<string, string | undefined>): boolean {
-  return !isAbsolute(configuredAgentDir(env));
+  return piPathFollowsCwd(configuredAgentDir(env));
+}
+
+export function piPathFollowsCwd(dir: string, platform = process.platform): boolean {
+  // `win32.isAbsolute` includes paths rooted on whichever drive Pi starts on.
+  return platform === 'win32' ? !win32.isAbsolute(dir) || win32.parse(dir).root.length === 1 : !posix.isAbsolute(dir);
 }
 
 /**
@@ -159,6 +175,20 @@ export function piAgentDirFollowsCwd(env: Record<string, string | undefined>): b
  * may describe another file. The content, since a copy can keep a file's size and time. Null when there is none to read.
  */
 export function modelsFileStamp(agentDir: string): string | null {
-  try { return createHash('sha256').update(readFileSync(join(agentDir, 'models.json'))).digest('base64url'); }
+  try { return modelsContentStamp(readFileSync(join(agentDir, 'models.json'))); }
   catch { return null; }
+}
+
+/** Hash the source bytes even when the protected copy serializes them differently. */
+export function modelsContentStamp(content: Uint8Array): string {
+  return createHash('sha256').update(content).digest('base64url');
+}
+
+export function piModelsFile(dir: string): PiModelsFile {
+  return { dir, stamp: modelsFileStamp(dir) };
+}
+
+/** A catalog captured by a turn can name a launch pair only while its configuration still matches. */
+export function piCatalogModels(catalog: PiCatalog | null | undefined, file: PiModelsFile) {
+  return catalog?.file.dir === file.dir && catalog.file.stamp === file.stamp ? catalog.models : null;
 }

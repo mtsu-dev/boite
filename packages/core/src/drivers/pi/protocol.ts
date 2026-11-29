@@ -94,3 +94,9 @@ export interface PiModel {
  * `high` are the standard scale; `xhigh` and `max` are opt-in per model.
  */
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+const thinkingLevels = new Set<string>(THINKING_LEVELS);
+
+export function piThinkingLevel(level: unknown): string | null {
+  return typeof level === 'string' && thinkingLevels.has(level) ? level : null;
+}

@@ -29,6 +29,17 @@ import type {
 } from '@boite/contracts';
 import type { SpawnedChild, SpawnedProcess, SpawnOptions } from '../procs.ts';
 import type { McpRegistration, StdioServer } from '../mcp/lazy.ts';
+import type { CapturedProcessTree } from '../platform/types.ts';
+
+export interface PiModelsFile {
+  dir: string;
+  stamp: string | null;
+}
+
+export interface PiCatalog {
+  models: readonly ModelInfo[];
+  file: PiModelsFile;
+}
 
 /**
  * The only way a driver writes anything. It journals and emits in one call, so
@@ -204,6 +215,11 @@ export interface TurnContext {
    * A freshly loaded process cannot confirm receipt, even on the same session ID.
    */
   prepareSessionPrompt?(receivedTurns?: ReadonlySet<TurnId>): Promise<{ prompt: string; attachments: ImageAttachment[] }>;
+  /** Effort admissible for this turn's model and account before dispatch. */
+  promptEffort?: {
+    read(): { effort: string | null; superseded: AbortSignal };
+    confirm(effort: string | null): void;
+  };
   sessionId: string | null;
   /**
    * Resume `sessionId` only up to this entry of its transcript and fork the
@@ -233,7 +249,7 @@ export interface TurnContext {
    * The account's models as the core admits them: the probe, a list held while it refreshes, else the list saved
    * before a restart. pi names a model's provider from it at launch, as image admission does. Absent for other drivers.
    */
-  catalog?: readonly ModelInfo[] | null;
+  catalog?: PiCatalog | null;
   /**
    * Boite's guide for a driver that puts it in its agent's system prompt
    * (`takesSystemGuide`); the prompt then does not carry it. Absent for the
@@ -349,6 +365,7 @@ export interface TurnContext {
   spawnChild(cmd: string, args: string[], opts?: SpawnOptions): SpawnedChild;
   /** Stops a process `spawnChild` returned and what it started; resolves once it exited. */
   stopChild?(child: SpawnedChild): Promise<void>;
+  captureChildTree?(child: SpawnedChild): CapturedProcessTree | undefined;
   /** Release the launch priority once the native session has initialized. */
   finishStartup?(): void;
   /**
@@ -373,7 +390,7 @@ export interface TurnContext {
 export type SessionContext = Pick<TurnContext,
   'thread' | 'account' | 'provider' | 'sessionId' | 'resumeAt' | 'sessionBefore' |
   'accountEnv' | 'catalog' | 'systemGuide' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
-  'background' | 'backgroundFinished' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
+  'background' | 'backgroundFinished' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'captureChildTree' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
 
 type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error';
 /** Scalars only: never a prompt, a tool input or output, a command line or a token. */
@@ -454,17 +471,23 @@ export interface LiveTurnSettings {
   speed?: string | null;
 }
 
+/** An unanswered live setting must release the changes queued behind it. */
+export const LIVE_SETTINGS_TIMEOUT_MS = 3_000;
+
 export interface TurnHandle {
   done: Promise<TurnResult>;
   /** An internal restart can stop a native attempt while preserving a pending queued-input cancellation. */
   stop(reason?: 'restart'): void;
+  /** If present, defer the live write deadline until preparation succeeds. False leaves the settings for another turn. */
+  settingsReady?: Promise<boolean>;
   /**
    * Change the effort or the speed of the active native turn, for the model
    * requests it has not sent yet. Only the named fields changed. The answer
    * names the fields the agent took; an absent field stays as the turn started
-   * and reaches the agent with the next turn. Never restarts the turn.
+   * and reaches the agent with the next turn. The signal bounds the request to
+   * this turn and its deadline. Never restarts the turn.
    */
-  applySettings?(change: LiveTurnSettings): Promise<LiveTurnSettings>;
+  applySettings?(change: LiveTurnSettings, signal: AbortSignal): Promise<LiveTurnSettings>;
   /** Apply permissions to the active native turn. False requests a resume with a new process. */
   setPermissionMode?(mode: ThreadSummary['permissionMode']): Promise<boolean>;
   /**
@@ -495,6 +518,8 @@ export interface ProbeContext {
   catalogThread?: ThreadSummary;
   /** Also read this model's own effort scale, for an agent that names it per model. */
   model?: string;
+  /** Refuses publication if the catalog's captured configuration changed during discovery. */
+  checkCatalog?(): void;
   /** The registry that traces the probe process, under the thread `probe:<providerId>:<accountId>`. */
   spawnChild(cmd: string, args: string[], opts?: SpawnOptions): SpawnedChild;
   /** Terminates whatever that synthetic thread launched. Called on every path that does not call `letExit`. */
@@ -529,7 +554,7 @@ export interface TitleContext {
   /** The isolation environment of this account, empty for the provider's own login. */
   accountEnv: Record<string, string>;
   /** The writer account's models, as `TurnContext.catalog`. */
-  catalog?: readonly ModelInfo[] | null;
+  catalog?: PiCatalog | null;
   /** The first prompt of the thread, its text parts only. */
   prompt: string;
   /** The first answer of the thread, its text parts only. Empty when the agent wrote no text. */
@@ -619,7 +644,7 @@ export interface SideQuestionContext {
   checkpoint?: TurnResult['checkpoint'];
   accountEnv: Record<string, string>;
   /** As `TurnContext.catalog`. */
-  catalog?: readonly ModelInfo[] | null;
+  catalog?: PiCatalog | null;
   prompt: string;
   question: string;
   signal: AbortSignal;

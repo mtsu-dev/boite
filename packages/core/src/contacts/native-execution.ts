@@ -5,6 +5,7 @@ import {existsSync, realpathSync} from 'node:fs';
 import type {Core} from '../core.ts';
 import type {ProtectedExecutionInput} from '../execution-policy.ts';
 import type {ProtectedDriverExecution} from '../drivers/protected.ts';
+import {piAgentDir} from '../drivers/pi/mapping.ts';
 import type {AccessBinding} from './access-scopes.ts';
 import {inside, policyFile} from './file-policy.ts';
 import {sharedExecutionProtection, sharedPermissionSupport} from './compute-policy.ts';
@@ -90,8 +91,7 @@ export class SharedNativeExecution {
     const credentialFiles = Object.entries(environment).filter(([name, value]) => /credential|(?:auth|token|secret|api_?key).*file|^(?:CODEX_HOME|CLAUDE_CONFIG_DIR|AWS_CONFIG_FILE)$/i.test(name) && typeof value === 'string' && isAbsolute(value)).map(([, value]) => value!);
     const home = environment['HOME'] || homedir();
     const selectedPath = (name: string, fallback: string) => resolve(binding.checkoutPath, environment[name] || fallback);
-    const piDirectory = environment['PI_CODING_AGENT_DIR'] || join(home, '.pi', 'agent');
-    const providerCredentials = protocol === 'pi' ? [resolve(binding.checkoutPath, piDirectory === '~' ? home : piDirectory.startsWith('~/') ? join(home, piDirectory.slice(2)) : piDirectory)]
+    const providerCredentials = protocol === 'pi' ? [piAgentDir(environment, binding.checkoutPath)]
       : protocol === 'acp' && thread.providerId === 'opencode' ? [
         join(selectedPath('XDG_CONFIG_HOME', join(home, '.config')), 'opencode'),
         join(selectedPath('XDG_DATA_HOME', join(home, '.local', 'share')), 'opencode'),

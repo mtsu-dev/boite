@@ -267,7 +267,7 @@ export class LinuxLoad {
    * signal: a pid may have been given to an unrelated process in the meantime.
    * No capture when the root cannot be identified.
    */
-  #captureTree(pid: number, threadId: string, order: 'root-first' | 'leaves-first', startedAt?: number | null) {
+  #captureTree(pid: number, threadId: string, order: 'root-first' | 'leaves-first', startedAt?: number | null, includeSession = false) {
     const registered = this.#births.get(threadId);
     const birth = registered?.has(pid) ? registered.get(pid) : this.#last.get(threadId)?.births.get(pid);
     if (birth == null || !Number.isSafeInteger(birth)) return null;
@@ -277,6 +277,13 @@ export class LinuxLoad {
     if (root === null || statField(root, 22) !== birth) return null;
     const tree = new Map([[pid, birth]]);
     const owners = this.#ownerMap();
+    // A detached agent's orphaned tools can still be in its session after their parents exit.
+    if (includeSession && statField(root, 6) === pid && statField(this.read(`/proc/${pid}/stat`) ?? '', 22) === birth) {
+      for (const [member, stat] of scan.stats) {
+        const memberBirth = statField(stat, 22);
+        if (!owners.has(member) && statField(stat, 6) === pid && memberBirth !== null && memberBirth >= birth) tree.set(member, memberBirth);
+      }
+    }
     for (const [member] of tree) {
       for (const child of this.#children(member, scan, true)) {
         // Sampling's rule: a root registered to another thread owns its whole branch.
@@ -296,6 +303,10 @@ export class LinuxLoad {
 
   captureTree(pid: number, threadId: string) {
     return this.#captureTree(pid, threadId, 'leaves-first');
+  }
+
+  captureSessionTree(pid: number, threadId: string) {
+    return this.#captureTree(pid, threadId, 'leaves-first', undefined, true);
   }
 
   killTree(pid: number, threadId: string, startedAt?: number | null): boolean {

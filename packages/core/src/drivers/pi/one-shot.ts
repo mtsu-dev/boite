@@ -11,7 +11,7 @@ import { NativeForkUnsupported } from '../native-fork.ts';
 import { releaseChild } from '../session-close.ts';
 import type { SideQuestionContext, TitleContext } from '../types.ts';
 import { piArgs } from './args.ts';
-import { agentEnv, contextArgs, imagesOf, sessionDirOf, textOf } from './mapping.ts';
+import { agentEnv, contextArgs, imagesOf, piAgentDir, piCatalogModels, piModelsFile, sessionDirOf, textOf } from './mapping.ts';
 import { alignLaunchedPair, LaunchPairMissing, launchLevel } from './launch-pair.ts';
 import { piCatalogPair, piListsPair, piModelArgs, piProfilePins, piProviderOf } from './models.ts';
 import { AGENT_OWN_MODEL, STDERR_MAX, type PiModel } from './protocol.ts';
@@ -143,7 +143,8 @@ class ModelRefused extends Error {
  * provider (`piProfilePins`), where its own model is refused alike. A pair pi started without listing falls back even
  * then: pi holds its provider, and pi's own model may be another one of it, which must be one pi lists.
  */
-async function askOn(ctx: TitleContext | SideQuestionContext, prompt: string, model: string | null, catalog: readonly ModelInfo[] | null, signal: AbortSignal, sessionFile?: string): Promise<string> {
+async function askOn(ctx: TitleContext | SideQuestionContext, prompt: string, model: string | null, signal: AbortSignal, sessionFile?: string): Promise<string> {
+  const catalog = ctx.catalog ? piCatalogModels(ctx.catalog, piModelsFile(piAgentDir(agentEnv(ctx.accountEnv), ctx.thread.cwd))) : null;
   try {
     return await ask(ctx, prompt, model, catalog, signal, sessionFile);
   } catch (error) {
@@ -154,12 +155,12 @@ async function askOn(ctx: TitleContext | SideQuestionContext, prompt: string, mo
   }
 }
 
-export async function title(ctx: TitleContext, catalog: readonly ModelInfo[] | null = null): Promise<string | null> {
+export async function title(ctx: TitleContext): Promise<string | null> {
   const model = ctx.model ?? ctx.thread.model;
-  return await askOn(ctx, titleRequest(ctx.prompt, ctx.answer, ctx.initial, ctx.nameBranch), model, catalog, AbortSignal.timeout(30_000)) || null;
+  return await askOn(ctx, titleRequest(ctx.prompt, ctx.answer, ctx.initial, ctx.nameBranch), model, AbortSignal.timeout(30_000)) || null;
 }
 
-export async function sideQuestion(ctx: SideQuestionContext, catalog: readonly ModelInfo[] | null = null): Promise<string> {
+export async function sideQuestion(ctx: SideQuestionContext): Promise<string> {
   let directory: string | undefined;
   try {
     let sessionFile: string | undefined;
@@ -176,7 +177,7 @@ export async function sideQuestion(ctx: SideQuestionContext, catalog: readonly M
       'Do not change anything, resume the main task or ask follow-up questions. Say when the context does not contain the answer.',
       '<side-question>', ctx.question, '</side-question>',
     ].join('\n');
-    const answer = await askOn(ctx, prompt, ctx.thread.model, catalog, ctx.signal, sessionFile);
+    const answer = await askOn(ctx, prompt, ctx.thread.model, ctx.signal, sessionFile);
     if (!answer) throw new Error('pi wrote no side answer');
     return answer;
   } finally {

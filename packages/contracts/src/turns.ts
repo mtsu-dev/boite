@@ -302,6 +302,6 @@ export interface TurnsRpcEvents {
   /** A small broadcast lets queued input advance even when its conversation is off screen. */
   'turn.toolCompleted': { threadId: ThreadId; turnId: TurnId; boundary: string };
   'turn.finished': Turn;
-  /** A running turn's divider gained what its new session was handed (`TurnSwitch.handover`). */
-  'turn.switched': { threadId: ThreadId; turnId: TurnId; switched: TurnSwitch };
+  /** A running turn's divider or its effort at first prompt changed. An effort omitted here stays as it was. */
+  'turn.switched': { threadId: ThreadId; turnId: TurnId; switched: TurnSwitch | null; effort?: TurnExecution['effort'] };
 }
