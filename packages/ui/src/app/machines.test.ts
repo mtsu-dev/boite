@@ -316,3 +316,22 @@ test('a project card shows its machine\'s icon once two machines are listed', as
   reconnect()!.click();
   await waitFor(() => remote.store.connection === 'ready' && reconnect() === null);
 });
+
+// Settings opened from a thread of another machine used to change that machine: they belong to the one the window runs on.
+test('Settings open on the window\'s own machine, not on the open thread\'s', async () => {
+  await mountOnFake('/?fake=1&machines=1');
+  await waitFor(() => workspace.machines.length === 2 && workspace.machines.every(machine => machine.store.connection === 'ready'));
+  const remote = workspace.machines.find(machine => machine.store !== store)!;
+  const own = workspace.machines.find(machine => machine.store === store)!;
+  await workspace.select(remote.store);
+  await waitFor(() => workspace.active === remote.store);
+  remote.store.showSettings('general');
+  await waitFor(() => document.querySelector('[data-testid=settings-machine]') !== null);
+  expect(query('[data-testid=settings-machine]').textContent).toContain(own.label);
+  expect(query('[data-testid=settings-machine]').textContent).not.toContain(remote.label);
+  // Picking the thread's machine in the bar still changes that one.
+  query<HTMLButtonElement>('[data-testid=settings-machine]').click();
+  flushSync();
+  query<HTMLElement>(`[data-testid=settings-machine-menu] [data-value="${remote.id}"]`).click();
+  await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
+});

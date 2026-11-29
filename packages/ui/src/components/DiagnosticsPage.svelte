@@ -21,9 +21,11 @@
   import type { Store } from '../lib/store.svelte';
 
   /**
-   * Settings > Diagnostics: the machine's own state, its problems grouped,
-   * the log itself with filters, the anonymized export and an issue draft.
-   * Owner only: `core.logs` and `diagnostics.*` refuse anyone else.
+   * Settings > Diagnostics, in the order a person reads it to report a
+   * problem: how the last day went and the two ways to send it (an issue
+   * draft, the anonymized export), the problems grouped, then the raw log,
+   * folded until asked for. Owner only: `core.logs` and `diagnostics.*`
+   * refuse anyone else.
    */
   let { store, onopenthread }: { store: Store; onopenthread?: () => void } = $props();
   const uid = $props.id();
@@ -62,6 +64,12 @@
    * would only fail. Its summary says so once and those actions stay off.
    */
   let outdated = $state(false);
+  /** The machine's facts and the raw log stay folded: most visits only report or export. */
+  let about = $state(false);
+  let logOpen = $state(false);
+  /** A search result or link to the log opens it; an outdated core has nothing else to show. */
+  $effect(() => { if (store.settingsSection?.id === 'settings-diagnostics-log' || store.settingsSection?.id === 'diagnostics-log') untrack(() => { logOpen = true; }); });
+  let logShown = $derived(logOpen || outdated);
 
   // The search waits for a pause in the typing rather than asking on every key.
   $effect(() => {
@@ -99,7 +107,7 @@
     const client = store.client;
     const filters = query;
     const since = Date.now() - PERIODS[period];
-    if (!client || !store.owner || store.connection !== 'ready') return;
+    if (!logShown || !client || !store.owner || store.connection !== 'ready') return;
     let active = true;
     loading = true;
     open.clear();
@@ -121,7 +129,7 @@
   $effect(() => {
     const client = store.client;
     const filters = query;
-    if (!client || !store.owner || store.connection !== 'ready') return;
+    if (!logShown || !client || !store.owner || store.connection !== 'ready') return;
     let active = true;
     let reading = false;
     const poll = async (): Promise<void> => {
@@ -268,6 +276,8 @@
   }
 
   let environment = $derived(summary?.environment ?? null);
+  /** Errors and warnings of the last day: the status line's tone. */
+  let tone = $derived(!summary?.counts ? null : summary.counts.error > 0 ? 'error' : summary.counts.warn > 0 ? 'warn' : 'ok');
   let errorsFirst = $derived(summary ? summary.problems.slice().sort((a, b) => (b.level === 'error' ? 1 : 0) - (a.level === 'error' ? 1 : 0) || b.lastAt - a.lastAt) : []);
   /** A level's word by its count: "1 error", "2 errors", in the app's language. */
   function levelWord(level: CoreLogLevel, value: number): string {
@@ -281,51 +291,56 @@
   {#if failure}<p class="hint alert" role="alert">{failure}</p>{/if}
 
   <SettingsSection id="settings-diagnostics-status" testid="diagnostics-status" title={s.status} info="" infoTestid="section-info">
-    {#if environment && summary}
-      <dl class="facts">
-        <div><dt>{s.version}</dt><dd>{environment.version} · {environment.channel}</dd></div>
-        <div><dt>{s.system}</dt><dd>{environment.platform} {environment.osRelease} · {environment.arch}</dd></div>
-        <div><dt>{s.uptime}</dt><dd>{millis(environment.uptimeMs)}</dd></div>
-        <div>
-          <dt>{s.lastDay}</dt>
-          <dd class="counts" data-testid="diagnostics-counts">
-            {#each [...LOG_LEVELS].reverse() as level (level)}
-              <span class="count" data-level={level}><strong>{count(summary.counts[level])}</strong> {levelWord(level, summary.counts[level])}</span>
-            {/each}
-          </dd>
-        </div>
-        <div>
-          <dt>{s.files}</dt>
-          <dd>
-            {#if summary.logFiles.length === 0}{s.noFiles}{:else}
-              <ul class="files">{#each summary.logFiles as file (file.name)}<li><code>{file.name}</code> <span>{bytes(file.bytes)}</span></li>{/each}</ul>
-            {/if}
-          </dd>
-        </div>
-      </dl>
+    {#if summary?.counts}
+      <div class="health" data-tone={tone}>
+        <span class="period">{s.lastDay}</span>
+        <span class="counts" data-testid="diagnostics-counts">
+          {#each [...LOG_LEVELS].reverse() as level (level)}
+            <span class="count" data-level={level}><strong>{count(summary.counts[level])}</strong> {levelWord(level, summary.counts[level])}</span>
+          {/each}
+        </span>
+      </div>
+      {#if tone === 'ok'}<p class="hint calm">{s.problemsEmpty}</p>{/if}
     {:else if outdated}
       <p class="hint alert" role="alert" data-testid="diagnostics-outdated">{store.core?.hostname ? fill(s.outdated, { machine: store.core.hostname }) : s.outdatedHere}</p>
-    {:else if !failure}
+    {:else if !failure && !summary}
       <p class="hint">{s.loading}</p>
     {/if}
     <div class="actions buttons">
-      <button type="button" data-testid="diagnostics-export" disabled={exporting || outdated || store.connection !== 'ready'} onclick={() => void exportLogs()}><FileDown size={15} /><span class="ui-label">{s.export}</span></button>
       <!-- An admin policy that forbids issue reports hides the button; the core refuses the call anyway. -->
-      {#if reportsLocked}
-        <InfoTip topic={s.export} text={s.exportHint} />
-      {:else}
-        <button type="button" data-testid="diagnostics-report" disabled={outdated || store.connection !== 'ready'} onclick={() => { reporting = true; }}><Bug size={15} /><span class="ui-label">{s.report}</span></button>
-        <InfoTip topic={s.export} text={`${s.exportHint} ${s.reportHint}`} />
+      {#if !reportsLocked}
+        <button type="button" class="primary" data-testid="diagnostics-report" disabled={outdated || store.connection !== 'ready'} onclick={() => { reporting = true; }}><Bug size={15} /><span class="ui-label">{s.report}</span></button>
       {/if}
+      <button type="button" data-testid="diagnostics-export" disabled={exporting || outdated || store.connection !== 'ready'} onclick={() => void exportLogs()}><FileDown size={15} /><span class="ui-label">{s.export}</span></button>
+      <InfoTip topic={s.export} text={reportsLocked ? s.exportHint : `${s.reportHint} ${s.exportHint}`} />
     </div>
     {#if exportNote}<p class="hint note" data-testid="diagnostics-export-note">{exportNote}</p>{/if}
+    {#if environment && summary}
+      <button type="button" class="ghost disclose" aria-expanded={about} data-testid="diagnostics-about" onclick={() => { about = !about; }}>
+        <ChevronRight size={14} class={about ? 'turned' : ''} /><span class="ui-label">{s.about}</span>
+        {#if !about}<span class="peek">{environment.version} · {environment.platform}</span>{/if}
+      </button>
+      {#if about}
+        <dl class="facts">
+          <div><dt>{s.version}</dt><dd>{environment.version} · {environment.channel}</dd></div>
+          <div><dt>{s.system}</dt><dd>{environment.platform} {environment.osRelease} · {environment.arch}</dd></div>
+          <div><dt>{s.uptime}</dt><dd>{millis(environment.uptimeMs)}</dd></div>
+          <div>
+            <dt>{s.files}</dt>
+            <dd>
+              {#if summary.logFiles.length === 0}{s.noFiles}{:else}
+                <ul class="files">{#each summary.logFiles as file (file.name)}<li><code>{file.name}</code> <span>{bytes(file.bytes)}</span></li>{/each}</ul>
+              {/if}
+            </dd>
+          </div>
+        </dl>
+      {/if}
+    {/if}
   </SettingsSection>
 
-  {#if !outdated}
+  <!-- Only when there is one: the status line already says a quiet day. -->
+  {#if !outdated && errorsFirst.length > 0}
   <SettingsSection id="settings-diagnostics-problems" testid="diagnostics-problems" title={s.problems} info={s.problemsHint}>
-    {#if summary && errorsFirst.length === 0}
-      <p class="hint">{s.problemsEmpty}</p>
-    {:else}
       <ul class="problems">
         {#each errorsFirst as problem (`${problem.origin}|${problem.source}|${problem.event}|${problem.level}`)}
           {@const key = `${problem.origin}|${problem.source}|${problem.event}|${problem.level}`}
@@ -333,13 +348,13 @@
           <li>
             <button type="button" class="ghost problem" aria-expanded={expanded} data-testid="diagnostics-problem" onclick={() => { if (expanded) openProblems.delete(key); else openProblems.add(key); }}>
               <ChevronRight size={14} class={expanded ? 'turned' : ''} />
-              <span class="level" data-level={problem.level}>{problem.level}</span>
-              <span class="name"><code>{problem.origin}/{problem.source}/{problem.event}</code></span>
+              <span class="level" data-level={problem.level}>{levelWord(problem.level, 1)}</span>
+              <span class="name">{problem.message}</span>
               <span class="meta"><span class="times">{fill(s.times, { count: count(problem.count) })}</span><span class="when" title={exactTime(problem.lastAt)}>{fill(s.lastSeen, { time: relativeTime(problem.lastAt) })}</span></span>
             </button>
             {#if expanded}
               <div class="problem-detail">
-                <p class="latest"><span class="label">{s.latest}</span>{problem.message}</p>
+                <p class="latest"><code>{problem.origin}/{problem.source}/{problem.event}</code></p>
                 {#if problem.threadIds.length > 0}
                   <p class="label">{s.threads}</p>
                   <ul class="thread-links">
@@ -360,11 +375,16 @@
           </li>
         {/each}
       </ul>
-    {/if}
   </SettingsSection>
   {/if}
 
   <SettingsSection class="log-card" id="settings-diagnostics-log" testid="diagnostics-log" title={s.log} info={s.live}>
+    {#if !outdated}
+      <button type="button" class="ghost disclose log-toggle" aria-expanded={logShown} data-testid="diagnostics-log-toggle" onclick={() => { logOpen = !logOpen; }}>
+        <ChevronRight size={14} class={logShown ? 'turned' : ''} /><span class="ui-label">{logShown ? s.hideLog : s.showLog}</span>
+      </button>
+    {/if}
+    {#if logShown}
     <div class="filters">
       <Menu items={levelItems} label={s.level} placement="bottom" testid="diagnostics-level" onpick={id => { minLevel = id as CoreLogLevel; }}>
         <span class="ui-label">{s.atLeast[minLevel]}</span><ChevronDown size={13} />
@@ -419,6 +439,7 @@
         </div>
       {/each}
     </div>
+    {/if}
   </SettingsSection>
 
   <section class="card" id="settings-diagnostics-agents">
@@ -437,20 +458,31 @@
 <style>
   .alert { color: var(--color-danger); max-width: var(--settings-width); margin-bottom: 16px; overflow-wrap: anywhere; }
   /* The settings row grammar: the name at the start, its value at the end, a hairline between rows. */
-  .facts { display: grid; margin: 0; }
+  /* The day at a glance: the period on the left, the counts on the right, errors in the danger tone. */
+  .health { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+  .period { color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .calm { margin: 6px 0 0; }
+  /* A folded part of the page: a quiet row with its chevron, what it hides peeking at its end. */
+  .disclose { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: auto; min-height: var(--row); margin-top: 14px; padding: 4px; border-radius: var(--radius-sm); color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .disclose :global(svg) { flex: none; color: var(--color-subtle); transition: transform var(--dur-2) var(--ease-out-quint); }
+  .disclose :global(.turned) { transform: rotate(90deg); }
+  .disclose .peek { margin-inline-start: auto; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
+  .disclose.log-toggle { margin: 0; }
+  .facts { display: grid; margin: 4px 0 0 26px; }
   .facts > div { display: grid; grid-template-columns: 160px 1fr; gap: 12px; align-items: baseline; padding: 7px 0; }
   .facts > div + div { border-top: 1px solid var(--color-border); }
   dt { color: var(--color-muted-foreground); font-size: var(--text-sm); }
   dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   .facts dd { text-align: end; }
   .counts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 16px; }
+  .count[data-level='info'], .count[data-level='debug'] { color: var(--color-subtle); }
   .count { color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .count strong { color: var(--color-foreground); font-weight: 600; font-variant-numeric: tabular-nums; }
   .count[data-level='error'] strong { color: var(--color-danger); }
   .files { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); }
   .files span { color: var(--color-muted-foreground); }
   code { font-family: var(--font-mono); font-size: var(--text-xs); }
-  .buttons { margin-top: 18px; }
+  .buttons { margin-top: 16px; }
   .buttons button { gap: 6px; }
   .note { margin-top: 10px; overflow-wrap: anywhere; }
 
@@ -476,8 +508,9 @@
   .level[data-level='warn'] { color: color-mix(in srgb, var(--color-danger) 55%, var(--color-muted-foreground)); font-weight: 600; }
   .level[data-level='debug'] { color: var(--color-subtle); }
 
-  .page :global(.log-card) { padding-bottom: 0; }
-  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+  /* Open, the rows run to the card's edge; folded, the card closes under its toggle like the others. */
+  .page :global(.log-card:has(.rows)) { padding-bottom: 0; }
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 12px; }
   .thread-pick { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .search { flex: 1 1 160px; min-width: 0; height: var(--control-sm); font-size: var(--text-sm); }
   .rows { max-height: min(60vh, 560px); overflow: auto; margin: 0 calc(-1 * var(--settings-padding)); border-top: 1px solid var(--color-border); overscroll-behavior: contain; }
@@ -506,6 +539,8 @@
   @media (max-width: 720px) {
     .facts > div, .detail > div { grid-template-columns: 1fr; gap: 2px; }
     .facts dd { text-align: start; }
+    .facts { margin-left: 0; }
+    .disclose .peek { display: none; }
     .counts { justify-content: flex-start; }
     .problem { display: grid; grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: 'chevron level name' '. . meta'; column-gap: 8px; row-gap: 2px; }
     .problem > :global(svg) { grid-area: chevron; }
@@ -516,5 +551,5 @@
     .line { grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: 'time level origin' 'what what what' 'message message message'; }
     .search { flex-basis: 100%; }
   }
-  @media (prefers-reduced-motion: reduce) { .problem :global(svg) { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .problem :global(svg), .disclose :global(svg) { transition: none; } }
 </style>

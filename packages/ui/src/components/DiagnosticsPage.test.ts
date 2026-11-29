@@ -38,7 +38,7 @@ async function settle(): Promise<void> {
   flushSync();
 }
 
-test('a burst past one page between two reads reaches the page whole, and rows the cap drops leave Load older', async () => {
+test('the log reads nothing until opened; then a burst past one page between two reads reaches the page whole, and rows the cap drops leave Load older', async () => {
   vi.useFakeTimers();
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const start = Date.now();
@@ -50,6 +50,12 @@ test('a burst past one page between two reads reaches the page whole, and rows t
   });
   const store = { client: { call }, owner: true, connection: 'ready', threads: [], settings: null } as unknown as Store;
   running = mount(DiagnosticsPage, { target: document.body, props: { store } });
+  await settle();
+  // The log is folded until asked for, and folded it reads nothing.
+  expect(call.mock.calls.some(([method]) => method === 'core.logs')).toBe(false);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(call.mock.calls.some(([method]) => method === 'core.logs')).toBe(false);
+  document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-log-toggle]')!.click();
   await settle();
   const shown = () => [...document.querySelectorAll('[data-testid=diagnostics-record]')].length;
   expect(shown()).toBe(10);

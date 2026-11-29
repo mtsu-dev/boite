@@ -82,9 +82,8 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 Open the three-dot menu to move a conversation when it offers Move. Its plan
 appears in the chat. On a phone connected as the owner, Settings includes
-Accounts, Providers, Brain, Worktrees, Voice and Diagnostics. The task manager
-is in Diagnostics for the owner and has its own Settings entry on a paired
-phone. The owner can open the terminal, with each shell in its own tab.
+Accounts, Providers, Brain, Worktrees, Voice, Memory and processes, the task
+manager and Diagnostics. A paired phone gets the task manager too. The owner can open the terminal, with each shell in its own tab.
 Keyboard shortcut settings, server settings and conversation forks are on desktop.
 
 ## What a phone may do

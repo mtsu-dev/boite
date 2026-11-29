@@ -134,7 +134,7 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   await waitFor(home);
   expect(rows('mobile-settings-home')).toEqual([
     'settings-tab-general', 'settings-tab-voice', 'settings-tab-appearance', 'settings-tab-accounts', 'settings-tab-plugins', 'settings-tab-mcp', 'settings-tab-brain', 'settings-tab-limits', 'settings-tab-usage',
-    'settings-tab-browser', 'mobile-settings-connection', 'settings-tab-advanced', 'settings-tab-experiments', 'settings-tab-diagnostics'
+    'settings-tab-browser', 'mobile-settings-connection', 'settings-tab-advanced', 'settings-tab-resources', 'settings-tab-task-manager', 'settings-tab-experiments', 'settings-tab-diagnostics'
   ]);
   // A row holding one value shows it before its chevron: the theme and language, the machine reached, dictation on or off once read.
   expect(query('[data-testid=settings-tab-appearance-value]').textContent).toBe(`${strings.settings.themeSystem} · ${strings.settings.languageNames.en}`);
@@ -169,9 +169,7 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   // A page carries its own header, so the app drops its own over it: one header a screen.
   expect(query('[data-testid=settings]').dataset.detail).toBe('true');
   await back();
-  // Diagnostics is a row of Home now, so System's index holds its compaction card alone; the task
-  // manager is the last section of Diagnostics, so the owner's Home has no row of its own for it.
-  expect(document.querySelector('[data-testid=settings-tab-task-manager]')).toBeNull();
+  // Diagnostics, Memory and processes and the task manager are rows of Home, so System's index holds its compaction card alone.
   await open('settings-tab-advanced', advanced);
   expect(rows('mobile-settings-advanced')).toEqual([]);
   expect(document.querySelector('[data-testid=setting-group-working-threads]')).toBeNull();

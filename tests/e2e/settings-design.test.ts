@@ -18,8 +18,8 @@ test("settings reveal sections and protection switches persist across navigation
     await page.waitFor('document.querySelector("[data-testid=settings-home]")');
     await settled();
     await page.screenshot("tests/e2e/.artifacts/settings-after.png");
-    // Protection is the Resources section of Diagnostics now; its Quiet switches are a card of General.
-    await page.click("[data-testid=settings-tab-diagnostics]");
+    // Protection is Memory and processes, a page of its own; its Quiet switches are a card of General.
+    await page.click("[data-testid=settings-tab-resources]");
     await page.waitFor(
       'document.querySelector("[data-testid=resources-page] [data-testid=setting-reap-orphans]")',
     );
@@ -27,7 +27,7 @@ test("settings reveal sections and protection switches persist across navigation
     // The nav is flat: no entry unfolds a list of its page's sections, the search reaches them.
     expect(
       await page.evaluate(
-        'document.querySelector("[data-testid=settings-tab-diagnostics]").getAttribute("aria-expanded")',
+        'document.querySelector("[data-testid=settings-tab-resources]").getAttribute("aria-expanded")',
       ),
     ).toBeNull();
     expect(
@@ -61,7 +61,7 @@ test("settings reveal sections and protection switches persist across navigation
     await page.waitFor(
       '!document.querySelector("[data-testid=setting-mute-agents]").checked',
     );
-    await page.click("[data-testid=settings-tab-diagnostics]");
+    await page.click("[data-testid=settings-tab-resources]");
     await page.waitFor(
       '!document.querySelector("[data-testid=setting-reap-orphans]")?.checked && document.querySelector("[data-testid=setting-reap-orphans]") && document.querySelector("[data-testid=setting-keep-awake]")?.checked === false',
     );
@@ -69,7 +69,7 @@ test("settings reveal sections and protection switches persist across navigation
     await page.waitFor(
       'document.querySelector("[data-testid=setting-mute-agents]") && !document.querySelector("[data-testid=setting-mute-agents]").checked',
     );
-    await page.click("[data-testid=settings-tab-diagnostics]");
+    await page.click("[data-testid=settings-tab-resources]");
     await page.waitFor(
       'document.querySelector("[data-testid=setting-reap-orphans]")',
     );
@@ -153,7 +153,7 @@ test("settings nav keeps every entry's words inside it and centres the page's co
     await page.waitFor('document.querySelector("[data-testid=machines-page] > section")');
     await centred("[data-testid=machines-page] > section");
     // A page of one machine centres too, its picker in the title's scope line, and the title starts where the page does.
-    await page.click("[data-testid=settings-tab-diagnostics]");
+    await page.click("[data-testid=settings-tab-resources]");
     await page.waitFor('document.querySelector("[data-testid=settings-scope] [data-testid=settings-machine]") && document.querySelector("[data-testid=resources-page] > *")');
     await centred("[data-testid=resources-page] > *");
     const edges = JSON.parse(String(await page.evaluate(`JSON.stringify([document.querySelector('[data-testid=settings-crumb] h1').getBoundingClientRect().left, document.querySelector('[data-testid=resources-page] > *').getBoundingClientRect().left])`)));

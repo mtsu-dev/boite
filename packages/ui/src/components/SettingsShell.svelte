@@ -40,8 +40,8 @@
   import Menu from './Menu.svelte';
   import MachineIcon from './MachineIcon.svelte';
   import { untrack } from 'svelte';
-  import { holdSettingsCard, revealSettingsCard } from '../lib/settings-flash';
-  import { desktopPage, desktopSettings, familyOf, homeOf, machinePage, movedTo, navOf, ownerOnly, pageScopeOf, phonePage, sectionsOf, SETTINGS_FAMILIES } from '../lib/settings-tabs';
+  import { revealSettingsCard } from '../lib/settings-flash';
+  import { desktopPage, desktopSettings, familyOf, machinePage, movedTo, navOf, ownerOnly, pageScopeOf, phonePage, SETTINGS_FAMILIES } from '../lib/settings-tabs';
   import { PageScope, providePageScope } from '../lib/page-scope.svelte';
   import { titleSlot } from '../lib/title-slot.svelte';
 
@@ -58,13 +58,16 @@
   let pinned = $state<Store | null>(null);
   let picked = $state<string | null>(null);
   /**
-   * Until one is picked, a page shows the window's machine. Plugins open on
-   * this PC instead: desktop apps run where they were installed.
+   * Until one is picked, a page shows the machine this window runs on, not the
+   * one of the open thread: Settings opened from a thread of a server still
+   * changes this PC first. A phone or a browser, which is no machine, opens on
+   * the machine it booted on.
    */
   let chosen = $derived(choices.find((machine) => machine.id === picked)
-    ?? (store.settingsTab === 'plugins' ? choices.find(isThisPC) : undefined)
+    ?? choices.find(isThisPC)
+    ?? choices.find((machine) => machine.store === workspace.primary)
     ?? choices.find((machine) => machine.store === store));
-  /** The page shown: the route's own, the one it is a section of, or Home where this window may not open it. */
+  /** The page shown: the route's own, or Home where this window may not open it. */
   let tab = $derived(desktopPage(store.settingsTab, store.owner));
   let target = $derived(machinePage(tab) ? chosen?.store ?? store : store);
   /** A plugin card's Preview reads the repository on the card's machine, where the agent that asked runs. */
@@ -210,19 +213,14 @@
   // Experiments is a page only where the primary machine's build runs them: a Release has none, in the nav or in the search.
   let tabs = $derived(all.filter((tab) => (store.owner || !ownerOnly(tab.id)) && (tab.id !== 'experiments' || experimentsShown())));
   /**
-   * The nav's families (`SETTINGS_FAMILIES`), the same list a phone shows,
-   * each page a peer inside its family (`navOf`): two levels, the nav and the
-   * page, nothing between. A family this window has no page of is left out.
+   * The nav's families (`SETTINGS_FAMILIES`), the same list a phone and
+   * Home's tiles show, each page a peer inside its family (`navOf`): two
+   * levels, the nav and the page, nothing between. A family this window has
+   * no page of is left out.
    */
   let families = $derived(SETTINGS_FAMILIES
     .map((family) => ({ id: family.id, label: strings.settings.families[family.id], pages: navOf(family.id, store.owner).flatMap((id) => tabs.filter((entry) => entry.id === id)) }))
     .filter((family) => family.pages.length > 0));
-  /** Home's tiles: the same families, a page merged into another under its own name too (`homeOf`). */
-  let homeFamilies = $derived(SETTINGS_FAMILIES
-    .map((family) => ({ id: family.id, label: strings.settings.families[family.id], pages: homeOf(family.id, store.owner).flatMap((id) => tabs.filter((entry) => entry.id === id)) }))
-    .filter((family) => family.pages.length > 0));
-  /** The pages merged into the shown one as its last sections (`lib/settings-tabs.ts`). */
-  let merged = $derived(sectionsOf(tab, store.owner));
 
   /** One title per screen, at the top of its card: the page's own name, as the nav lists it. */
   let title = $derived(tab === 'home' ? strings.settings.tabs.home : tabs.find((entry) => entry.id === tab)?.label ?? '');
@@ -402,25 +400,15 @@
 
   // A caller can name a card before this lazy settings subtree is mounted.
   // Effects run after its DOM is present, so the normal navigation path can
-  // perform the first scroll without timing guesses in the caller. A page
-  // merged into another is that page's section: its route scrolls to it.
+  // perform the first scroll without timing guesses in the caller.
   $effect(() => {
     const route = store.settingsTab, section = store.settingsSection;
-    const inside = merged.includes(route);
-    const id = tab === route ? section?.id : inside ? route : undefined;
+    const id = tab === route ? section?.id : undefined;
     if (!id) return;
     void section?.request;
-    let release = () => {};
     let live = true;
-    void tick().then(() => {
-      if (!live) return;
-      // A merged section jumps and holds: the page above it is still filling in.
-      // A card of a merged page is found by its own id, the page by its section's.
-      const card = inside && section && document.getElementById(`settings-${section.id}`) ? section.id : id;
-      revealSettingsCard(card, section?.flash === true, tab === route ? motion() : 'instant');
-      if (tab !== route) release = holdSettingsCard(card);
-    });
-    return () => { live = false; release(); };
+    void tick().then(() => { if (live) revealSettingsCard(id, section?.flash === true, motion()); });
+    return () => { live = false; };
   });
 </script>
 
@@ -520,12 +508,8 @@
         {#if bar}{@render machineNotes()}{/if}
         {#key target}
         <PolicyBanner store={target} />
-        {#if tab === 'home'}<SettingsHome {store} target={chosen?.store ?? store} families={homeFamilies} onopen={go} />{/if}
+        {#if tab === 'home'}<SettingsHome {store} target={chosen?.store ?? store} {families} onopen={go} />{/if}
         {@render view(tab)}
-        {#each merged as section (section)}
-          <!-- A page merged into this one, as its last section: its route scrolls here. -->
-          <div class="merged" id="settings-{section}">{@render view(section)}</div>
-        {/each}
         {/key}
       {/if}
     </section>
@@ -557,7 +541,7 @@
       {:else if page === 'limits'}
         <LimitsPage store={target} showTitle={false} />
       {:else if page === 'task-manager'}
-        <TaskManagerLoader store={page === tab ? store : target} {onopenthread} section={page !== tab} />
+        <TaskManagerLoader {store} {onopenthread} />
       {:else if page === 'plugins'}
         <PluginsPage store={target} />
       {:else if page === 'mcp'}
@@ -587,14 +571,14 @@
     .framed > :global(.policy-banner) { margin: 16px 16px 0; }
   }
   .tab span { flex: 1; text-align: left; }
-  .tab { gap: 12px; }
-  .tab :global(svg) { flex: none; width: 18px; height: 18px; color: var(--color-subtle); transition: color var(--dur-2); }
+  .tab { gap: 10px; }
+  .tab :global(svg) { flex: none; width: 16px; height: 16px; color: var(--color-subtle); transition: color var(--dur-2); }
   .tab.active :global(svg) { color: var(--color-accent); }
-  /* A family: its head in the meta size over its entries, and air between two families. */
-  .family { display: flex; flex-direction: column; gap: 2px; }
-  .family + .family { margin-top: var(--space-5); }
-  .tab.home + .family { margin-top: var(--space-4); }
-  .family-head { margin: 0; padding: 0 12px var(--space-2); color: var(--color-subtle); font-size: var(--text-meta); font-weight: 500; }
+  /* A family: its head in the meta size over its entries, and a step of air between two families.
+     Rows a list row tall: every page of the four families fits a 900 px window without scrolling. */
+  .family { display: flex; flex-direction: column; gap: 1px; }
+  .family + .family, .tab.home + .family { margin-top: var(--space-3); }
+  .family-head { margin: 0; padding: 0 12px var(--space-1); color: var(--color-subtle); font-size: var(--text-meta); font-weight: 500; line-height: 1.3; }
 
   .search { flex: none; margin-bottom: var(--space-2); }
   .search.phone { width: auto; margin-bottom: var(--space-5); }
@@ -619,13 +603,6 @@
   .result .trail { flex: 1; min-width: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .result :global(svg) { flex: none; color: var(--color-subtle); }
 
-  /* A page merged into another reads as its last section: its title a section title, the same column. */
-  .merged { scroll-margin-top: var(--space-6); }
-  /* The last one fills the panel, so its route can scroll it to the top. */
-  .merged:last-child { min-height: 100%; }
-  .merged > :global(.page) { height: auto; overflow: visible; padding-top: 0; padding-inline: max(var(--settings-gutter), calc((100% - var(--settings-width)) / 2)); }
-  .merged > :global(.page > header h1) { font-size: var(--text-md); }
-
   .framed > :global([data-testid='experiments-page'] > header) { display: none; }
   .framed > :global(.page > .quota-actions) { justify-content: flex-end; }
 
@@ -645,7 +622,7 @@
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     padding: 0 8px 12px;
     overflow-y: auto;
   }
@@ -668,12 +645,12 @@
     justify-content: flex-start;
     width: 100%;
     position: relative;
-    min-height: 40px;
+    min-height: var(--row);
     height: auto;
-    padding: 8px 12px;
+    padding: 5px 12px;
     white-space: normal;
     font-size: var(--text-head);
-    line-height: 1.35;
+    line-height: 1.3;
     color: var(--color-muted-foreground);
   }
   /* The open page shows by its fill and its icon's accent, never by a bar on the row's side. */
