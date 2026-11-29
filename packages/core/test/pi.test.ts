@@ -1,4 +1,4 @@
-import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -591,6 +591,21 @@ test('a text-only pi model refuses images on start and steer and still accepts f
   expect(await images()).toBe(true);
   await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
   expect(await images()).toBe(false);
+  // And a copy that keeps the file's size and time.
+  const models = join(agentDir, 'models.json');
+  const at = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000);
+  writeFileSync(models, '{"a":1}');
+  utimesSync(models, at, at);
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+  expect(await images()).toBe(false);
+  writeFileSync(models, '{"b":2}');
+  utimesSync(models, at, at);
+  expect(await images()).toBe(true);
+  // A probe for one model reads the list again, rather than answer the one read under the old file.
+  const probes = () => argvLines().filter(line => line.includes('sessionId= ')).length;
+  const read = probes();
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, model: 'fake-b/plain' });
+  expect(probes()).toBe(read + 1);
 });
 
 test('input steered into a turn is checked against the model that turn runs on', async () => {
@@ -2207,8 +2222,30 @@ describe('pi driver', () => {
     const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
     await client.call('turns.start', { threadId, prompt: 'Read this', attachments: [image] });
     expect(await finished).toMatchObject({ status: 'done', error: null });
-    expect(argvLines().filter((line) => !line.includes('sessionId= '))).toHaveLength(2);
+    const launched = argvLines().filter((line) => !line.includes('sessionId= '));
+    expect(launched).toHaveLength(2);
+    // The list read under the old file may name a pair pi no longer has: the new process gets the text to resolve.
+    expect(launched[0]).toContain('model=fake-b/plain provider=fake-b ');
+    expect(launched[1]).toContain('model=fake-b/plain provider= ');
     expect(fakeLog()).toContain('image image/png');
+  });
+
+  test('a warm pi that reads images opens again once its models.json changed, which may have taken them', async () => {
+    const client = await startCore({ warmProcessMinutes: 5 });
+    const agentDir = join(harness!.dataDir, 'pi-agent');
+    process.env['PI_CODING_AGENT_DIR'] = agentDir;
+    mkdirSync(agentDir, { recursive: true });
+    const { projectId, accountId } = await piAccount(client);
+    await client.call('providers.probe', { providerId: 'pi-fake', accountId });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'pi-fake', accountId, title: 'taken', model: 'fake-a/smart' });
+    await client.call('threads.subscribe', { threadId });
+    await runTurn(client, threadId, 'first');
+    writeFileSync(join(agentDir, 'models.json'), '{}');
+    const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+    await client.call('turns.start', { threadId, prompt: 'Read this', attachments: [image] });
+    expect(await finished).toMatchObject({ status: 'done', error: null });
+    expect(argvLines().filter((line) => !line.includes('sessionId= '))).toHaveLength(2);
   });
 
   test('an image admitted on a list a later attempt no longer runs fails that attempt instead of reaching a text-only pi', async () => {

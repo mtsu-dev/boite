@@ -430,11 +430,13 @@ OpenCode's descriptor, with the `linux` and `macos` profiles, `shared` and
   leaves "pi default" unmarked, so the images go to pi; a profile `--model`
   marks it from that model, from `get_state` when the list leaves that model
   out (`drivers/pi/start-model.ts`). pi reads each model's inputs from
-  `models.json` as it starts. A list read while that file changed marks no
-  model text-only; once it is written, replaced or removed after the probe, or
-  when an edit's restore would put back another one in a configuration folder
-  inside the project, the images go to pi until the next probe, and a warm pi
-  started on the old file opens again before it takes them. pi reads `<folder>/.pi/settings.json` over the
+  `models.json` as it starts, so a list holds only for that file's content.
+  A list read while it changed marks no model text-only. Once it is written,
+  replaced or removed after the probe, the list in memory and the saved one
+  stop counting: the next probe reads again, a launch passes the model as text
+  for pi to resolve, and images go to pi. An edit's restore that would put
+  back another one in a configuration folder inside the project does the same,
+  and a warm pi started on another file opens again before it takes an image. pi reads `<folder>/.pi/settings.json` over the
   account's `settings.json` only for a trusted folder: the profile's
   `--approve` or `--no-approve` (the last one wins), else a decision for it or a
   parent in the account's `trust.json`, else `defaultProjectTrust: "always"`; in
@@ -1307,8 +1309,9 @@ first refresh still reads and one after it failed included, held for model
 checks the same way. Any change to the account (`accounts.updated`, a sign-in under
 the same identity included) and its removal delete its saved list. A pi list
 also holds only for the configuration folder the driver starts pi on, which the
-core's own environment may name, and for that folder's `models.json` as the
-probe left it (written, replaced or removed since, the list waits for a probe):
+core's own environment may name, and for the content of that folder's
+`models.json` as the probe left it (written, replaced or removed since, the
+list waits for a probe):
 after a restart on another one it waits for a probe.
 A model picked from a list the core gave on this connection lands at once, and
 a draft created on it is not read again, except an ACP effort that list carries

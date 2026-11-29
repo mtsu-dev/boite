@@ -53,11 +53,14 @@ export function selectionFor(provider: ProviderDescriptor, accountId: AccountId,
 
 /**
  * The pi account's models as image admission and the launch read them: the probe, or a list held while it refreshes,
- * else the list saved before a restart. Undefined for another protocol, whose driver reads its own.
+ * else the list saved before a restart. Every probe saves its list, which holds only while pi's `models.json` does
+ * (`readSavedCatalog`): without it, a list in memory may name a pair pi no longer has, and pi resolves the text.
+ * Undefined for another protocol, whose driver reads its own.
  */
 export function piCatalogOf(core: Core, provider: ProviderDescriptor, accountId: AccountId): ModelInfo[] | null | undefined {
   if (provider.protocol !== 'pi') return undefined;
-  return probedModelsOf(provider.protocol, provider.id, accountId) ?? readSavedCatalog(core, provider.id, accountId)?.models ?? null;
+  const saved = readSavedCatalog(core, provider.id, accountId);
+  return saved === null ? null : probedModelsOf(provider.protocol, provider.id, accountId) ?? saved.models;
 }
 
 /**

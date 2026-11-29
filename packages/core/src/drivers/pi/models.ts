@@ -234,7 +234,7 @@ export async function readModels(ctx: ProbeContext): Promise<ModelInfo[]> {
   const pickedBefore = choices.model || ownPick();
   // pi reads each model's inputs from `models.json` as it starts: a file written while the probe ran may not be the one
   // it read, so the list then marks nothing text-only.
-  const modelsFile = () => JSON.stringify(modelsFileStamp(piAgentDir(env, ctx.cwd)));
+  const modelsFile = () => modelsFileStamp(piAgentDir(env, ctx.cwd));
   const modelsBefore = modelsFile();
   const child = ctx.spawnChild(launch.executable, [...launch.prefix, ...(profile?.launch?.args ?? []), '--no-session'], {
     cwd: ctx.cwd,

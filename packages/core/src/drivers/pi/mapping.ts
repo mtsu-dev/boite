@@ -1,4 +1,5 @@
-import { statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { AgentCommand, ImageAttachment, ThreadContextMode } from '@boite/contracts';
@@ -154,12 +155,10 @@ export function piAgentDirFollowsCwd(env: Record<string, string | undefined>): b
 }
 
 /**
- * When pi's `models.json` in `agentDir` was last written and its size, which give each model its inputs: a catalog
- * read before then may describe another file. Null when there is none to read.
+ * A digest of pi's `models.json` in `agentDir`, which gives each model its inputs: a catalog read under another one
+ * may describe another file. The content, since a copy can keep a file's size and time. Null when there is none to read.
  */
-export function modelsFileStamp(agentDir: string): { mtimeMs: number; size: number } | null {
-  try {
-    const { mtimeMs, size } = statSync(join(agentDir, 'models.json'));
-    return { mtimeMs, size };
-  } catch { return null; }
+export function modelsFileStamp(agentDir: string): string | null {
+  try { return createHash('sha256').update(readFileSync(join(agentDir, 'models.json'))).digest('base64url'); }
+  catch { return null; }
 }

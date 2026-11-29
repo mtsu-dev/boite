@@ -117,7 +117,7 @@ export class PiSession {
   /** The pair pi runs `#model` as when the catalog named it, as `provider` and `modelId` in JSON; null when pi resolved the text. */
   #pair: string | null = null;
   /** Where the running pi read each model's inputs, and that `models.json` as it started. */
-  #modelsFile: { dir: string; stamp: string } | null = null;
+  #modelsFile: { dir: string; stamp: string | null } | null = null;
   #effort: string | null = null;
   #protection: ReturnType<typeof protectedPi> = null;
 
@@ -479,20 +479,22 @@ export class PiSession {
 
   /**
    * Images go only to a model pi says reads them. Admission checked the list
-   * the turn was queued under, and pi reads `models.json` once: when the pair pi
-   * runs (whatever the thread names) gained images after the launch, or that
-   * file changed since, a new process opens; any other text-only model fails the
-   * turn with admission's sentence. A model without its inputs is pi's.
+   * the turn was queued under, and pi reads `models.json` once: when that file
+   * changed since the launch, a new process reads it before pi answers; when the
+   * pair pi runs (whatever the thread names) gained images after the launch, a
+   * new process opens; any other text-only model fails the turn with
+   * admission's sentence. A model without its inputs is pi's.
    */
   async #imagesReach(turn: PiTurn, peer: PiPeer): Promise<PiPeer> {
     const running = async (to: PiPeer) => dataOf(await to.command('get_state', {}, { timeoutMs: readDeadlineMs }))['model'] as PiModel | null | undefined;
+    const file = this.#modelsFile;
+    const reopened = file !== null && modelsFileStamp(file.dir) !== file.stamp && !turn.isStopped;
+    if (reopened) peer = await this.#reopen(turn);
     let model = await running(peer);
     if (piReadsImages(model) !== false) return peer;
     const ran = model;
     const listed = this.catalog(turn.ctx)?.find(entry => { const pair = piModelOf(entry); return pair !== undefined && pair.provider === ran?.provider && pair.id === ran?.id; });
-    const file = this.#modelsFile;
-    const changed = file !== null && JSON.stringify(modelsFileStamp(file.dir)) !== file.stamp;
-    if (((listed !== undefined && listed.images !== false) || changed) && !turn.isStopped) {
+    if (!reopened && listed !== undefined && listed.images !== false && !turn.isStopped) {
       peer = await this.#reopen(turn);
       model = await running(peer);
       if (piReadsImages(model) !== false) return peer;
@@ -629,7 +631,7 @@ export class PiSession {
     const env = {...agentEnv(ctx.accountEnv), ...this.#protection?.env, ...(this.compaction === null ? {} : {[COMPACTION_ENV]: this.compaction})};
     const cwd = this.#protection?.cwd ?? ctx.thread.cwd;
     const modelsDir = piAgentDir(env, cwd);
-    this.#modelsFile = { dir: modelsDir, stamp: JSON.stringify(modelsFileStamp(modelsDir)) };
+    this.#modelsFile = { dir: modelsDir, stamp: modelsFileStamp(modelsDir) };
     const child = ctx.spawnChild(launch.executable, args, { cwd, env });
     this.#child = child;
     this.#killTree = ctx.killTree ?? null;

@@ -1,7 +1,7 @@
 import type { AccountId, ModelInfo, ProviderId, ThreadId } from '@boite/contracts';
 import { ModelProbes } from './model-probes.ts';
 import { compactionSetting } from './pi/compaction.ts';
-import { agentEnv, piAgentDirFollowsCwd, sessionKey } from './pi/mapping.ts';
+import { agentEnv, modelsFileStamp, piAgentDir, piAgentDirFollowsCwd, sessionKey } from './pi/mapping.ts';
 import { readModels } from './pi/models.ts';
 import { sideQuestion, title } from './pi/one-shot.ts';
 import { forkSession } from './pi/session-files.ts';
@@ -18,7 +18,14 @@ export function createPiDriver(): Driver {
   const sessions = new ThreadSessions<PiSession>();
   /** Each thread's last ended session's `gone`, until it settles. */
   const exits = new Map<string, Promise<void>>();
-  const probes = new ModelProbes(readModels);
+  // pi reads each model's inputs from its configuration folder's `models.json`: a list read under another one is
+  // read again. A relative folder is another one in each folder pi starts in, which no list here describes.
+  const probes = new ModelProbes(readModels, (ctx) => {
+    const env = agentEnv(ctx.accountEnv);
+    if (piAgentDirFollowsCwd(env)) return null;
+    const dir = piAgentDir(env, ctx.cwd);
+    return () => modelsFileStamp(dir);
+  });
   // The core's catalog, the one image admission reads, names a launch's pair only where pi reads the same configuration
   // folder: a relative one is another one in each folder pi starts in, so there the model goes as its text and pi resolves it.
   const catalog = (ctx: { accountEnv: Record<string, string>; catalog?: readonly ModelInfo[] | null }) =>
