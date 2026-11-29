@@ -40,9 +40,9 @@ export const PRESENCE_BUTTON_MAX = 32;
 
 /** What the desktop app asks the chat apps to show. */
 export interface PresenceActivity {
-  /** The first line under the app's name: "Working on boite". */
+  /** The first line under the app's name: "2 agents - 3 sub agents", or "Idle". */
   details: string;
-  /** The second line: "3 agents · Opus 5.5". */
+  /** The second line: "4.2M tokens burned today". */
   state?: string;
   /** When the work began, in milliseconds: the chat app counts up from it. */
   startedAt?: number;
