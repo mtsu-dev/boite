@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Journal } from '../src/journal.ts';
-import { compactionSteps, PRUNED_AT, scheduleEventRetention } from '../src/journal/retention.ts';
+import { compactionSteps, Pace, PRUNED_AT, scheduleEventRetention } from '../src/journal/retention.ts';
 import { countEvents } from './event-count.ts';
 
 const DAY = 86_400_000;
@@ -208,3 +208,13 @@ for (const action of ['stop', 'close'] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+test('a pace halved down to its minimum of 1 grows again after fast ticks', async () => {
+  let now = 0;
+  const clock = spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const pace = new Pace(10, 1, 400), sizes: number[] = [];
+    for (const ms of [100, 100, 100, 100, 1, 1, 1, 1]) await pace.run(size => { sizes.push(size); now += ms; });
+    expect(sizes).toEqual([10, 5, 2, 1, 1, 2, 3, 5]);
+  } finally { clock.mockRestore(); }
+});

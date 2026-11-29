@@ -5,7 +5,7 @@ import { invalidParams, messageOf, refused } from '../errors.ts';
 import { spoken } from '../coordination-lookup.ts';
 import { usageGroups } from '../journal/usage-sums.ts';
 import { usageTotal } from '../usage.ts';
-import { pendingComposerFollowUp, taskTurn } from './completion.ts';
+import { awaitingChildResult, taskTurn } from './completion.ts';
 import { clearComposerResult, hasComposerResult, pendingComposerResults } from './composer-results.ts';
 import { worktreeLine } from './messages.ts';
 import { sentBack } from '../workflows/follow-up.ts';
@@ -261,9 +261,7 @@ export class DelegationWaits {
           // A child that ended its turn to wait on its background work has not answered yet.
           const waiting = (params.agentId === undefined && this.#core.council.running(params.threadId)) || agents.some(agent =>
             (agent.machine !== undefined && this.#core.delegation.remote.child(params.threadId, agent.thread.id)?.state?.restarting === true)
-            || (agent.lastTurn !== null && (['queued', 'running'].includes(agent.lastTurn.status)
-              || (!agent.machine && !agent.thread.archived && pendingComposerFollowUp(this.#core, agent.lastTurn))))
-            || agent.thread.backgroundWait?.state === 'waiting' || this.#settling(agent.thread.id));
+            || awaitingChildResult(this.#core, agent) || this.#settling(agent.thread.id));
           // A child stopped on a question or an approval waits on someone: its running turn would hold the wait to its timeout.
           const asks = agents.some(agent => agent.needsInput?.some(need => need.kind === 'permission' || need.blocking));
           if (waiting && !asks && !timedOut) return;

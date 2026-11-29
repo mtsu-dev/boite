@@ -372,7 +372,8 @@ export class GroupStore {
 
   /** The stored settings changed: a public address is one of the addresses this core gives. */
   settingsChanged(): void {
-    if (this.roster !== null && !this.#closed) this.#publishSelf();
+    // Startup refreshes the card once it has a bound address.
+    if (this.#live && !this.#closed) this.#publishSelf();
   }
 
   // -- The roster, kept and exchanged.

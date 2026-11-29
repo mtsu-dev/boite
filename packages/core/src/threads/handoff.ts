@@ -395,10 +395,12 @@ export class RestartHandoff {
    * continue the children a handoff cut with it too, and a crash resume
    * (`threads/auto-continue.ts`) leads with its own reason.
    */
-  continuation(turn: Turn, lead: string = RESUME_TEXT.handoff.prompt): TurnInput {
+  continuation(turn: Turn, lead: string = RESUME_TEXT.handoff.prompt, options?: { includeDelegationPrompt: boolean }): TurnInput {
     const journal = this.#core.journal;
     const messages = [...journal.walkTurnMessages(turn.threadId, turn.id, { blobs: false })];
-    const opening = turn.execution?.operation === 'resume' ? messages.find(message => message.role === 'system') : undefined;
+    const operation = turn.execution?.operation;
+    const opening = operation === 'resume' || (options?.includeDelegationPrompt && operation === 'delegation')
+      ? messages.find(message => message.role === 'system') : undefined;
     const requests = messages.filter(message => message.role === 'user');
     const previous = opening?.parts.find(part => part.type === 'text')?.text;
     const kept = previous?.includes(REQUEST_START) && previous.endsWith(REQUEST_END)

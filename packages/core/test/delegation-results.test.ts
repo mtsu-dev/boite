@@ -3,18 +3,21 @@ import { connect } from '../src/client.ts';
 import { ServerConnection } from '../src/server.ts';
 import { runCli } from '../src/cli.ts';
 import { refused } from '../src/errors.ts';
-import { CONVERSATION_PROFILE_ID, DEFAULT_DELEGATION_CONFIG, type DelegationResultPage } from '@boite/contracts';
+import { CONVERSATION_PROFILE_ID, DEFAULT_DELEGATION_CONFIG, type AccountQuota, type DelegationResultPage, type DelegationWaitResult, type RpcEvents } from '@boite/contracts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
+import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import { thrown } from './settle.ts';
 
 async function setup() {
   const h = await startTestCore();
-  const pending = new Map<string, { ctx: TurnContext; finish: (text: string) => void }>();
+  const pending = new Map<string, { ctx: TurnContext; finish: (text: string) => void; limit: (resetsAt: number | null) => void }>();
   const restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
     const done = Promise.withResolvers<TurnResult>();
-    pending.set(ctx.thread.id, { ctx, finish(text) {
+    pending.set(ctx.thread.id, { ctx, limit(resetsAt) {
+      done.resolve({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } });
+    }, finish(text) {
       const message = ctx.emit.startMessage('assistant');
       const [first, ...rest] = text.split('\n');
       ctx.emit.part(message, 0, { type: 'text', text: first! });
@@ -52,6 +55,117 @@ test('a child whose initial turn could not start settles individual and team wai
       expect(h.core.delegation.waits.size).toBe(0);
     }
   } finally { start.mockRestore(); await h.stop(); }
+});
+
+test('a delegated child waits for the quota reset and delivers one final result after resuming', async () => {
+  const s = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  try {
+    const agentId = s.child.thread.id;
+    const params = { threadId: s.threadId, agentId, timeoutMs: 5000 };
+    const first = s.pending.get(agentId)!;
+    const failed = s.client.next('turn.finished', turn => turn.threadId === agentId);
+    await s.client.call('threads.subscribe', { threadId: agentId });
+    const tool = first.ctx.emit.startMessage('assistant');
+    first.ctx.emit.part(tool, 0, { type: 'tool', toolId: 'unfinished', name: 'Agent', input: null, output: null, status: 'running' });
+    const observed = Promise.withResolvers<DelegationWaitResult>();
+    const off = s.h.core.bus.onCommitted((name, payload) => {
+      if (name !== 'message.part') return;
+      const event = payload as RpcEvents['message.part'];
+      if (event.messageId !== tool || event.part.type !== 'tool' || event.part.status !== 'error') return;
+      off();
+      observed.resolve(s.h.core.delegation.waits.wait({ ...params, timeoutMs: 0 }));
+    });
+    const resetsAt = Date.now() + 800;
+    first.limit(resetsAt);
+    const source = await failed;
+    expect(await observed.promise).toMatchObject({ state: 'waiting_for_children', timedOut: true });
+    const view = await s.client.call('delegation.wait', { ...params, timeoutMs: 0 });
+    expect(view).toMatchObject({ state: 'waiting_for_children', timedOut: true, agents: [{ result: null }] });
+    expect(view.agents[0]?.thread.retry).toMatchObject({ kind: 'usage-limit', turnId: source.id, resetsAt });
+    const wait = s.client.call('delegation.wait', params);
+    await waitFor(() => s.pending.get(agentId) !== first);
+    const resumed = s.pending.get(agentId)!;
+    expect(resumed.ctx.prompt).toContain('Return text');
+    expect(s.h.core.journal.listTurns(agentId)).toHaveLength(2);
+    resumed.finish('Result after reset');
+    expect(await wait).toMatchObject({ state: 'result_available', agents: [{ result: 'Result after reset' }] });
+    await waitFor(() => s.h.core.delegation.get(s.threadId).messages.some(letter => letter.origin === 'result'));
+    const letters = s.h.core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result');
+    expect(letters).toHaveLength(1);
+    expect(letters[0]!.text).toContain('Result after reset');
+  } finally { LIMIT_RESUME.marginMs = marginMs; await s.stop(); }
+});
+
+test('a delegated child remains unsettled while the quota reset is being read', async () => {
+  const s = await setup();
+  const reading = Promise.withResolvers<AccountQuota | null>();
+  const started = Promise.withResolvers<void>();
+  const quota = spyOn(s.h.core.quotas, 'readAccount').mockImplementation(() => {
+    started.resolve();
+    return reading.promise;
+  });
+  try {
+    const agentId = s.child.thread.id;
+    s.pending.get(agentId)!.limit(null);
+    await started.promise;
+    const view = await s.client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 0 });
+    expect(view).toMatchObject({ state: 'waiting_for_children', agents: [{ result: null }] });
+    reading.resolve(null);
+    const settled = await s.client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 5000 });
+    expect(settled).toMatchObject({ state: 'result_available', agents: [{ result: 'usage limit' }] });
+  } finally { reading.resolve(null); quota.mockRestore(); await s.stop(); }
+});
+
+test('a delegated child still resumes after the core restarts during its quota wait', async () => {
+  const s = await setup();
+  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  let recovered: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  try {
+    const agentId = s.child.thread.id;
+    const first = s.pending.get(agentId)!;
+    first.limit(Date.now() + 800);
+    await waitFor(() => s.h.core.threads.resumes.planned(agentId));
+    s.h.core.journal.close();
+    s.client.close();
+    await s.h.server.stop();
+    await s.h.core.close();
+    recovered = await startTestCore({ dataDir: s.h.dataDir });
+    const client = await recovered.connect();
+    const result = client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 5000 });
+    await waitFor(() => s.pending.get(agentId) !== first);
+    s.pending.get(agentId)!.finish('Result after restart');
+    expect(await result).toMatchObject({ state: 'result_available', agents: [{ result: 'Result after restart' }] });
+    expect(recovered.core.journal.listTurns(agentId)).toHaveLength(2);
+    const letters = recovered.core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result');
+    expect(letters).toHaveLength(1);
+    expect(letters[0]!.text).toContain('Result after restart');
+  } finally {
+    LIMIT_RESUME.marginMs = marginMs;
+    LIMIT_RESUME.startDelayMs = startDelayMs;
+    await recovered?.stop();
+    await s.stop();
+  }
+});
+
+test.each(['stop the child', 'turn off auto-resume'])('the parent gets the quota failure when you %s', async action => {
+  const s = await setup();
+  try {
+    const agentId = s.child.thread.id;
+    const source = s.h.core.journal.runningTurn(agentId)!;
+    s.pending.get(agentId)!.limit(Date.now() + 60_000);
+    await waitFor(() => s.h.core.threads.resumes.planned(agentId));
+    const wait = s.client.call('delegation.wait', { threadId: s.threadId, agentId });
+    if (action === 'stop the child') await s.client.call('delegation.stop', { threadId: s.threadId, agentId });
+    else await s.client.call('settings.set', { autoResumeLimitedThreads: false });
+    expect(await wait).toMatchObject({ state: 'result_available', agents: [{ result: 'usage limit', thread: { retry: null } }] });
+    const letters = s.h.core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result');
+    expect(letters).toHaveLength(1);
+    expect(letters[0]!.text).toContain('usage limit');
+    expect(s.h.core.journal.listTurns(agentId).map(turn => turn.id)).toEqual([source.id]);
+  } finally { await s.stop(); }
 });
 
 test('full child result pages and concurrent wait do not duplicate bounded automatic mail', async () => {

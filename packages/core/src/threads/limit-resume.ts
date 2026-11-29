@@ -1,5 +1,7 @@
 import type { GatewayQuotaProvider, ProviderDescriptor, Settings, ThreadSummary, Turn } from '@boite/contracts';
+import { abortable } from '../abortable.ts';
 import type { Core } from '../core.ts';
+import { childMayRetry } from '../delegation/interruption.ts';
 import { messageOf } from '../errors.ts';
 import { activeSubscriptionProxy } from '../subscription-proxy.ts';
 import { RESUME_TEXT } from './resume-text.ts';
@@ -35,33 +37,60 @@ export class LimitResumes {
 
   /**
    * A turn of the thread failed on a spent usage window. `resetsAt` is the
-   * reset the agent reported, null when it said none. Nothing waits on it.
+   * reset the agent reported, null when it said none. Ordinary threads
+   * publish their failure while the reset is read.
    */
-  turnFailed(thread: ThreadSummary, turn: Turn, resetsAt: number | null): void {
-    // Sub-threads answer to their parent; a compaction or a letter is not worth repeating. A bot's wake is:
-    // its routine may not come due again for a day, and the facts an event turn carried are spent.
-    if (thread.parentThreadId) return;
+  async turnFailed(thread: ThreadSummary, turn: Turn, resetsAt: number | null): Promise<void> {
     const operation = turn.execution?.operation;
     if (operation !== undefined && operation !== 'resume' && operation !== 'routine' && operation !== 'event') return;
     this.resumes.offer(turn, { kind: 'usage-limit', resetsAt });
     if (this.core.settings.get().autoResumeLimitedThreads === false) return;
+    try {
+      this.plan(thread.id, turn, await this.resetOf(thread, turn, resetsAt), false)?.();
+    } catch (error) {
+      this.planFailed(thread.id, error);
+    }
+  }
+
+  /** Read before settling the child so waits cannot mistake it for a final result. */
+  async prepareChild(thread: ThreadSummary, turn: Turn, resetsAt: number | null, signal: AbortSignal): Promise<(() => (() => void) | undefined) | undefined> {
+    const delegation = this.core.delegation;
+    if (!delegation.delegated(thread.id) && !delegation.remote.parentOf(thread.id)) return;
+    const operation = turn.execution?.operation;
+    if (operation !== undefined && operation !== 'resume' && operation !== 'delegation') return;
+    if (this.core.settings.get().autoResumeLimitedThreads === false || !childMayRetry(this.core, thread) || signal.aborted) return;
+    try {
+      const reset = await abortable(this.resetOf(thread, turn, resetsAt), signal);
+      return () => signal.aborted ? undefined : this.plan(thread.id, turn, reset, true);
+    } catch (error) {
+      if (!signal.aborted) this.planFailed(thread.id, error);
+    }
+  }
+
+  private async resetOf(thread: ThreadSummary, turn: Turn, reported: number | null): Promise<number | null> {
+    const failedAt = turn.finishedAt ?? Date.now();
+    if (reported !== null && reported > failedAt) return reported;
     const providerId = turn.execution?.providerId ?? thread.providerId;
     const accountId = turn.execution?.accountId ?? thread.accountId;
     const model = turn.execution ? turn.execution.model : thread.model;
-    const failedAt = turn.finishedAt ?? Date.now();
-    void (async () => {
-      const freshReported = resetsAt !== null && resetsAt > failedAt ? resetsAt : null;
-      const reset = freshReported ?? await this.spentWindowReset(providerId, accountId, model, failedAt) ?? resetsAt;
-      this.plan(thread.id, turn, reset);
-    })().catch(error => this.resumes.log('warn', thread.id, `Planning the usage limit resume failed: ${messageOf(error)}`, 'failed', null, {}, 'limit'));
+    return await this.spentWindowReset(providerId, accountId, model, failedAt) ?? reported;
   }
 
-  private plan(threadId: string, turn: Turn, resetsAt: number | null): void {
+  private planFailed(threadId: string, error: unknown): void {
+    this.resumes.log('warn', threadId, `Planning the usage limit resume failed: ${messageOf(error)}`, 'failed', null, {}, 'limit');
+  }
+
+  private plan(threadId: string, turn: Turn, resetsAt: number | null, delegate: boolean): (() => void) | undefined {
     if (this.core.journal.isClosed()) return;
     if (this.core.settings.get().autoResumeLimitedThreads === false) return;
-    const skip = (message: string, reason: string) => {
-      this.resumes.offer(turn, { kind: 'usage-limit', resetsAt, detail: message });
+    const thread = this.core.journal.getThread(threadId);
+    // The user moved on while the reset was read.
+    if (thread === null || thread.archived || this.resumes.lastTurn(threadId)?.id !== turn.id) return;
+    if (delegate && !childMayRetry(this.core, thread)) return;
+    const skip = (message: string, reason: string): undefined => {
+      if (!delegate) this.resumes.offer(turn, { kind: 'usage-limit', resetsAt, detail: message });
       this.resumes.log('info', threadId, `Turn ${turn.id}: ${message}`, 'skipped', null, { reason }, 'limit');
+      return undefined;
     };
     const failedAt = turn.finishedAt ?? Date.now();
     if (resetsAt === null) return skip('the quota reset time is unknown', 'unknown-reset');
@@ -69,13 +98,11 @@ export class LimitResumes {
     if (resetsAt <= failedAt) return skip('the reported quota window already reset', 'expired-window');
     const resumed = this.resumes.entry(threadId)?.resumedWindow;
     if (resumed !== undefined && Math.abs(resumed - resetsAt) < SAME_WINDOW_MS) return skip('the thread already resumed once for this quota window', 'same-window');
-    const thread = this.core.journal.getThread(threadId);
-    // The user moved on while the reset was read.
-    if (thread === null || thread.archived || this.resumes.lastTurn(threadId)?.id !== turn.id) return;
-    if (this.resumes.recoveryOf(thread)?.resetsAt !== resetsAt) this.resumes.offer(turn, { kind: 'usage-limit', resetsAt });
+    if (!delegate && this.resumes.recoveryOf(thread)?.resetsAt !== resetsAt) this.resumes.offer(turn, { kind: 'usage-limit', resetsAt });
     const at = resetsAt + LIMIT_RESUME.marginMs;
-    this.resumes.schedule(threadId, turn, {
+    return this.resumes.stageSchedule(threadId, turn, {
       reason: 'limit', at, prompt: RESUME_TEXT.limit.prompt, resetsAt,
+      ...(delegate ? { delegated: true } : {}),
       selection: {
         providerId: turn.execution?.providerId ?? thread.providerId,
         accountId: turn.execution?.accountId ?? thread.accountId,

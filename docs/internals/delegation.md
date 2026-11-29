@@ -315,7 +315,7 @@ tell it not to start workflows either.
 
 ### The protocol
 
-Five sealed operations between the two machines, each safe to repeat, since
+Sealed operations between the two machines are safe to repeat, since
 the transport retries a request across addresses and either side can restart
 or be away:
 
@@ -326,6 +326,7 @@ or be away:
 | `delegation.letter` | parent's machine | parent and request id | applies the stop it carries first and waits for the turn that stop ended, then checks `groupThreads`, the caller's membership and the link again and files the steer once, answering an open question when it is one; a stop numbered after the letter refuses it |
 | `delegation.read` | parent's machine | none, read only | returns a page of the named turn's answer |
 | `delegation.stop` | parent's machine | the stop's number | stops it once, and archives it when the parent was archived or deleted; the same number again, or one older than the last applied, stops nothing |
+| `delegation.resume` | child's machine | child and last applied stop number | confirms that the child's parent still accepts work and has no newer stop in transit |
 
 Reports and stops wait in an outbox in the sender's journal until the other
 machine took them, tried again after 5 s, 15 s, 1 min and then every 5 min,
@@ -338,6 +339,14 @@ or answer that names the child sends it. Deleting it for good (with its
 project, or an incognito conversation) keeps only that retirement, until the
 report names the child. A stop asked by request id before then (a workflow
 step stopped while its start was out) waits the same way.
+
+A child waiting on a usage limit checks with its parent before starting a
+new turn. If the parent is offline, it checks again once a minute. If the
+parent refuses or runs a version that cannot confirm the resume, the child
+reports the quota failure. Stop and archive report a remote stop as pending
+until the child's machine confirms it applied the stop. A peer that has left
+the group is unreachable, so removing its outbox entries confirms nothing.
+
 The parent's machine numbers its stops in the order asked, and the child's
 machine keeps the number of the last one it applied: a stop sent again because
 its answer was lost, or arriving after a later one, does not cut the

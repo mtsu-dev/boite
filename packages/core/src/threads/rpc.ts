@@ -237,13 +237,16 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     return core.threads.update({ ...params, expectedSelectionVersion: params.expectedSelectionVersion ?? version });
   });
   core.router.register('threads.retitle', (params) => core.threads.retitle(params.threadId));
-  core.router.register('threads.archive', (params, { connection }) => {
+  core.router.register('threads.archive', async (params, { connection }) => {
     const { principal, pluginId } = connection.identity;
     // A plugin's call is always idle-only and named; `archived: false` was refused before this (contracts/access.ts).
     if (principal === 'plugin' && pluginId !== undefined) {
       return archiveForPlugin(core, params.threadId, pluginId);
     }
-    return core.threads.archive(params.threadId, params.archived !== false, params.onlyIfIdle === true);
+    const thread = core.threads.archive(params.threadId, params.archived !== false, params.onlyIfIdle === true);
+    if (!thread.archived) return thread;
+    const { pending } = await core.delegation.remote.pendingQuotaStops(thread.id);
+    return pending ? { ...thread, pendingRemoteStops: pending } : thread;
   });
   core.router.register('threads.remove', async (params) => {
     await core.threads.remove(params.threadId);
@@ -288,7 +291,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     const start = () => core.threads.startTurn(params.threadId, { prompt: params.prompt, attachments, previews: params.previewReferences ?? [] }, { kind: 'user', requestId: params.clientRequestId, sentFrom: promptOrigin(ctx.connection, preferences), plugin: pluginActor(core, ctx.connection.identity) }, { expectedSelectionVersion: params.expectedSelectionVersion, autoGoal });
     return core.delegation.retirements.revivable(thread) ? core.delegation.retirements.revive(thread, start) : start();
   });
-  core.router.register('turns.stop', (params, ctx) => {
+  core.router.register('turns.stop', async (params, ctx) => {
     if (params.expectedTurnId !== undefined) {
       core.threads.require(params.threadId);
       if (core.scheduler.stopTarget(params.threadId) !== params.expectedTurnId) return { stopped: false };
@@ -297,10 +300,12 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     core.activity.pauseAll(params.threadId);
     // Stop ends what would wake the thread again, its pull request watches included.
     const unwatched = core.pullRequestWatches.endThread(params.threadId);
-    const stopped = core.threads.stopTurn(params.threadId) || unwatched > 0;
+    const stop = core.threads.stopThreadWork(params.threadId);
+    const { pending, busy } = await core.delegation.remote.pendingQuotaStops(params.threadId);
+    const stopped = stop.stopped || unwatched > 0 || stop.childrenStopped > busy;
     // After the stop, so an unknown thread (which throws) logs nothing, and with what it did.
-    core.logs.info(`Stop requested by the ${by}: ${stopped ? 'a turn was stopped' : 'nothing was running'}`, { source: 'turns', event: 'turn.stop-asked', threadId: params.threadId, data: { principal: ctx.connection.identity.principal, client: ctx.connection.sentFrom?.client ?? null, stopped } });
-    return { stopped };
+    core.logs.info(`Stop requested by the ${by}: ${pending ? 'waiting for a remote subagent' : stopped ? 'a turn was stopped' : 'nothing was running'}`, { source: 'turns', event: 'turn.stop-asked', threadId: params.threadId, data: { principal: ctx.connection.identity.principal, client: ctx.connection.sentFrom?.client ?? null, stopped, ...(pending ? { pending } : {}) } });
+    return pending ? { stopped, pending } : { stopped };
   });
   core.router.register('turns.recover', async params => {
     if (params.action === 'resume') await requireCwd(core, params.threadId);

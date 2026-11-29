@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMessageSearch, searchThreadMessages } from '../packages/core/src/journal/message-search.ts';
+import { createMessageSearch, indexMessagesOnce, searchThreadMessages } from '../packages/core/src/journal/message-search.ts';
 
 const filler = 'Reviewing the scheduler queue, session transport, snapshot replay, and worker lifecycle across connected machines before shipping the next nightly build. '.repeat(5);
 
@@ -18,6 +18,7 @@ function runShape(threadCount: number, messageCount: number): void {
       CREATE TABLE thread_deletions (thread_id TEXT PRIMARY KEY);
       CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id TEXT, role TEXT, parts TEXT, created_at INTEGER);
       CREATE TABLE streaming_parts (message_id TEXT, part_index INTEGER, json TEXT, PRIMARY KEY (message_id, part_index));
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
     const insertThread = db.query('INSERT INTO threads (id, project_id, archived, incognito) VALUES (?, NULL, 0, 0)');
     const insertMessage = db.query('INSERT INTO messages (id, thread_id, role, parts, created_at) VALUES (?, ?, ?, ?, ?)');
@@ -35,9 +36,19 @@ function runShape(threadCount: number, messageCount: number): void {
     const migrateStart = performance.now();
     db.transaction(() => createMessageSearch(db))();
     const migrateSec = (performance.now() - migrateStart) / 1000;
+    // The core's backfill ticks, at the largest batch its pace allows (`scheduleMessageSearchBackfill`).
+    let after: string | null = '', longestMs = 0;
+    const backfillStart = performance.now();
+    while (after !== null) {
+      const tick = performance.now();
+      const from: string = after;
+      after = db.transaction(() => indexMessagesOnce(db, from, 400))();
+      longestMs = Math.max(longestMs, performance.now() - tick);
+    }
+    const backfillSec = (performance.now() - backfillStart) / 1000;
     db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     const afterMb = statSync(file).size / 1e6;
-    console.log(`threads=${threadCount} messages=${messageCount} before=${beforeMb.toFixed(1)}MB after=${afterMb.toFixed(1)}MB migrate=${migrateSec.toFixed(2)}s`);
+    console.log(`threads=${threadCount} messages=${messageCount} before=${beforeMb.toFixed(1)}MB after=${afterMb.toFixed(1)}MB migrate=${migrateSec.toFixed(3)}s backfill=${backfillSec.toFixed(2)}s longest400=${longestMs.toFixed(1)}ms`);
     for (const query of ['deploy', 'the error', 'test the build', 'ploy', 'xyzzynotfound']) {
       const start = performance.now();
       const hits = searchThreadMessages(db, query, { limit: 20 });

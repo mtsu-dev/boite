@@ -1,4 +1,5 @@
 import type { Journal } from '../journal.ts';
+import { backfillMessageSearchOnce, SEARCH_BACKFILL } from './message-search.ts';
 import { moveInlineOutputs, moveInlineValues, recodePartBlobs, type PassResult } from './part-blobs.ts';
 import { internOldCommandLines, TracePrune, type TracePhase } from './processes.ts';
 import { messageOfError } from './stream-buffer.ts';
@@ -22,13 +23,13 @@ const TICK_TARGET_MS = 40;
 export class Pace {
   constructor(public size: number, readonly min: number, readonly max: number) {}
 
-  /** Runs `run` at the current size, then halves it after a tick past the target or grows it by half after one under half of it. */
+  /** Runs `run` at the current size, then halves it after a tick past the target or grows it by half, rounded up so a size of 1 still grows, after one under half of it. */
   async run<T>(run: (size: number) => T | Promise<T>): Promise<T> {
     const started = performance.now();
     const result = await run(this.size);
     const ms = performance.now() - started;
     if (ms > TICK_TARGET_MS) this.size = Math.max(this.min, Math.floor(this.size / 2));
-    else if (ms < TICK_TARGET_MS / 2) this.size = Math.min(this.max, Math.floor(this.size * 1.5));
+    else if (ms < TICK_TARGET_MS / 2) this.size = Math.min(this.max, Math.ceil(this.size * 1.5));
     return result;
   }
 }
@@ -281,6 +282,47 @@ export function scheduleInlineValueMoves(journal: Journal, onError: (message: st
     arm(result === 'more' ? MOVE_EVERY_MS : result === 'busy' ? MOVE_RETRY_MS : DAILY_MS);
   };
   arm(MOVE_FIRST_MS);
+  return () => {
+    stopped = true;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+}
+
+/** Messages a backfill tick indexes: a cold message with long text parts cost up to 30 ms on a 14 GB journal. */
+const backfillPace = (): Pace => new Pace(20, 1, 400);
+const BACKFILL_FIRST_MS = 30_000;
+const BACKFILL_EVERY_MS = 250;
+const BACKFILL_RETRY_MS = 30_000;
+
+/**
+ * Fills the search index with the messages written before it existed, one
+ * paced batch per tick, resumed from the id kept under `SEARCH_BACKFILL`
+ * until none is left. Search finds those messages as they are indexed; the
+ * triggers keep every message written since in it. Returns the stop.
+ */
+export function scheduleMessageSearchBackfill(journal: Journal, onError: (message: string) => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+  const pace = backfillPace();
+  const arm = (delay: number): void => {
+    if (stopped || journal.isClosed()) return;
+    timer = setTimeout(pass, delay);
+    timer.unref?.();
+  };
+  const pass = async (): Promise<void> => {
+    timer = null;
+    if (stopped || journal.isClosed()) return;
+    if (journal.checkpoints?.behind === true) { arm(BACKFILL_RETRY_MS); return; }
+    try {
+      if (await pace.run(size => backfillMessageSearchOnce(journal, size))) arm(BACKFILL_EVERY_MS);
+    } catch (error) {
+      if (journal.isClosed()) return;
+      onError(`message search backfill: ${messageOfError(error)}`);
+      arm(BACKFILL_RETRY_MS);
+    }
+  };
+  if (typeof journal.getSetting(SEARCH_BACKFILL) === 'string') arm(BACKFILL_FIRST_MS);
   return () => {
     stopped = true;
     if (timer !== null) clearTimeout(timer);

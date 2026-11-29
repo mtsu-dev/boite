@@ -5,7 +5,7 @@
  * final result.
  */
 import { BACKGROUND_WAKE_GRACE_MS, delegationAnswerable as answerable } from '@boite/contracts';
-import type { BackgroundTask, Turn } from '@boite/contracts';
+import type { BackgroundTask, DelegatedAgent, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
@@ -29,6 +29,24 @@ export function pendingComposerFollowUp(core: Core, turn: Turn): boolean {
   return (turn.status === 'stopped' || turn.status === 'error') && composerOwnsFollowUp(turn)
     && (core.composer.hasQueuedInput(turn.threadId) || core.activity.composerFollowUp(turn.threadId)?.turnId === turn.id)
     && core.journal.getSetting(followUpEndKey(turn.threadId)) !== turn.id;
+}
+
+/** The failed turn is a checkpoint while its quota plan is still due. */
+export function pendingQuotaResume(core: Core, turn: Turn): boolean {
+  if (turn.status !== 'error') return false;
+  const plan = core.threads.resumes.entry(turn.threadId)?.plan;
+  return plan?.delegated === true && plan.turnId === turn.id;
+}
+
+export function pendingChildFollowUp(core: Core, turn: Turn): boolean {
+  return pendingComposerFollowUp(core, turn) || pendingQuotaResume(core, turn);
+}
+
+/** A child executing, waiting on background work or due a local follow-up has yet to answer. */
+export function awaitingChildResult(core: Core, agent: DelegatedAgent): boolean {
+  const turn = agent.lastTurn;
+  return agent.thread.backgroundWait?.state === 'waiting' || (turn !== null &&
+    (turn.status === 'queued' || turn.status === 'running' || (!agent.machine && !agent.thread.archived && pendingChildFollowUp(core, turn))));
 }
 
 /** A child's last turn of its task, past compactions and cache keepalives. */

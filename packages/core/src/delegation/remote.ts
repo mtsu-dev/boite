@@ -1,28 +1,4 @@
-/*
- * Subagents on another machine of the group: `boite delegate spawn --machine`.
- * The parent's machine (the caller) asks a member to start the child; the
- * member starts an ordinary thread in one of its projects and reports back.
- * The transport retries a request across addresses, and either machine may
- * restart or be away, so every operation is idempotent:
- *
- * - `delegation.start`, caller to member: the child, keyed by the parent and
- *   its request id. Asked again, the member answers the child it started;
- *   the same id with other content is refused.
- * - `delegation.report`, member to caller: an outbox kept in the member's
- *   journal until the caller took it, sent again once the caller is heard
- *   from. A child's state replaces the one waiting; a letter (result,
- *   question, message) is filed once by its request id.
- * - `delegation.letter`, caller to member: the parent steers its child or
- *   answers its question, keyed by the parent and its request id. A stop
- *   still waiting for that child travels with it and is applied first. The
- *   letter is numbered among the stops: one asked after it cancels it.
- * - `delegation.read`, caller to member: a page of a result, read live.
- * - `delegation.stop`, caller to member: an outbox of stops, and of
- *   retirements when the parent is archived or deleted.
- *
- * The member takes a start or a letter only while its owner keeps
- * `groupThreads` on. A stop, a read and the reports always pass.
- */
+/** `boite delegate spawn --machine`. The sealed, retryable protocol is in docs/internals/delegation.md. */
 import { createHash, randomUUID } from 'node:crypto';
 import { CONVERSATION_PROFILE_ID, delegationReply } from '@boite/contracts';
 import type { AgentLetter, CoordinationPeer, ContextPreset, ContextRequest, DelegatedAgent, DelegationConfig, DelegationResultPage, RpcParams, ThreadSummary } from '@boite/contracts';
@@ -41,6 +17,7 @@ import { subagentRole } from './guide.ts';
 import { closeRemoteQuestions, remoteChildBusy, remoteMember } from './members.ts';
 import { resultPageOf, resultPageParams } from './results.ts';
 import { appliedStop, attachedStops, checkStart, readableState, stopSequence, stopsForLetter, trackWorkflowStop, workflowStopReceipt, type ChildState, type ParentLink, type RemoteChild, type Report, type Start, type Started, type Stop, type StopIntent, type WireRoute } from './remote-wire.ts';
+import { applyQuotaStopReceipts, flushQuotaStops, quotaResumeRequest, quotaStopReceipts, trackQuotaStops } from './quota-resume.ts';
 
 export type { ChildState, ParentLink, RemoteChild } from './remote-wire.ts';
 
@@ -103,7 +80,13 @@ export class RemoteDelegation {
     this.#host = host;
     this.#reports = new Outbox(core, REPORTS, (peer, reports) => core.coordination.request(peer, 'delegation.report', { reports }),
       (pending, report) => pending.letter?.owed === true && report.letter?.owed !== true ? { ...report, letter: pending.letter } : report);
-    this.#stops = new Outbox(core, STOPS, (peer, stops) => core.coordination.request(peer, 'delegation.stop', { stops: stops.sort((a, b) => a.seq - b.seq) }));
+    this.#stops = new Outbox(core, STOPS, async (peer, stops) => {
+      const result = await core.coordination.request(peer, 'delegation.stop', { stops: stops.sort((a, b) => a.seq - b.seq) });
+      if (!this.#closed && !core.journal.isClosed()) for (const [parentId, keys] of quotaStopReceipts(stops, result)) {
+        const records = this.#records(parentId);
+        if (applyQuotaStopReceipts(records, keys)) this.#save(parentId, records);
+      }
+    });
     for (const { key } of this.#keys(RECORDS)) this.#roots.add(key.slice(RECORDS.length));
     for (const { key } of this.#keys(PARENT)) {
       const link = core.journal.getSetting(key) as ParentLink | undefined;
@@ -141,13 +124,11 @@ export class RemoteDelegation {
     } catch (error) { this.#core.log('warn', `remote subagents for ${coreId}: ${messageOf(error)}`); }
   }
 
-  /** Sends what waits for that machine now; tests drive it instead of waiting for a retry. */
   async flush(coreId: string): Promise<void> {
     await this.#reports.flush(coreId);
     await this.#stops.flush(coreId);
   }
 
-  /** What waits for that machine: reports from here, stops from here. */
   waiting(coreId: string): { reports: number; stops: number } {
     return { reports: this.#reports.entries(coreId).length, stops: this.#stops.entries(coreId).length };
   }
@@ -172,10 +153,8 @@ export class RemoteDelegation {
     }
   }
 
-  /** Whether this parent has a child on another machine. */
   has(rootId: string): boolean { return this.#roots.has(rootId); }
 
-  /** That child of this parent, on another machine, once that machine answered. */
   child(rootId: string, childId: string | undefined): RemoteChild | undefined {
     if (childId === undefined || !this.#roots.has(rootId)) return undefined;
     return this.#records(rootId).find(record => record.childId === childId && record.state !== null);
@@ -282,7 +261,7 @@ export class RemoteDelegation {
       requestId: ask.requestId, fingerprint: ask.fingerprint, task: ask.task, title: ask.title, worktree: ask.worktree,
       ...(ask.project === undefined ? {} : { project: ask.project }),
       ...(ask.context === undefined ? {} : { context: ask.context as ContextRequest | ContextPreset }),
-      route, permissionMode: parent.permissionMode,
+      route, permissionMode: parent.permissionMode, workflow,
     };
     if (!retry) {
       this.#save(parent.id, [...this.#records(parent.id), {
@@ -398,6 +377,13 @@ export class RemoteDelegation {
     if (!record) return false;
     this.#stopThere(record.coreId, rootId, childId, {});
     return remoteChildBusy(record);
+  }
+
+  /** A retry already authorised on the wire may still start until its Stop arrives. */
+  pendingQuotaStops(rootId: string, childId?: string) {
+    const records = this.#roots.has(rootId) ? this.#records(rootId) : [];
+    if (trackQuotaStops(records, this.#stops, rootId, childId)) this.#save(rootId, records);
+    return flushQuotaStops(this.#stops, records, () => this.#records(rootId), childId);
   }
 
   /**
@@ -660,8 +646,22 @@ export class RemoteDelegation {
       case 'delegation.letter': return this.#letterFor(peer, payload);
       case 'delegation.read': return this.#readFor(peer, payload);
       case 'delegation.stop': return this.#stopFor(peer, payload);
-      default: throw invalidParams('operation: expected delegation.catalog, delegation.start, delegation.report, delegation.letter, delegation.read or delegation.stop');
+      case 'delegation.resume': return this.#resumeFor(peer, payload);
+      default: throw invalidParams('operation: expected delegation.start, delegation.report, delegation.letter, delegation.read, delegation.stop or delegation.resume');
     }
+  }
+
+  #resumeFor(peer: CoordinationPeer, payload: unknown): { allowed: boolean } {
+    const { parentId, childId, stop } = quotaResumeRequest(payload);
+    const child = this.child(parentId, childId);
+    const parent = this.#core.journal.getThread(parentId);
+    const config = this.#core.delegation.config(parentId);
+    if (!child || child.coreId !== peer.coreId || child.workflow || child.retired || child.stopping
+      || !parent || parent.archived || !config.enabled || config.paused
+      || (child.pendingQuotaStop?.seq ?? 0) > stop
+      || this.#stops.entries(peer.coreId).some(entry => entry.parentId === parentId && entry.childId === childId && entry.seq > stop)) return { allowed: false };
+    if (!child.quotaResume) this.#save(parentId, this.#records(parentId).map(record => record.childId === childId ? { ...record, quotaResume: true } : record));
+    return { allowed: true };
   }
 
   #linked(peer: CoordinationPeer, parentId: unknown, childId: unknown, method: string): { link: ParentLink; childId: string } {
@@ -705,7 +705,7 @@ export class RemoteDelegation {
     const planned = start.worktree ? this.#core.delegation.worktrees.plan({ projectId: target.id }, id) : null;
     const link: ParentLink = {
       coreId: peer.coreId, machine: peer.name, parentId: start.parent.threadId, title: start.parent.title, projectId: start.parent.projectId, project: start.parent.project,
-      requestId: start.requestId, fingerprint: start.fingerprint, at: this.#reportAt(), ...(start.parent.incognito === undefined ? {} : { incognito: start.parent.incognito }),
+      requestId: start.requestId, fingerprint: start.fingerprint, at: this.#reportAt(), workflow: start.workflow, incognito: start.parent.incognito,
     };
     // The thread, its worktree and its parent commit together: a child that ends at once still finds where to report.
     this.#core.journal.db.transaction(() => {
@@ -842,16 +842,18 @@ export class RemoteDelegation {
   }
 
   /** `delegation.stop`: stops, and retirements of children whose parent is archived or deleted there. An unknown child is skipped. */
-  #stopFor(peer: CoordinationPeer, payload: unknown): { stopped: number } {
+  #stopFor(peer: CoordinationPeer, payload: unknown): { stopped: number; applied: string[] } {
     const stops = (payload as { stops?: unknown } | null)?.stops;
     if (!Array.isArray(stops)) throw invalidParams('delegation.stop.stops: expected a list');
     let stopped = 0;
+    const applied: string[] = [];
     const retry = receiveOutboxBatch(stops as Stop[], entry => {
       const { childId } = this.#linked(peer, entry?.parentId, entry?.childId, 'delegation.stop');
       if (this.#applyStop(childId, { ...entry, seq: stopSequence(entry.seq, 'delegation.stop.seq') })) stopped++;
+      applied.push(entry.key);
     }, error => this.#core.log('info', `delegation stop from ${peer.name}: ${messageOf(error)}`), entry => entry?.childId);
     if (retry) throw new Error('Could not apply delegation stops');
-    return { stopped };
+    return { stopped, applied };
   }
 
   /**

@@ -209,7 +209,11 @@ snapshot holds the journal and the state files beside it; checkpoints,
 browser profiles, attachments, artifacts, logs and dictation models stay out,
 since a release does not rewrite them. Copying them kept a server with 1,300
 threads down 2 min 25 s for 8.9 GB, and filled its disk once mid-copy; a
-rollback keeps the live ones. Before stopping the service, the job checks that
+rollback keeps the live ones. Each account's launch scratch
+(`accounts/<id>/tmp`, an agent's TMPDIR) stays out too: only a running agent
+uses it, and whatever its tools left there can block a reader. A test suite
+killed in an agent's TMPDIR once left a folder of mode 000 in it, and reading
+that folder failed every update before the copy. Before stopping the service, the job checks that
 the disk holds the snapshot plus 1 GB; otherwise it starts the untouched
 server again, since the core stops itself once it admits the update, with the
 reason in its status. When the data directory sits on another filesystem than
@@ -235,7 +239,10 @@ disk another process filled) after the new version ran, the service stays
 stopped, since the previous core would open data the new one migrated. The
 reason goes in `server-update-result.json` in the data directory and the job's
 journal, and the recovery below retries the restore. Once the data is back the
-server's update status reports the failed update. The rejected data stays beside it as `<data>.failed-<id>`, without the stores
+server's update status reports the failed update. The restarted core logs that
+reason as a warning, and a check that offers the same version again keeps it
+in the status, so the Update card shows why instead of offering the same
+update as if nothing had happened; a newer version replaces it. The rejected data stays beside it as `<data>.failed-<id>`, without the stores
 the snapshot left out, which move back with the restored data.
 Pairings and conversations survive; clients reconnect normally.
 Backups remain private beside the installation as `.boite-backup-<id>`, each

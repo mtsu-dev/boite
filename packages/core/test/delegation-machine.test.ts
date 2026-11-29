@@ -8,6 +8,7 @@ import { Outbox } from '../src/delegation/outbox.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { invalidParams } from '../src/errors.ts';
+import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
 import { userStopKey } from '../src/threads/turn-settlement.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
@@ -172,6 +173,126 @@ test('a subagent started by an older caller, which cannot say whether its parent
   pc.core.journal.deleteThreads([child.thread.id], { keepUsage: true });
   const kept = await pcOwner.call('usage.history', { edges });
   expect([kept.rows.reduce((sum, row) => sum + row.usage.inputTokens + row.usage.outputTokens, 0), kept.incognito?.inputTokens, kept.incognito?.outputTokens]).toEqual([120, 100, 20]);
+});
+
+test('a remote child stays busy at a usage limit and delivers one result after the reset', async () => {
+  const { held, prompts } = answering();
+  const { desk, owner, threadId, spawn } = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const agentId = child.thread.id;
+    await waitFor(() => held.has(agentId));
+    const resetsAt = Date.now() + 1200;
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } });
+    await waitFor(() => desk.core.delegation.remote.members(threadId)[0]?.thread.retry?.resetsAt === resetsAt);
+    expect(desk.core.delegation.remote.busy(threadId)).toBe(true);
+    const params = { threadId, agentId, timeoutMs: 5000 };
+    expect(await owner.call('delegation.wait', { ...params, timeoutMs: 0 })).toMatchObject({ state: 'waiting_for_children', agents: [{ result: null }] });
+    const result = owner.call('delegation.wait', params);
+    await waitFor(() => held.has(agentId));
+    expect(prompts.get(agentId)).toHaveLength(2);
+    held.get(agentId)!();
+    expect(await result).toMatchObject({ state: 'result_available', agents: [{ result: 'Done in notes' }] });
+    const letters = () => desk.core.delegation.get(threadId).messages.filter(letter => letter.from.threadId === agentId && letter.origin === 'result');
+    await waitFor(() => letters().length > 0);
+    expect(letters()).toHaveLength(1);
+    expect(letters()[0]!.text).toContain('Done in notes');
+  } finally { LIMIT_RESUME.marginMs = marginMs; }
+});
+
+test('a remote child does not resume while its parent\'s Stop is in transit', async () => {
+  const { held, prompts } = answering();
+  const { desk, pc, owner, threadId, spawn } = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const agentId = child.thread.id;
+    await waitFor(() => held.has(agentId));
+    const resetsAt = Date.now() + 1200;
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } });
+    await waitFor(() => desk.core.delegation.remote.members(threadId)[0]?.thread.retry?.resetsAt === resetsAt);
+    const request = desk.core.coordination.request.bind(desk.core.coordination);
+    desk.core.coordination.request = ((peer, operation, payload) => operation === 'delegation.stop' ? Promise.reject(new Error('Stop delayed'))
+      : request(peer, operation, payload)) as typeof desk.core.coordination.request;
+    expect(await owner.call('delegation.stop', { threadId, agentId })).toEqual({ stopped: 0, pending: 1 });
+    await waitFor(() => !pc.core.threads.resumes.planned(agentId));
+    expect(Date.now()).toBeGreaterThanOrEqual(resetsAt);
+    expect(prompts.get(agentId)).toHaveLength(1);
+    expect(pc.core.journal.lastTurn(agentId)?.status).toBe('error');
+  } finally { LIMIT_RESUME.marginMs = marginMs; }
+});
+
+test.each(['delivered', 'removed', 'archived after removal', 'rejoined'] as const)('a remote quota resume in transit receives a confirmed Stop only when delivered (%s)', async outcome => {
+  const { held, prompts } = answering();
+  const { desk, pc, owner, threadId, spawn, pcId } = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  const requested = Promise.withResolvers<void>(), permitted = Promise.withResolvers<unknown>(), release = Promise.withResolvers<void>();
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const agentId = child.thread.id;
+    await waitFor(() => held.has(agentId));
+    const request = pc.core.coordination.request.bind(pc.core.coordination);
+    pc.core.coordination.request = (async (peer, operation, payload) => {
+      if (operation !== 'delegation.resume') return request(peer, operation, payload);
+      requested.resolve();
+      if (outcome === 'rejoined') await release.promise;
+      const response = await request(peer, operation, payload);
+      permitted.resolve(response);
+      if (outcome !== 'rejoined') await release.promise;
+      return response;
+    }) as typeof pc.core.coordination.request;
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 800 } });
+    if (outcome === 'rejoined') await requested.promise;
+    else expect(await permitted.promise).toEqual({ allowed: true });
+    if (outcome !== 'delivered') {
+      const send = desk.core.coordination.request.bind(desk.core.coordination);
+      desk.core.coordination.request = ((peer, operation, payload) => operation === 'group.sync' || operation === 'delegation.stop'
+        ? Promise.reject(new Error('Member is unreachable')) : send(peer, operation, payload)) as typeof desk.core.coordination.request;
+      desk.core.group.remove(pcId);
+      if (outcome === 'rejoined') {
+        expect(await owner.call('delegation.stop', { threadId, agentId })).toEqual({ stopped: 0, pending: 1 });
+        expect(desk.core.delegation.remote.waiting(pcId).stops).toBe(0);
+        await pc.core.group.leave();
+        desk.core.coordination.request = send;
+        await pc.core.group.join((await desk.core.group.invite()).invite);
+        release.resolve();
+        expect(await permitted.promise).toEqual({ allowed: false });
+        await waitFor(() => !pc.core.threads.resumes.planned(agentId));
+        expect(prompts.get(agentId)).toHaveLength(1);
+        return;
+      }
+      if (outcome === 'removed') {
+        expect(await owner.call('delegation.stop', { threadId, agentId })).toEqual({ stopped: 0, pending: 1 });
+        expect(await owner.call('turns.stop', { threadId })).toEqual({ stopped: false, pending: 1 });
+
+        await owner.call('turns.start', { threadId, prompt: 'Review the glossary HOLD-ON' });
+        await waitFor(() => held.has(threadId));
+        let out = '', err = '';
+        const code = await runCli(['thread', 'stop', threadId, '--core', desk.url], {
+          out: text => { out += text; }, err: text => { err += text; },
+          env: { BOITE_TOKEN: desk.token }, cwd: desk.dataDir,
+        });
+        expect({ code, err, lines: out.trim().split('\n') }).toEqual({
+          code: 0, err: '', lines: ['stopped: yes', 'stops awaiting another machine: 1'],
+        });
+      } else {
+        const archive = () => owner.call('threads.archive', { threadId, archived: true });
+        expect(await archive()).toMatchObject({ archived: true, pendingRemoteStops: 1 });
+        expect(await archive()).toMatchObject({ archived: true, pendingRemoteStops: 1 });
+      }
+      expect(pc.core.threads.resumes.planned(agentId)).toBe(true);
+      return;
+    }
+    expect(await owner.call('delegation.stop', { threadId, agentId })).toEqual({ stopped: 1 });
+    expect(pc.core.threads.resumes.planned(agentId)).toBe(false);
+    release.resolve();
+    expect((await owner.call('delegation.wait', { threadId, agentId })).state).toBe('result_available');
+    expect(prompts.get(agentId)).toHaveLength(1);
+  } finally { release.resolve(); LIMIT_RESUME.marginMs = marginMs; }
 });
 
 test('remote child questions update the parent question summary and clear after another client answers', async () => {
