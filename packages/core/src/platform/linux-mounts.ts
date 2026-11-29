@@ -103,7 +103,9 @@ export async function linuxStaleDataBinds(dataDir: string, proc = '/proc'): Prom
       const { unit, thread } = unitOf(await readFile(`${proc}/${pid}/cgroup`, 'utf8').catch(() => ''));
       for (const mount of stale) {
         const key = `${unit ?? pid}\0${mount.mountPoint}\0${mount.source}`;
-        if (!found.has(key)) found.set(key, { pid: Number(pid), unit, thread, ...mount });
+        // Reads finish in any order: the lowest pid of a unit stands for it, the same on every pass.
+        const prior = found.get(key);
+        if (!prior || Number(pid) < prior.pid) found.set(key, { pid: Number(pid), unit, thread, ...mount });
       }
     }
   };
