@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { gradeMessage, messageSearchTerms, orderMessageMatches, type RpcParams, type ThreadMessageMatch } from '@boite/contracts';
+import type { Journal } from '../journal.ts';
 import { REMOVED_PROJECTS } from './thread-rows.ts';
 
 /** Text parts stay inline. Only tool, file and image fields use part_blobs. */
@@ -9,6 +10,8 @@ const MERGED_TEXT = `CASE WHEN EXISTS (SELECT 1 FROM streaming_parts sp WHERE sp
 const VISIBLE = "@.role IN ('user', 'assistant') AND EXISTS (SELECT 1 FROM threads WHERE id = @.thread_id AND incognito = 0)";
 
 const INFIX = "SELECT 1 FROM sqlite_schema WHERE name = 'messages_fts_infix'";
+/** The last message id the backfill indexed; absent once every message older than the index is in it. */
+export const SEARCH_BACKFILL = 'message-search:indexed-through';
 
 export function ensureMessageSearchTriggers(db: Database): void {
   const infix = db.query(INFIX).get() !== null;
@@ -67,7 +70,6 @@ export function createMessageSearch(db: Database): void {
     db.exec(`CREATE VIRTUAL TABLE messages_fts USING fts5(body, tokenize='unicode61 remove_diacritics 2')`);
   }
   // Some system SQLite versions support trigram (3.34+) but lack its diacritic option (3.45+).
-  let infix = true;
   const mode = contentless ? "content='', contentless_delete=1, " : '';
   try {
     db.exec(`CREATE VIRTUAL TABLE messages_fts_infix USING fts5(body, ${mode}tokenize='trigram remove_diacritics 1')`);
@@ -76,21 +78,51 @@ export function createMessageSearch(db: Database): void {
     try {
       db.exec(`CREATE VIRTUAL TABLE messages_fts_infix USING fts5(body, ${mode}tokenize='trigram')`);
     } catch (fallback) {
+      // Substring search stays off on a build without the trigram tokenizer.
       if (!(fallback instanceof Error) || !/tokenizer|contentless_delete|unrecognized option|unknown option/i.test(fallback.message)) throw fallback;
-      infix = false;
     }
   }
-  db.exec(`
-    INSERT INTO message_search_keys(message_id, thread_id, role, created_at)
-      SELECT m.id, m.thread_id, m.role, m.created_at FROM messages m WHERE ${VISIBLE.replaceAll('@', 'm')};
-    INSERT INTO messages_fts(rowid, body)
-      SELECT k.id, ${TEXT.replaceAll('@', 'm')}
-      FROM message_search_keys k JOIN messages m ON m.id = k.message_id;
-    ${infix ? `INSERT INTO messages_fts_infix(rowid, body)
-      SELECT k.id, ${TEXT.replaceAll('@', 'm')}
-      FROM message_search_keys k JOIN messages m ON m.id = k.message_id;` : ''}
-  `);
   ensureMessageSearchTriggers(db);
+  // The messages already in the journal are indexed after startup, in short batches
+  // (`indexMessagesOnce`): indexing them here once held startup past the update's health check.
+  db.query('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(SEARCH_BACKFILL, JSON.stringify(''));
+}
+
+/**
+ * Indexes up to `limit` messages whose id comes after `after`, in id order, and
+ * returns the last id it looked at, or null once there is none left. A message
+ * the triggers indexed already is left as it is. Ids, not rowids: a VACUUM can
+ * renumber `messages.rowid` between two batches.
+ */
+export function indexMessagesOnce(db: Database, after: string, limit: number): string | null {
+  const ids = db.query<{ id: string }, [string, number]>('SELECT id FROM messages WHERE id > ? ORDER BY id LIMIT ?').all(after, limit);
+  if (!ids.length) return null;
+  const key = db.query<{ id: number }, [string]>(`
+    INSERT INTO message_search_keys(message_id, thread_id, role, created_at)
+      SELECT m.id, m.thread_id, m.role, m.created_at FROM messages m WHERE m.id = ? AND ${VISIBLE.replaceAll('@', 'm')}
+      ON CONFLICT(message_id) DO NOTHING RETURNING id`);
+  const body = `SELECT ?1, ${MERGED_TEXT.replaceAll('@', 'm')} FROM messages m WHERE m.id = ?2`;
+  const words = db.query(`INSERT INTO messages_fts(rowid, body) ${body}`);
+  const infix = db.query(INFIX).get() !== null ? db.query(`INSERT INTO messages_fts_infix(rowid, body) ${body}`) : null;
+  for (const { id } of ids) {
+    const added = key.get(id);
+    if (added === null) continue;
+    words.run(added.id, id);
+    infix?.run(added.id, id);
+  }
+  return ids[ids.length - 1]!.id;
+}
+
+/** One batch of the backfill and its cursor, in one transaction; true while messages are left. */
+export function backfillMessageSearchOnce(journal: Journal, size: number): boolean {
+  const after = journal.getSetting(SEARCH_BACKFILL);
+  if (typeof after !== 'string') return false;
+  return journal.db.transaction(() => {
+    const through = indexMessagesOnce(journal.db, after, size);
+    if (through === null) journal.deleteSetting(SEARCH_BACKFILL);
+    else journal.setSetting(SEARCH_BACKFILL, through);
+    return through !== null;
+  })();
 }
 
 /** The caller commits this with the side rows, or both roll back together. */
