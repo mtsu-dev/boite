@@ -1178,6 +1178,7 @@ test('ACP reads as waiting for the provider once its prompt is out, not as start
 let harness: TestCore | null = null;
 let logFile = '';
 let restoreDriver: (() => void) | null = null;
+let unsubscribeWorkflow: (() => void) | null = null;
 
 test('ACP changes the running session mode without another prompt', async () => {
   const { client, threadId } = await startThread();
@@ -1193,6 +1194,9 @@ test('ACP changes the running session mode without another prompt', async () => 
 });
 
 afterEach(async () => {
+  // Closing the core can settle the workflow a timed-out test is still awaiting.
+  unsubscribeWorkflow?.();
+  unsubscribeWorkflow = null;
   const open = harness;
   harness = null;
   delete process.env['ACP_FAKE_LOG'];
@@ -1375,7 +1379,13 @@ async function acpWorkflowStep(client: CoreClient, worktree = false): Promise<{ 
       const current = h.core.workflows.get(rootId, run.id);
       if (current.finishedAt !== null) finished.resolve(current);
     });
-    try { settled = await finished.promise; } finally { off(); }
+    unsubscribeWorkflow = off;
+    try {
+      settled = await finished.promise;
+    } finally {
+      off();
+      unsubscribeWorkflow = null;
+    }
   }
   expect(settled.status).toBe('failed');
   const threadId = settled.nodes[0]!.instances[0]!.threadId!;
