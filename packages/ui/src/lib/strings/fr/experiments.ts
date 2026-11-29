@@ -33,7 +33,7 @@ export const fr: Translation = {
     },
     'discord-presence': {
       title: 'Statut Discord',
-      hint: 'Affiche « Joue à Boite » dans votre profil Discord, avec ce que font vos agents : leur nombre, leurs modèles et depuis combien de temps ils travaillent. Marche avec Discord, Vesktop, Legcord et les autres clients qui lisent ce statut, et avec toute application qui lit le même canal, comme les passerelles vers Fluxer. Application de bureau seulement'
+      hint: 'Affiche « Joue à Boite » dans votre profil Discord, avec ce que font vos agents : combien d’agents et de sous-agents travaillent, les tokens brûlés aujourd’hui et depuis combien de temps. Marche avec Discord, Vesktop, Legcord et les autres clients qui lisent ce statut, et avec toute application qui lit le même canal, comme les passerelles vers Fluxer. Application de bureau seulement'
     }
   }
 };

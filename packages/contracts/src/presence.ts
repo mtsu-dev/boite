@@ -8,10 +8,29 @@
  * application, logo and link and paces the updates.
  */
 
-/** The Discord application whose name ("Boite") and icon a chat app shows above the lines. */
+import type { BuildKind } from './experiments';
+
+/** The Discord application a chat app attributes the activity to. */
 export const PRESENCE_APPLICATION_ID = '1575628367301058630';
-/** The logo shown beside the lines: the art asset of that name uploaded to the application (Rich Presence > Art Assets). */
-export const PRESENCE_LOGO_ASSET = 'boite';
+
+/** The heading and logo a chat app shows for one kind of build. */
+export interface PresenceBrand {
+  /** The activity's `name`, the heading above the lines: Discord's desktop app shows it over the application's own name. */
+  name: string;
+  /** The large image: an art asset uploaded to the application, or an HTTPS image Discord proxies. */
+  image: string;
+}
+
+/** The icons of a build kind, at a commit that holds them, so a later move in the repo cannot break the image. */
+const ICONS_AT = 'https://raw.githubusercontent.com/mtsu-dev/boite/69fb07667f0721fb780b5a848d154f01e9bae537/apps/shell/src-tauri';
+
+/** Each kind of build says its own name with its own launcher icon, so a friend tells a Nightly from a Release. */
+export const PRESENCE_BRANDS: Record<BuildKind, PresenceBrand> = {
+  // The art asset of that name uploaded to the application (Rich Presence > Art Assets).
+  release: { name: 'Boite', image: 'boite' },
+  nightly: { name: 'Boite Nightly', image: `${ICONS_AT}/icons-nightly/128x128@2x.png` },
+  dev: { name: 'Boite Dev', image: `${ICONS_AT}/icons-dev/128x128@2x.png` },
+};
 /** Where the button leads. */
 export const PRESENCE_LINK = 'https://mtsu.dev/projects/boite';
 /** Discord refuses a line shorter or longer. */

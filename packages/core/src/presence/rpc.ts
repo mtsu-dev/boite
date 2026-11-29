@@ -2,14 +2,14 @@
  * `presence.set`, the desktop app's rich presence (docs/internals/presence.md).
  * Loaded only through `presence-entry.ts`.
  */
-import { experimentRefusal, markFeature, PRESENCE_APPLICATION_ID } from '@boite/contracts';
+import { buildKindOf, experimentRefusal, markFeature, PRESENCE_APPLICATION_ID } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
 import { PresenceService } from './service.ts';
 
 markFeature('boite-feature:discord-presence');
 
-export function registerPresence(core: Core, service = new PresenceService({ applicationId: PRESENCE_APPLICATION_ID, log: (level, message) => core.log(level, message) })): PresenceService {
+export function registerPresence(core: Core, service = new PresenceService({ applicationId: PRESENCE_APPLICATION_ID, kind: buildKindOf(core.version), log: (level, message) => core.log(level, message) })): PresenceService {
   core.router.register('presence.set', (params, ctx) => {
     const refusal = experimentRefusal('discord-presence', core.version);
     // Clearing stays possible whatever the build: it only takes something away.

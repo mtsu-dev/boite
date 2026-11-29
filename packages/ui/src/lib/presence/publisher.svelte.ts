@@ -9,6 +9,7 @@ import { markFeature, type PresenceActivity, type PresenceStatus } from '@boite/
 import { experimentOn } from '../experiments.svelte';
 import { desktopShell } from '../shell-platform';
 import type { Store } from '../store.svelte';
+import { dayEdges, totalTokens } from '../usage';
 import { workspace } from '../workspace.svelte';
 import { presenceActivity, type PresenceWork } from './activity';
 
@@ -16,6 +17,22 @@ markFeature('boite-feature:discord-presence');
 
 /** This device's choice to name the projects: off by default, since a profile is seen by everyone on the friend list. */
 export const SHOW_PROJECTS_KEY = 'boite.presence.projects';
+
+/** How often the tokens of the day are read again while nothing starts or ends: the long turns, and midnight. */
+const TOKENS_EVERY_MS = 60_000;
+/** A burst of turns that end together asks for the day's tokens once. */
+const TOKENS_SETTLE_MS = 1_500;
+
+/** The tokens one machine's finished turns burned since local midnight; null when it could not say. */
+export async function tokensToday(store: Store, now = Date.now()): Promise<number | null> {
+  if (!store.client || store.connection !== 'ready') return null;
+  try {
+    const history = await store.client.call('usage.history', { edges: dayEdges(1, now) });
+    return history.rows.reduce((sum, row) => sum + totalTokens(row.usage), 0);
+  } catch {
+    return null;
+  }
+}
 
 function readShowProjects(): boolean {
   try { return window.localStorage.getItem(SHOW_PROJECTS_KEY) === '1'; } catch { return false; }
@@ -29,7 +46,7 @@ export function storeWork(store: Store): PresenceWork[] {
     .map(thread => ({
       status: thread.status,
       project: thread.projectId ? names.get(thread.projectId) ?? null : null,
-      model: store.modelOf(thread)?.name ?? null,
+      child: !!thread.parentThreadId,
       at: thread.runningSince ?? thread.requestSince ?? thread.updatedAt,
     }));
 }
@@ -38,6 +55,11 @@ class PresencePublisher {
   showProjects = $state(readShowProjects());
   /** What the core last said: which chat apps show it. Null before the first answer. */
   status = $state.raw<PresenceStatus | null>(null);
+  /** The tokens every connected machine burned today, null before the first answer. */
+  tokens = $state<number | null>(null);
+  /** Which reading is the latest asked, so a slow answer does not replace a newer one. */
+  #tokensAsk = 0;
+  #settle: ReturnType<typeof setTimeout> | null = null;
   /** When the current stretch of work began, kept while any agent works so a finished one does not reset the timer. */
   #since: number | null = null;
   /** The timer counts no further back than this app's start: a question left waiting for days is not days of play. */
@@ -55,7 +77,16 @@ class PresencePublisher {
     const work = workspace.machinesOr(workspace.active).flatMap(machine => storeWork(machine.store));
     if (work.length === 0) this.#since = null;
     else this.#since ??= Math.max(this.#opened, Math.min(...work.map(each => each.at)));
-    return presenceActivity(work, { projects: this.showProjects, startedAt: this.#since });
+    return presenceActivity(work, { projects: this.showProjects, startedAt: this.#since, tokensToday: this.tokens });
+  }
+
+  /** Reads the day's tokens from every connected machine and sums those that answered. */
+  async refreshTokens(): Promise<void> {
+    const ask = ++this.#tokensAsk;
+    const stores = workspace.machinesOr(workspace.active).map(machine => machine.store);
+    const totals = (await Promise.all(stores.map(store => tokensToday(store)))).filter((total): total is number => total !== null);
+    if (ask !== this.#tokensAsk) return;
+    this.tokens = totals.length > 0 ? totals.reduce((sum, total) => sum + total, 0) : null;
   }
 
   setShowProjects(on: boolean): void {
@@ -81,6 +112,23 @@ class PresencePublisher {
         shown = target;
         if (!target || !activity) { this.status = null; return; }
         void target.store.client?.call('presence.set', { activity }).then(status => { if (shown === target) this.status = status; }, () => {});
+      });
+      // The day's tokens: read again when a conversation starts or ends or a machine connects, since a turn's usage lands as it ends, and every minute.
+      let worked = '';
+      $effect(() => {
+        if (!experimentOn('discord-presence') || !this.local) { worked = ''; return; }
+        // A machine that connects counts too.
+        const now = workspace.machinesOr(workspace.active).map(machine => [machine.store.connection, ...storeWork(machine.store).map(each => `${each.at}:${each.status}`)].join(',')).join(';');
+        if (now === worked) return;
+        worked = now;
+        // Not the effect's cleanup: a pass that changes nothing must not cancel the reading a change asked for.
+        if (this.#settle !== null) clearTimeout(this.#settle);
+        this.#settle = setTimeout(() => { this.#settle = null; void this.refreshTokens(); }, TOKENS_SETTLE_MS);
+      });
+      $effect(() => {
+        if (!experimentOn('discord-presence') || !this.local) return;
+        const every = setInterval(() => void this.refreshTokens(), TOKENS_EVERY_MS);
+        return () => clearInterval(every);
       });
       // The chat apps that come and go while it shows.
       $effect(() => {

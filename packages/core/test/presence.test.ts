@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PRESENCE_LINK, PRESENCE_LOGO_ASSET, RpcErrorCode, type PresenceStatus } from '@boite/contracts';
+import { PRESENCE_BRANDS, PRESENCE_LINK, RpcErrorCode, type PresenceStatus } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { encodeFrame, FrameReader, Op, socketCandidates, socketLabel } from '../src/presence/ipc.ts';
 import { PresenceService, type PresenceOwner } from '../src/presence/service.ts';
@@ -76,7 +76,7 @@ function owner(): PresenceOwner & { statuses: PresenceStatus[]; closeSocket(): v
 }
 
 function service(paths: () => string[], paceMs = 4_000): PresenceService {
-  const made = new PresenceService({ applicationId: '1234', log: () => {}, candidates: paths, paceMs, scanMs: 50 });
+  const made = new PresenceService({ applicationId: '1234', kind: 'nightly', log: () => {}, candidates: paths, paceMs, scanMs: 50 });
   services.push(made);
   return made;
 }
@@ -92,8 +92,9 @@ test('one activity reaches Discord and a second chat app side by side, paced, th
   await waitFor(() => discord.activities().length === 1 && bridge.activities().length === 1);
   expect(discord.frames[0]).toEqual({ op: Op.Handshake, payload: { v: 1, client_id: '1234' } });
   expect(discord.activities()[0]).toEqual({
-    type: 0, details: 'Working on boite', state: '2 agents · Opus 5.5', timestamps: { start: 1_700_000_000_000 },
-    assets: { large_image: PRESENCE_LOGO_ASSET, large_text: 'Boite' }, buttons: [{ label: 'Get Boite', url: PRESENCE_LINK }],
+    // A Nightly core says so, with the night icon: the heading and the logo follow the build.
+    type: 0, name: 'Boite Nightly', details: 'Working on boite', state: '2 agents · Opus 5.5', timestamps: { start: 1_700_000_000_000 },
+    assets: { large_image: PRESENCE_BRANDS.nightly.image, large_text: 'Boite Nightly' }, buttons: [{ label: 'Get Boite', url: PRESENCE_LINK }],
   });
   await waitFor(() => presence.status().targets.length === 2);
   expect(presence.status().targets.sort((a, b) => a.socket.localeCompare(b.socket))).toEqual([{ socket: 'discord-ipc-0', user: 'Ada' }, { socket: 'discord-ipc-1', user: null }]);

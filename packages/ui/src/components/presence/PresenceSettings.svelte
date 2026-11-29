@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { markFeature } from '@boite/contracts';
+  import { buildKindOf, markFeature, PRESENCE_BRANDS, type BuildKind } from '@boite/contracts';
   import { onDestroy } from 'svelte';
+  import { experimentsBuild } from '../../lib/experiments';
   import { presence } from '../../lib/presence/publisher.svelte';
   import { desktopShell } from '../../lib/shell-platform';
   import { fill, strings } from '../../lib/strings';
@@ -17,6 +18,8 @@
   let activity = $derived(presence.activity());
   let now = $state(Date.now());
   const tick = setInterval(() => { now = Date.now(); }, 1000);
+  // The card reads the day's tokens itself: outside the desktop app nothing else asks for them.
+  void presence.refreshTokens();
   onDestroy(() => clearInterval(tick));
 
   /** Discord's own count: `04:41`, `1:02:09`. */
@@ -28,6 +31,11 @@
   }
 
   let targets = $derived(presence.status?.targets ?? []);
+
+  /** The heading and the launcher icon of this build, as the core sends them. */
+  const MARKS: Record<BuildKind, string> = { release: './icons/icon.svg', nightly: './icons/icon-nightly.svg', dev: './icons/icon-dev.svg' };
+  const kind = buildKindOf(experimentsBuild());
+  const brand = PRESENCE_BRANDS[kind];
 </script>
 
 <div class="presence" data-testid="presence-settings">
@@ -42,9 +50,9 @@
     <div class="profile">
       <span class="playing">{strings.presence.playing}</span>
       <div class="activity">
-        <img class="logo" src="./icons/icon.svg" alt="" width="60" height="60" />
+        <img class="logo" src={MARKS[kind]} alt="" width="60" height="60" data-testid="presence-logo" />
         <div class="lines">
-          <strong>Boite</strong>
+          <strong data-testid="presence-name">{brand.name}</strong>
           <span data-testid="presence-details">{activity.details}</span>
           {#if activity.state}<span data-testid="presence-state">{activity.state}</span>{/if}
           {#if activity.startedAt}<span class="timer" data-testid="presence-timer">{fill(strings.presence.elapsed, { time: clock(now - activity.startedAt) })}</span>{/if}
