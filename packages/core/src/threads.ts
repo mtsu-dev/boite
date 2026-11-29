@@ -727,6 +727,11 @@ export class ThreadStore {
   }
 
   stopTurn(threadId: ThreadId): boolean {
+    const { stopped, childrenStopped } = this.stopThreadWork(threadId);
+    return stopped || childrenStopped > 0;
+  }
+
+  stopThreadWork(threadId: ThreadId): { stopped: boolean; childrenStopped: number } {
     this.require(threadId);
     const running = this.#core.journal.runningTurn(threadId);
     if (running) this.handoff.recordUserStop(running.id);
@@ -737,13 +742,14 @@ export class ThreadStore {
     this.#core.coordination.pause(threadId);
     // Runs first: once they are stopped, a team with no child has nothing left to pause.
     const childrenStopped = this.#core.workflows.stopRoot(threadId, 'Stopped with its thread') + this.#core.delegation.stop(threadId);
-    if (this.#core.scheduler.stop(threadId) || childrenStopped > 0) return true;
+    const stopped = this.#core.scheduler.stop(threadId);
+    if (stopped || childrenStopped > 0) return { stopped: stopped || planned, childrenStopped };
     // No turn left, but the agent still runs work in the background: Stop ends
     // the agent process, and that work with it.
-    if ((this.agentState.background.get(threadId)?.length ?? 0) === 0) return planned;
+    if ((this.agentState.background.get(threadId)?.length ?? 0) === 0) return { stopped: planned, childrenStopped };
     this.releaseAgent(threadId);
     this.agentState.noteBackground(threadId, []);
-    return true;
+    return { stopped: true, childrenStopped };
   }
 
   /**

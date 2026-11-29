@@ -269,7 +269,7 @@ export async function delegateCommand(client: CoreClient, threadId: string, rest
       }
       const result = await client.call('delegation.stop', { threadId, ...(rest[1] ? { agentId: rest[1] } : {}) });
       const config = rest[1] === undefined ? (await client.call('delegation.get', { threadId })).config : undefined;
-      print([`stopped: ${result.stopped}`, ...(config?.paused ? [`subagents: ${delegationState(config, options.owner)}`] : [])],
+      print([`stopped: ${result.stopped}`, ...(result.pending ? [`stops awaiting another machine: ${result.pending}`] : []), ...(config?.paused ? [`subagents: ${delegationState(config, options.owner)}`] : [])],
         config === undefined ? result : { ...result, paused: config.paused, pausedBy: config.paused ? config.pausedBy ?? 'owner' : null });
       return;
     }

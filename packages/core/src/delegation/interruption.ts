@@ -20,6 +20,13 @@ export function parentListens(core: Core, thread: ThreadSummary): boolean {
   return !!root && !!config?.enabled && !config.paused && !root.archived && !thread.archived;
 }
 
+/** A paid retry of an existing assignment still needs permission to run for its parent. */
+export function childMayRetry(core: Core, thread: ThreadSummary): boolean {
+  if (core.delegation.childStopped(thread.id) || !parentListens(core, thread)) return false;
+  const remote = core.delegation.remote.parentOf(thread.id);
+  return !remote || (core.settings.get().groupThreads === true && core.group.peers().some(peer => peer.coreId === remote.coreId));
+}
+
 /**
  * The parent learns once per turn that the background work a checkpoint
  * waited on ended, or completed, with no result to follow, and how to continue it.
