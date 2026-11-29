@@ -142,6 +142,14 @@ test('a finished feature is on in every build and experiments have their switche
   // A Nightly's card says so, with the night icon, as the core sends it.
   expect(document.querySelector('[data-testid=presence-name]')?.textContent).toBe('Boite Nightly');
   expect(document.querySelector('[data-testid=presence-logo]')?.getAttribute('src')).toBe('./icons/icon-nightly.svg');
+  // The primary core moves to a Dev build while the page is open: the card follows it.
+  primarySays('2.0.0-dev.20261129.1');
+  flushSync();
+  expect(document.querySelector('[data-testid=presence-name]')?.textContent).toBe('Boite Dev');
+  expect(document.querySelector('[data-testid=presence-logo]')?.getAttribute('src')).toBe('./icons/icon-dev.svg');
+  primarySays(NIGHTLY);
+  flushSync();
+  expect(document.querySelector('[data-testid=presence-name]')?.textContent).toBe('Boite Nightly');
   backdrop().click();
   flushSync();
   await tick();

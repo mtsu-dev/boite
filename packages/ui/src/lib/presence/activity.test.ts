@@ -9,6 +9,8 @@ describe('the words of the rich presence', () => {
   test('nothing at work reads Idle, without a timer, and still says what the day burned', () => {
     expect(presenceActivity([work('idle', 'boite'), work('error', null)], quiet)).toEqual({ details: 'Idle', button: 'Get Boite' });
     expect(presenceActivity([], { ...quiet, tokensToday: 4_200_000 })).toEqual({ details: 'Idle', state: `${formatTokens(4_200_000)} tokens burned today`, button: 'Get Boite' });
+    // A confirmed zero still says so; only an unknown total leaves the line out.
+    expect(presenceActivity([], { ...quiet, tokensToday: 0 })).toEqual({ details: 'Idle', state: '0 tokens burned today', button: 'Get Boite' });
   });
 
   test('agents and sub agents are counted apart, and the second line is the tokens burned today', () => {

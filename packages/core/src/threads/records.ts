@@ -62,12 +62,14 @@ export function withLoad(core: Core, thread: ThreadSummary, options?: { delegati
   const putAway = thread.archived && archiveReason?.type !== 'pr-merged';
   const tasks = putAway ? [] : core.threads?.agentState.background.get(thread.id) ?? [];
   const watches = core.pullRequestWatches?.of(thread.id) ?? [];
-  const wait = thread.parentThreadId || core.delegation?.remote.parentOf(thread.id) ? backgroundWaitOf(core, thread, tasks) : null;
+  const remoteParent = core.delegation?.remote.parentOf(thread.id) !== undefined;
+  const wait = thread.parentThreadId || remoteParent ? backgroundWaitOf(core, thread, tasks) : null;
   const remoteSubagents = core.delegation?.remote.has(thread.id)
     ? thread.archived ? null : workingChildren(core.delegation.remote.members(thread.id).map(agent => agent.thread)).get(thread.id) ?? null
     : undefined;
   return {
     ...thread,
+    ...(remoteParent ? { remoteParent: true as const } : {}),
     archiveReason,
     createdBy: (core.journal.getSetting(`${CREATED_BY_PREFIX}${thread.id}`) as PluginActor | undefined) ?? undefined,
     worktreeRemoved: thread.branch === null ? undefined : worktreeRemovalOf(core.journal, thread) ?? undefined,

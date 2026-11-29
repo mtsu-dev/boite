@@ -115,7 +115,9 @@ with `experimentRefusal` and still accepts a clear.
 
 `presenceActivity` reads the active threads (`running`, `queued`,
 `waiting`) of every connected machine, private ones and archived ones left
-out. A thread with a `parentThreadId` counts as a sub agent:
+out. A thread with a `parentThreadId` counts as a sub agent, and so does one
+whose parent is on another machine of the group (`remoteParent`, set by
+`threads.list` from the delegation ledger):
 
 | Work | `details` | `state` |
 | --- | --- | --- |
@@ -130,11 +132,16 @@ characters are cut. The timer starts at the earliest active thread's
 reset it; it is dropped when nothing works.
 
 The day's tokens are `usage.history` over the local midnights of today
-(`dayEdges(1)`), every token of every row, cache included, summed over the
-connected machines that answered. The publisher reads them again 1.5 s after
+(`dayEdges(1)`), every token of every row, cache included, less its
+`incognito` total, summed over the connected machines that answered. An open
+incognito conversation and the threads below it, archived subagents included,
+stay in the rows until it is erased; the core sums them in the same read, so
+no list of threads on the client can miss one. A machine whose core does not
+send `incognito` counts nothing. The publisher reads them again 1.5 s after
 a conversation starts or ends or a machine connects, since a turn's usage is
 recorded as it ends, and every minute, which also turns the day at
-midnight. No answer from any machine: no `state` line.
+midnight. No answer from any machine: no `state` line. A day with no tokens
+reads `0 tokens burned today`.
 
 Project names are off by default, per device (`localStorage`
 `boite.presence.projects`): a profile is seen by everyone on the friend list.

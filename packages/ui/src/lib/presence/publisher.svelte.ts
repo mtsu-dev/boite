@@ -23,12 +23,22 @@ const TOKENS_EVERY_MS = 60_000;
 /** A burst of turns that end together asks for the day's tokens once. */
 const TOKENS_SETTLE_MS = 1_500;
 
-/** The tokens one machine's finished turns burned since local midnight; null when it could not say. */
+/**
+ * The tokens one machine's finished turns burned since local midnight; null
+ * when it could not say. A private conversation still open is in the day's
+ * sums until it is erased: the core says what it and every thread below it
+ * spent, archived ones included, and that is taken back out, since a profile
+ * is seen by everyone on the friend list. An older core does not say it, so
+ * its machine counts nothing rather than the private turns.
+ */
 export async function tokensToday(store: Store, now = Date.now()): Promise<number | null> {
-  if (!store.client || store.connection !== 'ready') return null;
+  const client = store.client;
+  if (!client || store.connection !== 'ready') return null;
   try {
-    const history = await store.client.call('usage.history', { edges: dayEdges(1, now) });
-    return history.rows.reduce((sum, row) => sum + totalTokens(row.usage), 0);
+    const history = await client.call('usage.history', { edges: dayEdges(1, now) });
+    if (!history.incognito) return null;
+    const all = history.rows.reduce((sum, row) => sum + totalTokens(row.usage), 0);
+    return Math.max(0, all - totalTokens(history.incognito));
   } catch {
     return null;
   }
@@ -46,7 +56,7 @@ export function storeWork(store: Store): PresenceWork[] {
     .map(thread => ({
       status: thread.status,
       project: thread.projectId ? names.get(thread.projectId) ?? null : null,
-      child: !!thread.parentThreadId,
+      child: !!thread.parentThreadId || thread.remoteParent === true,
       at: thread.runningSince ?? thread.requestSince ?? thread.updatedAt,
     }));
 }

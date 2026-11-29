@@ -1,7 +1,7 @@
 <script lang="ts">
   import { buildKindOf, markFeature, PRESENCE_BRANDS, type BuildKind } from '@boite/contracts';
   import { onDestroy } from 'svelte';
-  import { experimentsBuild } from '../../lib/experiments';
+  import { experimentsBuild, subscribeExperiments } from '../../lib/experiments';
   import { presence } from '../../lib/presence/publisher.svelte';
   import { desktopShell } from '../../lib/shell-platform';
   import { fill, strings } from '../../lib/strings';
@@ -34,8 +34,11 @@
 
   /** The heading and the launcher icon of this build, as the core sends them. */
   const MARKS: Record<BuildKind, string> = { release: './icons/icon.svg', nightly: './icons/icon-nightly.svg', dev: './icons/icon-dev.svg' };
-  const kind = buildKindOf(experimentsBuild());
-  const brand = PRESENCE_BRANDS[kind];
+  // The core that publishes is this computer's; elsewhere, the build that decides the experiments, which can change while the page is open.
+  let heard = $state(experimentsBuild());
+  $effect(() => subscribeExperiments(() => { heard = experimentsBuild(); }));
+  let kind = $derived(buildKindOf(presence.local?.core?.version ?? heard));
+  let brand = $derived(PRESENCE_BRANDS[kind]);
 </script>
 
 <div class="presence" data-testid="presence-settings">

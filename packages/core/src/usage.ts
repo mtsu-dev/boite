@@ -344,7 +344,32 @@ export function usageHistory(core: Core, edges: number[], providerId?: ProviderI
     const order = all.filter((thread) => measure(thread) > 0).sort((a, b) => measure(b) - measure(a));
     for (const thread of order.slice(0, TOP_THREADS)) ranked.add(thread);
   }
-  return { edges, rows: [...rows.values()], threads: [...ranked], projects, pricing: pricingStatus() };
+  return { edges, rows: [...rows.values()], threads: [...ranked], projects, pricing: pricingStatus(), incognito: incognitoUsage(core, hiddenProject ? [] : threadRows, providerId, projectId) };
+}
+
+/**
+ * The incognito conversations and every thread below them: their subagents at
+ * any depth and the steps of workflows they run, archived ones included,
+ * since `threads.list` no longer names those.
+ */
+function incognitoThreads(core: Core): Set<ThreadId> {
+  const rows = core.journal.db.query(`WITH RECURSIVE tree(id) AS (
+      SELECT id FROM threads WHERE incognito = 1
+      UNION SELECT c.id FROM threads c JOIN tree ON c.parent_thread_id = tree.id
+      UNION SELECT s.thread_id FROM workflow_runs r JOIN tree ON r.root_id = tree.id JOIN workflow_steps s ON s.run_id = r.id
+    ) SELECT id FROM tree`).all() as { id: string }[];
+  return new Set(rows.map(row => row.id));
+}
+
+/** What `incognitoThreads` spent among `threadRows`, under the filters of `usage.history`. */
+function incognitoUsage(core: Core, threadRows: readonly UsageThreadRow[], providerId?: ProviderId, projectId?: ProjectId | null): Usage {
+  const hidden = incognitoThreads(core);
+  const total = emptyUsage();
+  if (hidden.size === 0) return total;
+  for (const thread of threadTotals(core, threadRows.filter(row => hidden.has(row.thread_id)), providerId).byThread.values()) {
+    if (projectId === undefined || thread.projectId === projectId) add(total, thread.usage);
+  }
+  return total;
 }
 
 /** A group of one turn: its sums and route, priced as a history row. */

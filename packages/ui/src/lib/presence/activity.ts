@@ -40,7 +40,7 @@ function counts(agents: number, subagents: number): string {
  */
 export function presenceActivity(work: readonly PresenceWork[], options: { projects: boolean; startedAt: number | null; tokensToday: number | null }): PresenceActivity {
   const button = strings.presence.button;
-  const tokens = options.tokensToday !== null && options.tokensToday > 0 ? fill(strings.presence.tokensToday, { tokens: formatTokens(options.tokensToday) }) : null;
+  const tokens = options.tokensToday !== null ? fill(strings.presence.tokensToday, { tokens: formatTokens(options.tokensToday) }) : null;
   const state = tokens !== null && [...tokens].length >= PRESENCE_TEXT.min ? { state: line(tokens) } : {};
   const active = work.filter(each => each.status === 'running' || each.status === 'queued' || each.status === 'waiting').sort((a, b) => b.at - a.at);
   if (active.length === 0) return { details: strings.presence.idle, ...state, button };

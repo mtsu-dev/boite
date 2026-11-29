@@ -329,6 +329,11 @@ them in SQLite:
   model and the rates the row was priced at, null when none matched.
 - `threads` is the union of the top ten threads by tokens, by cost and by
   turns, unordered. The UI ranks them by the chosen measure.
+- `incognito` sums the turns in range of incognito conversations and every
+  thread below them (subagents at any depth, workflow steps), archived ones
+  included, under the same `providerId` and `projectId` filters. The rows
+  count those turns until the conversation is erased; the Discord presence
+  takes them back out ([presence](presence.md#the-words)).
 - An optional non-empty `providerId` filters execution providers before the
   thread ranking, including turns in conversations that later switched
   providers. Recorded turns remain available even after their provider is

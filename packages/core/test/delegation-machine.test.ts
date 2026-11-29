@@ -80,7 +80,7 @@ const TWIN_MODELS: ModelInfo[] = [
 
 test('a parent row counts its remote subagent before opening the conversation and clears when it finishes', async () => {
   const { held } = answering();
-  const { desk, owner, threadId, spawn } = await setup();
+  const { desk, owner, pcOwner, threadId, spawn } = await setup();
   const updates: ThreadSummary[] = [];
   owner.on('thread.updated', row => { if (row.id === threadId) updates.push(row); });
   const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
@@ -92,6 +92,10 @@ test('a parent row counts its remote subagent before opening the conversation an
   const parent = rows.find(row => row.id === threadId)!;
   const children = mergeWorkingChildren(workingChildren(rows).get(threadId) ?? null, parent.remoteSubagents ?? null);
   expect(rows.some(row => row.id === child.thread.id)).toBe(false);
+  // On the machine that runs it, the child says it is a subagent though no local thread is its parent.
+  const there = await pcOwner.call('threads.list', {});
+  expect(there.find(row => row.id === child.thread.id)).toMatchObject({ remoteParent: true });
+  expect(there.filter(row => row.remoteParent).length).toBe(1);
   expect(threadState(parent, children)).toBe('delegating');
   expect(children).toEqual({ count: 1, asking: 0, since: desk.core.delegation.remote.members(threadId)[0]!.thread.runningSince ?? null });
   await waitFor(() => updates.at(-1)?.remoteSubagents?.count === 1);
