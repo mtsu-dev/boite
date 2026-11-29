@@ -230,9 +230,15 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       if (!['check', 'update', 'cancel'].includes(action)) throw new Usage('server expects check, update or cancel');
       let state = action === 'cancel' ? await client.call('core.updateCancel', {}) : await client.call('core.updateStatus', { refresh: true });
       if (action === 'update') {
-        if (state.phase === 'error') throw new Error(state.error ?? 'Server update check failed');
+        // An error with a version is an offer the check confirmed that still carries the last worker failure, which
+        // the Update button retries too; with none, the check itself failed and there is nothing to install.
+        if (state.phase === 'error' && !state.version) throw new Error(state.error ?? 'Server update check failed');
         if (state.mode !== 'systemd' && state.mode !== 'android') throw new Error('Automatic server updates need a standalone Linux systemd user installation or the managed Android server; see docs/internals/server.md');
-        if (state.version && state.phase === 'available') state = await client.call('core.updateInstall', { version: state.version });
+        if (state.version && (state.phase === 'available' || state.phase === 'error')) {
+          const failure = state.phase === 'error' ? state.error : null;
+          state = await client.call('core.updateInstall', { version: state.version });
+          if (failure) io.err(`the last attempt failed: ${failure}\n`);
+        }
       }
       print([`server: ${state.currentVersion}`, `update: ${state.phase}`, ...(state.version ? [`version: ${state.version}`] : []), ...(state.error ? [`error: ${state.error}`] : [])], state);
     },
@@ -599,7 +605,16 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   try {
     const help = parsed.help ?? (parsed.positional.length === 1 && DEFAULT_HELP.has(parsed.positional[0]!) ? parsed.positional : undefined);
     if (help) {
-      const text = await cliHelp(help);
+      // Device help describes the host's capabilities. It remains available
+      // with the bundled version when run from a terminal or a core is down.
+      if (help[0] === 'device' && (io.env[AGENT_ENV.threadId] || parsed.thread || parsed.core)) {
+        try {
+          const target = targetOf(parsed, io.env);
+          const { connect } = await families();
+          client = await connect(target.url, target.token, { timeoutMs: 1000, client: { name: 'cli', version: CORE_VERSION } });
+        } catch { /* Help is also available offline. */ }
+      }
+      const text = await cliHelp(help, client?.core.version);
       if (!help.length && !parsed.json) io.err(text + '\n');
       else print([text], { help: text });
       return 0;

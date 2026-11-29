@@ -36,6 +36,8 @@ export class ServerUpdates {
   #interval: ReturnType<typeof setInterval> | null = null;
   #closed = false;
   #resultText: string | null = null;
+  /** The last worker's failure and the version it failed to install: a check that offers that version again still shows why. */
+  #failed: { version: string | null; error: string } | null = null;
 
   constructor(core: Core, options: ServerUpdateOptions = {}) {
     this.#core = core;
@@ -45,9 +47,19 @@ export class ServerUpdates {
       checkedAt: null, received: 0, total: null, error: null };
     try {
       this.#resultText = readFileSync(join(core.dataDir, 'server-update-result.json'), 'utf8');
-      const result = JSON.parse(this.#resultText) as { error?: string };
-      if (typeof result.error === 'string') this.#state = { ...this.#state, phase: 'error', error: result.error };
+      this.#takeResult(JSON.parse(this.#resultText));
     } catch { /* No previous update. */ }
+  }
+
+  /** Shows a finished worker's result: its failure stays on record, and in the log, until an update succeeds. */
+  #takeResult(result: { version?: unknown; error?: unknown }): void {
+    if (typeof result.error === 'string') {
+      this.#failed = { version: typeof result.version === 'string' ? result.version : null, error: result.error };
+      this.#move({ phase: 'error', error: result.error });
+    } else if (result.error === null) {
+      this.#failed = null;
+      if (this.#state.phase === 'error') this.#move({ phase: 'idle', error: null });
+    }
   }
 
   get #platform(): ServerUpdatePlatform | undefined { return this.#options.platform ?? processPlatform.serverUpdates; }
@@ -106,10 +118,9 @@ export class ServerUpdates {
       try {
         const text = readFileSync(join(this.#core.dataDir, 'server-update-result.json'), 'utf8');
         if (text !== this.#resultText) {
-          const result = JSON.parse(text) as { error?: unknown };
+          const result = JSON.parse(text) as { version?: unknown; error?: unknown };
           this.#resultText = text;
-          if (typeof result.error === 'string') this.#move({ phase: 'error', error: result.error });
-          else if (result.error === null && this.#state.phase === 'error') this.#move({ phase: 'idle', error: null });
+          this.#takeResult(result);
         }
       } catch { /* No completed worker result yet. */ }
     }
@@ -129,11 +140,15 @@ export class ServerUpdates {
         const offer = android ? managed && { version: managed.version, publishedAt: '', url: '', signature: '' } : await find!(this.#core.version, process.arch, signal);
         if (this.#closed) return this.snapshot();
         this.#offer = offer;
-        return this.#move({ phase: offer ? 'available' : 'current', version: offer?.version ?? null,
+        // The version a worker just failed to install is offered again: the card keeps its reason, and Update retries it.
+        const failed = offer && this.#failed?.version === offer.version ? this.#failed.error : null;
+        return this.#move({ phase: failed ? 'error' : offer ? 'available' : 'current', error: failed, version: offer?.version ?? null,
           channel: android?.channel ?? this.#state.channel, publishedAt: offer?.publishedAt || null, checkedAt: Date.now(), received: 0, total: null });
       } catch (error) {
         if (this.#closed) return this.snapshot();
-        return this.#move({ phase: 'error', error: messageOf(error), checkedAt: Date.now() });
+        // A failed check confirms no release: the previous offer goes, so nothing installs it and an error with a version always means a confirmed one.
+        this.#offer = null;
+        return this.#move({ phase: 'error', error: messageOf(error), version: null, publishedAt: null, checkedAt: Date.now() });
       } finally { this.#check = null; this.#abort = null; }
     })();
     return this.#check;

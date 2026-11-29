@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,4 +58,17 @@ test('a directory still held after the last attempt is logged and left, and noth
   await holder.exited;
   expect(await removeDir(dir)).toBe(true);
   expect(existsSync(dir)).toBe(false);
+});
+
+test.skipIf(process.platform === 'win32')('a folder left without permissions inside the scratch is opened up and removed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-fs-retry-'));
+  const locked = join(dir, 'src', 'locked');
+  mkdirSync(join(locked, 'inner'), { recursive: true });
+  writeFileSync(join(locked, 'inner', 'file'), 'left');
+  chmodSync(join(locked, 'inner'), 0o500);
+  chmodSync(locked, 0o000);
+  const logged: string[] = [];
+  expect(await removeDir(dir, (message) => logged.push(message))).toBe(true);
+  expect(existsSync(dir)).toBe(false);
+  expect(logged).toEqual([]);
 });

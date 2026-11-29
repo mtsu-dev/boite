@@ -830,7 +830,7 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods {
    * A plugin (permission `threads.write`) always marks done, checked as an automatic pass; `pinned`
    * and `archived: false` are refused, and `archiveReason` names it (docs/internals/plugins.md).
    */
-  'threads.archive': { params: { threadId: ThreadId; archived?: boolean; onlyIfIdle?: boolean }; result: ThreadSummary };
+  'threads.archive': { params: { threadId: ThreadId; archived?: boolean; onlyIfIdle?: boolean }; result: ThreadSummary & { pendingRemoteStops?: number } };
   /**
    * Hide a conversation and its sub-threads after stopping their work. The
    * owner can restore their history across restarts until the configured

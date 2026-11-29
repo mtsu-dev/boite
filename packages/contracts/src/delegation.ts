@@ -252,7 +252,7 @@ export interface DelegationRpcMethods {
    * (`delegationReply`).
    */
   'delegation.send': { params: { threadId: ThreadId; toThreadId: ThreadId; text: string; requestId: string }; result: AgentLetter };
-  'delegation.stop': { params: { threadId: ThreadId; agentId?: ThreadId }; result: { stopped: number } };
+  'delegation.stop': { params: { threadId: ThreadId; agentId?: ThreadId }; result: { stopped: number; pending?: number } };
   /**
    * Lifts the team's pause when the caller may (`PauseOrigin`), hands over the
    * mail it held and sends each stopped or failed child, or only `agentId`, a

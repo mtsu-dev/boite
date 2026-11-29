@@ -36,6 +36,7 @@ import { registerResidentMethods } from './agents/projects.ts';
 import { registerGroupMethods } from './group/rpc.ts';
 import { registerTeamMethods } from './teams-entry.ts';
 import { registerCouncilMethods } from './council-entry.ts';
+import { registerPresenceMethods } from './presence-entry.ts';
 import { registerTerminalMethods } from './terminals.ts';
 import { registerWorkflowMethods } from './workflows.ts';
 import { registerWorktreeMethods } from './worktree-sweep.ts';
@@ -58,6 +59,8 @@ export function registerModules(core: Core): void {
   core.router.register('diagnostics.logs', (params, ctx) => core.diagnostics.logs(params, ctx.connection));
   core.router.register('diagnostics.summary', (params, ctx) => core.diagnostics.summary(params ?? {}, ctx.connection));
   core.router.register('diagnostics.export', (params, ctx) => core.diagnostics.export(params, ctx.connection));
+  // Owner only: creates a bearer ticket for a report of the whole machine.
+  core.router.register('diagnostics.exportFile', (params, ctx) => core.diagnostics.exportFile(params, ctx.connection));
   core.router.register('diagnostics.issue', (params, ctx) => core.diagnostics.issue(params, ctx.connection));
   core.router.register('diagnostics.report', (params, ctx) => core.diagnostics.report(params, ctx.connection));
   core.router.register('core.updateStatus', params => core.serverUpdates.status(params.refresh));
@@ -143,7 +146,11 @@ export function registerModules(core: Core): void {
     return core.delegation.remote.child(params.threadId, params.toThreadId) ? core.delegation.remote.send(params, origin) : core.delegation.send(params, origin);
   });
   // The agent's own stop leaves a pause it may lift; the owner's, one only the owner's next message releases.
-  core.router.register('delegation.stop', (params, ctx) => ({ stopped: core.delegation.stop(params.threadId, params.agentId, ctx.connection.identity.principal === 'agent' ? 'agent' : 'stop') }));
+  core.router.register('delegation.stop', async (params, ctx) => {
+    const stopped = core.delegation.stop(params.threadId, params.agentId, ctx.connection.identity.principal === 'agent' ? 'agent' : 'stop');
+    const { pending, busy } = await core.delegation.remote.pendingQuotaStops(params.threadId, params.agentId);
+    return pending ? { stopped: Math.max(0, stopped - busy), pending } : { stopped };
+  });
   core.router.register('delegation.resume', (params, ctx) => core.delegation.resume(params.threadId, params.agentId, ctx.connection.identity.principal));
   registerWorkflowMethods(core, probe);
   registerCouncilMethods(core, probe);
@@ -165,6 +172,7 @@ export function registerModules(core: Core): void {
   registerTranscriptMethods(core);
   registerTerminalMethods(core);
   registerWorktreeMethods(core);
+  registerPresenceMethods(core);
   // The agent's own door, and the thread surfaces a client shares with it.
   registerAgentMethods(core);
 }

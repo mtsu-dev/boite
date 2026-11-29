@@ -15,6 +15,7 @@ import { TEAM_SCENARIOS } from './teams.ts';
 import { COUNCIL_SCENARIOS } from './council.ts';
 import { MCP_SCENARIOS } from './mcp.ts';
 import { STATE_SCENARIOS } from './state.ts';
+import { PRESENCE_SCENARIOS } from './presence.ts';
 import { MESSAGE_SEARCH_SCENARIOS } from './message-search.ts';
 import { TRANSCRIPT_SCENARIOS } from './transcripts.ts';
 import {
@@ -168,6 +169,19 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...CONTACT_MAIL_SCENARIOS,
   ...CONTACTS_BOT_SCENARIOS,
   ...TEAM_SCENARIOS,
+  'diagnostics file export supplies a named report and refuses a caller-selected path': async env => {
+    const report = await env.call('diagnostics.exportFile', {});
+    check(/^boite-diagnostics-.+\.txt$/.test(report.name), 'expected a diagnostics filename');
+    check(Number.isSafeInteger(report.bytes) && report.bytes > 0, 'expected a nonempty report');
+    if (report.url === undefined) {
+      same(new TextEncoder().encode(report.text).byteLength, report.bytes, 'report size in bytes');
+    } else {
+      check(/^\/file\/[A-Za-z0-9_-]{32,}$/.test(report.url), 'expected a file ticket');
+      check(report.text === undefined, 'the ticket reply included the report text');
+    }
+    const params = { path: env.missingFolder() } as unknown as RpcParams<'diagnostics.exportFile'>;
+    await refusedWith(env.call('diagnostics.exportFile', params), RpcErrorCode.InvalidParams);
+  },
   'turns.resume refuses a completed turn without opening another turn': async env => {
     const { id: threadId } = await thread(env, await echo(env));
     const { id: turnId } = await env.call('turns.start', { threadId, prompt: 'Finish this once' });
@@ -257,6 +271,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...COUNCIL_SCENARIOS,
   ...MCP_SCENARIOS,
   ...STATE_SCENARIOS,
+  ...PRESENCE_SCENARIOS,
   ...MESSAGE_SEARCH_SCENARIOS,
   ...TRANSCRIPT_SCENARIOS,
   'worktree recovery paths are visible to the owner only': async env => {

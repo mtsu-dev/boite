@@ -15,6 +15,7 @@ export interface Start {
   task: string;
   title: string;
   worktree: boolean;
+  workflow?: boolean;
   project?: string;
   context?: ContextRequest | ContextPreset;
   route: WireRoute;
@@ -30,7 +31,7 @@ export interface ChildState {
   worktree?: DelegationWorktree;
   /** Its project's name on the member. */
   project?: string;
-  /** Its last turn was cut by a restart of the member, whose next core continues it: no result yet. Absent once that stop is final. */
+  /** Its cut turn will continue or is waiting for a queued follow-up. Absent once that stop is final. */
   restarting?: true;
   /** The turn targeted by this workflow stop, even after a new turn starts. */
   workflowStop?: { seq: number; turn: Pick<Turn, 'id' | 'finishedAt' | 'usage'> };
@@ -48,7 +49,7 @@ export interface Report {
   at: number;
   state?: ChildState;
   removed?: true;
-  letter?: { origin: 'result' | 'question' | 'agent'; requestId: string; text: string; checkpoint?: true };
+  letter?: { origin: 'result' | 'question' | 'agent'; requestId: string; text: string; checkpoint?: true; owed?: true };
 }
 
 /**
@@ -56,7 +57,8 @@ export interface Report {
  * in the order the caller asked it: the member applies it once, and never
  * after one it applied later, however often or late it arrives.
  */
-export interface Stop { key: string; seq: number; parentId: string; childId: string; retire?: true; workflow?: true }
+export interface Stop { key: string; seq: number; parentId: string; childId: string; retire?: true; workflow?: true; silent?: true }
+export type StopIntent = Pick<Stop, 'seq' | 'retire' | 'workflow' | 'silent'>;
 
 /** The caller's record of a child on another machine. `childId` is null until that machine answered or reported. */
 export interface RemoteChild {
@@ -79,12 +81,58 @@ export interface RemoteChild {
   workflowStopTurnId?: string;
   /** A workflow step's: its run follows it, so `delegate list` does not show it and its result and questions are not mail. */
   workflow?: true;
+  /** This child received permission to resume after a quota reset. */
+  quotaResume?: true;
+  /** The latest Stop for a quota retry that its machine has yet to confirm. */
+  pendingQuotaStop?: Pick<Stop, 'key' | 'seq'>;
   /** The member could not continue this checkpoint, retained across later state reports and caller restarts. */
   interruption?: { turnId: string; error: string };
 }
 
 /** The member's link from a child here to its parent on another machine. `stop`: the number of the last stop applied to it. */
-export interface ParentLink { coreId: string; machine: string; parentId: string; title: string; projectId: string; project: string; requestId: string; fingerprint: string; at: number; stop?: number; workflowStop?: { seq: number; turnId: string } }
+export interface ParentLink { coreId: string; machine: string; parentId: string; title: string; projectId: string; project: string; requestId: string; fingerprint: string; at: number; workflow?: boolean; stop?: number; workflowStop?: { seq: number; turnId: string } }
+
+export function remoteWorkflow(link: ParentLink): boolean {
+  // Older callers and journalled links only have the generated workflow request id.
+  return link.workflow ?? /^wf-[a-f0-9]{64}$/.test(link.requestId);
+}
+
+export function stopSequence(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw invalidParams(`${field}: expected the stop's number`);
+  return value;
+}
+
+/** The number of the last stop applied to a child here, 0 when none was. */
+export function appliedStop(link: ParentLink | undefined): number {
+  return typeof link?.stop === 'number' ? link.stop : 0;
+}
+
+function attachedStop(raw: Record<string, unknown>): StopIntent {
+  return { seq: stopSequence(raw.stop, 'delegation.letter.stop'), workflow: raw.workflowStop === true ? true : undefined, silent: raw.silentStop === true ? true : undefined };
+}
+
+export function attachedStops(raw: Record<string, unknown>): StopIntent[] {
+  if (raw.stop === undefined) return [];
+  const latest = attachedStop(raw);
+  if (raw.earlierStops === undefined) return [latest];
+  if (!Array.isArray(raw.earlierStops)) throw invalidParams('delegation.letter.earlierStops: expected a list');
+  const stops = [...raw.earlierStops.map(entry => attachedStop(entry ?? {})), latest];
+  if (stops.some((stop, index) => index > 0 && stop.seq <= stops[index - 1]!.seq)) {
+    throw invalidParams('delegation.letter.earlierStops: expected stops in increasing order before the latest stop');
+  }
+  return stops;
+}
+
+/** Keep the latest Stop in the original fields for members on an earlier version. */
+export function stopsForLetter(entries: Stop[], childId: string) {
+  const earlier = entries.filter(stop => stop.childId === childId).sort((a, b) => a.seq - b.seq);
+  const latest = earlier.pop();
+  if (!latest) return {};
+  return {
+    stop: latest.seq, workflowStop: latest.workflow, silentStop: latest.silent,
+    ...(earlier.length ? { earlierStops: earlier.map(stop => ({ stop: stop.seq, workflowStop: stop.workflow, silentStop: stop.silent })) } : {}),
+  };
+}
 
 export function trackWorkflowStop(record: RemoteChild, next: () => number): number {
   if (record.workflowStop !== undefined) return record.workflowStop;
@@ -114,6 +162,7 @@ export function checkStart(value: unknown): Start {
   const route = (raw.route ?? {}) as Record<string, unknown>;
   const optional = (field: unknown, name: string, max: number): string | null => (field === null || field === undefined ? null : text(field, `delegation.start.route.${name}`, max));
   if (typeof raw.worktree !== 'boolean') throw invalidParams('delegation.start.worktree: expected true or false');
+  if (raw.workflow !== undefined && typeof raw.workflow !== 'boolean') throw invalidParams('delegation.start.workflow: expected true, false or absent');
   if (typeof raw.permissionMode !== 'string' || !(PERMISSION_MODES as readonly string[]).includes(raw.permissionMode)) throw invalidParams(`delegation.start.permissionMode: expected ${PERMISSION_MODES.join(', ')}`);
   if (route.strict !== undefined && route.strict !== true) throw invalidParams('delegation.start.route.strict: expected true or absent');
   const context = raw.context;
@@ -130,6 +179,7 @@ export function checkStart(value: unknown): Start {
     task: text(raw.task, 'delegation.start.task', 12_000),
     title: text(raw.title, 'delegation.start.title', 120),
     worktree: raw.worktree,
+    ...(raw.workflow === undefined ? {} : { workflow: raw.workflow }),
     ...(raw.project === undefined ? {} : { project: text(raw.project, 'delegation.start.project', 4096) }),
     ...(context === undefined ? {} : { context: context as ContextRequest | ContextPreset }),
     route: {
