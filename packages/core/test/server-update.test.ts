@@ -13,6 +13,7 @@ import type { ServerUpdatePlan, ServerUpdatePlatform } from '../src/server-updat
 import { echoThread, holdAccountTurns, startTestCore, waitFor } from './harness.ts';
 import { lockDataDir } from '../src/data-lock.ts';
 import { thrown } from './settle.ts';
+import { runCli } from '../src/cli.ts';
 
 /** A publisher key and a Minisign packet over `bytes`, in the shape Tauri publishes. */
 function publisher() {
@@ -230,6 +231,13 @@ test('a worker failure stays on the card and in the log while the check offers t
     await h.core.logs.flush();
     expect((await h.core.logs.select(record => record.event === 'server-update.error' && record.message.includes('EACCES'), 1))).toHaveLength(1);
     expect(await client.call('core.updateStatus', { refresh: true })).toMatchObject({ phase: 'error', error: reason, version: '2.0.0-beta.2' });
+    // The owner CLI retries that offer as the Update button does, and says why the last attempt failed.
+    writeFileSync(join(dataDir, 'core.json'), JSON.stringify({ port: h.server.port, host: '127.0.0.1', token: h.token }));
+    let out = ''; let err = '';
+    const code = await runCli(['server', 'update', '--data-dir', dataDir, '--json'], { cwd: root, env: {}, out: text => { out += text; }, err: text => { err += text; } });
+    expect({ code, err }).toEqual({ code: 0, err: `the last attempt failed: ${reason}\n` });
+    expect(JSON.parse(out)).toMatchObject({ phase: 'downloading', version: '2.0.0-beta.2' });
+    await h.core.serverUpdates.cancel();
     offered = '2.0.0-beta.3';
     expect(await client.call('core.updateStatus', { refresh: true })).toMatchObject({ phase: 'available', error: null, version: '2.0.0-beta.3' });
   } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
