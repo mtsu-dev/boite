@@ -146,7 +146,9 @@ export class ServerUpdates {
           channel: android?.channel ?? this.#state.channel, publishedAt: offer?.publishedAt || null, checkedAt: Date.now(), received: 0, total: null });
       } catch (error) {
         if (this.#closed) return this.snapshot();
-        return this.#move({ phase: 'error', error: messageOf(error), checkedAt: Date.now() });
+        // A failed check confirms no release: the previous offer goes, so nothing installs it and an error with a version always means a confirmed one.
+        this.#offer = null;
+        return this.#move({ phase: 'error', error: messageOf(error), version: null, publishedAt: null, checkedAt: Date.now() });
       } finally { this.#check = null; this.#abort = null; }
     })();
     return this.#check;

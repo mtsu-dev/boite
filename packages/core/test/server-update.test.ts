@@ -223,8 +223,12 @@ test('a worker failure stays on the card and in the log while the check offers t
     inspect: async () => ({ directory: join(root, 'install'), executable: join(root, 'install', 'boite-core'), service: 'test.service' }),
     launch: async () => undefined, control: async () => undefined, mainPid: async () => process.pid, lock: () => () => undefined,
   };
-  const h = await startTestCore({ dataDir, serverUpdates: { platform, pollMs: 5, prepare: async () => 'a'.repeat(64),
-    findOffer: async () => ({ version: offered, publishedAt: '2026-10-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed' }) } });
+  let prepared = 0;
+  const h = await startTestCore({ dataDir, serverUpdates: { platform, pollMs: 5, prepare: async () => { prepared++; return 'a'.repeat(64); },
+    findOffer: async () => {
+      if (offered === 'unreachable') throw new Error('release manifest unreachable');
+      return { version: offered, publishedAt: '2026-10-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed' };
+    } } });
   try {
     const client = await h.connect();
     // The restarted core logs why the update it ran did not install, then a check of the same release keeps the reason shown.
@@ -240,6 +244,14 @@ test('a worker failure stays on the card and in the log while the check offers t
     await h.core.serverUpdates.cancel();
     offered = '2.0.0-beta.3';
     expect(await client.call('core.updateStatus', { refresh: true })).toMatchObject({ phase: 'available', error: null, version: '2.0.0-beta.3' });
+    // A check that fails after that offer drops it: the CLI reports the failure and installs nothing.
+    offered = 'unreachable';
+    expect(await client.call('core.updateStatus', { refresh: true })).toMatchObject({ phase: 'error', error: 'release manifest unreachable', version: null });
+    out = ''; err = '';
+    expect(await runCli(['server', 'update', '--data-dir', dataDir, '--json'], { cwd: root, env: {}, out: text => { out += text; }, err: text => { err += text; } })).toBe(1);
+    expect(err).toContain('release manifest unreachable');
+    expect(prepared).toBe(1);
+    expect(await thrown(client.call('core.updateInstall', { version: '2.0.0-beta.3' }))).toThrow('must match');
   } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
 });
 
