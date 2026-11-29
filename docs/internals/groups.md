@@ -249,6 +249,15 @@ The member keeps a session row of its own for the device, made on its first
 visit, whose token it throws away: it carries the device's last visit, its push
 subscription and its sockets. The device's `group.get` lists its own entry only.
 
+**Dates.** `group.get` adds, for each device, `online` and `lastSeenAt` from
+this member's session rows: the device key's sessions, plus those of the older
+pairings it took over, so a phone still on its old socket reads online. A hello
+and the close of the last socket carrying the session, direct or relayed through
+this member, update them. Each member also journals when it last verified
+another member's roster sync, at most once a minute (`lastSeenAt` on a core),
+outside the signed roster. These changes emit `group.presence`, never
+`group.updated`, which would make the contacts re-read the group's routes.
+
 **Removal.** `group.revokeDevice`, on any member, writes the device's removal in
 the roster. Every member, as it hears of it, drops the device's session and
 closes its sockets; a member that is off does it when it is back. The device

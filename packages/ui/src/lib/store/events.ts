@@ -395,6 +395,10 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('group.updated', () => {
     void s.loadGroup();
   });
+  // Only dates changed: the roster, its routes and the contacts did not.
+  on('group.presence', () => {
+    void s.loadGroup();
+  });
   on('providers.installProgress', ({ providerId, ...state }) => {
     s.installStates = { ...s.installStates, [providerId]: state as ProviderInstallState };
   });

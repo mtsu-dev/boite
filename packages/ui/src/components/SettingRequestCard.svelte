@@ -114,7 +114,7 @@
     if (plugin) store.showPluginPreview(plugin);
     else {
       const where = settingPlace(setting);
-      store.showSettings(where.page, where.section, { flash: true });
+      store.showSettings(where.page, where.section, { flash: true, here: true });
     }
   }
 

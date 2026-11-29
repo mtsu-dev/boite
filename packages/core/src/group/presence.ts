@@ -25,7 +25,7 @@ export class GroupPresence {
     if (previous !== undefined && now - previous < MEMBER_SEEN_INTERVAL_MS) return;
     this.#lastSeen[coreId] = now;
     this.group.core.journal.setSetting(SETTING, this.#lastSeen);
-    this.group.core.bus.emit('group.updated', {});
+    this.group.core.bus.emit('group.presence', {});
   }
 
   clear(): void {
@@ -33,7 +33,10 @@ export class GroupPresence {
     this.group.core.journal.deleteSetting(SETTING);
   }
 
-  /** The hello already touched its session row. Track the end of the last socket too. */
+  /**
+   * The hello already touched its session row. Track the end of the last socket too, direct or
+   * relayed. Dates are no roster change: `group.presence`, never `group.updated`, which reroutes the contacts.
+   */
   deviceChanged(sessionId: string | null, connected: boolean): void {
     const { core, roster, sessions } = this.group;
     if (sessionId === null || roster === null || core.journal.isClosed()) return;
@@ -46,7 +49,7 @@ export class GroupPresence {
       if (core.subscribers.sessionConnected(sessionId)) return;
       core.journal.touchSession(sessionId, Date.now());
     }
-    core.bus.emit('group.updated', {});
+    core.bus.emit('group.presence', {});
   }
 
   view(principal: Principal, device?: string): Group | null {
@@ -82,19 +85,28 @@ export class GroupPresence {
     ];
     // Who else is in the group is the owner's to read; a device sees itself.
     const visible = principal === 'owner' ? devices : devices.filter(entry => entry.id === device);
-    const sessions = new Map(Object.entries(this.group.sessions).flatMap(([id, member]) => (
-      member.startsWith('key:') || member.startsWith('device:') ? [[member.slice(member.indexOf(':') + 1), id] as const] : []
-    )));
+    const sessions = new Map<string, string[]>();
+    for (const [id, member] of Object.entries(this.group.sessions)) {
+      if (!member.startsWith('key:') && !member.startsWith('device:')) continue;
+      const holder = member.slice(member.indexOf(':') + 1);
+      sessions.set(holder, [...(sessions.get(holder) ?? []), id]);
+    }
+    /** A pairing of the older kind made here is its session on this machine. */
+    const home = (id: string): string[] => (homeOf(id) === self ? [id.slice(self.length + 1)] : []);
+    /** A key that took over older pairings is seen through their sockets too, until the device moves to the key. */
+    const legacyOf = new Map(keyed.map(entry => [entry.id, entry.legacy ?? []]));
     const { journal, subscribers } = this.group.core;
     return visible.map(entry => {
-      const homeSession = entry.legacy && entry.by === self ? entry.id.slice(self.length + 1) : undefined;
-      const session = sessions.get(entry.id) ?? homeSession;
-      const row = session === undefined ? null : journal.getSession(session);
-      return row === null ? entry : {
+      const holders = [entry.id, ...(legacyOf.get(entry.id) ?? [])];
+      const ids = new Set(holders.flatMap(id => [...(sessions.get(id) ?? []), ...(id === entry.id && !entry.legacy ? [] : home(id))]));
+      const rows = [...ids].flatMap(id => { const row = journal.getSession(id); return row === null ? [] : [row]; });
+      if (rows.length === 0) return entry;
+      const homeRow = entry.legacy ? rows.find(row => home(entry.id).includes(row.id)) : undefined;
+      return {
         ...entry,
-        addedAt: entry.addedAt ?? (homeSession === row.id ? row.created_at : undefined),
-        lastSeenAt: row.last_seen_at,
-        online: subscribers.sessionConnected(row.id),
+        addedAt: entry.addedAt ?? homeRow?.created_at,
+        lastSeenAt: Math.max(...rows.map(row => row.last_seen_at)),
+        online: rows.some(row => subscribers.sessionConnected(row.id)),
       };
     });
   }

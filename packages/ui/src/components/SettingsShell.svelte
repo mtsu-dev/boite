@@ -70,6 +70,11 @@
   /** The page shown: the route's own, or Home where this window may not open it. */
   let tab = $derived(desktopPage(store.settingsTab, store.owner));
   let target = $derived(machinePage(tab) ? chosen?.store ?? store : store);
+  /** A shortcut from something of the open thread's machine (a project's worktrees, an agent's request) opens on that machine. */
+  $effect(() => {
+    if (!store.settingsSection?.here) return;
+    untrack(() => { picked = choices.find((machine) => machine.store === store)?.id ?? picked; });
+  });
   /** A plugin card's Preview reads the repository on the card's machine, where the agent that asked runs. */
   $effect(() => {
     if (!store.pluginSource) return;

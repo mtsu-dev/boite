@@ -6,6 +6,7 @@ import { store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import { machineFilter } from '../lib/machine-filter.svelte';
 import { openArchived } from '../lib/archived-view.svelte';
+import { projectMenu } from '../lib/project-menu';
 import { mountOnFake, query, test, waitFor } from '../test/app';
 import { mockPhoneViewport } from '../test/phone-width';
 
@@ -333,5 +334,20 @@ test('Settings open on the window\'s own machine, not on the open thread\'s', as
   query<HTMLButtonElement>('[data-testid=settings-machine]').click();
   flushSync();
   query<HTMLElement>(`[data-testid=settings-machine-menu] [data-value="${remote.id}"]`).click();
+  await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
+});
+
+// A remote project's Worktrees entry opened this PC's settings once Settings followed the window.
+test('a remote project\'s Worktrees shortcut opens on that project\'s machine', async () => {
+  await mountOnFake('/?fake=1&machines=1');
+  await waitFor(() => workspace.machines.length === 2 && workspace.machines.every(machine => machine.store.connection === 'ready'));
+  const remote = workspace.machines.find(machine => machine.store !== store)!;
+  const project = remote.store.projects.find(candidate => candidate.repository === true && candidate.kind !== 'drafts')!;
+  projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), remote.store, project);
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=worktrees]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=worktrees]').click();
+  await waitFor(() => workspace.active === remote.store && document.querySelector('[data-testid=settings-machine]') !== null);
   await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
 });
