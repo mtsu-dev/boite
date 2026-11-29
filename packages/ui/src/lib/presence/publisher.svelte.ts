@@ -50,6 +50,15 @@ function readShowProjects(): boolean {
 }
 
 /**
+ * Today's tokens over every machine that answered, null when none did. One
+ * `now` for all of them, so a read across midnight never sums two days.
+ */
+export async function tokensAcross(stores: readonly Store[], now = Date.now()): Promise<number | null> {
+  const totals = (await Promise.all(stores.map(store => tokensToday(store, now)))).filter((total): total is number => total !== null);
+  return totals.length > 0 ? totals.reduce((sum, total) => sum + total, 0) : null;
+}
+
+/**
  * The work on one machine, as the rail's Threads button counts it
  * (`work-counts.ts`): its conversations at work, then their subagents. Private
  * ones and every thread below them are left out, and only a row its core
@@ -102,10 +111,9 @@ class PresencePublisher {
   /** Reads the day's tokens from every connected machine and sums those that answered. */
   async refreshTokens(): Promise<void> {
     const ask = ++this.#tokensAsk;
-    const stores = workspace.machinesOr(workspace.active).map(machine => machine.store);
-    const totals = (await Promise.all(stores.map(store => tokensToday(store)))).filter((total): total is number => total !== null);
+    const total = await tokensAcross(workspace.machinesOr(workspace.active).map(machine => machine.store));
     if (ask !== this.#tokensAsk) return;
-    this.tokens = totals.length > 0 ? totals.reduce((sum, total) => sum + total, 0) : null;
+    this.tokens = total;
   }
 
   setShowProjects(on: boolean): void {

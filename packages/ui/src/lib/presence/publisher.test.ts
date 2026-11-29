@@ -1,10 +1,10 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { Store } from '../store.svelte';
 import { dayEdges } from '../usage';
 import { FakeClient } from '../fake-client';
 import { Store as LiveStore } from '../store.svelte';
 import { subagentsAtWork, subagentsWorkingIn, threadsAtWork } from '../work-counts';
-import { storeWork, tokensToday } from './publisher.svelte';
+import { storeWork, tokensAcross, tokensToday } from './publisher.svelte';
 
 const usage = (input: number, output: number, cacheRead: number, cacheWrite: number) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, costUsdEquivalent: null });
 
@@ -48,4 +48,18 @@ test('the presence counts what the Threads button counts, less private work and 
     client.close();
     store.detach();
   }
+});
+
+test('the machines are read for the same day, even when midnight passes between two of them', async () => {
+  const asked: unknown[] = [];
+  const store = (tokens: number) => ({ connection: 'ready', client: { call: async (_method: string, params: unknown) => { asked.push(params); return { rows: [{ usage: usage(tokens, 0, 0, 0) }], incognito: usage(0, 0, 0, 0) }; } } }) as unknown as Store;
+  const before = new Date(2026, 10, 29, 23, 59, 59, 999).getTime();
+  const clock = vi.spyOn(Date, 'now').mockReturnValueOnce(before).mockReturnValue(before + 1);
+  try {
+    expect(await tokensAcross([store(10), store(5), store(0)])).toBe(15);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(asked).toEqual([0, 1, 2].map(() => ({ edges: dayEdges(1, before) })));
+  expect(await tokensAcross([])).toBeNull();
 });
