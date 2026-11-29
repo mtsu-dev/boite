@@ -423,8 +423,8 @@ const split = (path: string) => path.split(process.platform === 'win32' ? /[\\/]
  * The files under `root` as `restoreFiles(root, objects, changes)` will leave them, read without writing anything:
  * each change's `before`, a parent its deleted files leave empty gone, every other path as the disk holds it. A path
  * spelled under `cwd`, the thread's spelling of `root` that `realpath` expands, reads under `root`. In a folder whose
- * names ignore case (`ignoresCase`, read in each folder; a folder the restore makes, or empties and makes again,
- * keeps its parent's rule), any
+ * names ignore case (`ignoresCase`, read in each folder; a folder the restore makes keeps its parent's rule, and
+ * one it empties and makes again a rule it holds whether `rmdir` removed it or not, else none known), any
  * case of a name reads the entry the restore writes; a restored file this process would own without its read bit
  * reads as unreadable.
  *
@@ -448,9 +448,9 @@ export function restoredView(root: string, objects: string, changes: readonly Fi
     }
   }
   const rules = new Map<string, boolean | null>();
-  const ruleOf = (dir: string) => {
+  const ruleOf = (dir: string): boolean | null => {
     if (!rules.has(dir)) rules.set(dir, ignoresCase(dir));
-    return rules.get(dir)!;
+    return rules.get(dir) ?? null;
   };
   /**
    * The entry `part` names in `here`, a folder with case rule `rule`, spelled as the restore writes it; null when the
@@ -540,8 +540,7 @@ export function restoredView(root: string, objects: string, changes: readonly Fi
       const next = child(here, rule, part);
       if (next === null) return LINKED;
       const last = index === parts.length - 1;
-      // A folder the restore makes keeps its parent's rule; one on disk has its own, unless the restore empties it
-      // and makes it again.
+      // A folder the restore makes keeps its parent's rule; one on disk has its own.
       if (planned.has(next)) {
         const entry = planned.get(next);
         if (entry === undefined) {
@@ -562,7 +561,14 @@ export function restoredView(root: string, objects: string, changes: readonly Fi
       }
       if (info.isSymbolicLink()) return LINKED;
       if (!info.isDirectory()) return last ? { state: 'file', at: next, restored } : MISSING;
-      if (!emptied(next)) rule = ruleOf(next);
+      if (emptied(next)) {
+        // Nothing of the folder outlives the deletions; a write below makes it again, under its parent's rule when
+        // `rmdir` removed it, else its own (a sticky parent may refuse): where those differ, only pi can tell.
+        if (!created(next)) return MISSING;
+        if (ruleOf(next) !== rule) rule = null;
+        here = next; restored = true; continue;
+      }
+      rule = ruleOf(next);
       here = next;
     }
     // The restore never removes the root, even when it empties it.

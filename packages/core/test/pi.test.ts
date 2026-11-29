@@ -202,6 +202,13 @@ test('a draft of the drafts reads pi settings in the folder its preparation made
   expect(await images(true)).toBe(true);
   // Incognito belongs to the drafts, as on creation.
   const other = await client.call('projects.add', { path: dataDir, name: 'data' });
+  // A folder with no settings of its own starts on the account's, as they are now: a default saved after the probe
+  // (pi saves the model picked last) is the one a new session takes.
+  const account = async () => (await client.call('drafts.images', { ...choice, projectId: other.id, model: null })).supported;
+  expect(await account()).toBe(true);
+  writeFileSync(join(agentDir, 'settings.json'), textOnly);
+  expect(await account()).toBe(false);
+  rmSync(join(agentDir, 'settings.json'));
   expect(await thrown(client.call('drafts.images', { ...choice, projectId: other.id, model: null, incognito: true }))).toThrow('drafts.images.incognito: ');
 });
 
@@ -588,6 +595,8 @@ async function startCore(settings?: Partial<Settings>): Promise<CoreClient> {
   // `spawnChild` gets `process.env` plus the account environment, so this is
   // what reaches the fake agent.
   process.env['PI_FAKE_LOG'] = logFile;
+  // pi's settings live in its agent folder: one of this core's own, never the machine's `~/.pi/agent`.
+  process.env['PI_CODING_AGENT_DIR'] ??= join(started.dataDir, 'pi-agent');
   return started.connect();
 }
 

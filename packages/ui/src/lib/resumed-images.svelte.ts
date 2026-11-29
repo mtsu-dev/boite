@@ -100,7 +100,8 @@ export class ResumedImages {
    * shows. The picture waits for that answer instead of meeting the old one.
    */
   refresh(pictures: boolean) {
-    if (this.#read === null || !pictures) return;
+    // An answer on its way may predate the edit too: asking again drops it.
+    if (!pictures) return;
     this.#read = null;
     this.#asked++;
   }

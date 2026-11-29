@@ -420,9 +420,11 @@ OpenCode's descriptor, with the `linux` and `macos` profiles, `shared` and
   entry spelling the same `provider/id` for another pair says nothing of it, and
   a session model gone from the catalog resumes on pi's saved default, which
   only pi reads. A `--model` in the profile wins over the session. Without
-  a session to resume, pi starts where the folder's own settings say, which the
-  account's probe, run in a temporary folder, never sees
-  (`drivers/pi/start-model.ts`). pi reads `<folder>/.pi/settings.json` over the
+  a session to resume, pi starts where the folder's and the account's settings
+  say as they are now: the account's probe, run in a temporary folder, never sees
+  the folder's, and a model picked in pi saves itself as the account's default
+  after the probe ran. Only settings that name no model leave pi's own default
+  from the catalog, as the probe saw it (`drivers/pi/start-model.ts`). pi reads `<folder>/.pi/settings.json` over the
   account's `settings.json` only for a trusted folder: the profile's
   `--approve` or `--no-approve` (the last one wins), else a decision for it or a
   parent in the account's `trust.json`, else `defaultProjectTrust: "always"`; in

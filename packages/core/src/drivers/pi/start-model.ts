@@ -60,8 +60,8 @@ export function piLaunchChoices(args: readonly string[]): PiLaunchChoices {
  * first scoped model (main.js `buildSessionOptions`); without one,
  * `findInitialModel` takes the saved default when available.
  *
- * `'account'` when the folder changes none of that: the account's probe, run
- * elsewhere on the same settings, saw the same model. A `provider/id` from
+ * `'account'` when no setting names a model: pi then takes its own default from
+ * the catalog, as the account's probe saw. A `provider/id` from
  * `catalog` (the account's available models) when Boite can name it. Null when
  * only pi can: a glob or fuzzy pattern, a model missing from the catalog, or no
  * catalog yet.
@@ -71,22 +71,22 @@ export function folderStartModel(
 ): string | 'account' | null {
   const { global, project, undecided, linkedStart } = folderView(agentDir, cwd, launch, files);
   if (undecided || linkedStart) return null;
-  if (!project) return 'account';
-  const value = (key: typeof CHOOSING[number]) => project[key] !== undefined ? project[key] : global[key];
-  // An empty scope is no scope, as pi reads it: `enabledModels: []` changes nothing over a missing key.
-  const shown = (setting: unknown) => JSON.stringify(Array.isArray(setting) && setting.length === 0 ? undefined : setting);
-  const same = (key: typeof CHOOSING[number]) => shown(value(key)) === shown(global[key]);
-  if (CHOOSING.every(same) || (launch.scope !== null && same('defaultProvider') && same('defaultModel'))) return 'account';
+  const value = (key: typeof CHOOSING[number]) => project && project[key] !== undefined ? project[key] : global[key];
+  const provider = value('defaultProvider');
+  const model = value('defaultModel');
+  const patterns = launch.scope ?? value('enabledModels');
+  // The settings as they are now choose, the account's as much as the folder's: a model picked in pi saves itself as
+  // the default after the probe ran. Only where they name none (an empty scope is none, as pi reads it) does pi fall
+  // back to its own defaults over the same catalog, as the probe saw.
+  const named = typeof provider === 'string' && provider !== '' && typeof model === 'string' && model !== '';
+  if (!named && !(Array.isArray(patterns) && patterns.length > 0)) return 'account';
   const pool = catalog?.map(entry => {
     const model = piModelOf(entry);
     return model && { full: entry.id, ...model };
   });
   if (!pool || pool.some(entry => entry === undefined)) return null;
   const entries = pool as PiEntry[];
-  const provider = value('defaultProvider');
-  const model = value('defaultModel');
-  const named = entries.find(entry => entry.provider === provider && entry.id === model)?.full ?? null;
-  const patterns = launch.scope ?? value('enabledModels');
+  const saved = named ? entries.find(entry => entry.provider === provider && entry.id === model)?.full ?? null : null;
   if (Array.isArray(patterns) && patterns.length > 0) {
     // The catalog keeps one pair per spelled id, the longest provider's: behind `gateway/team` + `base` there may have
     // been a `gateway` + `team/base` it dropped, which pi still matches a scope against, by its id or by a name the
@@ -101,9 +101,9 @@ export function folderStartModel(
     };
     const scope = patterns.map(pattern => typeof pattern === 'string' ? resolve(pattern) : null);
     if (scope.includes(null)) return null;
-    return named && scope.includes(named) ? named : scope[0]!;
+    return saved && scope.includes(saved) ? saved : scope[0]!;
   }
-  return named;
+  return saved;
 }
 
 /**

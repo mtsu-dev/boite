@@ -2443,8 +2443,10 @@ test('a picture pasted while the core reads pi\'s own model is held, and Send wa
   const asked = vi.spyOn(store, 'draftImages').mockImplementation(() => new Promise(resolve => { answer = resolve; }));
   store.draftChoice = { ...store.defaultChoice()!, providerId: 'pi', accountId: account.id, model: 'default', effort: null };
   await waitFor(() => asked.mock.calls.length > 0);
+  // The answer on its way may predate an edit of the folder's settings: the picture asks again.
+  const pending = asked.mock.calls.length;
   paste(pngFile());
-  await waitFor(() => document.querySelector('[data-testid=composer-attachment]') !== null);
+  await waitFor(() => document.querySelector('[data-testid=composer-attachment]') !== null && asked.mock.calls.length === pending + 1);
   expect(store.error).toBeNull();
   await type('Read the picture');
   press('Enter');

@@ -53,7 +53,7 @@ individual switches.
 
 - On a pi model that takes text only, you can still attach other files. If
   you switch to that model with an image in your draft, or add an image while
-  pi picks that model from the folder's settings, remove the image or switch
+  pi picks that model from its settings, remove the image or switch
   models to send.
 - Plan mode: the agent proposes a plan and waits for your approval before it
   changes anything.
