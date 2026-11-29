@@ -300,11 +300,12 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     core.activity.pauseAll(params.threadId);
     // Stop ends what would wake the thread again, its pull request watches included.
     const unwatched = core.pullRequestWatches.endThread(params.threadId);
-    const stopped = core.threads.stopTurn(params.threadId) || unwatched > 0;
-    const { pending } = await core.delegation.remote.pendingQuotaStops(params.threadId);
+    const stop = core.threads.stopThreadWork(params.threadId);
+    const { pending, busy } = await core.delegation.remote.pendingQuotaStops(params.threadId);
+    const stopped = stop.stopped || unwatched > 0 || stop.childrenStopped > busy;
     // After the stop, so an unknown thread (which throws) logs nothing, and with what it did.
     core.logs.info(`Stop requested by the ${by}: ${pending ? 'waiting for a remote subagent' : stopped ? 'a turn was stopped' : 'nothing was running'}`, { source: 'turns', event: 'turn.stop-asked', threadId: params.threadId, data: { principal: ctx.connection.identity.principal, client: ctx.connection.sentFrom?.client ?? null, stopped, ...(pending ? { pending } : {}) } });
-    return pending ? { stopped: false, pending } : { stopped };
+    return pending ? { stopped, pending } : { stopped };
   });
   core.router.register('turns.recover', async params => {
     if (params.action === 'resume') await requireCwd(core, params.threadId);

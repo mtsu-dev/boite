@@ -204,6 +204,17 @@ test.each(['delivered', 'removed', 'archived after removal', 'rejoined'] as cons
       if (outcome === 'removed') {
         expect(await owner.call('delegation.stop', { threadId, agentId })).toEqual({ stopped: 0, pending: 1 });
         expect(await owner.call('turns.stop', { threadId })).toEqual({ stopped: false, pending: 1 });
+
+        await owner.call('turns.start', { threadId, prompt: 'Review the glossary HOLD-ON' });
+        await waitFor(() => held.has(threadId));
+        let out = '', err = '';
+        const code = await runCli(['thread', 'stop', threadId, '--core', desk.url], {
+          out: text => { out += text; }, err: text => { err += text; },
+          env: { BOITE_TOKEN: desk.token }, cwd: desk.dataDir,
+        });
+        expect({ code, err, lines: out.trim().split('\n') }).toEqual({
+          code: 0, err: '', lines: ['stopped: yes', 'stops awaiting another machine: 1'],
+        });
       } else {
         const archive = () => owner.call('threads.archive', { threadId, archived: true });
         expect(await archive()).toMatchObject({ archived: true, pendingRemoteStops: 1 });

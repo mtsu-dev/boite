@@ -418,7 +418,10 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
       }
       if (action === 'stop') {
         const result = await client.call('turns.stop', { threadId: target });
-        print([result.pending ? `stops awaiting another machine: ${result.pending}` : `stopped: ${result.stopped ? 'yes' : 'no, nothing was running'}`], result);
+        print([
+          `stopped: ${result.stopped ? 'yes' : 'no, nothing was running'}`,
+          ...(result.pending ? [`stops awaiting another machine: ${result.pending}`] : []),
+        ], result);
       } else if (action === 'done') {
         const thread = await client.call('threads.archive', { threadId: target, archived: true, onlyIfIdle: true });
         print([`done: ${thread.id}`], thread);
