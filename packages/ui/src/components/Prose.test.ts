@@ -66,12 +66,13 @@ test('a PC drive path in a thread on a Linux machine opens on this computer, and
   const { calls } = shell({ 'N:\\dev\\orbitkit\\orbitkit-setup.exe': 'program' });
   const { store } = storeOf({ os: 'linux' });
   show('The installer: **`N:\\dev\\orbitkit\\orbitkit-setup.exe`**', store);
-  const chip = query<HTMLAnchorElement>('a.file-chip');
-  expect(chip.querySelector('.file-chip-name')?.textContent).toBe('orbitkit-setup.exe');
-  expect(chip.title).toBe('N:\\dev\\orbitkit\\orbitkit-setup.exe');
-  expect(chip.dataset.kind).toBe('program');
+  const link = query<HTMLAnchorElement>('a.file-link');
+  // The path reads whole, as the agent wrote it, in its code span.
+  expect(link.textContent).toBe('N:\\dev\\orbitkit\\orbitkit-setup.exe');
+  expect(link.parentElement?.localName).toBe('code');
+  expect(link.dataset.kind).toBe('program');
 
-  chip.click();
+  link.click();
   await vi.waitFor(() => expect(confirm.current?.title).toBe('Launch orbitkit-setup.exe?'));
   // The Linux machine is never asked for a drive it cannot have, and no card or launch comes before the answer.
   expect(store.locateFile).not.toHaveBeenCalled();
@@ -81,23 +82,23 @@ test('a PC drive path in a thread on a Linux machine opens on this computer, and
   confirm.answer('confirm');
   await vi.waitFor(() => expect(calls('open_client_path')).toEqual([{ path: 'N:\\dev\\orbitkit\\orbitkit-setup.exe', confirmed: true }]));
 
-  await tick(); chip.click();
+  await tick(); link.click();
   await vi.waitFor(() => expect(confirm.current).not.toBeNull());
   confirm.answer('alt');
   await vi.waitFor(() => expect(calls('reveal_client_path')).toEqual([{ path: 'N:\\dev\\orbitkit\\orbitkit-setup.exe' }]));
 
-  await tick(); chip.click();
+  await tick(); link.click();
   await vi.waitFor(() => expect(confirm.current).not.toBeNull());
   confirm.answer('cancel');
   await new Promise(resolve => setTimeout(resolve, 20));
   expect(calls('open_client_path')).toHaveLength(1);
 });
 
-test('a file found nowhere greys its chip and says where it was looked for, with the path to copy', async () => {
+test('a file found nowhere drops its underline and says where it was looked for, with the path to copy', async () => {
   const { calls } = shell({ 'N:\\dev\\notes.md': 'document' });
   const { store } = storeOf({ os: 'linux', locateFile: async (_thread, path) => ({ ok: true, value: path === 'here.txt' ? [path] : [] }) });
   show('`N:\\dev\\gone.exe`, `gone.txt`, `here.txt` and `N:\\dev\\notes.md`', store);
-  const [foreign, gone, here, notes] = document.querySelectorAll<HTMLAnchorElement>('a.file-chip');
+  const [foreign, gone, here, notes] = document.querySelectorAll<HTMLAnchorElement>('a.file-link');
   await vi.waitFor(() => expect(foreign!.hasAttribute('data-missing')).toBe(true));
   await vi.waitFor(() => expect(gone!.hasAttribute('data-missing')).toBe(true));
   expect(here!.hasAttribute('data-missing')).toBe(false);
@@ -119,7 +120,7 @@ test('a project file of a thread on another machine opens in the panel at its li
   const { store, panel } = storeOf({ os: 'linux', locateFile: async (_thread, path) => ({ ok: true, value: path === 'core.md' ? ['.local/core.md'] : [path] }) });
   setFeature('open-chat-links', true);
   show('See `src/app.ts:12`, `core.md`, `/srv/project/docs/` and `/etc/hosts`.', store);
-  const [code, tail, folder, outside] = document.querySelectorAll<HTMLAnchorElement>('a.file-chip');
+  const [code, tail, folder, outside] = document.querySelectorAll<HTMLAnchorElement>('a.file-link');
   code!.click();
   await vi.waitFor(() => expect(panel.openFile).toHaveBeenCalledWith('src/app.ts', 12));
   await tick(); tail!.click();
@@ -132,7 +133,7 @@ test('a project file of a thread on another machine opens in the panel at its li
   expect(invoke.mock.calls.filter(([name]) => name !== 'client_path_info')).toEqual([]);
 });
 
-test('a dotless file opens as a file, a greyed chip lights up once a click finds it, and a click whose thread was left opens nothing', async () => {
+test('a dotless file opens as a file, a missing link gets its underline back once a click finds it, and a click whose thread was left opens nothing', async () => {
   let written = false;
   const locateFile = async (_thread: string, path: string) => ({ ok: true as const, value: path === 'notes.md' && !written ? [] : [path] });
   const listFiles = async () => ({ ok: true as const, value: [
@@ -143,7 +144,7 @@ test('a dotless file opens as a file, a greyed chip lights up once a click finds
   ] });
   const { store, panel } = storeOf({ locateFile, listFiles });
   show('`refs/glossary`, `refs/docs`, `refs/v1.2`, `refs/takes.mp4`, `notes.md` and `src/app.ts`', store);
-  const [glossary, docs, dotted, takes, notes, app] = document.querySelectorAll<HTMLAnchorElement>('a.file-chip');
+  const [glossary, docs, dotted, takes, notes, app] = document.querySelectorAll<HTMLAnchorElement>('a.file-link');
   glossary!.click();
   await vi.waitFor(() => expect(panel.openFile).toHaveBeenCalledWith('refs/glossary', undefined));
   expect(panel.openFiles).not.toHaveBeenCalled();
@@ -175,14 +176,14 @@ test('a dotless file opens as a file, a greyed chip lights up once a click finds
   expect(panel.openFile.mock.calls.length).toBe(opened);
 });
 
-test('a slow look started as the chip came in cannot grey it again after a click found the file', async () => {
+test('a slow look started as the link came in cannot mark it missing again after a click found the file', async () => {
   let late!: (value: { ok: true; value: string[] }) => void;
   const locateFile = vi.fn<Store['locateFile']>()
     .mockImplementationOnce(() => new Promise(resolve => { late = resolve; }))
     .mockImplementation(async (_thread, path) => ({ ok: true, value: [path] }));
   const { store, panel } = storeOf({ locateFile });
   show('`notes.md`', store);
-  const chip = query<HTMLAnchorElement>('a.file-chip');
+  const chip = query<HTMLAnchorElement>('a.file-link');
   await vi.waitFor(() => expect(late).toBeTypeOf('function'));
   chip.click();
   await vi.waitFor(() => expect(panel.openFile).toHaveBeenCalledWith('notes.md', undefined));
@@ -191,14 +192,14 @@ test('a slow look started as the chip came in cannot grey it again after a click
   expect(chip.hasAttribute('data-missing')).toBe(false);
 });
 
-test('a slow look that fails cannot clear the grey a newer click put on a missing chip', async () => {
+test('a slow look that fails cannot clear the mark a newer click put on a missing link', async () => {
   let late!: (value: { ok: true; value: string[] }) => void;
   const locateFile = vi.fn<Store['locateFile']>()
     .mockImplementationOnce(() => new Promise(resolve => { late = resolve; }))
     .mockImplementation(async () => ({ ok: true, value: [] }));
   const { store } = storeOf({ locateFile });
   show('`notes.md`', store);
-  const chip = query<HTMLAnchorElement>('a.file-chip');
+  const chip = query<HTMLAnchorElement>('a.file-link');
   await vi.waitFor(() => expect(late).toBeTypeOf('function'));
   chip.click();
   await vi.waitFor(() => expect(chip.hasAttribute('data-missing')).toBe(true));
@@ -213,7 +214,7 @@ test.each([false, true])('a thread on this computer opens a program only once co
   const { store, panel } = storeOf({ os: 'windows', localCore: true, cwd: 'C:/project' });
   setFeature('open-chat-links', direct);
   show('[Launch game](build/game.exe) and [Notes](notes.txt)', store);
-  const [game, notes] = document.querySelectorAll<HTMLAnchorElement>('a.file-chip');
+  const [game, notes] = document.querySelectorAll<HTMLAnchorElement>('a.file-link');
   expect(game!.textContent).toBe('Launch game');
   game!.click();
   await vi.waitFor(() => expect(confirm.current?.confirmLabel).toBe('Launch'));
@@ -231,7 +232,7 @@ test('a shell refusal for a file of the local thread shows the notice with its p
   const { store } = storeOf({ os: 'windows', localCore: true, cwd: 'C:/project' });
   setFeature('open-chat-links', true);
   show('`notes.txt`', store);
-  query<HTMLAnchorElement>('a.file-chip').click();
+  query<HTMLAnchorElement>('a.file-link').click();
   await vi.waitFor(() => expect(fileNotice.current).toMatchObject({ title: 'Not found on this computer', path: 'C:\\project\\notes.txt' }));
   expect(store.reportError).not.toHaveBeenCalled();
   expect(calls('open_client_path')).toEqual([]);
@@ -258,7 +259,7 @@ test('dragging across a program link opens nothing, the next click asks first', 
 test('a phone opens a project file in the panel without searching, and says a PC path is not its to open', async () => {
   const { store, panel } = storeOf({ owner: false });
   show('`src/app.ts` and `N:\\dev\\notes.md`', store);
-  const [code, foreign] = document.querySelectorAll<HTMLAnchorElement>('a.file-chip');
+  const [code, foreign] = document.querySelectorAll<HTMLAnchorElement>('a.file-link');
   code!.click();
   await vi.waitFor(() => expect(panel.openFile).toHaveBeenCalledWith('src/app.ts', undefined));
   await tick(); foreign!.click();
@@ -267,13 +268,13 @@ test('a phone opens a project file in the panel without searching, and says a PC
   expect(code!.hasAttribute('data-missing')).toBe(false);
 });
 
-test('two files of one name show their folders, and two candidates for a tail are reported', async () => {
+test('two candidates for a tail are reported', async () => {
   const locateFile = async (_thread: string, path: string) => ({ ok: true as const, value: path === 'index.ts' ? ['a/index.ts', 'b/index.ts'] : [path] });
   const { store, panel } = storeOf({ locateFile });
   show('`src/index.ts`, `test/index.ts`, `app.ts` and `index.ts`', store);
-  const chips = [...document.querySelectorAll<HTMLAnchorElement>('a.file-chip')];
-  await vi.waitFor(() => expect(chips.map(chip => chip.classList.contains('collide'))).toEqual([true, true, false, true]));
-  chips[3]!.click();
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('a.file-link')];
+  expect(links.map(link => link.textContent)).toEqual(['src/index.ts', 'test/index.ts', 'app.ts', 'index.ts']);
+  links[3]!.click();
   await vi.waitFor(() => expect(store.reportError).toHaveBeenCalledWith(new Error('index.ts names several files: a/index.ts, b/index.ts'), 'minor'));
   expect(panel.openFile).not.toHaveBeenCalled();
 });
@@ -431,7 +432,7 @@ test('show in folder for a file found on another computer names the found path',
   const { calls } = shell();
   const { store } = storeOf({ locateFile: async () => ({ ok: true, value: ['docs/notes.txt'] }) });
   show('`/srv/project/notes.txt`', store);
-  query<HTMLAnchorElement>('a.file-chip').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  query<HTMLAnchorElement>('a.file-link').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   expect(contextMenu.current?.items.some(item => item.id === 'reveal')).toBe(true);
   contextMenu.current!.onpick('reveal');
   contextMenu.close();
@@ -439,10 +440,10 @@ test('show in folder for a file found on another computer names the found path',
   expect(calls('reveal_client_path')).toEqual([]);
 });
 
-test('a phone\'s menu has no folder to show, and a copied selection carries a chip\'s whole path', async () => {
+test('a phone\'s menu has no folder to show, and a copied selection is the path as shown', async () => {
   const { store } = storeOf({ owner: false });
   show('Edit `src/lib/app.ts:12` now.', store);
-  const chip = query<HTMLAnchorElement>('a.file-chip');
+  const chip = query<HTMLAnchorElement>('a.file-link');
   chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   expect(contextMenu.current?.items.map(item => item.id)).toEqual(['open', 'copy', 'copy-relative']);
   contextMenu.close();
@@ -455,8 +456,10 @@ test('a phone\'s menu has no folder to show, and a copied selection carries a ch
   const copied = new Map<string, string>();
   const event = Object.assign(new Event('copy', { bubbles: true, cancelable: true }), { clipboardData: { setData: (type: string, text: string) => copied.set(type, text) } });
   paragraph.dispatchEvent(event);
-  expect(event.defaultPrevented).toBe(true);
-  expect(copied.get('text/plain')).toBe('Edit src/lib/app.ts:12 now.');
+  // The link shows the written path, so the browser's own copy already carries it.
+  expect(event.defaultPrevented).toBe(false);
+  expect(copied.size).toBe(0);
+  expect(getSelection()!.toString()).toBe('Edit src/lib/app.ts:12 now.');
 });
 
 test('unmount releases the standalone diagram URL while its viewer chunk is still pending', async () => {
@@ -481,7 +484,7 @@ test('unmount releases the standalone diagram URL while its viewer chunk is stil
   }
 });
 
-test('a media chip replacing a standalone diagram releases the diagram URL', async () => {
+test('a media link replacing a standalone diagram releases the diagram URL', async () => {
   const original = { createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL };
   const revoke = vi.fn();
   Object.assign(URL, { createObjectURL: () => 'blob:diagram-replacement', revokeObjectURL: revoke });
@@ -493,7 +496,7 @@ test('a media chip replacing a standalone diagram releases the diagram URL', asy
     query<HTMLButtonElement>('[data-testid=diagram-enlarge]').click();
     await vi.waitFor(() => expect(query('[data-testid=image-viewer]').getAttribute('aria-label')).toBe('Diagram.svg'));
     expect(revoke).not.toHaveBeenCalled();
-    query<HTMLAnchorElement>('a.file-chip').click();
+    query<HTMLAnchorElement>('a.file-link').click();
     await vi.waitFor(() => expect(query('[data-testid=image-viewer]').getAttribute('aria-label')).toBe('notes.png'));
     expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:diagram-replacement');
   } finally {
@@ -520,7 +523,7 @@ test('file link lookups keep the newest entries within the per-store cache bound
   expect(store.locateFile).toHaveBeenCalledTimes(521);
   await locate(store, 'thread-1', 'src/file-0.ts');
   expect(store.locateFile).toHaveBeenCalledTimes(522);
-  // The slow in-flight lookup was not evicted and still greys its chip when it settles.
+  // The slow in-flight lookup was not evicted and still marks its link when it settles.
   finishSlow({ ok: true, value: [] });
-  await vi.waitFor(() => expect(query<HTMLAnchorElement>('a.file-chip').hasAttribute('data-missing')).toBe(true));
+  await vi.waitFor(() => expect(query<HTMLAnchorElement>('a.file-link').hasAttribute('data-missing')).toBe(true));
 });
