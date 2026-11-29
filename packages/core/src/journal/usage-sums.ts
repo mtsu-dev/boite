@@ -1,6 +1,6 @@
 import type { Database, SQLQueryBindings } from 'bun:sqlite';
 import { addRemovedUsage, addSums, usageBySlots } from './usage-slots.ts';
-import { PRIVATE_REMOTE_LINK } from './thread-rows.ts';
+import { HIDDEN_THREADS, PRIVATE_THREADS } from './thread-rows.ts';
 
 /** What `usageByBucket` and `usageByThread` sum over a group of finished turns. */
 export interface UsageSums {
@@ -84,14 +84,17 @@ const TURN_ROUTE = `COALESCE(json_extract(t.execution, '$.providerId'), th.provi
  * page keeps counting it. A row holds the exact time the turn finished, the
  * provider and model it ran on, resolved as `TURN_ROUTE` reads them, and its
  * `Usage` as stored, which holds token counts and a cost only (null when the
- * turn reported none). Nothing names the turn, its thread or its project.
+ * turn reported none), and `unsure`, 1 for a turn of a lineage no one could
+ * vouch for (`HIDDEN_THREADS`), which the owner's totals count and what
+ * others see leaves out. Nothing names the turn, its thread or its project.
  */
 export function createRemovedTurnUsage(db: Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS removed_turn_usage (
     finished_at INTEGER NOT NULL,
     provider_id TEXT NOT NULL,
     model TEXT,
-    usage TEXT
+    usage TEXT,
+    unsure INTEGER NOT NULL DEFAULT 0
   )`);
   db.exec('CREATE INDEX IF NOT EXISTS removed_turn_usage_by_finished ON removed_turn_usage (finished_at)');
 }
@@ -99,16 +102,16 @@ export function createRemovedTurnUsage(db: Database): void {
 /**
  * Copies the finished turns of `threadIds` into `removed_turn_usage`, in the
  * transaction that erases them, so a turn is counted from one table or the
- * other and never twice. An incognito conversation and the threads it started,
- * here or on another machine (`remote-parent:` links), leave nothing (`docs/internals/drafts.md`), even when a project removal takes them.
+ * other and never twice. A private conversation and the threads below it
+ * (`PRIVATE_THREADS`) leave nothing (`docs/internals/drafts.md`), even when a
+ * project removal takes them; a thread of unsure lineage is kept, marked `unsure`.
  */
 export function keepRemovedTurnUsage(db: Database, threadIds: readonly string[]): void {
   const kept = `FROM turns t LEFT JOIN threads th ON th.id = t.thread_id
      WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.finished_at IS NOT NULL
-       AND COALESCE(th.incognito, 0) = 0
-       AND NOT EXISTS (SELECT 1 FROM threads p WHERE p.id = th.parent_thread_id AND p.incognito = 1)
-       AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'remote-parent:' || t.thread_id AND ${PRIVATE_REMOTE_LINK})`;
-  db.query(`INSERT INTO removed_turn_usage (finished_at, provider_id, model, usage) SELECT t.finished_at, ${TURN_ROUTE}, t.usage ${kept}`).run(JSON.stringify(threadIds));
+       AND t.thread_id NOT IN (${PRIVATE_THREADS})`;
+  db.query(`INSERT INTO removed_turn_usage (finished_at, provider_id, model, usage, unsure)
+    SELECT t.finished_at, ${TURN_ROUTE}, t.usage, t.thread_id IN (${HIDDEN_THREADS}) ${kept}`).run(JSON.stringify(threadIds));
   // The slots count the copies as a removed turn: under no project. The caller takes back the turns' own shares as it erases them.
   addRemovedUsage(db, `SELECT t.finished_at AS f, t.usage AS u, t.execution AS e, NULL AS pid, th.provider_id AS tp, th.model AS tm ${kept}`, JSON.stringify(threadIds));
 }

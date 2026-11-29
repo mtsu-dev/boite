@@ -115,11 +115,13 @@ with `experimentRefusal` and still accepts a clear.
 
 `presenceActivity` reads the active threads (`running`, `queued`,
 `waiting`) of every connected machine, private ones, their subagents and
-archived ones left out. A subagent of an incognito conversation is stored
-like any thread, here or on the machine that runs it; the core marks it
-`incognitoParent` from its parent row or from the `incognito` its remote
-parent sent in `delegation.start`; a child started by an older caller,
-which sends no such flag, is treated as private. A thread with a `parentThreadId` counts as a sub agent, and so does one
+archived ones left out. A thread below an incognito conversation is stored
+like any thread, here or on the machine that runs it; the core marks every
+one at any depth `incognitoParent` (`HIDDEN_THREADS` in `thread-rows.ts`:
+parent rows, workflow steps, and the `incognito` a remote parent sent in
+`delegation.start`). A child started by an older caller, which sends no
+such flag, is treated as private. A machine whose core does not advertise
+`features.privateLineage` cannot mark them, so none of its threads count. A thread with a `parentThreadId` counts as a sub agent, and so does one
 whose parent is on another machine of the group (`remoteParent`, set by
 `threads.list` from the delegation ledger):
 

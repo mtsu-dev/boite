@@ -4,7 +4,7 @@ import type { Core } from './core.ts';
 import { invalidParams, notFound } from './errors.ts';
 import { turnRoute, turnSums, usageGroups, type UsageGroup, type UsageSumRow, type UsageSums, type UsageThreadRow } from './journal/usage-sums.ts';
 import { addSums } from './journal/usage-slots.ts';
-import { PRIVATE_REMOTE_LINK, VISIBLE_THREAD_ROWS } from './journal/thread-rows.ts';
+import { HIDDEN_THREADS, VISIBLE_THREAD_ROWS } from './journal/thread-rows.ts';
 import { priceUsage, pricingStatus } from './pricing/index.ts';
 
 /** A year of days plus the closing edge. */
@@ -344,32 +344,26 @@ export function usageHistory(core: Core, edges: number[], providerId?: ProviderI
     const order = all.filter((thread) => measure(thread) > 0).sort((a, b) => measure(b) - measure(a));
     for (const thread of order.slice(0, TOP_THREADS)) ranked.add(thread);
   }
-  return { edges, rows: [...rows.values()], threads: [...ranked], projects, pricing: pricingStatus(), incognito: incognitoUsage(core, hiddenProject ? [] : threadRows, providerId, projectId) };
+  return { edges, rows: [...rows.values()], threads: [...ranked], projects, pricing: pricingStatus(), incognito: hiddenProject ? emptyUsage() : incognitoUsage(core, threadRows, edges, providerId, projectId) };
 }
 
 /**
- * The incognito conversations and every thread below them: their subagents at
- * any depth, here or started from another machine (`remote-parent:` links), and
- * the steps of workflows they run, archived ones included, since `threads.list`
- * no longer names those.
+ * What `HIDDEN_THREADS` spent among `threadRows`, plus the removed turns kept
+ * as `unsure` (no project), under the filters of `usage.history`.
  */
-function incognitoThreads(core: Core): Set<ThreadId> {
-  const rows = core.journal.db.query(`WITH RECURSIVE tree(id) AS (
-      SELECT id FROM threads WHERE incognito = 1
-      UNION SELECT substr(key, length('remote-parent:') + 1) FROM settings WHERE key LIKE 'remote-parent:%' AND ${PRIVATE_REMOTE_LINK}
-      UNION SELECT c.id FROM threads c JOIN tree ON c.parent_thread_id = tree.id
-      UNION SELECT s.thread_id FROM workflow_runs r JOIN tree ON r.root_id = tree.id JOIN workflow_steps s ON s.run_id = r.id
-    ) SELECT id FROM tree`).all() as { id: string }[];
-  return new Set(rows.map(row => row.id));
-}
-
-/** What `incognitoThreads` spent among `threadRows`, under the filters of `usage.history`. */
-function incognitoUsage(core: Core, threadRows: readonly UsageThreadRow[], providerId?: ProviderId, projectId?: ProjectId | null): Usage {
-  const hidden = incognitoThreads(core);
+function incognitoUsage(core: Core, threadRows: readonly UsageThreadRow[], edges: readonly number[], providerId?: ProviderId, projectId?: ProjectId | null): Usage {
+  const db = core.journal.db;
+  const hidden = new Set((db.query(HIDDEN_THREADS).all() as { id: string }[]).map(row => row.id));
   const total = emptyUsage();
-  if (hidden.size === 0) return total;
   for (const thread of threadTotals(core, threadRows.filter(row => hidden.has(row.thread_id)), providerId).byThread.values()) {
     if (projectId === undefined || thread.projectId === projectId) add(total, thread.usage);
+  }
+  if (projectId !== undefined && projectId !== null) return total;
+  const removed = db.query('SELECT provider_id, model, usage FROM removed_turn_usage WHERE unsure = 1 AND finished_at >= ? AND finished_at < ?')
+    .all(edges[0]!, edges[edges.length - 1]!) as { provider_id: string; model: string | null; usage: string | null }[];
+  for (const row of removed) {
+    if (row.usage === null || (providerId !== undefined && row.provider_id !== providerId)) continue;
+    add(total, priceGroup(core, { ...turnSums(JSON.parse(row.usage) as Record<string, unknown>), provider_id: row.provider_id, model: row.model }).usage);
   }
   return total;
 }

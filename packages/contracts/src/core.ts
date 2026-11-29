@@ -80,6 +80,8 @@ export interface CoreInfo {
     browserStream?: boolean;
     /** `messages.toolPart` accepts `diffsOnly: true` to strip unrelated tool payloads before framing. */
     diffOnlyToolParts?: boolean;
+    /** Thread rows say `incognitoParent` for every thread below a private conversation, here or on another machine. */
+    privateLineage?: boolean;
   };
   /** The fingerprint of this core's identity key: the id its group knows it by, and the one a device signs its hello for. */
   coreId?: string;

@@ -118,7 +118,7 @@ test('a parent row counts its remote subagent before opening the conversation an
 
 test('the subagents of an incognito conversation, here and on another machine, are marked and leave the public token total', async () => {
   const { held } = answering();
-  const { desk, pc, owner, pcOwner, machine } = await setup();
+  const { desk, pc, owner, pcOwner, machine, notes } = await setup();
   const account = (await owner.call('accounts.list', {})).find(row => row.providerId === 'echo')!;
   const root = await owner.call('threads.create', { projectId: desk.core.projects.drafts().id, providerId: 'echo', accountId: account.id, incognito: true });
   const local = desk.core.delegation.spawn({ threadId: root.id, task: 'Private local work HOLD-ON', requestId: 'private-local' });
@@ -131,20 +131,30 @@ test('the subagents of an incognito conversation, here and on another machine, a
   const finished = pcOwner.next('turn.finished', event => event.threadId === remote.thread.id, 10000);
   held.get(remote.thread.id)!({ status: 'done', sessionId: null, usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null } });
   await finished;
+  // A workflow step an older core started under it is a child of that child: private too, at any depth.
+  const pcAccount = (await pcOwner.call('accounts.list', {})).find(row => row.providerId === 'echo')!;
+  const step = await pcOwner.call('threads.create', { projectId: notes.id, providerId: 'echo', accountId: pcAccount.id });
+  pc.core.journal.db.query('UPDATE threads SET parent_thread_id = ? WHERE id = ?').run(remote.thread.id, step.id);
+  await pcOwner.call('turns.start', { threadId: step.id, prompt: 'An old step HOLD-ON' });
+  await waitFor(() => held.has(step.id));
+  const stepped = pcOwner.next('turn.finished', event => event.threadId === step.id, 10000);
+  held.get(step.id)!({ status: 'done', sessionId: null, usage: { inputTokens: 50, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null } });
+  await stepped;
+  expect((await pcOwner.call('threads.list', {})).find(row => row.id === step.id)?.incognitoParent).toBe(true);
   const edges = [Date.now() - 60_000, Date.now() + 60_000];
   const history = await pcOwner.call('usage.history', { edges });
-  expect([history.rows.reduce((sum, row) => sum + row.usage.inputTokens + row.usage.outputTokens, 0), history.incognito?.inputTokens, history.incognito?.outputTokens]).toEqual([120, 100, 20]);
+  expect([history.rows.reduce((sum, row) => sum + row.usage.inputTokens + row.usage.outputTokens, 0), history.incognito?.inputTokens, history.incognito?.outputTokens]).toEqual([180, 150, 30]);
   // It cannot start a workflow whose steps would escape that lineage.
   expect(await thrown(pcOwner.call('workflows.start', { threadId: remote.thread.id, requestId: 'private-steps', plan: { name: 'Steps', steps: [{ id: 'one', task: 'Echo' }] } }))).toThrow('cannot start a workflow');
-  // Purged from that machine's trash, it leaves no anonymous usage behind either.
-  pc.core.journal.deleteThreads([remote.thread.id], { keepUsage: true });
+  // Purged from that machine's trash, they leave no anonymous usage behind either.
+  pc.core.journal.deleteThreads([remote.thread.id, step.id], { keepUsage: true });
   expect((await pcOwner.call('usage.history', { edges })).rows).toEqual([]);
   held.get(local.thread.id)!();
 });
 
 test('a subagent started by an older caller, which cannot say whether its parent is private, stays out of what others see', async () => {
   const { held } = answering();
-  const { desk, pcOwner, spawn } = await setup();
+  const { desk, pc, pcOwner, spawn } = await setup();
   const request = desk.core.coordination.request.bind(desk.core.coordination);
   desk.core.coordination.request = ((peer, operation, payload) => {
     if (operation !== 'delegation.start') return request(peer, operation, payload);
@@ -158,8 +168,13 @@ test('a subagent started by an older caller, which cannot say whether its parent
   const finished = pcOwner.next('turn.finished', event => event.threadId === child.thread.id, 10000);
   held.get(child.thread.id)!({ status: 'done', sessionId: null, usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null } });
   await finished;
-  const history = await pcOwner.call('usage.history', { edges: [Date.now() - 60_000, Date.now() + 60_000] });
+  const edges = [Date.now() - 60_000, Date.now() + 60_000];
+  const history = await pcOwner.call('usage.history', { edges });
   expect(history.incognito?.inputTokens).toBe(100);
+  // Purged, it still counts on its owner's usage page, and still leaves the public total.
+  pc.core.journal.deleteThreads([child.thread.id], { keepUsage: true });
+  const kept = await pcOwner.call('usage.history', { edges });
+  expect([kept.rows.reduce((sum, row) => sum + row.usage.inputTokens + row.usage.outputTokens, 0), kept.incognito?.inputTokens, kept.incognito?.outputTokens]).toEqual([120, 100, 20]);
 });
 
 test('remote child questions update the parent question summary and clear after another client answers', async () => {
