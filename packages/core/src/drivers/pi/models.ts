@@ -4,10 +4,14 @@ import { profileFor, resolveLaunch } from '../../providers/resolve.ts';
 import type { ProbeContext } from '../types.ts';
 import { probeModels } from '../model-probe.ts';
 import { piArgs, piArgValue } from './args.ts';
-import { agentEnv, piAgentDirFollowsCwd, textOf } from './mapping.ts';
+import { piModelOf, providerLabel } from './catalog-name.ts';
+import { agentEnv, piAgentDir, piAgentDirFollowsCwd, textOf } from './mapping.ts';
 import { AGENT_OWN_MODEL, PROBE_TIMEOUT_MS, STDERR_MAX, THINKING_LEVELS, VIRTUAL_API } from './protocol.ts';
 import type { PiModel } from './protocol.ts';
 import { dataOf, PiPeer } from './rpc.ts';
+import { folderStartModel, piLaunchChoices } from './start-model.ts';
+
+export { piModelOf } from './catalog-name.ts';
 
 /** The words the picker shows for pi's level ids. */
 const EFFORT_LABELS: Record<string, string> = {
@@ -60,11 +64,6 @@ function effortOf(model: PiModel, current: string | null): ModelInfo['effort'] |
   if (ids.length < 2) return null;
   const levels: EffortLevel[] = ids.map((id) => ({ id, label: effortLabel(id) }));
   return current !== null && ids.includes(current) ? { levels, default: current } : { levels };
-}
-
-/** pi's provider ids are lowercase; the picker shows them with a capital. */
-function providerLabel(provider: string): string {
-  return `${provider.slice(0, 1).toUpperCase()}${provider.slice(1)}`;
 }
 
 /** Whether the model pi reports reads images: undefined when pi named no inputs. */
@@ -144,20 +143,6 @@ export function piCatalogPair(model: string, catalog: readonly ModelInfo[] | nul
   return pair ? { provider: pair.provider, modelId: pair.id } : undefined;
 }
 
-/**
- * The pi provider, id and name behind a catalog entry, read back from the id and
- * the name `modelsFrom` gives it: a provider id may hold a `/` itself, which the
- * `<provider>/<id>` text alone cannot tell. Undefined for an entry of another shape.
- */
-export function piModelOf(model: { id: string; name: string }): { provider: string; id: string; name: string } | undefined {
-  for (let slash = model.id.indexOf('/'); slash > 0 && slash + 1 < model.id.length; slash = model.id.indexOf('/', slash + 1)) {
-    const provider = model.id.slice(0, slash);
-    const label = `${providerLabel(provider)} / `;
-    if (model.name.startsWith(label)) return { provider, id: model.id.slice(slash + 1), name: model.name.slice(label.length) };
-  }
-  return undefined;
-}
-
 /** What one probe read from the agent, before any of it becomes a `ModelInfo`. */
 interface PiListing {
   models: PiModel[];
@@ -182,7 +167,7 @@ interface PiListing {
  * elsewhere says nothing of a model's images (`imagesKnown` false): none is
  * marked text-only and pi answers for each.
  */
-function modelsFrom(provider: ProviderDescriptor, listing: PiListing, imagesKnown = true): ModelInfo[] {
+function modelsFrom(provider: ProviderDescriptor, listing: PiListing, imagesKnown = true, ownStart = true): ModelInfo[] {
   const models: ModelInfo[] = [];
   // Each id's provider, so a later pair that spells the same id can take its place.
   const seen = new Map<string, string>();
@@ -213,9 +198,11 @@ function modelsFrom(provider: ProviderDescriptor, listing: PiListing, imagesKnow
       ...(effort === null ? {} : { effort }),
     });
   }
-  // "pi default" runs the current model, so it reads images only when that model does.
+  // "pi default" runs the current model, so it reads images only when that model does. A model the settings named when
+  // the probe ran says nothing of the one pi picks once they name none (`folderStartModel`'s `'account'`), so only
+  // pi's own pick marks it.
   const current = listing.models.find((model) => model.provider === listing.currentProvider && `${model.provider}/${model.id ?? ''}` === listing.current);
-  if (imagesKnown && own !== undefined && Array.isArray(current?.input) && !current.input.includes('image')) models[0]!.images = false;
+  if (imagesKnown && ownStart && own !== undefined && Array.isArray(current?.input) && !current.input.includes('image')) models[0]!.images = false;
   return models.length === (own === undefined ? 0 : 1) ? provider.models : models;
 }
 
@@ -265,7 +252,9 @@ export async function readModels(ctx: ProbeContext): Promise<ModelInfo[]> {
     return listing;
   }, (listing) => {
     checkLevels(ctx, listing);
-    return modelsFrom(ctx.provider, listing, !piAgentDirFollowsCwd(agentEnv(ctx.accountEnv)));
+    const env = agentEnv(ctx.accountEnv);
+    const ownStart = folderStartModel(piAgentDir(env, ctx.cwd), ctx.cwd, null, piLaunchChoices(profile?.launch?.args ?? [])) === 'account';
+    return modelsFrom(ctx.provider, listing, !piAgentDirFollowsCwd(env), ownStart);
   });
 }
 

@@ -674,7 +674,9 @@ send (`diskView`). Each directory has its own case rule (an ext4 directory
 with casefold, an NTFS directory made case-sensitive), and one the restore
 makes keeps its parent's. One it empties before its writes is gone, or made
 again under its parent's rule, unless `rmdir` fails there (a sticky parent):
-when the two rules differ, its names are left to pi. Where a directory's names
+when the two rules differ, its names are left to pi. A directory Boite
+cannot list (one that opens its files by name only) may hold more, so it
+stays, with the files it holds. Where a directory's names
 ignore case, any case of a name reads the file the restore writes; where Boite
 cannot tell, another case is left to pi. A restored file the core would own without its read bit reads as
 unreadable, as pi will find it. Wherever only pi can tell the model, the edit goes

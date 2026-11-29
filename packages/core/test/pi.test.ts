@@ -209,6 +209,22 @@ test('a draft of the drafts reads pi settings in the folder its preparation made
   writeFileSync(join(agentDir, 'settings.json'), textOnly);
   expect(await account()).toBe(false);
   rmSync(join(agentDir, 'settings.json'));
+  // A probe that ran on a model the settings named saw no model of pi's own: once the settings name none, whether
+  // removed or cleared by the folder, pi picks its own model, and the images are left to it.
+  process.env['PI_FAKE_CURRENT'] = 'plain';
+  writeFileSync(join(agentDir, 'settings.json'), textOnly);
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+  expect(await account()).toBe(false);
+  mkdirSync(join(dataDir, '.pi'), { recursive: true });
+  writeFileSync(join(dataDir, '.pi', 'settings.json'), JSON.stringify({ defaultProvider: '', defaultModel: '' }));
+  expect(await account()).toBe(true);
+  rmSync(join(dataDir, '.pi'), { recursive: true });
+  rmSync(join(agentDir, 'settings.json'));
+  expect(await account()).toBe(true);
+  // A probe on pi's own pick still marks it.
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+  expect(await account()).toBe(false);
+  delete process.env['PI_FAKE_CURRENT'];
   expect(await thrown(client.call('drafts.images', { ...choice, projectId: other.id, model: null, incognito: true }))).toThrow('drafts.images.incognito: ');
 });
 

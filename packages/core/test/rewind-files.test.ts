@@ -856,6 +856,22 @@ test('the restored view reads every link-free path as the restore leaves it, and
       expect([sealed.exists(join(shut, 'pi.json')), sealed.read(join(shut, 'pi.json'))]).toEqual([true, null]);
       await restoreFiles(shut, objects, locked);
       expect([DISK_VIEW.exists(join(shut, 'pi.json')), DISK_VIEW.read(join(shut, 'pi.json'))]).toEqual([true, null]);
+      // A folder that opens its files by name but lists none may hold more than the restore deletes: `rmdir` then
+      // leaves it, and the settings beside the deleted file stay.
+      const blind = join(base, 'blind');
+      await mkdir(join(blind, '.pi'), { recursive: true });
+      await writeFile(join(blind, '.pi', 'settings.json'), 'kept');
+      await writeFile(join(blind, '.pi', 'other.json'), 'made by a turn');
+      const dropped: FileChange[] = [{ name: '.pi/other.json', before: undefined, after: { hash: sha('made by a turn'), mode: (await stat(join(blind, '.pi', 'other.json'))).mode & 0o777 } }];
+      await chmod(join(blind, '.pi'), 0o311);
+      try {
+        const unlisted = restoredView(blind, objects, dropped, blind, () => false);
+        expect([unlisted.exists(join(blind, '.pi')), unlisted.read(join(blind, '.pi', 'settings.json'))]).toEqual([true, 'kept']);
+        await restoreFiles(blind, objects, dropped);
+        expect(DISK_VIEW.read(join(blind, '.pi', 'settings.json'))).toBe('kept');
+      } finally {
+        await chmod(join(blind, '.pi'), 0o755);
+      }
     }
     // The restore never removes the root, even when it empties it.
     const lone = join(base, 'lone');

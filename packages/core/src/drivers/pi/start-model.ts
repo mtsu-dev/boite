@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { DISK_VIEW, type FileView } from '../../file-view.ts';
 import { isRecord } from '../stdio.ts';
 import { piArgs, PI_VALUED } from './args.ts';
-import { piModelOf } from './models.ts';
+import { piModelOf } from './catalog-name.ts';
 import { piProcessCwd } from './session-model.ts';
 
 /** The keys pi 1.6.1 `findInitialModel` chooses a new session's model from, in its order. */
@@ -61,7 +61,8 @@ export function piLaunchChoices(args: readonly string[]): PiLaunchChoices {
  * `findInitialModel` takes the saved default when available.
  *
  * `'account'` when no setting names a model: pi then takes its own default from
- * the catalog, as the account's probe saw. A `provider/id` from
+ * the catalog, as the account's probe saw when its settings named none too (a
+ * probe that ran on a named model leaves the account's `default` entry unmarked). A `provider/id` from
  * `catalog` (the account's available models) when Boite can name it. Null when
  * only pi can: a glob or fuzzy pattern, a model missing from the catalog, or no
  * catalog yet.

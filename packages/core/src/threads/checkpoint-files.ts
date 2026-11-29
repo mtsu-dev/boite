@@ -467,7 +467,8 @@ export function restoredView(root: string, objects: string, changes: readonly Fi
   /** Whether the restore puts any entry below `dir`, which then stands as a directory. */
   const created = (dir: string) => [...planned].some(([path, entry]) => entry !== undefined && path.startsWith(below(dir)));
   const touched = (dir: string) => [...planned.keys()].some(path => path.startsWith(below(dir)));
-  const names = (dir: string) => { try { return readdirSync(dir); } catch { return []; } };
+  /** A folder's names, or null when it cannot be listed (a folder may open its files by name and list none). */
+  const names = (dir: string): string[] | null => { try { return readdirSync(dir); } catch { return null; } };
   /** Whether an entry stands at `path` itself, a link not followed, every directory above it standing. */
   const present = (path: string): boolean => {
     if (planned.has(path)) return planned.get(path) !== undefined || created(path);
@@ -482,14 +483,14 @@ export function restoredView(root: string, objects: string, changes: readonly Fi
    * removes it: a write below then makes it again, under its parent's case rule.
    */
   const emptied = (dir: string): boolean => [...planned].some(([path, entry]) => entry === undefined && path.startsWith(below(dir)))
-    && names(dir).every(name => {
+    && (names(dir)?.every(name => {
       const at = child(dir, ruleOf(dir), name);
       if (at === null) return false;
       if (planned.has(at)) return planned.get(at) === undefined;
       try { const info = lstatSync(at); return info.isDirectory() && emptied(at); } catch { return true; }
-    });
-  /** Whether a folder on disk keeps an entry, one whose spelling is unsure counted. */
-  const holds = (dir: string) => names(dir).some(name => { const at = child(dir, ruleOf(dir), name); return at === null || present(at); });
+    }) ?? false);
+  /** Whether a folder on disk keeps an entry, one whose spelling is unsure counted, and one it cannot list. */
+  const holds = (dir: string) => names(dir)?.some(name => { const at = child(dir, ruleOf(dir), name); return at === null || present(at); }) ?? true;
   // Any case: a folder on the way may ignore it, and a path counted inside is only left to pi.
   const inWorkspace = (path: string) => within(lower(base), lower(path));
   /**
