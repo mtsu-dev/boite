@@ -68,13 +68,15 @@ test("the panel selector lists the terminal, and a control's right click leads t
   expect(terminal.checked).toBe(false);
   // Neither preset is lit once the buttons are the device's own: My picks lights instead, with the count.
   await waitFor(() => query('[data-testid=controls-preset-developer]').getAttribute('aria-pressed') === 'false');
-  await waitFor(() => query('[data-testid=controls-preset-custom]').getAttribute('aria-pressed') === 'true');
+  const myPicks = query('[data-testid=controls-preset-custom]');
+  expect(myPicks.tagName).toBe('SPAN');
+  await waitFor(() => myPicks.getAttribute('aria-current') === 'true');
   const total = document.querySelectorAll('[data-testid^="control-"][role=switch]').length;
   expect(query('[data-testid=controls-shown-count]').textContent).toBe(`${total - 1} of ${total} shown`);
   terminal.click();
   expect(work.current.hidden).toEqual([]);
   await waitFor(() => query('[data-testid=controls-preset-developer]').getAttribute('aria-pressed') === 'true');
-  expect(query<HTMLButtonElement>('[data-testid=controls-preset-custom]').disabled).toBe(true);
+  expect(myPicks.getAttribute('aria-current')).toBeNull();
   query<HTMLButtonElement>('[data-testid=controls-preset-everyday]').click();
   expect(work.current.hidden).toEqual(['header.terminal', 'panel.trace']);
   await waitFor(() => !query<HTMLInputElement>('[data-testid="control-header.terminal"]').checked);

@@ -283,7 +283,7 @@
           <button type="button" class:on={preset === option.id} aria-pressed={preset === option.id} data-testid="controls-preset-{option.id}" onclick={() => work.showPreset(option.id)}><span class="glyph buttons" aria-hidden="true">{#each { length: option.id === 'developer' ? 5 : 2 } as _, index (index)}<i></i>{/each}</span><span class="ui-label">{option.label}</span></button>
         {/each}
         <!-- Not a set to pick: it lights by itself once the switches match neither. -->
-        <button type="button" class="custom" class:on={preset === null} aria-pressed={preset === null} disabled={preset !== null} data-testid="controls-preset-custom"><span class="ui-label">{strings.controls.custom}</span></button>
+        <span class="custom" class:on={preset === null} aria-current={preset === null ? 'true' : undefined} data-testid="controls-preset-custom"><span class="ui-label">{strings.controls.custom}</span></span>
       </div>
       <span class="count" data-testid="controls-shown-count">{fill(strings.controls.shownCount, { shown: String(shownCount), total: String(totalCount) })}</span>
       <p class="preset-hint">{strings.controls.presetResult[preset ?? 'custom']}</p>
@@ -362,7 +362,17 @@
   .count { margin-left: auto; color: var(--color-muted-foreground); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .preset-hint { flex-basis: 100%; margin: 0; color: var(--color-subtle); font-size: var(--text-sm); line-height: 1.5; }
   /* My picks is a state, not a choice: lit when it is the state, a quiet word otherwise, never faded like a broken button. */
-  .segmented button.custom:disabled { opacity: 1; color: var(--color-subtle); }
+  .presets .custom {
+    display: inline-flex; align-items: center; justify-content: center; height: var(--control-sm); padding: 0 10px;
+    border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--color-subtle);
+    font-size: var(--text-sm); font-weight: 400;
+  }
+  .presets .custom.on {
+    background: var(--segment-on); border-color: var(--color-edge); color: var(--color-foreground); box-shadow: var(--shadow-e1);
+  }
+  @media (min-width: 721px) {
+    :global(.settings .framed) .presets .custom { padding: 0 14px; }
+  }
   .places { display: grid; padding: var(--space-1) 0 var(--space-3); }
   .place { display: grid; grid-template-columns: minmax(120px, 11rem) minmax(0, 1fr); align-items: start; gap: var(--space-2) var(--space-4); padding: var(--space-3) 0; }
   .place + .place { border-top: 1px solid var(--color-border); }
@@ -372,8 +382,8 @@
     .place { grid-template-columns: minmax(0, 1fr); }
     .place-name { padding-top: 0; }
     .presets { display: flex; width: 100%; }
-    .preset-row .presets button { flex: 1 1 auto; min-width: 0; padding: 0 8px; }
-    .presets button .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .preset-row .presets :is(button, .custom) { flex: 1 1 auto; min-width: 0; padding: 0 8px; }
+    .presets .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* The words carry the choice where the glyphs would cut them. */
     .presets .glyph { display: none; }
     .count { margin-left: 0; }

@@ -106,7 +106,9 @@ function realpathOr(path: string): string {
 
 /** BoiteOS creates these launchers even before the corresponding agents are installed. */
 function missingBoiteOsAgent(executable: string): boolean {
-  if (process.platform !== 'linux' || realpathOr(executable) !== BOITEOS_AGENT_SHIM) return false;
+  if (process.platform !== 'linux') return false;
+  const shim = realpathOr(BOITEOS_AGENT_SHIM);
+  if (realpathOr(executable) !== shim) return false;
   const here = realpathOr(dirname(executable));
   const name = basename(executable);
   let foundShimDir = false;
@@ -118,7 +120,7 @@ function missingBoiteOsAgent(executable: string): boolean {
       continue;
     }
     const candidate = resolve(path, name);
-    if (!runnableFile(candidate) || realpathOr(candidate) === BOITEOS_AGENT_SHIM) continue;
+    if (!runnableFile(candidate) || realpathOr(candidate) === shim) continue;
     if (foundShimDir) return false;
     before = true;
   }
