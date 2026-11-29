@@ -1,7 +1,7 @@
 import { delegationNeeds, threadBusy, type AgentLetter, type DelegatedAgent, type ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { withLoad } from '../threads/records.ts';
-import { pendingComposerFollowUp, taskTurn } from './completion.ts';
+import { pendingChildFollowUp, taskTurn } from './completion.ts';
 import type { ChildState, RemoteChild } from './remote-wire.ts';
 import { turnResult } from './results.ts';
 
@@ -17,7 +17,7 @@ export function childSnapshot(core: Core, threadId: string): Omit<ChildState, 'p
   const lastTurn = taskTurn(core, threadId);
   const needsInput = delegationNeeds(core.threads.listQuestions(threadId), core.threads.listPermissions(threadId));
   const worktree = core.delegation.worktrees.get(threadId);
-  const waiting = !thread.archived && lastTurn !== null && pendingComposerFollowUp(core, lastTurn);
+  const waiting = !thread.archived && lastTurn !== null && pendingChildFollowUp(core, lastTurn);
   return { thread, lastTurn, result: waiting ? null : turnResult(core, lastTurn), ...(waiting ? { restarting: true as const } : {}),
     ...(needsInput.length ? { needsInput } : {}), ...(worktree ? { worktree } : {}) };
 }
@@ -75,7 +75,7 @@ export function closeRemoteQuestions(core: Core, sender: string, state: ChildSta
 /** An unfinished turn or a child between turns with work still pending. */
 export function childBusy(core: Core, thread: ThreadSummary): boolean {
   if (threadBusy(thread) || (core.threads.agentState.background.get(thread.id)?.length ?? 0) > 0) return true;
-  if (thread.archived || (!core.composer.hasQueuedInput(thread.id) && !core.activity.composerFollowUp(thread.id))) return false;
+  if (thread.archived || (!core.threads.resumes.planned(thread.id) && !core.composer.hasQueuedInput(thread.id) && !core.activity.composerFollowUp(thread.id))) return false;
   const last = taskTurn(core, thread.id);
-  return last !== null && pendingComposerFollowUp(core, last);
+  return last !== null && pendingChildFollowUp(core, last);
 }

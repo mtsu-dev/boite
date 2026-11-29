@@ -1,6 +1,6 @@
 import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { followUpEndKey, maintenanceTurn, pendingComposerFollowUp, taskTurn } from './completion.ts';
+import { followUpEndKey, maintenanceTurn, pendingComposerFollowUp, pendingQuotaResume, taskTurn } from './completion.ts';
 import { sentBack } from '../workflows/follow-up.ts';
 
 const PREFIX = 'delegation-composer-result:';
@@ -13,7 +13,13 @@ export function stageChildStop(core: Core, threadId: string, reportResult: boole
     core.threads.handoff.recordUserStop(turn.id);
     if (!maintenanceTurn(turn) && (!coreOwned || sentBack(core, threadId, turn))) stageComposerResult(core, turn, reportResult);
   }
-  const last = core.composer.hasQueuedInput(threadId) || core.activity.composerFollowUp(threadId) ? taskTurn(core, threadId) : null;
+  const last = core.threads.resumes.planned(threadId) || core.composer.hasQueuedInput(threadId) || core.activity.composerFollowUp(threadId)
+    ? taskTurn(core, threadId) : null;
+  if (last && pendingQuotaResume(core, last)) {
+    core.threads.handoff.recordUserStop(last.id);
+    stageComposerResult(core, last, reportResult);
+    return null; // Cancelling the plan settles this result.
+  }
   if (!last || !pendingComposerFollowUp(core, last)) return null;
   stageComposerResult(core, last, reportResult);
   return last;

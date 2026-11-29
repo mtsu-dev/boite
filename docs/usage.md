@@ -99,6 +99,8 @@ Resume threads after a usage limit, in Settings, Limits, is on by default.
 A Claude or Codex thread stopped by a subscription limit resumes by itself a
 minute after the limit resets, once per window. Stop, a new message or a
 changed model cancels it, and the banner above the box has Do not resume.
+Subagents also wait for the reset and send their result to the conversation
+that started them. Stopping a subagent or pausing its team cancels its resume.
 
 Claude and Codex try again when the model is at capacity. Antigravity also
 tries again when the account that started the conversation is temporarily

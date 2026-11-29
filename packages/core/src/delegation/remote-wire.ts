@@ -15,6 +15,7 @@ export interface Start {
   task: string;
   title: string;
   worktree: boolean;
+  workflow?: boolean;
   project?: string;
   context?: ContextRequest | ContextPreset;
   route: WireRoute;
@@ -80,12 +81,21 @@ export interface RemoteChild {
   workflowStopTurnId?: string;
   /** A workflow step's: its run follows it, so `delegate list` does not show it and its result and questions are not mail. */
   workflow?: true;
+  /** This child received permission to resume after a quota reset. */
+  quotaResume?: true;
+  /** The latest Stop for a quota retry that its machine has yet to confirm. */
+  pendingQuotaStop?: Pick<Stop, 'key' | 'seq'>;
   /** The member could not continue this checkpoint, retained across later state reports and caller restarts. */
   interruption?: { turnId: string; error: string };
 }
 
 /** The member's link from a child here to its parent on another machine. `stop`: the number of the last stop applied to it. */
-export interface ParentLink { coreId: string; machine: string; parentId: string; title: string; projectId: string; project: string; requestId: string; fingerprint: string; at: number; stop?: number; workflowStop?: { seq: number; turnId: string } }
+export interface ParentLink { coreId: string; machine: string; parentId: string; title: string; projectId: string; project: string; requestId: string; fingerprint: string; at: number; workflow?: boolean; stop?: number; workflowStop?: { seq: number; turnId: string } }
+
+export function remoteWorkflow(link: ParentLink): boolean {
+  // Older callers and journalled links only have the generated workflow request id.
+  return link.workflow ?? /^wf-[a-f0-9]{64}$/.test(link.requestId);
+}
 
 export function stopSequence(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) throw invalidParams(`${field}: expected the stop's number`);
@@ -152,6 +162,7 @@ export function checkStart(value: unknown): Start {
   const route = (raw.route ?? {}) as Record<string, unknown>;
   const optional = (field: unknown, name: string, max: number): string | null => (field === null || field === undefined ? null : text(field, `delegation.start.route.${name}`, max));
   if (typeof raw.worktree !== 'boolean') throw invalidParams('delegation.start.worktree: expected true or false');
+  if (raw.workflow !== undefined && typeof raw.workflow !== 'boolean') throw invalidParams('delegation.start.workflow: expected true, false or absent');
   if (typeof raw.permissionMode !== 'string' || !(PERMISSION_MODES as readonly string[]).includes(raw.permissionMode)) throw invalidParams(`delegation.start.permissionMode: expected ${PERMISSION_MODES.join(', ')}`);
   if (route.strict !== undefined && route.strict !== true) throw invalidParams('delegation.start.route.strict: expected true or absent');
   const context = raw.context;
@@ -168,6 +179,7 @@ export function checkStart(value: unknown): Start {
     task: text(raw.task, 'delegation.start.task', 12_000),
     title: text(raw.title, 'delegation.start.title', 120),
     worktree: raw.worktree,
+    ...(raw.workflow === undefined ? {} : { workflow: raw.workflow }),
     ...(raw.project === undefined ? {} : { project: text(raw.project, 'delegation.start.project', 4096) }),
     ...(context === undefined ? {} : { context: context as ContextRequest | ContextPreset }),
     route: {

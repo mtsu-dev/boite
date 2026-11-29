@@ -146,7 +146,11 @@ export function registerModules(core: Core): void {
     return core.delegation.remote.child(params.threadId, params.toThreadId) ? core.delegation.remote.send(params, origin) : core.delegation.send(params, origin);
   });
   // The agent's own stop leaves a pause it may lift; the owner's, one only the owner's next message releases.
-  core.router.register('delegation.stop', (params, ctx) => ({ stopped: core.delegation.stop(params.threadId, params.agentId, ctx.connection.identity.principal === 'agent' ? 'agent' : 'stop') }));
+  core.router.register('delegation.stop', async (params, ctx) => {
+    const stopped = core.delegation.stop(params.threadId, params.agentId, ctx.connection.identity.principal === 'agent' ? 'agent' : 'stop');
+    const { pending, busy } = await core.delegation.remote.pendingQuotaStops(params.threadId, params.agentId);
+    return pending ? { stopped: Math.max(0, stopped - busy), pending } : { stopped };
+  });
   core.router.register('delegation.resume', (params, ctx) => core.delegation.resume(params.threadId, params.agentId, ctx.connection.identity.principal));
   registerWorkflowMethods(core, probe);
   registerCouncilMethods(core, probe);

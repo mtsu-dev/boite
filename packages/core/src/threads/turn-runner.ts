@@ -14,6 +14,7 @@ import { turnSwitch } from './switch-notice.ts';
 import { writeTurnError } from './turn-error.ts';
 import { folderPresent, restoreThreadCwd, ThreadCwdGone } from './cwd.ts';
 import { abortable } from '../abortable.ts';
+import { remoteWorkflow } from '../delegation/remote-wire.ts';
 import type { QueuedInputOutcome } from './handoff.ts';
 
 export { STOP_DEADLINE } from './turn-attempts.ts';
@@ -197,7 +198,12 @@ export class TurnRunner {
       ...(result.checkpoint ? { checkpoint: result.checkpoint } : {}),
       ...(result.agentTotals ? { agentTotals: result.agentTotals } : {}),
     };
-    const settlement = { queued, running, thread, result, started, finished };
+    const keepalive = queued.execution?.operation === 'keepalive';
+    const remoteParent = this.#core.delegation.remote.parentOf(threadId);
+    const child = !!thread.parentThreadId || (remoteParent !== undefined && !remoteWorkflow(remoteParent));
+    const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && !keepalive && result.refusal?.kind === 'usage-limit'
+      ? await this.threads.limitResumes.prepareChild(thread, finished, result.refusal.resetsAt, state.stop.signal) : undefined;
+    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild };
     const completion = await settleTurn(this.#core, settlement).finally(() => {
       if (handoffOutcome) this.threads.handoff.releaseQueuedInputOutcome(turnId);
       this.#attempts.close(threadId);
@@ -218,6 +224,8 @@ export class TurnRunner {
         this.threads.cards.clearQuestionsOf(threadId);
       } catch (error) { reportSettlementError(this.#core, threadId, turnId, 'card cleanup', error); }
     }
+    const queuedInputInterrupted = result.queuedInputInterrupted === true;
+    const limit = result.status === 'error' && !queuedInputInterrupted && !keepalive && result.refusal?.kind === 'usage-limit' ? result.refusal : null;
     this.#core.bus.emit('turn.finished', finished);
     if (result.status === 'error') {
       this.#core.log('error', `turn ${turnId} failed: ${result.diagnosticError ?? result.error ?? 'unknown error'}`, { source: thread.providerId, event: 'turn.failed', threadId, turnId });
@@ -247,11 +255,9 @@ export class TurnRunner {
     await this.threads.spawns.sendResult(threadId);
     // A Stop pauses coordination until the user's next message. Failures and queued follow-ups leave it available.
     // A keepalive was only waiting.
-    const keepalive = queued.execution?.operation === 'keepalive';
-    const queuedInputInterrupted = result.queuedInputInterrupted === true;
     if (result.status === 'stopped' && !keepalive && !result.queuedInputCancelled && !queuedInputInterrupted) this.#core.coordination.pause(threadId);
     // A spent subscription window: the thread may resume by itself once it resets (`threads/limit-resume.ts`).
-    if (result.status === 'error' && !queuedInputInterrupted && result.refusal?.kind === 'usage-limit' && !next.archived && !keepalive) this.threads.limitResumes.turnFailed(next, finished, result.refusal.resetsAt);
+    if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit.resetsAt);
     // Any other stop before the answer resumes by itself, twice in a row at most (`threads/auto-continue.ts`).
     this.threads.autoContinue.turnFinished(next, finished, result);
     if (result.status === 'done' && sameSession && !queued.execution?.operation) this.threads.titles.autoRefine(threadId);

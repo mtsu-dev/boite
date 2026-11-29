@@ -16,6 +16,7 @@ interface Settlement {
   thread: ThreadSummary;
   result: TurnResult;
   started: boolean;
+  stageResume?: () => (() => void) | undefined;
 }
 interface Completion { next: ThreadSummary | null; sameSession: boolean; threadOwned: boolean }
 
@@ -195,7 +196,11 @@ export async function settleTurn(core: Core, state: Settlement): Promise<Complet
         }
         // A driver can revise its usage after returning while the same execution is still settling.
         finished.usage = owned!.usage ?? finished.usage;
+        let announceResume: (() => void) | undefined;
+        // Committed observers of tool and mail changes must already see the resume.
+        if (state.stageResume) core.bus.whenCommitted(() => announceResume?.());
         const { toolsClosed, ...completion } = finishThread(core, state);
+        if (completion.threadOwned && finished.status === 'error') announceResume = state.stageResume?.();
         if (toolsClosed > 0) notes.push(() => core.logs.info(`${toolsClosed} tool calls still running were marked failed because the turn ended ${state.result.status}`, { source: 'turns', event: 'turn.tools-closed', threadId: running.threadId, turnId: running.id, data: { tools: toolsClosed, status: state.result.status } }));
         const attempts = retry;
         if (attempts > 0) notes.push(() => core.logs.info(`Turn settled after ${attempts} failed persistence attempts`, { source: 'turns', event: 'turn.settlement.recovered', threadId: running.threadId, turnId: running.id, durationMs: performance.now() - settleAt, data: { retries: attempts } }));
