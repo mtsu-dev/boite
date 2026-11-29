@@ -30,7 +30,9 @@ export async function removeDir(path: string, log?: (message: string) => void, a
       return true;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? '';
-      if (code === 'EACCES' && process.platform !== 'win32' && !unlocked) {
+      // Linux answers EACCES on a folder of mode 000; macOS answers EPERM or ENOTEMPTY,
+      // the same codes a busy folder gives on Windows, so any first failure unlocks.
+      if (process.platform !== 'win32' && !unlocked) {
         unlocked = true;
         await unlock(path);
         continue;
