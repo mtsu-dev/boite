@@ -428,7 +428,10 @@ OpenCode's descriptor, with the `linux` and `macos` profiles, `shared` and
   from the catalog, as the probe saw it when its settings named none either; a
   probe that ran on a named model, or whose settings changed while it ran,
   leaves "pi default" unmarked, so the images go to pi; a profile `--model`
-  marks it from that model (`drivers/pi/start-model.ts`). pi reads `<folder>/.pi/settings.json` over the
+  marks it from that model, from `get_state` when the list leaves that model
+  out (`drivers/pi/start-model.ts`). A `models.json` written while a probe
+  runs, or since the account's last probe, may give a text-only model images:
+  that list marks none, and until the next probe the images go to pi. pi reads `<folder>/.pi/settings.json` over the
   account's `settings.json` only for a trusted folder: the profile's
   `--approve` or `--no-approve` (the last one wins), else a decision for it or a
   parent in the account's `trust.json`, else `defaultProjectTrust: "always"`; in

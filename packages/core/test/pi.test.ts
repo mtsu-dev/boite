@@ -547,6 +547,11 @@ test('pi default on a session holds a registered router over the models it answe
   writeFileSync(settings, JSON.stringify({ defaultProvider: 'fake-a', defaultModel: 'smart' }));
   await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
   expect(await images()).toBe(false);
+  // Nor when its provider no longer lists it: pi runs it as a custom model that `get_state` alone describes.
+  process.env['PI_FAKE_GONE'] = 'fake-b/plain';
+  process.env['PI_FAKE_GONE_AS'] = 'plain';
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+  expect(await images()).toBe(false);
   rmSync(settings);
 });
 
@@ -569,6 +574,18 @@ test('a text-only pi model refuses images on start and steer and still accepts f
   expect(harness!.core.journal.listMessages(threadId).find(message => message.role === 'user')?.parts).toContainEqual({ type: 'file', name: file.name, mimeType: file.mimeType, data: file.data });
   expect((await rejection(client.call('turns.steer', { threadId, turnId: turn.id, prompt: 'Use this', attachments: [image], clientRequestId: 'pi_text_only' }))).reason).toMatchObject(refusal);
   await client.call('turns.stop', { threadId });
+  // A `models.json` written since the last probe may give the model images: pi answers until the next probe reads it.
+  const agentDir = join(harness!.dataDir, 'pi-agent');
+  process.env['PI_CODING_AGENT_DIR'] = agentDir;
+  mkdirSync(agentDir, { recursive: true });
+  const accountId = harness!.core.threads.require(threadId).accountId;
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+  const images = async () => (await client.call('threads.capabilities', { threadId })).images.supported;
+  expect(await images()).toBe(false);
+  writeFileSync(join(agentDir, 'models.json'), '{}');
+  expect(await images()).toBe(true);
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+  expect(await images()).toBe(false);
 });
 
 test('input steered into a turn is checked against the model that turn runs on', async () => {
@@ -609,6 +626,8 @@ afterEach(async () => {
   delete process.env['PI_FAKE_LOG'];
   delete process.env['PI_FAKE_CURRENT'];
   delete process.env['PI_FAKE_STATE_REMOVES'];
+  delete process.env['PI_FAKE_GONE'];
+  delete process.env['PI_FAKE_GONE_AS'];
   delete process.env['PI_CODING_AGENT_DIR'];
   delete process.env['PI_FAKE_VIRTUAL'];
   delete process.env['PI_FAKE_LITERAL'];

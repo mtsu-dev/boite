@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { AgentCommand, ImageAttachment, ThreadContextMode } from '@boite/contracts';
@@ -150,4 +151,15 @@ export function piAgentDir(env: Record<string, string | undefined>, cwd: string)
 /** Whether that folder is relative, so each folder pi starts in has its own: the account's probe, run elsewhere, read another one. */
 export function piAgentDirFollowsCwd(env: Record<string, string | undefined>): boolean {
   return !isAbsolute(configuredAgentDir(env));
+}
+
+/**
+ * When pi's `models.json` in `agentDir` was last written and its size, which give each model its inputs: a catalog
+ * read before then may describe another file. Null when there is none to read.
+ */
+export function modelsFileStamp(agentDir: string): { mtimeMs: number; size: number } | null {
+  try {
+    const { mtimeMs, size } = statSync(join(agentDir, 'models.json'));
+    return { mtimeMs, size };
+  } catch { return null; }
 }

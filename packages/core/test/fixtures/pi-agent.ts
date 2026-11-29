@@ -300,8 +300,10 @@ if (caseless) {
   MODELS.splice(at, process.env['PI_FAKE_CASE'] === 'only' ? 1 : 0, { ...MODELS[0]!, provider: 'fake-b', id: 'Plain', name: 'Fake Plain Vision', reasoning: false });
 }
 // `PI_FAKE_GONE=<provider>/<id>`: that model is no longer listed, and pi runs `--model` naming it as a custom model of
-// that id with another model's capabilities, as pi 1.6.1 does for an id its provider does not list.
+// that id with another model's capabilities, as pi 1.6.1 does for an id its provider does not list: `PI_FAKE_GONE_AS`'s,
+// else the first model's.
 const gone = process.env['PI_FAKE_GONE'] ?? '';
+const goneLike = MODELS.find(model => model.id === process.env['PI_FAKE_GONE_AS']) ?? MODELS[0]!;
 if (gone) MODELS.splice(MODELS.findIndex(entry => `${entry.provider}/${entry.id}` === gone), 1);
 /** A level as pi bounds it to the model it runs. */
 const bounded = (level: string) => caseless && running.reasoning === false ? 'off' : level;
@@ -314,7 +316,7 @@ let running = (() => {
   const spelled = MODELS.filter(entry => same(`${entry.provider}/${entry.id}`, text) && (provider === '' || entry.provider === provider));
   if (gone && text === gone && spelled.length === 0) {
     const [provider, id] = [gone.slice(0, gone.indexOf('/')), gone.slice(gone.indexOf('/') + 1)];
-    return { ...MODELS[0]!, provider, id, name: id };
+    return { ...goneLike, provider, id, name: id };
   }
   return spelled.sort((a, b) => b.provider.length - a.provider.length)[0] ?? CURRENT;
 })();

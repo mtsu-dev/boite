@@ -5,7 +5,7 @@ import type { ProbeContext } from '../types.ts';
 import { probeModels } from '../model-probe.ts';
 import { piArgs, piArgValue } from './args.ts';
 import { piModelOf, providerLabel } from './catalog-name.ts';
-import { agentEnv, piAgentDir, piAgentDirFollowsCwd, textOf } from './mapping.ts';
+import { agentEnv, modelsFileStamp, piAgentDir, piAgentDirFollowsCwd, textOf } from './mapping.ts';
 import { AGENT_OWN_MODEL, PROBE_TIMEOUT_MS, STDERR_MAX, THINKING_LEVELS, VIRTUAL_API } from './protocol.ts';
 import type { PiModel } from './protocol.ts';
 import { dataOf, PiPeer } from './rpc.ts';
@@ -154,6 +154,8 @@ interface PiListing {
   thinkingLevel: string;
   /** `get_available_thinking_levels`: the scale of the current model, and of it alone. */
   sessionLevels: string[];
+  /** `get_state`'s own model, which describes a custom one `--model` named that the list leaves out. */
+  running: PiModel;
 }
 
 /**
@@ -200,8 +202,10 @@ function modelsFrom(provider: ProviderDescriptor, listing: PiListing, imagesKnow
   }
   // "pi default" runs the current model, so it reads images only when that model does. A model the settings named when
   // the probe ran says nothing of the one pi picks once they name none (`folderStartModel`'s `'account'`), so only
-  // pi's own pick, or a profile's `--model`, marks it.
-  const current = listing.models.find((model) => model.provider === listing.currentProvider && `${model.provider}/${model.id ?? ''}` === listing.current);
+  // pi's own pick, or a profile's `--model`, marks it. A pair the list leaves out is one pi runs as a custom model,
+  // which `get_state` alone describes.
+  const current = listing.models.find((model) => model.provider === listing.currentProvider && `${model.provider}/${model.id ?? ''}` === listing.current)
+    ?? (listing.current === '' ? undefined : listing.running);
   if (imagesKnown && ownStart && own !== undefined && Array.isArray(current?.input) && !current.input.includes('image')) models[0]!.images = false;
   return models.length === (own === undefined ? 0 : 1) ? provider.models : models;
 }
@@ -228,6 +232,10 @@ export async function readModels(ctx: ProbeContext): Promise<ModelInfo[]> {
   const choices = piLaunchChoices(profile?.launch?.args ?? []);
   const ownPick = () => folderStartModel(piAgentDir(env, ctx.cwd), ctx.cwd, null, choices) === 'account';
   const pickedBefore = choices.model || ownPick();
+  // pi reads each model's inputs from `models.json` as it starts: a file written while the probe ran may not be the one
+  // it read, so the list then marks nothing text-only.
+  const modelsFile = () => JSON.stringify(modelsFileStamp(piAgentDir(env, ctx.cwd)));
+  const modelsBefore = modelsFile();
   const child = ctx.spawnChild(launch.executable, [...launch.prefix, ...(profile?.launch?.args ?? []), '--no-session'], {
     cwd: ctx.cwd,
     env,
@@ -255,11 +263,13 @@ export async function readModels(ctx: ProbeContext): Promise<ModelInfo[]> {
       currentProvider: currentId === '' ? '' : current.provider!,
       thinkingLevel: textOf(state['thinkingLevel']),
       sessionLevels: Array.isArray(levels['levels']) ? (levels['levels'] as string[]) : [],
+      running: current,
     };
     return listing;
   }, (listing) => {
     checkLevels(ctx, listing);
-    return modelsFrom(ctx.provider, listing, !piAgentDirFollowsCwd(env), pickedBefore && (choices.model || ownPick()));
+    const imagesKnown = !piAgentDirFollowsCwd(env) && modelsFile() === modelsBefore;
+    return modelsFrom(ctx.provider, listing, imagesKnown, pickedBefore && (choices.model || ownPick()));
   });
 }
 
