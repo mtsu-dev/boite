@@ -219,8 +219,8 @@ also reads every process's `mountinfo` a minute after it starts, then hourly.
 A mount whose source is the data moved aside (`.failed-`, `.restore-`,
 `.unused-`) or deleted becomes a `sandbox/sandbox.stale-data-bind` warning
 in `boite logs problems`. Its message counts the sandboxes and gives
-`os thread reclaim <thread> --yes`, which restarts one only once its jobs and
-services end. One info record per sandbox
+`os thread reclaim <thread> --yes`, to run once its jobs and services end; a
+restart now stops what runs there. One info record per sandbox
 (`sandbox.stale-data-bind.sandbox`) names its thread or unit, which the
 owner's `boite logs --search sandbox.stale-data-bind` prints as it is. The
 warning names none: the summary cuts a message at 500 characters and rewrites

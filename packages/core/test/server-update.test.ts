@@ -550,11 +550,11 @@ function cutRollback(f: Awaited<ReturnType<typeof updateFixture>>, moved: boolea
   const restored = `${f.data}.restore-${id}`;
   const snapshot = join(f.root, `.boite-backup-${id}`, 'data');
   cpSync(f.data, moved ? restored : snapshot, { recursive: true, filter: (source) => !source.includes('checkpoints') && !source.includes('agent-workspaces') });
-  if (moved) renameSync(join(f.data, 'checkpoints'), join(restored, 'checkpoints'));
+  writeFileSync(join(f.data, 'agent-workspaces', 'agt_a', 'agent-agt_a', 'routine.sh'), 'routine edited during the new run');
+  if (moved) for (const store of ['checkpoints', 'agent-workspaces']) renameSync(join(f.data, store), join(restored, store));
   writeFileSync(`${f.data}.rollback.json`, JSON.stringify({ id, snapshot }));
   const migrated = new Database(join(f.data, 'journal.db')); migrated.run('ALTER TABLE saved ADD COLUMN newer_schema INTEGER'); migrated.close();
   writeFileSync(join(f.data, 'pairing.json'), 'new run changed pairing');
-  writeFileSync(join(f.data, 'agent-workspaces', 'agt_a', 'agent-agt_a', 'routine.sh'), 'routine edited during the new run');
   return { restored, snapshot };
 }
 
@@ -805,7 +805,7 @@ const KILLED_AT = {
   health: 'while the new version was starting, and it never became healthy',
   // A version the worker rejected stays rejected, even if it answers health once restarted.
   rejected: 'between stopping the rejected version and moving it aside',
-  restore: 'during its own rollback, once the snapshot had moved back and taken the live checkpoints',
+  restore: 'during its own rollback, once the snapshot had moved back and taken the live checkpoints and agent workspaces',
   // Across filesystems the snapshot is copied back, then deleted, which a kill can cut short.
   cleanup: 'during its own rollback across filesystems, while it deleted the snapshot it had copied back',
 } as const;
@@ -842,7 +842,7 @@ for (const point of Object.keys(KILLED_AT) as (keyof typeof KILLED_AT)[]) test(`
           cpSync(join(f.backup, 'data'), restored, { recursive: true });
           rmSync(join(f.backup, 'data', 'journal.db'));
         }
-        renameSync(join(f.data, 'checkpoints'), join(restored, 'checkpoints'));
+        for (const store of ['checkpoints', 'agent-workspaces']) renameSync(join(f.data, store), join(restored, store));
       }
     }
     f.controls.length = 0;

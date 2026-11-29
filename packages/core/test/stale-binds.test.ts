@@ -99,14 +99,14 @@ test('stale sandbox binds are a problem `boite logs problems` shows, with each s
     expect(line).toContain('2 sandboxes still mount data a rollback moved aside');
     expect(line).toContain('`boite logs --search sandbox.stale-data-bind` names each');
     expect(line).toContain('`os thread reclaim <thread> --yes`');
-    expect(staleBindMessage(Array.from({ length: 50 }, (_, n) => ({ ...bind, thread: `t${n}`.padEnd(59, 'x') }))).length).toBeLessThan(500);
+    expect(staleBindMessage(Array.from({ length: 50 }, (_, n) => { const thread = `t${n}`.padEnd(59, 'x'); return { ...bind, unit: `boiteos-thread-${thread}.service`, thread }; })).length).toBeLessThan(500);
     // One detail per sandbox names each thread exactly, however long and however many, and no path.
     output = '';
     expect(await runCli(['logs', '--data-dir', harness.dataDir, '--since', '10m', '--search', 'sandbox.stale-data-bind'], { env: {}, cwd: harness.dataDir, out: value => { output += value; }, err: value => { errors += value; } })).toBe(0);
     expect(output).toContain('BoiteOS thread agent_workspaces mounts data a rollback moved aside');
     expect(output).toContain('BoiteOS thread other mounts data a rollback moved aside');
     expect(output).not.toContain('agent-workspaces');
-    const long = Array.from({ length: 6 }, (_, n) => ({ ...bind, thread: `t${n}`.padEnd(59, 'x') }));
+    const long = Array.from({ length: 6 }, (_, n) => { const thread = `t${n}`.padEnd(59, 'x'); return { ...bind, unit: `boiteos-thread-${thread}.service`, thread }; });
     const details: string[] = [];
     const stopLong = watchStaleDataBinds(async () => long, harness.dataDir, (level, message, context) => { if (level === 'info') details.push(String(context.data.thread)); }, { firstMs: 0, everyMs: 60_000 });
     while (details.length < 6) await Bun.sleep(5);
