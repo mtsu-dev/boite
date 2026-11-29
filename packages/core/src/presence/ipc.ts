@@ -91,6 +91,8 @@ export function socketLabel(path: string): string {
 
 /** Discord's activity, as SET_ACTIVITY takes it. */
 export interface DiscordActivity {
+  /** The heading Discord's desktop app shows over the application's name; arRPC clients may keep the application's. */
+  name: string;
   details: string;
   state?: string;
   timestamps?: { start: number };

@@ -100,7 +100,7 @@ it behind.
   conversation it still holds and the whole `incognito` folder.
 - Its turns leave the usage page with it. The usage that a project removal or
   a purge keeps for the page ([usage](usage.md#usagehistory)) skips an
-  incognito conversation and the threads it started.
+  incognito conversation and every thread below it, here or on another machine.
 - Forking or moving one is refused: either would keep a copy.
 
 What the agent's own CLI writes outside that folder, such as its session

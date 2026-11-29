@@ -236,7 +236,7 @@ function seededDay(day: Date, today: Date, now: number): Group[] {
 }
 
 type ProjectName = Pick<UsageHistoryProject, 'name' | 'removed'>;
-type ThreadName = Pick<UsageHistoryThread, 'title' | 'projectId' | 'providerId' | 'archived'>;
+type ThreadName = Pick<UsageHistoryThread, 'title' | 'projectId' | 'providerId' | 'archived'> & { incognito?: true; parentThreadId?: ThreadId | null };
 
 interface LedgerOptions {
   seeded: boolean;
@@ -331,12 +331,22 @@ export function fakeUsageHistory(edges: number[], options: LedgerOptions & { pro
     addUsage(row.usage, group.usage);
     rows.set(key, row);
   }
+  // The core's `incognito`: a private conversation and every thread below it, archived ones included.
+  const incognito = emptyUsage();
+  const isPrivate = (threadId: ThreadId, seen = new Set<ThreadId>()): boolean => {
+    const thread = options.threads?.get(threadId);
+    if (!thread || seen.has(threadId)) return false;
+    seen.add(threadId);
+    return thread.incognito === true || (!!thread.parentThreadId && isPrivate(thread.parentThreadId, seen));
+  };
+  for (const group of kept) if (isPrivate(group.threadId)) addUsage(incognito, group.usage);
   const ordered = [...rows.values()].sort((a, b) => a.bucket - b.bucket || a.providerId.localeCompare(b.providerId) || (a.model ?? '').localeCompare(b.model ?? ''));
   const eligible = options.visibleOnly ? kept.filter(group => visibleGroup(group, options)) : kept;
   return {
     edges: [...edges], rows: ordered, threads: [...threadTotals(eligible, options, options.providerId).values()],
     projects: [...projects.values()].filter(project => !options.visibleOnly || !project.removed),
     pricing: { ...LEDGER_PRICING },
+    incognito,
   };
 }
 

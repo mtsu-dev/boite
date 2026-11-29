@@ -486,6 +486,31 @@ test('an incognito conversation leaves no usage behind, whether erased, purged a
   expect((await client.call('usage.history', { edges: EDGES })).rows).toEqual([]);
 });
 
+test('usage.history says what open incognito conversations and every thread below them spent, archived subagents included', async () => {
+  const { echo, codex } = await threads();
+  const journal = harness.core.journal;
+  const root: ThreadSummary = { ...echo, id: 'thr_private', incognito: true };
+  // Archived, so `threads.list` no longer names it, and a level further down.
+  const child: ThreadSummary = { ...echo, id: 'thr_private_child', parentThreadId: root.id, archived: true };
+  const grandchild: ThreadSummary = { ...codex, id: 'thr_private_grandchild', parentThreadId: child.id, archived: false };
+  for (const thread of [root, child, grandchild]) journal.putThread(thread);
+  const day = D0 + 3_600_000;
+  journal.putTurn(turn(echo, day, usage(1000, 100)));
+  journal.putTurn(turn(root, day + 1, usage(1, 10)));
+  journal.putTurn(turn(child, day + 2, usage(2, 20)));
+  journal.putTurn(turn(grandchild, day + 3, usage(4, 40), { providerId: 'codex', model: 'gpt-5' }));
+  // Outside the range: not part of the answer.
+  journal.putTurn(turn(child, D0 - 1, usage(500, 500)));
+
+  const client = await harness.connect();
+  const tokens = (spent: Usage | undefined) => spent && [spent.inputTokens, spent.outputTokens];
+  const history = await client.call('usage.history', { edges: EDGES });
+  expect(history.rows.reduce((sum, row) => sum + row.usage.inputTokens, 0)).toBe(1007);
+  expect(tokens(history.incognito)).toEqual([7, 70]);
+  expect(tokens((await client.call('usage.history', { edges: EDGES, providerId: 'codex' })).incognito)).toEqual([4, 40]);
+  expect(tokens((await client.call('usage.history', { edges: EDGES, projectId: null })).incognito)).toEqual([0, 0]);
+});
+
 test('usage.history reads a real echo turn', async () => {
   const client = await harness.connect();
   const { threadId } = await echoThread(harness, client);

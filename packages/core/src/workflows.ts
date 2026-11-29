@@ -254,7 +254,8 @@ export class Workflows {
 
   start(params: RpcParams<'workflows.start'>, by: 'agent' | 'user'): WorkflowRun {
     const root = this.#core.threads.require(params.threadId);
-    if (root.parentThreadId) throw refused('a workflow step or delegated agent cannot start a workflow; ask its parent');
+    // A subagent for another machine too: delegation is one level, and its steps would escape that parent's lineage.
+    if (root.parentThreadId || this.#core.delegation?.remote.parentOf(root.id)) throw refused('a workflow step or delegated agent cannot start a workflow; ask its parent');
     if (root.archived) throw refused('cannot start a workflow on an archived thread');
     const fingerprint = hash([params.plan, params.templateId ?? null]);
     const existing = this.#request(root.id, params.requestId, fingerprint);

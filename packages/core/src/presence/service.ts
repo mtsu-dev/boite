@@ -5,7 +5,7 @@
  * Discord takes `discord-ipc-0` and a bridge to Fluxer or another app the next
  * free number, and a game that connects to the first socket only reaches one.
  */
-import { markFeature, PRESENCE_LINK, PRESENCE_LOGO_ASSET, type PresenceActivity, type PresenceStatus } from '@boite/contracts';
+import { markFeature, PRESENCE_BRANDS, PRESENCE_LINK, type BuildKind, type PresenceActivity, type PresenceStatus } from '@boite/contracts';
 import { existsSync } from 'node:fs';
 import { IpcConnection, socketCandidates, socketLabel, type DiscordActivity } from './ipc.ts';
 
@@ -18,6 +18,8 @@ export const PRESENCE_SCAN_MS = 15_000;
 
 export interface PresenceOptions {
   applicationId: string;
+  /** This core's kind of build: it picks the heading and the logo (`PRESENCE_BRANDS`). */
+  kind: BuildKind;
   log(level: 'info' | 'warn', message: string): void;
   /** Where chat apps listen; `socketCandidates()` by default. */
   candidates?: () => string[];
@@ -43,13 +45,15 @@ interface Target {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-export function discordActivity(activity: PresenceActivity): DiscordActivity {
+export function discordActivity(activity: PresenceActivity, kind: BuildKind): DiscordActivity {
+  const brand = PRESENCE_BRANDS[kind];
   return {
     type: 0,
+    name: brand.name,
     details: activity.details,
     ...(activity.state ? { state: activity.state } : {}),
     ...(activity.startedAt ? { timestamps: { start: activity.startedAt } } : {}),
-    assets: { large_image: PRESENCE_LOGO_ASSET, large_text: 'Boite' },
+    assets: { large_image: brand.image, large_text: brand.name },
     ...(activity.button ? { buttons: [{ label: activity.button, url: PRESENCE_LINK }] } : {}),
   };
 }
@@ -80,7 +84,7 @@ export class PresenceService {
     // Only the socket that set it takes it away: another window's clear leaves the desktop app's presence alone.
     if (activity === null) { if (this.#owner === null || this.#owner.id === owner.id) this.#clear(); return this.status(); }
     this.#adopt(owner);
-    this.#activity = discordActivity(activity);
+    this.#activity = discordActivity(activity, this.#options.kind);
     for (const target of this.#targets.values()) this.#pace(target);
     if (this.#scanTimer === null) {
       this.#scanTimer = setInterval(() => void this.#scan(), this.#options.scanMs);
