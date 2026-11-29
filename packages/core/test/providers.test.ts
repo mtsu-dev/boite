@@ -1,8 +1,9 @@
 import { currentOs, homePath } from '../src/paths.ts';
-import { chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { Account } from '@boite/contracts';
 import { assertDriverRunnable } from '../src/drivers/index.ts';
 import { resolveCommand } from '../src/providers/resolve.ts';
+import { BOITEOS_AGENT_SHIM } from '../src/providers/opencode.ts';
 import { globalRoots } from '../src/providers/npm.ts';
 import { delimiter, join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
@@ -81,6 +82,29 @@ describe('providers', () => {
       { kind: 'file', value: directory },
       { kind: 'file', value: process.execPath },
     ], isolation: {} })?.executable).toBe(process.execPath);
+  });
+
+  test.skipIf(!existsSync(BOITEOS_AGENT_SHIM))('a BoiteOS shim resolves only while it has a real CLI to run', () => {
+    const shimDir = join(harness.dataDir, 'shims');
+    const installDir = join(harness.dataDir, 'programs');
+    mkdirSync(shimDir);
+    mkdirSync(installDir);
+    const shim = join(shimDir, 'mine');
+    symlinkSync(BOITEOS_AGENT_SHIM, shim);
+    const profile = { detect: {}, executable: [{ kind: 'path' as const, value: 'mine' }], isolation: {} };
+    const path = process.env.PATH;
+    try {
+      process.env.PATH = [installDir, shimDir].join(delimiter);
+      expect(resolveCommand(profile)).toBeNull();
+      symlinkSync(process.execPath, join(installDir, 'mine'));
+      expect(resolveCommand({ ...profile, executable: [{ kind: 'file', value: shim }] })).toBeNull();
+      process.env.PATH = [shimDir, installDir].join(delimiter);
+      expect(resolveCommand(profile)?.executable).toBe(shim);
+      rmSync(join(installDir, 'mine'));
+      expect(resolveCommand(profile)).toBeNull();
+    } finally {
+      process.env.PATH = path;
+    }
   });
 
   test.skipIf(process.platform === 'win32' || !['x64', 'arm64'].includes(process.arch))('codex on PATH as npm\'s Node launcher runs the binary beside it, a wrapper in front of it still runs', () => {

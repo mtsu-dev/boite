@@ -71,6 +71,31 @@ async function pair(): Promise<[TestCore, TestCore]> {
   return [a, b];
 }
 
+test('group.get reports when a device last connected and when its last socket closed', async () => {
+  const [a, b] = await pair();
+  const owner = await connect(a.url, a.token);
+  clients.push(owner);
+  const phone = phoneKey();
+  const { url } = await a.core.group.clients.addDevice();
+  const grant = new URL(url).searchParams.get('grant')!;
+  const device = await open(a.url, { grant, device: { publicKey: phone.publicKey, sig: phone.sign(deviceAdmitInput(grant, phone.publicKey)) } });
+  const read = async () => (await owner.call('group.get', {}))?.devices.find(entry => entry.id === device.device);
+  expect(await read()).toMatchObject({ online: true, addedAt: expect.any(Number), lastSeenAt: expect.any(Number) });
+  await waitFor(() => b.core.group.view('owner')?.devices.some(entry => entry.id === device.device) === true);
+  expect(b.core.group.view('owner')?.devices.find(entry => entry.id === device.device)?.lastSeenAt).toBeUndefined();
+  const beforeClose = Date.now();
+  const updated = owner.next('group.updated');
+  device.close();
+  await updated;
+  const offline = await read();
+  expect(offline?.online).toBe(false);
+  expect(offline?.lastSeenAt).toBeGreaterThanOrEqual(beforeClose);
+
+  const reconnect = await open(a.url, { device: helloFor(phone, device.device!, id(a)) });
+  expect(await read()).toMatchObject({ online: true, addedAt: offline!.addedAt });
+  expect((await reconnect.call('group.get', {}))?.devices).toHaveLength(1);
+});
+
 test('a phone added on one member says hello on every member with one key, and one revocation shuts it out everywhere', async () => {
   const [a, b] = await pair();
   const phone = phoneKey();

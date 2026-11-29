@@ -20,11 +20,17 @@ export interface MachineUpdates {
 
 const BUSY = ['downloading', 'waiting', 'installing'];
 
-export function machineUpdateFailure({ server, app, agents }: MachineUpdates) {
-  if (server?.phase === 'error') return { source: 'server', reason: server.error ?? null } as const;
-  if (app?.phase === 'error') return { source: 'app', reason: app.error ?? null } as const;
-  const agent = agents.find(update => update.state === 'failed');
-  return agent ? { source: 'agent' as const, name: agent.name, phase: agent.failedPhase, reason: agent.message } : null;
+export function machineUpdateFailures({ server, app, agents }: MachineUpdates) {
+  return [
+    ...(server?.phase === 'error' ? [{ source: 'server', reason: server.error ?? null } as const] : []),
+    ...(app?.phase === 'error' ? [{ source: 'app', reason: app.error ?? null } as const] : []),
+    ...agents.filter(update => update.state === 'failed')
+      .map(agent => ({ source: 'agent' as const, name: agent.name, phase: agent.failedPhase, reason: agent.message })),
+  ];
+}
+
+export function machineUpdateFailure(updates: MachineUpdates) {
+  return machineUpdateFailures(updates)[0] ?? null;
 }
 
 export function machineUpdateState(updates: MachineUpdates): MachineUpdateState | null {

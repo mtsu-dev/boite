@@ -27,12 +27,12 @@ import type { KeyObject } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join as joinPath } from 'node:path';
 import { GRANT_TTL_MS, GROUP_MAX_CORES } from '@boite/contracts';
-import { type CoordinationPeer, type Group, type GroupDevice, type GroupInvite, type Principal } from '@boite/contracts';
+import { type CoordinationPeer, type Group, type GroupInvite, type Principal } from '@boite/contracts';
 import { boundedBody, PeerGone } from './coordination-wire.ts';
 import type { Core } from './core.ts';
 import { invalidParams, messageOf, refused, RpcFailure } from './errors.ts';
 import { advertisedAddresses, probeTailnet, tailnetAddress, ticketAddresses, type Tailnet } from './group/addresses.ts';
-import { admissionInput, checkAddress, checkCard, checkRoster, clockOf, CORE_ENTRIES_MAX, DEVICE_ENTRIES_MAX, digestOf, homeOf, liveCores, liveDeviceKeys, liveDevices, memberOrigins, mergeRosters, groupName, homeGone, liveRole, peerOf, reachOf, withRole, type GroupRole } from './group/roster.ts';
+import { admissionInput, checkAddress, checkCard, checkRoster, clockOf, CORE_ENTRIES_MAX, DEVICE_ENTRIES_MAX, digestOf, homeOf, liveCores, liveDeviceKeys, memberOrigins, mergeRosters, groupName, homeGone, liveRole, peerOf, reachOf, withRole, type GroupRole } from './group/roster.ts';
 import { deviceAdmissionInput, SERVED_ORIGINS_MAX, type DeviceKeyEntry } from './group/device-keys.ts';
 import type { CoreCard, CoreEntry, DeviceEntry, Roster } from './group/roster.ts';
 import { boxPublic, boxSigningInput, newBoxKey, open, pack, readBoxKey, seal, SEALED, sealedName, sealResponse, unpack } from './group/seal.ts';
@@ -42,6 +42,7 @@ import { DEVICES_MAX, GroupClients } from './group/clients.ts';
 import { askToJoin, JOIN_SIGNING_PREFIX, type JoinReply } from './group/join.ts';
 import { SyncBackoff } from './group/backoff.ts';
 import { LanGate } from './group/lan.ts';
+import { GroupPresence } from './group/presence.ts';
 import { FirewallAccess } from './firewall.ts';
 import { newId, newToken } from './ids.ts';
 import { currentOs, machineName } from './paths.ts';
@@ -106,6 +107,7 @@ export class GroupStore {
 
   /** Phones, browsers and the desktop app of a member: how each gets in (`group/clients.ts`). */
   readonly clients: GroupClients;
+  readonly presence: GroupPresence;
   /** Which LAN addresses this machine may listen on; Windows asks its firewall. Replaced in tests. */
   lan: LanGate;
 
@@ -129,6 +131,7 @@ export class GroupStore {
     if (typeof vias === 'object' && vias !== null && !Array.isArray(vias)) {
       this.vias = Object.fromEntries(Object.entries(vias).filter(([, url]) => typeof url === 'string')) as Record<string, string>;
     }
+    this.presence = new GroupPresence(this);
     const spent = core.journal.getSetting(SPENT_SETTING);
     if (typeof spent === 'object' && spent !== null && !Array.isArray(spent)) {
       const now = Date.now();
@@ -168,26 +171,7 @@ export class GroupStore {
   }
 
   view(principal: Principal, device?: string): Group | null {
-    const roster = this.roster;
-    if (roster === null) return null;
-    const devices: GroupDevice[] = [
-      ...liveDeviceKeys(roster).map((entry) => ({ id: entry.id, name: entry.name, role: entry.role, by: entry.admit.by, addedAt: entry.at })),
-      // A pairing of the older kind whose key has not come over yet.
-      ...liveDevices(roster)
-        .filter((entry) => !liveDeviceKeys(roster).some((keyed) => keyed.legacy?.includes(entry.id)))
-        .map((entry) => ({ id: entry.id, name: entry.name, role: entry.role, by: homeOf(entry.id), legacy: true as const })),
-    ];
-    return {
-      id: roster.id,
-      name: roster.name,
-      self: this.selfId(),
-      cores: liveCores(roster).map((core) => ({ coreId: core.coreId, name: core.name, ...(core.os ? { os: core.os } : {}), addresses: reachOf(roster, core), epoch: core.epoch })),
-      // Who else is in the group is the owner's to read; a device sees itself.
-      devices: principal === 'owner' ? devices : devices.filter((entry) => entry.id === device),
-      ...(device === undefined ? {} : { device }),
-      // A home that left the group is no home: the others keep their own settings.
-      ...Object.fromEntries((['settingsHome', 'botsHome'] as const).flatMap((role) => (liveRole(roster, role) === null ? [] : [[role, liveRole(roster, role)]]))),
-    };
+    return this.presence.view(principal, device);
   }
   // -- What the rest of the core reads off the roster.
 
@@ -523,6 +507,7 @@ export class GroupStore {
     if (theirs.id !== this.roster.id) throw refused('this machine belongs to another group');
     this.absorb(theirs);
     if (this.roster === null) return { left: true };
+    if (!this.#closed && liveCores(this.roster).some(core => core.coreId === peer.coreId)) this.presence.memberSeen(peer.coreId);
     if (digestOf(this.roster) === digestOf(theirs)) this.#acked.set(peer.coreId, digestOf(theirs));
     // A restarted member may have pre-admission relay copies even when its roster is current.
     if (liveCores(this.roster).some(core => core.coreId === peer.coreId) && this.core.contacts.list().some(contact => this.core.contacts.members.holdersOf(contact.coreId).includes(peer.coreId))) this.core.contacts.members.mark([peer.coreId]);
@@ -561,6 +546,7 @@ export class GroupStore {
     let theirs: Roster;
     try { theirs = checkRoster(reply?.roster); } catch { return; }
     if (theirs.id !== this.roster.id) return;
+    this.presence.memberSeen(entry.coreId);
     this.absorb(theirs);
     if (this.roster !== null && digestOf(this.roster) === digestOf(theirs)) this.#acked.set(entry.coreId, digestOf(theirs));
   }
@@ -635,6 +621,7 @@ export class GroupStore {
     this.#acked.clear();
     this.backoff.clear();
     this.#good.clear();
+    this.presence.clear();
     this.invites.clear();
     this.#reconcile();
     this.#disarm();

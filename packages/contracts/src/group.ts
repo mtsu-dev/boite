@@ -23,6 +23,8 @@ export interface GroupCore {
    * still lists the old admission, from the machine having come back.
    */
   epoch: number;
+  /** The answering core's most recent verified contact with this member. */
+  lastSeenAt?: Timestamp;
 }
 
 /**
@@ -40,6 +42,10 @@ export interface GroupDevice {
   by?: string;
   /** When it was admitted, as the admitting member's clock said. */
   addedAt?: Timestamp;
+  /** The most recent activity recorded by the core that answered. */
+  lastSeenAt?: Timestamp;
+  /** The device has a live connection to the core that answered. */
+  online?: boolean;
   /** A pairing of the older kind, one key per member: it moves to a device key the next time it connects. */
   legacy?: true;
 }

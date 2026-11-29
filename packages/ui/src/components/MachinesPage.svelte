@@ -14,12 +14,13 @@
   import { store as primary } from '../lib/store.svelte';
   import { confirm } from '../lib/confirm.svelte';
   import { fill, strings } from '../lib/strings';
+  import { relativeTime } from '../lib/format';
   import MachineIcon from './MachineIcon.svelte';
   import GroupCard from './GroupCard.svelte';
   import MainMachine from './MainMachine.svelte';
   import UpdatesCard from './UpdatesCard.svelte';
   import { appUpdater, showAppUpdateUi } from '../lib/app-update.svelte';
-  import { machineUpdateFailure, machineUpdateState, type MachineUpdates, type MachineUpdateState } from '../lib/machine-updates';
+  import { machineUpdateFailures, machineUpdateState, type MachineUpdates, type MachineUpdateState } from '../lib/machine-updates';
   import PairMachine from './PairMachine.svelte';
   import MachineReconnect from './MachineReconnect.svelte';
   import WindowAllowlistCard from './WindowAllowlistCard.svelte';
@@ -89,6 +90,9 @@
   const away = (machine: Machine): 'offline' | 'lost' | null => {
     if (machine.store.pairingRequired) return null;
     const health = machineHealth(machine, workspace.active);
+    const coreId = GroupLinks.coreOf(machine);
+    const route = coreId === undefined ? undefined : workspace.groups.states[coreId];
+    if (health === 'connecting' && (route === 'unreachable' || route === 'insecure')) return 'offline';
     return health === 'offline' || health === 'lost' ? health : null;
   };
 
@@ -98,9 +102,11 @@
     const store = machine.store;
     if (store.connection !== 'ready') return null;
     return {
-      server: store.localCore ? null : store.serverUpdater.busy ? { phase: 'checking' } : store.serverUpdater.snapshot,
+      server: store.localCore ? null : store.serverUpdater.busy ? { phase: 'checking' }
+        : store.serverUpdater.error ? { phase: 'error', error: store.serverUpdater.error } : store.serverUpdater.snapshot,
       // Another machine's desktop app counts once its window reports it, where it can be updated from here.
-      app: store.localCore ? (showAppUpdateUi() ? appUpdater.snapshot : null) : store.core?.os === 'windows' ? (store.serverUpdater.desktopFailure ? { phase: 'error', error: store.serverUpdater.desktopFailure.message } : store.serverUpdater.desktop) : null,
+      app: store.localCore ? (showAppUpdateUi() && appUpdater.snapshot.phase !== 'error' ? appUpdater.snapshot : null)
+        : store.core?.os === 'windows' ? (store.serverUpdater.desktopFailure ? { phase: 'error', error: store.serverUpdater.desktopFailure.message } : store.serverUpdater.desktop) : null,
       agents: store.owner ? store.harnessUpdates : []
     };
   }
@@ -193,9 +199,14 @@
     <ul class="machines">
       {#each machinesOf(owner) as machine (machine.id)}
         {@const coreId = GroupLinks.coreOf(machine)}
+        {@const group = owner.group}
+        {@const member = group?.cores.find(core => core.coreId === coreId)}
+        {@const lastSeenAt = member && group ? workspace.groups.lastSeen(group.id, member) : undefined}
+        {@const findingRoute = coreId !== undefined && workspace.groups.states[coreId] === 'connecting'}
         {@const readings = updates(machine)}
         {@const state = readings && machineUpdateState(readings)}
-        {@const failure = readings && machineUpdateFailure(readings)}
+        {@const failures = readings ? machineUpdateFailures(readings) : []}
+        {@const failure = failures[0]}
         {@const failureLabel = failure?.source === 'agent' && failure.phase ? strings.machines.updatePhaseFailed[failure.phase] : strings.machines.updateFailed}
         {@const gone = away(machine) !== null}
         {@const carrier = GroupLinks.carrier(machine, workspace.machines)}
@@ -224,7 +235,8 @@
               </span>
               <span class="meta" title={machine.store.localCore ? undefined : carrier !== undefined ? fill(strings.group.through, { machine: machineName(carrier) }) : machine.id}>
                 <span class="dot" class:ready={machine.store.connection === 'ready'} aria-hidden="true"></span>
-                <span class="status ui-label" class:ready={machine.store.connection === 'ready'} data-testid="machine-card-status">{machine.store.pairingRequired ? strings.mobile.pairingRequired : gone ? fill(strings.machines.offlineLine, { machine: machineName(machine) }) : carrier !== undefined && machine.store.connection === 'ready' ? fill(strings.group.relayed, { machine: machineName(carrier) }) : strings.connection[machine.store.connection]}</span>
+                <span class="status ui-label" class:ready={machine.store.connection === 'ready'} data-testid="machine-card-status">{machine.store.pairingRequired ? strings.mobile.pairingRequired : findingRoute && machine.store.connection !== 'ready' ? strings.group.connecting : gone ? fill(strings.machines.offlineLine, { machine: machineName(machine) }) : carrier !== undefined && machine.store.connection === 'ready' ? fill(strings.group.relayed, { machine: machineName(carrier) }) : strings.connection[machine.store.connection]}</span>
+                {#if gone && !findingRoute && lastSeenAt !== undefined}<time class="last-seen" datetime={new Date(lastSeenAt).toISOString()}>{fill(strings.group.memberLastSeen, { date: relativeTime(lastSeenAt) })}</time>{/if}
                 {#if machine.store.connection === 'ready' && machine.store.core?.version && machine.store.core.version !== headVersion}<span class="version" data-testid="machine-version">{machine.store.core.version}</span>{/if}
                 <!-- A current machine shows a quiet check, its words for a screen reader: the card above already says
                      "Up to date", and a word on every row repeated it. Other states say themselves. -->
@@ -268,9 +280,14 @@
               </div>
             </div>
           </div>
-          {#if failure}
-            <p class="error" data-testid="machine-update-failure">{failure.source === 'agent' ? failure.name : strings.machines.updateSource[failure.source]}{failure.reason ? ` · ${failure.reason}` : ''}</p>
-          {/if}
+          {#each failures as failure}
+            <div class="error update-failure" role="alert" data-testid="machine-update-failure">
+              <span>{failure.source === 'agent' ? failure.name : strings.machines.updateSource[failure.source]}{failure.reason ? ` · ${failure.reason}` : ''}</span>
+              {#if failure.source === 'server' && (machine.store.serverUpdater.error || !machine.store.serverUpdater.snapshot?.version)}
+                <button type="button" class="ghost small" disabled={machine.store.serverUpdater.busy} onclick={() => void machine.store.serverUpdater.load(true)}><span class="ui-label">{strings.common.retry}</span></button>
+              {/if}
+            </div>
+          {/each}
           {#if mobile && machine.store.pairingRequired && (machine.store.error === strings.errors.unpaired || machine.store.error === strings.errors.revoked)}
             <p class="pair-hint">{strings.mobile.pairInstalled}</p>
           <!-- A thread's failure carries the thread's title, never its cause: say it is a thread, and open it. -->
@@ -425,7 +442,9 @@
     min-width: 0;
   }
   .version::before,
+  .last-seen::before,
   .updates::before { content: '·'; margin-right: 6px; color: var(--color-subtle); font-family: var(--font-sans); }
+  .update-failure { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
   /* Out of reach: still named and still removable, its state the words a project card's head says ("Builder is
      offline", MachineOffline.svelte) after the status grammar's grey dot, Reconnect among the row's actions. */
   .away .logo { opacity: 0.5; }
@@ -482,6 +501,7 @@
     .identity { flex: 1 1 140px; }
     .meta { flex-wrap: wrap; gap: 2px 10px; }
     .version::before,
+    .last-seen::before,
     .updates::before { content: none; }
     .actions {
       order: 3;
