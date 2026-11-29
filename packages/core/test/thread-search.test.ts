@@ -4,12 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RpcErrorCode, type Message } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
-import { createMessageSearch, refreshStreamMessageSearch, searchThreadMessages } from '../src/journal/message-search.ts';
+import { backfillMessageSearchOnce, createMessageSearch, refreshStreamMessageSearch, SEARCH_BACKFILL, searchThreadMessages } from '../src/journal/message-search.ts';
 import { copyStoredParts } from '../src/journal/stream-buffer.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 let core: TestCore | undefined;
 afterEach(async () => { await core?.stop(); core = undefined; });
+
+/** Runs the backfill to its end one message per batch, as the paced ticks would; returns the batches. */
+function backfill(journal: Journal): number {
+  let batches = 0;
+  while (backfillMessageSearchOnce(journal, 1)) batches++;
+  return batches;
+}
 
 function message(id: string, threadId: string, text: string, createdAt = 1): Message {
   return { id, threadId, turnId: 'search-turn', role: 'user', state: 'complete', createdAt, parts: [{ type: 'text', text }] };
@@ -37,6 +44,7 @@ test('schema 54 indexes old visible messages and tracks replacements, streamed t
     journal = new Journal(file);
     const search = (query: string) => searchThreadMessages(journal.db, query).map(hit => hit.messageId);
     expect(journal.schema).toEqual({ from: 53, to: 54 });
+    backfill(journal);
     expect(search('reparer panneau')).toEqual(['old']);
     expect(search('"réparer le panneau"')).toEqual(['old']);
     expect(search('"réparer panneau"')).toEqual([]);
@@ -210,6 +218,50 @@ test('threads.search keeps exact whole words ahead of many prefix hits and scans
   expect(journal.db.query("SELECT 1 FROM message_search_keys WHERE message_id = 'exact-planet'").get()).toBeNull();
 });
 
+test('schema 54 leaves the messages already written out of startup and indexes them after it, once each', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-search-backfill-'));
+  const file = join(dir, 'journal.db');
+  let journal = new Journal(file);
+  try {
+    journal.db.exec(`
+      DROP TRIGGER message_search_insert;
+      DROP TRIGGER message_search_update; DROP TRIGGER message_search_delete;
+      DROP TABLE IF EXISTS messages_fts_infix; DROP TABLE messages_fts; DROP TABLE message_search_keys;
+      PRAGMA user_version = 53;
+      INSERT INTO threads (id, title, provider_id, account_id, cwd, permission_mode, status, unread, archived, created_at, updated_at, incognito)
+        VALUES ('visible', 'Visible', 'echo', 'echo', '.', 'default', 'idle', 0, 0, 1, 1, 0);
+    `);
+    for (const id of ['a', 'b', 'c', 'd']) journal.putMessage(message(id, 'visible', `ancient comet ${id}`));
+    journal.close();
+    journal = new Journal(file);
+    // Search keeps one hit per thread: read the index itself.
+    const search = (word: string) => journal.db.query<{ id: string }, [string]>('SELECT k.message_id AS id FROM messages_fts JOIN message_search_keys k ON k.id = messages_fts.rowid WHERE messages_fts MATCH ? ORDER BY 1').all(word).map(row => row.id);
+    const indexed = () => journal.db.query<{ n: number }, []>('SELECT count(*) AS n FROM message_search_keys').get()!.n;
+    // Indexing every message inside the migration held a 14 GB journal's startup for 136 s.
+    expect(indexed()).toBe(0);
+    expect(journal.getSetting(SEARCH_BACKFILL)).toBe('');
+    // Written before the backfill reaches them: the triggers index these, and the backfill keeps their rows.
+    journal.putMessage(message('c', 'visible', 'rewritten nebula'));
+    journal.putMessage(message('e', 'visible', 'fresh comet'));
+    expect(backfillMessageSearchOnce(journal, 1)).toBe(true);
+    expect(search('comet')).toEqual(['a', 'e']);
+    // A restart resumes from the id kept in settings.
+    journal.close();
+    journal = new Journal(file);
+    expect(journal.getSetting(SEARCH_BACKFILL)).toBe('a');
+    expect(backfill(journal)).toBe(4);
+    expect(journal.getSetting(SEARCH_BACKFILL)).toBeUndefined();
+    expect(backfillMessageSearchOnce(journal, 10)).toBe(false);
+    expect(search('comet')).toEqual(['a', 'b', 'd', 'e']);
+    expect(search('nebula')).toEqual(['c']);
+    expect(indexed()).toBe(5);
+    expect(journal.db.query<{ n: number }, []>('SELECT count(*) AS n FROM messages_fts').get()!.n).toBe(5);
+  } finally {
+    journal.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('createMessageSearch falls back cleanly when SQLite lacks contentless_delete or trigram options', () => {
   const runFallback = (rejectPlainTrigram: boolean) => {
     const dir = mkdtempSync(join(tmpdir(), 'boite-search-fallback-'));
@@ -238,6 +290,7 @@ test('createMessageSearch falls back cleanly when SQLite lacks contentless_delet
       } finally {
         journal.db.exec = realExec;
       }
+      backfill(journal);
       const ftsSql = journal.db.query<{ sql: string }, []>("SELECT sql FROM sqlite_schema WHERE name = 'messages_fts'").get()?.sql ?? '';
       expect(ftsSql).not.toContain('contentless_delete');
       const infixRow = journal.db.query<{ sql: string }, []>("SELECT sql FROM sqlite_schema WHERE name = 'messages_fts_infix'").get();

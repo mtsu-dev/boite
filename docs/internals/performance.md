@@ -486,15 +486,26 @@ beyond their top four BM25 hits per pass. While a response streams,
 `refreshStreamMessageSearch` updates the message's FTS rows only on flushes
 where a text part changed, skipping tool and thinking deltas.
 
+Migration 54 creates the empty tables and their triggers only. The messages
+already in the journal are indexed after startup by
+`scheduleMessageSearchBackfill` (`journal/retention.ts`): 30 s after start, then
+one batch per 250 ms tick, sized by a `Pace` to about 40 ms, resumed from the
+last message id kept under the `message-search:indexed-through` setting. Search
+finds an old message once its batch has run; the triggers index every message
+written since the migration. Building the index inside the migration held
+startup for 136 s on a 14 GB journal (102,000 messages, 61,000 visible), past
+the 30 s health check of a server update, which then rolled back every time.
+
 `bun bench/message-search.ts` builds synthetic 120,000-message journals of
 ~900-byte messages (`125.3 MB` before migration 54, WAL truncated before and
-after; most of the +272 MB growth is the trigram index) and times migration 54
-plus representative queries. On 2026-11-27, Linux, Bun 1.4.2 (SQLite 3.53.2):
+after; most of the +272 MB growth is the trigram index), times migration 54,
+the backfill at its largest batch of 400 messages, and representative queries.
+On 2026-11-29, Linux, Bun 1.4.4:
 
-| Journal shape | Size after migration 54 | Migration 54 (blocking startup tx) | Common word (`deploy`) | Short + word (`the error`) | Substring (`ploy`) | Worst-case 3-pass (`test the build`) | Miss (`xyzzynotfound`) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 120,000 messages, 20 threads | 397.2 MB | 11.92 s | 162.5 ms | 188.4 ms | 170.9 ms | 170.9 ms (4 hits) | 0.8 ms |
-| 120,000 messages, 500 threads | 397.4 MB | 10.58 s | 203.9 ms | 368.5 ms | 325.0 ms | 123.3 ms (20 hits) | 1.6 ms |
+| Journal shape | Size after backfill | Migration 54 | Backfill, all batches | Longest batch of 400 | Common word (`deploy`) | Short + word (`the error`) | Substring (`ploy`) | Worst-case 3-pass (`test the build`) | Miss (`xyzzynotfound`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 120,000 messages, 20 threads | 396.8 MB | 9 ms | 34.2 s | 396 ms | 237.2 ms | 349.9 ms | 225.4 ms | 257.1 ms (4 hits) | 1.0 ms |
+| 120,000 messages, 500 threads | 397.0 MB | 11 ms | 40.9 s | 749 ms | 220.9 ms | 246.0 ms | 232.1 ms | 132.9 ms (20 hits) | 1.1 ms |
 
 ## Local and remote connections
 

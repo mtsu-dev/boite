@@ -19,7 +19,7 @@ import { Bus } from './bus.ts';
 import { shutdownDrivers } from './drivers/index.ts';
 import { ImportStore } from './imports.ts';
 import { Journal } from './journal.ts';
-import { scheduleEventRetention, scheduleInlineValueMoves } from './journal/retention.ts';
+import { scheduleEventRetention, scheduleInlineValueMoves, scheduleMessageSearchBackfill } from './journal/retention.ts';
 import { KeybindingStore } from './keybindings.ts';
 import { DiagnosticLogs, type ThreadIdentity } from './logs.ts';
 import { Diagnostics } from './diagnostics.ts';
@@ -419,6 +419,7 @@ export class Core {
     eraseIncognitoRoot(this.dataDir, (message) => console.error(message));
     this.#stopRetention = scheduleEventRetention(this.journal, (message) => this.log('error', message));
     this.#stopMoves = scheduleInlineValueMoves(this.journal, (message) => this.log('error', message));
+    this.#stopSearchBackfill = scheduleMessageSearchBackfill(this.journal, (message) => this.log('error', message));
     this.router = new Router();
     this.settings = new SettingsStore(this);
     this.settings.seedAgentDefaults(journalExisted);
@@ -661,6 +662,7 @@ export class Core {
 
   #stopRetention: () => void;
   #stopMoves: () => void;
+  #stopSearchBackfill: () => void;
   #stopDeletionRetention: () => void;
   #stopDoneRetention: () => Promise<void>;
   #stopTranscripts: () => Promise<void>;
@@ -750,6 +752,7 @@ export class Core {
     this.fileTickets.forgetAll();
     this.#stopRetention();
     this.#stopMoves();
+    this.#stopSearchBackfill();
     this.#stopDeletionRetention();
     await this.stopArtifactRetention();
     if (!this.journal.isClosed()) {
