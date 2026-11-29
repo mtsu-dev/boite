@@ -88,8 +88,11 @@ button to `https://mtsu.dev/projects/boite`, all under Discord application
 | Build | `name` and `large_text` | `large_image` |
 | --- | --- | --- |
 | Release | Boite | the art asset `boite` uploaded to the application |
-| Nightly | Boite Nightly | `icons-nightly/128x128@2x.png` on raw.githubusercontent.com |
+| Nightly | boite (de nuit) | `icons-nightly/128x128@2x.png` on raw.githubusercontent.com |
 | Dev | Boite Dev | `icons-dev/128x128@2x.png` on raw.githubusercontent.com |
+
+Each name is the one the build's window title and tray show
+([Desktop updates](updates.md)): a Nightly is boite (de nuit), in lowercase.
 
 The two URLs point at commit `69fb0766` of `mtsu-dev/boite`, so moving the
 icons in the repo cannot break them. Discord fetches an HTTPS `large_image`

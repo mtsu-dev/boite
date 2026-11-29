@@ -93,8 +93,8 @@ test('one activity reaches Discord and a second chat app side by side, paced, th
   expect(discord.frames[0]).toEqual({ op: Op.Handshake, payload: { v: 1, client_id: '1234' } });
   expect(discord.activities()[0]).toEqual({
     // A Nightly core says so, with the night icon: the heading and the logo follow the build.
-    type: 0, name: 'Boite Nightly', details: 'Working on boite', state: '2 agents · Opus 5.5', timestamps: { start: 1_700_000_000_000 },
-    assets: { large_image: PRESENCE_BRANDS.nightly.image, large_text: 'Boite Nightly' }, buttons: [{ label: 'Get Boite', url: PRESENCE_LINK }],
+    type: 0, name: 'boite (de nuit)', details: 'Working on boite', state: '2 agents · Opus 5.5', timestamps: { start: 1_700_000_000_000 },
+    assets: { large_image: PRESENCE_BRANDS.nightly.image, large_text: 'boite (de nuit)' }, buttons: [{ label: 'Get Boite', url: PRESENCE_LINK }],
   });
   await waitFor(() => presence.status().targets.length === 2);
   expect(presence.status().targets.sort((a, b) => a.socket.localeCompare(b.socket))).toEqual([{ socket: 'discord-ipc-0', user: 'Ada' }, { socket: 'discord-ipc-1', user: null }]);
