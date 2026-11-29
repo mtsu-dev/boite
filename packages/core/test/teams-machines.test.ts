@@ -7,6 +7,7 @@ import { AGENT_ENV } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import type { CoreClient } from '../src/client.ts';
 import { PeerRefusal } from '../src/coordination-wire.ts';
+import type { Roster } from '../src/group/roster.ts';
 import { answerPostId } from '../src/teams/snapshots.ts';
 import { makeAgent, scripted, settled, turnsOf, type Answer } from './agent-fixture.ts';
 import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -467,8 +468,17 @@ test('a move a Release holder refuses waits in the outbox and reaches it once it
   expect(away.core.journal.db.query("SELECT 1 FROM team_outbox WHERE operation = 'team.moved'").get()).not.toBeNull();
   await release.stop();
 
+  const advertised: string[] = [];
+  const receive = away.core.group.receive.bind(away.core.group);
+  away.core.group.receive = (peer, payload) => {
+    const from = (payload as Roster).cores.find(entry => entry.coreId === peer.coreId);
+    advertised.push(...(from?.addresses ?? []));
+    return receive(peer, payload);
+  };
   const reopened = await versioned(NIGHTLY, release);
   // The holder speaks again: what waited for it goes now.
   away.core.teams.peers.heard(coreIdOf(reopened));
   await waitFor(() => reopened.core.teams.get(team.id)?.members.find(member => member.botId === bob.agent.id)?.coreId === coreIdOf(reopened));
+  await waitFor(() => advertised.includes(reopened.url));
+  expect(advertised).not.toContain('http://127.0.0.1:0');
 });

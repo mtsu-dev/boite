@@ -6,7 +6,7 @@ import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { SessionNotification } from '@agentclientprotocol/sdk/unstable';
-import type { ComposerRecord, ImageAttachment, MessagePart, PermissionMode, RpcEvents, Settings } from '@boite/contracts';
+import type { ComposerRecord, ImageAttachment, MessagePart, PermissionMode, RpcEvents, Settings, WorkflowRun } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { hasComposerResult } from '../src/delegation/composer-results.ts';
 import { createAcpDriver } from '../src/drivers/acp.ts';
@@ -1364,8 +1364,21 @@ async function acpWorkflowStep(client: CoreClient, worktree = false): Promise<{ 
   const run = await client.call('workflows.start', { threadId: rootId, requestId: 'acp-workflow', plan: {
     name: 'ACP workflow', steps: [{ id: 'step', profile: 'acp', task: 'First attempt [internal]', worktree }],
   } });
-  await waitFor(() => h.core.workflows.get(rootId, run.id).status === 'failed');
-  const threadId = h.core.workflows.get(rootId, run.id).nodes[0]!.instances[0]!.threadId!;
+  // Settlement may already have committed by the time the start reply arrives.
+  let settled = h.core.workflows.get(rootId, run.id);
+  if (settled.finishedAt === null) {
+    const finished = Promise.withResolvers<WorkflowRun>();
+    const off = h.core.bus.onCommitted((name, payload) => {
+      if (name !== 'workflows.changed') return;
+      const change = payload as RpcEvents['workflows.changed'];
+      if (change.threadId !== rootId || change.runId !== run.id) return;
+      const current = h.core.workflows.get(rootId, run.id);
+      if (current.finishedAt !== null) finished.resolve(current);
+    });
+    try { settled = await finished.promise; } finally { off(); }
+  }
+  expect(settled.status).toBe('failed');
+  const threadId = settled.nodes[0]!.instances[0]!.threadId!;
   if (worktree) {
     // An explicit follow-up opens the managed checkout before starting ACP.
     await h.core.delegation.worktrees.enter(threadId);
