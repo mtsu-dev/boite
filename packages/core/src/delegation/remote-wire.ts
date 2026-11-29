@@ -8,8 +8,8 @@ export interface WireRoute { providerId: string; model: string | null; effort: s
 
 /** What the caller's machine sends with `delegation.start`. */
 export interface Start {
-  /** `incognito`: the parent is an incognito conversation; its child here keeps its work out of what others see. Absent from an older caller. */
-  parent: { threadId: string; title: string; projectId: string; project: string; incognito?: true };
+  /** `incognito`: whether the parent is an incognito conversation, whose child here keeps its work out of what others see. Absent from an older caller, which could not say. */
+  parent: { threadId: string; title: string; projectId: string; project: string; incognito?: boolean };
   requestId: string;
   /** The caller's fingerprint of the spawn: the same request id with another one is refused. */
   fingerprint: string;
@@ -86,7 +86,7 @@ export interface RemoteChild {
 }
 
 /** The member's link from a child here to its parent on another machine. `stop`: the number of the last stop applied to it. */
-export interface ParentLink { coreId: string; machine: string; parentId: string; title: string; projectId: string; project: string; requestId: string; fingerprint: string; at: number; stop?: number; workflowStop?: { seq: number; turnId: string }; incognito?: true }
+export interface ParentLink { coreId: string; machine: string; parentId: string; title: string; projectId: string; project: string; requestId: string; fingerprint: string; at: number; stop?: number; workflowStop?: { seq: number; turnId: string }; incognito?: boolean }
 
 export function stopSequence(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) throw invalidParams(`${field}: expected the stop's number`);
@@ -155,7 +155,7 @@ export function checkStart(value: unknown): Start {
   if (typeof raw.worktree !== 'boolean') throw invalidParams('delegation.start.worktree: expected true or false');
   if (typeof raw.permissionMode !== 'string' || !(PERMISSION_MODES as readonly string[]).includes(raw.permissionMode)) throw invalidParams(`delegation.start.permissionMode: expected ${PERMISSION_MODES.join(', ')}`);
   if (route.strict !== undefined && route.strict !== true) throw invalidParams('delegation.start.route.strict: expected true or absent');
-  if (parent.incognito !== undefined && parent.incognito !== true) throw invalidParams('delegation.start.parent.incognito: expected true or absent');
+  if (parent.incognito !== undefined && typeof parent.incognito !== 'boolean') throw invalidParams('delegation.start.parent.incognito: expected true, false or absent');
   const context = raw.context;
   if (context !== undefined && (context === null || (typeof context !== 'string' && typeof context !== 'object') || Array.isArray(context))) throw invalidParams('delegation.start.context: expected a preset or a context request');
   return {
@@ -164,7 +164,7 @@ export function checkStart(value: unknown): Start {
       title: text(parent.title, 'delegation.start.parent.title', 200),
       projectId: typeof parent.projectId === 'string' ? parent.projectId.slice(0, 128) : '',
       project: typeof parent.project === 'string' ? parent.project.slice(0, 200) : '',
-      ...(parent.incognito === true ? { incognito: true as const } : {}),
+      ...(typeof parent.incognito === 'boolean' ? { incognito: parent.incognito } : {}),
     },
     requestId: text(raw.requestId, 'delegation.start.requestId', 128),
     fingerprint: text(raw.fingerprint, 'delegation.start.fingerprint', 128),

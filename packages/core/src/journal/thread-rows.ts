@@ -3,6 +3,12 @@ import type { ThreadSummary } from '@boite/contracts';
 import { toThread, type ThreadRow } from './rows.ts';
 import { writeThreadUsage } from './usage-slots.ts';
 
+/**
+ * Whether a `remote-parent:` link (`delegation/remote.ts`), read as `value`,
+ * names a private parent: one that said it is incognito, or an older caller
+ * that could not say, so an unknown lineage stays out of what others see.
+ */
+export const PRIVATE_REMOTE_LINK = "json_extract(value, '$.incognito') IS NOT 0";
 export const REMOVED_PROJECTS = 'SELECT id FROM projects WHERE removed_at IS NOT NULL';
 export const VISIBLE_THREAD_ROWS = `FROM threads WHERE id NOT IN (SELECT thread_id FROM thread_deletions)
   AND (project_id IS NULL OR project_id NOT IN (${REMOVED_PROJECTS}))`;
@@ -11,7 +17,7 @@ export const VISIBLE_THREAD_ROWS = `FROM threads WHERE id NOT IN (SELECT thread_
 export const VISIBLE_THREADS = `SELECT *,
   EXISTS (SELECT 1 FROM threads parent WHERE parent.id = threads.parent_thread_id AND parent.agent_session_id IS NOT NULL) AS parent_is_bot,
   (EXISTS (SELECT 1 FROM threads parent WHERE parent.id = threads.parent_thread_id AND parent.incognito = 1)
-    OR EXISTS (SELECT 1 FROM settings WHERE key = 'remote-parent:' || threads.id AND json_extract(value, '$.incognito') = 1)) AS incognito_parent,
+    OR EXISTS (SELECT 1 FROM settings WHERE key = 'remote-parent:' || threads.id AND ${PRIVATE_REMOTE_LINK})) AS incognito_parent,
   (SELECT MAX(created_at) FROM messages WHERE thread_id = threads.id AND role = 'user') AS last_user_message_at
   ${VISIBLE_THREAD_ROWS}`;
 

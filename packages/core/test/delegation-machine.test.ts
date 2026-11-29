@@ -95,6 +95,8 @@ test('a parent row counts its remote subagent before opening the conversation an
   // On the machine that runs it, the child says it is a subagent though no local thread is its parent.
   const there = await pcOwner.call('threads.list', {});
   expect(there.find(row => row.id === child.thread.id)).toMatchObject({ remoteParent: true });
+  // Its parent said it is not private: it counts in what others see.
+  expect(there.find(row => row.id === child.thread.id)?.incognitoParent).toBeUndefined();
   expect(there.filter(row => row.remoteParent).length).toBe(1);
   expect(threadState(parent, children)).toBe('delegating');
   expect(children).toEqual({ count: 1, asking: 0, since: desk.core.delegation.remote.members(threadId)[0]!.thread.runningSince ?? null });
@@ -132,10 +134,32 @@ test('the subagents of an incognito conversation, here and on another machine, a
   const edges = [Date.now() - 60_000, Date.now() + 60_000];
   const history = await pcOwner.call('usage.history', { edges });
   expect([history.rows.reduce((sum, row) => sum + row.usage.inputTokens + row.usage.outputTokens, 0), history.incognito?.inputTokens, history.incognito?.outputTokens]).toEqual([120, 100, 20]);
+  // It cannot start a workflow whose steps would escape that lineage.
+  expect(await thrown(pcOwner.call('workflows.start', { threadId: remote.thread.id, requestId: 'private-steps', plan: { name: 'Steps', steps: [{ id: 'one', task: 'Echo' }] } }))).toThrow('cannot start a workflow');
   // Purged from that machine's trash, it leaves no anonymous usage behind either.
   pc.core.journal.deleteThreads([remote.thread.id], { keepUsage: true });
   expect((await pcOwner.call('usage.history', { edges })).rows).toEqual([]);
   held.get(local.thread.id)!();
+});
+
+test('a subagent started by an older caller, which cannot say whether its parent is private, stays out of what others see', async () => {
+  const { held } = answering();
+  const { desk, pcOwner, spawn } = await setup();
+  const request = desk.core.coordination.request.bind(desk.core.coordination);
+  desk.core.coordination.request = ((peer, operation, payload) => {
+    if (operation !== 'delegation.start') return request(peer, operation, payload);
+    const start = payload as { parent: Record<string, unknown> };
+    const { incognito: _said, ...parent } = start.parent;
+    return request(peer, operation, { ...start, parent });
+  }) as typeof desk.core.coordination.request;
+  const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+  await waitFor(() => held.has(child.thread.id));
+  expect((await pcOwner.call('threads.list', {})).find(row => row.id === child.thread.id)).toMatchObject({ remoteParent: true, incognitoParent: true });
+  const finished = pcOwner.next('turn.finished', event => event.threadId === child.thread.id, 10000);
+  held.get(child.thread.id)!({ status: 'done', sessionId: null, usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null } });
+  await finished;
+  const history = await pcOwner.call('usage.history', { edges: [Date.now() - 60_000, Date.now() + 60_000] });
+  expect(history.incognito?.inputTokens).toBe(100);
 });
 
 test('remote child questions update the parent question summary and clear after another client answers', async () => {

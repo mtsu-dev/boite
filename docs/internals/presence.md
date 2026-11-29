@@ -118,7 +118,8 @@ with `experimentRefusal` and still accepts a clear.
 archived ones left out. A subagent of an incognito conversation is stored
 like any thread, here or on the machine that runs it; the core marks it
 `incognitoParent` from its parent row or from the `incognito` its remote
-parent sent in `delegation.start`. A thread with a `parentThreadId` counts as a sub agent, and so does one
+parent sent in `delegation.start`; a child started by an older caller,
+which sends no such flag, is treated as private. A thread with a `parentThreadId` counts as a sub agent, and so does one
 whose parent is on another machine of the group (`remoteParent`, set by
 `threads.list` from the delegation ledger):
 

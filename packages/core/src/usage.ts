@@ -4,7 +4,7 @@ import type { Core } from './core.ts';
 import { invalidParams, notFound } from './errors.ts';
 import { turnRoute, turnSums, usageGroups, type UsageGroup, type UsageSumRow, type UsageSums, type UsageThreadRow } from './journal/usage-sums.ts';
 import { addSums } from './journal/usage-slots.ts';
-import { VISIBLE_THREAD_ROWS } from './journal/thread-rows.ts';
+import { PRIVATE_REMOTE_LINK, VISIBLE_THREAD_ROWS } from './journal/thread-rows.ts';
 import { priceUsage, pricingStatus } from './pricing/index.ts';
 
 /** A year of days plus the closing edge. */
@@ -356,7 +356,7 @@ export function usageHistory(core: Core, edges: number[], providerId?: ProviderI
 function incognitoThreads(core: Core): Set<ThreadId> {
   const rows = core.journal.db.query(`WITH RECURSIVE tree(id) AS (
       SELECT id FROM threads WHERE incognito = 1
-      UNION SELECT substr(key, length('remote-parent:') + 1) FROM settings WHERE key LIKE 'remote-parent:%' AND json_extract(value, '$.incognito') = 1
+      UNION SELECT substr(key, length('remote-parent:') + 1) FROM settings WHERE key LIKE 'remote-parent:%' AND ${PRIVATE_REMOTE_LINK}
       UNION SELECT c.id FROM threads c JOIN tree ON c.parent_thread_id = tree.id
       UNION SELECT s.thread_id FROM workflow_runs r JOIN tree ON r.root_id = tree.id JOIN workflow_steps s ON s.run_id = r.id
     ) SELECT id FROM tree`).all() as { id: string }[];

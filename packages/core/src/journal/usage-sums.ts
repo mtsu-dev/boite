@@ -1,5 +1,6 @@
 import type { Database, SQLQueryBindings } from 'bun:sqlite';
 import { addRemovedUsage, addSums, usageBySlots } from './usage-slots.ts';
+import { PRIVATE_REMOTE_LINK } from './thread-rows.ts';
 
 /** What `usageByBucket` and `usageByThread` sum over a group of finished turns. */
 export interface UsageSums {
@@ -106,7 +107,7 @@ export function keepRemovedTurnUsage(db: Database, threadIds: readonly string[])
      WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.finished_at IS NOT NULL
        AND COALESCE(th.incognito, 0) = 0
        AND NOT EXISTS (SELECT 1 FROM threads p WHERE p.id = th.parent_thread_id AND p.incognito = 1)
-       AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = 'remote-parent:' || t.thread_id AND json_extract(s.value, '$.incognito') = 1)`;
+       AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'remote-parent:' || t.thread_id AND ${PRIVATE_REMOTE_LINK})`;
   db.query(`INSERT INTO removed_turn_usage (finished_at, provider_id, model, usage) SELECT t.finished_at, ${TURN_ROUTE}, t.usage ${kept}`).run(JSON.stringify(threadIds));
   // The slots count the copies as a removed turn: under no project. The caller takes back the turns' own shares as it erases them.
   addRemovedUsage(db, `SELECT t.finished_at AS f, t.usage AS u, t.execution AS e, NULL AS pid, th.provider_id AS tp, th.model AS tm ${kept}`, JSON.stringify(threadIds));
