@@ -53,7 +53,8 @@ function fakeProc(dataDir: string) {
   return proc;
 }
 
-test('a sandbox bound before a rollback is found on the data moved aside, named by its thread, with the live path it stood for', async () => {
+// The scanner reads Linux's /proc with POSIX paths; only Linux wires it.
+test.skipIf(process.platform === 'win32')('a sandbox bound before a rollback is found on the data moved aside, named by its thread, with the live path it stood for', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'boite stale-')));
   const dataDir = join(root, 'boite2');
   mkdirSync(dataDir);
