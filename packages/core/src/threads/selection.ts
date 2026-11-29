@@ -1,9 +1,10 @@
+import { join } from 'node:path';
 import { resolveModelSelection } from '@boite/contracts';
 import type { AccountId, AgentProfile, AgentSelection, ModelInfo, Protocol, ProviderDescriptor, Thread } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { antigravityVariant } from '../drivers/acp/antigravity-catalog.ts';
 import { isAntigravity } from '../drivers/antigravity.ts';
-import { agentEnv as piLaunchEnv, modelsFileStamp, piAgentDir, piAgentDirFollowsCwd, sessionDirOf } from '../drivers/pi/mapping.ts';
+import { agentEnv as piLaunchEnv, piAgentDir, piAgentDirFollowsCwd, sessionDirOf } from '../drivers/pi/mapping.ts';
 import { AGENT_OWN_MODEL } from '../drivers/pi/protocol.ts';
 import { piModelOf } from '../drivers/pi/models.ts';
 import { sessionModelOf } from '../drivers/pi/session-model.ts';
@@ -15,9 +16,6 @@ import { DISK_VIEW, type FileView } from '../file-view.ts';
 import { diskView } from './checkpoint-files.ts';
 import { profileFor } from '../providers/resolve.ts';
 import { readSavedCatalog } from '../providers/saved-catalogs.ts';
-
-/** More than one kernel tick (4 ms at 250 Hz), the most a file's write time trails the clock that stamped it. */
-const MODELS_FILE_TICK_MS = 20;
 
 /** The protocols whose models come from the agent, not from the descriptor. */
 export const PROBED_PROTOCOLS: readonly Protocol[] = ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi'];
@@ -94,20 +92,20 @@ export function imageInputModel(
   // models, so neither its model nor its catalog tells this folder's, for a named model, a resumed session or a new one.
   const env = account ? piLaunchEnv(core.accounts.profileEnv(account, provider)) : null;
   if (env && piAgentDirFollowsCwd(env)) return undefined;
-  // A `models.json` written since the account's last probe may give a text-only model images, which pi reads as it
-  // starts: until a probe reads that file, pi alone tells. The kernel stamps a write from its coarse clock, a tick
-  // behind `Date.now()`, so a write just after a probe can read as older than it: `MODELS_FILE_TICK_MS` covers that.
+  // The folder's files, read for pi only: the disk as an edit or a send finds it, links left to pi.
+  const view = env && cwd ? files ?? diskView(cwd) : DISK_VIEW;
+  // pi reads each model's inputs from `models.json` as it starts. One written, replaced or removed since the account's
+  // last probe no longer matches the saved list (`readSavedCatalog`), and an edit's restore may put back another in a
+  // configuration folder inside the project: until a probe reads that file, pi alone tells.
   const textOnly = (entry: ModelInfo | undefined) => {
     if (!env || entry?.images !== false) return entry;
-    const stamp = modelsFileStamp(piAgentDir(env, '/'));
-    const probedAt = readSavedCatalog(core, provider.id, accountId)?.probedAt;
-    return stamp !== null && (probedAt === undefined || stamp.mtimeMs > probedAt - MODELS_FILE_TICK_MS) ? undefined : entry;
+    const file = join(piAgentDir(env, cwd ?? '/'), 'models.json');
+    if (view.linked(file) || view.read(file) !== DISK_VIEW.read(file)) return undefined;
+    return readSavedCatalog(core, provider.id, accountId) === null ? undefined : entry;
   };
   const listed = (choice: string) => textOnly(held
     ? resolveModelSelection(probed === null ? provider.models : [...probed, ...provider.models.filter(entry => !probed.some(known => known.id === entry.id))], choice)?.model
     : (saved && resolveModelSelection(saved.models, choice)?.model) || selectionFor(provider, accountId, choice)?.model);
-  // The folder's files, read for pi only: the disk as an edit or a send finds it, links left to pi.
-  const view = env && cwd ? files ?? diskView(cwd) : DISK_VIEW;
   // The folder's own extensions may register any pair over the catalog's, a named one or the profile's included, for
   // a resumed session as for a new one.
   if (env && cwd && folderExtends(piAgentDir(env, cwd), cwd, launch, view)) return undefined;

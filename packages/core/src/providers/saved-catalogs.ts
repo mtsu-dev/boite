@@ -12,7 +12,8 @@ import { activeSubscriptionProxy, mergeProxyModels } from '../subscription-proxy
 
 import { antigravityCatalog } from '../drivers/acp/antigravity-catalog.ts';
 import { isAntigravity } from '../drivers/antigravity.ts';
-import { agentEnv as piLaunchEnv, configuredAgentDir } from '../drivers/pi/mapping.ts';
+import { isAbsolute } from 'node:path';
+import { agentEnv as piLaunchEnv, configuredAgentDir, modelsFileStamp } from '../drivers/pi/mapping.ts';
 
 const PREFIX = 'model-catalog:';
 
@@ -34,7 +35,7 @@ const keyOf = (providerId: ProviderId, accountId: AccountId): string => `${PREFI
  * What an agent's list depends on: its descriptor, the program that answers,
  * the gateway it goes through, the login and, for pi, the configuration folder
  * the driver starts it on (the core's own environment may name it, so a restart
- * can change it). Hashed, since the gateway settings name an address. Null when
+ * can change it) and the `models.json` there. Hashed, since the gateway settings name an address. Null when
  * the provider or the account is gone.
  */
 function contextOf(core: Core, providerId: ProviderId, accountId: AccountId): string | null {
@@ -43,8 +44,10 @@ function contextOf(core: Core, providerId: ProviderId, accountId: AccountId): st
   if (provider === undefined || account === null || account.providerId !== providerId) return null;
   const executable = core.providers.list().loaded.find(summary => summary.id === providerId)?.executable ?? null;
   const login = { status: account.status, identity: account.identity, isolationDir: account.isolationDir };
-  // Only pi's rows carry the folder: another protocol's saved list keeps the key it was saved under.
-  const piFolder = provider.protocol === 'pi' ? [configuredAgentDir(piLaunchEnv(core.accounts.profileEnv(account, provider)))] : [];
+  // Only pi's rows carry the folder: another protocol's saved list keeps the key it was saved under. pi reads each
+  // model's inputs from that folder's `models.json`, so the list holds only while that file, or its absence, does.
+  const folder = provider.protocol === 'pi' ? configuredAgentDir(piLaunchEnv(core.accounts.profileEnv(account, provider))) : null;
+  const piFolder = folder === null ? [] : [folder, isAbsolute(folder) ? modelsFileStamp(folder) : null];
   return createHash('sha256')
     .update(JSON.stringify([provider, executable, activeSubscriptionProxy(core, provider), login, ...piFolder]))
     .digest('base64url');

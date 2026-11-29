@@ -586,6 +586,11 @@ test('a text-only pi model refuses images on start and steer and still accepts f
   expect(await images()).toBe(true);
   await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
   expect(await images()).toBe(false);
+  // As does one removed: its overrides may be what made a built-in model text-only.
+  rmSync(join(agentDir, 'models.json'));
+  expect(await images()).toBe(true);
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+  expect(await images()).toBe(false);
 });
 
 test('input steered into a turn is checked against the model that turn runs on', async () => {
@@ -1151,6 +1156,26 @@ test('an edit with images reads the folder settings its cut would restore, under
   expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual({ defaultProvider: 'fake-b', defaultModel: 'plain' });
   expect(readFileSync(join(cwd, 'notes', 'draft.md'), 'utf8')).toBe('draft');
   expect(existsSync(join(cwd, '.pi', 'extensions'))).toBe(false);
+});
+
+test('an edit that restores the models.json of a configuration folder inside the project leaves the images to pi', async () => {
+  const client = await startCore();
+  const { dataDir, accountId } = await piAccount(client);
+  // A folder beside the core's data, which file checkpoints can snapshot.
+  const cwd = join(dataDir, 'workspace');
+  mkdirSync(cwd);
+  const project = await client.call('projects.add', { path: cwd, name: 'workspace' });
+  const threadId = (await client.call('threads.create', { projectId: project.id, providerId: 'pi-fake', accountId, model: 'fake-b/plain' })).id;
+  await client.call('threads.subscribe', { threadId });
+  const agentDir = join(cwd, '.pi-home');
+  process.env['PI_CODING_AGENT_DIR'] = agentDir;
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(agentDir, 'models.json'), '{"vision":true}');
+  expect((await (await startTurn(client, threadId, '[write .pi-home/models.json] {}')).finished).status).toBe('done');
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+  const [first] = (await client.call('threads.get', { threadId })).messages.filter(message => message.role === 'user');
+  await client.call('threads.rewind', { threadId, messageId: first!.id, images: true });
+  expect(readFileSync(join(agentDir, 'models.json'), 'utf8')).toBe('{"vision":true}');
 });
 
 test('a pi folder reached through a link leaves the model to pi, at a send and at an edit alike, and pi refuses the image', async () => {
@@ -2163,6 +2188,26 @@ describe('pi driver', () => {
     const launched = argvLines().filter((line) => !line.includes('sessionId= '));
     expect(launched).toHaveLength(2);
     expect(launched[1]).toContain('model=fake-b/plain provider=fake-b');
+    expect(fakeLog()).toContain('image image/png');
+  });
+
+  test('images reach a warm pi through a new process once its models.json changed, before any probe reads it', async () => {
+    const client = await startCore({ warmProcessMinutes: 5 });
+    const agentDir = join(harness!.dataDir, 'pi-agent');
+    process.env['PI_CODING_AGENT_DIR'] = agentDir;
+    mkdirSync(agentDir, { recursive: true });
+    const { projectId, accountId } = await piAccount(client);
+    await client.call('providers.probe', { providerId: 'pi-fake', accountId });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'pi-fake', accountId, title: 'edited', model: 'fake-b/plain' });
+    await client.call('threads.subscribe', { threadId });
+    await runTurn(client, threadId, 'first');
+    process.env['PI_FAKE_PLAIN_IMAGES'] = '1';
+    writeFileSync(join(agentDir, 'models.json'), '{}');
+    const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+    await client.call('turns.start', { threadId, prompt: 'Read this', attachments: [image] });
+    expect(await finished).toMatchObject({ status: 'done', error: null });
+    expect(argvLines().filter((line) => !line.includes('sessionId= '))).toHaveLength(2);
     expect(fakeLog()).toContain('image image/png');
   });
 
