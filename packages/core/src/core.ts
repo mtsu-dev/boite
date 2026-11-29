@@ -83,6 +83,7 @@ import { HookLedger } from './hooks.ts';
 import { TerminalStore } from './terminals.ts';
 import { KeptAgents } from './keeper/kept-agents.ts';
 import { openSecretVault } from './platform/secret-vault.ts';
+import { watchStaleDataBinds } from './stale-binds.ts';
 import type { SecretVault } from './platform/types.ts';
 import { SecretStore } from './secrets/store.ts';
 import { ServerUpdates, type ServerUpdateOptions } from './server-update.ts';
@@ -521,6 +522,8 @@ export class Core {
     this.accounts.recheckSignedOut();
     this.#stopDeletionRetention = scheduleThreadDeletionRetention(this, options.retentionPassMs);
     this.#stopDoneRetention = scheduleDoneRetention(this);
+    // A sandbox started before a rollback may still hold the data it moved aside (`stale-binds.ts`).
+    this.#stopStaleBinds = watchStaleDataBinds(this.procs.platform.staleDataBinds, this.dataDir, (level, message, context) => this.logs[level](message, context));
     this.#stopTranscripts = this.transcripts.start();
     // The journal is open and no socket is accepted yet: whatever a dead core
     // left running or queued is closed here, or nothing ever would.
@@ -665,6 +668,7 @@ export class Core {
   #stopSearchBackfill: () => void;
   #stopDeletionRetention: () => void;
   #stopDoneRetention: () => Promise<void>;
+  #stopStaleBinds: () => void = () => undefined;
   #stopTranscripts: () => Promise<void>;
 
   /** Share both an active wait and its completion across shutdown phases. */
@@ -685,6 +689,7 @@ export class Core {
     this.devices.stop();
     this.windows.stop();
     this.keepAwake.close();
+    this.#stopStaleBinds();
     await this.desktops.stopAll();
     this.mcp.close();
     this.lazyMcp.close();

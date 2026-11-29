@@ -4,6 +4,7 @@ import { CgroupMemoryReader } from './linux-cgroup.ts';
 import { LinuxLoad, linuxMachineMemory, linuxStartKey, linuxStartedAt } from './linux-load.ts';
 import type { ProcessPlatform } from './types.ts';
 import { linuxServerUpdates } from './linux-server-update.ts';
+import { linuxStaleDataBinds } from './linux-mounts.ts';
 import { androidServerUpdates } from './android-server-update.ts';
 import { findTailscaleCli } from './tailscale.ts';
 import { LinuxExecutionBoundary } from './linux-protected.ts';
@@ -46,7 +47,7 @@ export function createPosixPlatform(
   const cgroups = os === 'linux' ? new CgroupMemoryReader() : null;
   return {
     ...(os === 'linux' ? { protectedExecution: new LinuxExecutionBoundary(), secretPipeRecipient: linuxSecretPipeRecipient } : {}),
-    ...(os === 'linux' ? { serverUpdates: linuxServerUpdates(), androidServerUpdates: androidServerUpdates() } : {}),
+    ...(os === 'linux' ? { serverUpdates: linuxServerUpdates(), androidServerUpdates: androidServerUpdates(), staleDataBinds: linuxStaleDataBinds } : {}),
     tailscaleCli: () => findTailscaleCli(os),
     keepAwake: onLost => posixKeepAwake(keepAwakeCommands(os), onLost),
     keepAwakeAvailable: () => keepAwakeAvailable(os),

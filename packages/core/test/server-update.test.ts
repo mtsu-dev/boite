@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { generateKeyPairSync, createHash, randomBytes, sign } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { zipSync } from 'fflate';
@@ -278,6 +278,12 @@ async function updateFixture() {
   // A bulk store the snapshot leaves out: a rollback keeps the live one.
   mkdirSync(join(data, 'checkpoints', 'thr_a'), { recursive: true });
   writeFileSync(join(data, 'checkpoints', 'thr_a', 'object'), 'checkpoint bytes');
+  // A bot's workspace, which a BoiteOS sandbox binds by inode: a rollback must leave that very
+  // directory at the data path, or the sandbox keeps writing to the copy moved aside.
+  const workspace = join(data, 'agent-workspaces', 'agt_a', 'agent-agt_a');
+  mkdirSync(workspace, { recursive: true });
+  writeFileSync(join(workspace, 'routine.sh'), 'first routine');
+  const workspaceInode = statSync(join(data, 'agent-workspaces')).ino;
   const db = new Database(join(data, 'journal.db'));
   db.run('CREATE TABLE saved (message TEXT)'); db.run("INSERT INTO saved VALUES ('conversation')"); db.close();
   const entries = { 'boite-core': Buffer.from('new executable'), 'boite': Buffer.from('new shim'), 'ui/index.html': Buffer.from('new UI'), 'server-release.json': Buffer.from('{"version":"2.1.0"}') };
@@ -299,6 +305,7 @@ async function updateFixture() {
         const migrated = new Database(join(data, 'journal.db')); migrated.run('ALTER TABLE saved ADD COLUMN newer_schema INTEGER'); migrated.close();
         writeFileSync(join(data, 'pairing.json'), 'new run changed pairing');
         writeFileSync(join(data, 'checkpoints', 'thr_a', 'object2'), 'written by the new run');
+        writeFileSync(join(workspace, 'routine.sh'), 'routine edited during the new run');
       }
     } };
   const result = () => JSON.parse(readFileSync(join(data, 'server-update-result.json'), 'utf8')) as { version: string; error: string | null };
@@ -309,6 +316,7 @@ async function updateFixture() {
     const restored = new Database(join(data, 'journal.db'));
     expect(restored.query('SELECT * FROM saved').all()).toEqual([{ message: 'conversation' }]); restored.close();
     expect(readFileSync(join(data, 'checkpoints', 'thr_a', 'object'), 'utf8')).toBe('checkpoint bytes');
+    expect(statSync(join(data, 'agent-workspaces')).ino).toBe(workspaceInode);
   };
   return { root, install, data, id, operation, backup: join(root, `.boite-backup-${id}`), file, plan, state, controls, platform, lock, result, expectPrevious,
     stop: () => rmSync(root, { recursive: true, force: true }) };
@@ -413,6 +421,8 @@ for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper $
     } else if (fails) {
       expect(await thrown(run)).toThrow('healthy');
       f.expectPrevious();
+      // What a sandboxed bot wrote while the rejected version ran is still where the restored core reads it.
+      expect(readFileSync(join(f.data, 'agent-workspaces', 'agt_a', 'agent-agt_a', 'routine.sh'), 'utf8')).toBe('routine edited during the new run');
       expect(f.controls).toEqual(['stop', 'start', 'stop', 'start']);
       // The snapshot moved back instead of being copied a second time.
       expect(low.left.root).toBe(spare);
@@ -426,6 +436,7 @@ for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper $
       expect(readFileSync(join(f.backup, 'installation', 'boite-core'), 'utf8')).toBe('old executable');
       expect(existsSync(join(f.backup, 'data', 'pairing.json'))).toBe(true);
       expect(existsSync(join(f.backup, 'data', 'checkpoints'))).toBe(false);
+      expect(existsSync(join(f.backup, 'data', 'agent-workspaces'))).toBe(false);
       expect(existsSync(join(f.backup, 'data.partial'))).toBe(false);
       expect(f.controls).toEqual(['stop', 'start']);
       // The oldest snapshot of this installation goes; this one and the newest older one stay, and nobody else's is touched.
@@ -538,8 +549,9 @@ test('a rollback whose only failure is deleting the used snapshot starts the pre
 function cutRollback(f: Awaited<ReturnType<typeof updateFixture>>, moved: boolean, id = f.id) {
   const restored = `${f.data}.restore-${id}`;
   const snapshot = join(f.root, `.boite-backup-${id}`, 'data');
-  cpSync(f.data, moved ? restored : snapshot, { recursive: true, filter: (source) => !source.includes('checkpoints') });
-  if (moved) renameSync(join(f.data, 'checkpoints'), join(restored, 'checkpoints'));
+  cpSync(f.data, moved ? restored : snapshot, { recursive: true, filter: (source) => !source.includes('checkpoints') && !source.includes('agent-workspaces') });
+  writeFileSync(join(f.data, 'agent-workspaces', 'agt_a', 'agent-agt_a', 'routine.sh'), 'routine edited during the new run');
+  if (moved) for (const store of ['checkpoints', 'agent-workspaces']) renameSync(join(f.data, store), join(restored, store));
   writeFileSync(`${f.data}.rollback.json`, JSON.stringify({ id, snapshot }));
   const migrated = new Database(join(f.data, 'journal.db')); migrated.run('ALTER TABLE saved ADD COLUMN newer_schema INTEGER'); migrated.close();
   writeFileSync(join(f.data, 'pairing.json'), 'new run changed pairing');
@@ -793,7 +805,7 @@ const KILLED_AT = {
   health: 'while the new version was starting, and it never became healthy',
   // A version the worker rejected stays rejected, even if it answers health once restarted.
   rejected: 'between stopping the rejected version and moving it aside',
-  restore: 'during its own rollback, once the snapshot had moved back and taken the live checkpoints',
+  restore: 'during its own rollback, once the snapshot had moved back and taken the live checkpoints and agent workspaces',
   // Across filesystems the snapshot is copied back, then deleted, which a kill can cut short.
   cleanup: 'during its own rollback across filesystems, while it deleted the snapshot it had copied back',
 } as const;
@@ -810,7 +822,7 @@ for (const point of Object.keys(KILLED_AT) as (keyof typeof KILLED_AT)[]) test(`
       mkdirSync(join(f.backup, 'data.partial'));
       writeFileSync(join(f.backup, 'data.partial', 'pairing.json'), 'test pairing survives');
     } else {
-      cpSync(f.data, join(f.backup, 'data'), { recursive: true, filter: (source) => !source.includes('checkpoints') });
+      cpSync(f.data, join(f.backup, 'data'), { recursive: true, filter: (source) => !source.includes('checkpoints') && !source.includes('agent-workspaces') });
       renameSync(f.install, join(f.backup, 'installation'));
       if (point !== 'switch') {
         renameSync(join(f.operation, 'stage'), f.install);
@@ -830,7 +842,7 @@ for (const point of Object.keys(KILLED_AT) as (keyof typeof KILLED_AT)[]) test(`
           cpSync(join(f.backup, 'data'), restored, { recursive: true });
           rmSync(join(f.backup, 'data', 'journal.db'));
         }
-        renameSync(join(f.data, 'checkpoints'), join(restored, 'checkpoints'));
+        for (const store of ['checkpoints', 'agent-workspaces']) renameSync(join(f.data, store), join(restored, store));
       }
     }
     f.controls.length = 0;
