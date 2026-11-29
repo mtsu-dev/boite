@@ -1,4 +1,4 @@
-import { escapeHtml, fileChipHtml } from './file-links';
+import { escapeHtml, fileLinkHtml } from './file-links';
 
 export { escapeHtml };
 
@@ -102,7 +102,7 @@ export function linkHtml(label: string, raw: string): string {
   const link = chatLink(raw);
   if (!link) return escapeHtml(label);
   const title = escapeHtml(label);
-  if (link.kind === 'file') return fileChipHtml(label, raw, link.target, link.line);
+  if (link.kind === 'file') return fileLinkHtml(label, raw, link.target, link.line);
   return `<a href="${escapeHtml(link.target)}"${link.kind === 'web' ? ' target="_blank" rel="noopener noreferrer"' : ''}>${title}</a>`;
 }
 

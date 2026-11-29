@@ -68,25 +68,22 @@ Remote images are links, so reading an answer does not fetch a tracking image.
 Executable URL schemes are not rendered, and HTML in an answer's text stays
 text. A page runs only as an inline view, below.
 
-### File chips
+### File links
 
-`fileChipHtml` (`packages/ui/src/lib/file-links.ts`) draws a file link as an
-`a.file-chip`: `data-kind` picks a Lucide icon drawn as a CSS mask in
-`Prose.svelte` (file, code, doc, image, video, audio, archive, program,
-folder), the text is the base name and its line, and `title` holds the path as
-written. A path in code or bare also carries `data-source`, the written path,
-and a hidden `.file-chip-dir` with its parent folder; `markCollisions` shows
-it when two chips of one answer share a name with different paths, with as many
-trailing folders as tell them apart (`app/src/` and `web/src/`). A copied
-selection replaces chips that carry `data-source` with that value
-(`lib/selection-copy.ts`). A Markdown link with its own label keeps it.
+`fileLinkHtml` (`packages/ui/src/lib/file-links.ts`) draws a file link as an
+`a.file-link` whose text is what the agent wrote: the path, folders and line
+included, or a Markdown link's own label, with the path in `title`. A path
+written in code stays inside its `code` span. `data-kind` names the kind of
+file (program, image, folder...), which a click uses: a program asks first. A
+copied selection is the browser's own, since the text already is the path.
 
-`fileChecks` in `lib/file-open.svelte.ts` greys a chip (`data-missing`) when
-it comes near the screen and its file is not found. Only the owner checks,
-since `files.locate` is owner only. The store caches each thread and written
-path for 60 s when found and 15 s when missing. A click checks again. The
-latest answer updates the chips for that thread and path, so a newly written
-file lights up.
+`fileChecks` in `lib/file-open.svelte.ts` marks a link `data-missing` when it
+comes near the screen and its file is not found; the link then drops its
+underline and keeps its text. Only the owner checks, since `files.locate` is
+owner only. The store caches each thread and written path for 60 s when found
+and 15 s when missing. A click checks again. The latest answer updates the
+links for that thread and path, so a newly written file gets its underline
+back.
 
 ### What a click does
 
@@ -119,7 +116,7 @@ file lights up.
    computer, or the thread's machine by name) and the whole path, with Copy
    path. The panel shows a missing file the same way instead of the raw error.
 
-The chip's menu (right-click, or a long press on a phone) has Open, Show in
+The file link's menu (right-click, or a long press on a phone) has Open, Show in
 folder (desktop app, owner, and a local core or an absolute path), Copy path
 and Copy relative path (a file inside the thread's folder).
 
