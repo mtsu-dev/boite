@@ -755,9 +755,9 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods {
    * model `Settings.titleModel` names writes it, else the thread's own agent
    * on its small model when available (pi uses the thread's model); the core
    * cuts the first line of the prompt when the driver cannot write a title.
-   * Refused by name on a thread that has no prompt yet, or while
-   * a title is already being written for it. The answer is the thread as
-   * saved, `titleSource` saying which of the two wrote it.
+   * Refused by name on a thread that has no prompt yet, or while a title is
+   * already being written for it. The answer is the thread as saved,
+   * `titleSource` saying which of the two wrote it.
    */
   'threads.retitle': { params: { threadId: ThreadId }; result: ThreadSummary };
   'threads.compact': { params: { threadId: ThreadId; expectedSelectionVersion?: number }; result: Turn };
@@ -776,10 +776,9 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods {
    * persistent agent session, each naming the field and what it expected.
    * Every client subscribed to the thread gets `message.truncated`. The journal
    * keeps the removed messages' events; the removed turns keep their usage.
-   * `images: true` says the prompt that replaces the message carries images:
-   * when the session the cut leaves runs a model that reads none (pi's own
-   * model at that point, or the folder's for a new session), the rewind is
-   * refused with the send's message before anything is cut or restored.
+   * `images: true`: the replacing prompt carries images, so a session left on a
+   * model that reads none (pi's own, or the folder's for a new session) refuses
+   * the rewind with the send's message before anything is cut or restored.
    */
   'threads.rewind': { params: { threadId: ThreadId; messageId: MessageId; images?: boolean }; result: ThreadRewind };
   /**
