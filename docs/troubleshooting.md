@@ -26,8 +26,8 @@ on the desktop and on a phone connected as the owner.
   Level, Source, Thread, text and Period. New records appear while it is open.
   Load older goes further back.
 
-Memory limits and the task manager have their own pages in Settings, Advanced:
-Memory and processes, and Task manager ([task manager](task-manager.md)).
+Memory and processes and Task manager have their own pages in Settings, Advanced
+([task manager](task-manager.md)).
 
 The files themselves are in the `logs` folder of Boite's data folder, on the
 machine that runs the agents. On Linux that is `~/.local/share/boite2/logs`,

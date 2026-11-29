@@ -354,6 +354,7 @@
             </button>
             {#if expanded}
               <div class="problem-detail">
+                <p class="latest">{problem.message}</p>
                 <p class="latest"><code>{problem.origin}/{problem.source}/{problem.event}</code></p>
                 {#if problem.threadIds.length > 0}
                   <p class="label">{s.threads}</p>
