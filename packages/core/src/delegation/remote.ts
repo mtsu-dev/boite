@@ -278,7 +278,7 @@ export class RemoteDelegation {
     }
     const from = parent.projectId === null ? null : this.#core.journal.getProject(parent.projectId);
     const start: Start = {
-      parent: { threadId: parent.id, title: parent.title, projectId: parent.projectId ?? '', project: from?.name ?? '' },
+      parent: { threadId: parent.id, title: parent.title, projectId: parent.projectId ?? '', project: from?.name ?? '', ...(parent.incognito ? { incognito: true as const } : {}) },
       requestId: ask.requestId, fingerprint: ask.fingerprint, task: ask.task, title: ask.title, worktree: ask.worktree,
       ...(ask.project === undefined ? {} : { project: ask.project }),
       ...(ask.context === undefined ? {} : { context: ask.context as ContextRequest | ContextPreset }),
@@ -705,7 +705,7 @@ export class RemoteDelegation {
     const planned = start.worktree ? this.#core.delegation.worktrees.plan({ projectId: target.id }, id) : null;
     const link: ParentLink = {
       coreId: peer.coreId, machine: peer.name, parentId: start.parent.threadId, title: start.parent.title, projectId: start.parent.projectId, project: start.parent.project,
-      requestId: start.requestId, fingerprint: start.fingerprint, at: this.#reportAt(),
+      requestId: start.requestId, fingerprint: start.fingerprint, at: this.#reportAt(), ...(start.parent.incognito ? { incognito: true as const } : {}),
     };
     // The thread, its worktree and its parent commit together: a child that ends at once still finds where to report.
     this.#core.journal.db.transaction(() => {

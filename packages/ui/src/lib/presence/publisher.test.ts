@@ -26,4 +26,7 @@ test('a subagent started from another machine counts as a sub agent on the machi
   const at = { runningSince: 1, requestSince: null, updatedAt: 1, projectId: null, incognito: false, archived: false, status: 'running' };
   const store = { projects: [], threads: [{ ...at, id: 'own' }, { ...at, id: 'local-child', parentThreadId: 'own' }, { ...at, id: 'for-the-desk', remoteParent: true }] } as unknown as Store;
   expect(storeWork(store).map(each => each.child)).toEqual([false, true, true]);
+  // A private conversation's subagents, marked by the core or found by their parent, are not counted.
+  const secret = { ...store, threads: [...store.threads, { ...at, id: 'secret', incognito: true }, { ...at, id: 'its-child', parentThreadId: 'secret' }, { ...at, id: 'its-remote-child', remoteParent: true, incognitoParent: true }] } as unknown as Store;
+  expect(storeWork(secret).map(each => each.child)).toEqual([false, true, true]);
 });

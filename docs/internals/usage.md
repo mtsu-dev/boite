@@ -330,7 +330,8 @@ them in SQLite:
 - `threads` is the union of the top ten threads by tokens, by cost and by
   turns, unordered. The UI ranks them by the chosen measure.
 - `incognito` sums the turns in range of incognito conversations and every
-  thread below them (subagents at any depth, workflow steps), archived ones
+  thread below them (subagents at any depth, workflow steps, and children of
+  a parent on another machine that said it was incognito), archived ones
   included, under the same `providerId` and `projectId` filters. The rows
   count those turns until the conversation is erased; the Discord presence
   takes them back out ([presence](presence.md#the-words)).

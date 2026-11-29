@@ -349,12 +349,14 @@ export function usageHistory(core: Core, edges: number[], providerId?: ProviderI
 
 /**
  * The incognito conversations and every thread below them: their subagents at
- * any depth and the steps of workflows they run, archived ones included,
- * since `threads.list` no longer names those.
+ * any depth, here or started from another machine (`remote-parent:` links), and
+ * the steps of workflows they run, archived ones included, since `threads.list`
+ * no longer names those.
  */
 function incognitoThreads(core: Core): Set<ThreadId> {
   const rows = core.journal.db.query(`WITH RECURSIVE tree(id) AS (
       SELECT id FROM threads WHERE incognito = 1
+      UNION SELECT substr(key, length('remote-parent:') + 1) FROM settings WHERE key LIKE 'remote-parent:%' AND json_extract(value, '$.incognito') = 1
       UNION SELECT c.id FROM threads c JOIN tree ON c.parent_thread_id = tree.id
       UNION SELECT s.thread_id FROM workflow_runs r JOIN tree ON r.root_id = tree.id JOIN workflow_steps s ON s.run_id = r.id
     ) SELECT id FROM tree`).all() as { id: string }[];

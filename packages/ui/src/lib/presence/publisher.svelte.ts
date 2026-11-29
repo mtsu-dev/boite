@@ -48,11 +48,18 @@ function readShowProjects(): boolean {
   try { return window.localStorage.getItem(SHOW_PROJECTS_KEY) === '1'; } catch { return false; }
 }
 
-/** The conversations at work on one machine, private ones left out. */
+/**
+ * The conversations at work on one machine, private ones and their subagents
+ * left out: the core marks a subagent of a private conversation, here or on
+ * another machine (`incognitoParent`); an older core's local ones are found by
+ * their parent.
+ */
 export function storeWork(store: Store): PresenceWork[] {
   const names = new Map(store.projects.map(project => [project.id, project.name]));
+  const hidden = new Set(store.threads.filter(thread => thread.incognito).map(thread => thread.id));
   return store.threads
-    .filter(thread => !thread.incognito && !thread.archived && (thread.status === 'running' || thread.status === 'queued' || thread.status === 'waiting'))
+    .filter(thread => !thread.incognito && !thread.incognitoParent && !(thread.parentThreadId && hidden.has(thread.parentThreadId)))
+    .filter(thread => !thread.archived && (thread.status === 'running' || thread.status === 'queued' || thread.status === 'waiting'))
     .map(thread => ({
       status: thread.status,
       project: thread.projectId ? names.get(thread.projectId) ?? null : null,

@@ -114,8 +114,11 @@ with `experimentRefusal` and still accepts a clear.
 ## The words
 
 `presenceActivity` reads the active threads (`running`, `queued`,
-`waiting`) of every connected machine, private ones and archived ones left
-out. A thread with a `parentThreadId` counts as a sub agent, and so does one
+`waiting`) of every connected machine, private ones, their subagents and
+archived ones left out. A subagent of an incognito conversation is stored
+like any thread, here or on the machine that runs it; the core marks it
+`incognitoParent` from its parent row or from the `incognito` its remote
+parent sent in `delegation.start`. A thread with a `parentThreadId` counts as a sub agent, and so does one
 whose parent is on another machine of the group (`remoteParent`, set by
 `threads.list` from the delegation ledger):
 
@@ -134,7 +137,8 @@ reset it; it is dropped when nothing works.
 The day's tokens are `usage.history` over the local midnights of today
 (`dayEdges(1)`), every token of every row, cache included, less its
 `incognito` total, summed over the connected machines that answered. An open
-incognito conversation and the threads below it, archived subagents included,
+incognito conversation and the threads below it, archived subagents and
+those started from another machine included,
 stay in the rows until it is erased; the core sums them in the same read, so
 no list of threads on the client can miss one. A machine whose core does not
 send `incognito` counts nothing. The publisher reads them again 1.5 s after

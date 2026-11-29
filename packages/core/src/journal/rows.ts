@@ -27,6 +27,7 @@ export interface ThreadRow {
   fork_origin?: string | null;
   parent_thread_id: string | null;
   parent_is_bot?: number;
+  incognito_parent?: number;
   context_mode?: string | null;
   last_user_message_at?: number | null;
   id: string;
@@ -130,6 +131,7 @@ export function toThread(row: ThreadRow): ThreadSummary {
     ...(row.fork_origin ? { forkOrigin: parseJson<ThreadSummary['forkOrigin']>(row.fork_origin, `threads.fork_origin of ${row.id}`) } : {}),
     ...(row.parent_thread_id ? { parentThreadId: row.parent_thread_id } : {}),
     ...(row.parent_is_bot === 1 ? { parentIsBot: true as const } : {}),
+    ...(row.incognito_parent === 1 ? { incognitoParent: true as const } : {}),
     ...(row.context_mode ? { contextMode: parseJson<ThreadSummary['contextMode']>(row.context_mode, `threads.context_mode of ${row.id}`) } : {}),
     lastUserMessageAt: row.last_user_message_at ?? null,
     id: row.id,

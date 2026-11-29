@@ -114,6 +114,30 @@ test('a parent row counts its remote subagent before opening the conversation an
   await waitFor(() => updates.at(-1)?.remoteSubagents === null);
 });
 
+test('the subagents of an incognito conversation, here and on another machine, are marked and leave the public token total', async () => {
+  const { held } = answering();
+  const { desk, pc, owner, pcOwner, machine } = await setup();
+  const account = (await owner.call('accounts.list', {})).find(row => row.providerId === 'echo')!;
+  const root = await owner.call('threads.create', { projectId: desk.core.projects.drafts().id, providerId: 'echo', accountId: account.id, incognito: true });
+  const local = desk.core.delegation.spawn({ threadId: root.id, task: 'Private local work HOLD-ON', requestId: 'private-local' });
+  const remote = await desk.core.delegation.remote.spawn({ threadId: root.id, machine, project: 'Notes', task: 'Private remote work HOLD-ON', requestId: 'private-remote' });
+  await waitFor(() => held.has(local.thread.id) && held.has(remote.thread.id));
+  // Stored as any thread: not incognito itself, so it is not erased, but marked for what others see.
+  const here = (await owner.call('threads.list', {})).find(row => row.id === local.thread.id)!;
+  const there = (await pcOwner.call('threads.list', {})).find(row => row.id === remote.thread.id)!;
+  expect([here.incognito, here.incognitoParent, there.incognito, there.incognitoParent, there.remoteParent]).toEqual([undefined, true, undefined, true, true]);
+  const finished = pcOwner.next('turn.finished', event => event.threadId === remote.thread.id, 10000);
+  held.get(remote.thread.id)!({ status: 'done', sessionId: null, usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null } });
+  await finished;
+  const edges = [Date.now() - 60_000, Date.now() + 60_000];
+  const history = await pcOwner.call('usage.history', { edges });
+  expect([history.rows.reduce((sum, row) => sum + row.usage.inputTokens + row.usage.outputTokens, 0), history.incognito?.inputTokens, history.incognito?.outputTokens]).toEqual([120, 100, 20]);
+  // Purged from that machine's trash, it leaves no anonymous usage behind either.
+  pc.core.journal.deleteThreads([remote.thread.id], { keepUsage: true });
+  expect((await pcOwner.call('usage.history', { edges })).rows).toEqual([]);
+  held.get(local.thread.id)!();
+});
+
 test('remote child questions update the parent question summary and clear after another client answers', async () => {
   answering();
   const { desk, pc, owner, pcOwner, threadId, pcId, spawn } = await setup();

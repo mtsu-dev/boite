@@ -10,6 +10,8 @@ export const VISIBLE_THREAD_ROWS = `FROM threads WHERE id NOT IN (SELECT thread_
 /** Whole thread rows a client can see, with the time of their last prompt. Callers add `AND ...` filters. */
 export const VISIBLE_THREADS = `SELECT *,
   EXISTS (SELECT 1 FROM threads parent WHERE parent.id = threads.parent_thread_id AND parent.agent_session_id IS NOT NULL) AS parent_is_bot,
+  (EXISTS (SELECT 1 FROM threads parent WHERE parent.id = threads.parent_thread_id AND parent.incognito = 1)
+    OR EXISTS (SELECT 1 FROM settings WHERE key = 'remote-parent:' || threads.id AND json_extract(value, '$.incognito') = 1)) AS incognito_parent,
   (SELECT MAX(created_at) FROM messages WHERE thread_id = threads.id AND role = 'user') AS last_user_message_at
   ${VISIBLE_THREAD_ROWS}`;
 

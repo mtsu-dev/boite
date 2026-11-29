@@ -98,14 +98,15 @@ export function createRemovedTurnUsage(db: Database): void {
 /**
  * Copies the finished turns of `threadIds` into `removed_turn_usage`, in the
  * transaction that erases them, so a turn is counted from one table or the
- * other and never twice. An incognito conversation and the threads it started
- * leave nothing (`docs/internals/drafts.md`), even when a project removal takes them.
+ * other and never twice. An incognito conversation and the threads it started,
+ * here or on another machine (`remote-parent:` links), leave nothing (`docs/internals/drafts.md`), even when a project removal takes them.
  */
 export function keepRemovedTurnUsage(db: Database, threadIds: readonly string[]): void {
   const kept = `FROM turns t LEFT JOIN threads th ON th.id = t.thread_id
      WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.finished_at IS NOT NULL
        AND COALESCE(th.incognito, 0) = 0
-       AND NOT EXISTS (SELECT 1 FROM threads p WHERE p.id = th.parent_thread_id AND p.incognito = 1)`;
+       AND NOT EXISTS (SELECT 1 FROM threads p WHERE p.id = th.parent_thread_id AND p.incognito = 1)
+       AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = 'remote-parent:' || t.thread_id AND json_extract(s.value, '$.incognito') = 1)`;
   db.query(`INSERT INTO removed_turn_usage (finished_at, provider_id, model, usage) SELECT t.finished_at, ${TURN_ROUTE}, t.usage ${kept}`).run(JSON.stringify(threadIds));
   // The slots count the copies as a removed turn: under no project. The caller takes back the turns' own shares as it erases them.
   addRemovedUsage(db, `SELECT t.finished_at AS f, t.usage AS u, t.execution AS e, NULL AS pid, th.provider_id AS tp, th.model AS tm ${kept}`, JSON.stringify(threadIds));

@@ -170,6 +170,8 @@ export interface ThreadSummary {
   parentThreadId?: ThreadId | null;
   /** A subagent whose parent is a conversation on another machine of the group (`delegate spawn --machine`), which `parentThreadId` cannot name here. Absent otherwise. */
   remoteParent?: true;
+  /** A subagent of an incognito conversation, here or on another machine: stored like any thread, left out of what others see (the rich presence). */
+  incognitoParent?: true;
   /** Derived from the parent row, including archived bots; keeps project workers visible after reconnect. */
   parentIsBot?: true;
   /** What the conversation starts without, fixed at creation. Absent: the whole setup. */
