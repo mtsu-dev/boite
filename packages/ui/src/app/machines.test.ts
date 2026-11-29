@@ -7,6 +7,7 @@ import { workspace } from '../lib/workspace.svelte';
 import { machineFilter } from '../lib/machine-filter.svelte';
 import { openArchived } from '../lib/archived-view.svelte';
 import { projectMenu } from '../lib/project-menu';
+import { limitsKey } from '../lib/notify';
 import { mountOnFake, query, test, waitFor } from '../test/app';
 import { mockPhoneViewport } from '../test/phone-width';
 
@@ -349,5 +350,15 @@ test('a remote project\'s Worktrees shortcut opens on that project\'s machine', 
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=worktrees]') !== null);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=worktrees]').click();
   await waitFor(() => workspace.active === remote.store && document.querySelector('[data-testid=settings-machine]') !== null);
+  await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
+});
+
+// A limit alert of another machine opened Limits on this PC, the machine it did not name.
+test('a remote machine\'s limit alert opens Limits on that machine', async () => {
+  await mountOnFake('/?fake=1&machines=1');
+  await waitFor(() => workspace.machines.length === 2 && workspace.machines.every(machine => machine.store.connection === 'ready'));
+  const remote = workspace.machines.find(machine => machine.store !== store)!;
+  await workspace.openNotification(limitsKey(remote.id));
+  await waitFor(() => workspace.active === remote.store && remote.store.settingsTab === 'limits' && document.querySelector('[data-testid=settings-machine]') !== null);
   await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
 });

@@ -744,7 +744,7 @@ export class Workspace {
     }
     target ??= this.machines.find((entry) => entry.store.endpointUrl !== null && servesThisPage(entry.store.endpointUrl))?.store ?? store;
     await this.select(target);
-    target.showSettings('limits');
+    target.showSettings('limits', null, { here: true });
   }
 
   async openNotification(key: string): Promise<void> {
@@ -754,7 +754,7 @@ export class Workspace {
       const target = limits ? this.machines.find((m) => m.store.machineId === limits || m.id === limits)?.store : store;
       if (!target) return;
       await this.select(target);
-      target.showSettings('limits');
+      target.showSettings('limits', null, { here: true });
       return;
     }
     let machineId: string | null = null,

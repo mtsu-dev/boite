@@ -68,7 +68,9 @@ export class Layout {
   settingsTab = $state<SettingsTab>('home');
   /** A settings card requested before its lazy page exists, with a fresh key for repeated asks. */
   /** The card Settings scrolls to; `flash` lights it up once, for a settings card that pointed at it. */
-  settingsSection = $state<{ id: string; request: number; flash?: boolean; here?: boolean } | null>(null);
+  settingsSection = $state<{ id: string; request: number; flash?: boolean } | null>(null);
+  /** Counts the openings asked on this store's machine (`showSettings`'s `here`), 0 after any other. */
+  settingsHere = $state(0);
   /** The phone drawer. */
   sidebarOpen = $state(false);
   /** The desktop sidebar's remembered folded state. */
@@ -140,14 +142,15 @@ export class Layout {
 
   /**
    * Settings open on the computer the window runs on. `here` is for a shortcut from something
-   * of this machine (a project's worktrees, an agent's request): the page opens on this store's machine.
+   * of this machine (a project's worktrees, an agent's request, a limit alert): the page opens on this store's machine.
    */
   showSettings(tab: SettingsTab = 'home', section: string | null = null, options: { flash?: boolean; here?: boolean } = {}): void {
     this.ctx.threads.invalidateNavigation();
     this.settingsTab = tab;
     this.settingsSection = section === null
       ? null
-      : { id: section, request: (this.settingsSection?.request ?? 0) + 1, ...(options.flash ? { flash: true } : {}), ...(options.here ? { here: true } : {}) };
+      : { id: section, request: (this.settingsSection?.request ?? 0) + 1, ...(options.flash ? { flash: true } : {}) };
+    this.settingsHere = options.here ? this.settingsHere + 1 : 0;
     this.page = 'settings';
     if (tab === 'resources') void this.ctx.store.refreshResources();
   }
