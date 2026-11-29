@@ -7,9 +7,16 @@ import { lockDataDir, releaseOwnLock } from '../data-lock.ts';
  * journal and the small state files beside it; these stores it does not
  * rewrite, and they were most of the bytes: on a server with 1,300 threads,
  * checkpoints and browser profiles made the copy 8.9 GB and kept the service
- * down 2 min 25 s per update. A rollback keeps the live ones in place.
+ * down 2 min 25 s per update. A rollback keeps the live ones in place, each
+ * renamed into the restored data, so the directory keeps its inode.
+ *
+ * `agent-workspaces` must keep it: a BoiteOS sandbox binds a bot's workspace
+ * by inode and outlives the core. When a rollback put the snapshot's copy
+ * there instead, the sandbox kept writing to the rejected data moved aside
+ * while this core read the copy (2026-11-29: a routine's script edits never
+ * reached it).
  */
-export const UNSAVED_DATA = new Set(['checkpoints', 'browser', 'attachments', 'attachment-uploads', 'artifacts', 'logs', 'speech']);
+export const UNSAVED_DATA = new Set(['checkpoints', 'browser', 'attachments', 'attachment-uploads', 'artifacts', 'logs', 'speech', 'agent-workspaces']);
 
 /** The moves a restore makes; the update worker passes its own so tests can stand for a full or second disk. */
 export interface RestoreMoves {
