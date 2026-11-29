@@ -69,7 +69,6 @@ export function withLoad(core: Core, thread: ThreadSummary, options?: { delegati
     : undefined;
   return {
     ...thread,
-    ...(remoteParent ? { remoteParent: true as const } : {}),
     archiveReason,
     createdBy: (core.journal.getSetting(`${CREATED_BY_PREFIX}${thread.id}`) as PluginActor | undefined) ?? undefined,
     worktreeRemoved: thread.branch === null ? undefined : worktreeRemovalOf(core.journal, thread) ?? undefined,

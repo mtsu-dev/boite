@@ -86,7 +86,8 @@ const TURN_ROUTE = `COALESCE(json_extract(t.execution, '$.providerId'), th.provi
  * `Usage` as stored, which holds token counts and a cost only (null when the
  * turn reported none), and `unsure`, 1 for a turn of a lineage no one could
  * vouch for (`HIDDEN_THREADS`), which the owner's totals count and what
- * others see leaves out. Nothing names the turn, its thread or its project.
+ * others see leaves out. A row that does not say, written by an older core,
+ * is unsure: that core could not tell a private lineage. Nothing names the turn, its thread or its project.
  */
 export function createRemovedTurnUsage(db: Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS removed_turn_usage (
@@ -94,7 +95,7 @@ export function createRemovedTurnUsage(db: Database): void {
     provider_id TEXT NOT NULL,
     model TEXT,
     usage TEXT,
-    unsure INTEGER NOT NULL DEFAULT 0
+    unsure INTEGER NOT NULL DEFAULT 1
   )`);
   db.exec('CREATE INDEX IF NOT EXISTS removed_turn_usage_by_finished ON removed_turn_usage (finished_at)');
 }

@@ -92,12 +92,9 @@ test('a parent row counts its remote subagent before opening the conversation an
   const parent = rows.find(row => row.id === threadId)!;
   const children = mergeWorkingChildren(workingChildren(rows).get(threadId) ?? null, parent.remoteSubagents ?? null);
   expect(rows.some(row => row.id === child.thread.id)).toBe(false);
-  // On the machine that runs it, the child says it is a subagent though no local thread is its parent.
+  // On the machine that runs it, its parent said it is not private: it counts in what others see.
   const there = await pcOwner.call('threads.list', {});
-  expect(there.find(row => row.id === child.thread.id)).toMatchObject({ remoteParent: true });
-  // Its parent said it is not private: it counts in what others see.
-  expect(there.find(row => row.id === child.thread.id)?.incognitoParent).toBeUndefined();
-  expect(there.filter(row => row.remoteParent).length).toBe(1);
+  expect(there.find(row => row.id === child.thread.id)?.incognitoParent).toBe(false);
   expect(threadState(parent, children)).toBe('delegating');
   expect(children).toEqual({ count: 1, asking: 0, since: desk.core.delegation.remote.members(threadId)[0]!.thread.runningSince ?? null });
   await waitFor(() => updates.at(-1)?.remoteSubagents?.count === 1);
@@ -127,7 +124,7 @@ test('the subagents of an incognito conversation, here and on another machine, a
   // Stored as any thread: not incognito itself, so it is not erased, but marked for what others see.
   const here = (await owner.call('threads.list', {})).find(row => row.id === local.thread.id)!;
   const there = (await pcOwner.call('threads.list', {})).find(row => row.id === remote.thread.id)!;
-  expect([here.incognito, here.incognitoParent, there.incognito, there.incognitoParent, there.remoteParent]).toEqual([undefined, true, undefined, true, true]);
+  expect([here.incognito, here.incognitoParent, there.incognito, there.incognitoParent]).toEqual([undefined, true, undefined, true]);
   const finished = pcOwner.next('turn.finished', event => event.threadId === remote.thread.id, 10000);
   held.get(remote.thread.id)!({ status: 'done', sessionId: null, usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null } });
   await finished;
@@ -164,7 +161,7 @@ test('a subagent started by an older caller, which cannot say whether its parent
   }) as typeof desk.core.coordination.request;
   const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
   await waitFor(() => held.has(child.thread.id));
-  expect((await pcOwner.call('threads.list', {})).find(row => row.id === child.thread.id)).toMatchObject({ remoteParent: true, incognitoParent: true });
+  expect((await pcOwner.call('threads.list', {})).find(row => row.id === child.thread.id)).toMatchObject({ incognitoParent: true });
   const finished = pcOwner.next('turn.finished', event => event.threadId === child.thread.id, 10000);
   held.get(child.thread.id)!({ status: 'done', sessionId: null, usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null } });
   await finished;

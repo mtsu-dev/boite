@@ -3,7 +3,7 @@
  * machine this app follows. Pure, so the Settings preview and the chat app
  * read the same lines.
  */
-import { markFeature, PRESENCE_TEXT, type PresenceActivity, type ThreadStatus } from '@boite/contracts';
+import { markFeature, PRESENCE_TEXT, type PresenceActivity } from '@boite/contracts';
 import { formatTokens } from '../format';
 import { fill, strings } from '../strings';
 
@@ -11,7 +11,6 @@ markFeature('boite-feature:discord-presence');
 
 /** One conversation as the presence counts it. */
 export interface PresenceWork {
-  status: ThreadStatus;
   /** Its project's name, null outside a project. */
   project: string | null;
   /** A subagent: another conversation delegated it. */
@@ -42,7 +41,7 @@ export function presenceActivity(work: readonly PresenceWork[], options: { proje
   const button = strings.presence.button;
   const tokens = options.tokensToday !== null ? fill(strings.presence.tokensToday, { tokens: formatTokens(options.tokensToday) }) : null;
   const state = tokens !== null && [...tokens].length >= PRESENCE_TEXT.min ? { state: line(tokens) } : {};
-  const active = work.filter(each => each.status === 'running' || each.status === 'queued' || each.status === 'waiting').sort((a, b) => b.at - a.at);
+  const active = [...work].sort((a, b) => b.at - a.at);
   if (active.length === 0) return { details: strings.presence.idle, ...state, button };
   const subagents = active.filter(each => each.child).length;
   const who = counts(active.length - subagents, subagents);

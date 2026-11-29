@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import type { Store } from '../store.svelte';
 import { dayEdges } from '../usage';
+import { FakeClient } from '../fake-client';
+import { Store as LiveStore } from '../store.svelte';
+import { subagentsAtWork, subagentsWorkingIn, threadsAtWork } from '../work-counts';
 import { storeWork, tokensToday } from './publisher.svelte';
 
 const usage = (input: number, output: number, cacheRead: number, cacheWrite: number) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, costUsdEquivalent: null });
@@ -22,13 +25,27 @@ test('the tokens of the day are every token since local midnight, cache included
   expect(await tokensToday(store(async () => ({ rows, incognito: none }), 'connecting'), now)).toBeNull();
 });
 
-test('a subagent started from another machine counts as a sub agent on the machine that runs it', () => {
-  const at = { runningSince: 1, requestSince: null, updatedAt: 1, projectId: null, incognito: false, archived: false, status: 'running' };
-  const store = { core: { features: { privateLineage: true } }, projects: [], threads: [{ ...at, id: 'own' }, { ...at, id: 'local-child', parentThreadId: 'own' }, { ...at, id: 'for-the-desk', remoteParent: true }] } as unknown as Store;
-  expect(storeWork(store).map(each => each.child)).toEqual([false, true, true]);
-  // A private conversation and the threads the core marks below it are not counted.
-  const secret = { ...store, threads: [...store.threads, { ...at, id: 'secret', incognito: true }, { ...at, id: 'its-child', parentThreadId: 'secret', incognitoParent: true }, { ...at, id: 'its-remote-child', remoteParent: true, incognitoParent: true }] } as unknown as Store;
-  expect(storeWork(secret).map(each => each.child)).toEqual([false, true, true]);
-  // A core that cannot mark them shows nothing, rather than a private subagent as public work.
-  expect(storeWork({ ...secret, core: { features: {} } } as unknown as Store)).toEqual([]);
+test('the presence counts what the Threads button counts, less private work and rows no core vouched for', async () => {
+  const client = new FakeClient({ delayMs: 0, working: 3, delegationDemo: true });
+  const store = new LiveStore();
+  try {
+    store.attach(client);
+    await store.connect();
+    await store.reload();
+    const said = (): [number, number] => { const work = storeWork(store); return [work.filter(each => !each.child).length, work.filter(each => each.child).length]; };
+    const [agents, subagents] = said();
+    expect(agents).toBeGreaterThan(0);
+    expect(subagents).toBeGreaterThan(0);
+    expect([agents, subagents]).toEqual([threadsAtWork([store]), subagentsAtWork([store])]);
+    // A subagent of a private conversation on another machine: the rail of this machine counts it, the presence does not.
+    const child = subagentsWorkingIn(store)[0]!;
+    store.threads = store.threads.map(thread => thread === child ? { ...thread, incognitoParent: true } : thread);
+    expect(said()).toEqual([agents, subagents - 1]);
+    // Rows an older core sent, still held after an upgrade until the new list arrives.
+    store.threads = store.threads.map(({ incognitoParent: _unsaid, ...thread }) => thread);
+    expect(storeWork(store)).toEqual([]);
+  } finally {
+    client.close();
+    store.detach();
+  }
 });

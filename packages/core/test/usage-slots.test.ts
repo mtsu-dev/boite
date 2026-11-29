@@ -126,10 +126,13 @@ test.each([51, 53])('schema %i without slots builds them from every finished and
     copy.putTurn(turn(echo, D0 + 1, usage(10, 5, 0.25)));
     copy.putTurn(turn(other, D0 + DAY + 2, usage(2, 2)));
     copy.putTurn(turn(other, D0 + DAY + 3, null, null));
+    // As an older core wrote it: no `unsure` column, so no way to tell a private lineage.
+    copy.db.exec('ALTER TABLE removed_turn_usage DROP COLUMN unsure');
     copy.db.query('INSERT INTO removed_turn_usage (finished_at, provider_id, model, usage) VALUES (?, ?, ?, ?)').run(D0 + 2 * DAY, 'codex', 'gpt-5', JSON.stringify(usage(5, 5)));
     copy.db.exec(`DROP TABLE usage_slots; PRAGMA user_version = ${version}`);
     copy.close();
     copy = new Journal(file);
+    expect(copy.db.query('SELECT unsure FROM removed_turn_usage').all()).toEqual([{ unsure: 1 }]);
     expect(copy.schema.from).toBe(version);
     const [slots, raw] = sides(copy, EDGES);
     expect(slots).toEqual(raw);

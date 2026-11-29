@@ -5,11 +5,12 @@
  * (`presence.set`, docs/internals/presence.md). Off, or the app gone, the
  * presence is cleared.
  */
-import { markFeature, type PresenceActivity, type PresenceStatus } from '@boite/contracts';
+import { markFeature, type PresenceActivity, type PresenceStatus, type ThreadSummary } from '@boite/contracts';
 import { experimentOn } from '../experiments.svelte';
 import { desktopShell } from '../shell-platform';
 import type { Store } from '../store.svelte';
 import { dayEdges, totalTokens } from '../usage';
+import { subagentsWorkingIn, threadsWorkingIn } from '../work-counts';
 import { workspace } from '../workspace.svelte';
 import { presenceActivity, type PresenceWork } from './activity';
 
@@ -49,23 +50,24 @@ function readShowProjects(): boolean {
 }
 
 /**
- * The conversations at work on one machine, private ones and every thread
- * below them left out: the core marks those (`incognitoParent`), here or on
- * another machine. A core that cannot (no `privateLineage`) shows nothing.
+ * The work on one machine, as the rail's Threads button counts it
+ * (`work-counts.ts`): its conversations at work, then their subagents. Private
+ * ones and every thread below them are left out, and only a row its core
+ * vouches for (`incognitoParent` false) counts, so a row an older core sent,
+ * still held after an upgrade until the new list arrives, shows nothing.
  */
 export function storeWork(store: Store): PresenceWork[] {
-  // An older core cannot say which of its threads a private conversation started.
-  if (store.core?.features?.privateLineage !== true) return [];
   const names = new Map(store.projects.map(project => [project.id, project.name]));
-  return store.threads
-    .filter(thread => !thread.incognito && !thread.incognitoParent)
-    .filter(thread => !thread.archived && (thread.status === 'running' || thread.status === 'queued' || thread.status === 'waiting'))
-    .map(thread => ({
-      status: thread.status,
-      project: thread.projectId ? names.get(thread.projectId) ?? null : null,
-      child: !!thread.parentThreadId || thread.remoteParent === true,
-      at: thread.runningSince ?? thread.requestSince ?? thread.updatedAt,
-    }));
+  const shown = (thread: ThreadSummary) => !thread.incognito && thread.incognitoParent === false;
+  const work = (thread: ThreadSummary, child: boolean): PresenceWork => ({
+    project: thread.projectId ? names.get(thread.projectId) ?? null : null,
+    child,
+    at: thread.runningSince ?? thread.requestSince ?? thread.updatedAt,
+  });
+  return [
+    ...threadsWorkingIn(store).filter(shown).map(thread => work(thread, false)),
+    ...subagentsWorkingIn(store).filter(shown).map(thread => work(thread, true)),
+  ];
 }
 
 class PresencePublisher {
@@ -135,7 +137,7 @@ class PresencePublisher {
       $effect(() => {
         if (!experimentOn('discord-presence') || !this.local) { worked = ''; return; }
         // A machine that connects counts too.
-        const now = workspace.machinesOr(workspace.active).map(machine => [machine.store.connection, ...storeWork(machine.store).map(each => `${each.at}:${each.status}`)].join(',')).join(';');
+        const now = workspace.machinesOr(workspace.active).map(machine => [machine.store.connection, ...storeWork(machine.store).map(each => `${each.at}:${each.child}`)].join(',')).join(';');
         if (now === worked) return;
         worked = now;
         // Not the effect's cleanup: a pass that changes nothing must not cancel the reading a change asked for.

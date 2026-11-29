@@ -113,17 +113,18 @@ with `experimentRefusal` and still accepts a clear.
 
 ## The words
 
-`presenceActivity` reads the active threads (`running`, `queued`,
-`waiting`) of every connected machine, private ones, their subagents and
-archived ones left out. A thread below an incognito conversation is stored
+`storeWork` counts on every connected machine what the rail's Threads
+button counts there (`threadsWorkingIn` and `subagentsWorkingIn` in
+`work-counts.ts`): conversations at work, then their subagents, so the two
+numbers always match the badge. It then leaves out private work. A thread below an incognito conversation is stored
 like any thread, here or on the machine that runs it; the core marks every
 one at any depth `incognitoParent` (`HIDDEN_THREADS` in `thread-rows.ts`:
 parent rows, workflow steps, and the `incognito` a remote parent sent in
 `delegation.start`). A child started by an older caller, which sends no
-such flag, is treated as private. A machine whose core does not advertise
-`features.privateLineage` cannot mark them, so none of its threads count. A thread with a `parentThreadId` counts as a sub agent, and so does one
-whose parent is on another machine of the group (`remoteParent`, set by
-`threads.list` from the delegation ledger):
+such flag, is treated as private. Only a row whose core says
+`incognitoParent: false` counts: an older core sends no such field, and a
+row it sent is still held for a moment after an upgrade, until the new
+list arrives. No model, account or thread title is ever shown:
 
 | Work | `details` | `state` |
 | --- | --- | --- |

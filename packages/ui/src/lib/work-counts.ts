@@ -49,14 +49,17 @@ export function agentsAtWork(stores: readonly Store[]): WorkCount {
  * The rail's Threads button and the phone's Threads tab carry it.
  */
 export function threadsAtWork(stores: readonly Pick<Store, 'projects' | 'threadsOf' | 'subagents' | 'pendingQuestions' | 'pendingPermissions'>[]): number {
-  let count = 0;
-  for (const store of stores) {
-    for (const project of store.projects) {
-      if (project.archived) continue;
-      for (const thread of store.threadsOf(project.id)) if (workingThread(store, thread)) count++;
-    }
+  return stores.reduce((count, store) => count + threadsWorkingIn(store).length, 0);
+}
+
+/** The threads `threadsAtWork` counts on one machine. */
+export function threadsWorkingIn(store: Pick<Store, 'projects' | 'threadsOf' | 'subagents' | 'pendingQuestions' | 'pendingPermissions'>): ThreadSummary[] {
+  const working: ThreadSummary[] = [];
+  for (const project of store.projects) {
+    if (project.archived) continue;
+    for (const thread of store.threadsOf(project.id)) if (workingThread(store, thread)) working.push(thread);
   }
-  return count;
+  return working;
 }
 
 /**
@@ -66,26 +69,29 @@ export function threadsAtWork(stores: readonly Pick<Store, 'projects' | 'threads
  * The rail's Threads button and the phone's Threads tab show it beside threadsAtWork.
  */
 export function subagentsAtWork(stores: readonly Pick<Store, 'projects' | 'threads'>[]): number {
-  let count = 0;
-  for (const store of stores) {
-    const archived = new Set(store.projects.filter(project => project.archived).map(project => project.id));
-    const byId = new Map(store.threads.map(thread => [thread.id, thread]));
-    // Up the parents to the root conversation: a bot or an incognito one anywhere above keeps the helper off the count.
-    const hidden = (thread: ThreadSummary) => {
-      const seen = new Set<string>();
-      for (let at: ThreadSummary | undefined = thread; at && !seen.has(at.id); at = at.parentThreadId ? byId.get(at.parentThreadId) : undefined) {
-        seen.add(at.id);
-        if (at.incognito || at.parentIsBot || (at !== thread && at.agentSessionId)) return true;
-      }
-      return false;
-    };
-    for (const thread of store.threads) {
-      if (!thread.parentThreadId || thread.archived || !threadBusy(thread)) continue;
-      if (thread.projectId && archived.has(thread.projectId)) continue;
-      if (!hidden(thread)) count++;
+  return stores.reduce((count, store) => count + subagentsWorkingIn(store).length, 0);
+}
+
+/** The subagents `subagentsAtWork` counts on one machine. */
+export function subagentsWorkingIn(store: Pick<Store, 'projects' | 'threads'>): ThreadSummary[] {
+  const working: ThreadSummary[] = [];
+  const archived = new Set(store.projects.filter(project => project.archived).map(project => project.id));
+  const byId = new Map(store.threads.map(thread => [thread.id, thread]));
+  // Up the parents to the root conversation: a bot or an incognito one anywhere above keeps the helper off the count.
+  const hidden = (thread: ThreadSummary) => {
+    const seen = new Set<string>();
+    for (let at: ThreadSummary | undefined = thread; at && !seen.has(at.id); at = at.parentThreadId ? byId.get(at.parentThreadId) : undefined) {
+      seen.add(at.id);
+      if (at.incognito || at.parentIsBot || (at !== thread && at.agentSessionId)) return true;
     }
+    return false;
+  };
+  for (const thread of store.threads) {
+    if (!thread.parentThreadId || thread.archived || !threadBusy(thread)) continue;
+    if (thread.projectId && archived.has(thread.projectId)) continue;
+    if (!hidden(thread)) working.push(thread);
   }
-  return count;
+  return working;
 }
 
 export function workCountLabel(threads: number, helpers: number): string | null {
