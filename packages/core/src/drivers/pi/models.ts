@@ -200,7 +200,7 @@ function modelsFrom(provider: ProviderDescriptor, listing: PiListing, imagesKnow
   }
   // "pi default" runs the current model, so it reads images only when that model does. A model the settings named when
   // the probe ran says nothing of the one pi picks once they name none (`folderStartModel`'s `'account'`), so only
-  // pi's own pick marks it.
+  // pi's own pick, or a profile's `--model`, marks it.
   const current = listing.models.find((model) => model.provider === listing.currentProvider && `${model.provider}/${model.id ?? ''}` === listing.current);
   if (imagesKnown && ownStart && own !== undefined && Array.isArray(current?.input) && !current.input.includes('image')) models[0]!.images = false;
   return models.length === (own === undefined ? 0 : 1) ? provider.models : models;
@@ -221,9 +221,16 @@ export async function readModels(ctx: ProbeContext): Promise<ModelInfo[]> {
     throw unavailable(`no ${ctx.provider.id} executable on this machine`, { providerId: ctx.provider.id });
   }
 
+  // Whether the model the probe's pi starts on is one no setting chose: a profile `--model` runs its model whatever
+  // the settings say; otherwise only settings that name none, before the start and after the answers (a setting
+  // changed in between leaves it unknown), leave pi its own pick.
+  const env = agentEnv(ctx.accountEnv);
+  const choices = piLaunchChoices(profile?.launch?.args ?? []);
+  const ownPick = () => folderStartModel(piAgentDir(env, ctx.cwd), ctx.cwd, null, choices) === 'account';
+  const pickedBefore = choices.model || ownPick();
   const child = ctx.spawnChild(launch.executable, [...launch.prefix, ...(profile?.launch?.args ?? []), '--no-session'], {
     cwd: ctx.cwd,
-    env: agentEnv(ctx.accountEnv),
+    env,
   });
   const peer = new PiPeer(child, {
     // A probe runs no turn: pi has nothing to stream and nothing to ask.
@@ -252,9 +259,7 @@ export async function readModels(ctx: ProbeContext): Promise<ModelInfo[]> {
     return listing;
   }, (listing) => {
     checkLevels(ctx, listing);
-    const env = agentEnv(ctx.accountEnv);
-    const ownStart = folderStartModel(piAgentDir(env, ctx.cwd), ctx.cwd, null, piLaunchChoices(profile?.launch?.args ?? [])) === 'account';
-    return modelsFrom(ctx.provider, listing, !piAgentDirFollowsCwd(env), ownStart);
+    return modelsFrom(ctx.provider, listing, !piAgentDirFollowsCwd(env), pickedBefore && (choices.model || ownPick()));
   });
 }
 

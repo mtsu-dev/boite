@@ -1,6 +1,6 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { TOOL_FREE_CONTEXT } from '@boite/contracts';
@@ -224,6 +224,13 @@ test('a draft of the drafts reads pi settings in the folder its preparation made
   // A probe on pi's own pick still marks it.
   await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
   expect(await account()).toBe(false);
+  // A default removed while the probe runs: pi had already started on it, so the probe saw no pick of pi's own.
+  writeFileSync(join(agentDir, 'settings.json'), textOnly);
+  process.env['PI_FAKE_STATE_REMOVES'] = join(agentDir, 'settings.json');
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+  delete process.env['PI_FAKE_STATE_REMOVES'];
+  expect(existsSync(join(agentDir, 'settings.json'))).toBe(false);
+  expect(await account()).toBe(true);
   delete process.env['PI_FAKE_CURRENT'];
   expect(await thrown(client.call('drafts.images', { ...choice, projectId: other.id, model: null, incognito: true }))).toThrow('drafts.images.incognito: ');
 });
@@ -531,6 +538,16 @@ test('pi default on a session holds a registered router over the models it answe
   expect((await client.call('providers.reload', {})).rejected).toEqual([]);
   await client.call('providers.probe', { providerId: 'pi-fake', accountId });
   expect(await images()).toBe(true);
+  // A profile --model runs that model whatever the saved settings name: a text-only one refuses images up front.
+  for (const profile of Object.values(descriptor.profiles)) profile.launch.args.splice(profile.launch.args.indexOf('fake-a/smart'), 1, 'fake-b/plain');
+  writeFileSync(descriptorFile, JSON.stringify(descriptor));
+  expect((await client.call('providers.reload', {})).rejected).toEqual([]);
+  const settings = join(process.env['PI_CODING_AGENT_DIR']!, 'settings.json');
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, JSON.stringify({ defaultProvider: 'fake-a', defaultModel: 'smart' }));
+  await client.call('providers.probe', { providerId: 'pi-fake', accountId, refresh: true });
+  expect(await images()).toBe(false);
+  rmSync(settings);
 });
 
 test('a text-only pi model refuses images on start and steer and still accepts files', async () => {
@@ -591,6 +608,7 @@ afterEach(async () => {
   harness = null;
   delete process.env['PI_FAKE_LOG'];
   delete process.env['PI_FAKE_CURRENT'];
+  delete process.env['PI_FAKE_STATE_REMOVES'];
   delete process.env['PI_CODING_AGENT_DIR'];
   delete process.env['PI_FAKE_VIRTUAL'];
   delete process.env['PI_FAKE_LITERAL'];

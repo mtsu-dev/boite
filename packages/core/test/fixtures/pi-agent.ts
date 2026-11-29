@@ -703,6 +703,9 @@ function handle(message: Record<string, unknown>): void {
       return;
     }
     case 'get_state': {
+      // `PI_FAKE_STATE_REMOVES` names a file removed once pi has started, as a setting changed while a probe runs.
+      const removes = process.env['PI_FAKE_STATE_REMOVES'];
+      if (removes) rmSync(removes, { force: true });
       // `PI_FAKE_SLOW_STATE` (ms) holds each answer, so a test can act while the driver waits for it.
       const slowState = Number(process.env['PI_FAKE_SLOW_STATE'] ?? 0);
       if (slowState > 0) log('state asked');
