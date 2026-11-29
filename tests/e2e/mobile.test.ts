@@ -48,11 +48,11 @@ test('phone settings expose browser profiles and allowed windows only to owners 
   await navigateMobile('mobile-settings');
   await page.waitFor(`document.querySelector('[data-testid=mobile-settings-home]')`);
   const rows = `[...document.querySelectorAll('[data-testid=mobile-settings-home] .row')].map(row => row.dataset.testid)`;
-  // Home lists the desktop's families; the owner-only pages (accounts, plugins, the brain, the browser's profiles, System's compaction, Diagnostics) leave a paired phone.
-  const expected = ['settings-tab-general', 'settings-tab-voice', 'settings-tab-appearance', 'settings-tab-accounts', 'settings-tab-plugins', 'settings-tab-mcp', 'settings-tab-brain', 'settings-tab-limits', 'settings-tab-usage', 'settings-tab-browser', 'mobile-settings-connection', 'settings-tab-advanced', 'settings-tab-experiments', 'settings-tab-diagnostics'];
-  const ownerOnly = ['settings-tab-accounts', 'settings-tab-plugins', 'settings-tab-mcp', 'settings-tab-brain', 'settings-tab-browser', 'settings-tab-advanced', 'settings-tab-diagnostics'];
+  // Home lists the desktop's families. A paired phone keeps Task manager and omits the owner-only pages.
+  const expected = ['settings-tab-general', 'settings-tab-voice', 'settings-tab-appearance', 'settings-tab-accounts', 'settings-tab-plugins', 'settings-tab-mcp', 'settings-tab-brain', 'settings-tab-limits', 'settings-tab-usage', 'settings-tab-browser', 'mobile-settings-connection', 'settings-tab-advanced', 'settings-tab-resources', 'settings-tab-task-manager', 'settings-tab-experiments', 'settings-tab-diagnostics'];
+  const ownerOnly = ['settings-tab-accounts', 'settings-tab-plugins', 'settings-tab-mcp', 'settings-tab-brain', 'settings-tab-browser', 'settings-tab-advanced', 'settings-tab-resources', 'settings-tab-diagnostics'];
   expect(await page.evaluate<string[]>(rows)).toEqual(expected);
-  expect(await page.evaluate(`document.querySelector('[data-testid=settings-tab-resources]') === null && document.querySelector('[data-testid=settings-tab-keyboard]') === null`)).toBe(true);
+  expect(await page.evaluate(`document.querySelector('[data-testid=settings-tab-keyboard]') === null`)).toBe(true);
   // An owner finds the browser profiles under Browser and the windows agents may see under Machines.
   await page.click('[data-testid=settings-tab-browser]');
   await page.waitFor(`document.querySelector('[data-testid=browser-page] [data-testid=browser-profiles-card]')`);
@@ -64,7 +64,7 @@ test('phone settings expose browser profiles and allowed windows only to owners 
   await page.waitFor(`document.querySelector('[data-testid=mobile-settings-home]')`);
   await page.evaluate(`(() => { const store=__boiteTest.workspace.active; store.client.becomes('session'); store.principal='session'; })()`);
   await page.waitFor(`__boiteTest.workspace.active.owner === false`);
-  expect(await page.evaluate<string[]>(rows)).toEqual([...expected.filter(row => !ownerOnly.includes(row)), 'settings-tab-task-manager']);
+  expect(await page.evaluate<string[]>(rows)).toEqual(expected.filter(row => !ownerOnly.includes(row)));
   await page.click('[data-testid=mobile-settings-connection]');
   await page.waitFor(`document.querySelector('[data-testid=mobile-settings-detail]') && document.querySelector('[data-testid=group-card]')`);
   expect(await page.evaluate(`document.querySelector('[data-testid=machines-windows-scope]') === null`)).toBe(true);
@@ -106,7 +106,7 @@ test('phone settings expose browser profiles and allowed windows only to owners 
   await page.click('[data-testid=mobile-settings-back]');
   await capture('phone-settings-home-light.png');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-  // Resources is a section of Diagnostics now; Keyboard is a desktop page the phone leaves out.
+  // Keyboard is a desktop page the phone leaves out.
   await page.waitFor(`document.querySelector('[data-testid=settings-tab-keyboard]')`);
   await capture('phone-settings-desktop-unchanged.png');
   await page.click('[data-testid=settings-back]');
