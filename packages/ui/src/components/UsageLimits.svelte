@@ -72,13 +72,15 @@
         {/if}
         <div class="identity">
           <strong class="name" title={name}><PrivateText text={name} /></strong>
-          {#if row.gateway && (row.gateway.plan || row.gateway.status !== 'ready')}
-            <span class="badges">
-              {#if row.gateway.plan}<span class="badge" data-testid="usage-limit-plan"><span class="ui-label">{row.gateway.plan}</span></span>{/if}
-              {#if row.gateway.status !== 'ready'}<span class="badge status-{row.gateway.status}" title={row.gateway.statusReason ?? undefined} data-testid="usage-limit-status"><span class="ui-label">{strings.subscriptionProxy.entryStatus[row.gateway.status]}</span></span>{/if}
+          <!-- The plan, the gateway's state and the reading's time share one line under the name,
+               each badge a box of its own height, so a pill never rides over the lines around it. -->
+          {#if (row.gateway && (row.gateway.plan || row.gateway.status !== 'ready')) || at !== null}
+            <span class="meta">
+              {#if row.gateway?.plan}<span class="badge" data-testid="usage-limit-plan"><span class="ui-label">{row.gateway.plan}</span></span>{/if}
+              {#if row.gateway && row.gateway.status !== 'ready'}<span class="badge status-{row.gateway.status}" title={row.gateway.statusReason ?? undefined} data-testid="usage-limit-status"><span class="ui-label">{strings.subscriptionProxy.entryStatus[row.gateway.status]}</span></span>{/if}
+              {#if at !== null}<small class="checked" title={fill(observed ? strings.quotas.observed : strings.quotas.checked, { time: observed ? exactTime(at) : weekdayTime(at) })}><Clock3 size={11} aria-hidden="true" /><span class="ui-label">{observed ? exactTime(at) : weekdayTime(at)}</span></small>{/if}
             </span>
           {/if}
-          {#if at !== null}<small class="checked" title={fill(observed ? strings.quotas.observed : strings.quotas.checked, { time: observed ? exactTime(at) : weekdayTime(at) })}><Clock3 size={11} aria-hidden="true" /><span class="ui-label">{observed ? exactTime(at) : weekdayTime(at)}</span></small>{/if}
         </div>
         {#if onalert && alertPeriods(row).length > 0}
           {@const set = row.alerts !== undefined && Object.keys(row.alerts).length > 0}
@@ -148,15 +150,16 @@
   .dragging header { cursor: grabbing; }
   /* On a touch screen the name is the grip; the rest of the card scrolls the page. */
   header.reorderable .name { touch-action: none; }
-  .identity { flex: 1; min-width: 0; display: grid; gap: 3px; }
+  .identity { flex: 1; min-width: 0; display: grid; gap: 6px; }
   .bell { flex: none; align-self: flex-start; color: var(--color-muted-foreground); }
   .bell.set { color: var(--color-accent); }
   .bell[aria-expanded='true'] { background: var(--color-active); }
   header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--text-md); }
   .checked { display: flex; align-items: center; gap: 5px; }
   .checked :global(svg) { flex: none; opacity: 0.7; }
-  .badges { display: flex; flex-wrap: wrap; gap: 5px; }
-  .badge { padding: 2px 7px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+  /* A pill sized by its own box: the label inside trims to its cap height, so the badge sets its height and centres it. */
+  .badge { display: inline-flex; align-items: center; flex: none; height: 18px; padding: 0 7px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 500; white-space: nowrap; }
   .status-cooldown { color: var(--color-caution); }
   .status-error { color: var(--color-danger); }
   .credit { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--text-sm); }

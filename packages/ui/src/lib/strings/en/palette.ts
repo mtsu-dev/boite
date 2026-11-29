@@ -22,7 +22,7 @@ export const strings = {
     addProject: 'Add a project',
     importSession: 'Import a session',
     settings: 'Open settings',
-    appearance: 'Look and language settings',
+    appearance: 'Appearance settings',
     providers: 'Providers and accounts',
     pair: 'Add a device',
     sidebar: 'Toggle the sidebar',

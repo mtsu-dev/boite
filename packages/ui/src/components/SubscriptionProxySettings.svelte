@@ -122,9 +122,10 @@
   {/if}
   <form onsubmit={(event) => { event.preventDefault(); void save(); }}>
     {#if !local}
-      <div class="actions" role="group" aria-label={strings.subscriptionProxy.heading}>
-        <button type="button" class="quiet small" aria-pressed={config.kind === 'douane'} onclick={() => choose('douane')} data-testid="subscription-proxy-douane"><span class="ui-label">Douane</span></button>
-        <button type="button" class="quiet small" aria-pressed={config.kind === 'cliproxyapi'} onclick={() => choose('cliproxyapi')} data-testid="subscription-proxy-cliproxyapi"><span class="ui-label">CLIProxyAPI</span></button>
+      <!-- Which gateway answers at that address: the one segmented control of Settings, not two loose buttons. -->
+      <div class="segmented kinds" role="group" aria-label={strings.subscriptionProxy.heading}>
+        <button type="button" aria-pressed={config.kind === 'douane'} onclick={() => choose('douane')} data-testid="subscription-proxy-douane"><span class="ui-label">Douane</span></button>
+        <button type="button" aria-pressed={config.kind === 'cliproxyapi'} onclick={() => choose('cliproxyapi')} data-testid="subscription-proxy-cliproxyapi"><span class="ui-label">CLIProxyAPI</span></button>
       </div>
       <label><span class="ui-label">{strings.subscriptionProxy.baseUrl}</span><input type="url" bind:value={config.baseUrl} required data-testid="subscription-proxy-url" /></label>
       <label><span class="ui-label">{strings.subscriptionProxy.dashboardUrl}</span><input type="url" bind:value={config.dashboardUrl} required data-testid="subscription-proxy-dashboard" /></label>
@@ -147,21 +148,23 @@
 <style>
   .proxy-settings { max-width: var(--settings-width); padding: var(--settings-padding); }
   h2 { display: flex; align-items: center; }
-  .off-line { margin: -2px 0 0; }
-  .mode { margin-top: 14px; }
-  form { display: grid; gap: 12px; margin-top: 16px; }
+  .off-line { margin: -2px 0 0; padding-bottom: var(--space-3); }
+  /* Each block is a row of the card: the card draws the line between two, the block keeps the air inside it. */
+  form { display: grid; gap: 12px; padding: var(--space-4) 0; }
+  .kinds { justify-self: start; }
   form > label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--text-sm); }
   form input:not([type='checkbox']) { width: 100%; min-width: 0; }
   .clear-key { min-height: var(--row); }
   .error { color: var(--color-danger); }
-  .quiet[aria-pressed='true'] { background: var(--color-active); }
   .actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .mode { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; font-size: var(--text-sm); }
+  .mode { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; min-height: 52px; padding: var(--space-2) 0; font-size: var(--text-sm); }
+  /* A well under the row that picked it, not a row of its own: no line over it. */
+  .proxy-settings > .plugin { margin-bottom: var(--space-3); border-top: 0; }
   .plugin { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 10px 12px; border-radius: var(--radius-lg); background: var(--color-surface-2); font-size: var(--text-sm); }
   .plugin .line { flex: 1; min-width: 0; color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
   .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--color-subtle); }
   .dot.ok { background: var(--color-success); }
   .dot.live { background: var(--color-accent); }
   .dot.bad { background: var(--color-danger); }
-  .move { display: flex; align-items: center; gap: 4px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--color-border); }
+  .move { display: flex; align-items: center; gap: 4px; padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
 </style>

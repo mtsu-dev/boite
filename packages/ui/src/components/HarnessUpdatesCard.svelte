@@ -92,9 +92,12 @@
 <style>
   .agent-updates { font-size: var(--text-sm); }
   header, .agent-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
-  .agent-updates h2 { display: inline-flex; align-items: center; margin: 0; }
+  /* The title and its button stand as one row of the card, at a row's height (LocalAcpCard.svelte draws its head the same way). */
+  .agent-updates > header { min-height: 52px; padding: var(--space-2) 0; }
+  :global(.settings .framed) .agent-updates > header { min-height: 64px; }
+  .agent-updates header h2 { display: inline-flex; align-items: center; margin: 0; }
   /* The card's row line runs over the list (app.css): the first agent keeps the same air under it as between two agents. */
-  .agents { display: grid; gap: 12px; margin-top: 16px; padding-top: 12px; }
+  .agents { display: grid; gap: 12px; padding: var(--space-3) 0; }
   .agent-row { justify-content: flex-start; }
   .name { display: inline-flex; flex: 1; align-items: center; gap: 8px; min-width: 140px; }
   .name :global(svg) { flex: none; }
@@ -103,7 +106,7 @@
   .error { margin: 6px 0 0; }
   .track { height: 3px; margin-top: 8px; background: var(--color-surface-3); border-radius: var(--radius-sm); overflow: hidden; }
   .track span { display: block; height: 100%; background: var(--color-foreground); }
-  .auto { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; color: var(--color-muted-foreground); }
+  .auto { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: var(--space-3) 0; color: var(--color-muted-foreground); }
   .auto > .words { display: grid; gap: 2px; min-width: 0; }
   .auto .ui-label-box { display: inline-flex; align-items: center; }
   .effect { color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.4; }

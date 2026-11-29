@@ -58,10 +58,11 @@
 {#if store.owner}
   <section class="card" id="settings-execution" data-testid="scheduler-settings">
     <h2><span class="ui-label">{strings.settings.execution}</span><CardScope {store} /><SaveStatus {save} /></h2>
-    <div class="grid">
+    <!-- One settings row a number: its name at the start, a field sized to the number at the end. -->
+    <div class="fields">
       {#each FIELDS as field (field.key)}
-        <label>
-          <span class="name"><span class="ui-label">{label(field.key)}</span><InfoTip topic={label(field.key)} text={strings.settings[HINTS[field.key]]} /></span>
+        <label class="switch-row number-row">
+          <span class="text"><span class="ui-label-box"><span class="ui-label">{label(field.key)}</span><InfoTip topic={label(field.key)} text={strings.settings[HINTS[field.key]]} /></span></span>
           <input
             type="number"
             min={field.min}
@@ -84,17 +85,14 @@
 {/if}
 
 <style>
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 10px;
-  }
-
-  .grid label { display: grid; gap: 6px; }
-  .name { display: inline-flex; align-items: center; font-size: var(--text-sm); color: var(--color-muted-foreground); }
+  /* The row wraps only for its error, which takes the line under the name and the field. */
+  .number-row { flex-wrap: wrap; }
 
   input[type='number'] {
-    width: 100%;
+    flex: none;
+    width: 7rem;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
   }
 
   input[aria-invalid='true'] {
@@ -103,7 +101,8 @@
 
   .field-error {
     display: block;
-    margin-top: 4px;
+    flex-basis: 100%;
+    margin-top: calc(-1 * var(--space-2));
     color: var(--color-danger);
     font-size: var(--text-sm);
   }

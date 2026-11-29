@@ -35,6 +35,7 @@
    * list, is one row in its own face that opens the others (`ChoiceSelect`).
    */
   let { store, phone = false }: { store: Store; phone?: boolean } = $props();
+  const uid = $props.id();
   /** `Ctrl+Wheel` once the wheel zoom has a chord (Settings, Keyboard), for the Zoom row's hint. */
   let zoomWheelKey = $derived(store.keyLabel('zoom-wheel'));
   $effect(() => backdropEntry.need());
@@ -47,6 +48,9 @@
   ]);
   /** Lit while the buttons are exactly one preset's; a device that picked its own lights neither. */
   let preset = $derived(matchingPreset(work.current.hidden));
+  let entries = $derived(groups.flatMap((group) => group.entries));
+  let totalCount = $derived(entries.length);
+  let shownCount = $derived(entries.filter((entry) => work.shows(entry.id)).length);
 
   /*
    * A face's own name, the same in every language; `system` is the one the
@@ -269,43 +273,45 @@
   </SettingsSection>
 
   {#if !phone}
-  <!-- Every optional button in one place, grouped by where it sits: the presets,
-       then one card a place, titled by it. A button's own right click hides it and
-       leads here; this is the only way back. -->
-  <div class="settings-stack" id="settings-buttons" data-testid="settings-buttons">
-    <SettingsSection title={strings.controls.heading} info={strings.controls.headingHint} infoTestid="section-info">
-      <!-- The two presets as a row like the others, the "i" saying what each keeps. -->
-      <SettingField title={strings.controls.preset} hint={preset ? strings.controls.presetResult[preset] : undefined} field={false}>
-        {#snippet control()}
-          <div class="segmented" role="group" aria-label={strings.controls.preset}>
-            {#each presets as option (option.id)}
-              <button type="button" class:on={preset === option.id} aria-pressed={preset === option.id} data-testid="controls-preset-{option.id}" onclick={() => work.showPreset(option.id)}><span class="glyph buttons" aria-hidden="true">{#each { length: option.id === 'developer' ? 5 : 2 } as _, index (index)}<i></i>{/each}</span><span class="ui-label">{option.label}</span></button>
+  <!-- Every optional button in one card: the set on top drives the switches under it,
+       one line a place where the buttons sit. Flipping a switch lights My picks. A button's
+       own right click hides it and leads here; this is the only way back. -->
+  <SettingsSection id="settings-buttons" testid="settings-buttons" class="buttons-card" title={strings.controls.heading} info={strings.controls.headingHint} infoTestid="section-info">
+    <div class="preset-row">
+      <div class="segmented presets" role="group" aria-label={strings.controls.preset}>
+        {#each presets as option (option.id)}
+          <button type="button" class:on={preset === option.id} aria-pressed={preset === option.id} data-testid="controls-preset-{option.id}" onclick={() => work.showPreset(option.id)}><span class="glyph buttons" aria-hidden="true">{#each { length: option.id === 'developer' ? 5 : 2 } as _, index (index)}<i></i>{/each}</span><span class="ui-label">{option.label}</span></button>
+        {/each}
+        <!-- Not a set to pick: it lights by itself once the switches match neither. -->
+        <button type="button" class="custom" class:on={preset === null} aria-pressed={preset === null} disabled={preset !== null} data-testid="controls-preset-custom"><span class="ui-label">{strings.controls.custom}</span></button>
+      </div>
+      <span class="count" data-testid="controls-shown-count">{fill(strings.controls.shownCount, { shown: String(shownCount), total: String(totalCount) })}</span>
+      <p class="preset-hint">{strings.controls.presetResult[preset ?? 'custom']}</p>
+    </div>
+    <div class="places">
+      {#each groups as group (group.id)}
+        <div class="place" role="group" aria-labelledby="{uid}-place-{group.id}" data-testid="control-group-{group.id}">
+          <span class="place-name" id="{uid}-place-{group.id}">{group.label}</span>
+          <div class="chips">
+            {#each group.entries as entry (entry.id)}
+              {@const shown = work.shows(entry.id)}
+              <!-- The button as it looks where it sits, with its own switch: lit while it is shown. -->
+              <label class="chip" class:on={shown}>
+                {#if entry.kind}
+                  <SurfaceIcon kind={entry.kind} size={14} />
+                {:else if entry.icon}
+                  {@const Icon = entry.icon}
+                  <Icon size={14} strokeWidth={1.75} />
+                {/if}
+                <span class="ui-label">{entry.label}</span>
+                <SettingSwitch checked={shown} data-testid="control-{entry.id}" onchange={(event) => work.show(entry.id, event.currentTarget.checked)} />
+              </label>
             {/each}
           </div>
-        {/snippet}
-      </SettingField>
-    </SettingsSection>
-    {#each groups as group (group.id)}
-      <SettingsSection class="control-group" title={group.label}>
-        <!-- One plain row a button, its icon and name as the button wears them, its switch at the row's end. -->
-        {#each group.entries as entry (entry.id)}
-          <SettingField title={entry.label}>
-            {#snippet lead()}
-              {#if entry.kind}
-                <SurfaceIcon kind={entry.kind} size={15} />
-              {:else if entry.icon}
-                {@const Icon = entry.icon}
-                <Icon size={15} strokeWidth={1.75} />
-              {/if}
-            {/snippet}
-            {#snippet control(attributes)}
-              <SettingSwitch {...attributes} checked={work.shows(entry.id)} data-testid="control-{entry.id}" onchange={(event) => work.show(entry.id, event.currentTarget.checked)} />
-            {/snippet}
-          </SettingField>
-        {/each}
-      </SettingsSection>
-    {/each}
-  </div>
+        </div>
+      {/each}
+    </div>
+  </SettingsSection>
   {/if}
 </div>
 
@@ -348,15 +354,44 @@
   .glyph.buttons i { width: 2.5px; height: 2.5px; border-radius: 50%; background: currentColor; }
   .zoom button { display: inline-flex; align-items: center; justify-content: center; padding: 0 8px; }
   .zoom .zoom-value { min-width: 56px; font-variant-numeric: tabular-nums; color: var(--color-foreground); }
-  .page :global(.control-group .switch-row) :global(svg) { flex: none; color: var(--color-muted-foreground); }
-  .page :global(.control-group .switch-row .ui-label-box) { gap: var(--space-3); }
-  /* Where the column is wide, the button groups pair up: a few short switch rows each, one under the other
-     they left the column's right half empty. The presets keep the whole width above them. */
-  @media (min-width: 1100px) {
-    .page .settings-stack { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-4); align-items: start; max-width: var(--settings-width); }
-    .page .settings-stack > :global(.card) { margin-bottom: 0; }
-    .page .settings-stack > :global(.card):first-child { grid-column: 1 / -1; }
+  /* The Buttons card: the set on top, then one line a place, its buttons as small chips that wrap.
+     It lays out by its own width, so a narrow window stacks it the way a phone would. */
+  .page :global(.buttons-card) { container-type: inline-size; }
+  .preset-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-4) 0; }
+  .presets { max-width: 100%; }
+  .count { margin-left: auto; color: var(--color-muted-foreground); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .preset-hint { flex-basis: 100%; margin: 0; color: var(--color-subtle); font-size: var(--text-sm); line-height: 1.5; }
+  /* My picks is a state, not a choice: lit when it is the state, a quiet word otherwise, never faded like a broken button. */
+  .segmented button.custom:disabled { opacity: 1; color: var(--color-subtle); }
+  .places { display: grid; padding: var(--space-1) 0 var(--space-3); }
+  .place { display: grid; grid-template-columns: minmax(120px, 11rem) minmax(0, 1fr); align-items: start; gap: var(--space-2) var(--space-4); padding: var(--space-3) 0; }
+  .place + .place { border-top: 1px solid var(--color-border); }
+  .place-name { padding-top: 7px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
+  @container (max-width: 560px) {
+    .place { grid-template-columns: minmax(0, 1fr); }
+    .place-name { padding-top: 0; }
+    .presets { display: flex; width: 100%; }
+    .preset-row .presets button { flex: 1 1 auto; min-width: 0; padding: 0 8px; }
+    .presets button .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* The words carry the choice where the glyphs would cut them. */
+    .presets .glyph { display: none; }
+    .count { margin-left: 0; }
   }
+  /* A chip is the button in small: its icon and name, and its own little switch. Shown, it is filled and inked;
+     hidden, it keeps only a dashed outline, the way an empty slot reads. */
+  .chip {
+    --switch-width: 26px; --switch-height: 16px;
+    display: inline-flex; align-items: center; gap: 7px; min-width: 0; height: 32px; padding: 0 6px 0 10px;
+    border: 1px dashed var(--color-edge); border-radius: var(--radius-md); background: transparent;
+    color: var(--color-subtle); font-size: var(--text-sm); cursor: pointer;
+    transition: background var(--motion-duration) var(--motion-curve), color var(--motion-duration) var(--motion-curve), border-color var(--motion-duration) var(--motion-curve);
+  }
+  .chip.on { border-style: solid; border-color: var(--color-border); background: var(--segment-on); color: var(--color-foreground); box-shadow: var(--shadow-e1); }
+  .chip :global(svg) { flex: none; }
+  .chip .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip :global(input[role='switch']) { margin-left: 2px; }
+  @media (hover: hover) { .chip:not(.on):hover { background: var(--color-hover); color: var(--color-foreground); } }
   /* Scoped under the page so it outranks the shared row, which centres its children.
      On a phone a label sits above its choices: side by side, a French label was
      squeezed to one word a line and ran under the three-option control. */

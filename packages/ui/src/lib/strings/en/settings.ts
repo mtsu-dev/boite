@@ -18,7 +18,7 @@ export const strings = {
       general: 'General',
       machines: 'Machines and updates',
       advanced: 'System',
-      appearance: 'Look and language',
+      appearance: 'Appearance',
       keyboard: 'Keyboard',
       accounts: 'Providers',
       plugins: 'Plugins',
