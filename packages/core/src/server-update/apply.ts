@@ -1,9 +1,10 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { unzipSync } from 'fflate';
 import { recoveryLink, type ServerUpdatePlan, type ServerUpdatePlatform } from './types.ts';
 import { recordRestore, restoreSnapshot, UNSAVED_DATA } from './restore.ts';
+import { LAUNCH_TEMP_DIR } from '../drivers/launch-temp.ts';
 
 export { UNSAVED_DATA };
 
@@ -12,15 +13,27 @@ const pause = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
 /** Snapshots kept beside the installation; each still holds a whole journal. */
 const KEPT_BACKUPS = 2;
 
-/** Bytes the data snapshot copies: everything but `UNSAVED_DATA`, symlinks not followed. */
+/**
+ * Whether the data snapshot leaves `path` out: a bulk store in `UNSAVED_DATA`, or an account's
+ * launch scratch (`accounts/<id>/tmp`), which only a running agent uses and its next launch sweeps.
+ * That scratch is the agent's TMPDIR and holds whatever its tools left there: a test suite once
+ * left a folder of mode 000 in it, and reading that folder failed every update before the copy.
+ */
+export function unsavedData(dataDir: string, path: string): boolean {
+  const parts = relative(dataDir, path).split(sep);
+  return parts.length === 1 ? UNSAVED_DATA.has(parts[0]!) : parts.length === 3 && parts[0] === 'accounts' && parts[2] === LAUNCH_TEMP_DIR;
+}
+
+/** Bytes the data snapshot copies: everything but `unsavedData`, symlinks not followed. */
 function snapshotBytes(dataDir: string): number {
   let total = 0;
   const walk = (path: string): void => {
+    if (unsavedData(dataDir, path)) return;
     const info = lstatSync(path);
     if (info.isDirectory()) for (const name of readdirSync(path)) walk(join(path, name));
     else if (info.isFile()) total += info.size;
   };
-  for (const name of readdirSync(dataDir)) if (!UNSAVED_DATA.has(name)) walk(join(dataDir, name));
+  for (const name of readdirSync(dataDir)) walk(join(dataDir, name));
   return total;
 }
 
@@ -239,8 +252,7 @@ export async function applyServerUpdate(file: string, platform: ServerUpdatePlat
     // It takes the name `data` once complete, so a copy cut short is never mistaken for a snapshot.
     mkdirSync(backup, { mode: 0o700 });
     writeFileSync(join(backup, BACKUP_MARKER), JSON.stringify({ installation: root, at: Date.now() }), { mode: 0o600 });
-    disk.copy(plan.dataDir, join(backup, 'data.partial'),
-      (source) => dirname(source) !== plan.dataDir || !UNSAVED_DATA.has(source.slice(plan.dataDir.length + 1)));
+    disk.copy(plan.dataDir, join(backup, 'data.partial'), (source) => !unsavedData(plan.dataDir, source));
     renameSync(join(backup, 'data.partial'), join(backup, 'data'));
     verifyStage(directory, plan);
     renameSync(root, join(backup, 'installation'));

@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { generateKeyPairSync, createHash, randomBytes, sign } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { zipSync } from 'fflate';
@@ -211,6 +211,30 @@ test('a failed update admission write leaves the server running and reports the 
   } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test('a worker failure stays on the card and in the log while the check offers that version again, and a newer version replaces it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'boite-server-failed-'));
+  const dataDir = join(root, 'data');
+  mkdirSync(dataDir);
+  const reason = "Server update was not installed. EACCES: permission denied, scandir '/data/accounts/acc_a/tmp/run-a/locked'";
+  writeFileSync(join(dataDir, 'server-update-result.json'), JSON.stringify({ version: '2.0.0-beta.2', error: reason, at: 1 }));
+  let offered = '2.0.0-beta.2';
+  const platform: ServerUpdatePlatform = {
+    inspect: async () => ({ directory: join(root, 'install'), executable: join(root, 'install', 'boite-core'), service: 'test.service' }),
+    launch: async () => undefined, control: async () => undefined, mainPid: async () => process.pid, lock: () => () => undefined,
+  };
+  const h = await startTestCore({ dataDir, serverUpdates: { platform, pollMs: 5, prepare: async () => 'a'.repeat(64),
+    findOffer: async () => ({ version: offered, publishedAt: '2026-10-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed' }) } });
+  try {
+    const client = await h.connect();
+    // The restarted core logs why the update it ran did not install, then a check of the same release keeps the reason shown.
+    await h.core.logs.flush();
+    expect((await h.core.logs.select(record => record.event === 'server-update.error' && record.message.includes('EACCES'), 1))).toHaveLength(1);
+    expect(await client.call('core.updateStatus', { refresh: true })).toMatchObject({ phase: 'error', error: reason, version: '2.0.0-beta.2' });
+    offered = '2.0.0-beta.3';
+    expect(await client.call('core.updateStatus', { refresh: true })).toMatchObject({ phase: 'available', error: null, version: '2.0.0-beta.3' });
+  } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
 /** An exclusive lock per path within this process, standing for the kernel's `flock` the Linux platform takes. */
 function memoryLock(): FileLock {
   const held = new Set<string>();
@@ -394,6 +418,27 @@ for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper $
     await recoverServerUpdate(f.file, f.platform, { pollMs: 5, healthTimeoutMs: 35 });
     expect(f.controls.length).toBe(controls);
   } finally { f.stop(); }
+});
+
+test('an account launch scratch stays out of the snapshot, so a folder no one may read there never stops the update', async () => {
+  const f = await updateFixture();
+  const account = join(f.data, 'accounts', 'acc_a');
+  const locked = join(account, 'tmp', 'run-a', 'pruned-project', 'src', 'locked');
+  mkdirSync(locked, { recursive: true });
+  mkdirSync(join(account, 'claude'));
+  writeFileSync(join(account, 'claude', 'settings.json'), '{}');
+  // What a killed test suite left in an agent's TMPDIR on a Linux server: reading it failed every update.
+  if (process.platform !== 'win32') chmodSync(locked, 0o000);
+  writeFileSync(join(f.operation, 'admitted'), f.id);
+  try {
+    await applyServerUpdate(f.file, f.platform, { pollMs: 5, healthTimeoutMs: 35, spareBytes: 0, health: async () => ({ ok: true, version: '2.1.0', pid: 456 }) });
+    expect(f.result()).toMatchObject({ version: '2.1.0', error: null });
+    expect(readFileSync(join(f.backup, 'data', 'accounts', 'acc_a', 'claude', 'settings.json'), 'utf8')).toBe('{}');
+    expect(existsSync(join(f.backup, 'data', 'accounts', 'acc_a', 'tmp'))).toBe(false);
+  } finally {
+    if (process.platform !== 'win32') chmodSync(locked, 0o700);
+    f.stop();
+  }
 });
 
 test('with the data on another filesystem, an update reserves room there for the rollback copy, which a failed restart then uses', async () => {
