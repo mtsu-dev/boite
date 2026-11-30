@@ -40,7 +40,7 @@
   import PolicyLock from './PolicyLock.svelte';
   import PolicySettings from './PolicySettings.svelte';
   import { tick, type Snippet } from 'svelte';
-  import { holdSettingsCard, revealSettingsCard } from '../lib/settings-flash';
+  import { revealSettingsCard } from '../lib/settings-flash';
   import { phonePage } from '../lib/settings-tabs';
   import { experimentsShown } from '../lib/experiments.svelte';
   import { PageScope, providePageScope } from '../lib/page-scope.svelte';
@@ -97,11 +97,12 @@
     : page === 'plugins' ? strings.settings.tabs.plugins
     : page === 'mcp' ? strings.mcp.heading
     : page === 'task-manager' ? strings.taskManager.title
+    : page === 'resources' ? strings.settings.tabs.resources
     : page === 'diagnostics' ? strings.diagnostics.heading
     : page === 'experiments' ? strings.settings.tabs.experiments : strings.settings.tabs.machines;
   let detail = $derived(page !== 'home');
   /** The pages that change one machine whole, its bar under their header. */
-  const MACHINE_PAGES = ['accounts', 'plugins', 'mcp', 'brain', 'voice', 'limits', 'diagnostics', 'worktrees', 'archived', 'experiments'];
+  const MACHINE_PAGES = ['accounts', 'plugins', 'mcp', 'brain', 'voice', 'limits', 'resources', 'diagnostics', 'worktrees', 'archived', 'experiments'];
   /**
    * A page of one machine's agent settings says so under its header, the machine's name the picker
    * where there are several; other pages show their title alone. Limits names its machine in its title already.
@@ -181,19 +182,6 @@
     store.showSettings(group);
   }
 
-  // Resources and the task manager are Diagnostics' last sections: their route scrolls to its section, or to its card.
-  $effect(() => {
-    const route = store.settingsTab, section = store.settingsSection?.id;
-    if (page !== 'diagnostics' || (route !== 'task-manager' && route !== 'resources')) return;
-    let release = () => {};
-    let live = true;
-    void tick().then(() => {
-      const id = section && document.getElementById(`settings-${section}`) ? section : route;
-      if (live && revealSettingsCard(id, false, 'instant')) release = holdSettingsCard(id);
-    });
-    return () => { live = false; release(); };
-  });
-
   // A settings card in a conversation opened this page to show one card: scroll to it and light it up.
   $effect(() => {
     const section = store.settingsSection;
@@ -258,10 +246,11 @@
           <!-- System holds one card on a phone, the machine's compaction: a paired phone has none to show. -->
           {#if target.owner}{@render row('settings-tab-advanced', strings.settings.tabs.advanced, () => store.showSettings('advanced'), 'advanced')}{/if}
           <!-- The phone follows the desktop app's experiments until it flips one here, and can follow it again from this page. -->
+          {#if target.owner}{@render row('settings-tab-resources', strings.settings.tabs.resources, () => store.showSettings('resources'), 'resources')}{/if}
+          {@render row('settings-tab-task-manager', strings.taskManager.title, () => store.showSettings('task-manager'), 'task-manager')}
           {#if experimentsShown()}{@render row('settings-tab-experiments', strings.settings.tabs.experiments, () => store.showSettings('experiments'), 'experiments')}{/if}
-          <!-- The task manager is Diagnostics' last section (lib/settings-tabs.ts); a paired phone, without the logs, opens it alone. -->
-          {#if target.owner}{@render row('settings-tab-diagnostics', strings.diagnostics.heading, () => store.showSettings('diagnostics'), 'diagnostics')}
-          {:else}{@render row('settings-tab-task-manager', strings.taskManager.title, () => store.showSettings('task-manager'), 'task-manager')}{/if}
+          <!-- Diagnostics reads the logs, the owner's alone. -->
+          {#if target.owner}{@render row('settings-tab-diagnostics', strings.diagnostics.heading, () => store.showSettings('diagnostics'), 'diagnostics')}{/if}
         </div>
       </section>
       <PolicySettings store={target} />
@@ -351,12 +340,10 @@
         <McpPage store={target} phone />
       {:else if shown === 'experiments'}
         <ExperimentsPage store={target} />
+      {:else if shown === 'resources' && target.owner}
+        <ResourcesPage store={target} />
       {:else if shown === 'diagnostics' && target.owner}
-        <div class="stack">
-          <DiagnosticsPage store={target} {onopenthread} />
-          <div class="merged" id="settings-resources"><ResourcesPage store={target} /></div>
-          <div class="merged" id="settings-task-manager"><TaskManagerLoader store={target} {onopenthread} section /></div>
-        </div>
+        <DiagnosticsPage store={target} {onopenthread} />
       {:else if shown === 'worktrees'}
         <div class="page"><WorktreesCard store={target} showTitle={false} /></div>
       {:else if shown === 'archived'}
@@ -422,10 +409,6 @@
   .detail > :global(.page > :is(header + .card, .card:first-child, header + .settings-stack > .card:first-child)) { margin-top: var(--card-head); }
   .detail > :global(.page > :is(header + .card, .card:first-child, header + .settings-stack > .card:first-child):not(:has(> h2:first-child))) { margin-top: 0; }
   .bar { padding: var(--space-4) var(--space-4) 0; }
-  /* Diagnostics then the task manager, one scroll: neither page scrolls on its own. */
-  .stack > :global(.page), .stack > .merged > :global(.page) { height: auto; overflow: visible; }
-  .stack > .merged > :global(.page) { padding-top: 0; }
-  .stack > .merged :global([data-testid='resources-page'] > header h1) { font-size: var(--text-md); }
   .bar + :global(.page) { padding-top: var(--space-3); }
   .detail :global([data-testid='experiments-page'] > header) { display: none; }
   /* Their refresh joins the bar, at the right end: alone on a row it pushed the cards down. */

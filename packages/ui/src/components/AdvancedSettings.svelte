@@ -117,7 +117,7 @@
 </div>
 
 <style>
-  textarea { display: block; width: 100%; height: auto; min-height: 72px; padding: 8px 10px; margin-bottom: 12px; font-family: var(--font-mono); font-size: var(--text-sm); resize: vertical; }
+  textarea { display: block; width: 100%; height: auto; min-height: 72px; padding: 8px 10px; margin: var(--space-3) 0; font-family: var(--font-mono); font-size: var(--text-sm); resize: vertical; }
   /* The settings row grammar: the name at the start, its value at the end, a hairline between rows,
      so the card reads across its whole width instead of leaving its right half empty. */
   dl { display: grid; grid-template-columns: 140px 1fr; margin: 0; }

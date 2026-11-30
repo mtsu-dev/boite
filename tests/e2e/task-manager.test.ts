@@ -27,8 +27,8 @@ test('the real task manager reads owned processes on desktop and a paired phone'
     console.log(JSON.stringify({ scenario: 'Task manager', renderer }));
     await desktop.waitFor(`document.querySelector('[data-testid=status-connection]')?.dataset.state === 'ready'`);
     await desktop.click('[data-testid=nav-settings]');
-    // The task manager is the last section of Diagnostics.
-    await desktop.click('[data-testid=settings-tab-diagnostics]');
+    // The task manager is its own page.
+    await desktop.click('[data-testid=settings-tab-task-manager]');
     const selector = `[data-testid=task-manager-agent][data-thread-id="${threadId}"]`;
     await desktop.waitFor(`document.querySelector('${selector}')`);
     if (process.platform === 'linux') {
@@ -54,7 +54,7 @@ test('the real task manager reads owned processes on desktop and a paired phone'
     await desktop.waitFor(`!document.querySelector('[data-testid=task-manager]') && document.querySelector('[data-testid=composer-input]')`);
     expect(await desktop.evaluate(`document.querySelector('[data-testid=thread-title]')?.textContent`)).toBe(history.title);
     await desktop.click('[data-testid=nav-settings]');
-    await desktop.click('[data-testid=settings-tab-diagnostics]');
+    await desktop.click('[data-testid=settings-tab-task-manager]');
     await desktop.waitFor(`document.querySelector('${selector}')`);
 
     const { url } = await owner.call('pairing.grant', {});

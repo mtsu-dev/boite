@@ -33,10 +33,8 @@
   const others = $derived(updateEverything.plan.flatMap((machine) => machine.parts
     .filter((part) => !(machine.local && part.id === 'app'))
     .map((part) => ({ id: machine.id, machine: workspace.machines.find((entry) => entry.id === machine.id), label: machine.label, part }))));
-  /** A server's own refusal (a cancel, a release it would not take): said under the list, not lost. */
-  const failures = $derived(workspace.machines.filter((machine) => machine.store.owner && !machine.store.localCore
-    && (machine.store.serverUpdater.error || (machine.store.serverUpdater.snapshot?.phase === 'error'
-      && !machine.store.serverUpdater.snapshot.version && machine.store.serverUpdater.snapshot.error))));
+  // Failed parts can still be retried by Update all. Their details are in the machine rows.
+  const visibleParts = $derived(others.filter(({ part }) => part.state !== 'failed'));
   const othersStartable = $derived(others.some(({ part }) => part.startable));
   /** A release downloaded and nothing else to start: the button restarts into it. */
   const restarts = $derived(app?.phase === 'ready' && !othersStartable);
@@ -81,14 +79,13 @@
     }
   }
 
-  function partState(state: PartState, percent: number | null, message: string | null): string | null {
+  function partState(state: PartState, percent: number | null): string | null {
     switch (state) {
       case 'downloading': return strings.updateAll.downloading(percent);
       case 'ready': return strings.updateAll.restartsNext;
       case 'waiting': return strings.updateAll.waiting;
       case 'installing': return strings.updateAll.installing;
       case 'updating': return strings.updateAll.updating;
-      case 'failed': return message ?? strings.updateAll.failed;
       default: return null;
     }
   }
@@ -174,23 +171,17 @@
         onchange={(event) => void toggleAuto(event.currentTarget)} />
     </label>
   {/if}
-  {#each failures as machine (machine.id)}
-    <p class="failure" role="alert" data-testid="updates-failure">
-      <span>{listedName(machine)}: {machine.store.serverUpdater.error ?? machine.store.serverUpdater.snapshot?.error}</span>
-      <button type="button" class="ghost small" disabled={machine.store.connection !== 'ready' || machine.store.serverUpdater.busy} onclick={() => void machine.store.serverUpdater.load(true)}><span class="ui-label">{strings.common.retry}</span></button>
-    </p>
-  {/each}
-  {#if others.length > 0}
+  {#if visibleParts.length > 0}
     <ul class="others" data-testid="updates-others">
-      {#each others as { id, machine, label, part } (`${id}/${part.id}`)}
-        {@const note = partState(part.state, part.percent, part.message)}
+      {#each visibleParts as { id, machine, label, part } (`${id}/${part.id}`)}
+        {@const note = partState(part.state, part.percent)}
         <li data-testid="updates-other" data-part={part.id}>
           <span class="where">{machine ? listedName(machine) : label}</span>
           <span class="what">{part.name}</span>
           <span class="number">{part.from ?? ''}</span>
           <ArrowRight size={12} aria-hidden="true" />
           <span class="number target">{part.version}</span>
-          {#if note}<span class="note" class:error={part.state === 'failed'}>{note}</span>{/if}
+          {#if note}<span class="note">{note}</span>{/if}
           <!-- A server still downloading or waiting for its agents can be told not to. -->
           {#if part.id === 'boite' && machine?.store.owner && (part.state === 'downloading' || part.state === 'waiting')}
             <button type="button" class="ghost small cancel" data-testid="server-update-cancel" disabled={machine.store.connection !== 'ready' || machine.store.serverUpdater.busy}
@@ -231,9 +222,7 @@
   .auto .ui-label-box { display: inline-flex; align-items: center; }
   .effect { color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.4; }
   .auto input { flex: 0 0 40px; width: 40px; }
-  .note.error { color: var(--color-danger); }
   .cancel { margin-left: auto; }
-  .failure { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .actions :global(.spinning) { animation: spin 1s linear infinite var(--loops); }
   :global(html[data-motion='reduced']) .actions :global(.spinning) { animation: none; }
   @media (prefers-reduced-motion: reduce) { .actions :global(.spinning) { animation: none; } }

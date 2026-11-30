@@ -230,11 +230,14 @@ test('the owner renames a group on either member, and the name survives synchron
   expect(() => checkRoster({ ...stored, botsHome: 'nope', botsHomeRev: 1 })).toThrow('roster.botsHome');
   await hangUp(a, phone);
   await hangUp(b, owner);
+  const seen = a.core.group.view('owner')?.cores.find(core => core.coreId === id(b))?.lastSeenAt;
+  expect(seen).toBeGreaterThan(0);
   await a.core.group.close();
   const back = restart(a).view('owner');
   expect(back?.name).toBe('Studio');
   expect(back?.settingsHome).toBe(id(b));
   expect(back?.botsHome).toBe(id(b));
+  expect(back?.cores.find(core => core.coreId === id(b))?.lastSeenAt).toBe(seen);
 });
 
 test('migration preserves granted transcript reads only for the current group admission', async () => {
@@ -510,7 +513,10 @@ test('a phone paired with one member reaches the others as a device, and one rev
   const ticket = await phone.call('group.ticket', { coreId: id(b) });
   const deviceId = `${id(a)}:${phone.session!.id}`;
   expect(parseTicket(ticket.ticket).payload).toMatchObject({ sub: `device:${deviceId}`, role: 'device' });
-  expect(a.core.group.view('owner')?.devices).toEqual([{ id: deviceId, name: 'pwa', role: 'device', by: id(a), legacy: true }]);
+  expect(a.core.group.view('owner')?.devices).toEqual([{
+    id: deviceId, name: 'pwa', role: 'device', by: id(a), legacy: true, online: true,
+    addedAt: expect.any(Number), lastSeenAt: expect.any(Number),
+  }]);
   const onB = await connect(b.url, '', { ticket: ticket.ticket, client: { name: 'pwa', version: '1' } });
   expect(onB.principal).toBe('session');
   expect(await thrown(onB.call('settings.set', { listenOnLan: true }))).toThrow('owner only');

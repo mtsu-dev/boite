@@ -6,6 +6,8 @@ import { store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import { machineFilter } from '../lib/machine-filter.svelte';
 import { openArchived } from '../lib/archived-view.svelte';
+import { projectMenu } from '../lib/project-menu';
+import { limitsKey } from '../lib/notify';
 import { mountOnFake, query, test, waitFor } from '../test/app';
 import { mockPhoneViewport } from '../test/phone-width';
 
@@ -315,4 +317,48 @@ test('a project card shows its machine\'s icon once two machines are listed', as
   if (firstRow) expect(line()!.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   reconnect()!.click();
   await waitFor(() => remote.store.connection === 'ready' && reconnect() === null);
+});
+
+// Settings opened from a thread of another machine used to change that machine: they belong to the one the window runs on.
+test('Settings open on the window\'s own machine, not on the open thread\'s', async () => {
+  await mountOnFake('/?fake=1&machines=1');
+  await waitFor(() => workspace.machines.length === 2 && workspace.machines.every(machine => machine.store.connection === 'ready'));
+  const remote = workspace.machines.find(machine => machine.store !== store)!;
+  const own = workspace.machines.find(machine => machine.store === store)!;
+  await workspace.select(remote.store);
+  await waitFor(() => workspace.active === remote.store);
+  remote.store.showSettings('general');
+  await waitFor(() => document.querySelector('[data-testid=settings-machine]') !== null);
+  expect(query('[data-testid=settings-machine]').textContent).toContain(own.label);
+  expect(query('[data-testid=settings-machine]').textContent).not.toContain(remote.label);
+  // Picking the thread's machine in the bar still changes that one.
+  query<HTMLButtonElement>('[data-testid=settings-machine]').click();
+  flushSync();
+  query<HTMLElement>(`[data-testid=settings-machine-menu] [data-value="${remote.id}"]`).click();
+  await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
+});
+
+// A remote project's Worktrees entry opened this PC's settings once Settings followed the window.
+test('a remote project\'s Worktrees shortcut opens on that project\'s machine', async () => {
+  await mountOnFake('/?fake=1&machines=1');
+  await waitFor(() => workspace.machines.length === 2 && workspace.machines.every(machine => machine.store.connection === 'ready'));
+  const remote = workspace.machines.find(machine => machine.store !== store)!;
+  const project = remote.store.projects.find(candidate => candidate.repository === true && candidate.kind !== 'drafts')!;
+  projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), remote.store, project);
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=worktrees]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=worktrees]').click();
+  await waitFor(() => workspace.active === remote.store && document.querySelector('[data-testid=settings-machine]') !== null);
+  await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
+});
+
+// A limit alert of another machine opened Limits on this PC, the machine it did not name.
+test('a remote machine\'s limit alert opens Limits on that machine', async () => {
+  await mountOnFake('/?fake=1&machines=1');
+  await waitFor(() => workspace.machines.length === 2 && workspace.machines.every(machine => machine.store.connection === 'ready'));
+  const remote = workspace.machines.find(machine => machine.store !== store)!;
+  await workspace.openNotification(limitsKey(remote.id));
+  await waitFor(() => workspace.active === remote.store && remote.store.settingsTab === 'limits' && document.querySelector('[data-testid=settings-machine]') !== null);
+  await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
 });

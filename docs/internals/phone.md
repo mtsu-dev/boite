@@ -47,9 +47,9 @@ taking the keyboard. Desktop autofocus stays available.
 At phone widths, Settings opens the desktop's families in order: App
 (General, Voice, Appearance), Agents (Providers, Plugins and Brain for an
 owner, then Limits and Usage), Connections (Browser for an owner, Machines)
-and Advanced (System for an owner, Experiments in a build that lists one,
-Diagnostics for an owner or
-the task manager alone for a paired phone). General opens an index of
+and Advanced (System, Memory and processes, the task manager, Experiments in
+a build that lists one, and Diagnostics; a paired phone gets the task manager
+and Experiments only). General opens an index of
 Conversations, Notifications, Archived threads and, for an owner, Worktrees,
 with the Privacy and analytics switches at its foot. Experiments, when a build
 lists one, follow the computer's desktop app until the phone flips one of its
@@ -84,8 +84,9 @@ takes one card per row and a card's gear opens as a bottom sheet
 ([plugins](plugins.md)).
 
 Keyboard shortcuts, the tour and server configuration have no row in the
-phone's settings list; Memory and processes and, for an owner, the task manager
-are sections of Diagnostics. A link or a
+phone's settings list. A link to the old Memory and processes or task manager
+sections of Diagnostics lands on their own pages (`MOVED` in
+`settings-tabs.ts`). A link or a
 card can still open a supported detail page, subject to its permissions;
 `MobileSettings.svelte` defines those pages. Project management is available
 from each project card's menu. This smaller phone menu also applies to owner

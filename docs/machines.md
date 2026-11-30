@@ -67,6 +67,10 @@ or when the network is public and must be marked private in Windows settings.
   Archived once you type, each most recent first, before projects, mochis and
   commands. A new conversation's project picker lists every connected machine.
 - Each settings page that belongs to one machine has a machine picker on top.
+  It opens on the computer you are on, whatever machine the open conversation
+  runs on. A shortcut from a project's menu or an agent's request opens on
+  that project's machine, and Limits page in the Limits panel or a limit alert
+  opens on the machine it names.
   Appearance and Experiments belong to the window.
 - In a browser or on a phone that reaches several machines, Main machine
   chooses where Boite opens; Last one used follows you. The desktop app
@@ -106,6 +110,14 @@ automatic agent updates and the two switches above stay on each machine.
 
 Agents of machines in a group can find and message each other
 ([coordination](coordination.md)).
+
+## Tell the rows apart
+
+- A phone or a browser shows when it was added and on which machine, then
+  Online now, or the last time it was online.
+- A machine this window cannot reach shows Offline and when the group last saw
+  it. Connecting shows only while an attempt runs.
+- A machine's failed update or version check shows once, under its own row.
 
 ## Remove a machine or a device
 

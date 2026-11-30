@@ -100,8 +100,17 @@ test('limits identify the owning machine in the desktop glance and desktop and p
       await page.click(trigger);
     }
     else {
+      // Settings open on this computer whatever machine the open thread runs on; the picker reaches the thread's.
       await openSettings(page);
       await openLimitsTab(page);
+      await page.waitFor(`document.querySelector('${scope}')?.dataset.remote === 'false'`);
+      expect((await page.text(scope)).trim()).toContain('studio');
+      await page.click('[data-testid=settings-machine]');
+      await page.waitFor(`document.querySelector('[data-testid=settings-machine-menu] [data-value="http://builder.test"]')`);
+      await page.click('[data-testid=settings-machine-menu] [data-value="http://builder.test"]');
+      // From here, every reading belongs to the picked machine.
+      await page.waitFor(`document.querySelector('${scope}')?.dataset.remote === 'true'`);
+      await page.evaluate('globalThis.quotaScopeCalls = []');
     }
     await page.waitFor(`document.querySelector('${scope}')?.dataset.remote === 'true'`);
     expect((await page.text(scope)).trim()).toBe('Account limits for Builder');

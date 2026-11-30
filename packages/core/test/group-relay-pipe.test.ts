@@ -47,7 +47,11 @@ function silentMember(): { url: string; hello: Promise<void>; pings: () => numbe
 
 test('a relay pipe pings a silent upstream every 10 s and closes both halves with a reconnectable code after 25 s', async () => {
   const member = silentMember();
-  const core = { group: { reached: () => undefined }, log: () => undefined, info: () => ({ hostname: 'here' }) } as unknown as Core;
+  const core = {
+    group: { reached: () => undefined, presence: { deviceChanged: () => undefined } },
+    log: () => undefined,
+    info: () => ({ hostname: 'here' }),
+  } as unknown as Core;
   let hubEnded = false;
   const hub = { targets: () => [member.url], ended: () => { hubEnded = true; } } as unknown as RelayHub;
   const closed: { code: number; reason: string; at: number }[] = [];

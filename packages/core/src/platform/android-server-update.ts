@@ -2,8 +2,12 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { AndroidServerUpdatePlatform } from '../server-update/types.ts';
 
-/** A capability in the installed, trusted controller, checked without invoking new options on old releases. */
-const CAPABILITY = 'export const MANAGED_UPDATE_PROTOCOL = 1;';
+/**
+ * A capability in the installed, trusted controller, checked without invoking new options on old releases.
+ * The source declares `export const MANAGED_UPDATE_PROTOCOL = 1;`; the signed release ships it bundled, where
+ * it reads `var MANAGED_UPDATE_PROTOCOL = 1;` with the name in a later `export { }` list. Both declare protocol 1.
+ */
+const CAPABILITY = /^(?:export\s+)?(?:const|let|var)\s+MANAGED_UPDATE_PROTOCOL\s*=\s*1\s*[;,]/m;
 export function androidServerUpdates(env: NodeJS.ProcessEnv = process.env): AndroidServerUpdatePlatform {
   return {
     async inspect(dataDir) {
@@ -19,7 +23,7 @@ export function androidServerUpdates(env: NodeJS.ProcessEnv = process.env): Andr
       if (!existsSync(executable)) fail('runtime', executable);
       const controllers = [join(release, 'boite-server.ts'), join(root, 'boite-server.ts')];
       if (!existsSync(join(release, 'managed-update.ts'))) throw new Error('Android server release is missing managed-update.ts; run boite-server update in Termux once');
-      const controller = controllers.find(file => existsSync(file) && readFileSync(file, 'utf8').includes(CAPABILITY));
+      const controller = controllers.find(file => existsSync(file) && CAPABILITY.test(readFileSync(file, 'utf8')));
       if (!controller) throw new Error('Android server controller does not support managed updates; run boite-server update in Termux once');
       const config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8')) as { channel?: unknown };
       const channel = config.channel;

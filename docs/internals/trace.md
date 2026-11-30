@@ -279,10 +279,10 @@ a file). Overflow reports dropped persistence. A failed sink reports once and
 leaves core work running. Queries merge that memory, the core files newest
 first (stopping once an older file cannot change the answer) and the shell's
 files, ignore malformed or partial crash records, sort by time and serialize
-reads with rotation. A query with `since`, such as the Diagnostics page's poll
-every 3 s, opens no file last modified more than 10 minutes (the allowed client
-clock skew) before it. Close flushes writes. POSIX directories use `0700` and
-files `0600`.
+reads with rotation. A query with `since`, such as the Diagnostics log's poll
+every 3 s while it is open, opens no file last modified more than 10 minutes
+(the allowed client clock skew) before it. Close flushes writes. POSIX
+directories use `0700` and files `0600`.
 
 ### Anonymization
 

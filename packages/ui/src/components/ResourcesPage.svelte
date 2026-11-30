@@ -51,12 +51,8 @@
   const cpu = (percent: number) => `${Math.round(percent)} %`;
 </script>
 
+<!-- Settings' header names the page, on a desktop and a phone alike. -->
 <div class="page" data-testid="resources-page">
-  <header>
-    <div>
-      <h1>{strings.settings.tabs.resources}</h1>
-    </div>
-  </header>
 
   <section class="card" id="settings-limits">
     <h2 class="ui-label-box"><span class="ui-label">{strings.protection.limits}</span><InfoTip gather topic={strings.protection.limits} text="" testid="section-info" /><SaveStatus save={limitsSave} /></h2>

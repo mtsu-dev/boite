@@ -4,11 +4,17 @@ export const fr: Translation = {
 
   controls: {
     heading: 'Boutons',
-    headingHint: 'L\'essentiel garde les boutons les plus utilisés, Tous les boutons les affiche tous. Un bouton masqué reste accessible depuis la palette de commandes et les raccourcis clavier.',
+    headingHint: 'Choisissez un ensemble en haut, ou activez et masquez un bouton ci-dessous, un par un. Un bouton masqué reste accessible depuis la palette de commandes et les raccourcis clavier.',
     preset: 'Afficher',
     everyday: 'L\'essentiel',
     developer: 'Tous les boutons',
-    presetResult: { everyday: 'Les boutons les plus utilisés ; les autres restent dans les menus et la palette.', developer: 'Chaque bouton optionnel dans l\'en-tête, la barre de message et la barre latérale.' },
+    custom: 'Mes choix',
+    presetResult: {
+      everyday: 'Les boutons les plus utilisés. Les autres restent dans les menus et la palette.',
+      developer: 'Chaque bouton optionnel, à chaque endroit ci-dessous.',
+      custom: 'Votre propre sélection, réglée ci-dessous. Choisissez un ensemble pour repartir de zéro.'
+    },
+    shownCount: '{shown} sur {total} affichés',
     header: 'En-tête du fil',
     composer: 'Barre de saisie',
     sidebar: 'Barre latérale',

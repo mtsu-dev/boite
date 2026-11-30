@@ -8,6 +8,8 @@
   import Menu from './Menu.svelte';
   import { confirm } from '../lib/confirm.svelte';
   import { GroupLinks } from '../lib/group-links.svelte';
+  import { formatLocale } from '../lib/i18n.svelte';
+  import { relativeTime } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { listedName, workspace } from '../lib/workspace.svelte';
@@ -42,6 +44,23 @@
     });
   }
   let group = $derived(store.group);
+  const deviceDate = $derived(new Intl.DateTimeFormat(formatLocale(), { dateStyle: 'medium', timeStyle: 'short' }));
+  const presence = $derived.by(() => {
+    const devices = new Map<string, { addedAt?: number; lastSeenAt?: number; online: boolean }>();
+    for (const source of new Set([store, ...workspace.machines.map(machine => machine.store)])) {
+      if (!source.group || source.group.id !== group?.id) continue;
+      for (const device of source.group.devices) {
+        const known = devices.get(device.id);
+        const lastSeenAt = device.lastSeenAt === undefined ? known?.lastSeenAt : Math.max(known?.lastSeenAt ?? 0, device.lastSeenAt);
+        devices.set(device.id, {
+          addedAt: known?.addedAt ?? device.addedAt,
+          lastSeenAt,
+          online: known?.online === true || (source.connection === 'ready' && device.online === true),
+        });
+      }
+    }
+    return devices;
+  });
   /**
    * A core from before "Add a device" (it says `deviceKeys` at hello since the
    * same release) answers `unknown method`: the button says to update it
@@ -56,7 +75,7 @@
     return [...group.cores.filter((core) => core.coreId === self), ...group.cores.filter((core) => core.coreId !== self)];
   });
   /** A member's status in its row, or the sentence under it when it cannot be reached. */
-  function status(core: GroupCore): { label: string | null; hint: string | null; ready: boolean } {
+  function status(core: GroupCore): { label: string; hint: string | null; ready: boolean } {
     if (core.coreId === group?.self) return { label: strings.group.self, hint: null, ready: true };
     const machine = workspace.machines.find((candidate) => GroupLinks.coreOf(candidate) === core.coreId);
     if (machine?.store.connection === 'ready') {
@@ -65,8 +84,8 @@
       return { label: through === undefined ? strings.group.connected : fill(strings.group.relayed, { machine: through.label }), hint: null, ready: true };
     }
     const state = workspace.groups.states[core.coreId];
-    if (state === 'unreachable' || state === 'insecure') return { label: null, hint: strings.group[state], ready: false };
-    return { label: strings.group.connecting, hint: null, ready: false };
+    if (state === 'connecting') return { label: strings.group.connecting, hint: null, ready: false };
+    return { label: strings.connection.offline, hint: state === 'insecure' ? strings.group.insecure : null, ready: false };
   }
 
   /**
@@ -128,12 +147,14 @@
   function deviceIcon(device: GroupDevice): typeof Smartphone {
     return device.name.toLowerCase() === 'browser' ? Globe : Smartphone;
   }
-  function addedOn(device: GroupDevice): string | null {
-    if (device.legacy) return strings.group.deviceLegacy;
+  function addedOn(device: GroupDevice, addedAt: number | undefined): string | null {
     // The name this device gave that machine, else the one the machine gives itself.
-    const label = workspace.machines.find((machine) => GroupLinks.coreOf(machine) === device.by)?.label;
-    const by = label ?? group?.cores.find((core) => core.coreId === device.by)?.name;
-    return by === undefined ? null : fill(strings.group.deviceAdded, { machine: by });
+    const by = device.by === undefined ? undefined :
+      workspace.machines.find((machine) => GroupLinks.coreOf(machine) === device.by)?.label ??
+      group?.cores.find((core) => core.coreId === device.by)?.name;
+    if (addedAt === undefined) return by === undefined ? null : fill(strings.group.deviceAdded, { machine: by });
+    const date = deviceDate.format(addedAt);
+    return by === undefined ? fill(strings.group.deviceAddedDate, { date }) : fill(strings.group.deviceAddedOnDate, { date, machine: by });
   }
 
   async function revoke(device: GroupDevice) {
@@ -197,14 +218,16 @@
     <ul class="members" aria-label={strings.group.members}>
       {#each members.filter(core => !children || !workspace.machines.some(machine => GroupLinks.coreOf(machine) === core.coreId)) as core (core.coreId)}
         {@const state = status(core)}
+        {@const lastSeenAt = workspace.groups.lastSeen(group.id, core)}
         <li data-testid="group-member" data-core-id={core.coreId}>
           <div class="row">
             <span class="logo"><MachineIcon os={core.os} size={18} /></span>
             <span class="identity">
               <span class="name">{core.name}{#if core.coreId === home}<span class="badge">{strings.machines.homeBadge}</span>{/if}{#if core.coreId === botsHome}<span class="badge">{strings.machines.botsBadge}</span>{/if}</span>
               {#if core.addresses[0]}<span class="address">{core.addresses[0]}</span>{/if}
+              {#if !state.ready && lastSeenAt !== undefined}<time class="address" datetime={new Date(lastSeenAt).toISOString()}>{fill(strings.group.memberLastSeen, { date: relativeTime(lastSeenAt) })}</time>{/if}
             </span>
-            {#if state.label}<span class="status" class:ready={state.ready}>{state.label}</span>{/if}
+            <span class="status" class:ready={state.ready} class:offline={state.label === strings.connection.offline}>{state.label}</span>
             {#if owner && core.coreId !== group.self}
               <button type="button" class="ghost icon-only" data-testid="group-member-remove" aria-label={strings.group.remove} title={strings.group.remove} onclick={() => void remove(core)}><Trash2 size={15} /></button>
             {/if}
@@ -219,13 +242,27 @@
       <ul class="members devices" aria-label={strings.group.devicesList} data-testid="group-devices">
         {#each group.devices as device (device.id)}
           {@const Icon = deviceIcon(device)}
-          {@const note = addedOn(device)}
+          {@const seen = presence.get(device.id)}
+          {@const addedAt = seen?.addedAt}
+          {@const note = addedOn(device, addedAt)}
           <li data-testid="group-device" data-device-id={device.id}>
             <div class="row">
               <span class="logo"><Icon size={17} /></span>
               <span class="identity">
                 <span class="name">{deviceName(device)}{#if group.device === device.id}<span class="tag">{strings.group.thisDevice}</span>{/if}</span>
-                {#if note}<span class="address">{note}</span>{/if}
+                {#if note && addedAt !== undefined}
+                  <time class="address device-note" datetime={new Date(addedAt).toISOString()}>{note}</time>
+                {:else if note}
+                  <span class="address device-note">{note}</span>
+                {/if}
+                {#if seen?.online}
+                  <span class="address device-note online">{strings.group.deviceOnline}</span>
+                {:else if seen?.lastSeenAt !== undefined}
+                  <time class="address device-note" datetime={new Date(seen.lastSeenAt).toISOString()}>{fill(strings.group.deviceLastOnline, { date: deviceDate.format(seen.lastSeenAt) })}</time>
+                {:else}
+                  <span class="address device-note">{strings.group.deviceNotSeen}</span>
+                {/if}
+                {#if device.legacy}<span class="address device-note">{strings.group.deviceLegacy}</span>{/if}
               </span>
               {#if owner}
                 <button type="button" class="ghost icon-only" data-testid="group-device-remove" aria-label={strings.group.revokeDevice} title={strings.group.revokeDevice} onclick={() => void revoke(device)}><Trash2 size={15} /></button>
@@ -424,6 +461,8 @@
     font-size: var(--text-xs);
     color: var(--color-subtle);
   }
+  .device-note { white-space: normal; overflow-wrap: anywhere; }
+  .online { color: var(--color-success); }
   .status {
     flex: none;
     font-size: var(--text-xs);
@@ -432,6 +471,7 @@
   .status.ready {
     color: var(--color-success);
   }
+  .status.offline { color: var(--color-muted-foreground); }
   .icon-only {
     width: var(--control);
     padding: 0;
@@ -505,6 +545,8 @@
   /* A phone, by the page it is on or by its width: rows wrap as the machine rows do, and a finger reaches every button. */
   .mobile .row { flex-wrap: wrap; }
   .mobile .identity { flex-basis: calc(100% - 48px); }
+  .mobile [data-device-id] .row { flex-wrap: nowrap; }
+  .mobile [data-device-id] .identity { flex-basis: 0; }
   .mobile .status { margin-left: 48px; flex: 1; }
   .mobile li > .hint { margin-left: 0; }
   .mobile .field { flex-wrap: wrap; }

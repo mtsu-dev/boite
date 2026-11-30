@@ -51,21 +51,18 @@ test('Home\'s voice row says nothing once its machine is out of reach, rather th
   expect(value('settings-tab-voice')).toBeNull();
 });
 
-test('Diagnostics lists the agents of the machine its bar picked, as the pages above it do', async () => {
+test('Memory and processes shows the machine its bar picked, as the pages above it do', async () => {
   const here = await machine();
   const picked = await machine();
   vi.spyOn(here.store, 'owner', 'get').mockReturnValue(true);
   vi.spyOn(picked.store, 'owner', 'get').mockReturnValue(true);
-  const asked = (client: FakeClient) => {
-    const call = vi.spyOn(client, 'call');
-    return () => call.mock.calls.some(([method]) => method === 'resources.usage');
-  };
-  const hereAsked = asked(here.client), pickedAsked = asked(picked.client);
-  Element.prototype.scrollIntoView ??= vi.fn();
-  here.store.showSettings('diagnostics');
+  expect(await picked.store.saveSettings({ reapOrphans: false })).toBe(true);
+  here.store.showSettings('resources');
   mounted = mount(MobileSettings, { target: document.body, props: { store: here.store, target: picked.store } });
-  for (let i = 0; i < 50 && !pickedAsked() && !hereAsked(); i++) { await settle(); await new Promise(resolve => setTimeout(resolve, 2)); }
-  expect(document.querySelector('#settings-task-manager')).not.toBeNull();
-  expect(pickedAsked()).toBe(true);
-  expect(hereAsked()).toBe(false);
+  await settle();
+  const reap = document.querySelector<HTMLInputElement>('[data-testid=resources-page] [data-testid=setting-reap-orphans]');
+  expect(reap?.checked).toBe(false);
+  expect(here.store.settings?.reapOrphans ?? true).toBe(true);
+  // Its own page now: nothing of Diagnostics around it.
+  expect(document.querySelector('[data-testid=diagnostics-page]')).toBeNull();
 });

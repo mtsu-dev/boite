@@ -164,8 +164,15 @@ test('a member says how it is reached, and the default machine is picked once fo
   const first = await grouped();
   const second = await joined();
   const row = () => document.querySelector('[data-core-id="core-second"]')!.textContent;
+  first.group!.cores.find(core => core.coreId === 'core-second')!.lastSeenAt = Date.now() - 3 * 86_400_000;
+  flushSync();
+  expect(row()).toContain('Offline');
+  expect(row()).toContain('Last seen');
+  workspace.groups.states = { 'core-second': 'connecting' };
+  flushSync();
+  expect(row()).toContain(strings.group.connecting);
   workspace.groups.states = { 'core-second': 'unreachable' };
-  await vi.waitFor(() => { flushSync(); expect(row()).toContain(strings.group.unreachable); });
+  await vi.waitFor(() => { flushSync(); expect(row()).toContain('Offline'); });
   workspace.groups.states = {};
   workspace.machines = [...workspace.machines, { id: 'second', label: 'Second', store: second }];
   await vi.waitFor(() => { flushSync(); expect(row()).toContain(strings.group.connected); });
@@ -185,6 +192,32 @@ test('a member says how it is reached, and the default machine is picked once fo
   second.core = { ...second.core!, features: { ...second.core!.features, settingsHome: false } };
   flushSync();
   expect(one('group-home-older')!.textContent).toContain('Second');
+});
+
+test.each([false, true])('device dates distinguish identically named phones (mobile: %s)', async (mobile) => {
+  const first = await grouped();
+  const second = await joined();
+  await unmount(component!);
+  const today = new Date().setHours(12, 0, 0, 0);
+  const older = today - 3 * 86_400_000;
+  first.group!.devices = [
+    { id: 'recent', name: 'Phone', role: 'device', addedAt: older, lastSeenAt: older },
+    { id: 'older', name: 'Phone', role: 'device', addedAt: older - 86_400_000, lastSeenAt: older - 86_400_000 },
+  ];
+  second.group!.devices = [
+    { id: 'recent', name: 'Phone', role: 'device', lastSeenAt: today, online: true },
+    { id: 'older', name: 'Phone', role: 'device', lastSeenAt: older },
+  ];
+  workspace.machines = [...workspace.machines, { id: 'second', label: 'Second', store: second }];
+  component = mount(GroupCard, { target: document.body, props: { store: first, mobile } });
+  flushSync();
+  const rows = [...document.querySelectorAll('[data-testid="group-device"]')];
+  expect(rows[0]?.textContent).toContain('Online now');
+  expect(rows[1]?.textContent).toContain('Last online');
+  expect(rows.map(row => [...row.querySelectorAll('time')].map(time => time.dateTime))).toEqual([
+    [new Date(older).toISOString()],
+    [new Date(older - 86_400_000).toISOString(), new Date(older).toISOString()],
+  ]);
 });
 
 test('the Mochis machine is a second role picked the same way, shut on a core that cannot store it', async () => {
@@ -241,7 +274,7 @@ test('a device is listed after the machines, says where it was added, and removi
   expect(one('group-device')!.dataset.deviceId).toBe(id);
   expect(one('group-device')!.textContent).toContain(strings.group.phone);
   // The name this window gives the machine that added it.
-  expect(one('group-device')!.textContent).toContain(fill(strings.group.deviceAdded, { machine: 'First' }));
+  expect(one('group-device')!.querySelector('time')?.textContent).toContain(' on First');
 
   one<HTMLButtonElement>('group-device-remove')!.click();
   await settle();

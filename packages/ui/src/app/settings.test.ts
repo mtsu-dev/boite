@@ -229,19 +229,20 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   await waitFor(() => document.querySelector('[data-testid=settings-tab-home]')?.getAttribute('aria-current') === 'page');
   expect(query('[data-testid=settings-crumb] h1').textContent?.trim()).toBe('Home');
   expect(document.querySelector('[data-testid=settings-tab-general]')?.getAttribute('aria-current')).toBeNull();
-  // One tile per page under the nav's four families; a page merged into Diagnostics keeps a tile under its own name.
+  // One tile per page under the nav's four families, in the nav's order.
   const tiles = (family: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid=settings-home-family][data-family=${family}] .tile`)].map((tile) => tile.dataset.testid?.replace('settings-home-', ''));
   expect(tiles('app')).toEqual(['general', 'keyboard', 'voice', 'appearance']);
   expect(tiles('agents')).toEqual(['accounts', 'plugins', 'mcp', 'brain', 'limits', 'usage']);
   expect(tiles('connections')).toEqual(['browser', 'machines']);
-  expect(tiles('advanced')).toEqual(['advanced', 'experiments', 'diagnostics', 'resources', 'task-manager']);
+  expect(tiles('advanced')).toEqual(['advanced', 'resources', 'task-manager', 'experiments', 'diagnostics']);
   // A tile says its page's state where there is one to read.
   expect(query('[data-testid=settings-home-appearance-status]').textContent).toBe('System · English');
   expect(query('[data-testid=settings-home-accounts-status]').textContent).toMatch(/connected|Connect a provider/);
-  // A merged page's tile opens its host at its section, and the nav's Home entry leads back.
+  // Memory and processes is a page of its own again: its tile lights its own nav entry, and the nav's Home entry leads back.
   query<HTMLButtonElement>('[data-testid=settings-home-resources]').click();
-  await waitFor(() => document.querySelector('#settings-resources [data-testid=resources-page]') !== null);
-  expect(query('[data-testid=settings-tab-diagnostics]').getAttribute('aria-current')).toBe('page');
+  await waitFor(() => document.querySelector('[data-testid=resources-page]') !== null);
+  expect(query('[data-testid=settings-tab-resources]').getAttribute('aria-current')).toBe('page');
+  expect(document.querySelector('[data-testid=diagnostics-page]')).toBeNull();
   query<HTMLButtonElement>('[data-testid=settings-tab-home]').click();
   await waitFor(() => document.querySelector('[data-testid=settings-home-page]') !== null);
   // A tile opens its page.

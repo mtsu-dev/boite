@@ -80,6 +80,7 @@
   .switch-row + .switch-row { border-top: 1px solid var(--color-border); }
   .text { color: var(--color-foreground); font-size: var(--text-base); margin: 0; }
   .hint { display: block; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.5; margin-top: 4px; }
-  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  /* A row of the card like the switches above it: the same air over and under its buttons. */
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; padding: var(--space-3) 0; }
   [role=alert] { color: var(--color-danger); overflow-wrap: anywhere; }
 </style>

@@ -34,7 +34,7 @@ const ROUTES: { owner: boolean; tab: SettingsTab; section?: string; shows: strin
   { owner: false, tab: 'general', section: 'worktrees', shows: 'mobile-settings-home' },
   { owner: false, tab: 'general', section: 'secrets', shows: 'mobile-settings-home' },
   // The small pages are sections of their family: quiet under the conversations,
-  // compaction on Advanced's index, Resources inside Diagnostics.
+  // compaction on Advanced's index.
   { owner: true, tab: 'general', section: 'quiet', shows: 'setting-mute-agents' },
   // The browser has its own page, which an old link under General or Providers opens.
   { owner: true, tab: 'general', section: 'browser-profiles', shows: 'browser-page' },
@@ -42,11 +42,16 @@ const ROUTES: { owner: boolean; tab: SettingsTab; section?: string; shows: strin
   { owner: false, tab: 'browser', shows: 'mobile-settings-home' },
   { owner: true, tab: 'advanced', section: 'auto-compact', shows: 'compaction-settings' },
   { owner: true, tab: 'resources', shows: 'resources-page' },
-  { owner: false, tab: 'resources', shows: 'mobile-settings-home' }
+  { owner: false, tab: 'resources', shows: 'mobile-settings-home' },
+  // Memory and processes and the task manager were Diagnostics' last sections: a link from then lands on their page.
+  { owner: true, tab: 'diagnostics', section: 'limits', shows: 'resources-page' },
+  { owner: true, tab: 'task-manager', shows: 'task-manager' },
+  { owner: false, tab: 'task-manager', shows: 'task-manager' },
+  { owner: true, tab: 'diagnostics', shows: 'diagnostics-page' }
 ];
 
 test.each(ROUTES)('$tab $section on a phone, owner $owner, shows $shows', async ({ owner, tab, section, shows }) => {
-  // Diagnostics scrolls to a section merged into it.
+  // A route naming a card scrolls to it.
   Element.prototype.scrollIntoView ??= vi.fn();
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
@@ -54,5 +59,6 @@ test.each(ROUTES)('$tab $section on a phone, owner $owner, shows $shows', async 
   store.showSettings(tab, section ?? null);
   mounted = mount(MobileSettings, { target: document.body, props: { store } });
   await settle();
-  expect(document.querySelector(`[data-testid=${shows}]`)).not.toBeNull();
+  // The task manager loads its module first.
+  await vi.waitFor(() => expect(document.querySelector(`[data-testid=${shows}]`)).not.toBeNull());
 });

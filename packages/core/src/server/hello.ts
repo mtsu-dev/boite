@@ -153,6 +153,7 @@ async function greet(core: Core, connection: ServerConnection, id: number | stri
       ...(identity.threadId === null ? {} : { threadId: identity.threadId }),
     },
   });
+  core.group.presence.deviceChanged(identity.sessionId, true);
 }
 
 /**

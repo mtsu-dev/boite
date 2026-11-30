@@ -285,7 +285,8 @@ export class RelayHub implements RelaySink {
   hasSession(sessionId: string): boolean { return [...this.#pipes].some(pipe => pipe.authenticated && pipe.sessionId === sessionId); }
 
   ended(pipe: RelayPipe): void {
-    this.#pipes.delete(pipe);
+    // Its device goes offline here once no socket, direct or relayed, carries its session.
+    if (this.#pipes.delete(pipe) && pipe.authenticated) this.#core.group.presence.deviceChanged(pipe.sessionId, false);
     if (this.size === 0) this.#disarm();
   }
 
@@ -416,6 +417,7 @@ export class RelayPipe {
     }
     this.authenticated = true;
     this.sessionId = holder.sessionId;
+    this.#core.group.presence.deviceChanged(holder.sessionId, true);
     if (this.#helloTimer !== null) clearTimeout(this.#helloTimer);
     if (rest['protocolVersion'] !== PROTOCOL_VERSION) {
       // Said by the machine the client is talking to, so the client stops as it would there.

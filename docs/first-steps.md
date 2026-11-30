@@ -38,12 +38,14 @@ existing settings; each one can be changed later on its own.
 | --- | --- | --- |
 | The app opens on | Drafts, in `Documents/Boite` | The last project |
 | The side panel opens on | Files | Changes |
-| Buttons | Essentials: no terminal, no process trace | Everything |
+| Buttons | Essentials: no terminal, no process trace | Every button |
 | Permission mode | Ask, set once | Left as it is |
 
 Settings, Appearance, Workspace holds where the app opens and the panel's
-first surface. Settings, Appearance, Buttons shows or hides each optional
-button. On a computer, right-click a button for Hide this button.
+first surface. Settings, Appearance, Buttons picks a set at the top,
+Essentials or Every button, and shows or hides each optional button under it;
+a mix that matches neither set reads My picks. On a computer, right-click a
+button for Hide this button.
 
 ## Language and appearance
 

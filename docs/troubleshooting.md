@@ -16,13 +16,18 @@ An open incognito draft stays in the desktop app during the restart.
 Open Settings, Diagnostics. Each machine keeps its own log. The page works
 on the desktop and on a phone connected as the owner.
 
-- Status: the Boite version and channel, the system, how long the core has
-  run, the records of the last 24 hours and the log files with their sizes.
+- Status: the errors and warnings of the last 24 hours, then Report a problem
+  and Export anonymized logs. Open This machine for the Boite version, the
+  system, how long the core has run and the log files with their sizes.
 - Problems: warnings and errors of the last 24 hours, grouped by kind, errors
-  first. Open a row to see its latest message and the threads it touched.
-- Log: the records, newest at the bottom. Filter by Level, Source, Thread,
-  text and Period. New records appear while the page is open. Load older goes
-  further back.
+  first. It shows only when there is one. Open a row to see its latest
+  message, where it came from and the threads it touched.
+- Log: press Show the log to see the records, newest at the bottom. Filter by
+  Level, Source, Thread, text and Period. New records appear while it is open.
+  Load older goes further back.
+
+Memory and processes and Task manager have their own pages in Settings, Advanced
+([task manager](task-manager.md)).
 
 The files themselves are in the `logs` folder of Boite's data folder, on the
 machine that runs the agents. On Linux that is `~/.local/share/boite2/logs`,

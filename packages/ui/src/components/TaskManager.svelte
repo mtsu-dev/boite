@@ -17,7 +17,7 @@
   import SettingsPageHeader from './SettingsPageHeader.svelte';
   import { threadTone } from '../lib/status-tone';
 
-  let { store, onopenthread, section = false, showTitle = true }: { store: Store; onopenthread?: () => void; section?: boolean; showTitle?: boolean } = $props();
+  let { store, onopenthread, showTitle = true }: { store: Store; onopenthread?: () => void; showTitle?: boolean } = $props();
   // This computer first. The agents listed are those of the machine picked, at first
   // the one the page was opened for; another store prop forgets the choice.
   const machines = $derived([...workspace.machinesOr(store)].sort((a, b) => Number(isThisPC(b)) - Number(isThisPC(a))));
@@ -121,7 +121,7 @@
 </script>
 
 <div class="page task-manager" data-testid="task-manager">
-  {#if showTitle}<header><SettingsPageHeader page="task-manager" title={strings.taskManager.title} description={strings.taskManager.scope} {section} /></header>{/if}
+  {#if showTitle}<header><SettingsPageHeader page="task-manager" title={strings.taskManager.title} description={strings.taskManager.scope} /></header>{/if}
   <div class="overview card" data-testid="task-manager-overview">
     <div><span>{strings.taskManager.machines}</span><strong>{count(machines.length)}</strong><small>{strings.taskManager.online(online, machines.length)}</small></div>
     <div><span>{strings.taskManager.agents}</span><strong>{count(busy)}</strong></div>

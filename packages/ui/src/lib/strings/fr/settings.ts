@@ -20,7 +20,7 @@ export const fr: Translation = {
       general: 'Général',
       machines: 'Machines et mises à jour',
       advanced: 'Système',
-      appearance: 'Style et langue',
+      appearance: 'Apparence',
       keyboard: 'Clavier',
       accounts: 'Fournisseurs',
       plugins: 'Extensions',
