@@ -129,14 +129,17 @@ test('a file `boite attach` sent is drawn where a line of its answer places it, 
 });
 
 test('a placing line finds the file it was printed for: no URL, the path as written first, a page before a file', () => {
-  const files = [attached('f1', 'one', 'captures/report copy.png'), attached('f2', 'one', 'captures/report%20copy.png'), attached('f3', 'one', 'captures/report>copy.png')];
+  const files = [attached('f1', 'one', 'captures/report copy.png'), attached('f2', 'one', 'captures/report%20copy.png'), attached('f3', 'one', 'captures/report>copy.png'), attached('f4', 'one', 'captures/report%3Ecopy.png'), attached('f5', 'one', 'logs:today.txt')];
   // A picture on the web is the web's, whatever folder its address ends with.
   expect(viewAt(files, 'https://example.test/captures/report copy.png')).toBeNull();
-  // The CLI prints `%`, `<` and `>` encoded (`placeLine`); a name holding `%20` keeps it.
-  expect(viewAt(files, 'captures/report%20copy.png')?.id).toBe('f2');
-  expect(viewAt(files, 'captures/report%2520copy.png')?.id).toBe('f2');
+  // The lines the CLI prints (`placeLine`, `%`, `<`, `>` and `:` encoded) each find their own file.
   expect(viewAt(files, placedPath('![](<captures/report copy.png>)')!)?.id).toBe('f1');
+  expect(viewAt(files, placedPath('![](captures/report%2520copy.png)')!)?.id).toBe('f2');
   expect(viewAt(files, placedPath('![](captures/report%3Ecopy.png)')!)?.id).toBe('f3');
+  expect(viewAt(files, placedPath('![](captures/report%253Ecopy.png)')!)?.id).toBe('f4');
+  expect(viewAt(files, placedPath('![](logs%3Atoday.txt)')!)?.id).toBe('f5');
+  // A line written by hand with the raw name still finds it when nothing decodes to another file.
+  expect(viewAt([files[3]!], 'captures/report%3Ecopy.png')?.id).toBe('f4');
   // A page and a file sent from one path: the line keeps drawing the page.
   expect(viewAt([view('v1', 'one', 'page.html'), attached('f4', 'one', 'page.html')], 'page.html')?.id).toBe('v1');
 });
@@ -148,6 +151,9 @@ test('a file leaves the timeline only once the paragraph placing it is drawn', (
   // The line is written but its paragraph is still open: `Prose` holds it back, so the card stays where it was sent.
   expect(shown('The plot:\n\n![plot](captures/plot.png)\n')).toEqual(['u1', 'f1', 'a1']);
   expect(shown('The plot:\n\n![plot](captures/plot.png)\n\nNext')).toEqual(['u1', 'a1']);
+  // A finished plan is drawn by its card, which places nothing: the file stays under it.
+  const plan = [text('u2', 'two', 'user'), attached('f2', 'two', 'captures/plot.png'), text('p1', 'two', 'assistant', '# Plan\n\n![plot](captures/plot.png)\n\n1. Ship')];
+  expect(ids(placeViews(filesLast(plan, idle), idle))).toEqual(['u2', 'p1', 'f2']);
 });
 
 test('a placing line\'s brackets hold the caption drawn under its file', () => {

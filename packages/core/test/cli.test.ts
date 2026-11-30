@@ -1196,4 +1196,7 @@ test('the line that places a published file keeps its path readable back', () =>
   // `%`, `<` and `>` would read as another file or end the brackets: the UI decodes them.
   expect(placeLine('', 'report%20copy.png')).toBe('![](report%2520copy.png)');
   expect(placeLine('', 'a <b>.png')).toBe('![](<a %3Cb%3E.png>)');
+  // A root name with `:` would read as a URL, an edge space would be trimmed.
+  expect(placeLine('', 'logs:today.txt')).toBe('![](logs%3Atoday.txt)');
+  expect(placeLine('', ' lead.png')).toBe('![](%20lead.png)');
 });

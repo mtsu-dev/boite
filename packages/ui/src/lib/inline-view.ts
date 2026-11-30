@@ -8,6 +8,7 @@ import { VIEW_TOKENS, type InlineView, type Message, type MessagePart, type Turn
 import { glides } from './motion';
 import { paragraphBlocks, visibleAnswer } from './message-display';
 import { FenceScan } from './fences';
+import { writtenPlan } from './plan';
 
 export type ViewPart = Extract<MessagePart, { type: 'artifact' }> & { view: InlineView };
 
@@ -101,21 +102,22 @@ export function answerPieces(blocks: readonly string[]): AnswerPiece[] | null {
 const slashes = (path: string) => path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
 
 /**
- * The paths a line names: as written, then with `%XX` read, since the CLI
- * prints `%`, `<` and `>` encoded (`placeLine`). A URL names no file here.
+ * The paths a line names: with `%XX` read first, since the CLI prints `%`,
+ * `<`, `>`, `:`, line breaks and edge spaces encoded (`placeLine`), then as
+ * written. A URL names no file here.
  */
 function wantedPaths(path: string): string[] {
   if (/^[a-z][a-z\d+.-]+:/i.test(path) || path.startsWith('//')) return [];
   let read = path;
   try { read = decodeURIComponent(path); } catch { /* a stray % stays as written */ }
-  return [...new Set([slashes(path), slashes(read)])].filter(Boolean);
+  return [...new Set([slashes(read), slashes(path)])].filter(Boolean);
 }
 
 /**
  * The view or file of `views` that `path` places: the file it was published
  * from, written relative to the working directory as the command printed it,
  * or with more or fewer folders in front (an absolute path, the bare file
- * name). The path as written wins over its decoded form, either over a
+ * name). The decoded path wins over the path as written, either over a
  * shorter or longer one, and a page over a file published from the same
  * path. A file attached twice is placed by its latest copy.
  */
@@ -175,7 +177,9 @@ function placedPaths(message: Message): string[] {
     const live = index === writing && part.complete !== true;
     let known = placedBy.get(part);
     if (known?.text !== part.text || known.live !== live) {
-      const found = (answerPieces(paragraphBlocks(visibleAnswer(part.text), live)) ?? []).flatMap((piece) => (piece.kind === 'view' ? [piece.path] : []));
+      const shown = visibleAnswer(part.text);
+      // A finished plan is drawn whole by its card, which places nothing: what it names stays after the answer.
+      const found = !live && writtenPlan(shown) ? [] : (answerPieces(paragraphBlocks(shown, live)) ?? []).flatMap((piece) => (piece.kind === 'view' ? [piece.path] : []));
       known = { text: part.text, live, paths: found };
       placedBy.set(part, known);
     }

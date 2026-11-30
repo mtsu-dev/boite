@@ -130,11 +130,11 @@ export function splitLine(spec: string): { path: string; line: number | undefine
 
 /**
  * The answer line that places a published file or page (`answerPieces` in the UI):
- * `%`, `<` and `>` are encoded, which the UI reads back, and angle brackets keep a
- * path with spaces or parentheses whole.
+ * `%`, `<`, `>`, `:`, line breaks and edge spaces are encoded, which the UI reads
+ * back first, and angle brackets keep a path with spaces or parentheses whole.
  */
 export function placeLine(caption: string, source: string): string {
-  const path = source.replace(/[%<>]/g, (char) => encodeURIComponent(char));
+  const path = source.replace(/[%<>:\r\n\t]/g, (char) => encodeURIComponent(char)).replace(/^ +| +$/g, (spaces) => '%20'.repeat(spaces.length));
   return `![${caption.replace(/[\s[\]]+/g, ' ').trim()}](${/[\s()]/.test(path) ? `<${path}>` : path})`;
 }
 
