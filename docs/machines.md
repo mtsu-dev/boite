@@ -69,7 +69,8 @@ or when the network is public and must be marked private in Windows settings.
 - Each settings page that belongs to one machine has a machine picker on top.
   It opens on the computer you are on, whatever machine the open conversation
   runs on. A shortcut from a project's menu or an agent's request opens on
-  that project's machine.
+  that project's machine, and Limits page in the Limits panel or a limit alert
+  opens on the machine it names.
   Appearance and Experiments belong to the window.
 - In a browser or on a phone that reaches several machines, Main machine
   chooses where Boite opens; Last one used follows you. The desktop app

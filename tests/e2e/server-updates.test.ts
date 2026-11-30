@@ -94,8 +94,10 @@ test('an Android server offers and cancels its update on desktop and phone', asy
     await page.waitFor(`!window.__boiteTest.workspace.machines.find(machine => machine.id === 'http://builder.test').store.serverUpdater.busy`);
     await page.evaluate(`(() => { const updater = window.__boiteTest.workspace.machines.find(machine => machine.id === 'http://builder.test').store.serverUpdater;
       updater.apply({ ...updater.snapshot, phase: 'error', error: 'Android server controller does not support managed updates; run boite-server update in Termux once' }); })()`);
-    await page.waitFor(`document.querySelector('${id('updates-failure')}')?.textContent.includes('run boite-server update in Termux once')`);
+    // The error shows once, under Builder's row, and not again in the Boite card above.
+    await page.waitFor(`document.querySelector('${row} ${id('machine-update-failure')}')?.textContent.includes('run boite-server update in Termux once')`);
     expect(await state()).toBe('failed');
+    expect(await page.evaluate(`document.querySelector('${id('app-updates-card')}').textContent.includes('run boite-server update in Termux once')`)).toBe(false);
     await capture(`android-check-error-${label}`);
     await page.navigate(`${base}/?fake=1&machines=1&open=recent&serverMode=android&serverUpdate=available`);
     await machines();
