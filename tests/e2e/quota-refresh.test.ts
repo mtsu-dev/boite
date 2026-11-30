@@ -46,13 +46,19 @@ test('limits identify the owning machine in the desktop glance and desktop and p
     const scope = '[data-testid="quota-machine-scope"]';
     if (width === 1280) {
       const trigger = '[data-testid=nav-limits]';
-      const railPanel = async (button: string, panel: string, footerLabel: string) => {
+      const machines = '[data-testid=machine-status]';
+      const whip = '[data-testid=whip-button]';
+      const setWhip = (enabled: boolean) => page.evaluate(`import('/src/lib/features.ts').then(({ setFeature }) => setFeature('whip', ${enabled}))`);
+      await setWhip(false);
+      await page.waitFor(`!document.querySelector('${whip}')`);
+      const railPanel = async (button: string, panel: string, footerLabel: string, afterOpen?: () => Promise<void>) => {
         await page.evaluate(`document.querySelector('${button}').focus()`);
         await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
         await page.waitFor(`document.activeElement.closest('${panel}')`);
         expect(await page.evaluate(`document.activeElement.matches('${panel}')`)).toBe(true);
         await page.waitFor(`document.querySelector('${panel} footer button')`);
         expect(await page.text(`${panel} footer button`)).toBe(footerLabel);
+        await afterOpen?.();
         const appearance = await page.evaluate<{ positiveGap: boolean; style: string[]; left: number; width: number; aligned: boolean }>(`(() => {
           const trigger = document.querySelector('${button}');
           const panel = document.querySelector('${panel}');
@@ -70,7 +76,17 @@ test('limits identify the owning machine in the desktop glance and desktop and p
         await page.waitFor(`document.activeElement.matches('${button}') && document.activeElement.getAttribute('aria-expanded') === 'false'`);
         return appearance;
       };
-      const machinesPanel = await railPanel('[data-testid=machine-status]', '[data-testid=machine-status-menu]', 'Manage machines');
+      const machinesPanel = await railPanel(machines, '[data-testid=machine-status-menu]', 'Manage machines', async () => {
+        // A late rail control moves Machines while the panel is open.
+        await page.settleAnimations();
+        const bottom = () => page.evaluate<number>(`document.querySelector('${machines}').getBoundingClientRect().bottom`);
+        const before = await bottom();
+        await setWhip(true);
+        await page.waitFor(`document.querySelector('${whip}')`);
+        // Let resize observers deliver the new layout before checking the panel.
+        await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+        expect(await bottom()).toBeLessThan(before);
+      });
       const limitsPanel = await railPanel(trigger, '[data-testid=limits-glance]', 'Limits page');
       expect(machinesPanel).toEqual(limitsPanel);
       await page.click(trigger);
