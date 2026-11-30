@@ -50,7 +50,9 @@ for (const [name, width, height, touch] of [['desktop', 1280, 900, false], ['pho
           const at = turn.finishedAt + 1000;
           // Signed with its model, so its answer opens on the model line under the prompt.
           thread.turns.push({ ...turn, id: 'follow-up', queuedAt: at, startedAt: at, finishedAt: at + 1000,
-            execution: { providerId: thread.providerId, accountId: thread.accountId, model: thread.model } });
+            execution: { providerId: thread.providerId, accountId: thread.accountId, model: thread.model, effort: thread.effort,
+              speed: thread.speed ?? null, permissionMode: thread.permissionMode, sessionId: thread.sessionId,
+              sessionGeneration: thread.sessionGeneration ?? 0, selectionVersion: thread.selectionVersion ?? 0 } });
           thread.messages.push(
             { id: 'follow-up-prompt', threadId: thread.id, turnId: 'follow-up', role: 'user', state: 'complete', createdAt: at,
               parts: [{ type: 'text', text: 'Can we check that too?' }] },
@@ -105,6 +107,7 @@ for (const [name, width, height, touch] of [['desktop', 1280, 900, false], ['pho
       await capture('hover-edit-edge');
       expect(await page.evaluate<boolean>(`document.querySelector('${edit}').matches(':hover')`)).toBe(true);
       expect(await page.evaluate<string>(opacity(edit))).toBe('1');
+      expect(page.errors()).toEqual([]);
       // A Claude turn is many messages: pointing at an earlier one shows the summary the last one closes on.
       await page.evaluate(`(() => {
         const thread = ${store}.openThread, at = thread.messages.findLastIndex(message => message.turnId === '${turnId}' && message.role === 'assistant'), last = thread.messages[at];
