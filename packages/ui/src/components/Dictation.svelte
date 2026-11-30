@@ -12,6 +12,7 @@
   import { SpeechPreview } from '../lib/speech-preview';
   import { SpeechStream } from '../lib/speech-stream';
   import { fill, strings } from '../lib/strings';
+  import { activeLocale } from '../lib/i18n.svelte';
   import { voice } from '../lib/voice-prefs.svelte';
   let { store, ontext, onbusy, onpreview }: { store: Store; ontext: (text: string) => void; onbusy: (busy: boolean) => void; onpreview: (text: string, status: string, error: boolean) => void } = $props();
   let phase = $state<'idle' | 'opening' | 'recording' | 'transcribing' | 'error'>('idle');
@@ -124,7 +125,7 @@
     onpreview(previewText, strings.speech.transcribing, false);
     try {
       requestId = secureId();
-      const result = await client.call('speech.transcribe', { requestId, revision, audio: audioBase64(audio), ...(heard ? { language: heard } : {}) });
+      const result = await client.call('speech.transcribe', { requestId, revision, audio: audioBase64(audio), appLanguage: activeLocale(), ...(heard ? { language: heard } : {}) });
       if (run !== generation || disposed) return;
       if (!result.text.trim()) throw new Error(strings.speech.silence);
       ontext(result.text); audio = null; phase = 'idle'; onbusy(false); onpreview('', '', false);

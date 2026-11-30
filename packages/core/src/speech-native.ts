@@ -17,7 +17,10 @@ export interface NativeEngine {
 }
 interface Pending { resolve(value: any): void; reject(error: Error): void }
 
-/** One loaded Nemotron per core, isolated in a traced process with a private stdio protocol. */
+/** Which sherpa-onnx recognizer the worker builds from a model directory. */
+export type NativeKind = 'nemotron' | 'parakeet' | 'cohere';
+
+/** One loaded sherpa-onnx model per core, isolated in a traced process with a private stdio protocol. */
 export class SpeechNative {
   commandOverride: string[] | null = null;
   idleMs = SPEECH_IDLE_MS;
@@ -29,9 +32,9 @@ export class SpeechNative {
   private idle: ReturnType<typeof setTimeout> | undefined;
   constructor(private core: Core, private cwd: string) {}
 
-  async ensure(runtime: string, model: string, signal?: AbortSignal): Promise<NativeEngine> {
+  async ensure(runtime: string, model: string, kind: NativeKind, signal?: AbortSignal): Promise<NativeEngine> {
     signal?.throwIfAborted();
-    const running = await this.slot.acquire(JSON.stringify([runtime, model]), () => this.launch(runtime, model));
+    const running = await this.slot.acquire(JSON.stringify([runtime, model, kind]), () => this.launch(runtime, model, kind));
     signal?.throwIfAborted();
     try { await running.ready; this.touch(); }
     catch (error) { await this.slot.stop(running); throw error; }
@@ -46,21 +49,21 @@ export class SpeechNative {
     return this.send(engine, operation, params, signal);
   }
 
-  private launch(runtime: string, model: string): NativeEngine {
+  private launch(runtime: string, model: string, kind: NativeKind): NativeEngine {
     mkdirSync(this.cwd, { recursive: true });
     const entry = ['./main.ts', './main.js'].map(path => fileURLToPath(new URL(path, import.meta.url))).find(existsSync);
     const command = this.commandOverride ?? [process.execPath, ...(entry ? [entry] : []), '--speech-worker'];
     const id = `speech:${crypto.randomUUID()}`;
     const env = { ...process.env, LD_LIBRARY_PATH: [runtime, process.env.LD_LIBRARY_PATH].filter(Boolean).join(delimiter), DYLD_LIBRARY_PATH: [runtime, process.env.DYLD_LIBRARY_PATH].filter(Boolean).join(delimiter), PATH: [runtime, process.env.PATH].filter(Boolean).join(delimiter) };
     const child = this.core.procs.spawnPiped(id, command[0]!, command.slice(1), { cwd: this.cwd, env });
-    const running: NativeEngine = { id, key: JSON.stringify([runtime, model]), child, ready: Promise.resolve() };
+    const running: NativeEngine = { id, key: JSON.stringify([runtime, model, kind]), child, ready: Promise.resolve() };
     void this.read(running);
     // Drain diagnostic output without retaining or journaling audio, text or native configuration.
     void (async () => { for await (const _chunk of child.proc.stderr) {} })().catch(() => {});
     void child.exited.then(() => {
       if (this.slot.vacate(running)) this.rejectAll(refused('speech: native engine stopped; try recording again'));
     });
-    running.ready = this.send(running, 'init', { runtime, model, threads: Math.min(4, speechThreads()) }, AbortSignal.timeout(120_000)).then(() => {});
+    running.ready = this.send(running, 'init', { runtime, model, kind, threads: Math.min(4, speechThreads()) }, AbortSignal.timeout(120_000)).then(() => {});
     return running;
   }
 

@@ -354,7 +354,7 @@ describe('the model choice', () => {
 
   test('a catalogue model downloads from its pinned file; an unknown one is refused with the choices', async () => {
     const speech = harness.core.speech;
-    expect(() => speech.install({ model: 'ggml-small' })).toThrow('speech.model must be one of whistle, nemotron-streaming, base-q5_1, small-q5_1, large-v3-turbo-q5_0');
+    expect(() => speech.install({ model: 'ggml-small' })).toThrow('speech.model must be one of cohere-transcribe, parakeet-v3, nemotron-streaming, whistle, base-q5_1, small-q5_1, large-v3-turbo-q5_0');
     expect(() => speech.install({ model: 'custom-000000000000' })).toThrow('not a model on this core');
     expect(() => speech.install({ model: 'base-q5_1', url: 'https://models.example/ggml-tiny-fixture.bin' })).toThrow('either model or url');
     speech.install({ model: 'base-q5_1' });

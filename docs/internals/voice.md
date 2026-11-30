@@ -25,10 +25,11 @@ silence. Finish waits for the current chunk, sends the remaining audio and
 drains the decoder's lookahead. It does not transcribe the recording again.
 Provisional text replaces the preview and never edits the typed draft.
 
-Whistle, Whisper and API mode use separate preview transcriptions. Whistle
-refreshes approximately every second over the latest four seconds. Whisper
-refreshes every 1.5 seconds over at most twelve seconds; API mode every 2.5
-seconds. Only one request runs at a time and silence skips batch previews.
+Cohere Transcribe, Parakeet, Whistle, Whisper and API mode use separate
+preview transcriptions. Whistle refreshes approximately every second over the
+latest four seconds. Parakeet and Whisper refresh every 1.5 seconds over at
+most twelve seconds, Cohere every 3 seconds, since it decodes twelve seconds
+in about two on four threads; API mode every 2.5 seconds. Only one request runs at a time and silence skips batch previews.
 Finish cancels and drains a batch preview before transcribing the full
 recording. API mode sends these additional requests while recording. A failed
 preview pauses further previews and shows the error; the recording remains
@@ -51,8 +52,9 @@ top says whether dictation works now and, when it does not, offers the one
 action that fixes it: Set up dictation downloads the local engine, Try again
 restarts a failed download, Save to repair rewrites an unreadable
 `speech.json`, Update replaces a runtime installed before whisper-server was
-part of it. New configurations use Local with Nemotron Streaming; existing
-choices remain selected. On supported platforms a single click downloads the
+part of it. New configurations use Local with Cohere Transcribe on a machine
+with at least 12 GiB of memory (a container's limit counts when lower), Parakeet v3 below that, and Whistle where
+sherpa-onnx has no build (Windows ARM64); existing choices remain selected. On supported platforms a single click downloads the
 model and native runtime. The microphone beside Send links to this page
 when the engine is not ready. Explanations sit behind the (i) beside each
 label.
@@ -76,8 +78,9 @@ read local paths.
 ## Engines
 
 - Local runs the selected engine on the core's machine, with no cloud fallback.
-  Nemotron downloads sherpa-onnx 1.13.8 on Windows x64, Linux x64/ARM64 and macOS
-  x64/ARM64. Whistle downloads Needle on Windows x64/ARM64, Linux x64/ARM64 and
+  Cohere Transcribe, Parakeet and Nemotron share one sherpa-onnx 1.13.8 runtime
+  on Windows x64, Linux x64/ARM64 and macOS x64/ARM64; the first of them
+  downloads it. Whistle downloads Needle on Windows x64/ARM64, Linux x64/ARM64 and
   macOS ARM64. Whisper downloads its pinned CPU runtime v1.9.2 on Windows x64;
   other platforms use `whisper-cli` on PATH or the executable under Advanced.
   A model path set by hand always uses Whisper. Paths refer to the core,
@@ -90,26 +93,47 @@ read local paths.
 
 ## Models
 
-The Model card offers three main choices: Nemotron Streaming, Whistle and
-Whisper Large v3 Turbo. Previously selected or installed Whisper Base and
-Small remain under Advanced, which opens when one is selected. Their files,
-saved selections and removal controls remain available; new configurations
-do not offer them as main choices.
+The Model card offers four main choices, from the fewest errors to the
+smallest download: Cohere Transcribe, Parakeet v3, Nemotron Streaming and
+Whistle. Whisper Large v3 Turbo, Base and Small remain under Advanced once
+selected or installed, which opens when one is selected. Their files, saved
+selections and removal controls remain available; new configurations do not
+offer them as main choices.
 Each artifact is pinned by immutable revision or version, size and SHA-256:
 
-| Model | File | Size |
-| --- | --- | --- |
-| Nemotron 3.5 Streaming (default) | Encoder, decoder, joiner and tokens | 682 MB |
-| Whistle | `whistle.cact` | 17 MB |
-| Whisper Large v3 Turbo | `ggml-large-v3-turbo-q5_0.bin` | 574 MB |
+| Model | Files | Size | French WER | Resident |
+| --- | --- | --- | --- | --- |
+| Cohere Transcribe (int8) | Encoder and its weights, decoder, tokens | 2888 MB | 4.0 % | 3.4 GiB |
+| Parakeet TDT 0.6B v3 (int8) | Encoder, decoder, joiner, tokens | 671 MB | 5.3 % | 1.0 GiB |
+| Nemotron 3.5 Streaming (int8) | Encoder, decoder, joiner, tokens | 682 MB | 9.4 % | |
+| Whistle | `whistle.cact` | 17 MB | not published | |
+| Whisper Large v3 Turbo (q5_0) | `ggml-large-v3-turbo-q5_0.bin` | 574 MB | 6.7 % | |
 
-The earlier Base and Small models weigh 60 MB and 190 MB respectively.
+French word error rates come from the Open ASR Leaderboard's French tab
+(2026-11). Resident memory was read with four threads on Linux x64
+(2026-11-30). The earlier Base and Small models weigh 60 MB and 190 MB.
 
-Nemotron supports French and incremental decoding with a 560 ms acoustic
-window. Its native decoder runs in a separate traced process, limited to four
-CPU threads, so inference cannot block the core's RPC event loop. It loads
-lazily, stays resident between dictations and stops after 150 seconds idle,
-on cancel, disconnect, model changes or core shutdown.
+The three sherpa-onnx models run their native decoder in a separate traced
+process, limited to four CPU threads, so inference cannot block the core's RPC
+event loop. It loads lazily, stays resident between dictations and stops
+after 150 seconds idle, on cancel, disconnect, model changes or core shutdown.
+One process holds one model; picking another replaces it.
+
+Nemotron decodes incrementally with a 560 ms acoustic window. Cohere and
+Parakeet decode the whole recording when it ends, plus the preview windows.
+A recording longer than 28 seconds goes to them in windows of 18 to 28
+seconds, each cut at the quietest 100 ms of its last ten seconds: in one
+decode of a two-minute French reading, Cohere wrote 81 of about 290 words and
+Parakeet's text degraded past 30 seconds.
+Parakeet detects 25 European languages. Cohere transcribes 14 languages (ar,
+de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh) and cannot detect which:
+it uses the configured language, else the client's interface language, which
+`speech.transcribe` carries as `appLanguage`, else English. A configured
+language outside its 14 is refused with the list, when it is saved with
+Cohere or when Cohere is installed; when a finished download or a removal
+still makes Cohere the model in use, the status is not ready and names the
+problem. Parakeet is CC-BY-4.0 by
+NVIDIA, Cohere Transcribe Apache 2.0 by Cohere Labs.
 
 [Whistle](https://cactuscompute.com/blog/whistle) supports English, German,
 French, Spanish, Italian, Dutch and Polish. It is a batch engine rather than
@@ -173,8 +197,9 @@ median of five runs over RPC: the final transcription after Stop went from
 
 ## Language
 
-An empty language selects automatic detection. A two-letter code such as `fr`
-or `en` requests that language. Every change is written to this core at once.
+An empty language selects automatic detection, except with Cohere
+Transcribe, which uses the interface language (see [Models](#models)). A
+two-letter code such as `fr` or `en` requests that language. Every change is written to this core at once.
 Changing it invalidates recordings started under the previous configuration, so
 a local recording cannot silently become a cloud request.
 
@@ -258,9 +283,13 @@ not call a cloud API. Cloud tests use substituted responses and do not
 establish live credentials or provider availability.
 
 `BOITE_E2E_SPEECH_NATIVE=1 bun test packages/core/test/speech.native.live.test.ts`
-downloads and verifies the real Nemotron and Whistle artifacts in a fresh
-temporary data directory, transcribes a public French fixture, checks text
-arriving before Finish, and removes the managed files. It prints
+downloads and verifies the real Nemotron, Whistle, Parakeet and Cohere
+artifacts in a fresh temporary data directory, transcribes a public French
+fixture, checks Nemotron's text arriving before Finish, transcribes the
+fixture and 118 seconds of a public-domain LibriVox reading (fetched from
+archive.org, decoded by `ffmpeg`, which the test needs) with Parakeet and
+Cohere, checks phrases from its start, middle and end, and removes the
+managed files. It prints
 `NATIVE_SPEECH_MEASURED` with first-text and finalization latency. On 2026-10-03,
 the 6.85-second fixture produced first text after 1842 ms and finalized in
 211 ms after Finish on Linux x64. These are one-clip observations, not a

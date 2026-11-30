@@ -152,7 +152,9 @@
   const meta = (model: SpeechModel): string => [
     model.bytes ? `${megabytes(model.bytes)} ${strings.units.megabytes}` : '',
     model.tier ? strings.speech.tiers[model.tier] : model.host ?? '',
-    model.streaming ? strings.speech.streaming : model.backend === 'whistle' ? strings.speech.whistleLanguages : '',
+    model.backend === 'whistle' ? strings.speech.whistleLanguages : model.backend === 'parakeet' ? strings.speech.parakeetLanguages : model.backend === 'cohere' ? strings.speech.cohereLanguages : '',
+    // A core from before the live tier marks Nemotron by its streaming flag alone.
+    model.streaming && model.tier !== 'live' ? strings.speech.streaming : '',
   ].filter(Boolean).join(' · ');
   /** What the top line says: one state, at most one action. */
   const stage = $derived.by((): 'ready' | 'downloading' | 'failed' | 'broken' | 'local' | 'api' => {

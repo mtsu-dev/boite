@@ -15,7 +15,6 @@ import {
   ChangeLog,
   defaultSettings,
   PROTOCOL_VERSION,
-  SPEECH_DEFAULT_MODEL,
   normalizeCoreLogText,
   normalizeCoreLogOutput,
   normalizeLogData,
@@ -93,7 +92,7 @@ import { delegationConfig, watchSubagentParents, workflowAnswer, workflowAgain, 
 import { FakePlugins } from './plugins';
 import { initialHarnessUpdates } from './provider-installs';
 import { DATA_DIR, T0, toSummary } from './shared';
-import { fakeSpeechModels } from './speech';
+import { FAKE_SPEECH_MODEL, fakeSpeechModels } from './speech';
 import { createAgentSession, threadMethods } from './threads';
 import { startTurn, stopTurn } from './turns';
 import { FakeWorkflows } from './workflows';
@@ -383,7 +382,7 @@ export class FakeContext {
     return holdExperimentalSettings({ ...this.settings }, this.core.version);
   }
 
-  speech: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: SPEECH_DEFAULT_MODEL };
+  speech: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: FAKE_SPEECH_MODEL };
   readonly speechStatus: SpeechStatus = { revision: 'fake-voice', engine: 'local', ready: true, localReady: true, groqKeySet: false, openrouterKeySet: false, installing: false, downloadedBytes: 0, totalBytes: 0, error: null, canInstallRuntime: true, models: fakeSpeechModels(), downloading: null, runtimeOutdated: false };
   readonly speechRequests = new Map<string, symbol>();
   /** A file with one moved chord, one taken away, and one line the core refused. */
