@@ -16,7 +16,7 @@ function usedHeight(node: HTMLElement): number {
 }
 
 /** Position desktop popovers at their anchor and phone menus above the keyboard. */
-export function floating(node: HTMLElement, options: { anchor: () => HTMLElement | null; side?: 'right'; sideAnchor?: () => HTMLElement | null; placement?: 'top' | 'bottom'; align?: 'start' | 'end'; sheet?: boolean; matchWidth?: boolean; cap?: number; fit?: (anchor: DOMRect, height: number, topInset: number, cap: number) => MenuFit; dismiss?: () => void }) {
+export function floating(node: HTMLElement, options: { anchor: () => HTMLElement | null; side?: 'right'; sideAnchor?: () => HTMLElement | null; layoutAnchor?: () => HTMLElement | null; placement?: 'top' | 'bottom'; align?: 'start' | 'end'; sheet?: boolean; matchWidth?: boolean; cap?: number; fit?: (anchor: DOMRect, height: number, topInset: number, cap: number) => MenuFit; dismiss?: () => void }) {
   let backdrop: HTMLButtonElement | null = null;
   let backdropMotion: MutationObserver | null = null;
   let closeHistory = () => {};
@@ -147,6 +147,9 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
   if (anchor) observer.observe(anchor);
   const sideAnchor = options.sideAnchor?.();
   if (sideAnchor) observer.observe(sideAnchor);
+  // A control arriving in the rail foot moves the trigger without resizing it or the rail.
+  const layoutAnchor = options.layoutAnchor?.();
+  if (layoutAnchor) observer.observe(layoutAnchor);
   anchor?.addEventListener('animationend', place);
   place();
   window.addEventListener('resize', place);
