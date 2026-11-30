@@ -241,7 +241,7 @@ export function workflowChild(ctx: FakeContext, root: Thread, profile: ChildRout
   const contextMode = fakeContextMode(ctx.providers.find(entry => entry.id === profile.providerId) ?? { protocol: 'echo', name: profile.providerId }, context);
   const turn: Turn = { id: `turn-${id}`, threadId: id, status: 'running', queuedAt: at, startedAt: at, finishedAt: null, usage: null, error: null };
   const child: Thread = {
-    ...delegationProject(ctx, root), id, parentThreadId: root.id, parentIsBot: root.agentSessionId ? true : undefined, agentSessionId: undefined, title, titleSource: 'user',
+    ...delegationProject(ctx, root), id, parentThreadId: root.id, parentIsBot: root.agentSessionId ? true : undefined, incognitoParent: root.incognito ? true : undefined, agentSessionId: undefined, title, titleSource: 'user',
     providerId: profile.providerId, accountId: profile.accountId, model: profile.model, effort: profile.effort, contextMode,
     status: 'running', unread: false, archived: false, pinned: false,
     sessionId: null, sessionGeneration: 0, selectionVersion: 0, load: null, context: null, activity: undefined, moveNote: null,
@@ -518,6 +518,7 @@ export function delegationMethods(ctx: FakeContext) {
         id,
         parentThreadId: parent.id,
         parentIsBot: parent.agentSessionId ? true : undefined,
+        incognitoParent: parent.incognito ? true : undefined,
         agentSessionId: undefined,
         title: params.title?.trim() || task.split('\n')[0]!.slice(0, 80),
         titleSource: 'user',

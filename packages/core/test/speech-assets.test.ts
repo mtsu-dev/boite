@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NEMOTRON_FILES } from '../src/speech-artifacts.ts';
+import { SPEECH_CATALOGUE } from '@boite/contracts';
+import { NEMOTRON_FILES, sherpaModel } from '../src/speech-artifacts.ts';
+import { defaultSpeechModel, usableMemory } from '../src/speech-models.ts';
+import { WINDOW_MAX, speechWindows } from '../src/speech-native-worker.ts';
 import { DEFAULT_SPEECH, decodeSpeechAudio } from '../src/speech.ts';
 import { transcribeWhistle } from '../src/speech-whistle.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -61,14 +64,38 @@ test('Whistle splits long audio, keeps the final samples, joins overlapping word
   expect(await thrown(transcribeWhistle(harness.core, local, canonical, 'ja', new AbortController().signal))).toThrow('Whistle supports');
 });
 
-test('new configuration defaults to streaming while explicitly selected Whisper stays selected', () => {
-  expect(harness.core.speech.get().model).toBe('nemotron-streaming');
+test('a new configuration takes the most accurate model the machine affords, while an explicit choice stays', () => {
+  expect(harness.core.speech.get().model).toBe(defaultSpeechModel());
+  expect(defaultSpeechModel(16 * 1024 ** 3, true)).toBe('cohere-transcribe');
+  expect(defaultSpeechModel(8 * 1024 ** 3, true)).toBe('parakeet-v3');
+  expect(defaultSpeechModel(64 * 1024 ** 3, false)).toBe('whistle');
+  expect([usableMemory(32 * 1024 ** 3, 4 * 1024 ** 3), usableMemory(16 * 1024 ** 3, 0), usableMemory(8 * 1024 ** 3, 2 ** 53)]).toEqual([4 * 1024 ** 3, 16 * 1024 ** 3, 8 * 1024 ** 3]);
+  expect(defaultSpeechModel(usableMemory(32 * 1024 ** 3, 4 * 1024 ** 3), true)).toBe('parakeet-v3');
   expect(harness.core.speech.status().models.filter(model => !model.legacy).map(model => model.id)).toEqual([
-    'whistle', 'nemotron-streaming', 'large-v3-turbo-q5_0',
+    'cohere-transcribe', 'parakeet-v3', 'nemotron-streaming', 'whistle',
   ]);
-  harness.core.speech.configure({ ...DEFAULT_SPEECH, model: 'small-q5_1' });
-  expect(harness.core.speech.get().model).toBe('small-q5_1');
-  expect(harness.core.speech.status().models.find(model => model.id === 'small-q5_1')?.legacy).toBe(true);
+  harness.core.speech.configure({ ...DEFAULT_SPEECH, model: 'large-v3-turbo-q5_0' });
+  expect(harness.core.speech.get().model).toBe('large-v3-turbo-q5_0');
+  expect(harness.core.speech.status().models.find(model => model.id === 'large-v3-turbo-q5_0')?.legacy).toBe(true);
+});
+
+test('a long Cohere recording splits at its pauses into windows the model writes whole', () => {
+  const pcm = new Float32Array(70 * 16000).fill(0.3);
+  for (const pause of [22, 47]) pcm.fill(0, pause * 16000, pause * 16000 + 1600);
+  const windows = speechWindows(pcm);
+  expect(windows.map(window => window.length / 16000)).toEqual([22.05, 24.95, 23]);
+  expect(windows.every(window => window.length <= WINDOW_MAX)).toBe(true);
+  expect(windows.reduce((sum, window) => sum + window.length, 0)).toBe(pcm.length);
+  expect(speechWindows(new Float32Array(WINDOW_MAX))).toHaveLength(1);
+});
+
+test('each sherpa-onnx catalogue entry weighs its components and names its first one', () => {
+  for (const entry of SPEECH_CATALOGUE.filter(model => sherpaModel(model.id))) {
+    const { dir, files } = sherpaModel(entry.id)!;
+    expect(entry.bytes).toBe(files.reduce((sum, file) => sum + file.bytes!, 0));
+    expect([entry.file, entry.sha256]).toEqual([`${dir}/${files[0]!.file}`, files[0]!.sha256!]);
+    expect(new Set(files.map(file => file.url.split('/resolve/')[0])).size).toBe(1);
+  }
 });
 
 test('installing another native engine keeps the already installed engine ready for dictation', async () => {

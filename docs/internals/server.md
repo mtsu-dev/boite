@@ -209,7 +209,22 @@ snapshot holds the journal and the state files beside it; checkpoints,
 browser profiles, attachments, artifacts, logs and dictation models stay out,
 since a release does not rewrite them. Copying them kept a server with 1,300
 threads down 2 min 25 s for 8.9 GB, and filled its disk once mid-copy; a
-rollback keeps the live ones. Each account's launch scratch
+rollback keeps the live ones. Bots' workspaces (`agent-workspaces`) stay out
+as well. A rollback renames each of these stores into the restored data, so
+the directory keeps its inode. A BoiteOS sandbox binds a bot's workspace by
+inode and outlives the core: when a rollback put the snapshot's copy there
+instead, the sandbox kept writing to `<data>.failed-<id>` while the core read
+the copy, and a routine's script edits never reached it. On Linux the core
+also reads every process's `mountinfo` a minute after it starts, then hourly.
+A mount whose source is the data moved aside (`.failed-`, `.restore-`,
+`.unused-`) or deleted becomes a `sandbox/sandbox.stale-data-bind` warning
+in `boite logs problems`. Its message counts the sandboxes and gives
+`os thread reclaim <thread> --yes`, to run once its jobs and services end; a
+restart now stops what runs there. One info record per sandbox
+(`sandbox.stale-data-bind.sandbox`) names its thread or unit, which the
+owner's `boite logs --search sandbox.stale-data-bind` prints as it is. The
+warning names none: the summary cuts a message at 500 characters and rewrites
+a name equal to a project's, and a record's data is cut at 300. Each account's launch scratch
 (`accounts/<id>/tmp`, an agent's TMPDIR) stays out too: only a running agent
 uses it, and whatever its tools left there can block a reader. A test suite
 killed in an agent's TMPDIR once left a folder of mode 000 in it, and reading

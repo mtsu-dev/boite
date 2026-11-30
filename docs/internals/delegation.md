@@ -321,7 +321,7 @@ or be away:
 
 | Operation | From | Key | What the receiver does |
 | --- | --- | --- | --- |
-| `delegation.start` | parent's machine | parent and `--request-id` | starts the child, or answers the one it started for that key; other content under the same key is refused. `groupThreads` and the caller's membership are checked again right before the child is created |
+| `delegation.start` | parent's machine | parent and `--request-id` | starts the child, or answers the one it started for that key; other content under the same key is refused. `groupThreads` and the caller's membership are checked again right before the child is created. `parent.incognito` says whether the parent is an incognito conversation. A private one's child is stored as usual, marked `incognitoParent`, its turns counted in `usage.history`'s `incognito` and left out of the removed-turn copy; an older caller sends no `incognito`, and its child is treated as private. A child for another machine cannot start a workflow, like a local one |
 | `delegation.report` | child's machine | child, and a letter's request id | keeps the newest state; files a result, question or message once |
 | `delegation.letter` | parent's machine | parent and request id | applies the stop it carries first and waits for the turn that stop ended, then checks `groupThreads`, the caller's membership and the link again and files the steer once, answering an open question when it is one; a stop numbered after the letter refuses it |
 | `delegation.read` | parent's machine | none, read only | returns a page of the named turn's answer |

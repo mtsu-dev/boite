@@ -48,7 +48,11 @@ for (const [name, width, height, touch] of [['desktop', 1280, 900, false], ['pho
         await page.evaluate(`(() => {
           const thread = ${store}.openThread, turn = thread.turns.find(t => t.id === '${turnId}');
           const at = turn.finishedAt + 1000;
-          thread.turns.push({ ...turn, id: 'follow-up', queuedAt: at, startedAt: at, finishedAt: at + 1000 });
+          // Signed with its model, so its answer opens on the model line under the prompt.
+          thread.turns.push({ ...turn, id: 'follow-up', queuedAt: at, startedAt: at, finishedAt: at + 1000,
+            execution: { providerId: thread.providerId, accountId: thread.accountId, model: thread.model, effort: thread.effort,
+              speed: thread.speed ?? null, permissionMode: thread.permissionMode, sessionId: thread.sessionId,
+              sessionGeneration: thread.sessionGeneration ?? 0, selectionVersion: thread.selectionVersion ?? 0 } });
           thread.messages.push(
             { id: 'follow-up-prompt', threadId: thread.id, turnId: 'follow-up', role: 'user', state: 'complete', createdAt: at,
               parts: [{ type: 'text', text: 'Can we check that too?' }] },
@@ -81,6 +85,29 @@ for (const [name, width, height, touch] of [['desktop', 1280, 900, false], ['pho
       expect(await page.evaluate<string>(opacity(ticks))).toBe('1');
       // A prompt shows its own time, not the summary its turn closes on.
       expect(await page.evaluate<string>(opacity(summary))).toBe('0');
+      // The prompt's buttons overhang the gap into the answer below, whose model line waits for the pointer at
+      // opacity 0 and so paints in a layer of its own: every point of the edit button still reaches the button.
+      const edit = 'article[data-turn="follow-up"].user [data-testid="message-edit"]';
+      await hover(page, edit);
+      await page.settleAnimations();
+      const model = `article[data-turn="follow-up"].assistant [data-testid="message-model"]`;
+      expect(await page.evaluate<string>(opacity(model))).toBe('0');
+      expect(await page.evaluate<string[]>(`(() => {
+        const button = document.querySelector('${edit}'), r = button.getBoundingClientRect(), missed = [];
+        for (let y = Math.ceil(r.top); y < r.bottom; y += 1) for (const x of [r.left + 1, r.left + r.width / 2, r.right - 1]) {
+          const hit = document.elementFromPoint(x, y);
+          if (!button.contains(hit)) missed.push(Math.round(y - r.top) + ':' + (hit?.dataset.testid ?? hit?.className));
+        }
+        return missed;
+      })()`)).toEqual([]);
+      // The pointer on the button's lower edge keeps it drawn and pressed.
+      const low = await page.evaluate<{ x: number; y: number }>(`(() => { const r = document.querySelector('${edit}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom - 2 }; })()`);
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: low.x, y: low.y });
+      await page.settleAnimations();
+      await capture('hover-edit-edge');
+      expect(await page.evaluate<boolean>(`document.querySelector('${edit}').matches(':hover')`)).toBe(true);
+      expect(await page.evaluate<string>(opacity(edit))).toBe('1');
+      expect(page.errors()).toEqual([]);
       // A Claude turn is many messages: pointing at an earlier one shows the summary the last one closes on.
       await page.evaluate(`(() => {
         const thread = ${store}.openThread, at = thread.messages.findLastIndex(message => message.turnId === '${turnId}' && message.role === 'assistant'), last = thread.messages[at];

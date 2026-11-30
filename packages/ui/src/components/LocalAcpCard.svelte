@@ -140,9 +140,12 @@
 
 <style>
   .local-acp { max-width: var(--settings-width); padding: var(--settings-padding); }
-  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  h2 { display: flex; align-items: center; margin: 0; }
-  form { display: grid; gap: 14px; margin-top: 16px; }
+  /* The title and Add stand as one row of the card, at a row's height, like the rows of the cards around it.
+     The card's own heading rule would push a margin under the title and stick it to the top edge. */
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: var(--space-2) 0; }
+  .local-acp .head h2 { display: flex; align-items: center; margin: 0; }
+  :global(.settings .framed) .head { min-height: 64px; }
+  form { display: grid; gap: 14px; padding: var(--space-4) 0; }
   label { display: grid; gap: 6px; font-size: var(--text-sm); }
   fieldset { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; font-size: var(--text-sm); }
   legend { display: flex; align-items: center; margin-bottom: 6px; padding: 0; }
@@ -152,7 +155,7 @@
   .row .key { flex: 0 0 38%; }
   [aria-invalid='true'] { border-color: var(--color-danger); }
   .actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .hint { margin: 8px 0 0; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .hint { margin: 0; padding-bottom: var(--space-3); color: var(--color-muted-foreground); font-size: var(--text-sm); }
   /* Not a `.hint`: the settings pages paint every hint muted, and a refusal reads as one. */
   .error { margin: 0; line-height: 1.5; }
   .error::first-letter { text-transform: uppercase; }

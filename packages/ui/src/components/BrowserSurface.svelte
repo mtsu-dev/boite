@@ -132,7 +132,7 @@
   ]);
 
   function pickProfile(id: string): void {
-    if (id === 'manage') store.showSettings('general', 'browser-profiles');
+    if (id === 'manage') store.showSettings('general', 'browser-profiles', { here: true });
     else panel.open('browser', undefined, id);
   }
 

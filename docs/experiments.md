@@ -69,9 +69,11 @@ it was.
 ## Discord rich presence
 
 Your Discord profile shows "Playing Boite" while the desktop app is open,
-with what your agents do: how many work, on which models, how many wait for
-your answer, and for how long. Friends who open your profile also see a
-button to Boite's page.
+with what your agents do: how many agents and sub agents work, the tokens
+your machines burned today, and for how long. A Nightly shows "Boite
+Nightly" with its night icon, and Boite Dev its own name and icon. Friends
+who open your profile also see a Get Boite button. Discord never shows you
+your own buttons: check from a friend's account.
 
 1. In Settings, Experiments, turn on Discord rich presence.
 2. Open Discord. The status appears within 15 seconds.

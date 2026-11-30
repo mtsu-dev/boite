@@ -156,6 +156,13 @@ export interface UsageHistory {
   projects?: UsageHistoryProject[];
   /** Absent from an older core. */
   pricing?: UsagePricing;
+  /**
+   * What incognito conversations and every thread below them spent over the
+   * whole range, archived ones included, under the same filters. `rows`
+   * count these turns until the conversation is erased; a reader shown to
+   * others takes this back out. Absent from an older core.
+   */
+  incognito?: Usage;
 }
 
 /** One finished turn of a `usage.thread` answer. */

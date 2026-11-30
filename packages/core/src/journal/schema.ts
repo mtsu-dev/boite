@@ -398,6 +398,8 @@ export function migrate(db: Database, file: string): { from: number; to: number 
     db.exec('ALTER TABLE threads ADD COLUMN incognito INTEGER NOT NULL DEFAULT 0');
     version = 30;
   }
+  // The seeds of every private lineage (`thread-rows.ts`), read on each thread row.
+  db.exec('CREATE INDEX IF NOT EXISTS threads_incognito ON threads(id) WHERE incognito = 1');
   // The messages that hold a native agent call, so the team view stops parsing
   // every part of a thread. Filled once from the stored parts, then on each write.
   // Large part values written from now on go to part_blobs; older rows keep theirs inline.
@@ -523,6 +525,8 @@ export function migrate(db: Database, file: string): { from: number; to: number 
     version = 52;
   }
   if (!hasColumn('threads', 'interruption_read_at')) db.exec('ALTER TABLE threads ADD COLUMN interruption_read_at INTEGER');
+  // Removed turns of a lineage no one could vouch for (`keepRemovedTurnUsage`): every one an older core kept.
+  if (!hasColumn('removed_turn_usage', 'unsure')) db.exec('ALTER TABLE removed_turn_usage ADD COLUMN unsure INTEGER NOT NULL DEFAULT 1');
   // The usage page's sums per 15 minutes, kept by the turn and thread writers and built once from every finished turn (`usage-slots.ts`).
   // Some version 53 journals have interruption receipts but no usage slots.
   if (!objects.has('usage_slots')) createUsageSlots(db);

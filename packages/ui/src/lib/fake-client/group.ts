@@ -225,7 +225,10 @@ export function groupMethods(ctx: FakeContext) {
     'group.enrollDevice': async (params) => {
       if (ctx.roster === null) ctx.roster = newRoster(ctx, ctx.identity.name);
       const id = `fake-device-${String(params?.publicKey ?? '').slice(0, 8) || ++ctx.seq}`;
-      if (!ctx.roster.devices.some((device) => device.id === id)) ctx.roster.devices.push({ id, name: params?.name ?? 'device', role: 'device', by: ctx.identity.coreId, addedAt: ctx.now() });
+      const known = ctx.roster.devices.find(device => device.id === id);
+      const now = ctx.now();
+      if (known) known.lastSeenAt = now;
+      else ctx.roster.devices.push({ id, name: params?.name ?? 'device', role: 'device', by: ctx.identity.coreId, addedAt: now, lastSeenAt: now, online: false });
       announce(ctx.roster);
       return { id, group: view(ctx)! };
     },

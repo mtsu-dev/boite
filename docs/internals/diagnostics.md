@@ -36,17 +36,26 @@ so one conversation can be followed through the whole timeline.
 The page is for the owner, on the desktop and on a phone connected as owner
 ([`DiagnosticsPage.svelte`](../../packages/ui/src/components/DiagnosticsPage.svelte)).
 
-- Status: Boite's version and channel, the system, how long the core has run,
-  the records of the last 24 hours by level, and the log files with their
-  sizes (`diagnostics.summary`).
+- Status: the records of the last 24 hours by level, then Report a problem and
+  Export anonymized logs. "This machine" folds Boite's version and channel,
+  the system, how long the core has run and the log files with their sizes
+  (`diagnostics.summary`).
 - Problems: warnings and errors of the last 24 hours grouped by origin, source
-  and event, errors first. A row opens on its latest message and the threads it
-  touched; a thread that exists on this machine opens from there.
-- Log: newest at the bottom, filtered by minimum level (info by default),
+  and event, errors first; the section is absent when there are none. A row
+  names its level and message; it opens on the origin, source and event, its
+  latest message and the threads it touched; a thread that exists on this
+  machine opens from there.
+- Log: folded behind Show the log, and `core.logs` is not called until it
+  opens (a link to the log section, or an older core, opens it directly).
+  Newest at the bottom, filtered by minimum level (info by default),
   origin, thread, text and period (15 minutes, 1 hour, 24 hours, 7 days). A row
   opens on its ids, its duration and its `data`. While the page is open, new
   core records that pass the filters arrive at the bottom. "Load older" pages
   backwards with `until`.
+- Memory and processes (`ResourcesPage.svelte`) and the task manager were
+  sections of this page in earlier nightlies and are pages of their own in the
+  Advanced family again; `MOVED` in `settings-tabs.ts` sends links to those
+  old sections to them.
 - A machine whose core predates these methods still shows its log through
   `core.logs`. Its summary answers `unknown method`, so the Status card says
   to update Boite on that machine, naming it, hides Problems and turns off the

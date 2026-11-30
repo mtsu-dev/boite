@@ -730,6 +730,7 @@ export function startServer(options: ServerOptions): RunningServer {
         helloTimers.delete(socket.data.connection);
         connections.delete(socket.data.connection);
         peers.delete(socket.data.connection);
+        core.group.presence.deviceChanged(socket.data.connection.identity.sessionId, false);
       },
     },
   });

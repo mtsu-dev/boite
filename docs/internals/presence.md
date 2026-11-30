@@ -10,12 +10,12 @@ Discord's local IPC protocol to every chat app listening there. User guide:
 
 | Piece | File | Role |
 | --- | --- | --- |
-| Contract | `packages/contracts/src/presence.ts` | `presence.set`, the `presence.status` event, the application id, the logo asset, the link and Discord's limits |
+| Contract | `packages/contracts/src/presence.ts` | `presence.set`, the `presence.status` event, the application id, the heading and logo of each build kind (`PRESENCE_BRANDS`), the link and Discord's limits |
 | Protocol | `packages/core/src/presence/ipc.ts` | Frames, the socket list, one connection per chat app |
 | Service | `packages/core/src/presence/service.ts` | One activity, every socket, pacing, rescans, clearing |
 | RPC | `packages/core/src/presence/rpc.ts` | Registers `presence.set`, refuses it in a build without the experiment and from any connection but this machine's owner |
-| Words | `packages/ui/src/lib/presence/activity.ts` | Active threads to `details`, `state`, `startedAt` and `button` |
-| Publisher | `packages/ui/src/lib/presence/publisher.svelte.ts` | Sends the words to the local core when they change, clears them when the switch goes off |
+| Words | `packages/ui/src/lib/presence/activity.ts` | Active threads and the day's tokens to `details`, `state`, `startedAt` and `button` |
+| Publisher | `packages/ui/src/lib/presence/publisher.svelte.ts` | Reads the day's tokens, sends the words to the local core when they change, clears them when the switch goes off |
 | Settings | `packages/ui/src/components/presence/PresenceSettings.svelte` | The project-name switch, a preview card and the list of chat apps that show it |
 
 The core enters through `packages/core/src/presence-entry.ts` and the UI
@@ -80,9 +80,28 @@ arRPC answers `READY` with a placeholder user or none, so a target can have
   `end()`, so the clear frame is flushed before the close; a peer that keeps
   its side open is destroyed after 1 s.
 
-The core adds the fixed parts: `type: 0` (Playing), the art asset `boite`
-uploaded to Discord application `1575628367301058630` as the large image,
-`large_text: "Boite"`, and one button to `https://mtsu.dev/projects/boite`.
+The core adds the fixed parts: `type: 0` (Playing), the heading and logo of
+its build kind (`buildKindOf(core.version)`, `PRESENCE_BRANDS`), and one
+button to `https://mtsu.dev/projects/boite`, all under Discord application
+`1575628367301058630`:
+
+| Build | `name` and `large_text` | `large_image` |
+| --- | --- | --- |
+| Release | Boite | the art asset `boite` uploaded to the application |
+| Nightly | boite (de nuit) | `icons-nightly/128x128@2x.png` on raw.githubusercontent.com |
+| Dev | Boite Dev | `icons-dev/128x128@2x.png` on raw.githubusercontent.com |
+
+Each name is the one the build's window title and tray show
+([Desktop updates](updates.md)): a Nightly is boite (de nuit), in lowercase.
+
+The two URLs point at commit `69fb0766` of `mtsu-dev/boite`, so moving the
+icons in the repo cannot break them. Discord fetches an HTTPS `large_image`
+through its media proxy; only the large image takes a URL. Discord's desktop
+app shows the activity's `name` as the heading over the application's own
+name; an arRPC client may keep the application's name, "Boite".
+
+Discord shows the button to everyone but the account that sets it: on your
+own profile there is none, and a friend sees it.
 `presenceParamsProblem` refuses lines outside 2 to 128 characters, a button
 label over 32, a `startedAt` that is not a positive integer in milliseconds,
 and any unknown field.
@@ -97,22 +116,43 @@ with `experimentRefusal` and still accepts a clear.
 
 ## The words
 
-`presenceActivity` reads the active threads (`running`, `queued`,
-`waiting`) of every connected machine, private ones and archived ones left
-out:
+`storeWork` counts on every connected machine what the rail's Threads
+button counts there (`threadsWorkingIn` and `subagentsWorkingIn` in
+`work-counts.ts`): conversations at work, then their subagents, so the two
+numbers always match the badge. It then leaves out private work. A thread below an incognito conversation is stored
+like any thread, here or on the machine that runs it; the core marks every
+one at any depth `incognitoParent` (`HIDDEN_THREADS` in `thread-rows.ts`:
+parent rows, workflow steps, and the `incognito` a remote parent sent in
+`delegation.start`). A child started by an older caller, which sends no
+such flag, is treated as private. Only a row whose core says
+`incognitoParent: false` counts: an older core sends no such field, and a
+row it sent is still held for a moment after an upgrade, until the new
+list arrives. No model, account or thread title is ever shown:
 
 | Work | `details` | `state` |
 | --- | --- | --- |
-| None | Idle | none |
-| One thread, names hidden | Coding with an agent | its model |
-| Several, names hidden | Directing 3 agents | `Opus 5.5, GPT-6.2 Sol · 1 waiting` |
-| Names shown | Working on boite +1 | `3 agents · Opus 5.5, GPT-6.2 Sol · 1 waiting` |
+| None | Idle | the day's tokens |
+| Names hidden | `2 agents - 3 sub agents` | `4.2M tokens burned today` |
+| Names shown | `2 agents - 3 sub agents on boite +1` | `4.2M tokens burned today` |
 
-Two model names are listed, then `+N`. The project named first is the one
-whose thread changed last. Lines over 128 characters are cut. The timer
-starts at the earliest active thread's `runningSince` and holds while any
-agent works, so a finished thread does not reset it; it is dropped when
-nothing works.
+A count of one is singular and a count of zero is left out (`3 sub agents`).
+The project named is the one whose thread changed last. Lines over 128
+characters are cut. The timer starts at the earliest active thread's
+`runningSince` and holds while any agent works, so a finished thread does not
+reset it; it is dropped when nothing works.
+
+The day's tokens are `usage.history` over the local midnights of today
+(`dayEdges(1)`), every token of every row, cache included, less its
+`incognito` total, summed over the connected machines that answered. An open
+incognito conversation and the threads below it, archived subagents and
+those started from another machine included,
+stay in the rows until it is erased; the core sums them in the same read, so
+no list of threads on the client can miss one. A machine whose core does not
+send `incognito` counts nothing. The publisher reads them again 1.5 s after
+a conversation starts or ends or a machine connects, since a turn's usage is
+recorded as it ends, and every minute, which also turns the day at
+midnight. No answer from any machine: no `state` line. A day with no tokens
+reads `0 tokens burned today`.
 
 Project names are off by default, per device (`localStorage`
 `boite.presence.projects`): a profile is seen by everyone on the friend list.
@@ -128,7 +168,7 @@ next pass sets it again.
 
 Boite opens no connection off the machine for this: it writes to local
 sockets. The chat app then publishes the status to its own service, and it
-fetches the logo from Discord's CDN by the asset key. Network flow row 50
+fetches the logo: a Release's from Discord's CDN by the asset key, a Nightly's or a Dev's from GitHub through Discord's media proxy; Boite itself fetches neither. Network flow row 50
 lists it ([network](network.md)).
 
 ## Tests
@@ -138,10 +178,11 @@ lists it ([network](network.md)).
   frame, an app that refuses the activity, a clear from another socket, the
   socket list and the RPC refusals, a local browser tab included.
 - `packages/ui/src/lib/presence/activity.test.ts`: the words.
+- `packages/ui/src/lib/presence/publisher.test.ts`: the day's tokens.
 - `tests/contract/presence.ts`: the same refusals and clear on the real core
   and the in-memory client.
 - `packages/ui/src/components/ExperimentsPage.test.ts`: the preview under the
-  switch.
+  switch, with a Nightly's heading and icon.
 
 Not covered by an automated test: Windows named pipes, which Bun's
 `node:net` reaches by path, and a real Discord client.

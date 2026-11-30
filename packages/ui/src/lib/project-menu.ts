@@ -126,11 +126,11 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
       }
       if (action === 'worktrees' || action === 'windows') {
         if (workspace.active !== owner) await workspace.select(owner);
-        owner.showSettings('general', action);
+        owner.showSettings('general', action, { here: true });
       }
       if (action === 'secrets') {
         if (workspace.active !== owner) await workspace.select(owner);
-        owner.showSettings('general', 'secrets');
+        owner.showSettings('general', 'secrets', { here: true });
       }
       if (action === 'refresh-icon') await owner.refreshProjectIcon(project.id);
       if (action === 'import') {

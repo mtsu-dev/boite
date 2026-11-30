@@ -7,7 +7,7 @@ import { freeBytesAt } from './providers/install.ts';
 import { CUSTOM_MAX_BYTES, SpeechModels, catalogueEntry, type CustomRecord, type DownloadSpec } from './speech-models.ts';
 import { previewContext, SpeechServer, speechThreads } from './speech-server.ts';
 import { SpeechNative } from './speech-native.ts';
-import { NEMOTRON_FILES, sherpaRuntime, whistleRuntime, unpackSpeechRuntime } from './speech-artifacts.ts';
+import { sherpaModel, sherpaRuntime, whistleRuntime, unpackSpeechRuntime } from './speech-artifacts.ts';
 
 const RUNTIME: DownloadSpec = {
   url: 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip',
@@ -92,13 +92,12 @@ export class SpeechLocal {
   get needle(): string { return join(this.root, 'runtime-whistle', process.platform === 'win32' ? 'needle.exe' : 'needle'); }
   canInstallModel(id: string): boolean {
     const backend = catalogueEntry(id)?.backend;
-    return backend === 'whistle' ? !!whistleRuntime() : backend === 'nemotron' ? !!sherpaRuntime() : this.canInstallRuntime;
+    return backend === 'whistle' ? !!whistleRuntime() : sherpaModel(id) ? !!sherpaRuntime() : this.canInstallRuntime;
   }
   /** A different engine's runtime can install while the selected engine still dictates. */
   updatingRuntimeFor(id?: string): boolean {
-    const backend = catalogueEntry(id ?? '')?.backend ?? 'whisper';
-    const downloadingBackend = catalogueEntry(this.downloading ?? '')?.backend ?? 'whisper';
-    return this.installing && this.runtimeBytes > 0 && backend === downloadingBackend;
+    const runtime = (model: string) => sherpaModel(model) ? 'sherpa' : catalogueEntry(model)?.backend ?? 'whisper';
+    return this.installing && this.runtimeBytes > 0 && runtime(id ?? '') === runtime(this.downloading ?? '');
   }
   get executable(): string {
     const managed = join(this.runtime, 'whisper-cli.exe');
@@ -111,7 +110,7 @@ export class SpeechLocal {
   ready(executable: string, model: string, id?: string): boolean {
     const backend = id ? catalogueEntry(id)?.backend : undefined;
     if (backend === 'whistle') return isFile(this.needle) && this.models.installed(id!);
-    if (backend === 'nemotron') return isFile(join(this.nativeRuntime, 'ready.json')) && this.models.installed(id!);
+    if (id && sherpaModel(id)) return isFile(join(this.nativeRuntime, 'ready.json')) && this.models.installed(id);
     return isFile(executable || this.executable) && isFile(model);
   }
   /** Installed by a Boite that fetched only whisper-cli: it works, one model load per request. */
@@ -122,7 +121,7 @@ export class SpeechLocal {
   needsRuntime(id?: string): boolean {
     const backend = id ? catalogueEntry(id)?.backend : undefined;
     if (backend === 'whistle') return !isFile(this.needle);
-    if (backend === 'nemotron') return !isFile(join(this.nativeRuntime, 'ready.json'));
+    if (id && sherpaModel(id)) return !isFile(join(this.nativeRuntime, 'ready.json'));
     return this.canInstallRuntime && !(existsSync(join(this.runtime, 'whisper-cli.exe')) && existsSync(join(this.runtime, 'whisper-server.exe')));
   }
   /** The whisper-server of the same build as the whisper-cli in use, or null to run whisper-cli per request. */
@@ -145,10 +144,11 @@ export class SpeechLocal {
     this.downloading = target.id;
     this.error = null;
     this.downloadedBytes = 0;
-    const runtimeSize = backend === 'whistle' ? whistleRuntime()!.bytes! : backend === 'nemotron' ? sherpaRuntime()!.reduce((sum, file) => sum + file.bytes!, 0) : RUNTIME_BYTES;
+    const sherpa = sherpaModel(target.id);
+    const runtimeSize = backend === 'whistle' ? whistleRuntime()!.bytes! : sherpa ? sherpaRuntime()!.reduce((sum, file) => sum + file.bytes!, 0) : RUNTIME_BYTES;
     this.runtimeBytes = runtime ? runtimeSize : 0;
     // A link's size is known once its server answers.
-    const modelBytes = backend === 'nemotron' ? NEMOTRON_FILES.filter(file => !isFile(join(this.root, 'nemotron', file.file))).reduce((sum, file) => sum + file.bytes!, 0) : model ? target.spec.bytes ?? 0 : 0;
+    const modelBytes = sherpa ? sherpa.files.filter(file => !isFile(join(this.root, sherpa.dir, file.file))).reduce((sum, file) => sum + file.bytes!, 0) : model ? target.spec.bytes ?? 0 : 0;
     this.totalBytes = model && target.spec.bytes === null ? 0 : this.runtimeBytes + modelBytes;
     if (target.custom) this.models.saveCustom(target.custom);
     const controller = new AbortController();
@@ -345,8 +345,7 @@ export class SpeechLocal {
   }
   private async install(target: SpeechTarget, runtime: boolean, signal: AbortSignal): Promise<void> {
     mkdirSync(this.root, { recursive: true });
-    const backend = catalogueEntry(target.id)?.backend;
-    if (backend === 'whistle' || backend === 'nemotron') {
+    if (catalogueEntry(target.id)?.backend === 'whistle' || sherpaModel(target.id)) {
       await this.installNative(target, runtime, signal);
       return;
     }
@@ -390,12 +389,13 @@ export class SpeechLocal {
   }
 
   private async installNative(target: SpeechTarget, runtime: boolean, signal: AbortSignal): Promise<void> {
-    const nemotron = catalogueEntry(target.id)?.backend === 'nemotron';
-    const required = this.totalBytes * (runtime ? 2 : 1) + MARGIN;
+    const sherpa = sherpaModel(target.id);
+    // The runtime's archives sit beside their unpacked copy; the model is written once.
+    const required = this.totalBytes + this.runtimeBytes + MARGIN;
     const free = freeBytesAt(this.root);
     if (free !== null && free < required) throw refused(`speech: ${megabytes(required)} MB of free space is required for the download`);
     if (runtime) {
-      if (nemotron) {
+      if (sherpa) {
         const staging = join(this.root, 'native-staging');
         rmSync(staging, { recursive: true, force: true });
         try {
@@ -405,7 +405,7 @@ export class SpeechLocal {
             await unpackSpeechRuntime(archive, staging, signal);
             rmSync(archive, { force: true });
           }
-          for (const name of ['streaming-asr.js', 'addon.js', 'sherpa-onnx.node']) if (!isFile(join(staging, name))) throw refused(`speech runtime: ${name} missing`);
+          for (const name of ['streaming-asr.js', 'non-streaming-asr.js', 'addon.js', 'sherpa-onnx.node']) if (!isFile(join(staging, name))) throw refused(`speech runtime: ${name} missing`);
           signal.throwIfAborted();
           await this.native.stop();
           writeFileSync(join(staging, 'ready.json'), JSON.stringify({ version: '1.13.8' }), { mode: 0o600 });
@@ -418,10 +418,10 @@ export class SpeechLocal {
         chmodSync(this.needle, 0o700);
       }
     }
-    if (nemotron) {
-      const directory = join(this.root, 'nemotron');
+    if (sherpa) {
+      const directory = join(this.root, sherpa.dir);
       mkdirSync(directory, { recursive: true });
-      for (const spec of NEMOTRON_FILES) if (!isFile(join(directory, spec.file))) await this.download(spec, join(directory, spec.file), signal);
+      for (const spec of sherpa.files) if (!isFile(join(directory, spec.file))) await this.download(spec, join(directory, spec.file), signal);
     } else if (!this.models.installed(target.id)) await this.download(target.spec, this.models.file(target.id), signal);
   }
 }

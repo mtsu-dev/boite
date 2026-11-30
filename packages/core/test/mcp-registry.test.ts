@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import type { McpServerInput } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { redactMcpMessage } from '../src/mcp/http.ts';
@@ -409,4 +410,55 @@ test('global stdio probe runs outside dataDir, surfaces redacted stderr, and ign
   expect(result.error).not.toContain('secret-stderr-token');
   expect(result.error).not.toContain('stderr-token');
   expect(result.error).not.toContain(harness.dataDir);
+});
+
+test.each(['ends', 'stays open', 'closes before EOF'] as const)('stdio probe only reports complete stderr delivered after exit when the pipe %s', async (pipe) => {
+  const client = await harness.connect();
+  const complete = pipe === 'ends';
+  const server = await client.call('mcp.save', {
+    ...stdio('Late stderr'),
+    args: ['-e', `require("node:fs").writeSync(2, "fixture diagnostic: " + process.env.SECRET_DIAG${complete ? '' : '.slice(0, -5)'}); process.exit(1)`],
+    secretEnv: { SECRET_DIAG: 'secret-stderr-token' },
+  });
+  const buffered = new PassThrough();
+  const stderr = new PassThrough();
+  const spawn = harness.core.procs.spawnChild.bind(harness.core.procs);
+  const spawned = spyOn(harness.core.procs, 'spawnChild').mockImplementation((...args) => {
+    const child = spawn(...args);
+    child.stderr.pipe(buffered);
+    Object.defineProperty(child, 'stderr', { value: stderr });
+    // Deliver real output in a later turn than exit, even when the OS flushed it first.
+    child.once('exit', () => setImmediate(() => {
+      if (pipe === 'closes before EOF') buffered.once('end', () => stderr.destroy());
+      buffered.pipe(stderr, { end: complete });
+    }));
+    return child;
+  });
+  try {
+    expect(await client.call('mcp.test', { id: server.id })).toMatchObject({
+      ok: false,
+      error: complete ? 'The MCP server process exited before answering: fixture diagnostic: [redacted]' : 'The MCP server process exited before answering',
+    });
+    expect(stderr.readableEnded).toBe(complete);
+    expect(stderr.destroyed).toBe(true);
+  } finally {
+    spawned.mockRestore();
+    buffered.destroy();
+    stderr.destroy();
+  }
+});
+
+test.each([
+  [2000, 'The MCP server process exited before answering: [redacted]'],
+  [2001, 'The MCP server process exited before answering'],
+] as const)('stdio probe never displays a truncated secret in a %i-character diagnostic', async (length, error) => {
+  const client = await harness.connect();
+  const suffix = '-fixture-suffix';
+  const secret = 'fixture-prefix-'.padEnd(length - suffix.length, 'x') + suffix;
+  const server = await client.call('mcp.save', {
+    ...stdio('Long stderr'),
+    args: ['-e', 'require("node:fs").writeSync(2, process.env.SECRET_DIAG); process.exit(1)'],
+    secretEnv: { SECRET_DIAG: secret },
+  });
+  expect(await client.call('mcp.test', { id: server.id })).toMatchObject({ ok: false, error });
 });

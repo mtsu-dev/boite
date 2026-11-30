@@ -105,6 +105,7 @@ export function toSummary(thread: Thread): ThreadSummary {
     ? backgroundWait({ status: 'idle', lastTurn, live: tasks, history: thread.backgroundHistory ?? [], now: Date.now() }) : null;
   return {
     ...rest,
+    incognitoParent: rest.incognitoParent === true,
     lastUserMessageAt: thread.messages.filter(m => m.role === 'user').at(-1)?.createdAt ?? null,
     runningSince: busy && started.length > 0 ? Math.min(...started) : null,
     // A watch still waiting on checks carries the request on, like a monitor.

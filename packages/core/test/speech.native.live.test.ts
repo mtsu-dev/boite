@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { startTestCore, waitFor } from './harness.ts';
 
@@ -55,9 +56,37 @@ test.skipIf(process.env.BOITE_E2E_SPEECH_NATIVE !== '1')('real local engines dow
     expect(speech.status().error).toBeNull(); expect(speech.status().ready).toBe(true);
     const result = await client.call('speech.transcribe', { requestId: 'whistle', revision: speech.status().revision, audio: audio.toString('base64') });
     expect(result.language).toBe('fr'); expect(result.text.toLowerCase()).toContain('pour lui');
+    // The batch models in the same runtime: the clip, then 118 s of a public-domain French reading
+    // (LibriVox, Les anciens canadiens, chapter 1), decoded by ffmpeg from its first 1.6 MB.
+    const reading = await fetch('https://archive.org/download/les_anciens_canadiens_2203_librivox/ancienscanadiens_01_gaspe_64kb.mp3', { headers: { range: 'bytes=0-1599999' } });
+    const mp3 = Buffer.from(await reading.arrayBuffer());
+    expect(createHash('sha256').update(mp3).digest('hex')).toBe('12b0c2eb7ee2d599461cfbb8edb30c4267bce09da297053e688e663769ca8502');
+    const decoded = Bun.spawnSync(['ffmpeg', '-loglevel', 'error', '-ss', '60', '-t', '118', '-i', 'pipe:0', '-ac', '1', '-ar', '16000', '-f', 's16le', 'pipe:1'], { stdin: mp3 });
+    expect(decoded.exitCode).toBe(0);
+    const long = Buffer.concat([Buffer.from(audio.subarray(0, 44)), decoded.stdout]);
+    long.writeUInt32LE(long.length - 8, 4); long.writeUInt32LE(long.length - 44, 40);
+    // Phrases from the start, the middle and the last seconds of the reading.
+    const expected = { 'parakeet-v3': ['secundum', 'saint louis', 'diable'], 'cohere-transcribe': ['secundum artem', 'saint-louis', 'pensai-je'] } as const;
+    for (const model of ['parakeet-v3', 'cohere-transcribe'] as const) {
+      speech.install({ model });
+      await waitFor(() => !speech.status().installing, 900_000);
+      expect(speech.status().error).toBeNull(); expect(speech.status().ready).toBe(true); expect(speech.status().streaming).toBe(false);
+      const measured: Record<string, number> = {};
+      for (const [name, clip] of [['short', audio], ['long', long]] as const) {
+        const started = performance.now();
+        const heard = await client.call('speech.transcribe', { requestId: `${model}-${name}`, revision: speech.status().revision, audio: clip.toString('base64'), appLanguage: 'fr' });
+        measured[`${name}Ms`] = Math.round(performance.now() - started);
+        const said = heard.text.toLowerCase();
+        measured[`${name}Words`] = said.split(/\s+/).length;
+        console.log(`NATIVE_SPEECH_TEXT ${model} ${name}: ${heard.text}`);
+        for (const phrase of name === 'short' ? ['pour lui'] : expected[model]) expect(said).toContain(phrase);
+      }
+      console.log(`NATIVE_SPEECH_MEASURED ${JSON.stringify({ model, shortSeconds: (audio.length - 44) / 32000, longSeconds: (long.length - 44) / 32000, ...measured })}`);
+    }
     expect(readdirSync(speech.local.root).some(name => name.startsWith('speech-'))).toBe(false);
     await speech.uninstall();
     expect(existsSync(speech.local.models.file('whistle'))).toBe(false);
     expect(existsSync(speech.local.models.file('nemotron-streaming'))).toBe(false);
+    for (const dir of ['parakeet', 'cohere']) expect(existsSync(`${speech.local.root}/${dir}`)).toBe(false);
   } finally { await harness.stop(); }
-}, 660_000);
+}, 2_400_000);

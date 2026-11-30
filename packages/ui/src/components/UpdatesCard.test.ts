@@ -183,16 +183,31 @@ test('a browser has no app updater: it shows the version of the machine it is on
   expect(one('updates-run-all')).toBeNull();
 });
 
-test('an Android controller check failure explains why and retries the check without an offered version', async () => {
+test.each([false, true])('an Android controller check failure appears and retries only on its machine row (mobile: %s)', async (mobile) => {
   const { store, client } = await machine('android', false);
+  const error = 'Android server controller does not support managed updates; run boite-server update in Termux once';
   store.serverUpdater.apply({ ...store.serverUpdater.snapshot!, mode: 'android', phase: 'error', version: null,
-    error: 'Android server controller does not support managed updates; run boite-server update in Termux once' });
+    error });
   const calls = vi.spyOn(client, 'call');
-  view = mount(UpdatesCard, { target: document.body, props: { native: false } });
+  view = mount(MachinesPage, { target: document.body, props: { mobile } });
   flushSync();
-  expect(one('updates-failure')?.textContent).toContain('run boite-server update in Termux once');
-  one('updates-failure')!.querySelector('button')!.click();
+  expect(one('app-updates-card')?.textContent).not.toContain(error);
+  expect(one('machine-update-failure')?.textContent).toContain(error);
+  one('machine-update-failure')!.querySelector('button')!.click();
   await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('core.updateStatus', { refresh: true }));
+});
+
+test('a failed server install keeps its retry even when its detail is on the machine row', async () => {
+  const { store, client } = await machine('builder', true);
+  const error = 'the archive was incomplete';
+  store.serverUpdater.apply({ ...store.serverUpdater.snapshot!, phase: 'error', error });
+  const call = vi.spyOn(client, 'call');
+  view = mount(MachinesPage, { target: document.body, props: {} });
+  flushSync();
+  expect(one('app-updates-card')!.textContent).not.toContain(error);
+  expect(one('machine-update-failure')!.textContent).toContain(error);
+  one<HTMLButtonElement>('updates-run-all')!.click();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('core.updateEverything', expect.objectContaining({ server: '2.0.0-beta.2' })));
 });
 
 test('a server too old for the button says it updates once by hand, and a paired device asks it nothing', async () => {
@@ -228,11 +243,10 @@ test('a late status response cannot undo a newer update event', async () => {
 });
 
 test('two machines under one name keep their own rows, and a refused cancel says why', async () => {
-  const { updater } = await app(nightly('current'));
   const first = await machine('server-a', true);
   const second = await machine('server-b', true);
   workspace.machines = workspace.machines.map((entry) => ({ ...entry, label: 'Server' }));
-  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  view = mount(MachinesPage, { target: document.body, props: {} });
   await vi.waitFor(() => { flushSync(); expect(document.querySelectorAll('[data-testid="updates-other"][data-part="boite"]')).toHaveLength(2); });
   one<HTMLButtonElement>('updates-run-all')!.click();
   await vi.waitFor(() => { flushSync(); expect(document.querySelectorAll('[data-testid="server-update-cancel"]')).toHaveLength(2); });
@@ -240,7 +254,12 @@ test('two machines under one name keep their own rows, and a refused cancel says
   vi.spyOn(second.client, 'call').mockImplementation((method, params) => method === 'core.updateCancel'
     ? Promise.reject(new Error('the download is already verified')) : original(method, params));
   document.querySelectorAll<HTMLButtonElement>('[data-testid="server-update-cancel"]')[1]!.click();
-  await vi.waitFor(() => { flushSync(); expect(one('updates-failure')?.textContent).toContain('the download is already verified'); });
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelector('[data-machine-id="server-b"] [data-testid="machine-update-failure"]')?.textContent)
+      .toContain('the download is already verified');
+  });
+  expect(one('app-updates-card')!.textContent).not.toContain('the download is already verified');
   expect(first.store.serverUpdater.error).toBeNull();
 });
 

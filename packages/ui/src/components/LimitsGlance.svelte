@@ -57,9 +57,10 @@
   const shownPage = untrack(() => store.page);
   $effect(() => { if (store.page !== shownPage) untrack(() => close(false)); });
 
+  /** The glance names its machine, so its pages open on that machine, not on this computer. */
   function page(tab: 'limits' | 'accounts') {
     close(false);
-    store.showSettings(tab);
+    store.showSettings(tab, null, { here: true });
   }
 </script>
 

@@ -168,6 +168,8 @@ export interface ThreadSummary {
   worktreeRemoved?: ThreadWorktreeRemoval | null;
   /** Core-owned delegation relationship. Absent on ordinary conversations. */
   parentThreadId?: ThreadId | null;
+  /** True below an incognito conversation, here or on another machine: stored like any thread, left out of what others see (the rich presence). Absent from an older core, which others cannot trust. */
+  incognitoParent?: boolean;
   /** Derived from the parent row, including archived bots; keeps project workers visible after reconnect. */
   parentIsBot?: true;
   /** What the conversation starts without, fixed at creation. Absent: the whole setup. */

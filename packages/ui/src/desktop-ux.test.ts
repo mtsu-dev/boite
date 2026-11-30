@@ -1043,14 +1043,14 @@ test('a retry whose resend fails leaves its prompt in the box', async () => {
   expect(document.querySelector('[data-testid=composer-editing]')).toBeNull();
 });
 
-test('the settings bar picks the machine a page changes without moving the window, Plugins opening on this PC', async () => {
+test('the settings bar picks the machine a page changes without moving the window, every page opening on this PC', async () => {
   await mountOnFake('/?fake=1&machines=1');
   await waitFor(() => workspace.machines.length === 2 && workspace.machines.every((machine) => machine.store.connection === 'ready'));
   const remote = workspace.machines.find((machine) => machine.store !== store)!;
   store.localCore = true;
   await workspace.select(remote.store);
   const thread = remote.store.openThread;
-  // Plugins run where they were installed: the page opens on this PC, not on the machine the chat is on.
+  // Settings change the computer in front of the owner: a page opens on this PC, not on the machine the chat is on.
   remote.store.showSettings('plugins');
   await waitFor(() => document.querySelector('[data-testid=settings-machine]') !== null && document.querySelector('[data-testid=plugins-page]') !== null);
   expect(query('[data-testid=settings-machine]').textContent).toContain(`${store.core!.hostname} (you)`);
@@ -1058,19 +1058,20 @@ test('the settings bar picks the machine a page changes without moving the windo
   expect(query('[data-testid=settings-scope]').contains(query('[data-testid=settings-machine]'))).toBe(true);
   expect(query('[data-testid=settings-scope]').textContent).toContain(strings.settings.scopeMachine.split('{machine}')[0]!.trim());
   expect(document.querySelectorAll('[data-testid=settings-machine]')).toHaveLength(1);
-  // Every other page opens on the window's machine. General is mostly this device's cards:
-  // the line under its title says so once, and its machine card's phrase holds the picker.
+  // So does General, mostly this device's cards: the line under its title says so once, and its
+  // machine card's phrase holds the picker, which reaches the chat's machine when asked.
   remote.store.showSettings('general', 'quiet');
-  await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true && document.querySelector('[data-testid=setting-mute-agents]') !== null);
-  await remote.store.client!.call('settings.set', { muteAgents: true });
-  await store.client!.call('settings.set', { muteAgents: true });
+  await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(strings.machines.youTag) === true && document.querySelector('[data-testid=setting-mute-agents]') !== null);
   query<HTMLButtonElement>('[data-testid=settings-machine]').click();
   await waitFor(() => document.querySelector('[data-testid=settings-machine-menu]') !== null);
-  query<HTMLElement>(`[data-testid=settings-machine-menu] [data-value="${workspace.machines[0]!.id}"]`).click();
-  await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(strings.machines.youTag) === true);
-  query<HTMLInputElement>('[data-testid=setting-mute-agents]').click();
-  await waitFor(() => store.settings?.muteAgents === false);
-  expect(remote.store.settings?.muteAgents).toBe(true);
+  query<HTMLElement>(`[data-testid=settings-machine-menu] [data-value="${remote.id}"]`).click();
+  await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
+  // Muting audio works only on Windows; short answers change on any machine.
+  const short = remote.store.settings?.shortAnswers ?? true;
+  const own = store.settings?.shortAnswers ?? true;
+  query<HTMLInputElement>('[data-testid=setting-short-answers]').click();
+  await waitFor(() => (remote.store.settings?.shortAnswers ?? true) === !short);
+  expect(store.settings?.shortAnswers ?? true).toBe(own);
   // The window never moved: same machine, same conversation, still on the page it showed.
   expect([workspace.active, remote.store.openThread, remote.store.settingsTab]).toEqual([remote.store, thread, 'general']);
   expect(query('[data-testid=settings-scope]').dataset.scope).toBe('device');

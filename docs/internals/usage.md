@@ -329,6 +329,14 @@ them in SQLite:
   model and the rates the row was priced at, null when none matched.
 - `threads` is the union of the top ten threads by tokens, by cost and by
   turns, unordered. The UI ranks them by the chosen measure.
+- `incognito` sums the turns in range of incognito conversations and every
+  thread below them (subagents at any depth, workflow steps, and children of
+  a parent on another machine that said it was incognito or, as an older
+  caller, could not say), archived ones included, under the same `providerId`
+  and `projectId` filters. With no `projectId`, it adds the removed turns
+  marked `unsure`. The rows
+  count those turns until the conversation is erased; the Discord presence
+  takes them back out ([presence](presence.md#the-words)).
 - An optional non-empty `providerId` filters execution providers before the
   thread ranking, including turns in conversations that later switched
   providers. Recorded turns remain available even after their provider is
@@ -356,7 +364,9 @@ them in SQLite:
   stay as they were. `threads` ranks only the turns still in the journal, so an
   erased conversation leaves the ranking. A conversation in the deleted list
   keeps its turns until the purge. An incognito conversation, and the threads
-  it started, keep nothing ([drafts](drafts.md#incognito)). Turns erased before
+  below it, keep nothing ([drafts](drafts.md#incognito)). A subagent whose
+  remote parent could not say whether it was private keeps its turns marked
+  `unsure`: the page counts them, and `incognito` takes them back out. Turns erased before
   schema 48 are not recovered.
 
 The query reads the `turns_by_finished` index on `turns (finished_at)`, created

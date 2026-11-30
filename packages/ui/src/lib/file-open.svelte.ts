@@ -12,7 +12,7 @@
  */
 import { fullPath } from './chat-links';
 import { confirm } from './confirm.svelte';
-import { absolutePath, baseName, fileKind, foreignPath, markCollisions } from './file-links';
+import { absolutePath, baseName, fileKind, foreignPath } from './file-links';
 import { clientPathInfo, localFileDirectory, openClientPath, revealClientPath, type ClientPathKind } from './local-files';
 import type { MediaItem } from './media-gallery';
 import type { MenuItem } from './menu';
@@ -46,7 +46,7 @@ const MISSING_MS = 15_000;
 const FOUND_MS = 60_000;
 const MAX_CHECKS = 512;
 const checks = new WeakMap<Store, Map<string, { at: number; answer: Promise<Where> }>>();
-/** Each answer, told to the chips of that link: a click that finds a greyed file lights its chip again. */
+/** Each answer, told to the links of that path: a click that finds a missing file gives its links their underline back. */
 const located = new EventTarget();
 type Located = CustomEvent<{ store: Store; threadId: string; written: string; missing: boolean }>;
 
@@ -81,7 +81,7 @@ function pruneChecks(byStore: Map<string, { at: number; answer: Promise<Where> }
  * never the thread machine's, so only this computer is asked. Any other path
  * is asked of the thread's core first, which also finds a file named by its
  * tail; an absolute one it lacks may still be this computer's. Answers are
- * kept a moment for the chips that ask as they scroll in; a click asks again.
+ * kept a moment for the links that ask as they scroll in; a click asks again.
  */
 export function locate(store: Store, threadId: string, written: string, fresh = false): Promise<Where> {
   const key = `${threadId}\n${written}`;
@@ -102,7 +102,7 @@ export function locate(store: Store, threadId: string, written: string, fresh = 
   answer.then(where => {
     const settledAt = Date.now();
     entry.at = settledAt + (where.at === 'missing' ? MISSING_MS : FOUND_MS);
-    // A later look (a click) replaced this one: its answer is the chip's, not this older one.
+    // A later look (a click) replaced this one: its answer is the link's, not this older one.
     if (byStore.get(key) !== entry) return;
     byStore.delete(key);
     byStore.set(key, entry);
@@ -285,22 +285,22 @@ export function linkMenu(ctx: LinkContext, written: string, line: number | undef
 }
 
 /**
- * Greys the chips of `node` whose file is nowhere to be found, each once it
- * scrolls near the screen, and marks the chips that share a name
- * (`collide`). Only the owner can look; a phone's chips stay as drawn.
+ * Marks the file links of `node` whose file is nowhere to be found
+ * (`data-missing`), each once it scrolls near the screen: such a link drops
+ * its underline. Only the owner can look; a phone's links stay as drawn.
  */
 export function fileChecks(node: HTMLElement, read: () => { store?: Store; threadId?: string }): { destroy(): void } {
   const seen = new WeakSet<Element>();
-  const look = (chip: HTMLElement): void => {
+  const look = (link: HTMLElement): void => {
     const { store, threadId } = read();
-    const written = chip.dataset.filePath;
+    const written = link.dataset.filePath;
     if (!store?.owner || !threadId || !written) return;
-    // A kept answer greys a new chip at once; one a newer look (a click) replaced is dropped.
+    // A kept answer marks a new link at once; one a newer look (a click) replaced is dropped.
     const answer = locate(store, threadId, written);
     const newest = (): boolean => checks.get(store)?.get(`${threadId}\n${written}`)?.answer === answer;
     void answer.then(where => {
-      if (newest()) chip.toggleAttribute('data-missing', where.at === 'missing');
-    }, () => { if (newest()) chip.removeAttribute('data-missing'); });
+      if (newest()) link.toggleAttribute('data-missing', where.at === 'missing');
+    }, () => { if (newest()) link.removeAttribute('data-missing'); });
   };
   const near = typeof IntersectionObserver === 'function'
     ? new IntersectionObserver(entries => {
@@ -314,19 +314,18 @@ export function fileChecks(node: HTMLElement, read: () => { store?: Store; threa
   let frame = 0;
   const scan = (): void => {
     frame = 0;
-    markCollisions(node);
-    for (const chip of node.querySelectorAll<HTMLElement>('a.file-chip')) {
-      if (seen.has(chip)) continue;
-      seen.add(chip);
-      if (near) near.observe(chip); else look(chip);
+    for (const link of node.querySelectorAll<HTMLElement>('a.file-link')) {
+      if (seen.has(link)) continue;
+      seen.add(link);
+      if (near) near.observe(link); else look(link);
     }
   };
   const heard = (event: Event): void => {
     const { store, threadId, written, missing } = (event as Located).detail;
     const current = read();
     if (current.store !== store || current.threadId !== threadId) return;
-    for (const chip of node.querySelectorAll<HTMLElement>('a.file-chip')) {
-      if (chip.dataset.filePath === written) chip.toggleAttribute('data-missing', missing);
+    for (const link of node.querySelectorAll<HTMLElement>('a.file-link')) {
+      if (link.dataset.filePath === written) link.toggleAttribute('data-missing', missing);
     }
   };
   located.addEventListener('located', heard);

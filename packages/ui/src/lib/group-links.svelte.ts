@@ -331,6 +331,17 @@ export class GroupLinks {
     return machine.store.group?.self ?? machine.coreId ?? signsFor(machine.id);
   }
 
+  /** Use the newest observation already available from this group's cores. */
+  lastSeen(groupId: string, member: GroupCore): number | undefined {
+    let lastSeen = member.lastSeenAt;
+    for (const { store } of this.workspace.machines) {
+      if (store.group?.id !== groupId) continue;
+      const at = store.group.cores.find(core => core.coreId === member.coreId)?.lastSeenAt;
+      if (at !== undefined && (lastSeen === undefined || at > lastSeen)) lastSeen = at;
+    }
+    return lastSeen;
+  }
+
   async reconcile(): Promise<void> {
     // Told by another window that the group dropped a machine: it goes at once, whoever answers here and whatever this window still loads.
     // By its address or by what it is: the machine may be held here under another address than the one that was marked.
@@ -387,9 +398,8 @@ export class GroupLinks {
       }
     }
 
-    const states: Record<string, GroupLinkState> = {};
     const starting: (Wanted & { upgrade?: Machine })[] = [];
-    for (const [coreId, state] of Object.entries(this.states)) if (wanted.has(coreId)) states[coreId] = state;
+    for (const coreId of Object.keys(this.states)) if (!wanted.has(coreId) && !this.#running.has(coreId)) delete this.states[coreId];
     for (const coreId of this.#routes.keys()) if (!wanted.has(coreId)) this.#routes.delete(coreId);
     for (const [coreId, want] of wanted) {
       const { addresses, relays } = want;
@@ -414,13 +424,12 @@ export class GroupLinks {
       // Lost, or still trying a way nobody gives any more: looked for where the roster says, and let go only once found.
       if (existing !== undefined && this.#strayed(existing, coreId, open)) {
         if (!this.#running.has(coreId) && this.#due(coreId)) {
-          states[coreId] ??= 'connecting';
           starting.push({ ...want, upgrade: existing });
         }
         continue;
       }
       if (existing !== undefined && (existing.store.connection !== 'closed' || this.#holdsKey(existing))) {
-        delete states[coreId];
+        if (!this.#running.has(coreId)) delete this.states[coreId];
         // Reached on its own, by a key it kept: should it need a ticket again, it starts from a minute's wait.
         if (existing.store.connection === 'ready' && !relays.includes(existing.id)) this.#failures.delete(coreId);
         // Carried by a member while the machine gives an address this client may use: tried directly
@@ -431,12 +440,12 @@ export class GroupLinks {
         continue;
       }
       if (this.#running.has(coreId) || !this.#due(coreId)) continue;
-      states[coreId] = 'connecting';
       starting.push(want);
     }
-    // Written before any attempt starts: one that ends at once writes its own state after this.
-    this.states = states;
-    for (const want of starting) void this.#connect(want);
+    for (const want of starting) {
+      // Reconciliation can yield while it drops other routes. Another pass may have tried this member since.
+      if (!this.#running.has(want.core.coreId) && this.#due(want.core.coreId)) void this.#connect(want);
+    }
   }
 
   /** Whether a mark made `at` has stood its hold. */
@@ -618,6 +627,7 @@ export class GroupLinks {
     this.#attempts.set(coreId, this.#now());
     // A machine a member carries is reached, whatever a better route does. One that strayed is not.
     const carried = upgrade?.store.connection === 'ready';
+    if (!carried) this.states[coreId] = 'connecting';
     let state: GroupLinkState | null = carried ? null : 'unreachable';
     let moved = false;
     // No route answered: nothing was spent, and the member is probed again soon rather than after a longer wait each time.
@@ -702,10 +712,8 @@ export class GroupLinks {
       if (settled) this.#failures.delete(coreId);
       else if (!moved && !unreached) this.#failures.set(coreId, Math.min((this.#failures.get(coreId) ?? 0) + 1, 16));
       if (unreached) this.#wake(coreId);
-      const states = { ...this.states };
-      if (state === null) delete states[coreId];
-      else states[coreId] = state;
-      this.states = states;
+      if (state === null) delete this.states[coreId];
+      else this.states[coreId] = state;
       // The addresses changed under the attempt: the member is reached where they stand now, without
       // the minute's wait. Once a minute at most, or rosters made to flip would have tickets asked for without end.
       const again = this.#again.delete(coreId) && !settled;

@@ -117,6 +117,31 @@ test.each([false, true])('Android platform detects both core environments, uses 
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 });
 
+test('Android platform accepts the bundled controller a signed release ships', async () => {
+  // The release build bundles boite-server.ts: `export const X = 1;` becomes `var X = 1;` plus an `export { X }` list.
+  const root = mkdtempSync(join(tmpdir(), 'boite-android-bundled-'));
+  try {
+    const release = join(root, 'releases', '1.0.0');
+    mkdirSync(join(release, 'ui'), { recursive: true });
+    mkdirSync(join(root, 'bin'));
+    writeFileSync(join(root, 'bin', 'bun'), 'runtime');
+    symlinkSync(release, join(root, 'current'), process.platform === 'win32' ? 'junction' : 'dir');
+    writeFileSync(join(root, 'config.json'), JSON.stringify({ channel: 'nightly' }));
+    const bundled = 'var MANAGED_UPDATE_PROTOCOL = 1;\nexport {\n  MANAGED_UPDATE_PROTOCOL,\n  main\n};\n';
+    writeFileSync(join(root, 'boite-server.ts'), bundled);
+    writeFileSync(join(release, 'boite-server.ts'), bundled);
+    writeFileSync(join(release, 'managed-update.ts'), '// signed companion');
+    const env = { BOITE_ANDROID_SERVER_ROOT: root, BOITE_DATA_DIR: join(root, 'data'), BOITE_CLI_DIR: join(root, 'cli'), BOITE_UI_DIR: join(release, 'ui') };
+    expect(await androidServerUpdates(env).inspect(join(root, 'data'))).toMatchObject({ channel: 'nightly', controller: realpathSync(join(release, 'boite-server.ts')) });
+    // A protocol this core does not speak, or a name that only mentions it, is still refused.
+    for (const other of ['var MANAGED_UPDATE_PROTOCOL = 2;', '// MANAGED_UPDATE_PROTOCOL = 1 lands later']) {
+      writeFileSync(join(root, 'boite-server.ts'), other);
+      writeFileSync(join(release, 'boite-server.ts'), other);
+      expect(await thrown(androidServerUpdates(env).inspect(join(root, 'data')))).toThrow('does not support managed updates');
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('Android detection failures become a visible status error and cannot install', async () => {
   const h = await startTestCore({ serverUpdates: { androidPlatform: { inspect: async () => { throw new Error('controller missing managed updates support'); }, check: async () => null, launch: async () => {} } } });
   try {

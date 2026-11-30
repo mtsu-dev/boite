@@ -5,6 +5,8 @@ import { safeEntryPath } from './providers/install-unpack.ts';
 
 const NEEDLE = 'https://huggingface.co/Cactus-Compute/needle3/resolve/c7c415a3d1b3d929014bc6e866d51ebb971f7089/';
 const NEMOTRON = 'https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/';
+const PARAKEET = 'https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/';
+const COHERE = 'https://huggingface.co/csukuangfj2/sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01/resolve/156a470cf08eefe706a0004f3c52d9ee567ca7a0/';
 
 export interface SpeechArtifact extends DownloadSpec { file: string }
 const artifact = (file: string, url: string, bytes: number, sha256: string): SpeechArtifact => ({ file, url, bytes, sha256 });
@@ -16,6 +18,33 @@ export const NEMOTRON_FILES: readonly SpeechArtifact[] = [
   artifact('joiner.int8.onnx', `${NEMOTRON}joiner.int8.onnx`, 9504438, '4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce'),
   artifact('tokens.txt', `${NEMOTRON}tokens.txt`, 131440, '729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a'),
 ];
+
+/** NVIDIA Parakeet TDT 0.6B v3, CC-BY-4.0: 25 European languages, detected. */
+export const PARAKEET_FILES: readonly SpeechArtifact[] = [
+  artifact('encoder.int8.onnx', `${PARAKEET}encoder.int8.onnx`, 652282294, '1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479'),
+  artifact('decoder.int8.onnx', `${PARAKEET}decoder.int8.onnx`, 11845274, '0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5'),
+  artifact('joiner.int8.onnx', `${PARAKEET}joiner.int8.onnx`, 6355277, 'cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98'),
+  artifact('tokens.txt', `${PARAKEET}tokens.txt`, 93939, 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d'),
+];
+
+/** Cohere Transcribe 03-2026, Apache 2.0: 14 languages, named in advance. The encoder's weights sit in its `.data` file. */
+export const COHERE_FILES: readonly SpeechArtifact[] = [
+  artifact('encoder.int8.onnx.data', `${COHERE}encoder.int8.onnx.data`, 2731503072, 'bcf1b7148c8518ae52df1ad2d2fc2b4e89261ea23e6c874eef1d9f55bcbaa4a3'),
+  artifact('encoder.int8.onnx', `${COHERE}encoder.int8.onnx`, 3090822, 'cf704f8cfa90e3f0a76f9ffc05998bdf00ba9ae983192c14a85a3a5eb008b367'),
+  artifact('decoder.int8.onnx', `${COHERE}decoder.int8.onnx`, 153250705, '8372ca6c8ff4db8b916ca3592f5c757a715e691b9edec751ba19b29fc854baf9'),
+  artifact('tokens.txt', `${COHERE}tokens.txt`, 207437, '013ede043ae2480e3a9205cc34550d9686100cc682bacc90f702facdfbb93035'),
+];
+
+/** A sherpa-onnx model: its directory under speech/ and its components, the catalogue's primary file first. */
+export interface SherpaModel { dir: string; files: readonly SpeechArtifact[] }
+const SHERPA_MODELS: Record<string, SherpaModel> = {
+  'nemotron-streaming': { dir: 'nemotron', files: NEMOTRON_FILES },
+  'parakeet-v3': { dir: 'parakeet', files: PARAKEET_FILES },
+  'cohere-transcribe': { dir: 'cohere', files: COHERE_FILES },
+};
+export function sherpaModel(id: string): SherpaModel | undefined {
+  return Object.hasOwn(SHERPA_MODELS, id) ? SHERPA_MODELS[id] : undefined;
+}
 
 const WHISTLE_BINARIES: Record<string, SpeechArtifact> = {
   'linux-x64': artifact('needle', `${NEEDLE}linux-x86_64/needle`, 1517200, 'b197ceaef3b300a0b14c3a4fde92305527e43f9256c53d2a53d2a2fe8fe69678'),

@@ -124,8 +124,10 @@
   }
 
   /* The app's one icon button (app.css `button.icon-button`): its drawn box overhangs the row under the
-     message, which keeps the gap's height, and its target reaches the gaps around it. */
-  .act { margin-block: calc((var(--chat-message-gap) - var(--icon-button)) / 2); }
+     message, which keeps the gap's height, and its target reaches the gaps around it.
+     The overhang stays on top: the next message's model line waits for the pointer at opacity 0, which paints it in a
+     layer of its own above an unranked button, and it took the clicks on the button's lower part. */
+  .act { z-index: 1; margin-block: calc((var(--chat-message-gap) - var(--icon-button)) / 2); }
 
   /* Give the target its own box so surrounding message content cannot cut into it and thumbs hit reliably. */
   @media (pointer: coarse), (max-width: 720px) {

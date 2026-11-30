@@ -55,6 +55,12 @@ function workspace(machines: Machine[]) {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const members = [core('a', ['http://10.0.0.1:1']), core('b', ['http://b.tail:1', 'http://100.64.0.2:1', 'http://192.168.1.20:1'])];
 
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 /** A hand-paired machine's socket: it opens after `opensIn` ms, answers the hello after `helloIn` and `group.get` after `answersIn` ms, null for never. */
 class AnchorSocket implements SocketLike {
   onopen: (() => void) | null = null;
@@ -136,6 +142,37 @@ describe('group links', () => {
     await settle();
     expect(reach).toHaveBeenCalledTimes(4);
     expect(added).toEqual([]);
+  });
+
+  it('keeps a failed member offline if reconciliation was waiting to drop another route', async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { stub, workspace: ws } = workspace([a]);
+    const probe = deferred<null>();
+    const links = new GroupLinks(ws, {
+      reach: async addresses => addresses.includes('http://100.64.0.2:1') ? probe.promise : null,
+      secure: () => false,
+    });
+    await links.reconcile();
+    expect(links.states.b).toBe('connecting');
+    const c = core('c', ['https://c.test']);
+    const otherRoute = machine('https://previous-c.test', {}, { coreId: c.coreId });
+    stub.machines.push(otherRoute);
+    storeOf(a).group = group('a', [...members, c]);
+    const dropping = deferred();
+    const started = deferred();
+    stub.remove.mockImplementationOnce(async () => {
+      started.resolve();
+      await dropping.promise;
+      stub.machines = stub.machines.filter(entry => entry !== otherRoute);
+    });
+    const reconcile = links.reconcile();
+    await started.promise;
+    probe.resolve(null);
+    await settle();
+    expect(links.states.b).toBe('unreachable');
+    dropping.resolve();
+    await reconcile;
+    expect(links.states.b).toBe('unreachable');
   });
 
   it('waits longer after each attempt that reached the member and failed, up to 15 minutes, and a minute again once the member moves', async () => {

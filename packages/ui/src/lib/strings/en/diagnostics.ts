@@ -12,6 +12,10 @@ export const strings = {
     /** The same words for a count of one. */
     levelOne: { debug: 'detail', info: 'info', warn: 'warning', error: 'error' },
     files: 'Log files',
+    /** The folded facts under the status: version, system, uptime, files. */
+    about: 'This machine',
+    showLog: 'Show the log',
+    hideLog: 'Hide the log',
     noFiles: 'No log file yet',
     problems: 'Problems',
     problemsHint: 'Warnings and errors of the last 24 hours, grouped by kind, errors first.',

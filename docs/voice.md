@@ -9,7 +9,8 @@ by itself.
 1. Open Settings, Voice on the machine that hosts the conversation. The line
    at the top says whether dictation works now.
 2. Press Set up dictation. Boite downloads the local engine and its model in
-   one click. New setups use Local with Nemotron Streaming.
+   one click. New setups use Local with Cohere Transcribe, or Parakeet v3 on
+   a machine with less than 12 GB of memory.
 3. To use an API instead, pick API under Engine, choose Groq or OpenRouter,
    paste your key and press Save keys.
 
@@ -47,9 +48,13 @@ other one when the first fails. Local never falls back to an API.
 
 | Model | Size | Notes |
 | --- | --- | --- |
-| Nemotron Streaming (default) | 682 MB | Transcribes live in many languages, French included |
+| Cohere Transcribe | 2.9 GB | The fewest mistakes. 14 languages, French included. Needs about 3.4 GB of memory while in use |
+| Parakeet v3 | 671 MB | Four times faster than Cohere, a few more mistakes. 25 European languages. About 1 GB of memory |
+| Nemotron Streaming | 682 MB | Writes the text while you speak, with more mistakes |
 | Whistle | 17 MB | English, French, German, Spanish, Italian, Dutch and Polish |
-| Whisper Large v3 Turbo | 574 MB | Kept for compatibility |
+
+Whisper Large v3 Turbo, Base and Small stay under Advanced for setups that
+already use them.
 
 - One model is in use at a time. Picking one that is not downloaded downloads
   it first. Each model has its own remove button.
@@ -63,7 +68,8 @@ other one when the first fails. Local never falls back to an API.
 ### Language
 
 Leave Language empty to detect the language. A two-letter code such as `en`
-or `fr` fixes it.
+or `fr` fixes it. Cohere Transcribe cannot detect the language: when Language
+is empty, it uses the language Boite is shown in.
 
 ## Microphone access
 

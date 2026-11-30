@@ -71,6 +71,71 @@ async function pair(): Promise<[TestCore, TestCore]> {
   return [a, b];
 }
 
+test('group.get reports when a device last connected and when its last socket closed', async () => {
+  const [a, b] = await pair();
+  const owner = await connect(a.url, a.token);
+  clients.push(owner);
+  const phone = phoneKey();
+  const { url } = await a.core.group.clients.addDevice();
+  const grant = new URL(url).searchParams.get('grant')!;
+  const device = await open(a.url, { grant, device: { publicKey: phone.publicKey, sig: phone.sign(deviceAdmitInput(grant, phone.publicKey)) } });
+  const read = async () => (await owner.call('group.get', {}))?.devices.find(entry => entry.id === device.device);
+  expect(await read()).toMatchObject({ online: true, addedAt: expect.any(Number), lastSeenAt: expect.any(Number) });
+  await waitFor(() => b.core.group.view('owner')?.devices.some(entry => entry.id === device.device) === true);
+  expect(b.core.group.view('owner')?.devices.find(entry => entry.id === device.device)?.lastSeenAt).toBeUndefined();
+  const beforeClose = Date.now();
+  const updated = owner.next('group.presence');
+  device.close();
+  await updated;
+  const offline = await read();
+  expect(offline?.online).toBe(false);
+  expect(offline?.lastSeenAt).toBeGreaterThanOrEqual(beforeClose);
+
+  const reconnect = await open(a.url, { device: helloFor(phone, device.device!, id(a)) });
+  expect(await read()).toMatchObject({ online: true, addedAt: offline!.addedAt });
+  expect((await reconnect.call('group.get', {}))?.devices).toHaveLength(1);
+});
+
+// A relayed socket left its date frozen, a second socket rerouted the contacts and a migrated pairing read as never seen.
+test('a device\'s dates follow its relayed and older sockets, and no date change touches the roster', async () => {
+  const [a, b] = await pair();
+  const ownerA = await connect(a.url, a.token);
+  const ownerB = await connect(b.url, b.token);
+  clients.push(ownerA, ownerB);
+  const read = async (owner: CoreClient, deviceId: string) => (await owner.call('group.get', {}))?.devices.find(entry => entry.id === deviceId);
+  const phone = phoneKey();
+  const grant = new URL((await a.core.group.clients.addDevice()).url).searchParams.get('grant')!;
+  const direct = await open(a.url, { grant, device: { publicKey: phone.publicKey, sig: phone.sign(deviceAdmitInput(grant, phone.publicKey)) } });
+  const deviceId = direct.device!;
+  await waitFor(() => b.core.group.view('owner')?.devices.some(entry => entry.id === deviceId) === true);
+
+  // Opening a second socket changes a date, not the roster: nothing re-reads the group's routes.
+  const reroutes: unknown[] = [];
+  const off = a.core.bus.onAny(name => { if (name === 'group.updated') reroutes.push(name); });
+  const second = await open(a.url, { device: helloFor(phone, deviceId, id(a)) });
+  second.close();
+  await settled(a, 2);
+  off();
+  expect(reroutes).toEqual([]);
+
+  // Carried by b to a: b dates its own end of the socket when the last one closes.
+  const via = await open(groupRelayUrl(b.url, id(a)), { device: helloFor(phone, deviceId, id(a)), relay: helloFor(phone, deviceId, id(b)) });
+  const carried = await read(ownerB, deviceId);
+  expect(carried?.online).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const closed = Date.now();
+  via.close();
+  await waitFor(() => b.core.group.view('owner')?.devices.find(entry => entry.id === deviceId)?.online === false);
+  expect((await read(ownerB, deviceId))?.lastSeenAt).toBeGreaterThanOrEqual(closed);
+
+  // A pairing of the older kind moving to a key: its socket still open keeps the key's row online.
+  const old = await open(a.url, { grant: a.core.sessions.grant().grant });
+  const fresh = phoneKey();
+  const at = Date.now();
+  const moved = await old.call('group.enrollDevice', { publicKey: fresh.publicKey, at, sig: fresh.sign(deviceHelloInput(id(a), at, 'enroll')) });
+  expect(await read(ownerA, moved.id)).toMatchObject({ online: true, lastSeenAt: expect.any(Number) });
+});
+
 test('a phone added on one member says hello on every member with one key, and one revocation shuts it out everywhere', async () => {
   const [a, b] = await pair();
   const phone = phoneKey();

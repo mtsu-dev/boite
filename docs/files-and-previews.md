@@ -47,13 +47,12 @@ step and its image.
 ## Links in answers
 
 Settings, General, Chat files and previews is on by default. Each device keeps
-its own choice. With it on, a file path in an answer becomes a chip: an icon
-for the kind of file, its name, and the whole path when you hover it. Two files
-of the same name in one answer show their folder too. A chip turns grey and
-dashed when the file is not there.
+its own choice. With it on, a file path in an answer becomes a link. The path
+stays as the agent wrote it, folders included, and is underlined. A path whose
+file is not there loses its underline.
 
 - Markdown links, bare web addresses, absolute paths, `file:///` links and
-  paths written in inline code become chips or links.
+  paths written in inline code become links.
 - A click on a file of the conversation's folder opens it in the side panel,
   at its line. A picture or a video opens in the viewer.
 - A path on your computer, such as a mapped drive `N:\dev\game.exe` named by
@@ -62,7 +61,7 @@ dashed when the file is not there.
   Boite asks first, with Launch, Show in folder and Cancel.
 - A file that is not found shows a notice with where Boite looked and a Copy
   path button.
-- Right-click a chip, or press and hold it on a phone, for Open, Show in
+- Right-click a file link, or press and hold it on a phone, for Open, Show in
   folder, Copy path and Copy relative path.
 - A relative path that is not found as written is looked up by its end, so
   `core.md` can open `.local/core.md`. When two files match, Boite names both
@@ -139,7 +138,7 @@ Answers, plans and Markdown previews draw these blocks:
   it.
 - A paired phone opens the conversation's files in the panel, but cannot open
   a path of your computer or show a file in its folder.
-- A network share (`\\server\share`) never opens from a chip. A drive
+- A network share (`\\server\share`) never opens from a link. A drive
   mapped to a letter does.
 - An experimental kit of ready-made controls exists for agents that write
   pages. It is a prototype and is not loaded into pages by default.

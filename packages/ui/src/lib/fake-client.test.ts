@@ -1,8 +1,9 @@
 import { expect, vi } from 'vitest';
 import { test } from '../test/fake-client';
 import type { FakeClient } from './fake-client';
-import { ATTACHMENT_MAX_BYTES, DEFAULT_DELEGATION_CONFIG, matchSpeed, speedName, speedRefusal, MESSAGE_PAGE_MAX_BYTES, MESSAGE_SENT_MAX_BYTES, RPC_MAX_FRAME_BYTES, RpcErrorCode, SPEECH_DEFAULT_MODEL, TODO_TEXT_MAX, type ImageAttachment, type RpcEvents, type RpcMethodName, type Turn } from '@boite/contracts';
+import { ATTACHMENT_MAX_BYTES, DEFAULT_DELEGATION_CONFIG, matchSpeed, speedName, speedRefusal, MESSAGE_PAGE_MAX_BYTES, MESSAGE_SENT_MAX_BYTES, RPC_MAX_FRAME_BYTES, RpcErrorCode, TODO_TEXT_MAX, type ImageAttachment, type RpcEvents, type RpcMethodName, type Turn } from '@boite/contracts';
 import { FAKE_AUTO_COMPACT_SETTLE_MS } from './fake-client/turns';
+import { FAKE_SPEECH_MODEL } from './fake-client/speech';
 import { FakeContext } from './fake-client/context';
 import { seed } from './fake-client/seed';
 import { threadMethods } from './fake-client/threads';
@@ -1021,7 +1022,7 @@ test('fake speech downloads a model from a link, uses it, and removing it hands 
   expect(done.installing).toBe(false);
   expect((await client.call('speech.config', {})).model).toBe(started.downloading);
   await client.call('speech.uninstall', { model: started.downloading! });
-  expect((await client.call('speech.config', {})).model).toBe(SPEECH_DEFAULT_MODEL);
+  expect((await client.call('speech.config', {})).model).toBe(FAKE_SPEECH_MODEL);
   expect((await client.call('speech.status', {})).models.some(model => model.kind === 'custom')).toBe(false);
 });
 

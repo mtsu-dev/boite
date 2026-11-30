@@ -22,7 +22,7 @@ export const fr: Translation = {
     addProject: 'Ajouter un projet',
     importSession: 'Importer une session',
     settings: 'Ouvrir les réglages',
-    appearance: 'Réglages du style et de la langue',
+    appearance: 'Réglages d\'apparence',
     providers: 'Fournisseurs et comptes',
     pair: 'Ajouter un appareil',
     sidebar: 'Afficher ou masquer la barre latérale',

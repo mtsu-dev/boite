@@ -120,7 +120,9 @@
 
 <style>
   .tailscale { display: flex; flex-direction: column; gap: 8px; }
-  .title { display: inline-flex; align-items: center; font-weight: 600; font-size: var(--text-sm); }
+  /* Named like the switch rows under it in the Phone app card, not as a smaller bold heading of its own. */
+  .title { display: inline-flex; align-items: center; color: var(--color-foreground); font-size: var(--text-base); font-weight: 400; }
+  :global(.settings .framed) .title { font-size: var(--text-head); font-weight: 500; }
   .hint { margin: 0; overflow-wrap: anywhere; }
   .ok { color: var(--color-foreground); }
   .warn { color: var(--color-caution); }

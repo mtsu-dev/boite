@@ -76,14 +76,15 @@ const OWNER_CARDS = new Set(['privacy', 'execution', 'origins', 'auto-compact', 
  * Usage under Limits or Plugins under Providers, was only found by guessing
  * its parent). Each family is named for what a person comes to change: the
  * app in front of them, the agents and what they may spend, what connects
- * outward, and the advanced pages last. A page merged into another
- * (`MERGED`) stays out of the nav and opens as that page's section.
+ * outward, and the advanced pages last, Diagnostics at the very end.
+ * Memory and processes and the task manager are pages of their own: folded
+ * into Diagnostics, they made it a page nobody could read through.
  */
 export const SETTINGS_FAMILIES = [
   { id: 'app', pages: ['general', 'keyboard', 'voice', 'appearance'] },
   { id: 'agents', pages: ['accounts', 'plugins', 'mcp', 'brain', 'limits', 'usage'] },
   { id: 'connections', pages: ['browser', 'machines'] },
-  { id: 'advanced', pages: ['advanced', 'experiments', 'diagnostics', 'resources', 'task-manager'] }
+  { id: 'advanced', pages: ['advanced', 'resources', 'task-manager', 'experiments', 'diagnostics'] }
 ] as const satisfies readonly { id: string; pages: readonly SettingsTab[] }[];
 
 export type SettingsFamily = typeof SETTINGS_FAMILIES[number]['id'];
@@ -92,16 +93,6 @@ export type SettingsFamily = typeof SETTINGS_FAMILIES[number]['id'];
 export function familyOf(tab: SettingsTab): SettingsFamily | null {
   return SETTINGS_FAMILIES.find((family) => (family.pages as readonly SettingsTab[]).includes(tab))?.id ?? null;
 }
-
-/**
- * A page shown as a last section of another: Resources and the task manager,
- * the live half of Diagnostics. A paired device, which may not read the logs,
- * still gets the task manager as a page of its own.
- */
-const MERGED: Partial<Record<SettingsTab, SettingsTab>> = {
-  resources: 'diagnostics',
-  'task-manager': 'diagnostics'
-};
 
 /**
  * Cards that moved to another page, by their old page: a link to the old place
@@ -113,6 +104,8 @@ const MERGED: Partial<Record<SettingsTab, SettingsTab>> = {
 const MOVED: Partial<Record<SettingsTab, Record<string, SettingsTab>>> = {
   appearance: { workspace: 'general' },
   resources: { quiet: 'general' },
+  // Memory and processes and the task manager were Diagnostics' last sections for a while.
+  diagnostics: { resources: 'resources', limits: 'resources', tasks: 'resources', 'task-manager': 'task-manager' },
   advanced: { 'background-compaction': 'experiments', 'device-stream': 'experiments' },
   experiments: { 'cache-keepalive': 'advanced' },
   // The browser has its own entry, out of Providers: its profiles are not a provider's.
@@ -125,21 +118,10 @@ export function movedTo(tab: SettingsTab, section: string | null | undefined): S
   return section ? MOVED[tab]?.[section] : undefined;
 }
 
-/** The page whose view shows a route: its own, or the one it is a section of. */
-export function viewOf(tab: SettingsTab, owner: boolean): SettingsTab {
-  const host = MERGED[tab];
-  return host && (owner || !ownerOnly(host)) ? host : tab;
-}
-
-/** The pages merged into a view as its last sections, in order. */
-export function sectionsOf(view: SettingsTab, owner: boolean): SettingsTab[] {
-  return (Object.keys(MERGED) as SettingsTab[]).filter((tab) => MERGED[tab] === view && viewOf(tab, owner) === view);
-}
-
-/** What the nav lists in a family, in its order: the pages this window may open, those merged into another left out. */
+/** What the nav and Home list in a family, in its order: the pages this window may open. */
 export function navOf(family: SettingsFamily, owner: boolean): SettingsTab[] {
   const pages: readonly SettingsTab[] = SETTINGS_FAMILIES.find((one) => one.id === family)?.pages ?? [];
-  return pages.filter((tab) => pageAvailable(tab, owner) && viewOf(tab, owner) === tab);
+  return pages.filter((tab) => pageAvailable(tab, owner));
 }
 
 /**
@@ -173,29 +155,17 @@ export function desktopSettings(phoneWidth: boolean): boolean {
 }
 
 /**
- * The page a desktop shows for a route: the view it is a section of, or Home
+ * The page a desktop shows for a route: its own, or Home
  * (`SettingsHome.svelte`, one tile per page) for Home itself and wherever this
  * window may not go.
  */
 export function desktopPage(tab: SettingsTab, owner: boolean): SettingsTab {
-  // A route to a page this window lacks (an owner page, Experiments on a Release) lands on Home.
-  return pageAvailable(tab, owner) ? viewOf(tab, owner) : 'home';
-}
-
-/**
- * What Home lists in a family: every page this window may open, the ones
- * merged into another included (Memory and processes, the task manager), since
- * the nav names only their host and a tile is where their own name is found.
- */
-export function homeOf(family: SettingsFamily, owner: boolean): SettingsTab[] {
-  const pages: readonly SettingsTab[] = SETTINGS_FAMILIES.find((one) => one.id === family)?.pages ?? [];
-  return pages.filter((tab) => pageAvailable(tab, owner));
+  return pageAvailable(tab, owner) ? tab : 'home';
 }
 
 /** The page a phone shows for a route: a whole page, one card's page, or Home. */
 export function phonePage(route: SettingsTab, section: string | null | undefined, owner: boolean): SettingsTab | PhoneSectionPage {
-  const moved = movedTo(route, section) ?? route;
-  const tab = viewOf(moved, owner);
+  const tab = movedTo(route, section) ?? route;
   const page = PAGES[tab];
   if (!pageAvailable(tab, owner)) return 'home';
   if (page.phone === 'page') return tab;

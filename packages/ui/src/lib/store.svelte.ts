@@ -332,6 +332,7 @@ export class Store {
   set settingsTab(value) { this.#ctx.layout.settingsTab = value; }
   get settingsSection() { return this.#ctx.layout.settingsSection; }
   set settingsSection(value) { this.#ctx.layout.settingsSection = value; }
+  get settingsHere() { return this.#ctx.layout.settingsHere; }
   get pluginSource() { return this.#ctx.layout.pluginSource; }
   set pluginSource(value) { this.#ctx.layout.pluginSource = value; }
   showPluginPreview(...args: Parameters<Layout['showPluginPreview']>) { return this.#ctx.layout.showPluginPreview(...args); }

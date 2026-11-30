@@ -1,10 +1,11 @@
 import { accessSync, closeSync, constants, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { basename, delimiter, normalize, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, normalize, resolve, sep } from 'node:path';
 import type { ExecutableCandidate, Os, OsProfile, ProviderDescriptor } from '@boite/contracts';
 import { currentOs } from '../paths.ts';
 import { codexBehindLauncher } from './codex-launcher.ts';
 import { substituteHome } from './expand.ts';
 import { globalRoots, resolveNpm } from './npm.ts';
+import { BOITEOS_AGENT_SHIM } from './opencode.ts';
 import { prefixPackageOf } from './termux.ts';
 import { majorAt, pendingVersion } from './versions.ts';
 import { which } from './which.ts';
@@ -85,6 +86,7 @@ function whichProgram(name: string, scripts = false): string | null {
   // Named outright: Bun.which alone would keep the PATH the process started with.
   const PATH = process.env['PATH'] ?? '';
   const found = which(name, PATH);
+  if (found !== null && missingBoiteOsAgent(found)) return null;
   if (found === null || scripts || !isLauncherScript(found)) return found;
   for (const dir of PATH.split(delimiter)) {
     if (dir.length === 0) continue;
@@ -100,6 +102,30 @@ function realpathOr(path: string): string {
   } catch {
     return path;
   }
+}
+
+/** BoiteOS creates these launchers even before the corresponding agents are installed. */
+function missingBoiteOsAgent(executable: string): boolean {
+  if (process.platform !== 'linux') return false;
+  const shim = realpathOr(BOITEOS_AGENT_SHIM);
+  if (realpathOr(executable) !== shim) return false;
+  const here = realpathOr(dirname(executable));
+  const name = basename(executable);
+  let foundShimDir = false;
+  let before = false;
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+    const path = realpathOr(dir || '.');
+    if (path === here) {
+      foundShimDir = true;
+      continue;
+    }
+    const candidate = resolve(path, name);
+    if (!runnableFile(candidate) || realpathOr(candidate) === shim) continue;
+    if (foundShimDir) return false;
+    before = true;
+  }
+  // As in the shim, a program before its directory counts only when the shim is invoked off PATH.
+  return foundShimDir || !before;
 }
 
 /** A file that starts with `#!`: a script the kernel hands to its interpreter. */
@@ -191,7 +217,7 @@ function resolveCommandOrRead(profile: OsProfile, ask: boolean, launcher: boolea
       if (fits) return { executable: program, prefix: [], shown: found, updateEnv };
     } else if (candidate.kind === 'file') {
       for (const path of filePaths(candidate.value, profile)) {
-        if (!runnableFile(path)) continue;
+        if (!runnableFile(path) || missingBoiteOsAgent(path)) continue;
         const fits = atMajor(candidate, path, profile, ask);
         if (fits === undefined) return ask ? pendingVersion(path) ?? null : null;
         if (fits) return { executable: path, prefix: [], shown: path, updateEnv };

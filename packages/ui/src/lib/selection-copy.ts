@@ -1,13 +1,11 @@
 /**
  * What a copied selection of rendered Markdown carries: each drawing it
- * touches as its source (`lib/rich-markdown-draw.ts` marks them `md-drawn`)
- * and each file chip as the path it was written as (`lib/file-links.ts`).
+ * touches as its source (`lib/rich-markdown-draw.ts` marks them `md-drawn`).
  * A native block (`steps`, `bars`...) is text the reader sees: selected in
- * part, it copies what was selected. A copy that touches neither stays the
+ * part, it copies what was selected. A copy that touches none stays the
  * browser's own.
  */
 const DRAWINGS = '.md-math, .md-mermaid, .md-view, .md-native';
-const CHIPS = 'a.file-chip[data-source]';
 /** Drawings a selection that starts or ends inside takes whole: their drawn text means nothing alone. */
 const OPAQUE = '.md-math, .md-mermaid, .md-view';
 /** The fields of a native block's row, split by a tab in a copied part of the block. */
@@ -18,13 +16,13 @@ const BLOCKS = new Set(['p', 'div', 'li', 'pre', 'blockquote', 'h1', 'h2', 'h3',
 /** Blocks a blank line separates in Markdown. */
 const SPACED = new Set(['p', 'pre', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'ul', 'ol']);
 
-/** Puts the source of every drawing and chip the selection touches on the clipboard. */
+/** Puts the source of every drawing the selection touches on the clipboard. */
 export function copySource(node: HTMLElement, event: ClipboardEvent): void {
   const selection = node.ownerDocument.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !event.clipboardData) return;
   const range = selection.getRangeAt(0);
   if (!node.contains(range.commonAncestorContainer)) return;
-  const touched = [...node.querySelectorAll(`.md-drawn, ${CHIPS}`)].some(element => range.intersectsNode(element));
+  const touched = [...node.querySelectorAll('.md-drawn')].some(element => range.intersectsNode(element));
   if (!touched) return;
   event.clipboardData.setData('text/plain', selectedSource(range));
   event.preventDefault();
@@ -33,8 +31,8 @@ export function copySource(node: HTMLElement, event: ClipboardEvent): void {
 /**
  * The text of a selection with each drawing it touches as its source: a
  * formula as written with its delimiters, a diagram or a view as its fenced
- * block, a file chip as its whole path. A selection that starts or ends
- * inside a formula, a diagram, a view or a chip takes the whole of it; a
+ * block. A selection that starts or ends
+ * inside a formula, a diagram or a view takes the whole of it; a
  * native block keeps its fence only when the selection holds all of it.
  */
 export function selectedSource(range: Range): string {
@@ -69,7 +67,6 @@ export function selectedSource(range: Range): string {
     const text = fence ? `${mark}${fence}\n${source}\n${mark}` : source;
     element.replaceWith(element.localName === 'div' ? blockOf(text) : document.createTextNode(text));
   }
-  for (const chip of fragment.querySelectorAll<HTMLElement>(CHIPS)) chip.replaceWith(document.createTextNode(chip.dataset.source ?? ''));
   return plainText(fragment).replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -122,11 +119,10 @@ function blockOf(text: string): HTMLParagraphElement {
   return paragraph;
 }
 
-/** Outermost formula, diagram, view or chip containing `at`; a native block is text and is never taken whole for it. */
+/** Outermost formula, diagram or view containing `at`; a native block is text and is never taken whole for it. */
 function wholeOf(at: Node): Element | null {
-  const selector = `${OPAQUE}, ${CHIPS}`;
   let found: Element | null = null;
-  for (let current = (at instanceof Element ? at : at.parentElement)?.closest(selector) ?? null; current; current = current.parentElement?.closest(selector) ?? null) found = current;
+  for (let current = (at instanceof Element ? at : at.parentElement)?.closest(OPAQUE) ?? null; current; current = current.parentElement?.closest(OPAQUE) ?? null) found = current;
   return found;
 }
 

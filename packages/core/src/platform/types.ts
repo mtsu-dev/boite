@@ -169,6 +169,13 @@ export interface CapturedProcessTree {
 }
 
 /** OS services used by the shared process registry. No native imports here. */
+/**
+ * A mount another process holds on data this core moved aside: a sandbox bound
+ * `live` before a server update rollback renamed it to `source`. `thread` is the
+ * BoiteOS thread whose sandbox it is, when its cgroup names one.
+ */
+export interface StaleDataBind { pid: number; unit: string | null; thread: string | null; mountPoint: string; source: string; live: string }
+
 export interface ProcessPlatform {
   /** Model tool execution only. Trusted account/control processes never gain authority from this descriptor. */
   protectedExecution?: NativeExecutionBoundary;
@@ -179,6 +186,8 @@ export interface ProcessPlatform {
     versionRefusal?: (reportFd: number, exitCode: number, stderr: string) => 'os' | 'osd' | null;
   };
   serverUpdates?: ServerUpdatePlatform;
+  /** Mounts of other processes still on the data directory moved aside or deleted; Linux only (`linux-mounts.ts`). */
+  staleDataBinds?(dataDir: string): Promise<StaleDataBind[]>;
   androidServerUpdates?: AndroidServerUpdatePlatform;
   /** Absolute path of the tailscale CLI, or null when it is not installed. */
   tailscaleCli?(): string | null;

@@ -38,7 +38,7 @@ async function settle(): Promise<void> {
   flushSync();
 }
 
-test('a burst past one page between two reads reaches the page whole, and rows the cap drops leave Load older', async () => {
+test('the log reads nothing until opened; then a burst past one page between two reads reaches the page whole, and rows the cap drops leave Load older', async () => {
   vi.useFakeTimers();
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const start = Date.now();
@@ -50,6 +50,12 @@ test('a burst past one page between two reads reaches the page whole, and rows t
   });
   const store = { client: { call }, owner: true, connection: 'ready', threads: [], settings: null } as unknown as Store;
   running = mount(DiagnosticsPage, { target: document.body, props: { store } });
+  await settle();
+  // The log is folded until asked for, and folded it reads nothing.
+  expect(call.mock.calls.some(([method]) => method === 'core.logs')).toBe(false);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(call.mock.calls.some(([method]) => method === 'core.logs')).toBe(false);
+  document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-log-toggle]')!.click();
   await settle();
   const shown = () => [...document.querySelectorAll('[data-testid=diagnostics-record]')].length;
   expect(shown()).toBe(10);
@@ -185,8 +191,8 @@ test.each(['browser', 'phone'] as const)('the %s still receives the full text ex
   }
 });
 
-test('a problem says when it was last seen in one sentence, the relative time carrying its own "ago"', async () => {
-  const problem = { origin: 'core', source: 'test', event: 'test.failed', level: 'error', count: 1, firstAt: Date.now() - 2_400_000, lastAt: Date.now() - 2_400_000, message: 'failed', threadIds: [] };
+test('a problem shows its last-seen time and opens to the full message and source', async () => {
+  const problem = { origin: 'core', source: 'test', event: 'test.failed', level: 'error', count: 1, firstAt: Date.now() - 2_400_000, lastAt: Date.now() - 2_400_000, message: 'The agent stopped before answering because it could not open its working directory.', threadIds: [] };
   const call = vi.fn(async (method: string) => {
     if (method === 'diagnostics.summary') return { problems: [problem] };
     if (method === 'core.logs') return [];
@@ -195,8 +201,13 @@ test('a problem says when it was last seen in one sentence, the relative time ca
   const store = { client: { call }, owner: true, connection: 'ready', threads: [], settings: null } as unknown as Store;
   running = mount(DiagnosticsPage, { target: document.body, props: { store } });
   await settle();
-  const when = document.querySelector('[data-testid=diagnostics-problem] .when')!.textContent!;
-  expect(when).toBe('last seen 40m ago');
+  const row = document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-problem]')!;
+  expect(row.querySelector('.when')?.textContent).toBe('last seen 40m ago');
+  row.click();
+  await settle();
+  const detail = row.nextElementSibling;
+  expect(detail?.textContent).toContain(problem.message);
+  expect(detail?.querySelector('code')?.textContent).toBe('core/test/test.failed');
 });
 
 test('a count of one takes the singular word: "1 detail", never "1 details"', async () => {
