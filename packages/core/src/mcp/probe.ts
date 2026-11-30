@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { McpProbeResult, McpServer } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
-import { LineSplitter, STDOUT_LINE_MAX } from '../drivers/lines.ts';
+import { LineSplitter, stderrDrained, STDOUT_LINE_MAX } from '../drivers/lines.ts';
 import { closeHttpMcp, mcpEventData, mcpFetch, readMcpBody, readMcpEvents, redactMcp } from './http.ts';
 import type { HttpServer, ManagedServer } from './registry.ts';
 import type { StdioServer } from './lazy.ts';
@@ -12,7 +12,7 @@ import { managedStdioLaunch } from './stdio.ts';
 
 const PROBE_TIMEOUT_MS = 12_000;
 const PROTOCOL_VERSION = '2025-11-25';
-const STDERR_TAIL = 2_000;
+const STDERR_LIMIT = 2_000;
 
 function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -56,7 +56,7 @@ async function probeStdio(core: Core, server: ManagedServer & StdioServer, cwd: 
     cwd, env, agentRoot: false,
   });
   let id = 0;
-  let stderr = '';
+  let stderr: string | null = '';
   let pending: { id: number; resolve: (data: Record<string, unknown>) => void; reject: (reason: unknown) => void } | undefined;
   let fault: Error | undefined;
   const fail = (error: Error): void => { fault ??= error; pending?.reject(error); };
@@ -74,13 +74,24 @@ async function probeStdio(core: Core, server: ManagedServer & StdioServer, cwd: 
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk: string) => lines.feed(chunk));
   child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-STDERR_TAIL); });
-  child.once('error', (error: Error) => fail(error));
-  child.once('exit', () => {
-    const detail = server.redact(stderr).trim().slice(-500);
-    fail(new Error(detail ? `The MCP server process exited before answering: ${detail}` : 'The MCP server process exited before answering'));
+  child.stderr.on('data', (chunk: string) => {
+    if (stderr === null) return;
+    // A capture cut through a credential cannot be redacted reliably.
+    stderr = chunk.length > STDERR_LIMIT - stderr.length ? null : stderr + chunk;
   });
-  child.stdin.on('error', (error: Error) => fail(error));
+  child.once('error', (error: Error) => fail(error));
+  const onExit = (): void => {
+    void stderrDrained(child.stderr).then(() => {
+      // A timeout or premature close can leave a partial credential in the capture.
+      const detail = child.stderr.readableEnded && stderr !== null ? server.redact(stderr).trim().slice(-500) : '';
+      fail(new Error(detail ? `The MCP server process exited before answering: ${detail}` : 'The MCP server process exited before answering'));
+    });
+  };
+  child.once('exit', onExit);
+  child.stdin.on('error', (error: Error) => {
+    // After exit, report the drained diagnostic instead of the closed input.
+    if (child.exitCode === null && child.signalCode === null) fail(error);
+  });
   signal.addEventListener('abort', abort, { once: true });
 
   try {
@@ -97,8 +108,12 @@ async function probeStdio(core: Core, server: ManagedServer & StdioServer, cwd: 
     });
   } finally {
     signal.removeEventListener('abort', abort);
+    child.off('exit', onExit);
     child.stdin.end();
-    await core.procs.stopChild(child);
+    await core.procs.stopChild(child).finally(() => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    });
   }
 }
 
