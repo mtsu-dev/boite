@@ -10,7 +10,7 @@ let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
 
 const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); } };
-const models = (installed: string[] = []) => SPEECH_CATALOGUE.map(entry => ({ id: entry.id, kind: 'catalogue' as const, name: entry.name, bytes: entry.bytes, tier: entry.tier, legacy: entry.legacy, installed: installed.includes(entry.id) }));
+const models = (installed: string[] = []) => SPEECH_CATALOGUE.map(entry => ({ id: entry.id, kind: 'catalogue' as const, name: entry.name, bytes: entry.bytes, tier: entry.tier, legacy: entry.legacy, backend: entry.backend, streaming: entry.streaming, installed: installed.includes(entry.id) }));
 const status = (patch: Partial<SpeechStatus> = {}): SpeechStatus => ({
   revision: 'r1', engine: 'local', ready: false, localReady: false, groqKeySet: false, openrouterKeySet: false,
   installing: false, downloadedBytes: 0, totalBytes: 198279932, error: null, canInstallRuntime: true,
@@ -99,7 +99,7 @@ test('a model already here is used at once, one that is not downloads, and a lin
     if (method === 'speech.configure') return status({ ready: true, localReady: true, models: models(['small-q5_1', 'base-q5_1']) });
     if (method === 'speech.install') {
       if ((params as { url?: string }).url?.startsWith('http:')) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'speech.url must be an https:// link to a ggml Whisper model' });
-      return status({ ready: true, localReady: true, installing: true, downloading: 'large-v3-turbo-q5_0', totalBytes: 574041195 });
+      return status({ ready: true, localReady: true, installing: true, downloading: 'cohere-transcribe', totalBytes: 2888052036 });
     }
     throw new Error(method);
   });
@@ -110,17 +110,17 @@ test('a model already here is used at once, one that is not downloads, and a lin
   expect(text('voice-model-base-q5_1')).toContain('60 MB · Small download');
   expect(document.querySelector('[data-testid="voice-model-small-q5_1"]')?.closest('details')?.open).toBe(true);
   expect(document.querySelector('[data-testid="voice-model-base-q5_1"]')?.closest('details')).not.toBeNull();
-  expect(document.querySelectorAll('[aria-label="Model"] > .model')).toHaveLength(3);
+  expect(document.querySelectorAll('[aria-label="Model"] > .model')).toHaveLength(4);
 
   document.querySelector<HTMLButtonElement>('[data-testid="voice-model-base-q5_1"] [role=radio]')!.click();
   await settle();
   expect(call).toHaveBeenCalledWith('speech.configure', expect.objectContaining({ model: 'base-q5_1', modelPath: '' }));
   expect(document.querySelector('[data-testid="voice-model-base-q5_1"] [role=radio]')?.getAttribute('aria-checked')).toBe('true');
 
-  click('voice-model-download-large-v3-turbo-q5_0');
+  click('voice-model-download-cohere-transcribe');
   await settle();
-  expect(call).toHaveBeenCalledWith('speech.install', { model: 'large-v3-turbo-q5_0' });
-  expect(text('voice-status')).toContain('Downloading Whisper Large v3 Turbo');
+  expect(call).toHaveBeenCalledWith('speech.install', { model: 'cohere-transcribe' });
+  expect(text('voice-status')).toContain('Downloading Cohere Transcribe');
 
   const input = document.querySelector<HTMLInputElement>('[data-testid="voice-model-url"]')!;
   input.value = ' http://models.example/ggml-tiny.bin '; input.dispatchEvent(new Event('input'));
@@ -181,24 +181,27 @@ test('a status poll that succeeds keeps the error of a failed action, and a hidd
   }
 });
 
-test('new configurations offer three main choices including Whisper Turbo', async () => {
+test('the main choices run from the most accurate to the smallest, and Whisper Turbo moves under Advanced', async () => {
   const call = vi.fn(async (method: string) => {
     if (method === 'speech.status') return status({ ready: true, localReady: true, models: models(['nemotron-streaming']) });
     if (method === 'speech.config') return { ...config, model: 'nemotron-streaming' };
-    if (method === 'speech.install') return status({ installing: true, downloading: 'large-v3-turbo-q5_0' });
+    if (method === 'speech.install') return status({ installing: true, downloading: 'cohere-transcribe' });
     throw new Error(method);
   });
   show(call);
   await settle();
-  const choices = document.querySelectorAll('[aria-label="Model"] > .model');
-  expect([...choices].map(row => row.textContent)).toEqual([
-    expect.stringContaining('Whistle'), expect.stringContaining('Nemotron 3.5 Streaming'), expect.stringContaining('Whisper Large v3 Turbo'),
+  const choices = [...document.querySelectorAll('[aria-label="Model"] > .model')].map(row => row.textContent);
+  expect(choices).toEqual([
+    expect.stringContaining('Cohere Transcribe'), expect.stringContaining('Parakeet v3'), expect.stringContaining('Nemotron 3.5 Streaming'), expect.stringContaining('Whistle'),
   ]);
-  expect(document.querySelector('[data-testid="voice-model-base-q5_1"]')).toBeNull();
-  expect(document.querySelector('[data-testid="voice-model-small-q5_1"]')).toBeNull();
-  click('voice-model-download-large-v3-turbo-q5_0');
+  expect(choices[0]).toContain('2888 MB · Most accurate · 14 languages');
+  expect(choices[1]).toContain('671 MB · Fast and accurate · 25 European languages');
+  expect(choices[2]).toContain('682 MB · Live text');
+  expect(choices[2]).not.toContain('Live transcription');
+  for (const legacy of ['base-q5_1', 'small-q5_1', 'large-v3-turbo-q5_0']) expect(document.querySelector(`[data-testid="voice-model-${legacy}"]`)).toBeNull();
+  click('voice-model-download-cohere-transcribe');
   await settle();
-  expect(call).toHaveBeenCalledWith('speech.install', { model: 'large-v3-turbo-q5_0' });
+  expect(call).toHaveBeenCalledWith('speech.install', { model: 'cohere-transcribe' });
 });
 
 test('a path typed while the previous path save is on its way stays in its field and is saved after it, in order', async () => {

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { connect } from '../src/client.ts';
 import { DEFAULT_SPEECH } from '../src/speech.ts';
-import { NEMOTRON_FILES } from '../src/speech-artifacts.ts';
+import { NEMOTRON_FILES, sherpaModel } from '../src/speech-artifacts.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -73,7 +73,7 @@ test('disconnect, configuration changes and session expiry release the decoder r
   harness.core.speech.configure({ ...harness.core.speech.get(), language: 'en' });
   expect(await thrown(next.call('speech.streamChunk', { revision, requestId: 'config', sequence: 0, audio: wav() }))).toThrow('settings changed');
   revision = harness.core.speech.status().revision;
-  await harness.core.speech.local.native.ensure(harness.core.speech.local.nativeRuntime, join(harness.core.speech.local.root, 'nemotron'));
+  await harness.core.speech.local.native.ensure(harness.core.speech.local.nativeRuntime, join(harness.core.speech.local.root, 'nemotron'), 'nemotron');
   harness.core.speech.streams.expiresMs = 50;
   await next.call('speech.streamStart', { revision, requestId: 'expiry' });
   await Bun.sleep(100);
@@ -83,12 +83,52 @@ test('disconnect, configuration changes and session expiry release the decoder r
   await next.call('speech.streamFinish', { revision, requestId: 'again', sequence: 0 });
 });
 
+test('Parakeet and Cohere decode the whole recording in the shared runtime, Cohere in a language it was told', async () => {
+  const speech = harness.core.speech, local = speech.local;
+  for (const id of ['parakeet-v3', 'cohere-transcribe']) {
+    const { dir, files } = sherpaModel(id)!;
+    mkdirSync(join(local.root, dir), { recursive: true });
+    for (const file of files) writeFileSync(join(local.root, dir, file.file), 'fixture');
+  }
+  const client = await harness.connect();
+  const ask = (extra: Record<string, unknown> = {}) => client.call('speech.transcribe', { requestId: crypto.randomUUID(), revision: speech.status().revision, audio: wav(), ...extra });
+  speech.configure({ ...DEFAULT_SPEECH, model: 'parakeet-v3', language: '' });
+  expect(speech.status()).toMatchObject({ ready: true, streaming: false, previewIntervalMs: 1500 });
+  expect(await thrown(client.call('speech.streamStart', { revision: speech.status().revision, requestId: 'offline' }))).toThrow('Nemotron Streaming');
+  expect((await ask({ appLanguage: 'fr' })).text).toBe('Bonjour le monde.');
+  speech.configure({ ...DEFAULT_SPEECH, model: 'cohere-transcribe', language: '' });
+  expect(speech.status()).toMatchObject({ ready: true, streaming: false, previewIntervalMs: 3000 });
+  await ask({ appLanguage: 'fr' });
+  await ask();
+  speech.configure({ ...DEFAULT_SPEECH, model: 'cohere-transcribe', language: 'de' });
+  await ask({ appLanguage: 'fr' });
+  // A language Cohere cannot write is refused before it becomes the model in use, not after a recording.
+  expect(() => speech.configure({ ...DEFAULT_SPEECH, model: 'cohere-transcribe', language: 'ru' })).toThrow('Cohere Transcribe does not transcribe "ru"');
+  speech.configure({ ...DEFAULT_SPEECH, model: 'parakeet-v3', language: 'ru' });
+  expect(() => speech.install({ model: 'cohere-transcribe' })).toThrow('Cohere Transcribe does not transcribe "ru"');
+  expect(speech.get().model).toBe('parakeet-v3');
+  speech.configure({ ...DEFAULT_SPEECH, engine: 'api', model: 'cohere-transcribe', language: 'ru' });
+  expect(speech.get()).toMatchObject({ engine: 'api', model: 'cohere-transcribe', language: 'ru' });
+  speech.configure({ ...DEFAULT_SPEECH, model: 'cohere-transcribe', language: 'ru', modelPath: join(local.root, 'cohere', 'tokens.txt') });
+  // Removing Parakeet hands the choice to Cohere, already here: the status says why it cannot dictate.
+  speech.configure({ ...DEFAULT_SPEECH, model: 'parakeet-v3', language: 'ru' });
+  await speech.uninstall({ model: 'parakeet-v3' });
+  expect(speech.get().model).toBe('cohere-transcribe');
+  expect(speech.status()).toMatchObject({ ready: false, error: expect.stringContaining('does not transcribe "ru"') });
+  speech.configure({ ...DEFAULT_SPEECH, model: 'cohere-transcribe', language: '' });
+  expect(await thrown(ask({ appLanguage: 'french' }))).toThrow('speech.appLanguage must be a two-letter');
+  const seen = requests().filter(request => request.operation !== 'start');
+  expect(seen.filter(request => request.operation === 'init').map(request => request.kind)).toEqual(['parakeet', 'cohere']);
+  // Parakeet detects; Cohere takes the client's language, else English, and a configured one wins.
+  expect(seen.filter(request => request.operation === 'transcribe').map(request => request.language)).toEqual(['', 'fr', 'en', 'de']);
+});
+
 test('a request for one model never runs on the engine a request for another model loaded meanwhile', async () => {
   const { native, nativeRuntime } = harness.core.speech.local;
   native.commandOverride!.push('--echo-model');
-  await native.ensure(nativeRuntime, 'old');
+  await native.ensure(nativeRuntime, 'old', 'nemotron');
   const ask = async (model: string) => {
-    const engine = await native.ensure(nativeRuntime, model);
+    const engine = await native.ensure(nativeRuntime, model, 'nemotron');
     return native.request('transcribe', {}, AbortSignal.timeout(5000), engine);
   };
   const [a, b] = await Promise.allSettled([ask('model-A'), ask('model-B')]);
@@ -103,7 +143,7 @@ test('a stream whose engine another model replaced is refused, never finished by
   const client = await harness.connect();
   const revision = harness.core.speech.status().revision;
   await client.call('speech.streamStart', { revision, requestId: 'replaced' });
-  await native.ensure(nativeRuntime, 'model-B');
+  await native.ensure(nativeRuntime, 'model-B', 'nemotron');
   expect(await thrown(client.call('speech.streamFinish', { revision, requestId: 'replaced', sequence: 0, audio: wav() }))).toThrow('the voice model changed');
 }, 15_000);
 

@@ -1,16 +1,30 @@
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { isAbsolute, join, dirname } from 'node:path';
-import { SPEECH_DEFAULT_MODEL, SPEECH_MAX_BYTES, isSpeechModelId, speechUrlProblem, type SpeechConfig, type SpeechStatus } from '@boite/contracts';
+import { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_MAX_BYTES, isSpeechModelId, speechUrlProblem, type SpeechBackend, type SpeechConfig, type SpeechStatus } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, refused } from './errors.ts';
 import { SpeechLocal, transcribeLocal, type SpeechTarget } from './speech-local.ts';
-import { catalogueEntry, catalogueSpec, customId, customName, whisperHeaderProblem, type CustomRecord } from './speech-models.ts';
+import { catalogueEntry, catalogueSpec, customId, customName, defaultSpeechModel, whisperHeaderProblem, type CustomRecord } from './speech-models.ts';
+import type { NativeKind } from './speech-native.ts';
 import { SpeechStreams, type SpeechJob } from './speech-streams.ts';
 import { transcribeWhistle } from './speech-whistle.ts';
 
-export const DEFAULT_SPEECH: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: SPEECH_DEFAULT_MODEL };
+export const DEFAULT_SPEECH: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: defaultSpeechModel() };
 type Credentials = { groqKey: string; openrouterKey: string };
-type TranscribeParams = { requestId: string; revision: string; audio: string; preview?: boolean; language?: string };
+type TranscribeParams = { requestId: string; revision: string; audio: string; preview?: boolean; language?: string; appLanguage?: string };
+const nativeKind = (backend: SpeechBackend | undefined): NativeKind | null => backend && SHERPA_BACKENDS.includes(backend) ? backend as NativeKind : null;
+
+/** Cohere cannot detect the language: the one configured, else the client's, else English. */
+/** Why Cohere cannot take this configured language, or null when it can. */
+function cohereProblem(configured: string): string | null {
+  return configured && !COHERE_LANGUAGES.includes(configured) ? `speech: Cohere Transcribe does not transcribe "${configured}"; it supports ${COHERE_LANGUAGES.join(', ')}. Pick Parakeet v3 or another language in Voice settings` : null;
+}
+export function cohereLanguage(configured: string, app: string | undefined): string {
+  const problem = cohereProblem(configured);
+  if (problem) throw refused(problem);
+  if (configured) return configured;
+  return app && COHERE_LANGUAGES.includes(app) ? app : 'en';
+}
 const ENDPOINTS = {
   groq: { url: 'https://api.groq.com/openai/v1/audio/transcriptions', model: 'whisper-large-v3-turbo' },
   openrouter: { url: 'https://openrouter.ai/api/v1/audio/transcriptions', model: 'openai/whisper-large-v3-turbo' },
@@ -71,18 +85,21 @@ export class SpeechStore {
   status(): SpeechStatus {
     const backend = this.#config.modelPath ? undefined : catalogueEntry(this.#config.model)?.backend;
     const localReady = this.local.ready(this.#config.executable, this.local.modelFile(this.#config), this.#config.modelPath ? undefined : this.#config.model);
+    // A download or a removal can make Cohere the model in use under a language it cannot write.
+    const languageProblem = this.#config.engine === 'local' && backend === 'cohere' ? cohereProblem(this.#config.language) : null;
     const groqKeySet = this.#keys.groqKey.length > 0;
     const openrouterKeySet = this.#keys.openrouterKey.length > 0;
     return {
       revision: this.#revision, engine: this.#config.engine,
       // Another model may download while this one dictates; only a runtime being replaced stops it.
-      ready: this.#loadError === null && (this.#config.engine === 'local' ? localReady && !this.#removing && !this.local.updatingRuntimeFor(this.#config.modelPath ? undefined : this.#config.model) :this.#config.apiProvider === 'groq' ? groqKeySet : openrouterKeySet),
+      ready: this.#loadError === null && languageProblem === null && (this.#config.engine === 'local' ? localReady && !this.#removing && !this.local.updatingRuntimeFor(this.#config.modelPath ? undefined : this.#config.model) :this.#config.apiProvider === 'groq' ? groqKeySet : openrouterKeySet),
       localReady, groqKeySet, openrouterKeySet,
       installing: this.local.installing, downloadedBytes: this.local.downloadedBytes, totalBytes: this.local.totalBytes,
-      error: this.#loadError ?? this.local.error, canInstallRuntime: this.local.canInstallModel(this.#config.model),
+      error: this.#loadError ?? languageProblem ?? this.local.error, canInstallRuntime: this.local.canInstallModel(this.#config.model),
       models: this.local.models.list(), downloading: this.local.downloading, runtimeOutdated: !backend && this.local.runtimeOutdated(),
       streaming: this.#config.engine === 'local' && backend === 'nemotron',
-      previewIntervalMs: this.#config.engine === 'api' ? 2500 : backend === 'whistle' ? 1000 : 1500,
+      // Cohere decodes twelve seconds in about two on four threads: a slower cadence leaves the CPU breathing room.
+      previewIntervalMs: this.#config.engine === 'api' ? 2500 : backend === 'whistle' ? 1000 : backend === 'cohere' ? 3000 : 1500,
     };
   }
   #publicConfig(p: SpeechConfig): SpeechConfig { return { engine: p.engine, language: p.language, apiProvider: p.apiProvider, fallback: p.fallback, executable: p.executable, modelPath: p.modelPath, model: p.model }; }
@@ -101,6 +118,7 @@ export class SpeechStore {
     this.#core.policy.assert(dictation === 'local' && p.engine === 'api', 'dictation', 'cloud engines; only local is allowed');
     const model = p?.model ?? this.#config.model;
     if (model !== this.#config.model && !catalogueEntry(model) && !this.local.models.custom(model)) throw invalidParams(`speech.model: ${model} is not a model on this core; add it from a link first`);
+    if (p.engine === 'local' && !p.modelPath && catalogueEntry(model)?.backend === 'cohere') cohereLanguage(p.language, undefined);
     return this.#save({ ...this.#publicConfig({ ...p, model }) }, { groqKey: p.groqKey ?? this.#keys.groqKey, openrouterKey: p.openrouterKey ?? this.#keys.openrouterKey });
   }
   #save(config: SpeechConfig, keys: Credentials): SpeechStatus {
@@ -137,6 +155,8 @@ export class SpeechStore {
       if (!isSpeechModelId(id)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
       const entry = catalogueEntry(id);
       const custom = entry ? null : this.local.models.custom(id);
+      // A finished download becomes the model in use: refuse it now rather than after the first recording.
+      if (entry?.backend === 'cohere') cohereLanguage(this.#config.language, undefined);
       if (entry) target = { id, spec: catalogueSpec(entry) };
       else if (custom) target = customTarget(custom);
       else throw invalidParams(`speech.model: ${id} is not a model on this core; add it from a link first`);
@@ -153,7 +173,7 @@ export class SpeechStore {
       await this.local.remove(model);
       // The model in use went away: another one already here takes over, else a link's row falls back to the default.
       if (model !== undefined && model === this.#config.model) {
-        const next = this.local.models.list().find(entry => entry.installed)?.id ?? (catalogueEntry(model) ? model : SPEECH_DEFAULT_MODEL);
+        const next = this.local.models.list().find(entry => entry.installed)?.id ?? (catalogueEntry(model) ? model : DEFAULT_SPEECH.model);
         if (next !== model) this.#save({ ...this.#config, model: next }, { ...this.#keys });
       }
       return this.status();
@@ -163,8 +183,9 @@ export class SpeechStore {
   warm(): { ok: true } {
     if (this.#config.engine !== 'local' || this.#removing || this.local.installing || !this.status().ready) return { ok: true };
     const backend = this.#config.modelPath ? undefined : catalogueEntry(this.#config.model)?.backend;
-    if (backend === 'nemotron') {
-      void this.local.native.ensure(this.local.nativeRuntime, dirname(this.local.modelFile(this.#config))).catch(() => {});
+    const kind = nativeKind(backend);
+    if (kind) {
+      void this.local.native.ensure(this.local.nativeRuntime, dirname(this.local.modelFile(this.#config)), kind).catch(() => {});
       return { ok: true };
     }
     if (backend === 'whistle') return { ok: true };
@@ -187,6 +208,7 @@ export class SpeechStore {
     if (!p || typeof p.requestId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(p.requestId)) throw invalidParams('speech.requestId must be 1 to 64 letters, digits or hyphens');
     if (p.preview !== undefined && typeof p.preview !== 'boolean') throw invalidParams('speech.preview must be a boolean');
     if (p.language !== undefined && (typeof p.language !== 'string' || p.language.length > 24 || !/^[a-z]+( [a-z]+)*$/.test(p.language))) throw invalidParams('speech.language must be the language a preview returned, in lowercase letters');
+    if (p.appLanguage !== undefined && (typeof p.appLanguage !== 'string' || !/^[a-z]{2}$/.test(p.appLanguage))) throw invalidParams('speech.appLanguage must be a two-letter language code such as fr');
     if (this.#running.has(connection) || this.#running.size >= 2 || (this.#config.engine === 'local' && this.#running.size > 0)) throw refused('speech: another transcription is running; try again shortly');
     if (this.#removing || !this.status().ready) throw refused('speech: configure the selected engine in Voice settings first');
     if (p.revision !== this.#revision) throw refused('speech: voice settings changed during recording; record again with the selected engine');
@@ -200,9 +222,11 @@ export class SpeechStore {
       const backend = config.modelPath ? undefined : catalogueEntry(config.model)?.backend;
       if (config.engine === 'local' && backend === 'whistle') {
         result = await transcribeWhistle(this.#core, this.local, audio, config.language || p.language || '', signal);
-      } else if (config.engine === 'local' && backend === 'nemotron') {
-        const engine = await this.local.native.ensure(this.local.nativeRuntime, dirname(this.local.modelFile(config)), signal);
-        result = await this.local.native.request('transcribe', { audio: p.audio, language: config.language }, signal, engine);
+      } else if (config.engine === 'local' && nativeKind(backend)) {
+        const kind = nativeKind(backend)!;
+        const language = kind === 'cohere' ? cohereLanguage(config.language, p.appLanguage) : kind === 'nemotron' ? config.language : '';
+        const engine = await this.local.native.ensure(this.local.nativeRuntime, dirname(this.local.modelFile(config)), kind, signal);
+        result = await this.local.native.request('transcribe', { audio: p.audio, language }, signal, engine);
       } else if (config.engine === 'local') {
         result = await transcribeLocal(this.#core, this.local, audio, {
           executable: config.executable,
