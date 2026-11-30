@@ -43,7 +43,9 @@ test('private pending uploads share bounded budgets, expire and keep active draf
     expect(() => upload('too many globally', c)).toThrow('pending incognito');
     expect(storage.readAsset(pendingA.assetId).data).toBe(file.data);
     expect(storage.readAsset(pendingB.assetId).data).toBe(file.data);
-    await waitFor(() => { try { storage.readAsset(pendingA.assetId); return false; } catch { return true; } }, 1500);
+    await waitFor(() => [pendingA, pendingB].every(({ assetId }) => {
+      try { storage.readAsset(assetId); return false; } catch { return true; }
+    }), 1500);
     expect(() => storage.readAsset(pendingB.assetId)).toThrow('uploaded attachment');
     expect(storage.getAsset(active.assetId, a.id).data).toBe(file.data);
     expect(upload('pending-a', a)).toEqual(pendingA);
