@@ -29,7 +29,25 @@ after a core restart, and with the switch below turned off. Paired phones can
 download the published snapshot. They cannot publish or browse arbitrary host
 files through the file APIs.
 
-A published file shows where it was sent while its turn runs, so it can be
+The answer decides where a published file goes. The part keeps the path it
+was published from (`source`, relative to the working directory), and the
+command prints the line that places it:
+
+```text
+attached: captures/menu.png
+place: ![](captures/menu.png) alone on a line of your answer draws it there, ...
+```
+
+A line of the turn's answer that holds only that image draws the file's card
+there, the text above in one bubble and the text under it in another, as for
+an [inline view](#where-it-is-drawn): the same `answerPieces` and `viewAt`
+find it, by the exact path first, then by a longer or shorter one, and a file
+attached twice is placed by its latest copy. The text between the brackets is
+drawn under the card as its caption, unless it only repeats the file's name.
+A file from a core older than `source` is found by its name. The line places
+the file as soon as it is complete, while the turn still runs.
+
+Any other published file shows where it was sent while its turn runs, so it can be
 seen at once. Once the turn ends, the turn's files move under the last thing
 the agent wrote, in the order they were published, and any inline views come
 after them (`filesLast` in `packages/ui/src/lib/message-order.ts`). The

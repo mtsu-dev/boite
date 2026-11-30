@@ -128,6 +128,11 @@ export function splitLine(spec: string): { path: string; line: number | undefine
   return { path: spec, line: undefined };
 }
 
+/** The answer line that places a published file or page (`answerPieces` in the UI): angle brackets keep a path with spaces whole. */
+export function placeLine(caption: string, source: string): string {
+  return `![${caption.replace(/[\s[\]]+/g, ' ').trim()}](${/[\s()<>]/.test(source) ? `<${source}>` : source})`;
+}
+
 function absolute(cwd: string, path: string): string {
   return isAbsolute(path) ? path : resolve(cwd, path);
 }
@@ -254,7 +259,12 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     },
     attach: async () => {
       const message = await client.call('artifacts.publish', { threadId, path: absolute(io.cwd, want(0, 'a file')) });
-      print([`attached: ${rest[0]}`, `message: ${message.id}`], message);
+      const part = message.parts.at(-1);
+      const source = part?.type === 'file' || part?.type === 'artifact' ? part.source : undefined;
+      print([
+        `attached: ${rest[0]}`, `message: ${message.id}`,
+        ...(source ? [`place: ${placeLine('', source)} alone on a line of your answer draws it there, under the paragraph it illustrates; text between the brackets shows as its caption. Without that line it is drawn under your final text when this turn ends.`] : []),
+      ], message);
     },
     proof: async () => {
       if (rest.length < 3 || rest.length > 4) throw new Usage('boite proof <message-id> <output-line> <unchecked> [capture]');
@@ -377,8 +387,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       }
       const result = await client.call('artifacts.view', { threadId, path: absolute(io.cwd, want(0, 'an HTML file')), ...(parsed.title === undefined ? {} : { title: parsed.title }) });
       const view = result.message.parts[0]?.type === 'artifact' ? result.message.parts[0].view : undefined;
-      const source = view?.source ?? rest[0]!;
-      const line = `![${(view?.title ?? '').replace(/[\s[\]]+/g, ' ').trim()}](${/[\s()<>]/.test(source) ? `<${source}>` : source})`;
+      const line = placeLine(view?.title ?? '', view?.source ?? rest[0]!);
       print([
         `view: ${view?.title ?? rest[0]}`,
         result.checked

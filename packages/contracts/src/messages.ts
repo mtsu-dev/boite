@@ -163,15 +163,20 @@ export type MessagePart =
    * made one. Never persisted.
    */
   | { type: 'image'; mimeType: ImageMimeType; data: string; alt: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string }
-  /** A deferred picture file (`previewFileData`) carries `width`, `height` and `preview` as a deferred image does. */
-  | { type: 'file'; mimeType: string; data: string; name: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string }
+  /**
+   * A deferred picture file (`previewFileData`) carries `width`, `height` and `preview` as a deferred image does.
+   * `source` is the path `boite attach` published it from, relative to the working directory with
+   * forward slashes: a line of the turn's answer that names it as a Markdown image draws the file
+   * there (`docs/internals/chat-files.md`). Missing on uploads and on files published by older cores.
+   */
+  | { type: 'file'; mimeType: string; data: string; name: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string; source?: string }
   /**
    * An immutable published file; resolve its bytes with artifacts.read, never as a disk path.
    * With `view` it is a page the agent published with `boite view`: a client draws it at the
    * end of its turn instead of a file card, and one that does not know the field still offers
-   * the download.
+   * the download. `source` is as on a `file` part.
    */
-  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; view?: InlineView; windowCapture?: true }
+  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; view?: InlineView; windowCapture?: true; source?: string }
   /** The model's reasoning as the provider streams it, folded in the UI. */
   | { type: 'thinking'; text: string; startedAt?: Timestamp; finishedAt?: Timestamp | null; omitted?: number }
   | {

@@ -18,7 +18,26 @@ export function viewPart(message: Message): ViewPart | null {
   return part?.type === 'artifact' && part.view && message.parts.length === 1 ? (part as ViewPart) : null;
 }
 
-const sourceOf = (part: ViewPart) => part.view.source ?? part.name;
+/** A file `boite attach` published, alone in its message: what a line of the answer can place like a view. */
+export type PlacedFilePart = Extract<MessagePart, { type: 'file' | 'artifact' }>;
+
+export function filePart(message: Message): PlacedFilePart | null {
+  if (message.role !== 'assistant' || message.parts.length !== 1) return null;
+  const part = message.parts[0];
+  if (part?.type === 'file') return part.source || part.name ? part : null;
+  return part?.type === 'artifact' && !part.view && !part.windowCapture ? part : null;
+}
+
+/** A view or a published file: what an answer's line places (`answerPieces`). */
+export function placeable(message: Message): ViewPart | PlacedFilePart | null {
+  return viewPart(message) ?? filePart(message);
+}
+
+/** The path a placeable was published from; a file from an older core only has its name. */
+function sourceOf(part: ViewPart | PlacedFilePart): string {
+  if (part.type === 'artifact' && part.view) return part.view.source ?? part.name;
+  return part.source ?? part.name ?? '';
+}
 
 /**
  * A line of an answer that places a view where it stands: `![title](path)`
@@ -33,7 +52,12 @@ export function placedPath(line: string): string | null {
   return match ? (match[1] ?? match[2])!.trim() : null;
 }
 
-/** A piece of an answer: text drawn as before, or a line that places the view `path` names. */
+/** The caption a placing line writes between its brackets, empty for none. */
+export function placedCaption(line: string): string {
+  return (/^\s*!\[([^\]\r\n]*)\]/.exec(line)?.[1] ?? '').trim();
+}
+
+/** A piece of an answer: text drawn as before, or a line that places the view or file `path` names. */
 export type AnswerPiece = { kind: 'text'; key: string; block: string } | { kind: 'view'; key: string; path: string; line: string };
 
 /**
@@ -81,36 +105,42 @@ function normalPath(path: string): string {
 }
 
 /**
- * The view of `views` that `path` places: the file it was published from,
- * written relative to the working directory as the command printed it, or
- * with more or fewer folders in front (an absolute path, the bare file name).
- * The exact path wins over a shorter or longer one.
+ * The view or file of `views` that `path` places: the file it was published
+ * from, written relative to the working directory as the command printed it,
+ * or with more or fewer folders in front (an absolute path, the bare file
+ * name). The exact path wins over a shorter or longer one, and a file
+ * attached twice is placed by its latest copy.
  */
 export function viewAt(views: readonly Message[], path: string): Message | null {
   const wanted = normalPath(path);
   if (!wanted) return null;
-  let near: Message | null = null;
+  let exact: Message | null = null;
+  let near: { message: Message; source: string } | null = null;
   for (const message of views) {
-    const source = normalPath(sourceOf(viewPart(message)!));
-    if (source === wanted) return message;
-    if (!near && (source.endsWith(`/${wanted}`) || wanted.endsWith(`/${source}`))) near = message;
+    const part = placeable(message);
+    const source = part ? normalPath(sourceOf(part)) : '';
+    if (!source) continue;
+    if (source === wanted) exact = message;
+    else if (near ? near.source === source : source.endsWith(`/${wanted}`) || wanted.endsWith(`/${source}`)) near = { message, source };
   }
-  return near;
+  return exact ?? near?.message ?? null;
 }
 
 /**
- * The views each turn of `timeline` shows: the latest publish of each file,
- * in the order the files were first published. A turn whose views are those
+ * The views and files each turn of `timeline` can place, in the order they
+ * were published: the latest publish of each page, which takes the earlier
+ * one's place, and every file `boite attach` sent. A turn whose list is that
  * of `previous` keeps its array, so a streamed delta, which rebuilds the
- * timeline, leaves every answer that places a page with nothing to cut again.
+ * timeline, leaves every answer that places one with nothing to cut again.
  */
 export function turnViews(timeline: readonly Message[], previous?: ReadonlyMap<string, Message[]>): Map<string, Message[]> {
   const views = new Map<string, Message[]>();
   for (const message of timeline) {
-    const part = viewPart(message);
+    const part = placeable(message);
     if (!part) continue;
     const list = views.get(message.turnId) ?? [];
-    const earlier = list.findIndex((other) => sourceOf(viewPart(other)!) === sourceOf(part));
+    const view = part.type === 'artifact' && part.view;
+    const earlier = view ? list.findIndex((other) => viewPart(other) && sourceOf(viewPart(other)!) === sourceOf(part)) : -1;
     if (earlier >= 0) list[earlier] = message; else list.push(message);
     views.set(message.turnId, list);
   }
@@ -154,15 +184,15 @@ const NO_LINES: readonly Message[] = [];
  */
 export function viewLines(timeline: readonly Message[], views: ReadonlyMap<string, Message[]>): readonly Message[] {
   if (views.size === 0) return NO_LINES;
-  return timeline.filter((message) => views.has(message.turnId) && !viewPart(message));
+  return timeline.filter((message) => views.has(message.turnId) && !placeable(message));
 }
 
-/** The views a line of their own turn's answer places: drawn there by the answer, not after it. */
+/** The views and files a line of their own turn's answer places: drawn there by the answer, not after it. */
 export function placedViews(lines: readonly Message[], views: ReadonlyMap<string, Message[]>): Set<Message> {
   const placed = new Set<Message>();
   for (const message of lines) {
     const list = views.get(message.turnId);
-    if (!list || viewPart(message)) continue;
+    if (!list || placeable(message)) continue;
     for (const path of placedPaths(message)) {
       const found = viewAt(list, path);
       if (found) placed.add(found);
@@ -172,9 +202,10 @@ export function placedViews(lines: readonly Message[], views: ReadonlyMap<string
 }
 
 /**
- * Views drawn where they belong. A view a line of its turn's answer places
- * (`answerPieces`) is drawn there, by the answer, as soon as that line is
- * written, and leaves the timeline. Every other view goes after everything
+ * Views drawn where they belong. A view or a published file a line of its
+ * turn's answer places (`answerPieces`) is drawn there, by the answer, as soon
+ * as that line is written, and leaves the timeline. Every other file stays
+ * where `filesLast` put it, and every other view goes after everything
  * else its turn wrote, in the order they were published. One published again
  * from the same file in the same turn takes the place of the earlier one. A
  * turn of `turns` still running or queued shows none of those, so the answer
@@ -191,11 +222,13 @@ export function placeViews(timeline: Message[], turns: readonly Pick<Turn, 'id' 
   const live = new Set(turns.filter((turn) => turn.status === 'running' || turn.status === 'queued').map((turn) => turn.id));
   const running = (turnId: string) => live.has(turnId);
   const lastOther = new Map<string, number>();
-  timeline.forEach((message, index) => { if (!viewPart(message)) lastOther.set(message.turnId, index); });
-  const after = (turn: string) => (views.get(turn) ?? []).filter((message) => !inline.has(message));
+  timeline.forEach((message, index) => { if (!viewPart(message) && !inline.has(message)) lastOther.set(message.turnId, index); });
+  const after = (turn: string) => (views.get(turn) ?? []).filter((message) => viewPart(message) && !inline.has(message));
   const placed: Message[] = [];
   timeline.forEach((message, index) => {
     const turn = message.turnId;
+    // A file its answer places is drawn by that answer, running turn or not.
+    if (inline.has(message) && !viewPart(message)) return;
     if (viewPart(message)) {
       // Alone of its turn here: it keeps its own place, once, and only its latest publish.
       if (!lastOther.has(turn) && !running(turn) && views.get(turn)?.includes(message)) placed.push(message);

@@ -1,12 +1,15 @@
 import { afterEach, expect, test } from 'vitest';
 import type { Message } from '@boite/contracts';
-import { answerPieces, placeViews, placedPath, turnViews, viewAt, viewPart, viewTheme, ViewPlacement } from './inline-view';
+import { answerPieces, placeViews, placedCaption, placedPath, turnViews, viewAt, viewPart, viewTheme, ViewPlacement } from './inline-view';
+import { filesLast } from './message-order';
 
 let at = 0;
 const text = (id: string, turnId: string, role: Message['role'] = 'assistant', body = id): Message =>
   ({ id, threadId: 't', turnId, role, state: 'complete', createdAt: ++at, parts: [{ type: 'text', text: body }] });
 const view = (id: string, turnId: string, source: string): Message =>
   ({ id, threadId: 't', turnId, role: 'assistant', state: 'complete', createdAt: ++at, parts: [{ type: 'artifact', id: `a-${id}`, name: source.split('/').at(-1)!, mimeType: 'text/html', bytes: 10, view: { title: id, height: 300, source } }] });
+const attached = (id: string, turnId: string, source: string | undefined, name = source?.split('/').at(-1) ?? id): Message =>
+  ({ id, threadId: 't', turnId, role: 'assistant', state: 'complete', createdAt: ++at, parts: [{ type: 'file', name, mimeType: 'image/png', data: '', ...(source ? { source } : {}) }] });
 const ids = (messages: Message[]) => messages.map((message) => message.id);
 const idle: { id: string; status: 'done' }[] = [];
 const live = (id: string) => [{ id, status: 'running' as const }, { id: 'another', status: 'done' as const }];
@@ -101,6 +104,33 @@ test('a view its answer places is drawn there, even while the turn runs, and the
   // A view of another turn is not this answer's to place.
   const later = [...timeline, text('u2', 'two', 'user'), text('b1', 'two', 'assistant', '![Bars](bars.html)')];
   expect(ids(placeViews(later, idle))).toEqual(['u1', 'a1', 'v2', 'u2', 'b1']);
+});
+
+test('a file `boite attach` sent is drawn where a line of its answer places it, and the others still go after the answer', () => {
+  const answer = text('a1', 'one', 'assistant', 'The menu:\n\n![Menu after the fix](captures/menu.png)\n\nThen the rest.');
+  const timeline = [text('u1', 'one', 'user'), text('n1', 'one'), attached('f1', 'one', 'captures/menu.png'), attached('f2', 'one', 'captures/game.png'), view('v1', 'one', 'chart.html'), answer];
+  const views = turnViews(timeline);
+  expect(views.get('one')?.map((message) => message.id)).toEqual(['f1', 'f2', 'v1']);
+  // `filesLast` moves the files under the answer; the placed one leaves for its line, the view comes after the files.
+  expect(ids(placeViews(filesLast(timeline, idle), idle, views))).toEqual(['u1', 'n1', 'a1', 'f2', 'v1']);
+  // While the turn runs an unplaced file stays where it was sent; the placed one is already in the answer.
+  expect(ids(placeViews(filesLast(timeline, live('one')), live('one'), views))).toEqual(['u1', 'n1', 'f2', 'a1']);
+  expect(viewAt(views.get('one')!, 'menu.png')?.id).toBe('f1');
+  // Attached again, the latest copy is the one placed; the earlier stays a delivery under the answer.
+  const again = [...timeline, attached('f3', 'one', 'captures/menu.png')];
+  const twice = turnViews(again);
+  expect(viewAt(twice.get('one')!, 'captures/menu.png')?.id).toBe('f3');
+  expect(ids(placeViews(filesLast(again, idle), idle, twice))).toEqual(['u1', 'n1', 'a1', 'f1', 'f2', 'v1']);
+  // A file from an older core has no source: its name still finds it. An upload of the user's is never placed.
+  const older = [text('u2', 'two', 'user'), attached('f4', 'two', undefined, 'shot.png'), text('b1', 'two', 'assistant', '![](shot.png)')];
+  expect(ids(placeViews(filesLast(older, idle), idle))).toEqual(['u2', 'b1']);
+  const upload: Message = { ...attached('f5', 'three', 'shot.png'), role: 'user' };
+  expect(turnViews([upload, text('c1', 'three', 'assistant', '![](shot.png)')]).size).toBe(0);
+});
+
+test('a placing line\'s brackets hold the caption drawn under its file', () => {
+  expect(placedCaption('![Menu after the fix](captures/menu.png)')).toBe('Menu after the fix');
+  expect(placedCaption('  ![](<two words.png>)')).toBe('');
 });
 
 test('view placement keeps the window until a streamed line, turn state or publish moves a view', () => {
