@@ -4,10 +4,13 @@ import type { CoreLogContext } from '@boite/contracts';
 import { CodexRpc } from '../src/drivers/codex/rpc.ts';
 import { MspError, MuseRpc } from '../src/drivers/muse/rpc.ts';
 import { PiPeer } from '../src/drivers/pi/rpc.ts';
+import { PiEffort } from '../src/drivers/pi/session-effort.ts';
+import { PiTurn } from '../src/drivers/pi/turn.ts';
 import { STDOUT_LINE_MAX } from '../src/drivers/lines.ts';
 import type { SpawnedChild } from '../src/procs.ts';
 import { logMessageOf } from '../src/log-errors.ts';
 import type { StdioRequestOptions } from '../src/drivers/stdio.ts';
+import type { TurnContext } from '../src/drivers/types.ts';
 import { EXIT_GRACE_MS } from '../src/drivers/codex/protocol.ts';
 
 const streams: PassThrough[] = [];
@@ -213,6 +216,26 @@ test('Pi observes replies by id for writes that reached stdin, even after their 
   ].map(row => JSON.stringify(row) + '\n').join(''));
   expect(await low).toMatchObject({ id: 'boite-3' });
   expect(trace).toEqual(['sent high', 'sent low', 'reply high false', 'reply low true']);
+});
+
+test('stopping a Pi turn during its effort write resolves without a prompt or confirmation', async () => {
+  const f = fixture(), peer = new PiPeer(f.child, { log: f.log, event: () => {} });
+  const selection = new AbortController();
+  const confirmed: (string | null)[] = [];
+  const turn = new PiTurn({
+    sessionId: null,
+    thread: { effort: 'high' },
+    promptEffort: {
+      read: () => ({ effort: 'high', superseded: selection.signal }),
+      confirm: effort => { confirmed.push(effort); },
+    },
+  } as TurnContext);
+  const result = outcome(new PiEffort().beforePrompt(peer, turn, 500, () => peer.command('prompt', {}, { timeoutMs: 500 })));
+  expect(f.sent.map(row => row['type'])).toEqual(['set_thinking_level']);
+  turn.markStopped();
+  expect(await result).toBeNull();
+  expect(f.sent.map(row => row['type'])).toEqual(['set_thinking_level']);
+  expect(confirmed).toEqual([]);
 });
 
 test('Stop passes queued steering under backpressure, preserving the prompt and discarding aborted input', async () => {

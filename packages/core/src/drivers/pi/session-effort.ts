@@ -211,7 +211,7 @@ export class PiEffort {
         // Cancelling the wait leaves an already written RPC in order on Pi's stdin.
         await this.#write(peer, level, Math.min(bound, remaining), signal);
       } catch (error) {
-        if (!superseded.aborted) throw error;
+        if (!signal.aborted) throw error;
       }
       if (nativeVersion !== this.#nativeVersion) continue;
       // Send in the same step as checking the selection, then let later changes go through live settings.
