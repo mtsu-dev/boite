@@ -97,33 +97,42 @@ export function answerPieces(blocks: readonly string[]): AnswerPiece[] | null {
   return placed ? pieces : null;
 }
 
-/** A path as `boite view` stores it: forward slashes, no leading `./`, `%20` read as a space. */
-function normalPath(path: string): string {
+/** A path as `boite view` and `boite attach` store it: forward slashes, no leading `./`. */
+const slashes = (path: string) => path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+
+/**
+ * The paths a line names: as written, then with `%XX` read, since the CLI
+ * prints `%`, `<` and `>` encoded (`placeLine`). A URL names no file here.
+ */
+function wantedPaths(path: string): string[] {
+  if (/^[a-z][a-z\d+.-]+:/i.test(path) || path.startsWith('//')) return [];
   let read = path;
   try { read = decodeURIComponent(path); } catch { /* a stray % stays as written */ }
-  return read.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+  return [...new Set([slashes(path), slashes(read)])].filter(Boolean);
 }
 
 /**
  * The view or file of `views` that `path` places: the file it was published
  * from, written relative to the working directory as the command printed it,
  * or with more or fewer folders in front (an absolute path, the bare file
- * name). The exact path wins over a shorter or longer one, and a file
- * attached twice is placed by its latest copy.
+ * name). The path as written wins over its decoded form, either over a
+ * shorter or longer one, and a page over a file published from the same
+ * path. A file attached twice is placed by its latest copy.
  */
 export function viewAt(views: readonly Message[], path: string): Message | null {
-  const wanted = normalPath(path);
-  if (!wanted) return null;
-  let exact: Message | null = null;
-  let near: { message: Message; source: string } | null = null;
+  const wanted = wantedPaths(path);
+  if (!wanted.length) return null;
+  let best: { message: Message; rank: number; source: string } | null = null;
   for (const message of views) {
     const part = placeable(message);
-    const source = part ? normalPath(sourceOf(part)) : '';
+    const source = part ? slashes(sourceOf(part)) : '';
     if (!source) continue;
-    if (source === wanted) exact = message;
-    else if (near ? near.source === source : source.endsWith(`/${wanted}`) || wanted.endsWith(`/${source}`)) near = { message, source };
+    const exact = wanted.indexOf(source);
+    if (exact < 0 && !wanted.some((want) => source.endsWith(`/${want}`) || want.endsWith(`/${source}`))) continue;
+    const rank = (exact < 0 ? 2 : exact) * 2 + (viewPart(message) ? 0 : 1);
+    if (!best || rank < best.rank || (rank === best.rank && source === best.source)) best = { message, rank, source };
   }
-  return exact ?? near?.message ?? null;
+  return best?.message ?? null;
 }
 
 /**
@@ -155,20 +164,23 @@ export function turnViews(timeline: readonly Message[], previous?: ReadonlyMap<s
  * The paths a text part places, read again only when its text changed: a
  * streamed delta grows the same part in place, so the text is what is compared.
  */
-const placedBy = new WeakMap<object, { text: string; paths: string[] }>();
+const placedBy = new WeakMap<object, { text: string; live: boolean; paths: string[] }>();
 function placedPaths(message: Message): string[] {
   if (message.role !== 'assistant') return [];
   const paths: string[] = [];
-  for (const part of message.parts) {
-    if (part.type !== 'text' || !part.text.includes('](')) continue;
+  // The text still being written places only through its finished paragraphs, as `Prose` draws it.
+  const writing = message.state === 'streaming' ? message.parts.findLastIndex((part) => part.type === 'text') : -1;
+  message.parts.forEach((part, index) => {
+    if (part.type !== 'text' || !part.text.includes('](')) return;
+    const live = index === writing && part.complete !== true;
     let known = placedBy.get(part);
-    if (known?.text !== part.text) {
-      const found = (answerPieces(paragraphBlocks(visibleAnswer(part.text), false)) ?? []).flatMap((piece) => (piece.kind === 'view' ? [piece.path] : []));
-      known = { text: part.text, paths: found };
+    if (known?.text !== part.text || known.live !== live) {
+      const found = (answerPieces(paragraphBlocks(visibleAnswer(part.text), live)) ?? []).flatMap((piece) => (piece.kind === 'view' ? [piece.path] : []));
+      known = { text: part.text, live, paths: found };
       placedBy.set(part, known);
     }
     paths.push(...known.paths);
-  }
+  });
   return paths;
 }
 

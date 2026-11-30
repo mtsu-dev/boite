@@ -42,10 +42,15 @@ A line of the turn's answer that holds only that image draws the file's card
 there, the text above in one bubble and the text under it in another, as for
 an [inline view](#where-it-is-drawn): the same `answerPieces` and `viewAt`
 find it, by the exact path first, then by a longer or shorter one, and a file
-attached twice is placed by its latest copy. The text between the brackets is
-drawn under the card as its caption, unless it only repeats the file's name.
-A file from a core older than `source` is found by its name. The line places
-the file as soon as it is complete, while the turn still runs.
+attached twice is placed by its latest copy. A page published from the same
+path as a file stays the one the line draws, and a URL never names a file.
+The command prints `%`, `<` and `>` encoded, and the line is read as written
+first, then decoded, so a name holding `%20` keeps its own card. The text
+between the brackets is drawn under the card as its caption, unless it only
+repeats the file's name. A file from a core older than `source` is found by
+its name. While the turn runs, the line places the file once its paragraph is
+finished, when `Prose` draws it, so the card never leaves the timeline before
+the answer shows it.
 
 Any other published file shows where it was sent while its turn runs, so it can be
 seen at once. Once the turn ends, the turn's files move under the last thing

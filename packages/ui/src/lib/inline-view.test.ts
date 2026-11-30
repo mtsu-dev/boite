@@ -128,6 +128,28 @@ test('a file `boite attach` sent is drawn where a line of its answer places it, 
   expect(turnViews([upload, text('c1', 'three', 'assistant', '![](shot.png)')]).size).toBe(0);
 });
 
+test('a placing line finds the file it was printed for: no URL, the path as written first, a page before a file', () => {
+  const files = [attached('f1', 'one', 'captures/report copy.png'), attached('f2', 'one', 'captures/report%20copy.png'), attached('f3', 'one', 'captures/report>copy.png')];
+  // A picture on the web is the web's, whatever folder its address ends with.
+  expect(viewAt(files, 'https://example.test/captures/report copy.png')).toBeNull();
+  // The CLI prints `%`, `<` and `>` encoded (`placeLine`); a name holding `%20` keeps it.
+  expect(viewAt(files, 'captures/report%20copy.png')?.id).toBe('f2');
+  expect(viewAt(files, 'captures/report%2520copy.png')?.id).toBe('f2');
+  expect(viewAt(files, placedPath('![](<captures/report copy.png>)')!)?.id).toBe('f1');
+  expect(viewAt(files, placedPath('![](captures/report%3Ecopy.png)')!)?.id).toBe('f3');
+  // A page and a file sent from one path: the line keeps drawing the page.
+  expect(viewAt([view('v1', 'one', 'page.html'), attached('f4', 'one', 'page.html')], 'page.html')?.id).toBe('v1');
+});
+
+test('a file leaves the timeline only once the paragraph placing it is drawn', () => {
+  const writing = (body: string): Message => ({ ...text('a1', 'one', 'assistant', body), state: 'streaming' });
+  const timeline = (body: string) => [text('u1', 'one', 'user'), attached('f1', 'one', 'captures/plot.png'), writing(body)];
+  const shown = (body: string) => ids(placeViews(filesLast(timeline(body), live('one')), live('one')));
+  // The line is written but its paragraph is still open: `Prose` holds it back, so the card stays where it was sent.
+  expect(shown('The plot:\n\n![plot](captures/plot.png)\n')).toEqual(['u1', 'f1', 'a1']);
+  expect(shown('The plot:\n\n![plot](captures/plot.png)\n\nNext')).toEqual(['u1', 'a1']);
+});
+
 test('a placing line\'s brackets hold the caption drawn under its file', () => {
   expect(placedCaption('![Menu after the fix](captures/menu.png)')).toBe('Menu after the fix');
   expect(placedCaption('  ![](<two words.png>)')).toBe('');

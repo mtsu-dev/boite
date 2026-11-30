@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENT_ENV, EXPERIMENT_STAGES, privateTerminalComposerId, RpcErrorCode, type ExperimentId, type FeatureStage } from '@boite/contracts';
-import { runCli, splitLine } from '../src/cli.ts';
+import { placeLine, runCli, splitLine } from '../src/cli.ts';
 import { parse } from '../src/cli-args.ts';
 import { continuationInput } from '../src/continuation.ts';
 import * as cwdCheck from '../src/threads/cwd.ts';
@@ -1188,4 +1188,12 @@ test('a thread that is not a mochi shows a thread it reaches, by its id or its f
     expect(shown.out).toContain(`${other}  "VM worker"`);
     expect(shown.out).toContain('last answer: Staging is back up.');
   }
+});
+
+test('the line that places a published file keeps its path readable back', () => {
+  expect(placeLine('', 'captures/menu.png')).toBe('![](captures/menu.png)');
+  expect(placeLine('A [beta]\nbuild', 'two words (1).png')).toBe('![A beta build](<two words (1).png>)');
+  // `%`, `<` and `>` would read as another file or end the brackets: the UI decodes them.
+  expect(placeLine('', 'report%20copy.png')).toBe('![](report%2520copy.png)');
+  expect(placeLine('', 'a <b>.png')).toBe('![](<a %3Cb%3E.png>)');
 });
