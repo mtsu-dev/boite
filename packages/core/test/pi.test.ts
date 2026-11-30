@@ -2722,6 +2722,39 @@ describe('pi driver', () => {
     expect(argvLines().filter(line => !line.includes('sessionId= '))).toHaveLength(1);
   });
 
+  test.each(['live-clear', 'live-clear-split'] as const)('clearing live effort restores the native level reported during the write (%s)', async order => {
+    process.env['PI_FAKE_EFFORT_ACK_ORDER'] = order;
+    process.env['PI_FAKE_EFFORT_DEFAULTS'] = '{"defaultThinkingLevel":"off"}';
+    setPiStopDeadlineForTests(250);
+    try {
+      const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'high');
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+      const turn = await client.call('turns.start', { threadId, prompt: '[slow] [read-effort]' });
+      await waitFor(() => fakeLog().includes('waiting for abort'));
+      const { core } = harness!;
+      if (order === 'live-clear-split') {
+        const handle = core.threads.runner.handles.get(threadId)!;
+        const apply = handle.applySettings!;
+        let refusal: unknown;
+        handle.applySettings = (change, signal) => apply(change, signal).catch(error => { refusal = error; throw error; });
+        await client.call('threads.update', { threadId, effort: 'medium' });
+        await waitFor(() => refusal !== undefined);
+        expect(refusal).toMatchObject({ message: 'pi agent: request timed out' });
+        expect(core.journal.getTurn(turn.id)?.execution?.effort).toBe('high');
+      }
+      await client.call('threads.update', { threadId, effort: null });
+      await waitFor(() => core.journal.getTurn(turn.id)?.execution?.effort === null);
+      expect(fakeLog().match(/^(?:level|native effort|held effort|late effort reply|prompt effort).*$/gm)).toEqual([
+        'level high', 'prompt effort high', ...(order === 'live-clear-split' ? ['held effort medium'] : []),
+        'native effort xhigh', ...(order === 'live-clear-split' ? ['late effort reply'] : []), 'level off', 'level xhigh',
+      ]);
+      await client.call('turns.stop', { threadId });
+      expect(await finished).toMatchObject({ status: 'stopped', execution: { effort: null } });
+    } finally {
+      setPiStopDeadlineForTests(null);
+    }
+  });
+
   test('a refused effort write leaves a subsequent Pi hook at that level as the default', async () => {
     process.env['PI_FAKE_REFUSE_EFFORT'] = 'high';
     process.env['PI_FAKE_SLOW_STATE'] = '100';

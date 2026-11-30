@@ -226,14 +226,22 @@ export class PiEffort {
   }
 
   async apply(turn: PiTurn, { effort }: LiveTurnSettings, getPeer: () => PiPeer | null, signal: AbortSignal, timeoutMs: number): Promise<LiveTurnSettings> {
-    if (effort === undefined) return {};
+    if (effort === undefined || signal.aborted) return {};
     const peer = getPeer();
-    const level = effort ?? this.#native;
-    if (peer === null || level === null || signal.aborted) return {};
-    await this.#write(peer, level, timeoutMs, signal);
-    if (signal.aborted || getPeer() !== peer) return {};
-    turn.ctx.thread.effort = effort;
-    return { effort };
+    if (peer === null) return {};
+    const deadline = performance.now() + timeoutMs;
+    for (;;) {
+      const level = effort ?? this.#native;
+      if (level === null) return {};
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new Error('pi agent: request timed out');
+      await this.#write(peer, level, remaining, signal);
+      if (signal.aborted || getPeer() !== peer) return {};
+      // The reply can reveal a native change that the restore just overwrote.
+      if (effort === null && level !== this.#native) continue;
+      turn.ctx.thread.effort = effort;
+      return { effort };
+    }
   }
 
   async #write(peer: PiPeer, level: string | null, timeoutMs: number, signal?: AbortSignal): Promise<void> {

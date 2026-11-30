@@ -771,6 +771,22 @@ function handle(message: Record<string, unknown>): void {
       }
       const order = process.env['PI_FAKE_EFFORT_ACK_ORDER'];
       const ack = { id, type: 'response', command: type, success: true };
+      if (order === 'live-clear-split' && level === 'medium' && !sentEffortAckHook) {
+        lateEffortId = id;
+        log('held effort medium');
+        return;
+      }
+      if (order?.startsWith('live-clear') && level === 'off' && !sentEffortAckHook) {
+        sentEffortAckHook = true;
+        if (lateEffortId !== undefined) recordEffort('medium');
+        recordEffort('xhigh');
+        log('native effort xhigh');
+        if (lateEffortId !== undefined) {
+          send({ ...ack, id: lateEffortId });
+          lateEffortId = undefined;
+          log('late effort reply');
+        }
+      }
       const longBatch = order?.startsWith('clamped-coalesced-');
       const coalesced = order === 'coalesced' || longBatch;
       const batchSize = longBatch ? 4 : order === 'chain' ? 3 : 2;
