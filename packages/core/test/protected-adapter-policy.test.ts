@@ -1,7 +1,7 @@
 import {afterEach, expect, spyOn, test} from 'bun:test';
 import {thrown} from './settle.ts';
 import {startTestCore, waitFor} from './harness.ts';
-import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {EventEmitter} from 'node:events';
@@ -400,7 +400,7 @@ test.each(['reopened', 'reopened with a protected tool pending', 'tool drain exp
 test('losing the protected Pi transport revokes an active command in the tool scope', async () => {
   const harness = await startTestCore();
   const ctx = context();
-  const root = join(harness.dataDir, 'project');
+  const root = join(realpathSync(harness.dataDir), 'project');
   mkdirSync(root);
   Object.assign(ctx.thread, {cwd: root, model: null, effort: null, permissionMode: 'yolo'});
   Object.assign(ctx, {sessionId: null, turn: {}, prompt: 'test', attachments: [], commands() {}, emit: {
