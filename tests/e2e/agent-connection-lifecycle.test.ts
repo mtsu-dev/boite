@@ -45,9 +45,13 @@ for (const [name, width, height, mobile] of [['desktop', 1280, 900, false], ['ph
         await page.evaluate(`${store}.reloadProviders()`);
         expect(await page.evaluate(`${store}.accounts.filter(account => account.providerId === 'pi').length`)).toBe(0);
         await page.evaluate(`${store}.openConnect('pi')`);
-        await page.waitFor(`document.querySelector('${id('connect-step')}')?.dataset.step === 'external'`);
+        await page.waitFor(`document.querySelector('${id('connect-step')}')?.dataset.step === 'sign-in'`);
         expect(await page.evaluate(`document.querySelector('${id('connect-use')}')`)).toBeNull();
         await capture('removed-default');
+        await page.click(id('connect-sign-in'));
+        await page.waitFor(`document.querySelector('${id('connect-login-terminal')} .xterm-rows')?.textContent.includes('pi --no-session')`);
+        await page.click(id('connect-login-terminal-close'));
+        await page.waitFor(`!document.querySelector('${id('connect-login-terminal')}') && document.querySelector('${id('connect-use')}')`);
         await page.click(id('connect-close'));
         await page.waitFor(`!document.querySelector('${id('connect-dialog')}')`);
       } else {
@@ -60,16 +64,16 @@ for (const [name, width, height, mobile] of [['desktop', 1280, 900, false], ['ph
         await page.waitFor(`document.querySelector('${id('confirm-ok')}')`);
         await page.click(id('confirm-ok'));
         await page.waitFor(`${store}.accounts.every(account => account.providerId !== 'pi')`);
-        await page.click(id('providers-refresh'));
-        await page.waitFor(`!document.querySelector('${id('providers-refresh')}').disabled`);
-        await page.evaluate(`${store}.reloadProviders()`);
+        // Pi now offers terminal sign-in here. Reprobe through the store to check the removal survives detection.
+        expect(await page.evaluate(`${store}.reloadProviders()`)).toBe(true);
         expect(await page.evaluate(`${store}.accounts.filter(account => account.providerId === 'pi').length`)).toBe(0);
-        await page.evaluate(`document.querySelector('${pi}').scrollIntoView()`);
+        await page.waitFor(`document.querySelector('${pi} ${id('provider-sign-in')}')`);
+        await page.evaluate(`document.querySelector('${pi}').scrollIntoView({ block: 'center' })`);
         await capture('removed-default');
         await page.click(`${pi} ${id('account-use-cli')}`);
         await page.waitFor(`document.querySelector('${pi} ${id('account-row')}')`);
-        await page.evaluate(`${store}.reloadProviders()`);
-        expect(await page.evaluate(`${store}.accounts.filter(account => account.providerId === 'pi').length`)).toBe(1);
+        expect(await page.evaluate(`${store}.reloadProviders()`)).toBe(true);
+        expect(await page.evaluate(`${store}.accountsOf('pi').map(account => account.isolationDir)`)).toEqual([null]);
 
         await page.evaluate(`${store}.showSettings('machines')`);
         await page.waitFor(`document.querySelector('${id('group-add-device')}')`);
