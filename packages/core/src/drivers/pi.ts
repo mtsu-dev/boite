@@ -1,8 +1,10 @@
 import type { AccountId, ModelInfo, ProviderId, ThreadId } from '@boite/contracts';
 import { ModelProbes } from './model-probes.ts';
 import { compactionSetting } from './pi/compaction.ts';
-import { sessionKey } from './pi/mapping.ts';
+import { agentEnv, modelsFileStamp, piAgentDir, piAgentDirFollowsCwd, sessionKey } from './pi/mapping.ts';
 import { readModels } from './pi/models.ts';
+import { sideQuestion, title } from './pi/one-shot.ts';
+import { forkSession } from './pi/session-files.ts';
 import { PiSession } from './pi/session.ts';
 import { PiTurn } from './pi/turn.ts';
 import type { Driver, ProbeContext, ProbeFilter, ProbeResult, SessionContext, TurnContext, TurnHandle } from './types.ts';
@@ -14,8 +16,16 @@ const MINUTE_MS = 60_000;
 /** One `pi --mode rpc` process per thread, kept between turns like the Codex one. */
 export function createPiDriver(): Driver {
   const sessions = new ThreadSessions<PiSession>();
-  const probes = new ModelProbes(readModels);
-
+  /** Each thread's last ended session's `gone`, until it settles. */
+  const exits = new Map<string, Promise<void>>();
+  // pi reads each model's inputs from its configuration folder's `models.json`: a list read under another one is
+  // read again. A relative folder is another one in each folder pi starts in, which no list here describes.
+  const probes = new ModelProbes(readModels, (ctx) => {
+    const env = agentEnv(ctx.accountEnv);
+    if (piAgentDirFollowsCwd(env)) return null;
+    const dir = piAgentDir(env, ctx.cwd);
+    return () => modelsFileStamp(dir);
+  });
   function acquire(ctx: SessionContext): PiSession {
     const threadId = ctx.thread.id;
     const warmMs = Math.max(0, ctx.warmProcessMinutes) * MINUTE_MS;
@@ -32,7 +42,12 @@ export function createPiDriver(): Driver {
       session = null;
     }
     if (session === null) {
-      session = new PiSession(key, warmMs, ended => sessions.ended(threadId, ended), compaction);
+      // A session that just went may leave a pi still exiting on the same session file: the next one waits for it.
+      session = new PiSession(key, warmMs, (ended) => {
+        sessions.ended(threadId, ended);
+        exits.set(threadId, ended.gone);
+        void ended.gone.then(() => { if (exits.get(threadId) === ended.gone) exits.delete(threadId); });
+      }, compaction, exits.get(threadId));
       sessions.current.set(threadId, session);
     }
     const running = session;
@@ -41,6 +56,9 @@ export function createPiDriver(): Driver {
   }
 
   return {
+    title,
+    sideQuestion,
+    forkSession,
     prepare: (ctx, options) => acquire(ctx).prepare(ctx, options?.forTurn),
     setViewed: sessions.setViewed,
     protocol: 'pi',
@@ -64,8 +82,9 @@ export function createPiDriver(): Driver {
       running.attach(turn, warmMs);
       return {
         done: turn.done,
+        settingsReady: turn.settingsReady,
         steer: (message, attachments, onAccepted, signal) => running.steer(turn, message, attachments, onAccepted, signal),
-        applySettings: change => running.applySettings(turn, change),
+        applySettings: (change, signal) => running.applySettings(turn, change, signal),
         stop: (): void => {
           running.stopTurn(turn);
         },

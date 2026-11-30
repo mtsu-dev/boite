@@ -4,10 +4,13 @@ import type { CoreLogContext } from '@boite/contracts';
 import { CodexRpc } from '../src/drivers/codex/rpc.ts';
 import { MspError, MuseRpc } from '../src/drivers/muse/rpc.ts';
 import { PiPeer } from '../src/drivers/pi/rpc.ts';
+import { PiEffort } from '../src/drivers/pi/session-effort.ts';
+import { PiTurn } from '../src/drivers/pi/turn.ts';
 import { STDOUT_LINE_MAX } from '../src/drivers/lines.ts';
 import type { SpawnedChild } from '../src/procs.ts';
 import { logMessageOf } from '../src/log-errors.ts';
 import type { StdioRequestOptions } from '../src/drivers/stdio.ts';
+import type { TurnContext } from '../src/drivers/types.ts';
 import { EXIT_GRACE_MS } from '../src/drivers/codex/protocol.ts';
 
 const streams: PassThrough[] = [];
@@ -183,6 +186,56 @@ test('request cancellation and timeout release only that request and keep the pe
   const count = f.sent.length;
   expect(await outcome(peer.command('get_state', {}, { signal: controller.signal }))).toMatchObject({ message: 'pi agent: request cancelled' });
   expect(f.sent).toHaveLength(count);
+});
+
+test('Pi observes replies by id for writes that reached stdin, even after their waits were cancelled', async () => {
+  const f = fixture(), peer = new PiPeer(f.child, { log: f.log, event: () => {} });
+  const trace: string[] = [];
+  const first = new AbortController(), queued = new AbortController();
+  // Keep later commands in StdioTransport's queue until the test signals drain.
+  const write = f.stdin.write.bind(f.stdin);
+  f.stdin.write = chunk => { write(chunk); return false; };
+  const set = (level: string, signal?: AbortSignal) => peer.command('set_thinking_level', { level }, {
+    signal, onWrite: () => { trace.push(`sent ${level}`); },
+    onOrderedReply: success => { trace.push(`reply ${level} ${success}`); },
+  });
+  const high = outcome(set('high', first.signal));
+  const medium = outcome(set('medium', queued.signal));
+  const low = set('low');
+  first.abort();
+  queued.abort();
+  expect(await high).toMatchObject({ message: 'pi agent: request cancelled' });
+  expect(await medium).toMatchObject({ message: 'pi agent: request cancelled' });
+  expect(f.sent.map(row => row['level'])).toEqual(['high']);
+  f.stdin.emit('drain');
+  expect(f.sent.map(row => row['level'])).toEqual(['high', 'low']);
+  f.stdout.write([
+    { type: 'response', id: 'boite-1', success: false },
+    { type: 'response', id: 'boite-2', success: true },
+    { type: 'response', id: 'boite-3', success: true },
+  ].map(row => JSON.stringify(row) + '\n').join(''));
+  expect(await low).toMatchObject({ id: 'boite-3' });
+  expect(trace).toEqual(['sent high', 'sent low', 'reply high false', 'reply low true']);
+});
+
+test('stopping a Pi turn during its effort write resolves without a prompt or confirmation', async () => {
+  const f = fixture(), peer = new PiPeer(f.child, { log: f.log, event: () => {} });
+  const selection = new AbortController();
+  const confirmed: (string | null)[] = [];
+  const turn = new PiTurn({
+    sessionId: null,
+    thread: { effort: 'high' },
+    promptEffort: {
+      read: () => ({ effort: 'high', superseded: selection.signal }),
+      confirm: effort => { confirmed.push(effort); },
+    },
+  } as TurnContext);
+  const result = outcome(new PiEffort().beforePrompt(peer, turn, 500, () => peer.command('prompt', {}, { timeoutMs: 500 })));
+  expect(f.sent.map(row => row['type'])).toEqual(['set_thinking_level']);
+  turn.markStopped();
+  expect(await result).toBeNull();
+  expect(f.sent.map(row => row['type'])).toEqual(['set_thinking_level']);
+  expect(confirmed).toEqual([]);
 });
 
 test('Stop passes queued steering under backpressure, preserving the prompt and discarding aborted input', async () => {

@@ -13,23 +13,26 @@ const protectedDefinitions = [
 export type ProtectedHead = () => {ctx: TurnContext; stopped: Promise<unknown>} | null;
 
 /** A private native-extension channel. Model tools have neither its token nor host networking. */
-export function protectedBridge(ctx: SessionContext, head: ProtectedHead) {
-  if (!ctx.protectedExecution) throw new Error('execution.bridge: requires a captured capability');
-  ctx.protectedExecution.check();
+export function protectedBridge(ctx: SessionContext, head: ProtectedHead, {revokePendingOnClose = false} = {}) {
+  const execution = ctx.protectedExecution;
+  if (!execution) throw new Error('execution.bridge: requires a captured capability');
+  execution.check();
   const token = randomBytes(32).toString('base64url');
   const directory = mkdtempSync(join(tmpdir(), 'boite-native-control-'));
   mkdirSync(join(directory, 'workspace'));
-  let closed = false, ready = false, mcpReady = false;
-  const definitions = ctx.protectedExecution.toolsAllowed === false ? [] : protectedDefinitions;
+  let closed = false, draining = false, drained = false, ready = false, mcpReady = false;
+  const pending = new Set<Promise<unknown>>();
+  const definitions = execution.toolsAllowed === false ? [] : protectedDefinitions;
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, maxRequestBodySize: 16 * 1024 * 1024, async fetch(request) {
-    if (closed || request.method !== 'POST' || request.headers.has('origin') || request.headers.get('authorization') !== `Bearer ${token}`) return new Response(null, {status: 403});
+    if (closed || draining || request.method !== 'POST' || request.headers.has('origin') || request.headers.get('authorization') !== `Bearer ${token}`) return new Response(null, {status: 403});
     let envelope: Record<string, unknown> | undefined;
     try {
-      ctx.protectedExecution!.check();
+      execution.check();
       const body = await request.json() as Record<string, unknown>;
+      if (closed || draining) return new Response(null, {status: 403});
       envelope = body;
       if (new URL(request.url).pathname === '/ready') {
-        if (body['fingerprint'] !== ctx.protectedExecution!.fingerprint) throw new Error('execution.bridge: stale native extension');
+        if (body['fingerprint'] !== execution.fingerprint) throw new Error('execution.bridge: stale native extension');
         ready = true; return Response.json({ready: true});
       }
       const mcp = new URL(request.url).pathname === '/mcp';
@@ -42,14 +45,18 @@ export function protectedBridge(ctx: SessionContext, head: ProtectedHead) {
         if (body['method'] !== 'tools/call') return Response.json({jsonrpc: '2.0', id: body['id'], error: {code: -32601, message: 'Protected MCP method unavailable'}});
       }
       const turn = head();
-      if (!turn || turn.ctx.protectedExecution?.fingerprint !== ctx.protectedExecution!.fingerprint) throw new Error('execution.bridge: no matching active protected turn');
+      if (!turn || turn.ctx.protectedExecution?.fingerprint !== execution.fingerprint) throw new Error('execution.bridge: no matching active protected turn');
       const params = mcp ? body['params'] as Record<string, unknown> : body;
       const input = params?.[mcp ? 'arguments' : 'input'];
-      const result = params?.['name'] === PROTECTED_TOOL ? await protectedTool(turn.ctx, input, turn.stopped)
-        : params?.['name'] === PROTECTED_COMMIT ? await protectedCommit(turn.ctx, input, turn.stopped)
-        : {success: false, contentItems: [{type: 'inputText', text: 'execution.bridge: unprotected tool refused'}]};
-      if (mcp) return reply({isError: !result.success, content: result.contentItems.map(item => ({type: 'text', text: item.text}))});
-      return Response.json(result);
+      const call = params?.['name'] === PROTECTED_TOOL ? protectedTool(turn.ctx, input, turn.stopped)
+        : params?.['name'] === PROTECTED_COMMIT ? protectedCommit(turn.ctx, input, turn.stopped)
+        : Promise.resolve({success: false, contentItems: [{type: 'inputText', text: 'execution.bridge: unprotected tool refused'}]});
+      pending.add(call);
+      try {
+        const result = await call;
+        if (mcp) return reply({isError: !result.success, content: result.contentItems.map(item => ({type: 'text', text: item.text}))});
+        return Response.json(result);
+      } finally {pending.delete(call);}
     } catch (error) {
       if (new URL(request.url).pathname === '/mcp') return Response.json({jsonrpc: '2.0', id: envelope?.['id'] ?? null, error: {code: -32000, message: error instanceof Error ? error.message : 'execution.bridge: refused'}});
       return Response.json({success: false, contentItems: [{type: 'inputText', text: error instanceof Error ? error.message : 'execution.bridge: refused'}]});
@@ -60,11 +67,22 @@ export function protectedBridge(ctx: SessionContext, head: ProtectedHead) {
     url: `http://127.0.0.1:${server.port}`, token,
     /** Only fixed core code is written here; no model text becomes executable control code. */
     asset(name: string, code: string) {const path = join(directory, name); writeFileSync(path, code, {mode: 0o600}); return path;},
-    assertReady() {ctx.protectedExecution!.check(); if (!ready) throw new Error('execution.extension: native protection extension did not initialize; no unprotected fallback');},
-    assertMcpReady() {ctx.protectedExecution!.check(); if (!mcpReady) throw new Error('execution.mcp: native host did not initialize protected tools; no unprotected fallback');},
-    close(released?: Promise<unknown>) {
+    assertReady() {execution.check(); if (!ready) throw new Error('execution.extension: native protection extension did not initialize; no unprotected fallback');},
+    assertMcpReady() {execution.check(); if (!mcpReady) throw new Error('execution.mcp: native host did not initialize protected tools; no unprotected fallback');},
+    /** Wait for accepted HTTP handlers and let their connections send responses. */
+    async drain() {
+      draining = true;
+      await server.stop(false);
+      drained = true;
+    },
+    close(released?: Promise<unknown>, {drainExpired = false} = {}) {
       if (closed) return;
-      closed = true; server.stop(true);
+      closed = true;
+      // An accepted call may still be running in its separate tool job.
+      if (revokePendingOnClose && (drainExpired || pending.size > 0 || (draining && !drained))) void execution.revoke?.().catch(error => {
+        ctx.log('error', `execution.bridge.cleanup: ${String(error)}`);
+      });
+      if (!drained) void server.stop(true);
       // Windows retains a native process's cwd until exit. Revoke the channel
       // now, then remove its files after the captured control process releases it.
       // A helper it started, or a scanner, can hold the folder a few seconds more.

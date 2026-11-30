@@ -42,7 +42,7 @@ export function windowCaptureRefusal(os: 'linux' | 'macos', env: Record<string, 
  */
 export function createPosixPlatform(
   os: 'linux' | 'macos',
-  load: Pick<LinuxLoad, 'add' | 'remove' | 'sample'> & Partial<Pick<LinuxLoad, 'killTree' | 'captureTree' | 'watchResources' | 'finishResources' | 'closeResources' | 'forget'>> | null = os === 'linux' ? new LinuxLoad(availableParallelism()) : null,
+  load: Pick<LinuxLoad, 'add' | 'remove' | 'sample'> & Partial<Pick<LinuxLoad, 'killTree' | 'captureTree' | 'captureSessionTree' | 'watchResources' | 'finishResources' | 'closeResources' | 'forget'>> | null = os === 'linux' ? new LinuxLoad(availableParallelism()) : null,
 ): ProcessPlatform {
   const cgroups = os === 'linux' ? new CgroupMemoryReader() : null;
   return {
@@ -69,6 +69,10 @@ export function createPosixPlatform(
     stopDescendants(threadId, pid) {
       const send = load?.captureTree?.(pid, threadId);
       return send ? stopCapturedTree(send) : undefined;
+    },
+    captureProcessTree(threadId, pid) {
+      const send = load?.captureSessionTree?.(pid, threadId) ?? load?.captureTree?.(pid, threadId);
+      return send ? { stop: () => stopCapturedTree(send), release() {} } : undefined;
     },
     terminateUnassigned() {},
     sample: (threadId) => load?.sample(threadId) ?? null,

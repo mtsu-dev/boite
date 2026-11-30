@@ -25,6 +25,11 @@ interface PeerHandlers {
   fault?(reason: string): void;
 }
 
+interface PiRequestOptions extends StdioRequestOptions {
+  /** For synchronous Pi commands such as set_thinking_level, observe the wire even after the local wait ends. */
+  onOrderedReply?(success: boolean): void;
+}
+
 /**
  * pi's RPC framing: commands out, responses and events in, one JSON object per
  * line. A command carries an `id` and its `response` carries the same one, so a
@@ -37,18 +42,27 @@ interface PeerHandlers {
 export class PiPeer {
   private nextId = 1;
   private readonly transport: StdioTransport<string>;
+  readonly #orderedReplies = new Map<string, (success: boolean) => void>();
 
   constructor(
     child: SpawnedChild,
     private readonly handlers: PeerHandlers,
   ) {
-    this.transport = new StdioTransport(child, 'pi agent', { message: message => this.dispatch(message), log: handlers.log, fault: handlers.fault });
+    this.transport = new StdioTransport(child, 'pi agent', { message: message => this.dispatch(message), log: handlers.log, fault: reason => {
+      this.#orderedReplies.clear();
+      handlers.fault?.(reason);
+    } });
   }
 
   /** Sends a command and waits for the `response` that carries the same id. */
-  command(type: string, params: Record<string, unknown> = {}, options?: StdioRequestOptions): Promise<Record<string, unknown>> {
+  command(type: string, params: Record<string, unknown> = {}, options?: PiRequestOptions): Promise<Record<string, unknown>> {
     const id = `boite-${this.nextId++}`;
-    return this.transport.request(id, type, { id, type, ...params }, options);
+    const onReply = options?.onOrderedReply;
+    const request = onReply ? { ...options, onWrite: () => {
+      this.#orderedReplies.set(id, onReply);
+      options?.onWrite?.();
+    } } : options;
+    return this.transport.request(id, type, { id, type, ...params }, request);
   }
 
   /** An answer to something pi asked, which carries pi's own id and no response. */
@@ -58,6 +72,7 @@ export class PiPeer {
 
   /** The child is gone: every command still waiting is answered, loudly. */
   fail(reason: string, diagnostic?: string): void {
+    this.#orderedReplies.clear();
     this.transport.fail(reason, diagnostic);
   }
 
@@ -69,19 +84,34 @@ export class PiPeer {
     }
     const id = message['id'];
     if (typeof id !== 'string') return;
-    const entry = this.transport.take(id);
-    if (entry === undefined) return;
     if (typeof message['success'] !== 'boolean') {
-      this.transport.invalid();
-      entry.reject(new Error('pi agent: invalid response envelope'));
+      const entry = this.transport.take(id);
+      if (entry) {
+        this.transport.invalid();
+        entry.reject(new Error('pi agent: invalid response envelope'));
+      }
       return;
     }
+    this.#observeReply(id, message['success']);
+    const entry = this.transport.take(id);
+    if (entry === undefined) return;
     if (message['success'] === false) {
       const error = message['error'];
       entry.reject(new Error(typeof error === 'string' ? error : `pi refused ${String(message['command'])}`));
       return;
     }
     entry.resolve(message);
+  }
+
+  #observeReply(id: string, success: boolean): void {
+    const observe = this.#orderedReplies.get(id);
+    if (observe === undefined) return;
+    // A later synchronous command has run past earlier ones, even if their ACK was lost.
+    for (const earlier of this.#orderedReplies.keys()) {
+      this.#orderedReplies.delete(earlier);
+      if (earlier === id) break;
+    }
+    observe(success);
   }
 }
 

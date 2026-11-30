@@ -20,8 +20,9 @@ import { agentEnvOf } from '../agent.ts';
 import { agentGuide, SHORT_ANSWERS } from '../agent-guide.ts';
 import { nativeSkillFiles } from '../brain.ts';
 import { takesSystemGuide } from '../drivers/index.ts';
+import { piCatalogOf } from './selection.ts';
 import { effectiveCompaction, contextRulesBlock, featureRuns, type CompactionPolicy } from '@boite/contracts';
-import { prepareAttachments, prepareHistoryImages, FileReferences } from '../attachments.ts';
+import { nativeImage, prepareAttachments, prepareHistoryImages, FileReferences } from '../attachments.ts';
 import { continuationInput, switchBackInput, tailInput, type HistoryInput, type PartPlace } from '../continuation.ts';
 import { recordHandover } from './switch-notice.ts';
 import type { Core } from '../core.ts';
@@ -155,6 +156,7 @@ export class TurnContexts {
       resumeAt: thread.sessionResumeAt ?? null,
       sessionBefore: provider.protocol === 'claude-sdk' ? this.#sessionBefore(thread, '') : undefined,
       accountEnv: this.#core.accounts.accountEnv(account, provider, thread),
+      catalog: piCatalogOf(this.#core, provider, account.id),
       systemGuide: this.#systemGuide(thread, provider),
       warmProcessMinutes: this.#core.settings.get().warmProcessMinutes,
       toolSummaries: this.#core.settings.get().toolSummaries === true,
@@ -181,6 +183,7 @@ export class TurnContexts {
       loopWake: scheduledFor => this.#core.wakes.cliFired(threadId, scheduledFor),
       spawnChild: this.leasedSpawnChild(threadId, provider, { resume: thread.sessionId !== null }),
       stopChild: child => this.#core.procs.stopChild(child),
+      captureChildTree: child => this.#core.procs.captureChildTree(child),
       finishStartup: () => this.#core.procs.finishStartup(this.#core.procs.protection.controlScope(threadId) ?? threadId),
       lazyMcp: this.#lazyMcpFor(thread),
       mcpRevision: this.#core.mcp.revision(thread.projectId),
@@ -557,11 +560,14 @@ export class TurnContexts {
         coordination: () => bare ? null : this.#core.delegation.take(threadId, turn.id) ?? this.#core.coordination.take(threadId, turn.id)
           ?? this.#threads.deferred.takeForRunningTurn(threadId),
         attachments: prepared.attachments,
+        // A resume's images are its interrupted turn's, carried as history like any earlier one.
+        ownImages: kind === 'resume' ? 0 : input.attachments.filter(file => nativeImage(provider, file)).length,
         sessionId: thread.sessionId,
         resumeAt: thread.sessionId === null ? null : thread.sessionResumeAt ?? null,
         get sessionBefore() { return sessionBefore ??= readSessionBefore(); },
         set sessionBefore(totals) { sessionBefore = totals; },
         accountEnv: env,
+        catalog: piCatalogOf(this.#core, provider, account.id),
         warmProcessMinutes: this.#core.settings.get().warmProcessMinutes,
         toolSummaries: this.#core.settings.get().toolSummaries === true,
         shortAnswers: this.#core.settings.get().shortAnswers !== false,
@@ -638,6 +644,7 @@ export class TurnContexts {
         },
         spawnChild: this.leasedSpawnChild(threadId, provider, { resume: thread.sessionId !== null, turnId: turn.id }),
         stopChild: child => this.#core.procs.stopChild(child),
+        captureChildTree: child => this.#core.procs.captureChildTree(child),
         finishStartup: () => this.#core.procs.finishStartup(this.#core.procs.protection.controlScope(threadId) ?? threadId),
         lazyMcp: this.#lazyMcpFor(thread),
         mcpRevision: this.#core.mcp.revision(thread.projectId),

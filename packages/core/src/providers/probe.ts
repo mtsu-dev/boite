@@ -1,13 +1,13 @@
 import { providerOffFailure } from '../policy.ts';
 import type { AccountId, ModelInfo, ProviderId, RpcEvents, RpcParams, RpcResult, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { forgetProbes, holdModels, probedModelsOf, probeModels, readModelsOf, refreshProbes, rememberExternalModels, settleRefresh } from '../drivers/index.ts';
+import { forgetProbes, getDriver, holdModels, probedModelsOf, probeModels, readModelsOf, refreshProbes, rememberExternalModels, settleRefresh } from '../drivers/index.ts';
 import { launchTemp, type LaunchTemp } from '../drivers/launch-temp.ts';
 import { publicModel } from '../drivers/model-capabilities.ts';
 import { mergeProxyModels, readSubscriptionProxyModels, savedRowOffered } from '../subscription-proxy.ts';
 import { invalidParams, refused } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
-import { forgetSavedCatalog, readLegacyNativeList, readNativeList, readSavedCatalog, saveCatalog, saveNativeList } from './saved-catalogs.ts';
+import { forgetSavedCatalog, readLegacyNativeList, readNativeList, readSavedCatalog, saveCatalog, saveNativeList, savedCatalogContext } from './saved-catalogs.ts';
 
 /** The synthetic thread a probe process runs under, so the trace shows it like a login. */
 export function probeThreadId(providerId: ProviderId, accountId: AccountId): ThreadId {
@@ -49,11 +49,23 @@ async function probeProvider(
   const proxyModels = await readSubscriptionProxyModels(core, provider);
   if (proxyModels !== null) return probeThroughGateway(core, provider, accountId, isCurrent, cleanups, natives, proxyModels, model);
   try {
-    const native = await probeNative(core, provider, account.id, cleanups, model);
+    const piContext = provider.protocol === 'pi' ? savedCatalogContext(core, provider.id, accountId) : null;
+    const checkCatalog = piContext === null ? undefined : () => {
+      if (piContext.key === savedCatalogContext(core, provider.id, accountId)?.key) return;
+      if (isCurrent()) getDriver('pi').forgetProbes?.({ providerId, accountId });
+      throw refused("pi's models.json changed during discovery; refresh models");
+    };
+    const native = await probeNative(core, provider, account.id, cleanups, model, checkCatalog);
     const { probedAt } = native;
     const models = native.models.map(publicModel);
     core.accounts.require(account.id);
     if (!isCurrent()) throw refused('the provider or account changed during discovery; refresh models');
+    if (piContext !== null) {
+      checkCatalog?.();
+      // Save under the input that was read even if the file changes again after the validation.
+      try { saveCatalog(core, provider.id, accountId, { models, probedAt }, true, piContext.key); }
+      catch (error) { core.log('warn', `saving the ${provider.id} model list: ${logMessageOf(error)}`); }
+    }
     core.bus.emit('providers.probed', { providerId: provider.id, accountId: account.id, models, probedAt });
     return { result: { models, probedAt }, partial: false };
   } catch (error) {
@@ -95,6 +107,7 @@ async function probeNative(
   accountId: AccountId,
   cleanups: Promise<void>[],
   model?: string,
+  checkCatalog?: () => void,
 ): Promise<{ models: ModelInfo[]; probedAt: number }> {
   const account = core.accounts.require(accountId);
   const threadId = probeThreadId(provider.id, account.id);
@@ -115,6 +128,7 @@ async function probeNative(
       catalogThread: core.drafts.catalogThread(provider.id, account.id)
         ?? core.threads.list({}).find(thread => thread.providerId === provider.id && thread.accountId === account.id && core.threads.focus.viewed(thread.id)),
       ...(model === undefined ? {} : { model }),
+      checkCatalog,
       spawnChild: operation.spawnChild,
       killTree: operation.killTree,
       letExit: operation.letExit,
@@ -175,8 +189,9 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     if (saved === null) return null;
     const models = saved.models.filter(row => savedRowOffered(core, provider, row.id));
     // Validation accepts the advertised list while a fresh read is in flight.
-    holdModels(providerId, accountId, models);
-    return { ...saved, models };
+    holdModels(providerId, accountId, models, provider.protocol === 'pi'
+      ? () => saved.context === savedCatalogContext(core, providerId, accountId)?.key : undefined);
+    return { models, probedAt: saved.probedAt };
   }
 
   const probe: ProviderProbe = (params) => {
@@ -210,21 +225,28 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // Settle that change before recording the revision this probe belongs to.
       if (params.providerId === 'muse') await core.quotas.gateway.read();
       const protocol = core.providers.require(params.providerId).protocol;
-      if (params.refresh) refreshProbes(protocol, params.providerId, params.accountId);
+      if (params.refresh) {
+        const piContext = protocol === 'pi' ? savedCatalogContext(core, providerId, accountId)?.key : undefined;
+        refreshProbes(protocol, providerId, accountId, piContext === undefined ? undefined
+          : () => piContext === savedCatalogContext(core, providerId, accountId)?.key);
+      }
       const startedAtRevision = revision;
       const startedAtAccount = accountRevision(params.accountId);
       const isCurrent = () => revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount;
       const read = probeProvider(core, params.providerId, params.accountId, isCurrent, cleanups, natives, params.model);
-      if (params.model === undefined) {
-        void read.then(({ result, partial }) => {
-          if (!isCurrent()) return;
+      return read.then(({ result, partial }) => {
+        if (!isCurrent()) return result;
+        const completePiList = protocol === 'pi' && !partial;
+        if (refresh || completePiList) settleRefresh(providerId, accountId);
+        if (model === undefined || completePiList) {
           answered.set(lane, result.probedAt);
           nextReadAt.set(lane, Date.now() + (partial ? RETRY_CATALOG_MS : STALE_CATALOG_MS));
-        }, () => { if (isCurrent()) nextReadAt.set(lane, Date.now() + RETRY_CATALOG_MS); });
-      }
-      const answer = read.then(({ result }) => result);
-      if (params.refresh) void answer.then(() => settleRefresh(params.providerId, params.accountId), () => undefined);
-      return answer;
+        }
+        return result;
+      }, (error) => {
+        if (model === undefined && isCurrent()) nextReadAt.set(lane, Date.now() + RETRY_CATALOG_MS);
+        throw error;
+      });
     }).finally(() => pending.delete(key));
     pending.set(key, request);
     const settled = request.then(() => undefined, () => undefined).then(() => Promise.all(cleanups)).then(() => undefined, () => undefined);
@@ -239,6 +261,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
   core.bus.onAny((name, payload) => {
     if (name === 'providers.probed') {
       const { providerId, accountId, models, probedAt } = payload as RpcEvents['providers.probed'];
+      // pi saves with the configuration it captured before discovery.
+      if (core.providers.get(providerId)?.protocol === 'pi') return;
       // A failed write costs the next start its instant list, never this answer.
       try { saveCatalog(core, providerId, accountId, { models, probedAt }, true); }
       catch (error) { core.log('warn', `saving the ${providerId} model list: ${logMessageOf(error)}`); }

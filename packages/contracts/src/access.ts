@@ -151,6 +151,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'threads.get',
   'threads.search', // Read-only search of the owner's conversations for the desktop and phone palette.
   'threads.capabilities', // Read-only controls for the conversation already visible; never prepares or probes a runtime.
+  'drafts.images', // Whether a phone draft's images can go, read from files of a project the phone already drafts in; starts nothing.
   'threads.previewAccountSwitch', // A phone confirms model picks for its conversations, including account switches.
   'threads.stats', // Two counts over the conversation the phone already reads in full through threads.get pages.
   // A phone can manage continued prompts in the same thread it can already send to.
@@ -296,7 +297,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'thread.load',
   'thread.progress', // The active turn's progress already visible in thread.updated.
   'turn.started', 'turn.finished',
-  'turn.switched', // The divider of a turn the device already reads, with what its new session was handed.
+  'turn.switched', // An update to the divider of a turn the device already reads.
   'turn.toolCompleted',
   'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated',
   'permission.requested', 'permission.resolved', 'question.asked', 'question.answered',

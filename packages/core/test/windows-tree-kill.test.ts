@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { killJobSubtree, MAX_EARLY_DESCENDANTS, treeKill } from '../src/platform/windows/tree-kill.ts';
+import { captureJobSubtree, killJobSubtree, MAX_EARLY_DESCENDANTS, treeKill } from '../src/platform/windows/tree-kill.ts';
 
 test('the tree kill holds the root from the call until taskkill ended, while the root exits meanwhile', async () => {
   const steps: string[] = [];
@@ -118,6 +118,25 @@ test('a subtree stop refuses a root whose live incarnation is not the recorded o
   const { api, stopped } = fakeJob([{ pid: 100, created: EPOCH + 99n, parent: 1 }], [100]);
   killJobSubtree(api, 1, 100, { root: `${EPOCH + 10n}`, descendants: new Set() });
   expect(stopped).toEqual([]);
+});
+
+test('a captured subtree stops its tool after EOF without reopening the old PID or touching a newer sibling', () => {
+  const processes = [
+    { pid: 100, created: EPOCH + 10n, parent: 1 },
+    { pid: 200, created: EPOCH + 20n, parent: 100 },
+  ];
+  const members = [100, 200];
+  const { api, stopped, opened, closed } = fakeJob(processes, members);
+  const tree = captureJobSubtree(api, 1, 100)!;
+  expect(stopped).toEqual([]);
+  const captured = [...opened];
+  members.splice(0, 1, 300);
+  processes.splice(0, 1, { pid: 300, created: EPOCH + 30n, parent: 1 });
+  tree.stop();
+  tree.release();
+  expect(stopped).toEqual([200, 100]);
+  expect(opened).toEqual(captured);
+  expect([...closed].sort()).toEqual([...captured].sort());
 });
 
 test('without a recorded lineage the subtree stop keeps the live parent edges only', () => {

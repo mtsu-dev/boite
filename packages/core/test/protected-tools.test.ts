@@ -150,6 +150,7 @@ for (const phase of ['root-exit', 'native-drain', 'revoked-drain'] as const) {
       const replacement = procs.protection.install(id, input, () => {}).then(policy => ({policy, error: null}), error => ({policy: null, error}));
       resume.resolve();
       expect(await result).toThrow('captured capability was replaced');
+      await execution.revoke!();
       expect(() => procs.protection.assert(id)).not.toThrow();
       expect(published).toBe(0);
       opening.resolve();

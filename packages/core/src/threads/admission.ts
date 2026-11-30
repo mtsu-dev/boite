@@ -4,7 +4,7 @@ import { assertDriverRunnable } from '../drivers/index.ts';
 import { refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
 import { checkAttachmentArray, checkAttachments } from './inputs.ts';
-import { checkSelection, checkStoredEffort, checkStoredSpeed } from './selection.ts';
+import { checkSelection, checkStoredEffort, checkStoredSpeed, imageInputModel } from './selection.ts';
 
 /** Checks that also apply before returning a receipt for an earlier submission. */
 export function checkTurnInput(core: Core, threadId: ThreadId, prompt: string, attachments: Attachment[], previews: PreviewReference[]): ThreadSummary {
@@ -54,7 +54,7 @@ export function prepareTurnExecution(core: Core, thread: ThreadSummary, attachme
   assertDriverRunnable(provider.protocol, core.providers.summary(provider.id), account, () => core.providers.launcherScriptOnly(provider.id));
   checkStoredEffort(provider, account.id, thread.model, thread.effort);
   checkStoredSpeed(provider, account.id, thread.model, thread.speed ?? null);
-  checkAttachments(attachments, provider);
+  checkAttachments(attachments, provider, () => imageInputModel(core, provider, thread));
   core.sharedAccess.uploads(threadId, attachments);
   return thread;
 }

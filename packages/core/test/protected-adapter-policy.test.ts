@@ -1,19 +1,33 @@
-import {afterEach, expect, test} from 'bun:test';
+import {afterEach, expect, spyOn, test} from 'bun:test';
 import {thrown} from './settle.ts';
-import {existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {startTestCore, waitFor} from './harness.ts';
+import {existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {EventEmitter} from 'node:events';
+import {request} from 'node:http';
+import {PassThrough} from 'node:stream';
 import {sharedExecutionProtection, sharedPermissionSupport} from '../src/contacts/compute-policy.ts';
 import {protectedAcp} from '../src/drivers/acp/protected.ts';
+import * as piProtection from '../src/drivers/pi/protected.ts';
 import {protectedPi} from '../src/drivers/pi/protected.ts';
 import {protectedBridge} from '../src/drivers/protected-bridge.ts';
-import {sessionKey as piKey} from '../src/drivers/pi/mapping.ts';
+import {piModelsFile, sessionKey as piKey} from '../src/drivers/pi/mapping.ts';
+import {PiSession, setPiStopDeadlineForTests} from '../src/drivers/pi/session.ts';
+import {setPiReopenGraceForTests} from '../src/drivers/pi/session-process.ts';
+import {PiTurn} from '../src/drivers/pi/turn.ts';
+import {currentOs} from '../src/paths.ts';
 import {sessionKey as museKey} from '../src/drivers/muse/mapping.ts';
 import {sessionKey as acpKey} from '../src/drivers/acp/session.ts';
 import {SessionControls} from '../src/drivers/acp/controls.ts';
 import type {ClientContext, SessionConfigOption} from '@agentclientprotocol/sdk/unstable';
 import {protectedMuse} from '../src/drivers/muse/protected.ts';
 import type {TurnContext} from '../src/drivers/types.ts';
+import type {SpawnedChild} from '../src/procs.ts';
+import {ProcRegistry} from '../src/procs.ts';
+import {Bus} from '../src/bus.ts';
+import {createPosixPlatform} from '../src/platform/posix.ts';
+import {protectedTools} from '../src/protected-tools.ts';
 
 let bridge: ReturnType<typeof protectedBridge> | undefined;
 afterEach(() => {bridge?.close(); bridge = undefined;});
@@ -112,6 +126,353 @@ test('selected account data cannot execute native config commands or import arbi
     expect(() => {const protectedSession = protectedAcp(ctx, () => null, ['acp']); protectedSession?.close();}).toThrow('execution.acp.provider.custom.npm');
   } finally {rmSync(root, {recursive: true, force: true});}
 });
+
+test.each([
+  {behavior: 'keeps the catalog for a matching copy', matches: true},
+  {behavior: 'discards the catalog for a different copy', matches: false},
+])('a protected pi launch $behavior', async ({matches}) => {
+  const root = mkdtempSync(join(tmpdir(), 'boite-pi-config-copy-'));
+  const file = join(root, 'models.json');
+  const model = 'fixture/team/base';
+  const ctx = context();
+  Object.assign(ctx.thread, {cwd: root, model, effort: null, permissionMode: 'yolo'});
+  ctx.accountEnv = {PI_CODING_AGENT_DIR: root};
+  Object.assign(ctx.provider, {id: 'pi', protocol: 'pi', profiles: {[currentOs()]: {
+    detect: {}, executable: [{kind: 'file', value: process.execPath}], launch: {args: ['--mode', 'rpc']}, isolation: {},
+  }}});
+  const catalogSource = '{\n  // Retain the source fingerprint when the copy normalizes JSON5.\n  marker: "catalog",\n}';
+  const otherSource = '{"marker":"other"}';
+  writeFileSync(file, catalogSource);
+  ctx.catalog = {file: piModelsFile(root), models: [{id: model, name: 'Fixture/team / Base'}]};
+  if (!matches) writeFileSync(file, otherSource);
+  const makeCopy = piProtection.protectedPi;
+  const snapshot = spyOn(piProtection, 'protectedPi').mockImplementation((...args) => {
+    const result = makeCopy(...args);
+    writeFileSync(file, matches ? otherSource : catalogSource);
+    return result;
+  });
+  try {
+    let launch: {args: readonly string[]; models: unknown} | undefined;
+    ctx.spawnChild = (_command, args, options) => {
+      launch = {args, models: JSON.parse(readFileSync(join(options!.env!.PI_CODING_AGENT_DIR!, 'models.json'), 'utf8'))};
+      throw new Error('captured Pi launch');
+    };
+    expect(await thrown(new PiSession('fixture', 0, () => {}).prepare(ctx))).toThrow('captured Pi launch');
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(launch?.models).toEqual({marker: matches ? 'catalog' : 'other'});
+    expect(launch?.args).toContain(model);
+    if (matches) expect(launch?.args).toContain('--provider');
+    else expect(launch?.args).not.toContain('--provider');
+  } finally {
+    snapshot.mockRestore();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test.each(['reopened', 'reopened with a protected tool pending', 'tool drain expired', 'closed after forced exit', 'closed during EOF', 'failed relaunch', 'ordinary close after reopen'] as const)('Pi reopening preserves the process and tool lifecycle: %s', async outcome => {
+  const root = mkdtempSync(join(tmpdir(), 'boite-pi-warm-copy-'));
+  const file = join(root, 'models.json');
+  const ctx = context();
+  const model = {provider: 'fixture/team', id: 'base'};
+  const oldModel = {provider: 'fixture/team', id: 'old'};
+  const ordinary = outcome === 'ordinary close after reopen';
+  const expired = outcome === 'tool drain expired';
+  const pendingCall = outcome === 'reopened with a protected tool pending' || expired;
+  const reopened = outcome === 'reopened' || (pendingCall && !expired) || ordinary;
+  const launches: {child: SpawnedChild; args: string[]; marker: string; exit: () => void}[] = [];
+  const stopped: SpawnedChild[] = [];
+  const toolsStopped: SpawnedChild[] = [];
+  Object.assign(ctx.thread, {cwd: root, model: ordinary ? 'fixture/team/old' : 'fixture/team/base', effort: null, permissionMode: 'yolo'});
+  ctx.account.isolationDir = root;
+  if (ordinary) ctx.protectedExecution = undefined;
+  Object.assign(ctx, {sessionId: null, turn: {}, prompt: 'initial', attachments: [], emit: {
+    startMessage: () => 'synthetic-message', part() {}, complete() {},
+  }});
+  ctx.accountEnv = {PI_CODING_AGENT_DIR: root};
+  ctx.commands = () => {};
+  ctx.continuation = async () => ({prompt: 'carried', attachments: []});
+  Object.assign(ctx.provider, {id: 'pi', protocol: 'pi', profiles: {[currentOs()]: {
+    detect: {}, executable: [{kind: 'file', value: process.execPath}], launch: {args: ['--mode', 'rpc']}, isolation: {},
+  }}});
+  const makeCopy = piProtection.protectedPi;
+  let ready: Promise<Response> | undefined;
+  let oldBridge: ((path: string, body: unknown) => Promise<Response>) | undefined;
+  let oldTool: (() => Promise<Buffer>) | undefined;
+  let toolResponse: Promise<Buffer> | undefined;
+  const toolEntered = Promise.withResolvers<void>();
+  const finishTool = Promise.withResolvers<void>();
+  const toolPublished = Promise.withResolvers<boolean>();
+  const stdout = 'x'.repeat(4 * 1024 * 1024);
+  let revoked = false;
+  if (pendingCall) {
+    ctx.protectedExecution!.check = () => {if (revoked) throw new Error('synthetic capability revoked');};
+    ctx.protectedExecution!.revoke = async () => {revoked = true;};
+    ctx.protectedExecution!.execute = async () => {
+      toolEntered.resolve();
+      await finishTool.promise;
+      toolPublished.resolve(!revoked);
+      ctx.protectedExecution!.check();
+      return {code: 0, stdout, stderr: ''};
+    };
+  }
+  const snapshot = spyOn(piProtection, 'protectedPi').mockImplementation((...args) => {
+    const result = makeCopy(...args);
+    if (!result) return result;
+    if (launches.length === 0 || outcome !== 'failed relaunch') {
+      const post = (path: string, body: unknown) => fetch(result.url + path, {method: 'POST', headers: {authorization: `Bearer ${result.token}`}, body: JSON.stringify(body)});
+      if (launches.length === 0) {
+        oldBridge = post;
+        oldTool = () => new Promise((resolve, reject) => {
+          const call = request(result.url + '/call', {method: 'POST', headers: {authorization: `Bearer ${result.token}`}}, response => {
+            response.pause();
+            const chunks: Buffer[] = [];
+            response.on('data', chunk => chunks.push(chunk));
+            response.on('error', reject);
+            response.on('end', () => {
+              if (!response.complete) return reject(new Error('incomplete protected tool response'));
+              resolve(Buffer.concat(chunks));
+            });
+            setTimeout(() => response.resume(), 100);
+          });
+          call.on('error', reject);
+          call.end(JSON.stringify({name: 'boite_exec', input: {command: 'synthetic', args: []}}));
+        });
+      }
+      ready = post('/ready', {fingerprint: ctx.protectedExecution!.fingerprint});
+    }
+    if (launches.length === 1) writeFileSync(file, '{"marker":"after-copy"}');
+    return result;
+  });
+  ctx.spawnChild = (_command, args, options) => {
+    if (launches.length === 1 && outcome === 'failed relaunch') throw new Error('synthetic launch failure');
+    const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+    const child = Object.assign(new EventEmitter(), {stdin, stdout, stderr, kill: () => false}) as unknown as SpawnedChild;
+    let exited = false;
+    const exit = () => {
+      if (exited) return;
+      exited = true;
+      child.emit('exit', 0);
+      stdin.destroy(); stdout.destroy(); stderr.destroy();
+      child.emit('close', 0);
+    };
+    const admitted = ready ?? Promise.resolve();
+    const running = ordinary && launches.length === 0 ? oldModel : model;
+    stdin.once('finish', () => {
+      if (launches[0]?.child !== child) return;
+      if (outcome === 'closed during EOF' || outcome === 'failed relaunch' || ordinary || pendingCall) {
+        if (outcome === 'closed during EOF') session.close(null);
+        queueMicrotask(exit);
+      }
+    });
+    stdin.on('data', (chunk: Buffer) => {
+      const {id, type} = JSON.parse(chunk.toString());
+      void admitted.then(async () => {
+        if (pendingCall && type === 'prompt' && child === launches[0]?.child) {
+          toolResponse = oldTool!();
+          void toolResponse.catch(() => {});
+          await toolEntered.promise;
+        }
+        const data = type === 'get_state' ? {model: running} : type === 'get_available_models' ? {models: [running]} : {};
+        stdout.write(JSON.stringify({id, type: 'response', command: type, success: true, data}) + '\n');
+      });
+    });
+    const {marker} = JSON.parse(readFileSync(join(ordinary ? root : options!.env!.PI_CODING_AGENT_DIR!, 'models.json'), 'utf8'));
+    launches.push({child, args, marker, exit});
+    return child;
+  };
+  ctx.stopChild = async child => {
+    stopped.push(child);
+    launches.find(launch => launch.child === child)!.exit();
+    if (outcome === 'closed after forced exit' && child === launches[0]?.child) session.close(null);
+  };
+  Object.assign(ctx, {captureChildTree: (child: SpawnedChild) => ({
+    stop: async () => {toolsStopped.push(child);},
+    release() {},
+  })});
+  const killTree = spyOn({stop() {launches.at(-1)?.exit();}}, 'stop');
+  ctx.killTree = killTree;
+  const session = new PiSession('fixture', 60_000, () => {});
+  const select = (marker: string) => {
+    writeFileSync(file, JSON.stringify({marker}));
+    ctx.catalog = {file: piModelsFile(root), models: [{id: ctx.thread.model!, name: 'Fixture/team / Model'}]};
+  };
+  setPiReopenGraceForTests(75);
+  if (expired) setPiStopDeadlineForTests(250);
+  try {
+    select('initial');
+    const first = new PiTurn(ctx);
+    session.attach(first, 60_000);
+    const result = await first.done;
+    expect(result.status).toBe('done');
+    expect(launches).toHaveLength(1);
+
+    if (ordinary) ctx.thread.model = 'fixture/team/base';
+    select('replacement');
+    const next = new PiTurn({...ctx, sessionId: result.sessionId, stopChild: async child => {
+      expect(child).toBe(launches[1]!.child);
+      await ctx.stopChild!(child);
+    }});
+    if (ordinary) {
+      const noteSession = next.noteSession.bind(next);
+      next.noteSession = id => {
+        noteSession(id);
+        if (launches.length === 2) queueMicrotask(() => session.close(null));
+      };
+    }
+    session.attach(next, 60_000);
+    if (pendingCall) {
+      let status = 200;
+      for (let attempt = 0; attempt < 50 && status === 200; attempt++) {
+        const response = await oldBridge!('/ready', {fingerprint: ctx.protectedExecution!.fingerprint}).catch(() => null);
+        status = response?.status ?? 0;
+        if (status === 200) await Bun.sleep(10);
+      }
+      expect(status).not.toBe(200);
+      expect(launches).toHaveLength(1);
+      if (!expired) finishTool.resolve();
+    }
+    if (ordinary) {
+      await next.done;
+      await session.gone;
+      expect(launches).toHaveLength(2);
+      expect(stopped).toEqual([]);
+      expect(toolsStopped).toHaveLength(1);
+      expect(toolsStopped[0]).toBe(launches[0]!.child);
+      expect(killTree).toHaveBeenCalledTimes(1);
+      return;
+    }
+    if (expired) {
+      // The tool finishes after the drain deadline but within the Pi exit grace.
+      await Bun.sleep(350);
+      finishTool.resolve();
+      expect(await toolPublished.promise).toBe(false);
+      expect(await next.done).toMatchObject({status: 'error', error: expect.stringContaining('did not finish its protected tools')});
+      await session.gone;
+      expect(revoked).toBe(true);
+      expect(launches).toHaveLength(1);
+      expect(snapshot).toHaveBeenCalledTimes(1);
+      expect(stopped).toEqual([launches[0]!.child]);
+      expect(await thrown(toolResponse!)).toThrow();
+      return;
+    }
+    if (!reopened) {
+      expect(await next.done).toMatchObject({status: 'error'});
+      await session.gone;
+      expect(launches).toHaveLength(1);
+      expect(snapshot).toHaveBeenCalledTimes(outcome === 'failed relaunch' ? 2 : 1);
+      if (outcome === 'closed after forced exit') expect(stopped).toEqual([launches[0]!.child]);
+      else {
+        expect(toolsStopped).toHaveLength(1);
+        expect(toolsStopped[0]).toBe(launches[0]!.child);
+      }
+      expect(killTree).not.toHaveBeenCalled();
+      return;
+    }
+    expect(await next.done).toMatchObject({status: 'done'});
+    if (pendingCall) {
+      const received = JSON.parse((await toolResponse!).toString());
+      expect(received.success).toBe(true);
+      expect(JSON.parse(received.contentItems[0].text)).toEqual({code: 0, stdout, stderr: ''});
+    }
+    expect(revoked).toBe(false);
+    expect(launches.map(launch => launch.marker)).toEqual(['initial', 'replacement']);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    expect(launches[1]?.args).toContain('--provider');
+    expect(stopped).toEqual(pendingCall ? [] : [launches[0]!.child]);
+    expect(toolsStopped).toEqual([]);
+    expect(killTree).not.toHaveBeenCalled();
+
+    session.close(null);
+    await session.gone;
+    expect(stopped).toEqual((pendingCall ? launches.slice(1) : launches).map(launch => launch.child));
+  } finally {
+    finishTool.resolve();
+    setPiReopenGraceForTests(null);
+    setPiStopDeadlineForTests(null);
+    session.close(null);
+    for (const launch of launches) launch.exit();
+    await session.gone;
+    snapshot.mockRestore();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('losing the protected Pi transport revokes an active command in the tool scope', async () => {
+  const harness = await startTestCore();
+  const ctx = context();
+  const root = join(realpathSync(harness.dataDir), 'project');
+  mkdirSync(root);
+  Object.assign(ctx.thread, {cwd: root, model: null, effort: null, permissionMode: 'yolo'});
+  Object.assign(ctx, {sessionId: null, turn: {}, prompt: 'test', attachments: [], commands() {}, emit: {
+    startMessage: () => 'synthetic-message', part() {}, complete() {},
+  }});
+  ctx.accountEnv = {PI_CODING_AGENT_DIR: root};
+  Object.assign(ctx.provider, {id: 'pi', protocol: 'pi', profiles: {[currentOs()]: {
+    detect: {}, executable: [{kind: 'file', value: process.execPath}], launch: {args: ['--mode', 'rpc']}, isolation: {},
+  }}});
+  const id = ctx.thread.id, bus = new Bus();
+  const started = Promise.withResolvers<number>();
+  bus.onAny((name, payload) => {
+    if (name === 'process.started' && (payload as {threadId: string}).threadId === id) {
+      started.resolve((payload as {pid: number}).pid);
+    }
+  });
+  let published = 0;
+  const platform = createPosixPlatform('linux', null);
+  const procs = new ProcRegistry(harness.core.journal, bus, {...platform,
+    detachedChildren: process.platform !== 'win32',
+    stopChild: process.platform === 'win32' ? (_pid, running, signal) => {if (running()) signal(); return undefined;} : platform.stopChild,
+    protectedExecution: {open: async () => ({
+      launch: (command, args, cwd) => ({command, args, cwd, env: {...process.env}}),
+      flush() {published++; return [];}, close() {},
+    })},
+  });
+  const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+  const control = Object.assign(new EventEmitter(), {stdin, stdout, stderr, kill: () => false}) as unknown as SpawnedChild;
+  const stopControl = async () => {control.emit('exit', 0); control.emit('close', 0);};
+  const session = new PiSession('fixture', 60_000, () => {});
+  const makeCopy = piProtection.protectedPi;
+  let post!: (path: string, body: unknown) => Promise<Response>;
+  let ready!: Promise<Response>;
+  const snapshot = spyOn(piProtection, 'protectedPi').mockImplementation((...args) => {
+    const result = makeCopy(...args)!;
+    post = (path, body) => fetch(result.url + path, {method: 'POST', headers: {authorization: `Bearer ${result.token}`}, body: JSON.stringify(body)});
+    ready = post('/ready', {fingerprint: ctx.protectedExecution!.fingerprint});
+    return result;
+  });
+  const prompting = Promise.withResolvers<void>();
+  stdin.on('data', chunk => {
+    const {id, type} = JSON.parse(String(chunk));
+    if (type === 'prompt') prompting.resolve();
+    else void ready.then(() => stdout.write(JSON.stringify({id, type: 'response', command: type, success: true, data: {}}) + '\n'));
+  });
+  ctx.spawnChild = () => control;
+  ctx.stopChild = stopControl;
+  try {
+    const policy = await procs.protection.install(id, {scope: {kind: 'job', id: 'job', associationId: 'association', grantRevision: 1},
+      checkout: root, credentialPaths: [], executables: [process.execPath], expiresAt: Date.now() + 60_000}, () => {});
+    expect(procs.protection.control(id)).not.toBe(id);
+    ctx.protectedExecution = protectedTools(procs, id, () => {}, () => {});
+    const turn = new PiTurn(ctx);
+    session.attach(turn, 60_000);
+    await prompting.promise;
+    const call = post('/call', {name: 'boite_exec', input: {command: process.execPath, args: ['-e', 'setTimeout(() => {}, 30_000)']}}).catch(() => null);
+    const pid = await started.promise;
+    stdout.end();
+    expect(await turn.done).toMatchObject({status: 'error'});
+    await waitFor(() => procs.liveCount(id) === 0, 1_500);
+    expect(harness.core.journal.listProcesses(id, 10).find(record => record.pid === pid)?.exitedAt).toBeNumber();
+    expect(() => procs.protection.assert(id, policy.capabilityId)).toThrow('revoked');
+    expect(published).toBe(0);
+    await call;
+  } finally {
+    session.close(null);
+    await session.gone;
+    snapshot.mockRestore();
+    await procs.close();
+    await harness.stop();
+  }
+}, 10_000);
 
 test('protected ACP rejects absent, refused and falsely acknowledged native modes', async () => {
   const ctx = context(); ctx.thread.permissionMode = 'plan';

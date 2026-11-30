@@ -10,6 +10,8 @@ import type { PiUsage, ToolView } from './protocol.ts';
  */
 export class PiTurn extends DecidedTurnParts {
   readonly #tools = new ToolCards(this);
+  readonly #settingsReady = Promise.withResolvers<boolean>();
+  readonly settingsReady = this.#settingsReady.promise;
 
   #status: TurnResult['status'] = 'done';
   #error: string | null = null;
@@ -17,6 +19,7 @@ export class PiTurn extends DecidedTurnParts {
 
   /** The pi session id the process was launched with, kept as the thread's. */
   sessionId: string | null;
+  checkpoint?: TurnResult['checkpoint'];
   usage: Usage | null = null;
   /** The prompt cache lifetime of the last request that named one. */
   cacheLife: PromptCacheLife | null = null;
@@ -41,6 +44,10 @@ export class PiTurn extends DecidedTurnParts {
 
   noteSession(sessionId: string): void {
     this.sessionId = sessionId;
+  }
+
+  allowLiveSettings(): void {
+    this.#settingsReady.resolve(!this.isStopped && !this.decided);
   }
 
   /**
@@ -92,11 +99,13 @@ export class PiTurn extends DecidedTurnParts {
     if (this.settled) return;
     this.settled = true;
     this.decided = true;
+    this.#settingsReady.resolve(false);
     this.wake();
     this.decide();
     this.resolve(this.#status, () => ({
       status: this.#status,
       sessionId: this.sessionId,
+      ...(this.#status === 'done' && this.checkpoint ? { checkpoint: this.checkpoint } : {}),
       usage: this.usage,
       error: this.#error ?? undefined,
       ...(this.#diagnosticError === undefined ? {} : { diagnosticError: this.#diagnosticError }),

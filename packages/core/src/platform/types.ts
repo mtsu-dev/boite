@@ -162,6 +162,12 @@ export interface SubtreeLineage {
   descendants: ReadonlySet<string>;
 }
 
+/** A verified snapshot whose members can still be stopped after its root leaves. */
+export interface CapturedProcessTree {
+  stop(): Promise<void> | void;
+  release(): void;
+}
+
 /** OS services used by the shared process registry. No native imports here. */
 /**
  * A mount another process holds on data this core moved aside: a sandbox bound
@@ -223,6 +229,7 @@ export interface ProcessPlatform {
   terminateProcess(threadId: string, pid: number, startedAt?: number | null): boolean;
   /** Stop this assigned root and its live descendants using handles in the same job. */
   terminateSubtree?(threadId: string, pid: number, lineage?: SubtreeLineage): void;
+  captureProcessTree?(threadId: string, pid: number, lineage?: SubtreeLineage): CapturedProcessTree | undefined;
   /** Stop descendants that may have left a POSIX process group, while their root can still identify them. */
   stopDescendants?(threadId: string, pid: number): Promise<void> | undefined;
   /**

@@ -19,7 +19,7 @@ import { processEventDiagnostic } from '../../process-event-diagnostics.ts';
 import { UNNAMED_PROCESS } from '../../process-identity.ts';
 import { listJobPids } from './jobs-packets.ts';
 import { type Kernel32, loadKernel32, loadNtdll, type Ntdll } from './jobs-ffi.ts';
-import { killJobSubtree } from './tree-kill.ts';
+import { captureJobSubtree } from './tree-kill.ts';
 import { cpuPercentForInterval } from '../cpu.ts';
 import { applyCpuCap, applyMemoryLimit, cpuRateOfJob, memoryLimitOfJob as readMemoryLimit,
   OFF_TOTAL_USER_TIME, OFF_TOTAL_KERNEL_TIME, OFF_ACTIVE_PROCESSES, ACCOUNTING_SIZE } from './job-limits.ts';
@@ -350,12 +350,15 @@ export function terminateJobProcess(threadId: string, pid: number): boolean {
   return api.terminateProcess(entry.handle, KILL_EXIT_CODE);
 }
 export function terminateJobSubtree(threadId: string, pid: number, lineage?: SubtreeLineage): void {
+  captureThreadSubtree(threadId, pid, lineage)?.stop();
+}
+export function captureThreadSubtree(threadId: string, pid: number, lineage?: SubtreeLineage) {
   const job = threadJobs.get(threadId);
   if (native === null || !job) return;
   const api = native;
   // Another thread's job holds a separately registered scope, which its own stop ends.
   const foreign = (handle: number) => [...threadJobs].some(([other, { handle: otherJob }]) => other !== threadId && api.inJob(otherJob, handle));
-  killJobSubtree(api, job.handle, pid, lineage, foreign);
+  return captureJobSubtree(api, job.handle, pid, lineage, foreign);
 }
 
 /**

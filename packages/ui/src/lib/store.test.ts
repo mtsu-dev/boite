@@ -16,6 +16,7 @@ import { confirm } from './confirm.svelte';
 import { browserBridge } from './browser-bridge';
 import { rightPanel } from './right-panel.svelte';
 import { readStoredEndpoint, storeEndpoint } from './endpoint';
+import { pendingSwitch } from './switch-notice';
 
 test('opening the drawer starts its shell before a view mounts and shares an in-flight start', async ({ store, client }) => {
   await store.open(store.threads[0]!.id);
@@ -1012,6 +1013,36 @@ test('a streamed delta, message or turn finds the newest item without walking th
     expect(store.openThread.messages).toHaveLength(2001);
     expect(store.openThread.messages.at(-1)!.state).toBe('streaming');
   } finally { store.detach(); client.close(); }
+});
+
+test('prompt confirmation updates the divider and its effort before the turn finishes', async ({ createStore }) => {
+  const { client, store } = createStore();
+  const handlers = new Map<string, (payload: never) => void>();
+  const on = client.on.bind(client);
+  vi.spyOn(client, 'on').mockImplementation(((event: string, handler: (payload: never) => void) => {
+    handlers.set(event, handler);
+    return on(event as never, handler);
+  }) as typeof client.on);
+  store.attach(client);
+  await store.connect();
+  await store.open('t-trace');
+  const opened = store.openThread!;
+  const turn = opened.turns.at(-1)!;
+  const { providerId, accountId, model, speed, sessionId, permissionMode } = opened;
+  const target = { providerId, accountId, model, speed, sessionId, permissionMode, sessionGeneration: 0, selectionVersion: 0 };
+  const to = { providerId, accountId, model, effort: 'medium', speed: speed ?? null, account: 'Fake' };
+  const from = { ...to, accountId: 'old-account', account: 'Old', effort: 'low' };
+  const handover = { session: 'fresh', full: 2, cut: 0, omitted: 0, chars: 500 } as const;
+  const switched = { from, to, handover };
+  store.openThread = { ...opened, effort: 'medium', turns: [{ ...turn, status: 'running', finishedAt: null, execution: { ...target, effort: 'low' } }] };
+  expect(pendingSwitch(store.openThread, opened.id)?.to.effort).toBe('medium');
+
+  handlers.get('turn.switched')!({ threadId: opened.id, turnId: turn.id, switched, effort: 'medium' } as never);
+  expect(store.openThread.turns.at(-1)).toMatchObject({ status: 'running', execution: { effort: 'medium' }, switched });
+  expect(pendingSwitch(store.openThread, opened.id)).toBeNull();
+
+  store.openThread.effort = 'high';
+  expect(pendingSwitch(store.openThread, opened.id)).toMatchObject({ from: { effort: 'medium' }, to: { effort: 'high' } });
 });
 
 test('launching from a child refreshes its team and returns the sibling without another spawn', async ({ createStore }) => {

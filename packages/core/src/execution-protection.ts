@@ -157,9 +157,9 @@ export class ExecutionProtections {
     }
   }
 
-  revoke(threadId: string): Promise<void> {
+  revoke(threadId: string, capabilityId?: string): Promise<void> {
     const lease = this.#bindings.get(threadId);
-    if (!lease) return Promise.resolve();
+    if (!lease || (capabilityId !== undefined && lease.policy.capabilityId !== capabilityId)) return Promise.resolve();
     if (lease.stopping) return lease.stopping;
     processEventDiagnostic('protection.revoke', {threadId, capabilityId: lease.policy.capabilityId, scopeId: lease.policy.scope.id,
       controlId: lease.controlId ?? null, threads: lease.threads.size, helpers: lease.helpers.size});

@@ -213,11 +213,14 @@ export function listen(ctx: StoreContext, client: Client): void {
   });
 
   on('turn.started', (turn) => threads.upsertTurn(turn.threadId, turn));
-  // A running turn's divider gained what its new session was handed; the rest of the turn stays what this client holds.
-  on('turn.switched', ({ threadId, turnId, switched }) => {
+  // Preparation can change the divider while the client is displaying the running turn.
+  on('turn.switched', ({ threadId, turnId, switched, effort }) => {
     for (const thread of threads.threadSnapshots(threadId)) {
       const index = lastIndexById(thread.turns, turnId);
-      if (index >= 0) thread.turns[index] = { ...thread.turns[index]!, switched };
+      if (index < 0) continue;
+      const turn = thread.turns[index]!;
+      const execution = effort === undefined || !turn.execution ? turn.execution : { ...turn.execution, effort };
+      thread.turns[index] = { ...turn, execution, switched: switched ?? undefined };
     }
   });
   // A subscription window crossed the alert set on its account.
