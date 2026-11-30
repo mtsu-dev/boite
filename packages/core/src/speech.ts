@@ -156,7 +156,7 @@ export class SpeechStore {
       const entry = catalogueEntry(id);
       const custom = entry ? null : this.local.models.custom(id);
       // A finished download becomes the model in use: refuse it now rather than after the first recording.
-      if (entry?.backend === 'cohere') cohereLanguage(this.#config.language, undefined);
+      if (this.#config.engine === 'local' && entry?.backend === 'cohere') cohereLanguage(this.#config.language, undefined);
       if (entry) target = { id, spec: catalogueSpec(entry) };
       else if (custom) target = customTarget(custom);
       else throw invalidParams(`speech.model: ${id} is not a model on this core; add it from a link first`);

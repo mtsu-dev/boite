@@ -109,6 +109,9 @@ test('Parakeet and Cohere decode the whole recording in the shared runtime, Cohe
   expect(speech.get().model).toBe('parakeet-v3');
   speech.configure({ ...DEFAULT_SPEECH, engine: 'api', model: 'cohere-transcribe', language: 'ru' });
   expect(speech.get()).toMatchObject({ engine: 'api', model: 'cohere-transcribe', language: 'ru' });
+  // The API engine ignores Cohere's languages: the model may still be fetched for later.
+  speech.install({ model: 'cohere-transcribe' });
+  await waitFor(() => !speech.status().installing);
   speech.configure({ ...DEFAULT_SPEECH, model: 'cohere-transcribe', language: 'ru', modelPath: join(local.root, 'cohere', 'tokens.txt') });
   // Removing Parakeet hands the choice to Cohere, already here: the status says why it cannot dictate.
   speech.configure({ ...DEFAULT_SPEECH, model: 'parakeet-v3', language: 'ru' });
