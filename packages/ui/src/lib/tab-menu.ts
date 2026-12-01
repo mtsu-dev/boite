@@ -8,14 +8,21 @@ import type { Store } from './store.svelte';
 import { ADD_MENTION, addMentionFromPanel, mentionItems, startMentionDrag, type MentionSource } from './composer-mention.svelte';
 
 /** A file tab names its file in the message box (`composer-mention.svelte.ts`); other tabs name nothing. */
-function mentionOf(store: Store, surface: Surface): MentionSource | null {
+function mentionOf(store: Store, surface: Surface): Extract<MentionSource, { kind: 'file' }> | null {
   return surface.kind === 'file' && surface.path ? { kind: 'file', store, path: surface.path } : null;
 }
 
-/** A file tab dragged with the mouse onto the message box. */
+/**
+ * A file tab dragged with the mouse onto the message box. A press on its close
+ * corner stays a click. The tab wears `data-mention-drag`, so a floating
+ * panel's title bar, which moves on a press (`floating-panel.ts`), leaves it
+ * the press; the bar around the tabs and the tabs that name no file still move it.
+ */
 export function dragTab(event: PointerEvent, store: Store, surface: Surface): void {
   const source = mentionOf(store, surface);
-  if (source?.kind === 'file') startMentionDrag(event, store, source, { label: baseName(source.path), kind: 'file' });
+  if (!source || event.pointerType !== 'mouse' || event.button !== 0) return;
+  if (event.target instanceof Element && event.target.closest('button')) return;
+  startMentionDrag(event, store, source, { label: baseName(source.path), kind: 'file' });
 }
 
 /**

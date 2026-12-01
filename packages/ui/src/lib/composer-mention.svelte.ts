@@ -4,6 +4,7 @@ import { AtSign } from '@lucide/svelte';
 import type { MenuItem } from './menu';
 import { touchScreen } from './device';
 import { startPointerDrag, type DragGrip } from './pointer-drag';
+import { rightPanel } from './right-panel.svelte';
 import { strings } from './strings';
 import type { Store } from './store.svelte';
 
@@ -81,17 +82,29 @@ export function addMention(target: Store, source: MentionSource): boolean {
   const text = mentionText(source, target);
   if (key === null || text === null) return false;
   target.insertComposerMention(key, text);
-  if (!touchScreen()) void tick().then(() => document.querySelector<HTMLTextAreaElement>(`[${MENTION_DROP}] [data-testid=composer-input]`)?.focus({ preventScroll: true }));
+  if (!touchScreen()) void tick().then(() => {
+    const field = document.querySelector<HTMLTextAreaElement>(`[${MENTION_DROP}] [data-testid=composer-input]`);
+    const draft = target.composerStates[key];
+    const caret = draft?.selection;
+    if (!field || !draft || !caret) return;
+    // Focus records the field's own caret, which a new value moved to the end: put back the one past the mention.
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(caret.start, caret.end);
+    draft.selection = { ...caret };
+  });
   return true;
 }
 
 /**
- * `addMention` from a side panel's row or tab. A phone's panel covers the
- * conversation: it steps aside so the box with the mention shows, as Back does.
+ * `addMention` from a side panel's row or tab. A panel that covers the
+ * conversation steps aside so the box with the mention shows: a phone's sheet
+ * hides, as Back does, and a desktop panel maximized over the chat leaves the
+ * chat its column again.
  */
 export function addMentionFromPanel(target: Store, source: MentionSource, panel: { hide(): void }): boolean {
   const added = addMention(target, source);
   if (added && window.matchMedia(PHONE_LAYOUT).matches) panel.hide();
+  else if (added) rightPanel.maximized = false;
   return added;
 }
 

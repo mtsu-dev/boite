@@ -161,6 +161,12 @@
   }
   /* The message box while a file or a conversation is on its way (`mentionDropTarget`): the native
      drop's dashed edge says it takes one, and the drop place's fill and ring say it would now. */
+  /* As a thread row's drag (`ThreadCard.svelte`): the hand closes over the whole page, no text gets selected. */
+  :global(html.mention-dragging),
+  :global(html.mention-dragging *) {
+    cursor: grabbing !important;
+    user-select: none;
+  }
   :global(.composer[data-mention-drop][data-mention='awaited']) {
     border-style: dashed;
     border-color: var(--color-edge);

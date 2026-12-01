@@ -2,6 +2,7 @@ import { expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
+import { rightPanel } from '../lib/right-panel.svelte';
 import type { FakeClient } from '../lib/fake-client';
 import { mountOnFake, openWorkbench, query, showMobileThreads, test, waitFor } from '../test/app';
 
@@ -84,19 +85,50 @@ test('a file of the tree joins the message from its menu, from the keyboard and 
   expect(document.activeElement).toBe(input());
 });
 
+/** Puts the box's caret, or a selection, where the user would have left it before turning to the panel. */
+async function caretAt(text: string, start: number, end = start): Promise<void> {
+  await write(text);
+  input().setSelectionRange(start, end);
+  store.composerStates['t-trace']!.selection = { start, end };
+  input().blur();
+}
+
 test('a mention given mid-sentence leaves the caret past its space, so typing goes on as a new word', async () => {
   await openWorkbench();
   store.panel.openFiles();
   await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
-  await write('read next');
-  input().setSelectionRange(4, 4);
-  input().dispatchEvent(new Event('select', { bubbles: true }));
-  store.composerStates['t-trace']!.selection = { start: 4, end: 4 };
-  await pickAdd(query('[data-testid=files-row][data-path="README.md"]'));
+  const readme = () => query('[data-testid=files-row][data-path="README.md"]');
+  const docs = () => query('[data-testid=files-row][data-path="docs"]');
+  await caretAt('read next', 4);
+  await pickAdd(readme());
   await waitFor(() => input().value === 'read @README.md next');
   const after = 'read @README.md '.length;
   await waitFor(() => input().selectionStart === after);
   expect(store.composerStates['t-trace']!.selection).toEqual({ start: after, end: after });
+  // A second one at once, the box focused by the first: it follows the first, not the end.
+  await pickAdd(docs());
+  await waitFor(() => input().value === 'read @README.md @docs next');
+  // Before a line break the mention takes its own space on its line, the caret stays there.
+  await caretAt('check\nnext', 5);
+  await pickAdd(readme());
+  await waitFor(() => input().value === 'check @README.md \nnext');
+  await waitFor(() => input().selectionStart === 'check @README.md '.length);
+  // A selection left in the box is kept: the mention goes after it.
+  await caretAt('read this next', 5, 9);
+  await pickAdd(readme());
+  await waitFor(() => input().value === 'read this @README.md next');
+});
+
+test('a panel maximized over the chat steps back when it gives a mention, so the box with it shows', async () => {
+  await openWorkbench();
+  store.panel.openFiles();
+  await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
+  rightPanel.maximized = true;
+  try {
+    await pickAdd(query('[data-testid=files-row][data-path="README.md"]'));
+    await waitFor(() => input().value === '@README.md ');
+    expect(rightPanel.maximized).toBe(false);
+  } finally { rightPanel.maximized = false; }
 });
 
 test('a conversation with no message box, a finished one, offers no Add to message', async () => {
@@ -145,6 +177,18 @@ test('a drag that ends off the box leaves the message as it was', async () => {
   window.dispatchEvent(pointer('pointerup', 60, 60));
   await waitFor(() => box.dataset.mention === undefined);
   expect(input().value).toBe('keep');
+  // Escape over the box cancels: the release that follows writes nothing.
+  under(() => row);
+  row.dispatchEvent(pointer('pointerdown', 10, 10));
+  window.dispatchEvent(pointer('pointermove', 60, 60));
+  under(() => input());
+  window.dispatchEvent(pointer('pointermove', 400, 500));
+  await waitFor(() => box.dataset.mention === 'armed');
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await waitFor(() => box.dataset.mention === undefined);
+  window.dispatchEvent(pointer('pointerup', 400, 500));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(input().value).toBe('keep');
 });
 
 test('an open file joins the message from its tab, its tab menu and its own button', async () => {
@@ -159,12 +203,34 @@ test('an open file joins the message from its tab, its tab menu and its own butt
   await waitFor(() => input().value === '@docs/panel.md @docs/panel.md ');
   dragOntoComposer(query('[data-testid=panel-tab][data-kind=file]'));
   await waitFor(() => input().value === '@docs/panel.md @docs/panel.md @docs/panel.md ');
+  // A press on its close corner never becomes a drag.
+  dragOntoComposer(query('[data-testid=panel-tab][data-kind=file] [data-testid=panel-tab-close]'));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(input().value).toBe('@docs/panel.md @docs/panel.md @docs/panel.md ');
   // Only a file's tab offers it: the tree's own tab names no file.
   store.panel.openFiles();
   await waitFor(() => document.querySelector('[data-testid=panel-tab][data-kind=files]') !== null);
   openMenuOn(query('[data-testid=panel-tab][data-kind=files]'));
   await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
   expect(document.querySelector(ADD)).toBeNull();
+});
+
+test('a file tab of a floating panel drags its file, not the panel', async () => {
+  await openWorkbench();
+  rightPanel.floating = true;
+  // Who holds the pointer: the drag once (`pointer-drag.ts`); the floating bar takes it too when it starts a move.
+  let held = 0;
+  Object.defineProperty(Element.prototype, 'setPointerCapture', { configurable: true, value() { held++; } });
+  try {
+    store.panel.openFile('docs/panel.md');
+    await waitFor(() => document.querySelector('[data-testid=panel-tab][data-kind=file]') !== null);
+    dragOntoComposer(query('[data-testid=panel-tab][data-kind=file]'));
+    await waitFor(() => input().value === '@docs/panel.md ');
+    expect(held).toBe(1);
+  } finally {
+    rightPanel.floating = false;
+    delete (Element.prototype as { setPointerCapture?: unknown }).setPointerCapture;
+  }
 });
 
 test('another conversation of the list joins the message as its thread address; the open one offers nothing', async () => {
@@ -187,6 +253,29 @@ test('another conversation of the list joins the message as its thread address; 
   await waitFor(() => input().value === `see @${otherId} @${otherId} `);
   expect(store.threads.find(thread => thread.id === otherId)!.projectId).toBe(project);
   expect(workspace.active.openThread?.id).toBe(open);
+});
+
+test('a finished conversation of the list joins the message from its menu and by a drag, and stays put away', async () => {
+  await mountOnFake();
+  await waitFor(() => document.querySelectorAll('[data-testid=thread-row]').length > 1);
+  const open = store.openThread!.id;
+  // An idle conversation of the seed, marked done.
+  const done = store.threads.find(thread => thread.id === 't-trace')!;
+  expect(done.id).not.toBe(open);
+  await store.archive(done.id, true);
+  // Its project's Done counter unfolds the finished rows.
+  const toggle = `[data-testid=project][data-project-id="${done.projectId}"] [data-testid=project-done-toggle]`;
+  await waitFor(() => document.querySelector(`[data-testid=done-thread][data-thread-id="${done.id}"]`) !== null || document.querySelector(toggle) !== null);
+  if (!document.querySelector(`[data-testid=done-thread][data-thread-id="${done.id}"]`)) query<HTMLButtonElement>(toggle).click();
+  const row = () => query(`[data-testid=done-thread][data-thread-id="${done.id}"]`);
+  await waitFor(() => document.querySelector(`[data-testid=done-thread][data-thread-id="${done.id}"]`) !== null);
+  await pickAdd(row());
+  await waitFor(() => input().value === `@${done.id} `);
+  // A drag of the row onto the box: the same, nothing opens and nothing is restored.
+  dragOntoComposer(row());
+  await waitFor(() => input().value === `@${done.id} @${done.id} `);
+  expect(workspace.active.openThread?.id).toBe(open);
+  expect(store.threads.find(thread => thread.id === done.id)?.archived ?? true).toBe(true);
 });
 
 test('a subagent of the panel joins the message as its thread address', async () => {

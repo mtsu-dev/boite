@@ -15,7 +15,7 @@
   import { mobileOverlay } from '../lib/mobile-history';
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { pickThreadAction, threadMenuItems } from '../lib/thread-menu';
-  import { ADD_MENTION } from '../lib/composer-mention.svelte';
+  import { ADD_MENTION, addMention } from '../lib/composer-mention.svelte';
   import { projectMenu } from '../lib/project-menu';
   import type { MenuItem } from '../lib/menu';
   import type { ThreadSummary } from '@boite/contracts';
@@ -267,8 +267,8 @@
   function rowAction(owner: Store, thread: ThreadSummary, action: string, machineId: string) {
     // The conversation named in the message: the phone goes back to the box it was written in.
     if (action === ADD_MENTION) {
-      pickThreadAction(owner, thread, action, { rename: () => {} });
-      return show('chat');
+      if (addMention(workspace.active, { kind: 'thread', store: owner, threadId: thread.id })) show('chat');
+      return;
     }
     pickThreadAction(owner, thread, action, {
       rename: async () => {

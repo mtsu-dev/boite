@@ -421,6 +421,7 @@
           onclick={() => panel.activate(surface.id)}
           onkeydown={(event) => onTabKey(event, surface)}
           onmousedown={(event) => onTabPointerDown(event, surface)}
+          data-mention-drag={surface.kind === 'file' && surface.path ? '' : undefined}
           onpointerdown={(event) => dragTab(event, store, surface)}
           oncontextmenu={(event) => openTabMenu(event, store, panel, surfaces, surface)}
           use:longPress
