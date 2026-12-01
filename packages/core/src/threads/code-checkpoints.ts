@@ -180,10 +180,12 @@ export class CodeCheckpoints {
       const { checkpoint, threadId } = active;
       const signal = active.afterSignal;
       if (!checkpoint.reason) {
+        // Check the Git authority before launching either promise: revocation can throw synchronously.
+        const scope = checkpoint.git ? gitScope(this.#core, threadId) : undefined;
         // HEAD is read beside the snapshot: the turn is over, nothing of its own moves it any more.
         const [after, head] = await Promise.allSettled([
           this.#cachedSnapshot(threadId, checkpoint.root, signal),
-          checkpoint.git ? readHead(this.#core, gitScope(this.#core, threadId), checkpoint.root) : undefined,
+          scope === undefined ? undefined : readHead(this.#core, scope, checkpoint.root),
         ]);
         if (after.status === 'rejected') throw after.reason;
         checkpoint.after = after.value;

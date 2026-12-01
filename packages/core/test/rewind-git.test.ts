@@ -1,10 +1,11 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { CoreClient } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { decodeManifest } from '../src/threads/checkpoint-store.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 let h: TestCore;
 let client: CoreClient;
@@ -219,6 +220,22 @@ test('a new branch on the same commit moves nothing and keeps the rewind', async
   const rewound = await client.call('threads.rewind', { threadId, messageId: await run('new branch, then edit') });
   expect(await read('app.ts')).toBe('initial');
   expect(rewound.files).toEqual({ status: 'restored', count: 1 });
+});
+
+test('revoked Git authority leaves the turn complete and its file rewind unavailable', async () => {
+  const protection = h.core.procs.protection;
+  change = async () => {
+    await writeFile(join(cwd, 'app.ts'), 'agent');
+    expect(await thrown(protection.install(threadId, {
+      scope: { kind: 'letter', id: 'letter', associationId: 'association', grantRevision: 1 },
+      checkout: await realpath(cwd), credentialPaths: [], expiresAt: Date.now() + 60_000,
+    }, () => { throw new Error('test authority was revoked'); }))).toThrow('test authority was revoked');
+  };
+  const messageId = await run('edit before authority is revoked');
+  await protection.release(threadId);
+  const rewound = await client.call('threads.rewind', { threadId, messageId });
+  expect(rewound.files).toEqual({ status: 'unavailable', count: 0, reason: 'execution.scope: captured authority was revoked' });
+  expect(await read('app.ts')).toBe('agent');
 });
 
 test('without a reflog to tell them apart, a commit of the turn counts as Git\'s and stays', async () => {
