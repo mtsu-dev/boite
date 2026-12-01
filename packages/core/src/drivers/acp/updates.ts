@@ -11,7 +11,7 @@ import type {
   SessionNotification,
 } from '@agentclientprotocol/sdk/unstable';
 import { antigravityLaunchKind, isAntigravityAccountUnavailable, isAntigravityQuestion } from '../antigravity.ts';
-import { usdCostOf, type AcpTurn } from './turn.ts';
+import { usdCostOf, type AcpTurn, type BetweenTurns } from './turn.ts';
 
 type Update = SessionNotification['update'];
 type Fields = Record<string, unknown>;
@@ -202,7 +202,8 @@ export function drawUpdate(turn: AcpTurn, update: Update, sessionId = turn.sessi
     case 'usage_update': {
       const cost = usdCostOf(update);
       if (cost !== null) turn.costUsdEquivalent = cost;
-      turn.noteContext(update.used, update.size);
+      // A subagent's session measures its own context, not this thread's.
+      if (ownSession) turn.noteContext(update.used, update.size);
       break;
     }
     case 'plan':
@@ -286,4 +287,19 @@ function pickOption(options: PermissionOption[], decision: 'allow' | 'deny'): st
     if (found !== undefined) return found.optionId;
   }
   return null;
+}
+
+/**
+ * A compaction the agent ends, or the reading it sends, once no turn runs: the
+ * meter goes pending, and the first reading after that is written at once.
+ */
+export function drawBetweenTurns(meter: BetweenTurns, ended: Set<string>, update: Update): void {
+  if (update.sessionUpdate === 'compaction_update' && update.status === 'completed' && !ended.has(update.compactionId)) {
+    ended.add(update.compactionId);
+    meter.pending = true;
+    meter.write({ tokens: 0, window: meter.window, pending: true });
+  } else if (update.sessionUpdate === 'usage_update' && meter.pending && Number.isFinite(update.used) && update.used >= 0) {
+    meter.pending = false;
+    meter.write({ tokens: update.used, window: Number.isFinite(update.size) && update.size > 0 ? update.size : meter.window });
+  }
 }

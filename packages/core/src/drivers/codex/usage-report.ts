@@ -78,8 +78,8 @@ export class CodexUsageReports {
   /**
    * The context reading a usage notification carries, for the meter. Inside a
    * compaction item, Codex's recount of the compacted history is the size the
-   * divider names; a request's usage there (a summary written locally) is the
-   * old context. A late reading from a turn begun before the last compaction
+   * divider names; a request's usage there (a summary written locally) is
+   * billed but measured the old context, so the meter skips it. A late reading from a turn begun before the last compaction
    * still bills that turn, but measured the old conversation: the meter skips it.
    */
   update(params: Record<string, unknown>, current: CodexTurn | null): Omit<ContextUse, 'at'> | null {
@@ -87,7 +87,11 @@ export class CodexUsageReports {
     if (!use) return null;
     if (startedAt !== null && this.#cutAt !== null && startedAt < this.#cutAt) return null;
     const last = (params['tokenUsage'] as { last: CodexTokenUsage }).last;
-    if (current?.compaction && isRecount(last)) current.compaction.reading = use.tokens;
+    if (current?.compaction) {
+      // The summary request is billed above but measured the old context: the meter skips it.
+      if (!isRecount(last)) return null;
+      current.compaction.reading = use.tokens;
+    }
     this.#lastReading = use.tokens;
     return use;
   }

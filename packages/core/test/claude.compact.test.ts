@@ -451,3 +451,18 @@ test('a boundary wait that timed out leaves no waiter for the next entry to wake
   // A wait that ended on its timer is gone: the entry that came after wakes nothing of it.
   expect(cleared.filter(timer => timers.includes(timer))).toEqual([]);
 });
+
+test('a swap mid-turn to a copy that named no size writes the compacted session\'s first reading at once', () => {
+  const readings: number[] = [];
+  const turn = new ClaudeTurn({
+    log: () => undefined, sessionId: 'sess-old', provider: {}, turn: { id: 'trn', startedAt: 1 },
+    thread: { context: { tokens: 150_000, window: 200_000, at: 1 }, sessionGeneration: 0 },
+    emit: { startMessage: () => 'msg', part: () => undefined, delta: () => undefined },
+    context: (use: { tokens: number }) => readings.push(use.tokens),
+  } as unknown as TurnContext);
+  turn.beginSwap({ sessionId: 'sess-copy', tail: 'go on', attachments: [], postTokens: null });
+  turn.takeSwap();
+  turn.handle(sdk({ type: 'assistant', uuid: 'a-1', session_id: 'sess-copy', parent_tool_use_id: null,
+    message: { id: 'm-1', role: 'assistant', content: [], usage: { input_tokens: 30_000, output_tokens: 5 } } }));
+  expect(readings).toEqual([30_000]);
+});

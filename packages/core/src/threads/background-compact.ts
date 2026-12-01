@@ -501,7 +501,8 @@ export class BackgroundCompaction {
     let resumeAt: string | null = checkpoint.entry;
     let result: TurnResult | null = null;
     // What the copy's agent wrote and read, kept from its sink.
-    const seen: { compaction: Extract<MessagePart, { type: 'compaction' }> | null; use: Omit<ContextUse, 'at'> | null } = { compaction: null, use: null };
+    // `use` is the last reading after the cut: one from before it measured the old context, however small.
+    const seen: { compaction: Extract<MessagePart, { type: 'compaction' }> | null; use: Omit<ContextUse, 'at'> | null; window: number | null } = { compaction: null, use: null, window: null };
     // The deadline covers the fork too; past it, whatever the copy reports is thrown away.
     const deadline = setTimeout(() => this.#expire(thread.id, copy), BACKGROUND_COMPACT.timeoutMs);
     deadline.unref?.();
@@ -522,7 +523,10 @@ export class BackgroundCompaction {
         patchTool: () => undefined,
         complete: () => undefined,
       };
-      const ctx = this.#turnContext(thread, key, provider, account, sessionId, resumeAt, sink, reading => { seen.use = reading; });
+      const ctx = this.#turnContext(thread, key, provider, account, sessionId, resumeAt, sink, reading => {
+        seen.window = reading.window ?? seen.window;
+        if (seen.compaction !== null) seen.use = reading;
+      });
       copy.handle = driver.startTurn(ctx);
       result = await copy.handle.done;
     } catch (error) {
@@ -552,7 +556,7 @@ export class BackgroundCompaction {
     // A reading of the compaction request itself is the old context, not the new one.
     const postTokens = done.postTokens ?? (reading !== null && reading.tokens < copy.source.tokens ? reading.tokens : null);
     // The compacted session's transcript ends on these totals, which an agent resuming it restores.
-    copy.ready = { sessionId: made, postTokens, window: reading?.window ?? null, totals: result.agentTotals ?? null };
+    copy.ready = { sessionId: made, postTokens, window: reading?.window ?? seen.window, totals: result.agentTotals ?? null };
     copy.handle = null;
     const current = this.#core.journal.getThread(thread.id);
     const stale = current === null ? 'the thread is gone' : !this.enabled(current) ? 'the setting is off' : this.#stale(current, copy, this.limit(current));

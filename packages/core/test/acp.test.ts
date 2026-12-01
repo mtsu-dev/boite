@@ -1671,6 +1671,37 @@ describe('acp driver', () => {
     expect(readings).toEqual(['pending', 40]);
   });
 
+  test.each(['late-usage', 'idle-compact'])('between turns, a compaction and the reading after it move the meter (%s)', async (directive) => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    const prompt = directive === 'late-usage' ? '[compact-quiet] [late-usage]' : '[usage] [idle-compact]';
+    expect((await (await startTurn(client, threadId, prompt, 20000)).finished).status).toBe('done');
+    const context = () => harness!.core.journal.getThread(threadId)?.context;
+    if (directive === 'late-usage') expect(context()).toMatchObject({ tokens: 0, window: 200, pending: true });
+    else expect(context()?.pending).toBeUndefined();
+    writeFileSync(`${logFile}.later`, 'ready');
+    if (directive === 'idle-compact') {
+      await waitFor(() => fakeLog().includes('idle-compacted'));
+      await waitFor(() => context()?.pending === true);
+      expect(context()).toMatchObject({ tokens: 0, window: 200 });
+      writeFileSync(`${logFile}.later-measure`, 'ready');
+    }
+    await waitFor(() => fakeLog().includes('late-measured'));
+    await waitFor(() => context()?.pending !== true);
+    expect(context()).toMatchObject({ tokens: 70, window: 200 });
+  });
+
+  test('a subagent session\'s reading does not fill the thread\'s pending meter', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    expect((await (await startTurn(client, threadId, '[compact-quiet]', 20000)).finished).status).toBe('done');
+    const { finished } = await startTurn(client, threadId, '[child-usage]', 20000);
+    await waitFor(() => fakeLog().includes('child-measured'));
+    await Bun.sleep(50);
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, pending: true });
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, pending: true });
+  });
+
   test('a compaction left pending by one turn takes the next turn\'s first reading at once', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
     expect((await (await startTurn(client, threadId, '[compact-quiet]', 20000)).finished).status).toBe('done');

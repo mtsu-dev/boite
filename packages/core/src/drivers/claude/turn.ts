@@ -289,7 +289,7 @@ export class ClaudeTurn extends TurnParts {
     this.#answered.clear();
     this.#pendingPromptIds.clear();
     this.#contextTokens = swap.postTokens;
-    this.#awaitingReading = false;
+    this.#awaitingReading = swap.postTokens === null;
     this.#addedChars = 0;
     this.#measuredFor = '';
     this.#usageBefore = this.#usage;

@@ -1009,9 +1009,11 @@ describe('codex driver', () => {
     // Neither the summary request's cost nor the old conversation: nothing measured yet.
     expect(compacted.context).toMatchObject({ tokens: 0, window: 200000, pending: true });
     expect(compacted.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction')).toMatchObject({ postTokens: null });
-    // The gauge empties when the compaction ends; a summary request's larger reading never outlives it.
+    // The gauge empties when the compaction ends; a summary request's reading measured the old context and never shows.
     const compaction = gauge.slice(gauge.indexOf(95000), gauge.indexOf('pending') + 1);
-    expect(compaction).toEqual(mode === 'summary' ? [95000, 98000, 'pending'] : [95000, 'pending']);
+    expect(compaction).toEqual([95000, 'pending']);
+    // That request is still billed to the compaction's turn.
+    if (mode === 'summary') expect(harness!.core.journal.lastTurn(threadId)?.usage?.inputTokens).toBeGreaterThan(0);
     const next = await startTurn(client, threadId, '[usage]');
     expect((await next.finished).status).toBe('done');
     const measured = await client.call('threads.get', { threadId });

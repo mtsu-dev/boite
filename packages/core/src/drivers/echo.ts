@@ -432,7 +432,9 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           // The compacted session goes on from here: the summary, then the tail as its first message.
           if (decision) {
             sessionId = decision.swap.sessionId;
+            // A copy that named no size leaves the meter pending until a later request measures it.
             contextTokens = decision.swap.postTokens ?? COMPACT_POST_TOKENS;
+            measured = decision.swap.postTokens !== null;
           }
         }
         break;

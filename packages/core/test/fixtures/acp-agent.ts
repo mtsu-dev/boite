@@ -79,7 +79,7 @@ import type {
   Usage,
 } from '@agentclientprotocol/sdk/unstable';
 
-const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|usage-held|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
+const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|usage-held|late-usage|idle-compact|child-usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
 /** `[mode-switch <id>]`: the agent changes mode on its own before it answers. */
 const MODE_SWITCH = /\[mode-switch ([\w-]+)\]/g;
 const CHUNKS = 3;
@@ -97,6 +97,9 @@ type Directive =
   | 'compact-usage'
   | 'compact-quiet'
   | 'usage-held'
+  | 'late-usage'
+  | 'idle-compact'
+  | 'child-usage'
   | 'slow'
   | 'internal'
   | 'deaf'
@@ -626,6 +629,31 @@ const app = agent({ name: 'acp-fake' })
           await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
           await send({ sessionUpdate: 'compaction_update', compactionId: 'quiet-compaction', status: 'in_progress' });
           await send({ sessionUpdate: 'compaction_update', compactionId: 'quiet-compaction', status: 'completed' });
+          break;
+        case 'late-usage':
+        case 'idle-compact': {
+          // After the response, once the gate `<log>.later` opens: a compaction
+          // the agent runs between turns (idle-compact), then a reading.
+          const opened = async (name: string) => { while (!existsSync(`${process.env['ACP_FAKE_LOG']}.${name}`)) await Bun.sleep(10); };
+          const idle = directive === 'idle-compact';
+          void (async () => {
+            await opened('later');
+            if (idle) {
+              await send({ sessionUpdate: 'compaction_update', compactionId: 'idle-compaction', status: 'in_progress' });
+              await send({ sessionUpdate: 'compaction_update', compactionId: 'idle-compaction', status: 'completed' });
+              log('idle-compacted');
+              await opened('later-measure');
+            }
+            await send({ sessionUpdate: 'usage_update', used: 70, size: 200 });
+            log('late-measured');
+          })();
+          break;
+        }
+        case 'child-usage':
+          // A subagent's session reports its own, smaller context.
+          await client.notify('session/update', { sessionId: 'child-session', update: { sessionUpdate: 'usage_update', used: 5, size: 200 } });
+          log('child-measured');
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.held`)) await Bun.sleep(10);
           break;
         case 'usage-held': {
           // One reading, then the turn waits for the gate `<log>.held`.

@@ -560,12 +560,14 @@ describe('background compaction', () => {
     } finally { restore(); client.close(); }
   });
 
-  test('a copy whose agent named no size after the cut leaves the meter pending, and starts nothing until a reading comes', async () => {
+  test.each(['nothing', 'a small reading before the cut'])('a copy whose agent named no size after the cut (%s) leaves the meter pending, and starts nothing until a reading comes', async (before) => {
     const copies: string[] = [];
     const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {
       if (!isCopy(ctx)) return echoDriver.startTurn(ctx);
       copies.push(ctx.prompt);
       // An agent that compacts and measures nothing: no size on the divider, no reading after it.
+      // A reading before the cut measured the old context, however small it is.
+      if (before !== 'nothing') ctx.context({ tokens: 1, window: ctx.thread.context?.window ?? null });
       const emit = Object.assign(Object.create(ctx.emit) as typeof ctx.emit, {
         part: (messageId: Parameters<typeof ctx.emit.part>[0], index: number, part: Parameters<typeof ctx.emit.part>[2]) =>
           ctx.emit.part(messageId, index, part.type === 'compaction' ? { ...part, postTokens: null } : part),

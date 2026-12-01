@@ -112,6 +112,9 @@ export function commandsOf(list: AvailableCommand[]): AgentCommand[] {
  * other driver draws them: one text part the chunks append to, one part per
  * tool call, one part per permission question.
  */
+/** The meter between turns: the last turn's writer, its window and whether a compaction left it unmeasured. */
+export interface BetweenTurns { write: TurnContext['context']; window: number | null; pending: boolean }
+
 export class AcpTurn extends TurnParts {
   readonly #tools = new Map<string, ToolEntry>();
   readonly #unannouncedTools = new Set<string>();
@@ -254,6 +257,12 @@ export class AcpTurn extends TurnParts {
     if (this.#compactedWindow === undefined) return;
     this.#compactedWindow = undefined;
     this.ctx.context(this.contextUse);
+  }
+
+  /** The meter as this turn left it, for a compaction or a reading the agent sends once no turn runs. */
+  betweenTurns(): BetweenTurns {
+    const window = this.contextUse?.window ?? this.#compactedWindow ?? this.ctx.thread.context?.window ?? null;
+    return { write: this.ctx.context, window, pending: this.contextUse === null && this.#compactedWindow !== undefined };
   }
 
   /**

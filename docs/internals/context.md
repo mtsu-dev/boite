@@ -65,15 +65,18 @@ reading the agent reports replaces the pending state, written as soon as it
 comes, in the same turn or the next: a turn that starts pending waits for no
 turn end. ACP agents draw no divider: a completed `compaction_update` marks the
 meter pending once per `compactionId` in the session, so a later patch of the
-same compaction (its summary) leaves a newer reading in place. A background
-copy swapped in without a size also leaves the meter pending.
+same compaction (its summary) leaves a newer reading in place. Between turns, a
+completed compaction and the reading after it move the meter the same way,
+and a subagent session's `usage_update` never does. A background
+copy swapped in without a size also leaves the meter pending, even in the
+middle of a turn, and only a reading taken after the copy's cut can size it.
 
 | Agent | Right after a compaction | Then |
 |---|---|---|
 | Claude | `post_tokens` of `compact_boundary`, else pending; the result does not bring the old count back | the next request's `usage`, written at once, from the stream's `message_start` or the `assistant` message, whichever comes first |
-| Codex | the recount Codex sends inside the `contextCompaction` item (`recompute_token_usage`: every component of `last` is 0, only `totalTokens` holds the estimate); pending when none came, since a request's usage there is the summary request, the old context | the next `thread/tokenUsage/updated` of a turn begun after the compaction; a late one from an earlier turn bills that turn only |
+| Codex | the recount Codex sends inside the `contextCompaction` item (`recompute_token_usage`: every component of `last` is 0, only `totalTokens` holds the estimate); pending when none came, since a request's usage there is the summary request, the old context | the next `thread/tokenUsage/updated` of a turn begun after the compaction; a late one from an earlier turn, or the summary request's inside the compaction, is billed only |
 | Muse Code | `tokensAfter` of the completed item, else pending | the next `session/contextUsage` |
-| pi | `estimatedTokensAfter` of `compaction_end` or the `compact` response; pending for a copy Boite's extension swapped in, which carries no estimate | the first assistant answer's usage after it (input, output and both cache counts), in that turn or the next, then `get_session_stats` at the turn's end |
+| pi | `estimatedTokensAfter` of `compaction_end` or the `compact` response; pending for a copy Boite's extension swapped in, which carries no estimate | the first assistant answer's usage after an automatic compaction (input, output and both cache counts), or after any cut that left the meter pending, in that turn or the next; then `get_session_stats` at the turn's end, which also replaces a manual compact's estimate |
 | OpenCode 2 | pending at `session.compaction.ended` | the next `session.step.ended` tokens, written at once |
 | ACP (Antigravity, Grok, other agents) | pending at a completed `compaction_update` | the next `usage_update`, written at once |
 | echo | `[compact]` 300; `[compact-unmeasured]` pending | a later `[tool]` or the next turn |
