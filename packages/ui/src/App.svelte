@@ -87,6 +87,8 @@
   import { contactsShownAnywhere } from './lib/contacts-anywhere';
   import { contactsParts } from './lib/contacts-entry';
   import { isMac } from './lib/keybindings';
+  import { keepScreenOn, openConversationWorks } from './lib/keep-screen-on.svelte';
+  import { mobileChrome } from './lib/mobile-chrome.svelte';
 
   let store = $derived(workspace.active);
   const inShell = desktopShell();
@@ -185,6 +187,8 @@
    */
   const chatCovered = $derived(phoneSettings || (!inShell && narrow.current && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)));
   let documentVisible = $state(!document.hidden);
+  // This device's screen stays lit while the conversation in sight works, the app in front and connected (`lib/keep-screen-on.svelte.ts`).
+  $effect(() => keepScreenOn.want(documentVisible && store.connection === 'ready' && (store.page === 'chat' ? !chatCovered : store.page === 'agents' && (!narrow.current || mobileChrome.detail)) && openConversationWorks(store)));
   // What the first screen does not draw stays out of the first chunk: the right
   // panel and its six surfaces, the palette and the two dialogs were a third of
   // it. Each loads the moment it is asked for, and the rest once the app has

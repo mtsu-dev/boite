@@ -1,0 +1,192 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { flushSync } from 'svelte';
+import {
+  androidScreenLock, conversationWorks, openConversationWorks, KEEP_SCREEN_ON_STORAGE_KEY, KeepScreenOn, readKeepScreenOn, webScreenLock, type ScreenLock
+} from './keep-screen-on.svelte';
+
+afterEach(() => localStorage.clear());
+
+/** A lock that answers each request by hand: `grant` or `refuse` the oldest one waiting. */
+function manualLock() {
+  const waiting: { resolve: (release: () => void) => void; reject: (error: unknown) => void; lost: () => void }[] = [];
+  const calls = { acquired: 0, released: 0, lost: [] as (() => void)[] };
+  const lock: ScreenLock = {
+    acquire: (lost) => new Promise((resolve, reject) => { waiting.push({ resolve, reject, lost }); })
+  };
+  return {
+    lock, calls,
+    pending: () => waiting.length,
+    async grant() {
+      const next = waiting.shift()!;
+      calls.acquired++;
+      calls.lost.push(next.lost);
+      next.resolve(() => { calls.released++; });
+      await Promise.resolve(); await Promise.resolve();
+    },
+    async refuse(name = 'NotAllowedError') {
+      waiting.shift()!.reject(new DOMException('Battery saver is on', name));
+      await Promise.resolve(); await Promise.resolve();
+    }
+  };
+}
+
+test('the setting is off on a fresh device and the choice is kept on it', () => {
+  expect(readKeepScreenOn()).toBe(false);
+  const keep = new KeepScreenOn(manualLock().lock);
+  expect(keep.enabled).toBe(false);
+  keep.set(true);
+  expect(localStorage.getItem(KEEP_SCREEN_ON_STORAGE_KEY)).toBe('on');
+  expect(readKeepScreenOn()).toBe(true);
+  keep.set(false);
+  expect(localStorage.getItem(KEEP_SCREEN_ON_STORAGE_KEY)).toBeNull();
+});
+
+test('off, work holds nothing; on, one hold lasts the whole work and is given back when it ends', async () => {
+  const device = manualLock();
+  const keep = new KeepScreenOn(device.lock);
+  keep.want(true);
+  expect(device.pending()).toBe(0);
+  keep.set(true);
+  expect(device.pending()).toBe(1);
+  await device.grant();
+  expect(keep.state).toBe('held');
+  // Status events come in bursts: the same answer asks nothing more.
+  for (let i = 0; i < 20; i++) keep.want(true);
+  expect(device.pending()).toBe(0);
+  keep.want(false);
+  expect(device.calls.released).toBe(1);
+  expect(keep.state).toBe('off');
+  // The setting turned off mid-work lets go at once too.
+  keep.want(true);
+  await device.grant();
+  keep.set(false);
+  expect(device.calls.released).toBe(2);
+});
+
+test('a refusal (battery saver) is shown, is not retried in a loop, and the next start of work asks again', async () => {
+  const device = manualLock();
+  const keep = new KeepScreenOn(device.lock, true);
+  keep.want(true);
+  await device.refuse();
+  expect(keep.state).toBe('refused');
+  // Still working, still visible: nothing asks again.
+  for (let i = 0; i < 20; i++) keep.want(true);
+  expect(device.pending()).toBe(0);
+  // Work ends: the refusal stays readable in Settings.
+  keep.want(false);
+  expect(keep.state).toBe('refused');
+  // The next work, or the app back in front, asks once more; a grant clears the refusal.
+  keep.want(true);
+  expect(device.pending()).toBe(1);
+  await device.grant();
+  expect(keep.state).toBe('held');
+});
+
+test('a request the page stopped wanting meanwhile is given back the moment it is granted', async () => {
+  const device = manualLock();
+  const keep = new KeepScreenOn(device.lock, true);
+  keep.want(true);
+  keep.want(false);
+  await device.grant();
+  expect(device.calls.released).toBe(1);
+  expect(keep.state).toBe('off');
+  // A refusal that comes after the page stopped wanting is no refusal to show: going to the background refuses too.
+  keep.want(true);
+  keep.want(false);
+  await device.refuse();
+  expect(keep.state).toBe('off');
+});
+
+test('the device letting go (the app in the background) is followed by a new hold on its return, not before', async () => {
+  const device = manualLock();
+  const keep = new KeepScreenOn(device.lock, true);
+  keep.want(true);
+  await device.grant();
+  device.calls.lost[0]!();
+  expect(keep.state).toBe('off');
+  expect(device.pending()).toBe(0);
+  // The page hid then came back with the work still running.
+  keep.want(false);
+  expect(device.calls.released).toBe(0);
+  keep.want(true);
+  expect(device.pending()).toBe(1);
+  await device.grant();
+  expect(keep.state).toBe('held');
+});
+
+test('a hold the device let go before its grant was heard is not counted as held, and is asked again on the next start', async () => {
+  let lost: () => void = () => {};
+  let released = 0;
+  const lock: ScreenLock = { acquire: async (onLost) => { lost = onLost; onLost(); return () => { released++; }; } };
+  const keep = new KeepScreenOn(lock, true);
+  keep.want(true);
+  await Promise.resolve(); await Promise.resolve();
+  expect(keep.state).toBe('off');
+  expect(released).toBe(1);
+  // A late duplicate from that hold changes nothing.
+  lost();
+  keep.want(false);
+  keep.want(true);
+  await Promise.resolve(); await Promise.resolve();
+  expect(released).toBe(2);
+});
+
+test('without a lock on this device the switch is unavailable and nothing is asked', () => {
+  const keep = new KeepScreenOn(null, true);
+  expect(keep.available).toBe(false);
+  keep.want(true);
+  expect(keep.state).toBe('off');
+});
+
+test('the open conversation works while its turn runs or queues, its wake is due, or a child of it works', () => {
+  expect(conversationWorks(null, null)).toBe(false);
+  expect(conversationWorks({ status: 'running' }, null)).toBe(true);
+  expect(conversationWorks({ status: 'queued' }, null)).toBe(true);
+  // A card waiting for the user, or a child that only asks: the user's turn, the screen may sleep.
+  expect(conversationWorks({ status: 'waiting' }, null)).toBe(false);
+  expect(conversationWorks({ status: 'idle' }, { count: 0, asking: 1, since: null })).toBe(false);
+  expect(conversationWorks({ status: 'idle' }, { count: 2, asking: 0, since: 1 })).toBe(true);
+  expect(conversationWorks({ status: 'idle', backgroundWait: { state: 'waiting', since: 1 } } as never, null)).toBe(true);
+  expect(conversationWorks({ status: 'idle' }, null)).toBe(false);
+  expect(conversationWorks({ status: 'error' }, null)).toBe(false);
+  // The Store's merged local and remote children of the open conversation are the ones read.
+  const subagents = vi.fn((id: string) => id === 'parent' ? { count: 1, asking: 0, since: 1 } : null);
+  expect(openConversationWorks({ openThread: { id: 'parent' as never, status: 'idle' }, subagents })).toBe(true);
+  expect(subagents).toHaveBeenCalledWith('parent');
+  expect(openConversationWorks({ openThread: { id: 'other' as never, status: 'idle' }, subagents })).toBe(false);
+  expect(openConversationWorks({ openThread: null, subagents })).toBe(false);
+});
+
+test('the Android app holds the window flag through its bridge, and lets it go', async () => {
+  const keepScreenOn = vi.fn();
+  const release = await androidScreenLock({ keepScreenOn }).acquire(() => {});
+  expect(keepScreenOn).toHaveBeenLastCalledWith(true);
+  release();
+  expect(keepScreenOn).toHaveBeenLastCalledWith(false);
+});
+
+test('a web lock reports the browser letting it go, but not its own release', async () => {
+  const sentinels: EventTarget[] = [];
+  const wakeLock = {
+    request: vi.fn(async () => {
+      const sentinel = Object.assign(new EventTarget(), { released: false, type: 'screen', release: vi.fn(async () => { sentinel.dispatchEvent(new Event('release')); }) });
+      sentinels.push(sentinel);
+      return sentinel;
+    })
+  };
+  const lost = vi.fn();
+  const lock = webScreenLock(wakeLock as unknown as WakeLock);
+  const release = await lock.acquire(lost);
+  expect(wakeLock.request).toHaveBeenCalledWith('screen');
+  release();
+  await Promise.resolve();
+  expect(lost).not.toHaveBeenCalled();
+  await lock.acquire(lost);
+  // The page went hidden: the browser let go by itself.
+  sentinels[1]!.dispatchEvent(new Event('release'));
+  expect(lost).toHaveBeenCalledTimes(1);
+  // A refusal reaches the caller as a rejection.
+  wakeLock.request.mockRejectedValueOnce(new DOMException('battery saver', 'NotAllowedError'));
+  await expect(lock.acquire(lost)).rejects.toThrow('battery saver');
+  flushSync();
+});

@@ -1,0 +1,213 @@
+/**
+ * Keep the screen on while the open conversation works: a switch of this
+ * device, off until turned on (Settings, General, In the conversation). The
+ * machine that runs the agents has its own hold (`packages/core/src/keep-awake.ts`),
+ * which keeps that machine awake but never this screen.
+ *
+ * The app says what it shows (`want`): true while it is in front, connected to
+ * the open conversation's machine, shows that conversation, and the
+ * conversation or one of its delegated agents works (`conversationWorks`).
+ * The hold is taken on the first true and given back on the first false, so a
+ * burst of status events asks nothing more.
+ *
+ * Two locks: the Android app sets its window's keep-screen-on flag through its
+ * bridge (`MainActivity.kt`, `BoiteAndroid.keepScreenOn`), since Android's
+ * WebView grants no screen wake lock; a browser or an installed web app on a
+ * secure page uses the Screen Wake Lock API. The desktop app holds nothing:
+ * its own machine already has the hold above.
+ *
+ * A device may refuse (battery saver, a low battery, a policy): the switch
+ * then says so, and nothing asks again until the app wants the hold anew, when
+ * work starts or the app comes back in front. A browser lets the lock go by
+ * itself when the page hides; it is taken again on the page's return.
+ */
+import type { ThreadId, ThreadSummary, WorkingChildren } from '@boite/contracts';
+import { desktopShell, mobileApp } from './shell-platform';
+
+export const KEEP_SCREEN_ON_STORAGE_KEY = 'boite.keepScreenOn';
+
+/** One way to hold the screen lit: `acquire` resolves with what gives it back, rejects when the device refuses, and calls `lost` when the device lets it go by itself. */
+export interface ScreenLock {
+  acquire(lost: () => void): Promise<() => void>;
+}
+
+/** What `MainActivity.kt` serves as `window.BoiteAndroid`, of which this needs one call. */
+type AndroidBridge = { keepScreenOn?(on: boolean): void };
+
+export function androidScreenLock(bridge: Required<Pick<AndroidBridge, 'keepScreenOn'>>): ScreenLock {
+  return {
+    async acquire() {
+      bridge.keepScreenOn(true);
+      return () => bridge.keepScreenOn(false);
+    }
+  };
+}
+
+export function webScreenLock(wakeLock: WakeLock): ScreenLock {
+  return {
+    async acquire(lost) {
+      const sentinel = await wakeLock.request('screen');
+      let ours = true;
+      sentinel.addEventListener('release', () => {
+        if (!ours) return;
+        ours = false;
+        lost();
+      }, { once: true });
+      return () => {
+        if (!ours) return;
+        ours = false;
+        void sentinel.release().catch(() => {});
+      };
+    }
+  };
+}
+
+/** The lock this device has, or null: the desktop app, an Android app without the bridge, a plain `http:` page or a browser without the API. */
+export function deviceScreenLock(): ScreenLock | null {
+  if (typeof window === 'undefined' || desktopShell()) return null;
+  if (mobileApp()) {
+    const bridge = (window as { BoiteAndroid?: AndroidBridge }).BoiteAndroid;
+    return typeof bridge?.keepScreenOn === 'function' ? androidScreenLock(bridge as Required<AndroidBridge>) : null;
+  }
+  const wakeLock = window.isSecureContext ? navigator.wakeLock : undefined;
+  return typeof wakeLock?.request === 'function' ? webScreenLock(wakeLock) : null;
+}
+
+/**
+ * Whether the open conversation works: its turn runs or waits for a slot, its
+ * wake after background work is due, or one of its delegated agents is at
+ * work. A card or question waiting for the user is the user's turn: the
+ * screen may sleep, as the machine may (`keep-awake.ts`).
+ */
+export function conversationWorks(thread: Pick<ThreadSummary, 'status'> & Partial<Pick<ThreadSummary, 'backgroundWait'>> | null, children: WorkingChildren | null): boolean {
+  if (thread === null) return false;
+  return thread.status === 'running' || thread.status === 'queued' || thread.backgroundWait?.state === 'waiting' || (children?.count ?? 0) > 0;
+}
+
+/** `conversationWorks` for the conversation a machine's Store has open, its delegated agents counted. */
+export function openConversationWorks(store: { readonly openThread: (Pick<ThreadSummary, 'id'> & NonNullable<Parameters<typeof conversationWorks>[0]>) | null; subagents(threadId: ThreadId): WorkingChildren | null }): boolean {
+  const thread = store.openThread;
+  return thread !== null && conversationWorks(thread, store.subagents(thread.id));
+}
+
+/** The stored switch: off when nothing is stored or storage is refused. */
+export function readKeepScreenOn(): boolean {
+  try {
+    return window.localStorage.getItem(KEEP_SCREEN_ON_STORAGE_KEY) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+export type KeepScreenOnState = 'off' | 'held' | 'refused';
+
+export class KeepScreenOn {
+  enabled = $state(false);
+  /** `refused` stays until a later hold succeeds or the switch goes off, so Settings can say why the screen slept. */
+  state = $state<KeepScreenOnState>('off');
+  readonly #lock: ScreenLock | null;
+  #wanted = false;
+  #release: (() => void) | null = null;
+  #asking = false;
+  /** Refused since the app last started wanting the hold: no new request until it wants it anew. */
+  #blocked = false;
+
+  constructor(lock: ScreenLock | null, enabled = false) {
+    this.#lock = lock;
+    this.enabled = enabled;
+  }
+
+  get available(): boolean { return this.#lock !== null; }
+
+  /** Turns the switch on or off on this device; off leaves no key behind. */
+  set(on: boolean): void {
+    this.enabled = on;
+    this.#blocked = false;
+    if (!on && this.state === 'refused') this.state = 'off';
+    try {
+      if (on) window.localStorage.setItem(KEEP_SCREEN_ON_STORAGE_KEY, 'on');
+      else window.localStorage.removeItem(KEEP_SCREEN_ON_STORAGE_KEY);
+    } catch {
+      /* a browser that refuses storage keeps the choice for this session */
+    }
+    this.#apply();
+  }
+
+  /** Reads storage again, after another window of this device wrote it. */
+  load(): void {
+    const on = readKeepScreenOn();
+    if (on !== this.enabled) this.set(on);
+  }
+
+  /** Whether the app shows the open conversation at work, in front and connected; the switch is checked here. */
+  want(wanted: boolean): void {
+    if (wanted === this.#wanted) return;
+    this.#wanted = wanted;
+    // Each new start of wanting may ask once, whatever was refused before.
+    if (wanted) this.#blocked = false;
+    this.#apply();
+  }
+
+  #desired(): boolean {
+    return this.enabled && this.#wanted && this.#lock !== null;
+  }
+
+  #apply(): void {
+    if (!this.#desired()) {
+      this.#giveBack();
+      return;
+    }
+    if (this.#release !== null || this.#asking || this.#blocked) return;
+    this.#asking = true;
+    // This request's own hold: the device may let it go before the grant is heard, or after a newer one replaced it.
+    const attempt: { release: (() => void) | null; lost: boolean } = { release: null, lost: false };
+    this.#lock!.acquire(() => {
+      attempt.lost = true;
+      if (attempt.release === null || this.#release !== attempt.release) return;
+      this.#lost();
+    }).then((release) => {
+      this.#asking = false;
+      if (!this.#desired() || attempt.lost) {
+        release();
+        if (attempt.lost && this.#desired()) this.#lost();
+        else this.#apply();
+        return;
+      }
+      attempt.release = release;
+      this.#release = release;
+      this.state = 'held';
+    }, () => {
+      this.#asking = false;
+      // Refused while still wanted: battery saver or a policy. Refused after the page hid: no news.
+      if (!this.#desired()) {
+        this.#apply();
+        return;
+      }
+      this.#blocked = true;
+      this.state = 'refused';
+    });
+  }
+
+  /** The device let go: the page hid, or the system took it back. The next start of wanting asks again, never this one in a loop. */
+  #lost(): void {
+    this.#release = null;
+    this.#blocked = true;
+    this.state = 'off';
+  }
+
+  #giveBack(): void {
+    const release = this.#release;
+    this.#release = null;
+    if (this.state === 'held') this.state = 'off';
+    release?.();
+  }
+}
+
+export const keepScreenOn = new KeepScreenOn(deviceScreenLock(), readKeepScreenOn());
+
+// Switched in another window of this device: the switch and the hold follow.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === KEEP_SCREEN_ON_STORAGE_KEY || event.key === null) keepScreenOn.load();
+  });
+}

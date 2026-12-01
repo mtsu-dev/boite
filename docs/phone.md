@@ -79,6 +79,15 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 - Pictures shrink to 2000 px on the long edge before they leave the phone.
 - In the [agent's browser](browser.md), press Show, tap to click, drag to
   scroll and type in the field below the preview.
+- Settings, General, In the conversation, Keep the screen on keeps the phone's
+  screen lit while the conversation you look at, or one of its agents, works.
+  It is off by default and set on each phone. The screen may turn off again
+  when the work ends, when the conversation waits for your answer, when Boite
+  goes to the background or loses its machine; it comes back on when you return
+  to work still running. The Android app holds it itself; the web app needs
+  HTTPS and a browser with the Screen Wake Lock API (Safari 18.4 for a Home
+  Screen app). If the phone refuses, often under battery saver, the switch says
+  so and Boite asks again at the next start of work.
 
 Open the three-dot menu to move a conversation when it offers Move. Its plan
 appears in the chat. On a phone connected as the owner, Settings includes
