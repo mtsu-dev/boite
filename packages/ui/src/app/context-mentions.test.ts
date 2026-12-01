@@ -83,6 +83,21 @@ test('a file of the tree joins the message from its menu, from the keyboard and 
   expect(document.activeElement).toBe(input());
 });
 
+test('a mention given mid-sentence leaves the caret past its space, so typing goes on as a new word', async () => {
+  await openWorkbench();
+  store.panel.openFiles();
+  await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
+  await write('read next');
+  input().setSelectionRange(4, 4);
+  input().dispatchEvent(new Event('select', { bubbles: true }));
+  store.composerStates['t-trace']!.selection = { start: 4, end: 4 };
+  await pickAdd(query('[data-testid=files-row][data-path="README.md"]'));
+  await waitFor(() => input().value === 'read @README.md next');
+  const after = 'read @README.md '.length;
+  await waitFor(() => input().selectionStart === after);
+  expect(store.composerStates['t-trace']!.selection).toEqual({ start: after, end: after });
+});
+
 test('a drag that ends off the box leaves the message as it was', async () => {
   await openWorkbench();
   store.panel.openFiles();

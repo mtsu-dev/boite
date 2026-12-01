@@ -256,7 +256,7 @@ export class Composer {
    * A mention given from outside the box (`lib/composer-mention.svelte.ts`):
    * `token` in place of the selection, or at the end when the box never had
    * one, a space before it when a word ends there and one after it, as the `@`
-   * menu's pick writes it. One undo step; the box puts its caret after it.
+   * menu's pick writes it. One undo step; the box puts its caret after that space.
    */
   insertComposerMention(key: string, token: string): void {
     this.composerStates[key] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
@@ -269,7 +269,9 @@ export class Composer {
     const piece = lead + token + tail;
     checkpoint(draft);
     this.editComposerText(key, text.slice(0, start) + piece + text.slice(end), false, { start, end });
-    const caret = start + piece.length;
+    // Past the space that ends the mention, the text's own when it had one: a caret on the
+    // mention's last letter would reopen the `@` menu and glue the next word to the path.
+    const caret = start + piece.length + (tail === '' ? 1 : 0);
     draft.selection = { start: caret, end: caret };
     draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
   }
