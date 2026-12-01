@@ -181,6 +181,11 @@ function headStart(ms: number, signal: AbortSignal): Promise<void> {
 interface Route {
   url: string;
   relayed: boolean;
+  /**
+   * With a relay route, the probe of the member's own addresses, still running: a member that accepts the
+   * probe may still fail to reach the machine once the hello comes, and these addresses then get their turn.
+   */
+  direct?: Promise<string | null>;
 }
 
 /**
@@ -662,39 +667,40 @@ export class GroupLinks {
 
   /**
    * The first route to a member that answers. Its own addresses are tried first; the members that carry it
-   * join `RELAY_HEAD_START_MS` later, or at once when those addresses all failed sooner or there are none. The
-   * probes still running once one answered are called off. A probe spends nothing: the ticket or the device
-   * key goes only to the route that won, after the rosters are checked again.
+   * join `RELAY_HEAD_START_MS` later, or at once when those addresses all failed sooner or there are none.
+   * The relay probes still running once a route answered are called off; the probe of its own addresses
+   * runs on behind a relay route that won (`Route.direct`) until `held` is aborted. A probe spends nothing:
+   * the ticket or the device key goes only to the route taken, after the rosters are checked again.
    */
-  async #route(addresses: string[], relays: string[]): Promise<Route | null> {
+  async #route(addresses: string[], relays: string[], held: AbortSignal): Promise<Route | null> {
     if (addresses.length === 0 && relays.length === 0) return null;
-    const over = new AbortController();
-    const probe = async (urls: string[], relayed: boolean): Promise<Route> => {
-      const url = await this.#reach(urls, over.signal);
+    const relayOff = new AbortController();
+    const probe = async (urls: string[], signal: AbortSignal): Promise<string> => {
+      const url = await this.#reach(urls, signal);
       if (url === null) throw new Error('unreachable');
-      return { url, relayed };
+      return url;
     };
+    const direct = addresses.length === 0 ? null : probe(addresses, held);
     const tries: Promise<Route>[] = [];
-    const direct = addresses.length === 0 ? null : probe(addresses, false);
-    if (direct !== null) tries.push(direct);
+    if (direct !== null) tries.push(direct.then((url) => ({ url, relayed: false })));
     if (relays.length > 0) {
-      const carried = (async (): Promise<Route> => {
+      tries.push((async (): Promise<Route> => {
         if (direct !== null) {
           // Waits out the head start, unless every own address failed before it: then there is nothing to wait for.
           const failed = direct.then(() => new Promise<never>(() => {}), () => undefined);
-          await Promise.race([headStart(RELAY_HEAD_START_MS, over.signal), failed]);
+          await Promise.race([headStart(RELAY_HEAD_START_MS, relayOff.signal), failed]);
         }
-        if (over.signal.aborted) throw new Error('called off');
-        return probe(relays, true);
-      })();
-      tries.push(carried);
+        if (relayOff.signal.aborted) throw new Error('called off');
+        return { url: await probe(relays, relayOff.signal), relayed: true };
+      })());
     }
     try {
-      return await Promise.any(tries);
+      const route = await Promise.any(tries);
+      return route.relayed && direct !== null ? { ...route, direct: direct.catch(() => null) } : route;
     } catch {
       return null;
     } finally {
-      over.abort();
+      relayOff.abort();
     }
   }
 
@@ -711,78 +717,94 @@ export class GroupLinks {
     let unreached = false;
     // Whether the member is now reached, or is another machine's to reach: the next attempt then waits only the minute.
     let settled = false;
+    // Called off once the attempt ends: the probe of its own addresses that kept running behind a relay route.
+    const held = new AbortController();
+    /**
+     * Takes the member at `url`, through the member at `relay` when that is set. False when this route failed and
+     * another one may not: the member that carried the probe could not reach the machine, say, or the key or the ticket was refused.
+     */
+    const take = async (url: string, relay: string | null): Promise<boolean> => {
+      try {
+        // The ticket comes from the member that carries the client, which is one of the anchors.
+        const via = relay === null ? anchor : this.workspace.machines.find((machine) => groupRelayUrl(machine.store.endpointUrl ?? '', coreId) === relay) ?? anchor;
+        const client = via.store.client;
+        const groupId = via.store.group?.id;
+        if (client === null || groupId === undefined) return false;
+        // The rosters may have changed while the address was tried: it must still be one every hand-paired machine allows.
+        if (relay === null ? !this.#allowed(coreId, groupId).includes(url) : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url)) {
+          moved = true;
+          return true;
+        }
+        const sitting = this.workspace.machines.find((machine) => machine.id === withoutTrailingSlashes(url));
+        // Once the machine is in at `url`, the way it was held by goes, unless that was this very address.
+        const letGo = async (): Promise<void> => {
+          if (upgrade !== undefined && upgrade.id !== withoutTrailingSlashes(url) && this.workspace.machines.includes(upgrade)) await this.#drop(upgrade, false);
+        };
+        const signedVia = signsFor(via.id) !== undefined;
+        // A device of the group signs its own way in: no ticket, nothing a member hands over. The machine
+        // already at that address is taken over when it holds no key of its own there, the page's own core
+        // waiting to be paired included; one this device holds a key for stays as it is.
+        // So does a device that saved this very machine under its key at a route that led nowhere, whatever opened the machine that vouches.
+        if (signedVia || (upgrade !== undefined && signsFor(upgrade.id) === coreId)) {
+          if (sitting !== undefined && sitting.coreId !== coreId && this.#holdsKey(sitting) && signsFor(sitting.id) !== coreId) {
+            state = null;
+            settled = true;
+            return true;
+          }
+          // Written where the key is read back: an older admission's mark on that address would hide it.
+          setDropped(url, null);
+          if (await this.workspace.add({ url, token: '', signs: coreId }, core.name, true)) {
+            state = null;
+            settled = true;
+            await letGo();
+            return true;
+          }
+          // Its key no longer opens the machine and the one that vouches was paired another way: that one can still ask for a ticket.
+          if (signedVia) return false;
+        }
+        // A machine paired by hand already sits at that address: it is that machine's to reach, with the key it has.
+        if (sitting !== undefined && sitting.coreId !== coreId) {
+          state = null;
+          settled = true;
+          return true;
+        }
+        // Asked for last: a ticket is good for a minute and for one socket.
+        // The ticket names this address: the member refuses one made for an address it no longer gives.
+        // Through a member, the ticket names an address of the machine that member reaches it at, which it chooses.
+        const { ticket } = await client.call('group.ticket', relay === null ? { coreId, url } : { coreId });
+        // Asked again now that the ticket is here: the next line sends it.
+        if (relay === null ? !this.#allowed(coreId, groupId).includes(url) : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url)) {
+          moved = true;
+          return true;
+        }
+        if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true)) {
+          state = null;
+          settled = true;
+          // A direct route found for a machine a member carried: the carried one goes once the direct one is in, never before.
+          await letGo();
+          return true;
+        }
+        return false;
+      } catch {
+        // The machine that vouches went away, or the member refused: the next pass asks again.
+        return false;
+      }
+    };
     try {
       // Directly when an address answers in time, else through the first member that does, whichever answers first.
-      const route = await this.#route(addresses, relays);
-      const url = route?.url ?? null;
-      const relay = route?.relayed === true ? route.url : null;
-      if (url === null) {
+      const route = await this.#route(addresses, relays, held.signal);
+      if (route === null) {
         if (addresses.length === 0 && relays.length === 0) {
           if (!carried) state = 'insecure';
         } else unreached = true;
         return;
       }
-      // The ticket comes from the member that carries the client, which is one of the anchors.
-      const via = relay === null ? anchor : this.workspace.machines.find((machine) => groupRelayUrl(machine.store.endpointUrl ?? '', coreId) === relay) ?? anchor;
-      const client = via.store.client;
-      const groupId = via.store.group?.id;
-      if (client === null || groupId === undefined) return;
-      // The rosters may have changed while the address was tried: it must still be one every hand-paired machine allows.
-      if (relay === null ? !this.#allowed(coreId, groupId).includes(url) : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url)) {
-        moved = true;
-        return;
-      }
-      const sitting = this.workspace.machines.find((machine) => machine.id === withoutTrailingSlashes(url));
-      // Once the machine is in at `url`, the way it was held by goes, unless that was this very address.
-      const letGo = async (): Promise<void> => {
-        if (upgrade !== undefined && upgrade.id !== withoutTrailingSlashes(url) && this.workspace.machines.includes(upgrade)) await this.#drop(upgrade, false);
-      };
-      const signedVia = signsFor(via.id) !== undefined;
-      // A device of the group signs its own way in: no ticket, nothing a member hands over. The machine
-      // already at that address is taken over when it holds no key of its own there, the page's own core
-      // waiting to be paired included; one this device holds a key for stays as it is.
-      // So does a device that saved this very machine under its key at a route that led nowhere, whatever opened the machine that vouches.
-      if (signedVia || (upgrade !== undefined && signsFor(upgrade.id) === coreId)) {
-        if (sitting !== undefined && sitting.coreId !== coreId && this.#holdsKey(sitting) && signsFor(sitting.id) !== coreId) {
-          state = null;
-          settled = true;
-          return;
-        }
-        // Written where the key is read back: an older admission's mark on that address would hide it.
-        setDropped(url, null);
-        if (await this.workspace.add({ url, token: '', signs: coreId }, core.name, true)) {
-          state = null;
-          settled = true;
-          await letGo();
-          return;
-        }
-        // Its key no longer opens the machine and the one that vouches was paired another way: that one can still ask for a ticket.
-        if (signedVia) return;
-      }
-      // A machine paired by hand already sits at that address: it is that machine's to reach, with the key it has.
-      if (sitting !== undefined && sitting.coreId !== coreId) {
-        state = null;
-        settled = true;
-        return;
-      }
-      // Asked for last: a ticket is good for a minute and for one socket.
-      // The ticket names this address: the member refuses one made for an address it no longer gives.
-      // Through a member, the ticket names an address of the machine that member reaches it at, which it chooses.
-      const { ticket } = await client.call('group.ticket', relay === null ? { coreId, url } : { coreId });
-      // Asked again now that the ticket is here: the next line sends it.
-      if (relay === null ? !this.#allowed(coreId, groupId).includes(url) : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url)) {
-        moved = true;
-        return;
-      }
-      if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true)) {
-        state = null;
-        settled = true;
-        // A direct route found for a machine a member carried: the carried one goes once the direct one is in, never before.
-        await letGo();
-      }
-    } catch {
-      // The machine that vouches went away, or the member refused: the next pass asks again.
+      if (await take(route.url, route.relayed ? route.url : null)) return;
+      // The member that carried the probe could not take the client there: its own addresses, should one answer, get their turn.
+      const direct = route.direct === undefined ? null : await route.direct;
+      if (direct !== null) await take(direct, null);
     } finally {
+      held.abort();
       this.#running.delete(coreId);
       if (unreached) this.#unreached.add(coreId);
       else this.#unreached.delete(coreId);

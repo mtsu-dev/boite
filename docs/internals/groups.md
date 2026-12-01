@@ -300,9 +300,13 @@ to. 1.2 seconds later, or at once when none is usable or every one has
 already failed, it also tries `<member>/group/relay/<core id>/rpc` on every
 machine its own key opens or it was paired with by hand that lists that
 member. The first route that answers wins, its own address or a relay, and
-the probes still running are closed. A probe only opens a socket: no hello,
-so a relaying machine dials nothing, and the ticket or the device's signature
-goes to the winning route alone, once the rosters are checked again. A member
+the relay probes still running are closed. A probe only opens a socket: no
+hello, so a relaying machine dials nothing, and the ticket or the device's
+signature goes to the winning route alone, once the rosters are checked again.
+A relaying machine that answers the probe may still fail to reach the member
+once the hello comes: the probe of the member's own addresses runs on behind a
+relay that won, and when the relay fails, an address of those that answers is
+taken with a ticket of its own. A member
 whose own addresses are blackholed is carried about 1.2 seconds in, instead of
 after the 4 seconds those addresses take to give up. Its `hello` names, in
 `relay`, its credential for the relaying machine: a device's signature for that

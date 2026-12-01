@@ -870,6 +870,41 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(added.map((entry) => entry.endpoint.url)).toEqual([DIRECT]);
   }));
 
+  it('goes to its own address when the member that answered the probe cannot take the client there', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { stub, workspace: ws, added } = workspace([a]);
+    // The carrier accepts the probe's socket, then answers the hello Unavailable: it cannot reach the member.
+    stub.add.mockImplementation(async (endpoint: Endpoint) => {
+      added.push({ endpoint, label: 'B', quiet: true });
+      return endpoint.url !== RELAY;
+    });
+    const { reach, calledOff } = racing({ direct: [1500, DIRECT], relay: [50, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+    // Its own addresses kept their probe: the one that answers is taken, with a ticket of its own.
+    await vi.advanceTimersByTimeAsync(250);
+    expect(storeOf(a).client!.call.mock.calls).toEqual([['group.ticket', { coreId: 'b' }], ['group.ticket', { coreId: 'b', url: DIRECT }]]);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY, DIRECT]);
+    expect(links.states).toEqual({});
+    expect(calledOff).toEqual([]);
+
+    // With none of its own answering either, the attempt ends once their probe gives up, having spent the relay's ticket alone.
+    const c = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { stub: none, workspace: other } = workspace([c]);
+    none.add.mockResolvedValue(false);
+    const quiet = racing({ direct: [4000, null], relay: [50, RELAY] });
+    const failing = new GroupLinks(other, { reach: quiet.reach, secure: () => false, now: () => Date.now() });
+    await failing.reconcile();
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(failing.states).toEqual({ b: 'connecting' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(failing.states).toEqual({ b: 'unreachable' });
+    expect(storeOf(c).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
+    expect(none.add).toHaveBeenCalledTimes(1);
+  }));
+
   it('keeps waiting on its own addresses when the carrying members fail, and is unreachable only once every route did', () => race(async () => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     const { workspace: ws, added } = workspace([a]);
