@@ -70,6 +70,24 @@ test('a rewind beside another working agent says the files were left as they are
   expect(store.error).toBe(strings.composer.filesBusy);
 });
 
+test('a rewind says nothing of files only a Git pull changed, and names those another edit changed too', async ({ ready }) => {
+  const { store, client } = await ready();
+  const [kept, edited] = await twoTurns(client, 't-trace');
+  await store.open('t-trace');
+  const call = client.call.bind(client);
+  let git = { kept: 3, refused: 0, refusedPaths: [] as string[] };
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    const result = await call(method, params);
+    if (method === 'threads.rewind') return { ...result as object, files: { status: 'restored', count: 2, git } } as typeof result;
+    return result;
+  });
+  await store.rewind(edited);
+  expect(store.error).toBeNull();
+  git = { kept: 1, refused: 5, refusedPaths: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'] };
+  await store.rewind(kept);
+  expect(store.error).toBe(strings.composer.filesGitRefusedMany.replace('{count}', '5').replace('{paths}', `a.ts, b.ts, c.ts ${strings.composer.filesGitMore.replace('{count}', '2')}`));
+});
+
 test('the fake forks a copy that leaves the source whole', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const [kept] = await twoTurns(client, 't-trace');
