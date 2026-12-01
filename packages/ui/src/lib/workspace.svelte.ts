@@ -810,8 +810,8 @@ export class Workspace {
     return true;
   }
 
-  /** Resolve the authenticated core identity before using a machine-scoped thread id. */
-  async openAgentThread(owner: Store, self: AgentAddress, address: AgentAddress): Promise<void> {
+  /** Resolve the authenticated core identity before using a machine-scoped thread id. `woken`: a member the same click already woke. */
+  async openAgentThread(owner: Store, self: AgentAddress, address: AgentAddress, woken?: string): Promise<void> {
     const generation = ++this.#generation;
     const lifecycle = this.#lifecycle;
     const active = this.active;
@@ -831,7 +831,7 @@ export class Workspace {
       target = identities.find(identity => identity?.coreId === address.coreId)?.store;
     }
     if (!target) {
-      this.groups.retry(address.coreId);
+      if (address.coreId !== woken) this.groups.retry(address.coreId);
       owner.error = strings.coordination.machineNotConnected;
       return;
     }

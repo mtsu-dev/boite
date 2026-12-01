@@ -982,7 +982,32 @@ test('thread links prefer their owner and preserve explicit machine identity', a
     : call(method, params as never));
   const opened = vi.spyOn(w, 'openAgentThread').mockResolvedValue();
   await w.openThreadLink(a, id, 'far-pc', contact.threadId);
-  expect(opened).toHaveBeenCalledWith(a, self, contact);
+  expect(opened).toHaveBeenCalledWith(a, self, contact, undefined);
+});
+
+test.each([
+  ['the same member', true],
+  ['another member', false],
+] as const)('a coordinated thread link that resolves to %s wakes each member once, the probe done before the directory answered', async (_name, same) => {
+  const { w, a } = await setup();
+  const id = a.threads[0]!.id;
+  await w.select(a, id);
+  const far = 'f'.repeat(64), other = 'e'.repeat(64);
+  w.machines = [...w.machines, { id: 'far', label: 'Far PC', store: new Store(), coreId: far }];
+  const self = { coreId: (await a.coordinationIdentity()).coreId, threadId: id };
+  const contact = { coreId: same ? far : other, threadId: 'thr_faraway000000000000', machine: 'Far PC' };
+  const retry = vi.spyOn(w.groups, 'retry').mockImplementation(() => undefined);
+  const call = a.client!.call.bind(a.client!);
+  vi.spyOn(a.client!, 'call').mockImplementation(async (method, params) => {
+    // The targeted probe has already answered nothing by the time the directory does.
+    if (method === 'collaboration.directory') expect(retry).toHaveBeenCalledTimes(1);
+    return method === 'collaboration.get' ? { self } as never
+      : method === 'collaboration.directory' ? { agents: [contact], unavailable: [] } as never
+      : call(method, params as never);
+  });
+  await w.openThreadLink(a, id, 'far-pc', contact.threadId);
+  expect(retry.mock.calls).toEqual(same ? [[far]] : [[far], [other]]);
+  expect(a.error).toBe('Connect to this machine in Settings to open its thread.');
 });
 
 test('an unconnected core never opens a coincident local thread id', async () => {

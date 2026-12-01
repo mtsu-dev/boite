@@ -555,14 +555,25 @@ holds no key for, it finds an address that answers and connects. A member
 none of whose addresses or relays answers is probed again every 30 seconds
 for 10 minutes, every 2 minutes until 6 hours, every 5 minutes until 8 hours,
 and every 10 minutes after that. Those rounds spend no tickets. A network
-change or a return to the foreground resets the schedule and probes now.
-Opening a member or one of its threads, an advancing last-seen timestamp from
-another member, a changed route or a relayed notification does the same for
-that member. An attempt that reached the member and then failed is tried
-again a minute later, then after 2, 4, 8 and at most 15 minutes. That wait goes
-back to a minute when the roster gives the member other addresses, and the
-next try comes at once when the network changes or the hidden page is shown;
-nothing is tried by the clock while the page is hidden. A device signs
+change, the hidden page shown, or its window focused again after another app
+had the focus restarts that schedule and probes now; focus moving into one of
+the page's own frames does not. Opening a member or one of its threads, an
+advancing last-seen timestamp from another member, a relayed notification or
+a new set of routes (the same routes reordered is not one) does the same for
+that member while nothing connects it. A probe still waiting is repeated as
+soon as it answers nothing after a network change, a new set of routes or a
+return to the foreground; other requests join it, and one click wakes a member
+once. A member a relay already carries is looked for at its own addresses
+every 30 seconds, outside that schedule. Reconnect on a member being looked
+for leaves it to this search; while the search cannot run, the saved
+connection reconnects as usual unless a drop mark or a current roster refuses
+that route. An attempt that reached the member and then failed is tried again
+a minute later, then after 2, 4, 8 and at most 15 minutes. A new set of routes
+starts that wait over from a minute, and so do a network change and the hidden
+page shown, which also try at once. Window focus, opening the member, a sign
+of its life and a relayed notification leave the wait in force, even when they
+come while a probe runs and the member then answers. Nothing is tried by the
+clock while the page is hidden. A device signs
 its own way in there and is done: what a member lists is all it needs, and a
 machine its key opens that another one of the group no longer lists leaves its
 list. A machine out of every group says so, to `group.get` or on the hello it

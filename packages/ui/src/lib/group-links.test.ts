@@ -5,7 +5,7 @@ import { deviceKey } from './device-key';
 import { WsClient } from './ws-client';
 import { machineKey } from '../test/machine-key';
 import { ENVIRONMENTS_STORAGE_KEY } from './endpoint-env';
-import { DROPPED_STORAGE_KEY, isDropped, isMemberDropped, keepDropped, readEnvironments, rememberSession, removeBrought, type Endpoint } from './endpoint';
+import { DROPPED_STORAGE_KEY, isDropped, isMemberDropped, keepDropped, readEnvironments, rememberSession, removeBrought, setDropped, type Endpoint } from './endpoint';
 import { GroupLinks, usableAddresses } from './group-links.svelte';
 import type { Machine, Workspace } from './workspace.svelte';
 
@@ -217,6 +217,7 @@ describe('group links', () => {
   it('sleeps while the page is hidden, and tries again at once when it is shown or the network comes back', async () => {
     vi.useFakeTimers();
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     const { workspace: ws } = workspace([a]);
     const reach = vi.fn(async (_addresses: string[]): Promise<string | null> => null);
@@ -245,9 +246,13 @@ describe('group links', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(attempts()).toBe(4);
 
-      // A desktop window can return to the foreground without a visibility change.
+      // A window can return to the foreground without a visibility change, once it lost the focus to another app.
       await vi.advanceTimersByTimeAsync(8 * 60 * 60_000 + 1);
       const beforeFocus = attempts();
+      hasFocus.mockReturnValue(false);
+      window.dispatchEvent(new Event('blur'));
+      await vi.advanceTimersByTimeAsync(0);
+      hasFocus.mockReturnValue(true);
       window.dispatchEvent(new Event('focus'));
       await vi.advanceTimersByTimeAsync(0);
       expect(attempts()).toBe(beforeFocus + 1);
@@ -257,6 +262,7 @@ describe('group links', () => {
       stop();
       vi.useRealTimers();
       hidden.mockRestore();
+      hasFocus.mockRestore();
     }
   });
 
@@ -523,12 +529,19 @@ describe('group links', () => {
     const wake = vi.spyOn(client, 'wake').mockResolvedValue();
     Object.assign(b.store, { client });
     const { workspace: ws } = workspace([a, b]);
-    const links = new GroupLinks(ws, { reach: async () => null, secure: () => false });
+    let now = 1_000_000;
+    const links = new GroupLinks(ws, { reach: async () => null, secure: () => false, now: () => now });
     await links.reconcile();
     await settle();
     expect(wake).not.toHaveBeenCalled();
 
+    // The direct look missed while the relay carried the member: the member is not being looked for, Reconnect is the client's.
     storeOf(b).connection = 'connecting';
+    expect(links.reconnectProbing(b.store)).toBe(false);
+    // Once the relay is down too and the direct look misses again, discovery reconnects it.
+    now += 30_000;
+    await links.reconcile();
+    await settle();
     expect(links.reconnectProbing(b.store)).toBe(true);
     await settle();
     expect(wake).toHaveBeenCalledTimes(1);
@@ -1323,5 +1336,261 @@ describe('a machine at the address of one the device key opens says it is in no 
     ['14c. signed by b over an older hello', (_nonce: string, b: ReturnType<typeof machineKey>) => b.ungrouped(crypto.randomUUID())]
   ] as const)('%s: b stays', async (_name, refusal) => {
     expect(await left(refusal)).toEqual([]);
+  });
+});
+
+describe('waking a member that answered nothing', () => {
+  const bAddress = 'http://100.64.0.2:1';
+  const isB = (addresses: string[]) => addresses.includes(bAddress);
+
+  /** Runs `body` on fake timers, the page shown, with `links` started; `hasFocus` says whether the document holds the focus. */
+  async function started(links: GroupLinks, body: (hasFocus: ReturnType<typeof vi.spyOn>) => Promise<void>, desktop = false): Promise<void> {
+    vi.useFakeTimers();
+    if (desktop) vi.stubGlobal('__TAURI_INTERNALS__', {});
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const stop = links.start();
+    try {
+      if (desktop) await vi.dynamicImportSettled();
+      await body(hasFocus);
+    } finally {
+      stop();
+      hidden.mockRestore();
+      hasFocus.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  }
+
+  /** The window loses the focus, to another app when `away`, else to an iframe of its own, and gets it back. */
+  async function refocus(hasFocus: ReturnType<typeof vi.spyOn>, away: boolean, desktop = false): Promise<void> {
+    if (desktop) {
+      shellFocusListeners.get('window://focus')!({ payload: false });
+      await vi.advanceTimersByTimeAsync(0);
+      shellFocusListeners.get('window://focus')!({ payload: true });
+    } else {
+      // Focus moving into an iframe blurs the window while the document keeps the focus.
+      hasFocus.mockReturnValue(!away);
+      window.dispatchEvent(new Event('blur'));
+      await vi.advanceTimersByTimeAsync(0);
+      hasFocus.mockReturnValue(true);
+      window.dispatchEvent(new Event('focus'));
+    }
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it('a real return to the window probes the offline member only: the one refusing tickets keeps its wait', async () => {
+    const c = core('c', ['http://10.0.0.3:1']);
+    const a = machine('http://10.0.0.1:1', { group: group('a', [...members, c]) });
+    const tickets = vi.fn(async () => { throw new Error('refused'); });
+    storeOf(a).client!.call = tickets;
+    const { workspace: ws } = workspace([a]);
+    const reach = vi.fn(async (addresses: string[]) => (isB(addresses) ? addresses[0]! : null));
+    const rounds = () => reach.mock.calls.filter(([addresses]) => addresses[0] === c.addresses[0]).length;
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await started(links, async (hasFocus) => {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tickets).toHaveBeenCalledTimes(1);
+      expect(rounds()).toBe(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await refocus(hasFocus, true);
+      expect(rounds()).toBe(2);
+      expect(tickets).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.each(['the member is opened', 'the member is seen', 'its route set changes'])('%s while its probe waits, then it answers and refuses the ticket: the next ticket waits the minute', async (signal) => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const tickets = vi.fn(async () => { throw new Error('refused'); });
+    storeOf(a).client!.call = tickets;
+    const { workspace: ws } = workspace([a]);
+    const pending = deferred<string | null>();
+    let probes = 0;
+    const reach = vi.fn(async (addresses: string[]) => (!isB(addresses) ? null : ++probes === 1 ? null : pending.promise));
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await started(links, async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(links.states.b).toBe('unreachable');
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(probes).toBe(2);
+      if (signal === 'the member is opened') links.retry('b');
+      else if (signal === 'the member is seen') links.memberSeen('b');
+      else {
+        storeOf(a).group = group('a', [members[0]!, core('b', [...members[1]!.addresses, 'http://100.64.0.3:1'])]);
+        await links.reconcile();
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      pending.resolve(bAddress);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tickets).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(55_000);
+      expect(tickets).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('takes the same routes in another order for no change, and still dials them in the order given', async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws } = workspace([a]);
+    const reach = vi.fn(async (_addresses: string[]): Promise<string | null> => null);
+    const probes = () => reach.mock.calls.filter(([addresses]) => isB(addresses));
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await started(links, async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(probes()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      storeOf(a).group = group('a', [members[0]!, core('b', ['http://192.168.1.20:1', bAddress, 'http://b.tail:1'])]);
+      await links.reconcile();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(probes()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(probes()).toHaveLength(2);
+      expect(probes()[1]![0]).toEqual(['http://192.168.1.20:1', bAddress]);
+    });
+  });
+
+  it('a focus that stays in the page, moving into an iframe and back, wakes nothing; leaving the window does', async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws } = workspace([a]);
+    const reach = vi.fn(async (_addresses: string[]): Promise<string | null> => null);
+    const rounds = () => reach.mock.calls.filter(([addresses]) => isB(addresses)).length;
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await started(links, async (hasFocus) => {
+      await vi.advanceTimersByTimeAsync(8 * 60 * 60_000 + 1);
+      const before = rounds();
+      await refocus(hasFocus, false);
+      expect(rounds()).toBe(before);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await refocus(hasFocus, true);
+      expect(rounds()).toBe(before + 1);
+    });
+  });
+
+  it.each([false, true])('a return to the window while the first probe waits (desktop %s) probes again as soon as it answers nothing', async (desktop) => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws } = workspace([a]);
+    const first = deferred<string | null>();
+    const reach = vi.fn(async (addresses: string[]): Promise<string | null> => (isB(addresses) && reach.mock.calls.length === 1 ? first.promise : null));
+    const rounds = () => reach.mock.calls.filter(([addresses]) => isB(addresses)).length;
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await started(links, async (hasFocus) => {
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(rounds()).toBe(1);
+      await refocus(hasFocus, true, desktop);
+      expect(rounds()).toBe(1);
+      first.resolve(null);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toBe(2);
+      // Restoring the window reports visibility too: that is the same return.
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toBe(2);
+    }, desktop);
+  });
+
+  it('two requests for a member while its probe waits make one probe, and the next comes at the fast pace', async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws } = workspace([a]);
+    let hold: ReturnType<typeof deferred<string | null>> | null = null;
+    const reach = vi.fn(async (addresses: string[]): Promise<string | null> => (isB(addresses) && hold !== null ? hold.promise : null));
+    const rounds = () => reach.mock.calls.filter(([addresses]) => isB(addresses)).length;
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await started(links, async () => {
+      await vi.advanceTimersByTimeAsync(8 * 60 * 60_000 + 1);
+      const before = rounds();
+      hold = deferred<string | null>();
+      // A coordinated link asks once as a thread link and once as an agent link.
+      links.retry('b');
+      await vi.advanceTimersByTimeAsync(0);
+      links.retry('b');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toBe(before + 1);
+      const probe = hold;
+      hold = null;
+      probe.resolve(null);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(rounds()).toBe(before + 2);
+    });
+  });
+
+  it('a direct miss of a member a relay already carries keeps its 30 second cadence, and a return to the window or Reconnect leaves it be', async () => {
+    const member = { ...members[1]!, coreId: 'b'.repeat(64) };
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, member]) });
+    const b = machine(groupRelayUrl(a.id, member.coreId), {}, { coreId: member.coreId });
+    const { workspace: ws } = workspace([a, b]);
+    const reach = vi.fn(async (_addresses: string[]): Promise<string | null> => null);
+    const rounds = () => reach.mock.calls.filter(([addresses]) => isB(addresses)).length;
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await started(links, async (hasFocus) => {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toBe(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await refocus(hasFocus, true);
+      expect(rounds()).toBe(1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(rounds()).toBe(2);
+      expect(links.reconnectProbing(b.store)).toBe(false);
+    });
+  });
+
+  /** A member saved behind a relay that is still reconnecting, whose own address answered nothing. */
+  async function reconnecting() {
+    const member = { ...members[1]!, coreId: 'b'.repeat(64) };
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, member]) });
+    const b = machine(groupRelayUrl(a.id, member.coreId), { connection: 'connecting' }, { coreId: member.coreId });
+    const client = new WsClient({ url: b.id, token: '' });
+    const wake = vi.spyOn(client, 'wake').mockResolvedValue();
+    const connect = vi.fn(async () => undefined);
+    Object.assign(b.store, { client, connect });
+    const { stub, workspace: ws } = workspace([a, b]);
+    const reach = vi.fn(async (_addresses: string[]): Promise<string | null> => null);
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await settle();
+    expect(links.states[member.coreId]).toBe('unreachable');
+    // The periodic pass clears what the list shows for a member that has a saved route.
+    await links.reconcile();
+    expect(links.states).toEqual({});
+    expect(wake).not.toHaveBeenCalled();
+    return { a, b, member, stub, links, wake, connect, reach };
+  }
+
+  it('wakes a relayed member still reconnecting on a newer last-seen or a relayed notice, but not once it is live', async () => {
+    const { a, b, member, links, wake, reach } = await reconnecting();
+    const probes = () => reach.mock.calls.filter(([addresses]) => isB(addresses)).length;
+    storeOf(a).group = group('a', [members[0]!, { ...member, lastSeenAt: 5 }]);
+    await links.reconcile();
+    await settle();
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(probes()).toBe(2);
+    links.memberSeen(member.coreId);
+    await settle();
+    expect(wake).toHaveBeenCalledTimes(2);
+    storeOf(b).connection = 'ready';
+    links.memberSeen(member.coreId);
+    storeOf(a).group = group('a', [members[0]!, { ...member, lastSeenAt: 6 }]);
+    await links.reconcile();
+    await settle();
+    expect(wake).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves Reconnect to the saved client when discovery cannot run, unless a known roster or a drop mark refuses that route', async () => {
+    const { a, b, member, stub, links, wake, connect } = await reconnecting();
+    stub.settled = false;
+    expect(links.reconnectProbing(b.store)).toBe(false);
+    stub.settled = true;
+    storeOf(a).connection = 'connecting';
+    expect(links.reconnectProbing(b.store)).toBe(false);
+    storeOf(a).connection = 'ready';
+    storeOf(a).group = group('a', [members[0]!]);
+    stub.settled = false;
+    expect(links.reconnectProbing(b.store)).toBe(true);
+    storeOf(a).group = group('a', [members[0]!, member]);
+    setDropped(b.id, 1);
+    expect(links.reconnectProbing(b.store)).toBe(true);
+    await settle();
+    expect(wake).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
   });
 });

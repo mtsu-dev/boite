@@ -18,6 +18,8 @@ export async function openThreadLink(workspace: Workspace, owner: Store, from: s
   const target = where === null || where === 'here' ? owner : named.length === 1 ? named[0]!.store : undefined;
   if (!current()) return;
   if (where !== null && where !== 'here' && named.length > 1) { owner.error = strings.agentMessages.threadMissing; return; }
+  // The member this click woke: an agent link it resolves to there does not wake it a second time.
+  let woken: string | undefined;
   if (where !== null && where !== 'here' && target === undefined) {
     const members = new Set<string>();
     for (const machine of workspace.machines) {
@@ -27,11 +29,11 @@ export async function openThreadLink(workspace: Workspace, owner: Store, from: s
         if (core !== null ? member.coreId === core : names(member.name) || names(member.coreId)) members.add(member.coreId);
       }
     }
-    if (members.size === 1) workspace.groups.retry([...members][0]!);
+    if (members.size === 1) workspace.groups.retry(woken = [...members][0]!);
   } else if (target === owner && owner.connection !== 'ready') {
     const machine = workspace.machines.find(entry => entry.store === owner);
     const id = machine === undefined ? undefined : GroupLinks.coreOf(machine);
-    if (id !== undefined) workspace.groups.retry(id);
+    if (id !== undefined) workspace.groups.retry(woken = id);
   }
   if (target?.client && target.connection === 'ready') {
     const targetClient = target.client, targetNavigation = target.navigationGeneration;
@@ -66,7 +68,7 @@ export async function openThreadLink(workspace: Workspace, owner: Store, from: s
       if (!current() || owner.connection !== 'ready') return;
       const found = agents.filter(agent => agent.threadId === threadId && (core !== null ? agent.coreId === core
         : where === 'here' ? agent.coreId === self.coreId : names(agent.machine) || names(agent.coreId)));
-      if (found.length === 1) { await workspace.openAgentThread(owner, self, found[0]!); return; }
+      if (found.length === 1) { await workspace.openAgentThread(owner, self, found[0]!, woken); return; }
     } catch { /* Coordination off on this thread: no contact names the core. */ }
   }
   if (current() && owner.connection === 'ready') owner.error = strings.agentMessages.threadMissing;
