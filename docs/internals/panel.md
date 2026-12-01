@@ -298,6 +298,31 @@ Run `bun test tests/e2e/panel.test.ts` to check the panel at desktop and phone
 widths. Captures and `browser-idle.json`, which counts geometry reads across
 60 idle frames, are written under `tests/e2e/.artifacts/`.
 
+## Mentions from the panel and the thread list
+
+`lib/composer-mention.svelte.ts` turns a file or a conversation into the plain
+text the composer's own flows write, inserted at the caret by
+`insertComposerMention` as one undo step, with a space on each side where a
+word touches it. A file is `@<path>`, its path relative to the thread's folder,
+as the `@` menu picks it; it is offered only on its own machine's Store. A
+conversation is `@thr_x` on the same Store and `@<core-id>/thr_x` for another
+machine's thread or a subagent that runs elsewhere, the address
+`boite threads read` takes; the CLI drops the leading `@`. Nothing of the file
+or the transcript is inlined, so every driver gets the same text and reads it
+through its own tools. A conversation is never offered to its own composer.
+
+Drags use pointer events (`lib/pointer-drag.ts`), mouse only: the composer
+wears `data-mention-drop` and a drop is found with `elementFromPoint`. A thread
+row's drag keeps moving the thread when it lands on another project's section;
+a row the move rule keeps still drags to the composer. A touch never drags:
+its long press opens the menu with Add to message, as do a right click and the
+menu key. The phone's panel hides after the pick, and the phone's thread list
+returns to the conversation. A desktop pick focuses the composer; a phone's
+does not, so its keyboard stays shut.
+
+Run `bun run --cwd packages/ui test src/app/context-mentions.test.ts` for the
+menus, the drags, the keyboard and the phone path.
+
 ## Files from an answer
 
 A finished turn that wrote files ends with a card listing them: new, changed

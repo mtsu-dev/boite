@@ -1,0 +1,191 @@
+import { expect, vi } from 'vitest';
+import { flushSync } from 'svelte';
+import { store } from '../lib/store.svelte';
+import { workspace } from '../lib/workspace.svelte';
+import { mountOnFake, openWorkbench, query, showMobileThreads, test, waitFor } from '../test/app';
+
+vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
+
+/*
+ * A file or a conversation given to the box as context: dragged onto it, or
+ * picked as "Add to message" from the menu a right click, a long press or the
+ * menu key opens. The box gets the same plain mention its own `@` menu writes,
+ * never the content.
+ */
+
+const input = () => query<HTMLTextAreaElement>('[data-testid=composer-input]');
+const ADD = '[data-testid=context-menu] [data-value=add-to-message]';
+
+/** What the browser fires for a right click, a phone's long press (`long-press.ts`) or the menu key (at 0, 0). */
+function openMenuOn(element: Element, x = 0, y = 0): void {
+  element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+}
+
+/** `row` is where the row's menu lists it: the shared context menu, or a phone row's own sheet. */
+async function pickAdd(element: Element, row = ADD): Promise<void> {
+  openMenuOn(element);
+  await waitFor(() => document.querySelector(row) !== null);
+  query<HTMLButtonElement>(row).click();
+}
+
+async function write(text: string): Promise<void> {
+  const field = input();
+  field.focus();
+  field.value = text;
+  field.setSelectionRange(text.length, text.length);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** A mouse pointer event at a point: jsdom has no PointerEvent. */
+function pointer(type: string, x: number, y: number): MouseEvent {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+  Object.defineProperties(event, { pointerType: { value: 'mouse' }, pointerId: { value: 1 }, isPrimary: { value: true } });
+  return event;
+}
+
+/** jsdom lays nothing out: the element "under" the pointer is whatever the test says. */
+function under(element: () => Element | null): void {
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => element() });
+}
+
+/** Presses on `from`, travels and lets go over the box. */
+function dragOntoComposer(from: Element): void {
+  under(() => input());
+  from.dispatchEvent(pointer('pointerdown', 10, 10));
+  window.dispatchEvent(pointer('pointermove', 60, 60));
+  window.dispatchEvent(pointer('pointermove', 400, 500));
+  window.dispatchEvent(pointer('pointerup', 400, 500));
+}
+
+test('a file of the tree joins the message from its menu, from the keyboard and by a drag, as an @ mention', async () => {
+  await openWorkbench();
+  store.panel.openFiles();
+  await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
+  await write('look at');
+  // A right click on the row.
+  await pickAdd(query('[data-testid=files-row][data-path="README.md"]'));
+  await waitFor(() => input().value === 'look at @README.md ');
+  expect(store.composerStates['t-trace']!.text).toBe('look at @README.md ');
+  // The menu key on the focused row: the browser's contextmenu at 0, 0, same menu.
+  const docs = query<HTMLButtonElement>('[data-testid=files-row][data-path="docs"]');
+  docs.focus();
+  await pickAdd(docs);
+  await waitFor(() => input().value === 'look at @README.md @docs ');
+  // A drag from the tree onto the box: no menu, the same mention, and the row does not open.
+  docs.click();
+  await waitFor(() => document.querySelector('[data-testid=files-row][data-path="docs/panel.md"]') !== null);
+  const panelFile = query('[data-testid=files-row][data-path="docs/panel.md"]');
+  dragOntoComposer(panelFile);
+  await waitFor(() => input().value === 'look at @README.md @docs @docs/panel.md ');
+  expect(store.panel.active?.kind).toBe('files');
+  // A desktop drop hands the keyboard to the box, to type on from there.
+  expect(document.activeElement).toBe(input());
+});
+
+test('a drag that ends off the box leaves the message as it was', async () => {
+  await openWorkbench();
+  store.panel.openFiles();
+  await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
+  await write('keep');
+  const row = query('[data-testid=files-row][data-path="README.md"]');
+  under(() => row);
+  const box = query('[data-testid=composer]');
+  row.dispatchEvent(pointer('pointerdown', 10, 10));
+  window.dispatchEvent(pointer('pointermove', 60, 60));
+  // On its way, the box says it takes it; over the box, that it would now.
+  await waitFor(() => box.dataset.mention === 'awaited');
+  under(() => input());
+  window.dispatchEvent(pointer('pointermove', 400, 500));
+  await waitFor(() => box.dataset.mention === 'armed');
+  under(() => row);
+  window.dispatchEvent(pointer('pointermove', 60, 60));
+  window.dispatchEvent(pointer('pointerup', 60, 60));
+  await waitFor(() => box.dataset.mention === undefined);
+  expect(input().value).toBe('keep');
+});
+
+test('an open file joins the message from its tab, its tab menu and its own button', async () => {
+  await openWorkbench();
+  store.panel.openFile('docs/panel.md');
+  await waitFor(() => document.querySelector('[data-testid=panel-tab][data-kind=file]') !== null);
+  const tab = query('[data-testid=panel-tab][data-kind=file]');
+  await pickAdd(tab);
+  await waitFor(() => input().value === '@docs/panel.md ');
+  await waitFor(() => document.querySelector('[data-testid=file-add-to-message]') !== null);
+  query<HTMLButtonElement>('[data-testid=file-add-to-message]').click();
+  await waitFor(() => input().value === '@docs/panel.md @docs/panel.md ');
+  dragOntoComposer(query('[data-testid=panel-tab][data-kind=file]'));
+  await waitFor(() => input().value === '@docs/panel.md @docs/panel.md @docs/panel.md ');
+  // Only a file's tab offers it: the tree's own tab names no file.
+  store.panel.openFiles();
+  await waitFor(() => document.querySelector('[data-testid=panel-tab][data-kind=files]') !== null);
+  openMenuOn(query('[data-testid=panel-tab][data-kind=files]'));
+  await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
+  expect(document.querySelector(ADD)).toBeNull();
+});
+
+test('another conversation of the list joins the message as its thread address; the open one offers nothing', async () => {
+  await mountOnFake();
+  await waitFor(() => document.querySelectorAll('[data-testid=thread-row]').length > 1);
+  const open = store.openThread!.id;
+  const other = [...document.querySelectorAll<HTMLElement>('[data-testid=thread-row]')].find(row => row.dataset.threadId !== open)!;
+  const otherId = other.dataset.threadId!;
+  await write('see');
+  await pickAdd(other.closest('.thread')!);
+  await waitFor(() => input().value === `see @${otherId} `);
+  // The open conversation is what the box writes to: its menu has no such row.
+  openMenuOn(query(`[data-testid=thread-row][data-thread-id="${open}"]`).closest('.thread')!);
+  await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
+  expect(document.querySelector(ADD)).toBeNull();
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  // A drag of the row onto the box writes the same, and moves nothing.
+  const project = store.threads.find(thread => thread.id === otherId)!.projectId;
+  dragOntoComposer(other.closest('.thread')!);
+  await waitFor(() => input().value === `see @${otherId} @${otherId} `);
+  expect(store.threads.find(thread => thread.id === otherId)!.projectId).toBe(project);
+  expect(workspace.active.openThread?.id).toBe(open);
+});
+
+test('a subagent of the panel joins the message as its thread address', async () => {
+  await mountOnFake('/?fake=1&team=1');
+  await waitFor(() => document.querySelector('[data-thread-id="t-trace"]') !== null);
+  query<HTMLButtonElement>('[data-thread-id="t-trace"]').click();
+  await waitFor(() => store.openThread?.id === 't-trace');
+  store.panel.open('agents');
+  await waitFor(() => document.querySelector('[data-testid=delegation-member]') !== null);
+  const member = query('[data-testid=delegation-member]');
+  const child = member.dataset.agentId!;
+  await pickAdd(member);
+  await waitFor(() => input().value === `@${child} `);
+  // Its click still opens it, and a drag does not.
+  dragOntoComposer(query(`[data-testid=delegation-member][data-agent-id="${child}"]`));
+  await waitFor(() => input().value === `@${child} @${child} `);
+  expect(store.openThread?.id).toBe('t-trace');
+});
+
+test('on a phone, a long press on a conversation adds it and brings the box back', async ({ viewport }) => {
+  viewport.resize(true);
+  await mountOnFake();
+  const open = store.openThread!.id;
+  await showMobileThreads();
+  await waitFor(() => document.querySelectorAll('[data-testid=mobile-row]').length > 1);
+  const other = [...document.querySelectorAll<HTMLElement>('[data-testid=mobile-row]')].find(row => row.dataset.threadId !== open)!;
+  const otherId = other.dataset.threadId!;
+  await pickAdd(other.querySelector('.body')!, `[data-testid=mobile-thread-menu-${otherId}-menu] [data-value=add-to-message]`);
+  await waitFor(() => store.composerStates[open]?.text === `@${otherId} `);
+  flushSync();
+  await waitFor(() => document.querySelector('[data-testid=mobile-list]') === null);
+  expect(store.openThread?.id).toBe(open);
+});
+
+test('on a phone, a long press on a file of the panel adds it and the panel steps aside for the box', async ({ viewport }) => {
+  viewport.resize(true);
+  await mountOnFake();
+  const open = store.openThread!.id;
+  store.panel.openFiles();
+  await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
+  await pickAdd(query('[data-testid=files-row][data-path="README.md"]'));
+  await waitFor(() => store.composerStates[open]?.text === '@README.md ');
+  await waitFor(() => !store.panel.state.isOpen);
+});

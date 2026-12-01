@@ -252,6 +252,28 @@ export class Composer {
     catch (error) { if (client && this.ctx.currentClient(client, generation)) this.ctx.fail(error); }
   }
 
+  /**
+   * A mention given from outside the box (`lib/composer-mention.svelte.ts`):
+   * `token` in place of the selection, or at the end when the box never had
+   * one, a space before it when a word ends there and one after it, as the `@`
+   * menu's pick writes it. One undo step; the box puts its caret after it.
+   */
+  insertComposerMention(key: string, token: string): void {
+    this.composerStates[key] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
+    const draft = this.composerStates[key]!;
+    const text = draft.text;
+    const start = Math.min(text.length, draft.selection?.start ?? text.length);
+    const end = Math.max(start, Math.min(text.length, draft.selection?.end ?? text.length));
+    const lead = start > 0 && !/\s/.test(text[start - 1]!) ? ' ' : '';
+    const tail = end < text.length && /\s/.test(text[end]!) ? '' : ' ';
+    const piece = lead + token + tail;
+    checkpoint(draft);
+    this.editComposerText(key, text.slice(0, start) + piece + text.slice(end), false, { start, end });
+    const caret = start + piece.length;
+    draft.selection = { start: caret, end: caret };
+    draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
+  }
+
   /** Add reviewed context to this machine's unsent draft without queuing a turn. */
   appendComposerText(threadId: string, text: string): void {
     if (!text.trim()) return;

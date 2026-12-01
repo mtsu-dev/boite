@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { FolderInput, GripVertical, MoveRight } from '@lucide/svelte';
+  import { AtSign, File, Folder, FolderInput, GripVertical, MessageSquare, MoveRight } from '@lucide/svelte';
   import { threadDrag } from '../lib/thread-move.svelte';
+  import { mentionDrag } from '../lib/composer-mention.svelte';
   import { projectDrag } from '../lib/project-drag.svelte';
   import { strings } from '../lib/strings';
   import ProviderLogo from './ProviderLogo.svelte';
@@ -14,29 +15,50 @@
    */
   let thread = $derived(threadDrag.current ? threadDrag.ghost : null);
   let project = $derived(projectDrag.current ? projectDrag.ghost : null);
+  /** A file or a subagent on its way to the message box (`lib/composer-mention.svelte.ts`). */
+  let mention = $derived(mentionDrag.current);
   let target = $derived(threadDrag.target);
-  let grip = $derived(thread ?? project);
-  let at = $derived(thread ? threadDrag : projectDrag);
+  /** A thread row over the message box, which would name it. */
+  let toMessage = $derived(thread !== null && mentionDrag.armed);
+  let grip = $derived(thread ?? project ?? mention);
+  let at = $derived(thread ? threadDrag : project ? projectDrag : mentionDrag);
+  /** What the hint says while no place takes the row: the places that would. */
+  let threadHint = $derived(!mentionDrag.awaited ? strings.threadMove.dragHint
+    : threadDrag.current?.movable === false ? strings.mention.dropHint : strings.mention.dropHintOrProject);
 </script>
 
 {#if grip}
   <div
     class="drag-ghost"
-    data-testid={thread ? 'thread-drag-ghost' : 'project-drag-ghost'}
+    data-testid={thread ? 'thread-drag-ghost' : project ? 'project-drag-ghost' : 'mention-drag-ghost'}
     aria-hidden="true"
     style:width="{Math.min(grip.width, 360)}px"
     style:transform="translate3d({at.x - Math.min(grip.dx, 340)}px, {at.y - grip.dy}px, 0)"
   >
     {#if thread}
-      <div class="card" class:armed={target !== null}>
+      <div class="card" class:armed={target !== null || toMessage}>
         <span class="logo"><ProviderLogo providerId={thread.providerId} size={12} /></span>
         <span class="title ui-label">{thread.title}</span>
       </div>
-      <div class="hint" class:armed={target !== null} data-testid="thread-drag-hint">
+      <div class="hint" class:armed={target !== null || toMessage} data-testid="thread-drag-hint">
         {#if target !== null}
           <MoveRight size={12} /><FolderInput size={12} /><span class="ui-label">{target}</span>
+        {:else if toMessage}
+          <AtSign size={12} /><span class="ui-label">{strings.mention.addToMessage}</span>
         {:else}
-          <span class="ui-label">{strings.threadMove.dragHint}</span>
+          <span class="ui-label">{threadHint}</span>
+        {/if}
+      </div>
+    {:else if mention}
+      <div class="card" class:armed={mentionDrag.armed}>
+        <span class="logo">{#if mention.kind === 'thread'}<MessageSquare size={12} />{:else if mention.kind === 'dir'}<Folder size={12} />{:else}<File size={12} />{/if}</span>
+        <span class="title ui-label">{mention.label}</span>
+      </div>
+      <div class="hint" class:armed={mentionDrag.armed} data-testid="mention-drag-hint">
+        {#if mentionDrag.armed}
+          <AtSign size={12} /><span class="ui-label">{strings.mention.addToMessage}</span>
+        {:else}
+          <span class="ui-label">{strings.mention.dropHint}</span>
         {/if}
       </div>
     {:else if project}
@@ -136,6 +158,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* The message box while a file or a conversation is on its way (`mentionDropTarget`): the native
+     drop's dashed edge says it takes one, and the drop place's fill and ring say it would now. */
+  :global(.composer[data-mention-drop][data-mention='awaited']) {
+    border-style: dashed;
+    border-color: var(--color-edge);
+  }
+  :global(.composer[data-mention-drop][data-mention='armed']) {
+    border-color: var(--color-muted-foreground);
+    background-image: linear-gradient(var(--color-accent-soft), var(--color-accent-soft));
   }
   @keyframes lift {
     from {

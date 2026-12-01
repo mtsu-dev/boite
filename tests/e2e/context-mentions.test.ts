@@ -1,0 +1,145 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { join } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { BrowserPage, freePort } from './lib/cdp';
+import { startDevUi } from './lib/ui.ts';
+
+/*
+ * A file or a conversation given to the message box with a real mouse drag in
+ * Chromium, where layout and `elementFromPoint` are the browser's own, and on a
+ * phone from the row's menu. Captures and the drop timing go to `.artifacts/`.
+ */
+
+let server: { close(): Promise<void> };
+let page: BrowserPage;
+const artifacts = join(import.meta.dir, '.artifacts');
+const id = (name: string) => `[data-testid="${name}"]`;
+const INPUT = id('composer-input');
+
+async function capture(name: string) {
+  await page.settleAnimations();
+  await page.screenshot(join(artifacts, name));
+}
+
+async function onStore(code: string) {
+  await page.evaluate(`import('/src/lib/store.svelte.ts').then(async ({ store }) => { ${code} })`);
+}
+
+async function phone(on: boolean) {
+  await page.send('Emulation.setDeviceMetricsOverride', on
+    ? { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }
+    : { width: 1310, height: 820, deviceScaleFactor: 1, mobile: false });
+}
+
+async function centre(selector: string): Promise<{ x: number; y: number }> {
+  return page.evaluate<{ x: number; y: number }>(`(() => {
+    const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+  })()`);
+}
+
+async function mouse(type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', at: { x: number; y: number }) {
+  await page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1 });
+}
+
+/** Presses on `from`, travels in steps to the box and stops over it, the button still down. */
+async function dragToBox(from: string): Promise<{ x: number; y: number }> {
+  await page.settleAnimations();
+  const start = await centre(from);
+  const end = await centre(INPUT);
+  await mouse('mousePressed', start);
+  for (let step = 1; step <= 8; step++) {
+    await mouse('mouseMoved', { x: Math.round(start.x + (end.x - start.x) * step / 8), y: Math.round(start.y + (end.y - start.y) * step / 8) });
+  }
+  return end;
+}
+
+/**
+ * Lets go and returns the time in the page from the pointer's release to the
+ * first frame whose box holds `want`.
+ */
+async function dropTimed(at: { x: number; y: number }, want: string): Promise<number> {
+  await page.evaluate(`(() => {
+    window.__drop = { t0: 0, t1: 0 };
+    addEventListener('pointerup', () => {
+      window.__drop.t0 = performance.now();
+      const field = document.querySelector(${JSON.stringify(INPUT)});
+      const look = () => field.value.includes(${JSON.stringify(want)}) ? (window.__drop.t1 = performance.now()) : requestAnimationFrame(look);
+      requestAnimationFrame(look);
+    }, { capture: true, once: true });
+  })()`);
+  await mouse('mouseReleased', at);
+  await page.waitFor(`window.__drop.t1 > 0`);
+  return page.evaluate<number>(`window.__drop.t1 - window.__drop.t0`);
+}
+
+beforeAll(async () => {
+  mkdirSync(artifacts, { recursive: true });
+  const port = await freePort();
+  server = await startDevUi(port);
+  page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent&contactNotice=0`, windowSize: { width: 1310, height: 820 } });
+  await page.waitFor(`document.querySelector('${id('timeline')}')`);
+  await onStore(`await store.open('t-trace');`);
+  await page.waitFor(`document.querySelector('${INPUT}')`);
+}, 90_000);
+
+afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
+
+test('a file of the tree dragged onto the message box becomes its @ mention', async () => {
+  await onStore(`store.panel.closeAll(); store.panel.openFiles();`);
+  const row = `${id('files-row')}[data-path="README.md"]`;
+  await page.waitFor(`document.querySelector('${row}')`);
+  const timings: number[] = [];
+  for (let round = 0; round < 10; round++) {
+    await onStore(`store.editComposerText('t-trace', '');`);
+    await page.waitFor(`document.querySelector('${INPUT}').value === ''`);
+    const end = await dragToBox(row);
+    await page.waitFor(`document.querySelector('${id('composer')}').dataset.mention === 'armed'`);
+    if (round === 0) await capture('mention-file-drag-desktop.png');
+    timings.push(await dropTimed(end, '@README.md'));
+    expect(await page.evaluate(`document.querySelector('${INPUT}').value`)).toBe('@README.md ');
+    await page.waitFor(`document.querySelector('${id('composer')}').dataset.mention === undefined`);
+  }
+  // The tree keeps its place: the drag opened nothing.
+  expect(await page.evaluate(`document.querySelector('${id('file-panel')}') === null`)).toBe(true);
+  await capture('mention-file-dropped-desktop.png');
+  timings.sort((a, b) => a - b);
+  const result = { date: new Date().toISOString(), drops: timings.length, medianMs: timings[timings.length >> 1]!, maxMs: timings[timings.length - 1]!, timings };
+  writeFileSync(join(artifacts, 'mention-drop.json'), JSON.stringify(result, null, 2));
+  console.log(`Drop to mention: median ${result.medianMs.toFixed(1)} ms, max ${result.maxMs.toFixed(1)} ms over ${result.drops} drops`);
+}, 60_000);
+
+test('a conversation of the thread list dragged onto the box becomes @ and its id, and does not move', async () => {
+  await onStore(`store.editComposerText('t-trace', 'compare with');`);
+  const other = await page.evaluate<string>(`[...document.querySelectorAll('${id('thread-row')}')].map(row => row.dataset.threadId).find(id => id && id !== 't-trace')`);
+  const row = `${id('thread-row')}[data-thread-id="${other}"]`;
+  const before = await page.evaluate<string>(`import('/src/lib/store.svelte.ts').then(({ store }) => store.threads.find(t => t.id === ${JSON.stringify(other)}).projectId)`);
+  const end = await dragToBox(row);
+  await page.waitFor(`document.querySelector('${id('composer')}').dataset.mention === 'armed'`);
+  await page.waitFor(`document.querySelector('${id('thread-drag-hint')}')?.textContent.includes('Add to message')`);
+  await capture('mention-thread-drag-desktop.png');
+  await dropTimed(end, `@${other}`);
+  expect(await page.evaluate(`document.querySelector('${INPUT}').value`)).toBe(`compare with @${other} `);
+  expect(await page.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => [store.openThread.id, store.threads.find(t => t.id === ${JSON.stringify(other)}).projectId])`)).toEqual(['t-trace', before]);
+}, 30_000);
+
+test('on a phone, a file of the panel joins the message from its menu and the panel steps aside', async () => {
+  await phone(true);
+  try {
+    await onStore(`store.editComposerText('t-trace', 'read');`);
+    await onStore(`store.panel.closeAll(); store.panel.openFiles();`);
+    const row = `${id('files-row')}[data-path="docs"]`;
+    await page.waitFor(`document.querySelector('${row}')`);
+    // What a long press dispatches at the finger (`long-press.ts`).
+    const at = await centre(row);
+    await page.evaluate(`document.querySelector('${row}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ${at.x}, clientY: ${at.y} }))`);
+    await page.waitFor(`document.querySelector('${id('context-menu')} [data-value="add-to-message"]')`);
+    await capture('mention-menu-phone.png');
+    await page.click(`${id('context-menu')} [data-value="add-to-message"]`);
+    await page.waitFor(`document.querySelector('${INPUT}')?.value === 'read @docs '`);
+    await page.waitFor(`import('/src/lib/store.svelte.ts').then(({ store }) => !store.panel.state.isOpen)`);
+    await capture('mention-added-phone.png');
+  } finally {
+    await phone(false);
+  }
+}, 30_000);

@@ -89,6 +89,22 @@ Preview comments is on by default, in Settings, General.
 A message holds at most 8 references. Escape cancels the selection. A draft
 with references cannot be stashed or sent with /goal or /loop.
 
+## Give the agent a file or a conversation
+
+Drag a file tab, a row of the Files tree, a subagent of the Agents panel or a
+conversation of the thread list onto the message box. It adds a mention at the
+cursor: `@docs/plan.md` for a file, `@` and the conversation's id for a
+conversation. The agent reads the file or the conversation itself; nothing is
+copied into your message.
+
+Without a drag, open the row's or tab's menu and choose Add to message: a
+right click, a long press on a phone, or the menu key (Shift+F10) on the
+focused row. An open file also has an Add to message button in its bar. On a
+phone the panel or the list closes and the message box shows the mention.
+
+The conversation you are writing in is never offered. A file of another
+machine's project cannot be added to this machine's message.
+
 ## Choose what the panel offers
 
 - Settings, Appearance, Workspace, The side panel opens on: Its menu, Files
