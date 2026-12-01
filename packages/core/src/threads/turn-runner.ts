@@ -201,9 +201,10 @@ export class TurnRunner {
       ...(result.agentTotals ? { agentTotals: result.agentTotals } : {}),
     };
     const keepalive = queued.execution?.operation === 'keepalive';
+    const mayResumeLimit = !keepalive && !queued.execution?.backgroundRecovery;
     const remoteParent = this.#core.delegation.remote.parentOf(threadId);
     const child = !!thread.parentThreadId || (remoteParent !== undefined && !remoteWorkflow(remoteParent));
-    const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && !keepalive && result.refusal?.kind === 'usage-limit'
+    const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit'
       ? await this.threads.limitResumes.prepareChild(thread, finished, result.refusal.resetsAt, state.stop.signal) : undefined;
     const settlement = { queued, running, thread, result, started, finished, stageResume: planChild };
     const completion = await settleTurn(this.#core, settlement).finally(() => {
@@ -227,7 +228,7 @@ export class TurnRunner {
       } catch (error) { reportSettlementError(this.#core, threadId, turnId, 'card cleanup', error); }
     }
     const queuedInputInterrupted = result.queuedInputInterrupted === true;
-    const limit = result.status === 'error' && !queuedInputInterrupted && !keepalive && result.refusal?.kind === 'usage-limit' ? result.refusal : null;
+    const limit = result.status === 'error' && !queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit' ? result.refusal : null;
     this.#core.bus.emit('turn.finished', finished);
     if (result.status === 'error') {
       this.#core.log('error', `turn ${turnId} failed: ${result.diagnosticError ?? result.error ?? 'unknown error'}`, { source: thread.providerId, event: 'turn.failed', threadId, turnId });

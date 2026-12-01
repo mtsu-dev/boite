@@ -625,6 +625,46 @@ describe('claude driver', () => {
   const cron = { id: 'cron-1', schedule: '*/5 * * * *', recurring: true, prompt: 'check the build' };
   const ended = (index: number): boolean => (queries[index] as unknown as { ended: boolean }).ended;
 
+  test('a crash reports recurring jobs while a persisted scheduled wake keeps its deadline', async () => {
+    const { client, threadId } = await openClaudeThread();
+    const sessionId = 'sess-cron-crash';
+    const prompt = 'Check the test job at its deadline. '.repeat(30);
+    const wakeAt = Math.ceil((Date.now() + 240_000) / 60_000) * 60_000;
+    const cronAt = (at: number) => {
+      const time = new Date(at);
+      return `${time.getMinutes()} ${time.getHours()} * * *`;
+    };
+    const clipped = `${prompt.slice(0, 1000)}\u2026 [+${prompt.length - 1000} chars]`;
+    const otherPrompt = 'another one-shot job';
+    scripted(() => undefined, (fake, request, index) => {
+      if (!request.endsWith('schedule both jobs')) return answerEach(sessionId)(fake, request, index);
+      fake.emit(init(sessionId));
+      fake.emit(assistant(sessionId, [{ type: 'tool_use', id: 'toolu_wake', name: 'ScheduleWakeup', input: { delaySeconds: 240, prompt } }]));
+      const seconds = Math.round((wakeAt - Date.now()) / 1000);
+      fake.emit(toolResult(sessionId, 'toolu_wake', `Next wakeup scheduled for ${new Date(wakeAt).toTimeString().slice(0, 8)} (in ${seconds}s)`));
+      void stopHook(fake, sessionId, [
+        cron,
+        { id: 'wake-1', schedule: cronAt(wakeAt), prompt: clipped, recurring: false },
+        { id: 'cron-2', schedule: cronAt(wakeAt + 60_000), prompt, recurring: false },
+        { id: 'cron-3', schedule: cronAt(wakeAt + 120_000), prompt: otherPrompt, recurring: false },
+      ]).then(() => fake.emit(success(sessionId)));
+    });
+
+    expect(await runTurn(client, threadId, 'schedule both jobs')).toBe('done');
+    const scheduled = harness.core.wakes.of(threadId);
+    expect(scheduled?.prompt).toBe(prompt);
+    const woke = client.next('turn.finished', turn => turn.threadId === threadId && turn.execution?.backgroundRecovery === true, 2500);
+    queries[0]!.exitError = 'Claude Code process exited with code 137';
+    queries[0]!.end();
+    expect((await woke).status).toBe('done');
+    expect(calls[1]?.prompts[0]).toContain(cron.prompt);
+    const notice = calls[1]?.prompts[0];
+    expect(notice).toContain(otherPrompt);
+    expect(notice).toContain(prompt.trim());
+    expect(notice).not.toContain('[+');
+    expect(harness.core.wakes.of(threadId)).toEqual(scheduled);
+  });
+
   test('a session cron the CLI reports at Stop keeps it past the idle window, until a Stop reports none', async () => {
     const { client, threadId } = await openClaudeThread();
     await client.call('settings.set', { warmProcessMinutes: 0.002 });
@@ -648,6 +688,32 @@ describe('claude driver', () => {
     expect(queries).toHaveLength(1);
     // Nothing scheduled any more: the usual idle window ends the CLI.
     await waitFor(() => queries[0]!.closes > 0);
+  });
+
+  test('a confirmed session-only cron is reported if Claude dies before its Stop hook', async () => {
+    const { client, threadId } = await openClaudeThread();
+    const sessionId = 'sess-cron-before-stop';
+    scripted(() => undefined, fake => {
+      fake.emit(init(sessionId));
+      for (const [id, prompt, durable] of [
+        ['confirmed', 'check the nightly build', false], ['durable', 'keep the durable job', true], ['pending', 'ignore the unconfirmed job', false],
+      ] as const) {
+        fake.emit(assistant(sessionId, [{ type: 'tool_use', id, name: 'CronCreate', input: { cron: cron.schedule, prompt, durable } }]));
+        if (id !== 'pending') fake.emit(sdk({
+          ...toolResult(sessionId, id, `Scheduled recurring job ${id}`), tool_use_result: { id, durable, recurring: true },
+        }));
+      }
+    });
+
+    await client.call('threads.subscribe', { threadId });
+    const turn = await client.call('turns.start', { threadId, prompt: 'schedule the checks' });
+    await waitFor(() => harness.core.journal.listMessages(threadId).some(message => message.parts.some(part => part.type === 'tool' && part.toolId === 'pending')));
+    const notice = client.next('message.started', message => message.turnId === turn.id && message.role === 'system'
+      && message.parts.some(part => part.type === 'text' && part.text.includes('did not finish')), 2500);
+    queries[0]!.exitError = 'Claude Code process exited with code 137';
+    queries[0]!.end();
+    expect((await notice).parts[0]).toMatchObject({ type: 'text',
+      text: 'Background work did not finish before the agent process exited: "scheduled job: check the nightly build".' });
   });
 
   test('a CronCreate call holds the CLI until the next Stop says what is scheduled, even with warm sessions off', async () => {

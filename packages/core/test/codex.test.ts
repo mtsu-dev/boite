@@ -20,7 +20,7 @@ import { TITLE_RETRY } from '../src/threads/retitle.ts';
 import { CONFIG_READ } from '../src/drivers/codex/config.ts';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import type { TestCore } from './harness.ts';
-import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
+import { countLogLines, countProcesses, delayStderrAfterExit, expectBackgroundRecovery, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
 import { thrown } from './settle.ts';
 
 /** The fake Codex app-server: a real ndjson JSON-RPC process over stdio, run by bun. */
@@ -42,6 +42,24 @@ test('native collaboration is journalled and appears in Team without using Boite
     expect.objectContaining({ id: 'native-reviewer', task: 'Review parser boundaries', model: 'fake-smart', status: 'done', result: 'Parser checked' }),
     expect.objectContaining({ id: 'native-other', name: '/root/research', status: 'done' }),
   ]);
+});
+
+test('a crashed Codex app-server reports live exec handles and subagents while a descendant holds its pipes', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+  const procs = harness!.core.procs;
+  const spawn = procs.spawnChild.bind(procs);
+  let release: (() => void) | undefined;
+  const intercepted = spyOn(procs, 'spawnChild').mockImplementation((...args) => {
+    const child = spawn(...args);
+    if (!release) release = delayStderrAfterExit(child, 0, true);
+    return child;
+  });
+  try {
+    await expectBackgroundRecovery(client, threadId, ['watch the build', 'subagent: Review the async parser']);
+  } finally {
+    release?.();
+    intercepted.mockRestore();
+  }
 });
 
 test('Send now during Codex startup stops the old turn and starts one new native turn before output', async () => {

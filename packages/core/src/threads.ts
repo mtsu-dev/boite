@@ -59,6 +59,7 @@ import { markQueuedStopped } from './threads/turn-settlement.ts';
 import { ThreadFocus } from './threads/focus.ts';
 import { ThreadListLog } from './threads/list-changes.ts';
 import { ProgressState } from './threads/progress.ts';
+import { BackgroundLosses } from './threads/background-loss.ts';
 import { eraseIncognito } from './threads/incognito.ts';
 import { AccountSessions } from './threads/account-sessions.ts';
 import { purgeExpiredThreads } from './threads/deletion-retention.ts';
@@ -97,6 +98,7 @@ export class ThreadStore {
   readonly focus: ThreadFocus;
   readonly creation: ThreadCreation;
   readonly progress: ProgressState;
+  readonly backgroundLosses: BackgroundLosses;
   /** Permission and question cards. */
   readonly cards: ThreadCards;
   /** Held asynchronous answers and wakes. */
@@ -145,6 +147,7 @@ export class ThreadStore {
     this.focus = new ThreadFocus(core);
     this.creation = new ThreadCreation(core);
     this.progress = new ProgressState(core);
+    this.backgroundLosses = new BackgroundLosses(core, this);
     this.cards = new ThreadCards(core, this);
     this.deferred = new DeferredInput(core, this);
     this.agentState = new AgentState(core);
@@ -648,6 +651,7 @@ export class ThreadStore {
         sessionGeneration: thread.sessionGeneration ?? 0, selectionVersion: thread.selectionVersion ?? 0,
         ...(executionChoice ? { frozenSelection: true as const } : {}),
         ...(operation ? { operation } : {}), ...(automatic ? { automatic: true as const } : {}),
+        ...(origin.kind === 'resume' && origin.reason === 'background-loss' ? { backgroundRecovery: true as const } : {}),
         ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }),
         ...(origin.kind === 'delegation' && origin.workflowSummary ? { workflowSummary: true as const } : {}),
         ...(originAgentWrites(origin) && threadAtRest(this.#core, thread) ? { opensRequest: true as const } : {}),
@@ -738,7 +742,7 @@ export class ThreadStore {
     const handoffCancelled = this.handoff.forget(threadId);
     this.cacheKeepalive.forget(threadId);
     // Stop on a thread waiting for a usage limit to reset, or for the wake its agent scheduled, means: do not resume it.
-    const planned = [handoffCancelled, this.resumes.cancel(threadId, 'the thread was stopped'), this.#core.wakes.cancel(threadId, 'the thread was stopped')].includes(true);
+    const planned = [handoffCancelled, this.resumes.cancel(threadId, 'the thread was stopped'), this.#core.wakes.cancel(threadId, 'the thread was stopped'), this.backgroundLosses.cancelWake(threadId)].includes(true);
     this.#core.coordination.pause(threadId);
     // Runs first: once they are stopped, a team with no child has nothing left to pause.
     const childrenStopped = this.#core.workflows.stopRoot(threadId, 'Stopped with its thread') + this.#core.delegation.stop(threadId);
@@ -801,7 +805,7 @@ export class ThreadStore {
   noteCoordination(threadId: string, turnId: string, text: string): void { this.noteSystem(threadId, turnId, text, 'Agent coordination', 'coordination.context'); }
 
   /** A line of Boite's own, attached to the turn that received it. */
-  noteSystem(threadId: string, turnId: string, text: string, displayText: string, eventType: 'coordination.context' | 'turn.pausedForUpdate' | 'turn.resumedAfterUpdate' | 'turn.cutByUpdate'): void {
+  noteSystem(threadId: string, turnId: string, text: string, displayText: string, eventType: 'coordination.context' | 'turn.pausedForUpdate' | 'turn.resumedAfterUpdate' | 'turn.cutByUpdate' | 'thread.background.lost'): void {
     const message: Message = { id: newId('msg_'), threadId, turnId, role: 'system', parts: [{ type: 'text', text, displayText }], state: 'complete', createdAt: Date.now() };
     this.#core.journal.append({ type: eventType, threadId, version: 1, payload: message }, () => this.#core.journal.putMessage(message));
     this.runner.noteMail(threadId, message.createdAt, turnId);

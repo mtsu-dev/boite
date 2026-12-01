@@ -42,6 +42,7 @@ import { delegationReminder } from '../delegation/guide.ts';
 import { sessionUsage } from '../usage.ts';
 import { clearStaleLateUsage, openLateUsage, reviseTurnUsage } from './late-usage.ts';
 import { pluginGuideLines } from '../plugins/extensions.ts';
+import type { BackgroundLossNotice } from './background-loss.ts';
 
 /**
  * The parts of a turn's prompt that building it consumes: the async answers
@@ -178,6 +179,7 @@ export class TurnContexts {
       hook: report => this.#core.hooks.record({ providerId: provider.id, accountId: account.id, threadId }, report),
       background: list => this.#threads.agentState.noteBackground(threadId, list, backgroundOwner),
       backgroundFinished: (id, state) => this.#threads.agentState.finishBackground(threadId, id, backgroundOwner, state),
+      backgroundLost: (work, crons) => this.#threads.backgroundLosses.report(threadId, backgroundOwner, work, crons),
       wake: (text, display) => this.#threads.deferred.wake(threadId, text, display),
       notice: part => this.#notice(threadId, part),
       loopWake: scheduledFor => this.#core.wakes.cliFired(threadId, scheduledFor),
@@ -474,6 +476,7 @@ export class TurnContexts {
       carried.deferred ??= operation || nativeCommandPrompt(preparedPrompt) ? '' : this.#threads.deferred.takeDeferred(threadId);
       carried.memory ??= operation === 'keepalive' ? '' : this.#threads.deferred.memory.take(threadId);
       carried.letters ??= bare ? '' : this.#core.delegation.initialInput(threadId, turn.id);
+      let backgroundLoss: BackgroundLossNotice | undefined;
       const deferred = carried.deferred;
       // A context mode without guides gets its brief and the letters meant for it, nothing from the brain, Boite or the team.
       const mode = thread.contextMode ?? null;
@@ -483,6 +486,8 @@ export class TurnContexts {
       // Skills the harness already names to its model stay out of the brain's catalog.
       const listedSkills = nativeSkillFiles(provider.protocol, env, { cwd: thread.cwd, skillTool: !mode?.tools || mode.tools.includes('Skill') });
       const compose = (body: string, sessionId: string | null, requestBody = preparedPrompt): string => {
+        backgroundLoss = bare || operation === 'background' || nativeCommandPrompt(body)
+          ? undefined : this.#threads.backgroundLosses.notice(threadId);
         const inject = !((operation && sessionId !== null) || nativeCommandPrompt(body));
         // Echo treats "question" as a test directive, including in injected help.
         const guideEnabled = !noGuides && this.#core.brain.config().boiteGuide !== false;
@@ -514,7 +519,7 @@ export class TurnContexts {
         // include old briefs, so only skip the role when the current input has it.
         const role = delegationGuide.trim();
         const roleInBody = role && input.prompt.startsWith(role) && body.includes(role);
-        return prefix + (prefix ? 'User request:\n' : '') + said + deferred + body + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
+        return prefix + (prefix ? 'User request:\n' : '') + said + (backgroundLoss?.text ?? '') + deferred + body + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
       };
       let prompt = livePrompt ? undefined : compose(preparedPrompt, thread.sessionId);
       let received: TurnId | undefined;
@@ -539,7 +544,11 @@ export class TurnContexts {
         provider,
         turn,
         get prompt() { return prompt ??= compose(preparedPrompt, thread.sessionId); },
-        set prompt(value) { prompt = value; },
+        set prompt(value) {
+          if (backgroundLoss && !value.includes(backgroundLoss.text)) backgroundLoss = undefined;
+          prompt = value;
+        },
+        acknowledgeBackgroundLoss: () => backgroundLoss?.acknowledge(),
         prepareSessionPrompt,
         systemGuide,
         continuation: freshStart(this.#core.dataDir, carry, compose, provider),
@@ -604,6 +613,7 @@ export class TurnContexts {
         },
         background: list => this.#threads.agentState.noteBackground(threadId, list, backgroundOwner),
         backgroundFinished: (id, state) => this.#threads.agentState.finishBackground(threadId, id, backgroundOwner, state),
+        backgroundLost: (work, crons) => this.#threads.backgroundLosses.report(threadId, backgroundOwner, work, crons),
         wake: (text, display) => this.#threads.deferred.wake(threadId, text, display),
         notice: part => this.#notice(threadId, part),
         loopWake: scheduledFor => this.#core.wakes.cliFired(threadId, scheduledFor),

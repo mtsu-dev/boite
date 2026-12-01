@@ -4,9 +4,10 @@ import {join} from 'node:path';
 import { messageOf, unavailable } from '../../errors.ts';
 import type { CapturedProcessTree } from '../../platform/types.ts';
 import type { SpawnedChild } from '../../procs.ts';
+import { PiBackground } from './background.ts';
 import { profileFor, resolveLaunch } from '../../providers/resolve.ts';
 import type { LiveTurnSettings, PiModelsFile, SessionContext, TurnContext } from '../types.ts';
-import { exitSentence, exitWithin } from '../exit.ts';
+import { afterProcessExit, exitSentence, exitWithin } from '../exit.ts';
 import { IdleTimer } from '../idle-timer.ts';
 import { SessionTurns } from '../session-turns.ts';
 import { stderrLines } from '../lines.ts';
@@ -116,6 +117,7 @@ export class PiSession {
     this.#endTurn(turn, true);
   });
   #closing = false;
+  readonly #background = new PiBackground();
   #ended = false;
   /** Ends every process of the thread: the agent and whatever its tools left running. */
   #killTree: (() => void) | null = null;
@@ -456,6 +458,7 @@ export class PiSession {
       protection?.close(exited ?? closed);
       this.#peer?.fail('the pi process was replaced');
       this.#protection = null; this.#peer = null; this.#child = null; this.#starting = null;
+      this.#background.clear();
       // What a failure from here reports is the new process's exit, not the old one's, a stuck old one included.
       this.#exited = null; this.#processClosed = Promise.resolve(); this.#exitCode = null; this.#lastStderr = '';
       this.#before = Promise.all([this.#before, exited]);
@@ -670,7 +673,7 @@ export class PiSession {
         if (this.#child !== child) return;
         ctx.log(level, message, context);
       },
-      fault: (reason) => { void this.#transportFault(child, reason); },
+      fault: (reason) => { void this.#transportFault(child, ctx, reason); },
     });
     this.#peer = peer;
     this.#sessionId = sessionId;
@@ -696,6 +699,7 @@ export class PiSession {
   }
 
   #watch(child: SpawnedChild, ctx: SessionContext, peer: PiPeer): void {
+    afterProcessExit(child, () => { if (this.#child === child) this.#background.processExited(this.#current?.ctx ?? ctx); });
     // Refuse warm reuse immediately, without interrupting stdout drainage.
     child.stdin.once('close', () => { if (this.#child === child) this.#closing = true; });
     let closed = (): void => undefined;
@@ -734,11 +738,12 @@ export class PiSession {
     });
   }
 
-  async #transportFault(child: SpawnedChild, reason: string): Promise<void> {
+  async #transportFault(child: SpawnedChild, ctx: SessionContext, reason: string): Promise<void> {
     if (this.#child !== child) return;
     this.#closing = true;
     this.#protection?.close(this.#exited ?? this.#processClosed);
     const code = await exitWithin(this.#exited, EXIT_GRACE_MS, this.#processClosed);
+    if (this.#child === child) this.#background.processExited(this.#current?.ctx ?? ctx);
     if (this.#child !== child) return;
     this.#failCurrent(code === undefined ? reason : this.#exitSentence(code), code === undefined ? reason : this.#exitSentence(code, true));
     this.#drop();
@@ -802,6 +807,7 @@ export class PiSession {
       ctx.log('warn', `pi extension ${textOf(message['extensionPath'])}: ${textOf(message['error'])}`);
       return;
     }
+    this.#background.note(message);
     const turn = this.#current;
     if (turn === null) return;
     switch (type) {

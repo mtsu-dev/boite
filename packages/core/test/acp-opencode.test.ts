@@ -10,6 +10,7 @@ import type { TurnContext } from '../src/drivers/types.ts';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { expectBackgroundRecovery } from './scripted-provider.ts';
 
 let harness: TestCore | undefined;
 afterEach(async () => {
@@ -33,6 +34,13 @@ async function loopbackThread() {
   const thread = await owner.call('threads.create', { projectId: project.id, accountId: account.id, providerId: 'opencode-v2' });
   return { owner, threadId: thread.id, trace: () => existsSync(trace) ? readFileSync(trace, 'utf8') : '' };
 }
+
+test('a crashed OpenCode server reports its running jobs and child sessions once', async () => {
+  const { owner, threadId } = await loopbackThread();
+  await owner.call('settings.set', { warmProcessMinutes: 5 });
+  await owner.call('threads.update', { threadId, title: 'OpenCode fixture' });
+  await expectBackgroundRecovery(owner, threadId, ['Review the async parser', 'Watch the build'], '[background-work][done]');
+});
 
 test.each(['documents', 'steer acknowledgement'] as const)('OpenCode handles the Stop terminal event during %s', async blocked => {
   const { owner, threadId, trace } = await loopbackThread();

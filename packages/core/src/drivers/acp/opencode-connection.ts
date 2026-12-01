@@ -49,6 +49,9 @@ export class OpenCodeConnection {
   #commitInput: (() => void) | null = null;
   readonly #permissions = new Map<string, PermissionTicket>();
   readonly #children = new Set<string>();
+  readonly #childNames = new Map<string, string>();
+  readonly #runningChildren = new Set<string>();
+  readonly #jobs = new Map<string, { label: string; child: string }>();
   readonly #inbox = new Set<string>();
   #deferredTerminal: Terminal | null = null;
 
@@ -106,6 +109,13 @@ export class OpenCodeConnection {
   }
 
   get sessionCost(): number | null { return this.#sessionCost; }
+
+  lostWork(): string[] {
+    const jobs = [...this.#jobs.values()];
+    const jobChildren = new Set(jobs.map(job => job.child));
+    const children = [...this.#runningChildren].filter(id => !jobChildren.has(id));
+    return [...children.map(id => this.#childNames.get(id) ?? `subagent ${id}`), ...jobs.map(job => job.label)];
+  }
 
   async readSessionCost(turn: AcpTurn): Promise<number | null> {
     try {
@@ -266,9 +276,22 @@ export class OpenCodeConnection {
   }
 
   #receive(type: string, data: Record<string, unknown>, size: number): void {
-    if (type === 'session.created' && (data['parentID'] === this.#sessionId || this.#children.has(text(data['parentID'])))) {
-      this.#children.add(text(data['sessionID']));
+    if (type === 'experimental.job.updated') {
+      this.#noteJob(object(data['info']));
       return;
+    }
+    const sessionId = text(data['sessionID']);
+    if (type === 'session.created' && (data['parentID'] === this.#sessionId || this.#children.has(text(data['parentID'])))) {
+      if (sessionId) {
+        this.#children.add(sessionId);
+        const title = text(data['title']);
+        if (title) this.#childNames.set(sessionId, title);
+      }
+      return;
+    }
+    if (this.#children.has(sessionId)) {
+      if (type === 'session.execution.started') this.#runningChildren.add(sessionId);
+      else if (type === 'session.execution.succeeded' || type === 'session.execution.failed' || type === 'session.execution.interrupted') this.#runningChildren.delete(sessionId);
     }
     const pending = this.#pending;
     const turn = this.#current();
@@ -299,6 +322,21 @@ export class OpenCodeConnection {
       pending.reject(error);
       this.close();
     }).finally(() => { pending.buffered -= size; });
+  }
+
+  #noteJob(info: Record<string, unknown>): void {
+    const id = text(info['id']);
+    const sessionId = text(info['sessionID']);
+    if (!id || (sessionId !== this.#sessionId && !this.#children.has(sessionId))) return;
+    const child = text(info['childSessionID']);
+    if (info['status'] === 'running') {
+      if (child) this.#children.add(child);
+      const label = text(info['description']) || text(info['command']) || text(info['title']) || id;
+      this.#jobs.set(id, { label, child });
+    } else {
+      this.#jobs.delete(id);
+      if (child) this.#runningChildren.delete(child);
+    }
   }
 
   /** Track the execution and its inbox at receipt, while drawing stays ordered. */

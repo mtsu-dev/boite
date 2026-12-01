@@ -79,13 +79,14 @@ import type {
   Usage,
 } from '@agentclientprotocol/sdk/unstable';
 
-const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
+const DIRECTIVE = /\[(agents|background-work|tool|documents|big-image|huge-tool|permission|question|thought|usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
 /** `[mode-switch <id>]`: the agent changes mode on its own before it answers. */
 const MODE_SWITCH = /\[mode-switch ([\w-]+)\]/g;
 const CHUNKS = 3;
 
 type Directive =
   | 'agents'
+  | 'background-work'
   | 'tool'
   | 'documents'
   | 'big-image'
@@ -601,6 +602,13 @@ const app = agent({ name: 'acp-fake' })
     let usage: Usage | null = null;
     for (const directive of directives) {
       switch (directive) {
+        case 'background-work': {
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'async-shell', title: 'Watch the build', kind: 'execute', status: 'in_progress' });
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'async-child', title: 'Review the async parser', kind: 'other', status: 'pending', rawInput: { background: true } });
+          await send({ sessionUpdate: 'tool_call_update', toolCallId: 'async-child', status: 'in_progress' });
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'unstarted-child', title: 'Never started', kind: 'other', status: 'pending', rawInput: { background: true } });
+          break;
+        }
         case 'agents':
           await send({ sessionUpdate: 'tool_call', toolCallId: 'native-acp', name: 'task', title: 'Review parser boundaries', kind: 'other', status: 'in_progress', rawInput: { subagent_type: 'reviewer', prompt: 'Review parser boundaries' } });
           await send({ sessionUpdate: 'tool_call_update', toolCallId: 'native-acp', status: 'completed', rawOutput: 'Parser checked' });

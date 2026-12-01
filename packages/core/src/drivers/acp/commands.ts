@@ -9,6 +9,7 @@
 import type { SessionNotification } from '@agentclientprotocol/sdk/unstable';
 import type { BackgroundTask } from '@boite/contracts';
 import { antigravityCommandLine } from '../antigravity.ts';
+import { backgroundToolLabel } from '../background-work.ts';
 import type { SessionContext } from '../types.ts';
 
 type Update = SessionNotification['update'];
@@ -19,6 +20,7 @@ interface Call {
   description: string;
   /** Null until the agent reports that the command started. */
   startedAt: number | null;
+  background?: string;
   /** The turn that left it running, which hears how it ended; null while its turn runs. */
   owner: Owner | null;
 }
@@ -52,13 +54,17 @@ export class OpenCommands {
       if (update.status === 'in_progress') command.startedAt ??= Date.now();
       command.shell ||= update.kind === 'execute';
       command.description = antigravityCommandLine(update.rawInput) ?? command.description;
+      command.background = backgroundToolLabel(command.description, update.rawInput) ?? command.background;
       return false;
     }
-    if (update.kind !== 'execute' && update.status !== 'in_progress') return false;
+    const description = antigravityCommandLine(update.rawInput) ?? update.title ?? id;
+    const background = backgroundToolLabel(description, update.rawInput);
+    if (update.kind !== 'execute' && update.status !== 'in_progress' && background === undefined) return false;
     this.open.set(id, {
       shell: update.kind === 'execute',
-      description: antigravityCommandLine(update.rawInput) ?? update.title ?? id,
+      description,
       startedAt: update.status === 'in_progress' ? Date.now() : null,
+      background,
       owner: null,
     });
     return false;
@@ -68,7 +74,7 @@ export class OpenCommands {
   promote(owner: Owner): boolean {
     let promoted = false;
     for (const [id, command] of this.open) {
-      if (!command.shell || command.startedAt === null) {
+      if ((!command.shell && !command.background) || command.startedAt === null) {
         this.open.delete(id);
         continue;
       }
@@ -81,6 +87,11 @@ export class OpenCommands {
   }
 
   /** The process is gone, and every command with it. */
+  lost(): string[] {
+    return [...this.open.values()].flatMap(command => command.startedAt === null || (!command.owner && !command.background)
+      ? [] : [command.background || command.description]);
+  }
+
   clear(): void {
     const owners = new Set([...this.open.values()].map((command) => command.owner).filter((owner) => owner !== null));
     this.open.clear();
@@ -89,8 +100,8 @@ export class OpenCommands {
 
   private report(owner: Owner): void {
     const tasks: BackgroundTask[] = [];
-    for (const [id, { owner, description, startedAt }] of this.open) {
-      if (owner !== null && startedAt !== null) tasks.push({ id, kind: 'shell', description, toolId: id, startedAt });
+    for (const [id, { owner, description, shell, startedAt }] of this.open) {
+      if (owner !== null && startedAt !== null) tasks.push({ id, kind: shell ? 'shell' : 'other', description, toolId: id, startedAt });
     }
     owner.background?.(tasks);
   }

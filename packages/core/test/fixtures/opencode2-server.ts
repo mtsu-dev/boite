@@ -97,6 +97,16 @@ if (!process.argv.includes('serve')) {
         return Response.json({ data: inbox });
       }
       event('session.inbox.delivered', { inboxID: inbox.id });
+      if (instructions.includes('[background-work]')) {
+        event('session.created', { sessionID: 'ses_child', parentID: sessionID, title: 'Review the async parser' });
+        event('session.execution.started', { sessionID: 'ses_child' });
+        event('experimental.job.updated', { info: { sessionID, id: 'child-job', kind: 'subagent', childSessionID: 'ses_child', description: 'Review the async parser', status: 'running' } });
+        for (const [id, command] of [['shell-live', 'Watch the build'], ['shell-done', 'Already ended']] as const) {
+          const info = { id, kind: 'shell', sessionID, command };
+          event('experimental.job.updated', { info: { ...info, status: 'running' } });
+          if (id === 'shell-done') event('experimental.job.updated', { info: { ...info, status: 'completed' } });
+        }
+      }
       if (body.text === '[child-permission]') {
         event('session.created', { sessionID: 'ses_child', parentID: sessionID });
         event('permission.asked', { sessionID: 'ses_child', id: 'permission_child', action: 'shell', metadata: { command: 'git status' } });
@@ -130,7 +140,7 @@ if (!process.argv.includes('serve')) {
         if (!process.env['OPENCODE_FIXTURE_TOOL_GATE']) timer = setTimeout(() => { charge(0.01); event('session.execution.succeeded', {}); }, 4000);
       } else {
         event('session.text.delta', { delta: `Received: ${body.text}; images: ${body.files?.length ?? 0}\n` });
-        if (body.text.includes('[done]')) {
+        if (body.text.includes('[done]') || body.text.includes('Background work did not finish')) {
           if (instructions.includes('[fail-cost-read]')) failedCostReadsLeft = 1;
           if (instructions.includes('[fail-two-cost-reads]')) failedCostReadsLeft = 2;
           if (instructions.includes('[hold-cost-reload]')) holdCostReload = true;

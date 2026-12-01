@@ -432,6 +432,7 @@ export class TurnAttempts {
       }
       // The composer owns the follow-up. Settle the interrupted input before any retry can send it.
       if (result.queuedInputCancelled || result.queuedInputInterrupted) break;
+      if (result.status === 'done') context.acknowledgeBackgroundLoss?.();
       // A keepalive on a fresh session would write the whole history to warm nothing: it fails, and the wait ends.
       if (fresh !== null && result.status === 'error' && queued.execution?.operation !== 'keepalive') {
         // A refused ACP load never sent this note. The new session also needs this turn's recorded work.

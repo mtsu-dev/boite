@@ -130,6 +130,7 @@ export class AcpSession {
   });
   /** Antigravity's shell commands, the ones that outlived their turn included. */
   readonly #commands = new OpenCommands();
+  #detached: string[] = [];
   /** Antigravity's `GEMINI_HOME` for this process, where it records its children. */
   #geminiHome: string | null = null;
   /** The turn kept open after its prompt for the children it launched. */
@@ -581,7 +582,8 @@ export class AcpSession {
     try {
       const first = await readDetachedWork(home, sessionId, prompted).catch(() => null);
       if (first === null || first.launched === 0) return;
-      turn.ctx.log('info', `acp: the prompt ended with ${first.atWork} of the ${first.launched} children it launched at work; the turn waits for their reports and the agent's reply`);
+      this.#detached = first.atWork;
+      turn.ctx.log('info', `acp: the prompt ended with ${first.atWork.length} of the ${first.launched} children it launched at work; the turn waits for their reports and the agent's reply`);
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, DETACHED_POLL_MS));
         if (this.#ended || turn.settled || turn.isStopped) return;
@@ -589,7 +591,8 @@ export class AcpSession {
         if (this.#ended || turn.settled || turn.isStopped) return;
         // A wake can leave its transcript pending after an execution error.
         // Other work still holds the reply open until it finishes.
-        const busy = (work !== null && work.atWork > 0)
+        if (work !== null) this.#detached = work.atWork;
+        const busy = (work !== null && work.atWork.length > 0)
           || turn.awaitingUser
           || turn.hasRunningTool(prompted)
           || (!turn.hasExecutionError && await readPendingReply(home, sessionId).catch(() => false));
@@ -601,6 +604,7 @@ export class AcpSession {
       }
     } finally {
       this.#holding = null;
+      this.#detached = [];
     }
   }
 
@@ -613,7 +617,7 @@ export class AcpSession {
     this.#hasDetachedWork ||= turn.mayHaveDetachedChildren();
     // A command the prompt left running keeps the process: closing it would
     // end the command, which Stop on the idle thread does when asked.
-    const outlived = !drop && !this.#closing && turn.antigravity && this.#commands.promote(turn.ctx);
+    const outlived = !drop && !this.#closing && this.#commands.promote(turn.ctx);
     const dropping = drop || this.#closing || (!outlived && this.#retention.idleMs(this.#warmMs) <= 0);
     turn.settle();
     this.#turns.end();
@@ -727,7 +731,11 @@ export class AcpSession {
         resolve(code);
         // A process that dies on its own leaves nothing reusable behind: the
         // next turn of the thread starts a fresh one.
-        if (!this.#closing) this.#drop(this.#exitSentence(code), this.#exitSentence(code, true));
+        if (!this.#closing) {
+          const work = this.#connection instanceof OpenCodeConnection ? this.#connection.lostWork() : this.#commands.lost();
+          this.#ctx?.backgroundLost?.([...work, ...this.#detached]);
+          this.#drop(this.#exitSentence(code), this.#exitSentence(code, true));
+        }
       });
       child.once('error', () => {
         resolve(null);
@@ -828,7 +836,7 @@ export class AcpSession {
       if (cost !== null) this.#reportedCost = cost;
     }
     // This session's own: a `session/load` replays its history before the id is set.
-    if (this.#ctx?.provider.quirks?.includes('antigravity') === true && params.sessionId === this.#sessionId
+    if (this.#sessionId !== null && params.sessionId === this.#sessionId
       && this.#commands.note(update) && !this.busy()) {
       // The last command a finished turn left running ended: the warm rule applies from now.
       if (this.#retention.idleMs(this.#warmMs) <= 0) this.#drop();

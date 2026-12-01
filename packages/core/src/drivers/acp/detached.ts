@@ -40,7 +40,7 @@ export interface DetachedWork {
   /** Children one of the given tool calls launched, reported or not. */
   launched: number;
   /** Of those, the ones still working: no report, not killed, not parked. */
-  atWork: number;
+  atWork: string[];
 }
 
 type Json = Record<string, unknown>;
@@ -147,7 +147,7 @@ async function silentWorkers(root: string, session: string): Promise<Set<string>
 
 /** The children `session` launched with one of `launches`, and how many still work. */
 export async function readDetachedWork(home: string, session: string, launches: ReadonlySet<string>): Promise<DetachedWork> {
-  const none = { launched: 0, atWork: 0 };
+  const none = { launched: 0, atWork: [] };
   if (!NATIVE_ID.test(session) || launches.size === 0) return none;
   const root = await realpath(home).catch(() => undefined);
   if (root === undefined) return none;
@@ -163,7 +163,7 @@ export async function readDetachedWork(home: string, session: string, launches: 
   const reported = new Set(parentInbox.map((message) => message.body['sender']));
   const silent = await silentWorkers(root, session);
   let launched = 0;
-  let atWork = 0;
+  const atWork: string[] = [];
   for (const child of children) {
     // The launching call is the first message a child receives.
     const inbox = await readInbox(root, child, false);
@@ -173,7 +173,7 @@ export async function readDetachedWork(home: string, session: string, launches: 
     // `manage_subagents` kill only marks the record: a killed child never reports.
     const record = object(await readJson(root, generated(session, 'subagents', `${child}.json`)));
     if (record === null || record['state'] === 'SUBAGENT_STATE_KILLED') continue;
-    atWork += 1;
+    atWork.push(text(record['name']) ? `${record['name']} (${child})` : child);
   }
   return { launched, atWork };
 }

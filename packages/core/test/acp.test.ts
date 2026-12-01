@@ -22,7 +22,7 @@ import * as threadCwd from '../src/threads/cwd.ts';
 import { CAPACITY_CONTINUE_PROMPT, CAPACITY_RETRY, STOP_DEADLINE } from '../src/threads/turn-attempts.ts';
 import { echoThread, startTestCore, startTurn, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
-import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
+import { countLogLines, countProcesses, expectBackgroundRecovery, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
 import { thrown } from './settle.ts';
 
 /** The fake ACP agent: a real ACP process over stdio, run by bun. */
@@ -1404,6 +1404,11 @@ async function startThread(
   const client = await startCore(settings);
   return { client, threadId: await acpThread(client, ...thread) };
 }
+
+test('a crashed ACP process reports commands that outlived their prompt', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await expectBackgroundRecovery(client, threadId, ['Watch the build', 'Review the async parser']);
+});
 
 /** Everything the core logged on this connection, as `<level> <message>` lines. */
 function collectLogs(client: CoreClient): string[] {

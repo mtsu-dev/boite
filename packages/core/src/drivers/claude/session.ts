@@ -813,6 +813,7 @@ export class ClaudeSession {
     // The CLI no longer tracks what it ran in the background. The command itself
     // can outlive it (Windows kills no tree): the registry's orphan sweep, which
     // the core schedules when it releases the thread, stops that.
+    if (!this.#closing) this.#ctx.backgroundLost?.(this.#tasks.lost(), this.#crons.jobs);
     if (this.#tasks.clear()) this.#ctx.background?.([]);
     for (const timer of this.#timers) clearTimeout(timer);
     this.#timers.clear();
