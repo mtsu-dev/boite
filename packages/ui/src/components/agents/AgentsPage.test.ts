@@ -9,6 +9,7 @@ import { newBot } from '../../lib/agents-view.svelte';
 import { mochiLayout } from '../../lib/mochi-layout.svelte';
 import AgentsPage from './AgentsPage.svelte';
 import TitleBar from '../TitleBar.svelte';
+import { agentsChat } from '../../lib/keep-screen-on.svelte';
 
 test('an agent named on the way in opens alone: the default agent of the visit gives way to it', async ({ ready }) => {
   let page: ReturnType<typeof mount> | null = null;
@@ -86,6 +87,8 @@ test('an open settings sheet stays open while the snapshot and the thread row ch
     flushSync();
     const sheet = () => document.querySelector('[data-testid="agent-sheet"]');
     await vi.waitFor(() => expect(sheet()).not.toBeNull());
+    // The sheet covers the conversation: the screen's hold does not count it as on screen.
+    expect(agentsChat.shown).toBe(false);
     // A status tick: the same agent, a new snapshot object.
     const before = view.snapshot;
     await view.refresh();
@@ -166,6 +169,7 @@ test("a desktop's column is the open mochi's: who it is, its conversation, its t
     await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
     await view.refresh();
     await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=bot-handling]')).not.toBeNull(); });
+    expect(agentsChat.shown).toBe(true);
 
     // Its head names it and says what it does; no list of bots, no search, no Teams or Bots heading.
     const head = document.querySelector('[data-testid=bot-column-head]')!;
@@ -199,6 +203,8 @@ test("a desktop's column is the open mochi's: who it is, its conversation, its t
     newBot(store);
     await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=agent-editor]')).not.toBeNull(); });
     expect(store.page).toBe('agents');
+    // The form stands in the conversation's place, whatever thread the Store keeps open.
+    expect(agentsChat.shown).toBe(false);
   } finally {
     if (bar) unmount(bar);
     if (page) unmount(page);

@@ -10,6 +10,7 @@
   import { agentsIntent, takeAgentsIntent } from '../../lib/agents-view.svelte';
   import { mobileOverlay } from '../../lib/mobile-history';
   import { mobileChrome } from '../../lib/mobile-chrome.svelte';
+  import { agentsChat } from '../../lib/keep-screen-on.svelte';
   import { titleSlot } from '../../lib/title-slot.svelte';
   import type { AgentPane } from '../../lib/store/layout.svelte';
   import type { Store } from '../../lib/store.svelte';
@@ -237,6 +238,12 @@
     if (!narrow.current || !detail) return;
     mobileChrome.detail = true;
     return () => { mobileChrome.detail = false; };
+  });
+
+  // The screen's hold follows the conversation this page has on screen (lib/keep-screen-on.svelte.ts).
+  $effect(() => {
+    agentsChat.shown = !focus && !pane && !!(thread || teamThread) && !(narrow.current && listShown);
+    return () => { agentsChat.shown = false; };
   });
 
   // On a desktop the bot's name and buttons, or the open team's, stand in the window's top bar, not in the card.

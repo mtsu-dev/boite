@@ -87,8 +87,7 @@
   import { contactsShownAnywhere } from './lib/contacts-anywhere';
   import { contactsParts } from './lib/contacts-entry';
   import { isMac } from './lib/keybindings';
-  import { keepScreenOn, openConversationWorks } from './lib/keep-screen-on.svelte';
-  import { mobileChrome } from './lib/mobile-chrome.svelte';
+  import { agentsChat, keepScreenOn, openConversationWorks } from './lib/keep-screen-on.svelte';
 
   let store = $derived(workspace.active);
   const inShell = desktopShell();
@@ -187,8 +186,6 @@
    */
   const chatCovered = $derived(phoneSettings || (!inShell && narrow.current && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)));
   let documentVisible = $state(!document.hidden);
-  // This device's screen stays lit while the conversation in sight works, the app in front and connected (`lib/keep-screen-on.svelte.ts`).
-  $effect(() => keepScreenOn.want(documentVisible && store.connection === 'ready' && (store.page === 'chat' ? !chatCovered : store.page === 'agents' && (!narrow.current || mobileChrome.detail)) && openConversationWorks(store)));
   // What the first screen does not draw stays out of the first chunk: the right
   // panel and its six surfaces, the palette and the two dialogs were a third of
   // it. Each loads the moment it is asked for, and the rest once the app has
@@ -393,6 +390,9 @@
   $effect(() => {
     if (panelSlot.open) return mobileOverlay(() => store.panel.hide());
   });
+  // This device's screen stays lit while the conversation in sight works, the app in front and connected (`lib/keep-screen-on.svelte.ts`).
+  const panelCovers = $derived(narrow.current ? panelSlot.open : rightPanel.maximized && !rightPanel.floating && store.panelOpen);
+  $effect(() => keepScreenOn.want(documentVisible && store.connection === 'ready' && !panelCovers && (store.page === 'chat' ? !chatCovered : store.page === 'agents' && agentsChat.shown) && openConversationWorks(store)));
 
   // The native tray menu, in the UI's language at start and after each change (lib/tray-labels.ts).
   $effect(() => { if (inShell) sendTrayLabels(); });

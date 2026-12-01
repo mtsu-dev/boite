@@ -76,12 +76,14 @@ export function deviceScreenLock(): ScreenLock | null {
 /**
  * Whether the open conversation works: its turn runs or waits for a slot, its
  * wake after background work is due, or one of its delegated agents is at
- * work. A card or question waiting for the user is the user's turn: the
- * screen may sleep, as the machine may (`keep-awake.ts`).
+ * work. A card waiting for the user, on it or on a child, is the user's turn:
+ * the screen may sleep, as the machine may (`keep-awake.ts`). An agent that
+ * asks without stopping still works.
  */
 export function conversationWorks(thread: Pick<ThreadSummary, 'status'> & Partial<Pick<ThreadSummary, 'backgroundWait'>> | null, children: WorkingChildren | null): boolean {
   if (thread === null) return false;
-  return thread.status === 'running' || thread.status === 'queued' || thread.backgroundWait?.state === 'waiting' || (children?.count ?? 0) > 0;
+  return thread.status === 'running' || thread.status === 'queued' || thread.backgroundWait?.state === 'waiting'
+    || (children !== null && children.count - (children.blocked ?? 0) > 0);
 }
 
 /** `conversationWorks` for the conversation a machine's Store has open, its delegated agents counted. */
@@ -89,6 +91,9 @@ export function openConversationWorks(store: { readonly openThread: (Pick<Thread
   const thread = store.openThread;
   return thread !== null && conversationWorks(thread, store.subagents(thread.id));
 }
+
+/** Whether the Agents page has a conversation on screen: no form or sheet over it, no phone list in its place (`AgentsPage.svelte`). */
+export const agentsChat = $state({ shown: false });
 
 /** The stored switch: off when nothing is stored or storage is refused. */
 export function readKeepScreenOn(): boolean {
@@ -109,8 +114,10 @@ export class KeepScreenOn {
   #wanted = false;
   #release: (() => void) | null = null;
   #asking = false;
-  /** Refused since the app last started wanting the hold: no new request until it wants it anew. */
+  /** Refused or let go since the app last started wanting the hold: no new request until it wants it anew. */
   #blocked = false;
+  /** Counts each start of wanting, so an answer to a request of an earlier one blocks nothing. */
+  #period = 0;
 
   constructor(lock: ScreenLock | null, enabled = false) {
     this.#lock = lock;
@@ -123,6 +130,7 @@ export class KeepScreenOn {
   set(on: boolean): void {
     this.enabled = on;
     this.#blocked = false;
+    this.#period++;
     if (!on && this.state === 'refused') this.state = 'off';
     try {
       if (on) window.localStorage.setItem(KEEP_SCREEN_ON_STORAGE_KEY, 'on');
@@ -144,7 +152,7 @@ export class KeepScreenOn {
     if (wanted === this.#wanted) return;
     this.#wanted = wanted;
     // Each new start of wanting may ask once, whatever was refused before.
-    if (wanted) this.#blocked = false;
+    if (wanted) { this.#blocked = false; this.#period++; }
     this.#apply();
   }
 
@@ -160,16 +168,18 @@ export class KeepScreenOn {
     if (this.#release !== null || this.#asking || this.#blocked) return;
     this.#asking = true;
     // This request's own hold: the device may let it go before the grant is heard, or after a newer one replaced it.
-    const attempt: { release: (() => void) | null; lost: boolean } = { release: null, lost: false };
+    const attempt: { release: (() => void) | null; lost: boolean; period: number } = { release: null, lost: false, period: this.#period };
     this.#lock!.acquire(() => {
       attempt.lost = true;
       if (attempt.release === null || this.#release !== attempt.release) return;
       this.#lost();
     }).then((release) => {
       this.#asking = false;
-      if (!this.#desired() || attempt.lost) {
+      // A grant to an earlier start of wanting is given back and asked anew: the page hid since, and its lock may go any moment.
+      if (!this.#desired() || attempt.lost || attempt.period !== this.#period) {
         release();
-        if (attempt.lost && this.#desired()) this.#lost();
+        // Let go before its grant was heard: lost for this start of wanting.
+        if (attempt.lost && this.#desired() && attempt.period === this.#period) this.#lost();
         else this.#apply();
         return;
       }
@@ -178,8 +188,8 @@ export class KeepScreenOn {
       this.state = 'held';
     }, () => {
       this.#asking = false;
-      // Refused while still wanted: battery saver or a policy. Refused after the page hid: no news.
-      if (!this.#desired()) {
+      // Refused while still wanted: battery saver or a policy. Refused after the page hid, even if it is back since: no news.
+      if (!this.#desired() || attempt.period !== this.#period) {
         this.#apply();
         return;
       }

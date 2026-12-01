@@ -113,6 +113,13 @@ test('a phone keeps its screen on while the open conversation works, and lets it
     await page.waitFor(screensSettled);
     await page.click(id(`mobile-thread-${thread.id}`));
     await page.waitFor('window.__wake.held === 1');
+    // The panel covers the conversation on a phone: given back; closed: held again.
+    await page.click(id('panel-toggle'));
+    await page.waitFor(`document.querySelector('${id('right-panel')}')`);
+    await page.waitFor('window.__wake.held === 0');
+    await page.click(id('panel-close'));
+    await page.waitFor(`!document.querySelector('${id('right-panel')}')`);
+    await page.waitFor('window.__wake.held === 1');
 
     // The connection drops: given back at once; it returns with the turn still running: held again.
     const before = await wake(page);

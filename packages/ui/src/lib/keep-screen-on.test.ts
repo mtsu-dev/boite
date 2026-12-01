@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync } from 'svelte';
+import { mergeWorkingChildren, workingChildren, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import {
   androidScreenLock, conversationWorks, openConversationWorks, KEEP_SCREEN_ON_STORAGE_KEY, KeepScreenOn, readKeepScreenOn, webScreenLock, type ScreenLock
 } from './keep-screen-on.svelte';
@@ -16,6 +17,8 @@ function manualLock() {
   return {
     lock, calls,
     pending: () => waiting.length,
+    /** The device lets the oldest waiting request go before its grant is heard. */
+    letGoBeforeGrant: () => waiting[0]!.lost(),
     async grant() {
       const next = waiting.shift()!;
       calls.acquired++;
@@ -80,6 +83,45 @@ test('a refusal (battery saver) is shown, is not retried in a loop, and the next
   expect(device.pending()).toBe(1);
   await device.grant();
   expect(keep.state).toBe('held');
+});
+
+test('a refusal of a request made before the app hid does not block the hold asked on its return', async () => {
+  const device = manualLock();
+  const keep = new KeepScreenOn(device.lock, true);
+  keep.want(true);
+  // Hidden, then back in front, before the device answered the first request.
+  keep.want(false);
+  keep.want(true);
+  await device.refuse();
+  expect(keep.state).not.toBe('refused');
+  expect(device.pending()).toBe(1);
+  await device.grant();
+  expect(keep.state).toBe('held');
+  // A grant to the request made before the app hid is given back and asked anew: its lock goes with the hidden page.
+  keep.want(false);
+  expect(device.calls.released).toBe(1);
+  keep.want(true);
+  keep.want(false);
+  keep.want(true);
+  await device.grant();
+  expect(device.calls.released).toBe(2);
+  expect(device.pending()).toBe(1);
+  await device.grant();
+  device.calls.lost[0]!();
+  device.calls.lost[1]!();
+  expect(keep.state).toBe('held');
+  // A hold the device let go before its grant was heard, from that earlier start, is asked again too.
+  const early = manualLock();
+  const again = new KeepScreenOn(early.lock, true);
+  again.want(true);
+  again.want(false);
+  again.want(true);
+  early.letGoBeforeGrant();
+  await early.grant();
+  expect(early.calls.released).toBe(1);
+  expect(early.pending()).toBe(1);
+  await early.grant();
+  expect(again.state).toBe('held');
 });
 
 test('a request the page stopped wanting meanwhile is given back the moment it is granted', async () => {
@@ -149,6 +191,18 @@ test('the open conversation works while its turn runs or queues, its wake is due
   expect(conversationWorks({ status: 'idle', backgroundWait: { state: 'waiting', since: 1 } } as never, null)).toBe(true);
   expect(conversationWorks({ status: 'idle' }, null)).toBe(false);
   expect(conversationWorks({ status: 'error' }, null)).toBe(false);
+  // Children as the core counts them: one stopped on a card is the user's turn; one that asks while it runs still works.
+  const child = (status: ThreadSummary['status'], openQuestions = 0) => ({ id: `c-${status}-${openQuestions}`, parentThreadId: 'parent', archived: false, status, openQuestions, runningSince: 1 }) as unknown as ThreadSummary;
+  const stopped = workingChildren([child('waiting')]).get('parent' as ThreadId)!;
+  expect(stopped).toMatchObject({ count: 1, asking: 1, blocked: 1 });
+  expect(conversationWorks({ status: 'idle' }, stopped)).toBe(false);
+  const asksWhileRunning = workingChildren([child('running', 1)]).get('parent' as ThreadId)!;
+  expect(asksWhileRunning).toMatchObject({ count: 1, asking: 1, blocked: 0 });
+  expect(conversationWorks({ status: 'idle' }, asksWhileRunning)).toBe(true);
+  // One working beside one stopped, across machines: still work.
+  expect(conversationWorks({ status: 'idle' }, mergeWorkingChildren(stopped, workingChildren([child('running')]).get('parent' as ThreadId)!))).toBe(true);
+  // An older core's report has no `blocked`: its children count as working.
+  expect(conversationWorks({ status: 'idle' }, { count: 1, asking: 1, since: 1 })).toBe(true);
   // The Store's merged local and remote children of the open conversation are the ones read.
   const subagents = vi.fn((id: string) => id === 'parent' ? { count: 1, asking: 0, since: 1 } : null);
   expect(openConversationWorks({ openThread: { id: 'parent' as never, status: 'idle' }, subagents })).toBe(true);

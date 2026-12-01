@@ -39,7 +39,7 @@ test('a parent whose turn ended waits on its working sub-agents, their count in 
   ] as unknown as ThreadSummary[];
   const working = workingChildren(children);
   expect([...working.keys()]).toEqual(['parent']);
-  expect(working.get('parent' as ThreadId)).toEqual({ count: 2, since: NOW - 90_000, asking: 0 });
+  expect(working.get('parent' as ThreadId)).toEqual({ count: 2, since: NOW - 90_000, asking: 0, blocked: 0 });
 
   const state = draw({ status: 'idle', unread: true, backgroundWork: { kinds: ['shell'], since: NOW } }, working.get('parent' as ThreadId)!);
   expect(state.dataset['state']).toBe('delegating');
@@ -207,7 +207,7 @@ test('a parent counts a child waiting on its background work among its working s
     child('b', { backgroundWait: { state: 'interrupted', for: 'build', reason: 'error', at: NOW } }),
     child('c', {}),
   ]);
-  expect(working.get('p' as ThreadId)).toEqual({ count: 1, since: NOW - 60_000, asking: 0 });
+  expect(working.get('p' as ThreadId)).toEqual({ count: 1, since: NOW - 60_000, asking: 0, blocked: 0 });
 });
 
 test('a parent at work reads working, and one whose child asks reads Needs you, with no count on the row', () => {
@@ -228,7 +228,7 @@ test('a parent at work reads working, and one whose child asks reads Needs you, 
     child('c', { status: 'idle', runningSince: null, openQuestions: 1 }),
     child('d', { status: 'waiting', archived: true }),
   ]).get('p' as ThreadId)!;
-  expect(asking).toEqual({ count: 2, since: NOW - 30_000, asking: 3 });
+  expect(asking).toEqual({ count: 2, since: NOW - 30_000, asking: 3, blocked: 1 });
   const parent = draw({ status: 'running', runningSince: NOW - 65_000 }, asking);
   expect(parent.dataset['state']).toBe('waiting');
   expect(parent.textContent).toContain('Needs you');
