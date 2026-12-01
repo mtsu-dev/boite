@@ -131,11 +131,14 @@ test('a saved model list shown while a refresh reads is the one model checks acc
   expect(reads()).toBe(1);
 }));
 
-test('a list the driver already holds after a restart wins over the saved one and starts no agent', () => restarted(async ({ client, accountId, reads }) => {
+test('a list the driver already holds after a restart wins over the saved one while one fresh read runs', () => restarted(async ({ client, accountId, reads, answer }) => {
   const session: ModelInfo[] = [{ id: 'session', name: 'From the sign-in', default: true }];
-  const probe = client.call('providers.probe', { providerId: 'echo', accountId });
-  expect((await answered(probe, 2000))?.models).toEqual(session);
-  expect(reads()).toBe(0);
+  const fresh = client.next('providers.probed', event => event.accountId === accountId && event.models.some(model => model.id === after[0]!.id), 5000);
+  expect((await answered(client.call('providers.probe', { providerId: 'echo', accountId }), 2000))?.models).toEqual(session);
+  answer();
+  expect((await fresh).models).toEqual(after);
+  expect((await client.call('providers.probe', { providerId: 'echo', accountId })).models).toEqual(after);
+  expect(reads()).toBe(1);
 }, [{ id: 'session', name: 'From the sign-in', default: true }]));
 
 test('a refresh that fails after a restart leaves the saved model list answering at once', () => restarted(async ({ client, accountId }) => {

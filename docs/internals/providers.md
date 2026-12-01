@@ -1342,12 +1342,13 @@ host is replaced. pi drops its own list as soon as its `models.json` changes;
 the last list answered still answers looks while the read behind it runs, and
 after that read fails until a read succeeds, but model checks do not
 accept it meanwhile. A request for one model (its effort scale) after a change
-drops what the driver kept and reads the agent.
+drops what the driver kept and reads the agent; the list it had answers
+model checks until that read succeeds.
 
-What a stamp misses or overcounts: a version manager's shim that is no
-script on PATH (mise or asdf linking their own binary, Scoop's generic
-`.exe` with its `.shim` file) leaves the update unseen until the six-hour
-refresh. On Windows the npm folder holds every global package's launcher,
+What a stamp misses or overcounts: a version manager's shim whose program
+is not on PATH (asdf's scripts, mise's link to its own binary, Scoop's
+generic `.exe` with its `.shim` file) leaves the update unseen until the
+six-hour refresh. On Windows the npm folder holds every global package's launcher,
 so a `npm i -g` of anything reads each npm-installed agent once. On Linux a
 new hard link (Bun's cache, pnpm's store) moves the change time and costs one
 read. Credentials (`auth.json` of OpenCode and pi, refreshed with every token)

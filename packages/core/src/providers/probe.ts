@@ -331,7 +331,13 @@ export function registerProbeMethods(core: Core): ProviderProbe {
           : () => piContext === savedCatalogContext(core, providerId, accountId)?.key);
       }
       // A request for one model reads behind what the driver kept once the agent changed since.
-      if (!refresh && model !== undefined && changedSinceRead(providerId, accountId, lane)) discardProbes(protocol, providerId, accountId);
+      // That list answers model checks until a read succeeds, as behind a refresh.
+      const heldForModel = !refresh && model !== undefined && changedSinceRead(providerId, accountId, lane)
+        ? probedModelsOf(protocol, providerId, accountId) : undefined;
+      if (heldForModel !== undefined) {
+        discardProbes(protocol, providerId, accountId);
+        if (heldForModel !== null) holdModels(providerId, accountId, heldForModel);
+      }
       // A list a sign-in left with the driver names no program it came from.
       const unread = !refresh && model === undefined && !answered.has(lane) && readModelsOf(protocol, providerId, accountId) !== null;
       // Taken once the first identity is known: descriptors re-read while it
@@ -389,7 +395,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       return attempt(false).then(({ result, partial }) => {
         if (!isCurrent()) return result;
         const completePiList = protocol === 'pi' && !partial;
-        if (refresh || completePiList) settleRefresh(providerId, accountId);
+        if (refresh || completePiList || (heldForModel && readModelsOf(protocol, providerId, accountId) !== null)) settleRefresh(providerId, accountId);
         if (model === undefined || completePiList) {
           answered.set(lane, result.probedAt);
           shown.set(lane, result.models);

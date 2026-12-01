@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import type { ModelInfo, ProviderDescriptor } from '@boite/contracts';
-import { getDriver, setDriver } from '../src/drivers/index.ts';
+import { getDriver, probedModelsOf, setDriver } from '../src/drivers/index.ts';
 import { removeDir } from '../src/fs-retry.ts';
 import { catalogIdentity, launchFiles, modelSourceFiles } from '../src/providers/catalog-identity.ts';
 import { profileFor } from '../src/providers/resolve.ts';
@@ -311,6 +311,22 @@ test('a request for one model after the agent changed reads the agent, not what 
   const answer = await client.call('providers.probe', { providerId: 'echo', accountId: account.id, model: first[0]!.id });
   expect(answer.models).toEqual(second);
   expect(reads.get(account.id)).toBe(2);
+}));
+
+test('the list read before a change answers model checks while, and after, a request for one model reads the agent', () => withAgent(async ({ client, program, ask, hold, fail }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Checks during an effort read' });
+  expect(await ask(account.id)).toEqual(first);
+  writeFileSync(program, '#!/bin/sh\necho 2.0.0 # updated outside Boite\n');
+  touchLater(program);
+  const release = hold();
+  fail(true);
+  const answer = client.call('providers.probe', { providerId: 'echo', accountId: account.id, model: first[0]!.id }).catch(() => undefined);
+  await settle();
+  // The read is still running: checks answer from the list it replaces.
+  try { expect(probedModelsOf('echo', 'echo', account.id)).toEqual(first); } finally { release(); }
+  await answer;
+  // It failed: that list stays until a read succeeds.
+  expect(probedModelsOf('echo', 'echo', account.id)).toEqual(first);
 }));
 
 test.skipIf(windows)('a read that waits on two versions in turn records the program that answers, and the next look reads nothing', () => withAgent(async ({ harness, client, dir, program, reads, ask }) => {
