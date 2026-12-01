@@ -314,6 +314,17 @@ newest 50 turns, and none once archived or done for 7 days; a background pass
 moves older layouts to this one and collects unlinked blobs
 ([context](context.md)).
 
+In a repository each manifest also records HEAD and its branch beside both
+snapshots (`threads/checkpoint-git.ts`). When HEAD moved during the turn, the
+reflog lines written meanwhile split the move into the agent's own commits
+(`commit`, `commit (amend)`, `commit (initial)`, `revert`) and other Git
+operations; a reflog that does not chain from one head to the other counts as
+one Git operation. A changed file that only Git operations touched and that
+ends as the new HEAD holds it is `incoming`, any other file those operations
+touched is `mixed`. A rewind leaves both as they are and reports them in
+`ThreadRewind.files.git`; Git that cannot answer at the end of the turn leaves
+that turn without a file rewind.
+
 ## The scheduler tracks independent turns
 
 Independent conversations start immediately, including on the same account.
