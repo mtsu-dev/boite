@@ -315,13 +315,18 @@ moves older layouts to this one and collects unlinked blobs
 ([context](context.md)).
 
 In a repository each manifest also records HEAD and its branch beside both
-snapshots (`threads/checkpoint-git.ts`). When HEAD moved during the turn, the
-reflog lines written meanwhile split the move into the agent's own commits
+snapshots (`threads/checkpoint-git.ts`). When HEAD moved during the turn, even
+back to the same commit, each reflog entry written meanwhile is one move (the
+entries of one rebase make a single move), either one of the agent's own commits
 (`commit`, `commit (amend)`, `commit (initial)`, `revert`) and other Git
-operations; a reflog that does not chain from one head to the other counts as
+operations. They are read from `logs/HEAD` by byte offset, or through
+`git log --walk-reflogs` by entry count in a reftable repository, which has no
+such file. A reflog that does not chain from one head to the other counts as
 one Git operation. A changed file that only Git operations touched and that
 ends as the new HEAD holds it is `incoming`, any other file those operations
-touched is `mixed`. A rewind leaves both as they are and reports them in
+touched is `mixed`, as is a file Git is told not to compare (assume-unchanged,
+skip-worktree). A squash merge committed by the agent is the agent's commit:
+nothing records where its content came from. A rewind leaves both as they are and reports them in
 `ThreadRewind.files.git`; Git that cannot answer at the end of the turn leaves
 that turn without a file rewind.
 

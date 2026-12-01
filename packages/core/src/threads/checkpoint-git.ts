@@ -7,10 +7,11 @@ import { same } from './checkpoint-files.ts';
 
 /**
  * Where HEAD stood beside a snapshot: its commit, its branch (null when
- * detached) and the size of HEAD's reflog then, where the moves made after it
- * begin.
+ * detached) and the length of HEAD's reflog then, where the moves made after
+ * it begin: bytes of `logs/HEAD`, or entries when the refs are a reftable
+ * (`reftable`), which keeps no such file.
  */
-export interface GitHead { head: string; branch: string | null; log: number }
+export interface GitHead { head: string; branch: string | null; log: number; reftable?: true }
 
 /** A head as read, with the reflog's path, which a manifest does not keep. */
 export interface ReadHead extends GitHead { logPath: string }
@@ -26,80 +27,116 @@ export interface GitProvenance { incoming: string[]; mixed: string[] }
 
 const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const ZERO = /^0+$/;
-const EMPTY_TREE: Record<number, string> = {
-  40: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
-  64: '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321',
-};
 /** Reflog messages of a commit authored here: its changes are the turn's own edits, which a rewind undoes. */
 const OWN_COMMIT = /^(?:commit|commit \(amend\)|commit \(initial\)|revert): /;
-/** Past this many alternations between own commits and other moves, the whole move counts as Git's. */
-const MAX_SPANS = 16;
+/** The first commit of an orphan branch: its reflog side is all zeros, yet it follows the head before it. */
+const ORPHAN_COMMIT = /^commit \(initial\): /;
+/** The first entry of a rebase (`rebase`, `rebase -i`, `pull --rebase`): its prefix marks the entries of the same run. */
+const SEQUENCE_START = /^(.+) \(start\): /;
+/** Past this many moves of HEAD in one turn, the whole move counts as Git's. */
+const MAX_MOVES = 64;
 /** A reflog written in one turn larger than this is not read; the whole move counts as Git's. */
 const MAX_LOG_BYTES = 4 * 1024 * 1024;
+const MAX_LOG_ENTRIES = 4096;
 
 /** HEAD in `root`, or undefined outside a repository and before its first commit. */
 export async function readHead(core: Core, scope: string, root: string): Promise<ReadHead | undefined> {
-  const run = await git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', 'HEAD', '--symbolic-full-name', 'HEAD'], 5000);
+  // `--show-ref-format` is Git 2.45's; an older Git echoes it back, which reads as the files format it only has.
+  const run = await git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', 'HEAD', '--symbolic-full-name', 'HEAD', '--show-ref-format'], 5000);
   if (run.code !== 0) return undefined;
-  const [path, head, ref] = run.stdout.split(/\r?\n/);
+  const [path, head, ref, format] = run.stdout.split(/\r?\n/);
   if (!path || !head || !OID.test(head)) return undefined;
+  const branch = ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null;
   const logPath = resolve(root, path);
+  if (format === 'reftable') {
+    const counted = await git(core, scope, root, ['rev-list', '--walk-reflogs', '--count', 'HEAD', '--'], 5000);
+    const log = counted.code === 0 ? Number(counted.stdout.trim()) : 0;
+    return { head, branch, log: Number.isSafeInteger(log) ? log : 0, reftable: true, logPath };
+  }
   const handle = await open(logPath, 'r').catch(() => null);
   let log = 0;
   if (handle) try { log = (await handle.stat()).size; } finally { await handle.close(); }
-  return { head, branch: ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null, log, logPath };
+  return { head, branch, log, logPath };
 }
 
-/** One stretch of HEAD's moves of a single kind. */
+/** One move of HEAD, and whether it was a commit authored here. */
 interface Span { from: string; to: string; own: boolean }
 
 /**
  * The moves HEAD made from `before` to `after`, read from the reflog lines
- * appended in between and merged into spans of one kind. A reflog that does
- * not chain from one head to the other (disabled, rewritten, or a branch moved
- * by `update-ref`) gives one span counted as Git's: nothing it touched is then
- * taken for the turn's own edit.
+ * appended in between. Each Git operation is kept apart, so operations that
+ * cancel out (a pull, then a soft reset back) still name the files they
+ * touched; the entries of one rebase make one operation, whose intermediate
+ * checkout and picks would otherwise take the agent's rebased commits for
+ * Git's. Undefined when the reflog does not chain from one head to the other
+ * (disabled, rewritten) or holds too many moves.
  */
-async function spans(before: GitHead, after: ReadHead): Promise<Span[]> {
-  const whole = [{ from: before.head, to: after.head, own: false }];
+async function spans(core: Core, scope: string, root: string, before: GitHead, after: ReadHead): Promise<Span[] | undefined> {
+  const moves = Boolean(before.reftable) !== Boolean(after.reftable) ? undefined
+    : after.reftable ? await reftableMoves(core, scope, root, before, after)
+    : await fileMoves(before, after);
+  if (!moves) return undefined;
+  const chained: Span[] = [];
+  let at = before.head;
+  let end = 0;
+  let sequence: string | undefined;
+  for (const { from, to, message } of moves) {
+    // An orphan branch's first commit has no side before it in the reflog: it follows the head the turn was on.
+    const start = ZERO.test(from) && ORPHAN_COMMIT.test(message) ? at : from;
+    if (start !== at || !OID.test(to)) break;
+    const last = chained.at(-1);
+    if (last && sequence && message.startsWith(`${sequence} (`)) last.to = to;
+    else {
+      sequence = SEQUENCE_START.exec(message)?.[1];
+      chained.push({ from: start, to, own: OWN_COMMIT.test(message) });
+    }
+    at = to;
+    if (at === after.head) end = chained.length;
+  }
+  return end && end <= MAX_MOVES ? chained.slice(0, end) : undefined;
+}
+
+/** One reflog entry of HEAD, oldest first. */
+interface Move { from: string; to: string; message: string }
+
+/** The lines `logs/HEAD` gained between the two heads, or undefined when they cannot be read. */
+async function fileMoves(before: GitHead, after: ReadHead): Promise<Move[] | undefined> {
   const length = after.log - before.log;
-  if (length <= 0 || length > MAX_LOG_BYTES) return whole;
+  if (length <= 0 || length > MAX_LOG_BYTES) return undefined;
   const handle = await open(after.logPath, 'r').catch(() => null);
-  if (!handle) return whole;
+  if (!handle) return undefined;
   let text: string;
   try {
     const bytes = Buffer.alloc(length);
     const { bytesRead } = await handle.read(bytes, 0, length, before.log);
     text = bytes.subarray(0, bytesRead).toString('utf8');
   } finally { await handle.close(); }
-  const moves: Span[] = [];
-  let at = before.head;
-  let end = 0;
-  for (const line of text.split('\n')) {
-    if (!line) continue;
+  return text.split('\n').filter(Boolean).map(line => {
     const tab = line.indexOf('\t');
-    const [from, to] = (tab < 0 ? line : line.slice(0, tab)).split(' ');
-    if (from !== at || !to || !OID.test(to)) break;
-    moves.push({ from, to, own: tab >= 0 && OWN_COMMIT.test(line.slice(tab + 1)) });
-    at = to;
-    if (at === after.head) end = moves.length;
-  }
-  if (!end) return whole;
-  const merged: Span[] = [];
-  for (const move of moves.slice(0, end)) {
-    const last = merged.at(-1);
-    if (last && last.own === move.own) last.to = move.to;
-    else merged.push({ ...move });
-  }
-  return merged.length > MAX_SPANS ? whole : merged;
+    const [from = '', to = ''] = (tab < 0 ? line : line.slice(0, tab)).split(' ');
+    return { from, to, message: tab < 0 ? '' : line.slice(tab + 1) };
+  });
 }
 
-/** A reflog's all-zero side (before a first commit, after an orphan checkout) stands for the empty tree. */
-function treeOf(oid: string): string {
-  if (!ZERO.test(oid)) return oid;
-  const empty = EMPTY_TREE[oid.length];
-  if (!empty) throw new Error(`unknown object format for ${oid}`);
-  return empty;
+/**
+ * The entries a reftable's HEAD reflog gained between the two heads, read
+ * newest first through Git with one entry from before the turn. A reftable
+ * entry gives no side before it here: each starts where the older one ended,
+ * and the oldest must be the head the turn began on.
+ */
+async function reftableMoves(core: Core, scope: string, root: string, before: GitHead, after: GitHead): Promise<Move[] | undefined> {
+  const count = after.log - before.log;
+  if (count <= 0 || count > MAX_LOG_ENTRIES) return undefined;
+  const run = await git(core, scope, root, ['log', '--walk-reflogs', '--no-color', '--no-show-signature', `--max-count=${count + 1}`, '--format=%H%x09%gs', 'HEAD', '--']);
+  if (run.code !== 0) return undefined;
+  const entries = run.stdout.split(/\r?\n/).filter(Boolean).map(line => {
+    const tab = line.indexOf('\t');
+    return { oid: tab < 0 ? line : line.slice(0, tab), message: tab < 0 ? '' : line.slice(tab + 1) };
+  });
+  if (entries.length !== count + 1 || entries[count]!.oid !== before.head) return undefined;
+  const moves: Move[] = [];
+  for (let index = count - 1; index >= 0; index -= 1) moves.push({ from: entries[index + 1]!.oid, to: entries[index]!.oid, message: entries[index]!.message });
+  return moves;
 }
 
 function names(output: string): string[] {
@@ -120,22 +157,26 @@ async function listed(core: Core, scope: string, root: string, args: string[]): 
 export async function provenance(core: Core, scope: string, root: string, before: GitHead, after: ReadHead, start: FileSnapshot, end: FileSnapshot): Promise<GitProvenance> {
   const fromGit = new Set<string>();
   const fromOwn = new Set<string>();
-  for (const span of await spans(before, after)) {
-    if (span.from === span.to) continue;
-    const touched = await listed(core, scope, root, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--relative', treeOf(span.from), treeOf(span.to)]);
-    for (const name of touched) (span.own ? fromOwn : fromGit).add(name);
-  }
+  // An unreadable reflog makes the whole move one Git operation; one that comes back where it started hides it all.
+  const read = await spans(core, scope, root, before, after);
+  if (!read && before.head === after.head) throw new Error('HEAD moved and came back, and its reflog cannot say through which commits');
+  const moves = read ?? [{ from: before.head, to: after.head, own: false }];
+  const touched = await Promise.all(moves.filter(span => span.from !== span.to).map(async span =>
+    ({ span, names: await listed(core, scope, root, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--relative', span.from, span.to]) })));
+  for (const { span, names } of touched) for (const name of names) (span.own ? fromOwn : fromGit).add(name);
   const candidates = [...fromGit].filter(name => !same(start[name], end[name]));
   if (!candidates.length) return { incoming: [], mixed: [] };
-  // What HEAD holds now, and which of its files the working tree no longer matches.
-  const [tracked, differs] = await Promise.all([
+  // What HEAD holds now, which of its files the working tree no longer matches, and which ones Git is told not to
+  // compare (assume-unchanged, skip-worktree), whose match therefore proves nothing.
+  const [tracked, differs, unchecked] = await Promise.all([
     listed(core, scope, root, ['ls-tree', '-r', '-z', '--name-only', after.head]).then(list => new Set(list)),
     listed(core, scope, root, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--ignore-submodules=all', '--relative', after.head]).then(list => new Set(list)),
+    listed(core, scope, root, ['ls-files', '-v', '-z']).then(list => new Set(list.filter(entry => /^[a-zS]/.test(entry)).map(entry => entry.slice(2)))),
   ]);
   const incoming: string[] = [];
   const mixed: string[] = [];
   for (const name of candidates) {
-    const asGitLeftIt = !fromOwn.has(name) && !differs.has(name) && tracked.has(name) === Object.hasOwn(end, name);
+    const asGitLeftIt = !fromOwn.has(name) && !differs.has(name) && !unchecked.has(name) && tracked.has(name) === Object.hasOwn(end, name);
     (asGitLeftIt ? incoming : mixed).push(name);
   }
   return { incoming, mixed };

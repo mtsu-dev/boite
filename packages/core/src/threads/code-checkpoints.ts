@@ -30,7 +30,7 @@ const COLLECT_GRACE_MS = 10 * 60_000;
 /** The shared blob store, beside the thread folders; never a thread id. */
 const SHARED = 'objects';
 /** A head as a manifest keeps it, without the reflog's path. */
-function storedHead({ head, branch, log }: GitHead): GitHead { return { head, branch, log }; }
+function storedHead({ head, branch, log, reftable }: GitHead): GitHead { return { head, branch, log, ...(reftable ? { reftable } : {}) }; }
 
 /** Turns of one thread that keep their checkpoints; older ones lose their rewind. */
 export const KEEP_TURNS = 50;
@@ -215,7 +215,9 @@ export class CodeCheckpoints {
       const head = read.value;
       if (!head) throw new Error('HEAD can no longer be read');
       git.after = storedHead(head);
-      if (head.head === git.before.head) return;
+      // HEAD where it was and no reflog entry since: nothing moved it. An entry since, even back to the same
+      // commit (a pull, then a soft reset), is read like any move.
+      if (head.head === git.before.head && head.log === git.before.log && !head.reftable === !git.before.reftable) return;
       git.moved = await provenance(this.#core, scope, checkpoint.root, git.before, head, checkpoint.before!, checkpoint.after!);
     } catch (error) {
       signal?.throwIfAborted();

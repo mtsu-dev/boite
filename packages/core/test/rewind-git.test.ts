@@ -28,14 +28,11 @@ function gitIn(folder: string, ...args: string[]): string {
 const read = (name: string) => readFile(join(cwd, name), 'utf8');
 const exists = (name: string) => Bun.file(join(cwd, name)).exists();
 
-beforeEach(async () => {
-  h = await startTestCore();
-  client = await h.connect();
-  cwd = join(h.dataDir, 'workspace');
-  upstream = join(h.dataDir, 'upstream');
-  await mkdir(cwd);
-  // The checkout: three files, committed. Upstream: a clone one commit ahead.
-  gitIn(cwd, 'init', '--quiet');
+/** The checkout: three files, committed. Upstream: a clone one commit ahead. */
+async function repositories(...init: string[]): Promise<void> {
+  await rm(join(cwd, '.git'), { recursive: true, force: true });
+  await rm(upstream, { recursive: true, force: true });
+  gitIn(cwd, 'init', '--quiet', ...init);
   await writeFile(join(cwd, 'app.ts'), 'initial');
   await writeFile(join(cwd, 'shared.ts'), 'v1');
   await writeFile(join(cwd, 'gone.ts'), 'old');
@@ -47,6 +44,15 @@ beforeEach(async () => {
   gitIn(upstream, 'rm', '--quiet', 'gone.ts');
   gitIn(upstream, 'add', '.');
   gitIn(upstream, 'commit', '--quiet', '-m', 'upstream');
+}
+
+beforeEach(async () => {
+  h = await startTestCore();
+  client = await h.connect();
+  cwd = join(h.dataDir, 'workspace');
+  upstream = join(h.dataDir, 'upstream');
+  await mkdir(cwd);
+  await repositories();
   const project = await client.call('projects.add', { path: cwd, name: 'workspace' });
   const account = (await client.call('accounts.list', {})).find(account => account.providerId === 'echo')!;
   threadId = (await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id })).id;
@@ -141,6 +147,78 @@ test('a commit the agent made in the turn is still undone, while a merge pulled 
   expect(await exists('gone.ts')).toBe(false);
   expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 3, refused: 0, refusedPaths: [] } });
   expect(gitIn(cwd, 'rev-parse', 'HEAD')).toBe(merged);
+});
+
+test('in a reftable repository, which has no reflog file, a commit of the turn is still undone and the merge kept', async () => {
+  await repositories('--ref-format=reftable');
+  expect(gitIn(cwd, 'rev-parse', '--show-ref-format')).toBe('reftable');
+  change = async () => {
+    await writeFile(join(cwd, 'app.ts'), 'agent commit');
+    gitIn(cwd, 'commit', '--quiet', '-am', 'agent');
+    gitIn(cwd, 'pull', '--quiet', '--no-rebase', '--no-edit', upstream, 'HEAD');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('commit and merge in a reftable') });
+  expect(await read('app.ts')).toBe('initial');
+  expect(await read('shared.ts')).toBe('v2');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 3, refused: 0, refusedPaths: [] } });
+});
+
+test('the first commit of an orphan branch made in the turn is the agent\'s and is undone', async () => {
+  change = async () => {
+    gitIn(cwd, 'checkout', '--quiet', '--orphan', 'fresh');
+    await writeFile(join(cwd, 'app.ts'), 'orphan');
+    gitIn(cwd, 'commit', '--quiet', '-am', 'fresh start');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('orphan commit') });
+  expect(await read('app.ts')).toBe('initial');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1 });
+});
+
+test('a pull undone by a soft reset leaves HEAD where it was, yet its files are not taken for the agent\'s', async () => {
+  const base = gitIn(cwd, 'rev-parse', 'HEAD');
+  change = async () => {
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    gitIn(cwd, 'reset', '--quiet', '--soft', base);
+    await writeFile(join(cwd, 'app.ts'), 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull, then soft reset') });
+  expect(gitIn(cwd, 'rev-parse', 'HEAD')).toBe(base);
+  expect(await read('shared.ts')).toBe('v2');
+  expect(await read('app.ts')).toBe('initial');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 0, refused: 3, refusedPaths: ['added.ts', 'gone.ts', 'shared.ts'] } });
+});
+
+test('a pulled file edited while Git is told to assume it unchanged is still named', async () => {
+  change = async () => {
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    gitIn(cwd, 'update-index', '--assume-unchanged', 'shared.ts');
+    await writeFile(join(cwd, 'shared.ts'), 'v2 then agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull, then a hidden edit') });
+  expect(await read('shared.ts')).toBe('v2 then agent');
+  expect(rewound.files).toEqual({ status: 'unchanged', count: 0, git: { kept: 2, refused: 1, refusedPaths: ['shared.ts'] } });
+});
+
+test('a commit of the turn rebased onto a pull is still undone, the pull kept', async () => {
+  change = async () => {
+    await writeFile(join(cwd, 'app.ts'), 'agent commit');
+    gitIn(cwd, 'commit', '--quiet', '-am', 'agent');
+    gitIn(cwd, 'pull', '--quiet', '--rebase', upstream, 'HEAD');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('commit, then pull with rebase') });
+  expect(await read('app.ts')).toBe('initial');
+  expect(await read('shared.ts')).toBe('v2');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 3, refused: 0, refusedPaths: [] } });
+});
+
+test('a new branch on the same commit moves nothing and keeps the rewind', async () => {
+  change = async () => {
+    gitIn(cwd, 'switch', '--quiet', '-c', 'topic');
+    await writeFile(join(cwd, 'app.ts'), 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('new branch, then edit') });
+  expect(await read('app.ts')).toBe('initial');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1 });
 });
 
 test('without a reflog to tell them apart, a commit of the turn counts as Git\'s and stays', async () => {
