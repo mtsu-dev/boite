@@ -1,0 +1,267 @@
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test } from 'bun:test';
+import type { ModelInfo, ProviderDescriptor } from '@boite/contracts';
+import { getDriver, setDriver } from '../src/drivers/index.ts';
+import { removeDir } from '../src/fs-retry.ts';
+import { catalogIdentity, launchFiles, modelSourceFiles } from '../src/providers/catalog-identity.ts';
+import { profileFor } from '../src/providers/resolve.ts';
+import type { CoreClient } from '../src/client.ts';
+import { startTestCore, type TestCore } from './harness.ts';
+
+const first: ModelInfo[] = [{ id: 'first', name: 'First', default: true }];
+const second: ModelInfo[] = [{ id: 'second', name: 'Second', default: true }];
+const windows = process.platform === 'win32';
+
+interface Agent {
+  harness: TestCore;
+  client: CoreClient;
+  dir: string;
+  /** The program the descriptor resolves, a real file the test rewrites. */
+  program: string;
+  /** How many times each account's agent listed its models. */
+  reads: Map<string, number>;
+  ask(accountId: string): Promise<ModelInfo[]>;
+  /** The next list read behind an answer, for this account. */
+  fresh(accountId: string): Promise<ModelInfo[]>;
+  /** Lets the next read finish: until then it waits. Reads answer at once unless `hold` was called. */
+  hold(): () => void;
+  /** Makes the next reads fail. */
+  fail(on: boolean): void;
+}
+
+/**
+ * Echo resolving a program on disk and reading a configuration file in each
+ * account's directory, the way a native agent does, with a driver that counts
+ * every read and keeps what it read like the real ones. Each read after the
+ * first answers `second`.
+ */
+async function withAgent(run: (agent: Agent) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-catalog-identity-'));
+  const program = join(dir, windows ? 'agent.exe' : 'agent');
+  writeFileSync(program, '#!/bin/sh\necho 1.0.0\n');
+  chmodSync(program, 0o755);
+  const reads = new Map<string, number>();
+  const kept = new Map<string, ModelInfo[]>();
+  let gate: Promise<void> | null = null;
+  let failing = false;
+  const restore = setDriver('echo', {
+    ...getDriver('echo'),
+    probe: async (ctx) => {
+      const count = (reads.get(ctx.accountId) ?? 0) + 1;
+      reads.set(ctx.accountId, count);
+      if (gate !== null) await gate;
+      if (failing) throw new Error('the agent did not start');
+      const models = count === 1 ? first : second;
+      kept.set(ctx.accountId, models);
+      return { models, probedAt: Date.now() };
+    },
+    probedModels: (_providerId, accountId) => kept.get(accountId) ?? null,
+    forgetProbes: (filter) => {
+      for (const accountId of [...kept.keys()]) if (filter?.accountId === undefined || filter.accountId === accountId) kept.delete(accountId);
+    },
+  });
+  const harness = await startTestCore();
+  const provider = harness.core.providers.require('echo') as ProviderDescriptor;
+  const profile = profileFor(provider)!;
+  profile.executable = [{ kind: 'file', value: program }];
+  profile.isolation = { ...profile.isolation, ECHO_HOME: '{isolationDir}' };
+  provider.modelSources = [{ variable: 'ECHO_HOME', path: 'models.toml' }];
+  try {
+    const client = await harness.connect();
+    await run({
+      harness, client, dir, program, reads,
+      ask: async accountId => (await client.call('providers.probe', { providerId: 'echo', accountId })).models,
+      fresh: async accountId => (await client.next('providers.probed', event => event.accountId === accountId, 5000)).models,
+      hold: () => {
+        const opened = Promise.withResolvers<void>();
+        gate = opened.promise;
+        return () => { gate = null; opened.resolve(); };
+      },
+      fail: on => { failing = on; },
+    });
+  } finally {
+    restore();
+    await harness.stop();
+    await removeDir(dir);
+  }
+}
+
+/** Lets a background read that should not start have the chance to. */
+const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+
+/** Moves a file's times forward, so a rewrite of the same length is told apart even on a coarse clock. */
+function touchLater(path: string): void {
+  const stats = statSync(path);
+  utimesSync(path, stats.atime, new Date(stats.mtimeMs + 2000));
+}
+
+test('a list read under the same program and configuration answers every look without reading again', () => withAgent(async ({ client, reads, ask }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Unchanged' });
+  expect(await ask(account.id)).toEqual(first);
+  for (let i = 0; i < 5; i++) expect(await ask(account.id)).toEqual(first);
+  await settle();
+  expect(reads.get(account.id)).toBe(1);
+}));
+
+test.each([
+  ['rewritten in place', (program: string) => { writeFileSync(program, '#!/bin/sh\necho 2.0.0 # a longer release\n'); touchLater(program); }],
+  ['replaced by a new file of the same size and times', (program: string) => {
+    const before = statSync(program);
+    const next = `${program}.new`;
+    writeFileSync(next, '#!/bin/sh\necho 2.0.0\n');
+    chmodSync(next, 0o755);
+    utimesSync(next, before.atime, before.mtime);
+    unlinkSync(program);
+    renameSync(next, program);
+  }],
+])('an agent %s outside Boite answers its old list at once and is read again once', (_how, update) => withAgent(async ({ client, program, reads, ask, fresh }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Updated in place' });
+  expect(await ask(account.id)).toEqual(first);
+  update(program);
+  const read = fresh(account.id);
+  // The picker is not kept waiting on the agent.
+  expect(await ask(account.id)).toEqual(first);
+  expect(await read).toEqual(second);
+  expect(await ask(account.id)).toEqual(second);
+  await settle();
+  expect(reads.get(account.id)).toBe(2);
+}));
+
+test.skipIf(windows)('a link moved to another release is a new program, even with the same bytes and times', () => withAgent(async ({ harness, client, dir, reads, ask, fresh }) => {
+  const releases = [join(dir, 'release-1'), join(dir, 'release-2')];
+  for (const release of releases) {
+    writeFileSync(release, '#!/bin/sh\necho same\n');
+    chmodSync(release, 0o755);
+    utimesSync(release, 1_700_000_000, 1_700_000_000);
+  }
+  const link = join(dir, 'linked-agent');
+  symlinkSync(releases[0]!, link);
+  profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: link }];
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Linked' });
+  expect(await ask(account.id)).toEqual(first);
+  unlinkSync(link);
+  symlinkSync(releases[1]!, link);
+  const read = fresh(account.id);
+  expect(await ask(account.id)).toEqual(first);
+  expect(await read).toEqual(second);
+  expect(reads.get(account.id)).toBe(1 + 1);
+}));
+
+test('an edited configuration reads again for that account only', () => withAgent(async ({ client, reads, ask, fresh }) => {
+  const edited = await client.call('accounts.add', { providerId: 'echo', label: 'Edited' });
+  const other = await client.call('accounts.add', { providerId: 'echo', label: 'Untouched' });
+  expect(await ask(edited.id)).toEqual(first);
+  expect(await ask(other.id)).toEqual(first);
+  // Created where there was none, then edited: both count.
+  const config = join(edited.isolationDir!, 'models.toml');
+  writeFileSync(config, 'model = "a"\n');
+  let read = fresh(edited.id);
+  expect(await ask(edited.id)).toEqual(first);
+  expect(await read).toEqual(second);
+  writeFileSync(config, 'model = "b"\n');
+  touchLater(config);
+  read = fresh(edited.id);
+  expect(await ask(edited.id)).toEqual(second);
+  await read;
+  expect(await ask(other.id)).toEqual(first);
+  await settle();
+  expect(reads.get(edited.id)).toBe(3);
+  expect(reads.get(other.id)).toBe(1);
+}));
+
+test("an edit to the user's copy of a shared configuration reads an isolated account again once", () => withAgent(async ({ harness, client, dir, reads, ask, fresh }) => {
+  const user = join(dir, 'user');
+  mkdirSync(user);
+  const provider = harness.core.providers.require('echo') as ProviderDescriptor;
+  const profile = profileFor(provider)!;
+  profile.env = { ...profile.env, ECHO_HOME: user };
+  provider.shared = [{ variable: 'ECHO_HOME', paths: ['models.toml'] }];
+  // Sharing is what copies the file; a test core shares nothing unless asked to.
+  const hostAgents = process.env.BOITE_HOST_AGENTS;
+  process.env.BOITE_HOST_AGENTS = '1';
+  try {
+    const account = await client.call('accounts.add', { providerId: 'echo', label: 'Isolated' });
+    expect(await ask(account.id)).toEqual(first);
+    writeFileSync(join(user, 'models.toml'), 'model = "shared"\n');
+    const read = fresh(account.id);
+    expect(await ask(account.id)).toEqual(first);
+    expect(await read).toEqual(second);
+    // The read copied the file into the account: that copy is what it read, not a new change.
+    expect(await ask(account.id)).toEqual(second);
+    await settle();
+    expect(reads.get(account.id)).toBe(2);
+  } finally {
+    process.env.BOITE_HOST_AGENTS = hostAgents;
+  }
+}));
+
+test('a change while the agent answers keeps that list, and the next look reads again', () => withAgent(async ({ client, program, reads, ask, fresh, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Changed during the read' });
+  const open = hold();
+  const answer = ask(account.id);
+  await settle();
+  writeFileSync(program, '#!/bin/sh\necho 2.0.0 # installed while the agent answered\n');
+  touchLater(program);
+  open();
+  expect(await answer).toEqual(first);
+  const read = fresh(account.id);
+  expect(await ask(account.id)).toEqual(first);
+  expect(await read).toEqual(second);
+  await settle();
+  expect(reads.get(account.id)).toBe(2);
+}));
+
+test('a read that fails after a change is not tried again until something changes again', () => withAgent(async ({ client, program, reads, ask, fail }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Broken update' });
+  expect(await ask(account.id)).toEqual(first);
+  fail(true);
+  writeFileSync(program, '#!/bin/sh\nexit 1 # a broken release\n');
+  touchLater(program);
+  expect(await ask(account.id)).toEqual(first);
+  await settle();
+  for (let i = 0; i < 3; i++) expect(await ask(account.id)).toEqual(first);
+  await settle();
+  expect(reads.get(account.id)).toBe(2);
+  fail(false);
+  writeFileSync(program, '#!/bin/sh\necho 2.0.1 # the fixed release\n');
+  touchLater(program);
+  await ask(account.id);
+  await settle();
+  expect(reads.get(account.id)).toBe(3);
+  expect(await ask(account.id)).toEqual(second);
+}));
+
+test('a Windows launcher script counts with the folder it starts its program from', () => {
+  const command = { shown: 'C:\\Programs\\muse\\muse.cmd', executable: 'C:\\Programs\\muse\\muse.cmd', prefix: [] };
+  expect(launchFiles(command, 'win32')).toEqual(['C:\\Programs\\muse\\muse.cmd', 'C:\\Programs\\muse']);
+  expect(launchFiles({ shown: 'C:\\npm\\pi.js', executable: 'C:\\node\\node.exe', prefix: ['C:\\npm\\pi.js'] }, 'win32'))
+    .toEqual(['C:\\npm\\pi.js', 'C:\\node\\node.exe']);
+  expect(launchFiles({ shown: '/usr/bin/agent', executable: '/usr/bin/agent', prefix: [] }, 'linux')).toEqual(['/usr/bin/agent']);
+});
+
+test("an isolated account's model sources include the user's own copy of a shared file, not of one it keeps alone", async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boite-model-sources-'));
+  try {
+    const account = join(home, 'account');
+    mkdirSync(account);
+    const profile = { detect: {}, executable: [], env: { MINE_HOME: join(home, 'user') }, isolation: { MINE_HOME: '{isolationDir}' } };
+    const provider = {
+      id: 'mine', profiles: { windows: profile, linux: profile, macos: profile },
+      shared: [{ variable: 'MINE_HOME', paths: ['settings.json'] }],
+      modelSources: [{ variable: 'MINE_HOME', path: 'settings.json' }, { variable: 'MINE_HOME', path: 'own.toml' }],
+    } as unknown as ProviderDescriptor;
+    expect(modelSourceFiles(provider, { MINE_HOME: account }, true))
+      .toEqual([join(account, 'settings.json'), join(home, 'user', 'settings.json'), join(account, 'own.toml')]);
+    expect(modelSourceFiles(provider, profile.env, false)).toEqual([join(home, 'user', 'settings.json'), join(home, 'user', 'own.toml')]);
+    // A relative folder follows the agent's working directory, which the core does not know.
+    expect(modelSourceFiles(provider, { MINE_HOME: 'relative' }, false)).toEqual([]);
+    const before = catalogIdentity(provider, { MINE_HOME: account }, true);
+    mkdirSync(join(home, 'user'));
+    writeFileSync(join(home, 'user', 'settings.json'), '{}');
+    expect(catalogIdentity(provider, { MINE_HOME: account }, true)).not.toBe(before);
+  } finally {
+    await removeDir(home);
+  }
+});

@@ -673,6 +673,11 @@ Codex's:
   for a file another agent owns: Grok reads Claude's `~/.claude/settings.json`.
   `format` is `events`, a JSON file or directory of them shaped like Claude's
   `hooks` block, or `modules`, a directory of plugin scripts.
+- `modelSources[]` names the configuration files the agent's model list
+  depends on, with the same `variable` and `path` as a hook source and no
+  `format`: Claude's `settings.json`, Codex's `config.toml`, OpenCode's
+  `opencode.json`. Editing one outside Boite reads the account's list again
+  ([the models probe](#the-models-probe)). Any agent may name them, hooks or not.
 - `sharedKeys[]` names top-level keys of a JSON file the account keeps as its
   own, set from the user's copy before every spawn. Claude's user-scope MCP
   servers live under `mcpServers` in `.claude.json`, beside its sign-in
@@ -1287,6 +1292,23 @@ change to the account drops it as before. The caller is answered as soon as the
 models are read: the process exits, its trace closes and its directory goes
 afterwards, and the next probe of the same account that needs a fresh read waits
 for that; a read the cache answers does not. Claude takes up to a second to exit. The UI keeps a persistent display cache and reads asynchronously.
+
+A list the cache answers is read again behind the answer once it is six hours
+old (`STALE_CATALOG_MS`), or at once when what it was read from changed
+outside Boite: an agent updated in place (`npm i -g`, `brew upgrade`, a new
+binary copied over the same path) or a configuration edited in a terminal
+changes neither the descriptor, the path nor the account.
+`providers/catalog-identity.ts` stamps the file PATH resolved, the program
+spawned, an npm candidate's bin script and, for a Windows `.cmd`, `.bat` or
+`.ps1` launcher, its folder, plus each `modelSources` file the account's agent
+reads (and the user's own copy of one `shared` copies into an isolated
+account). A stamp is the path, real path, size, modification and change times,
+inode and device; no content is read. Each read records the stamp it started
+with, a failed one included: a look under another stamp answers the cached list
+and starts one refresh for that provider and account, which reaches clients as
+`providers.probed`; a look under the same stamp starts nothing. A change while
+the agent answers leaves that list under the older stamp, so the next look
+reads again. A list from a sign-in or a turn has no stamp of its own.
 Cleanup starts the registry's bounded stop before waiting for process pipes to
 close. A missing close event gets one additional second, then a
 `provider.probeCleanup` warning. The original models or discovery error still

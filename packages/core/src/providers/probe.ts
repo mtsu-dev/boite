@@ -7,6 +7,8 @@ import { publicModel } from '../drivers/model-capabilities.ts';
 import { mergeProxyModels, readSubscriptionProxyModels, savedRowOffered } from '../subscription-proxy.ts';
 import { invalidParams, refused } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
+import { catalogIdentity } from './catalog-identity.ts';
+import { pendingCommandVersion, profileFor } from './resolve.ts';
 import { forgetSavedCatalog, readLegacyNativeList, readNativeList, readSavedCatalog, saveCatalog, saveNativeList, savedCatalogContext } from './saved-catalogs.ts';
 
 /** The synthetic thread a probe process runs under, so the trace shows it like a login. */
@@ -144,7 +146,12 @@ async function probeNative(
   }
 }
 
-/** Past this age, a list served from the cache is read again in the background. */
+/**
+ * Past this age, a list served from the cache is read again in the background.
+ * An agent updated or reconfigured outside Boite does not wait for it: a list
+ * served under another `catalogIdentity` than the one its read started under
+ * is read again behind the answer at once.
+ */
 export const STALE_CATALOG_MS = 6 * 60 * 60 * 1000;
 /** After a read that failed, or reached the gateway without the agent, the next background read waits this long. */
 export const RETRY_CATALOG_MS = 5 * 60 * 1000;
@@ -168,11 +175,34 @@ export function registerProbeMethods(core: Core): ProviderProbe {
   const nextReadAt = new Map<string, number>();
   /** The agent's own last list per account, kept for a gateway read the agent failed. */
   const natives = new Map<string, ModelInfo[]>();
+  /**
+   * The program and configuration each account's last read started under
+   * (`catalogIdentity`), failed reads included, so one change starts one read.
+   */
+  const readUnder = new Map<string, string>();
   const forgetAnswered = (accountId?: AccountId): void => {
-    for (const map of [answered, nextReadAt, natives]) {
+    for (const map of [answered, nextReadAt, natives, readUnder]) {
       for (const lane of map.keys()) if (accountId === undefined || (JSON.parse(lane) as string[])[1] === accountId) map.delete(lane);
     }
   };
+  /** What the account's list would be read from now; null when the provider or the account is gone. */
+  const identityOf = (providerId: ProviderId, accountId: AccountId): string | null => {
+    const provider = core.providers.get(providerId);
+    const account = core.journal.getAccount(accountId);
+    if (provider === undefined || account === null || account.providerId !== providerId) return null;
+    // A file the core cannot stat counts as missing; an error here must not cost the answer.
+    try { return catalogIdentity(provider, core.accounts.profileEnv(account, provider), account.isolationDir !== null); }
+    catch (error) {
+      core.log('warn', `reading what the ${providerId} model list depends on: ${logMessageOf(error)}`);
+      return null;
+    }
+  };
+  /** Whether the program or a model source changed since the account's last read started. A lane never read is due anyway. */
+  const changedSinceRead = (providerId: ProviderId, accountId: AccountId, lane: string): boolean => {
+    const before = readUnder.get(lane);
+    return before !== undefined && identityOf(providerId, accountId) !== before;
+  };
+
   /** The last probe of each provider and account, settled or not: the next one waits for it. */
   const lanes = new Map<string, Promise<void>>();
 
@@ -194,6 +224,11 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     return { models, probedAt: saved.probedAt };
   }
 
+  const remember = (lane: string, identity: string | null): void => {
+    if (identity === null) readUnder.delete(lane);
+    else readUnder.set(lane, identity);
+  };
+
   const probe: ProviderProbe = (params) => {
     const { providerId, accountId, model, refresh } = params;
     if (model !== undefined && (typeof model !== 'string' || model.length === 0)) {
@@ -205,8 +240,9 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       const cached = cachedCatalog(providerId, accountId, lane);
       if (cached !== null) {
         // A stale list answers immediately while one background refresh reads the new one.
+        // So does a list read under another program or configuration than stands now.
         const refreshKey = JSON.stringify([providerId, accountId, null, true]);
-        if (Date.now() >= (nextReadAt.get(lane) ?? 0) && !pending.has(refreshKey)) {
+        if (!pending.has(refreshKey) && (Date.now() >= (nextReadAt.get(lane) ?? 0) || changedSinceRead(providerId, accountId, lane))) {
           void probe({ providerId, accountId, refresh: true }).catch(() => undefined);
         }
         return Promise.resolve(cached);
@@ -230,6 +266,21 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         refreshProbes(protocol, providerId, accountId, piContext === undefined ? undefined
           : () => piContext === savedCatalogContext(core, providerId, accountId)?.key);
       }
+      // The identity is taken before the agent starts: a change while it
+      // answers leaves the list under the older one, and the next look reads
+      // again. It waits for a version read in flight, since a program not read
+      // yet resolves to nothing, and for the copy of the user's shared files an
+      // isolated account gets before every spawn, so it names what the agent
+      // is about to read. A provider turned off starts neither.
+      const provider = core.providers.require(params.providerId);
+      const profile = profileFor(provider);
+      if (profile !== undefined && core.providers.enabled(providerId)) {
+        await pendingCommandVersion(profile)?.catch(() => undefined);
+        const account = core.journal.getAccount(accountId);
+        // The probe's own spawn reports what could not be prepared.
+        if (account !== null && account.providerId === providerId) try { core.accounts.prepare(account, provider); } catch { /* reported by the spawn */ }
+      }
+      const identity = identityOf(providerId, accountId);
       const startedAtRevision = revision;
       const startedAtAccount = accountRevision(params.accountId);
       const isCurrent = () => revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount;
@@ -241,10 +292,14 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         if (model === undefined || completePiList) {
           answered.set(lane, result.probedAt);
           nextReadAt.set(lane, Date.now() + (partial ? RETRY_CATALOG_MS : STALE_CATALOG_MS));
+          remember(lane, identity);
         }
         return result;
       }, (error) => {
-        if (model === undefined && isCurrent()) nextReadAt.set(lane, Date.now() + RETRY_CATALOG_MS);
+        if (model === undefined && isCurrent()) {
+          nextReadAt.set(lane, Date.now() + RETRY_CATALOG_MS);
+          remember(lane, identity);
+        }
         throw error;
       });
     }).finally(() => pending.delete(key));
