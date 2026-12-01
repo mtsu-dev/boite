@@ -301,8 +301,8 @@ already failed, it also tries `<member>/group/relay/<core id>/rpc` on every
 machine its own key opens or it was paired with by hand that lists that
 member. The first route that answers wins, its own address or a relay, and
 the relay probes still running are closed. A probe only opens a socket: no
-hello, so a relaying machine dials nothing, and the ticket or the device's
-signature goes to the winning route alone, once the rosters are checked again.
+hello, so a relaying machine dials nothing, and a ticket or the device's
+signature goes only to a route being taken, once the rosters are checked again.
 A relaying machine that answers the probe may still fail to reach the member
 once the hello comes: the probe of the member's own addresses runs on behind a
 relay that won, and when the relay fails, an address of those that answers is
