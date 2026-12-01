@@ -214,7 +214,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
   const readUnder = new Map<string, string>();
   /** The list each account's last read answered, shown while a driver that dropped it on a change reads again. */
   const shown = new Map<string, RpcResult<'providers.probe'>['models']>();
-  /** Accounts whose last read failed: their last list still answers until the retry delay passes. */
+  /** Accounts whose last read failed: their last list still answers until a read succeeds. */
   const failed = new Set<string>();
   const forgetAnswered = (accountId?: AccountId): void => {
     for (const map of [answered, nextReadAt, natives, readUnder, shown, failed]) {
@@ -250,7 +250,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       if (models !== null) return { models: models.map(publicModel), probedAt: known };
       // pi drops its list as soon as its models.json changes. The last one
       // still answers the look, as for any other agent, while the read behind
-      // it runs, and after that read failed until the retry delay passes;
+      // it runs, and after that read failed until a read succeeds;
       // validation does not accept it meanwhile.
       const last = shown.get(lane);
       return last !== undefined && (failed.has(lane) || changedSinceRead(providerId, accountId, lane)) ? { models: last, probedAt: known } : null;
@@ -277,7 +277,10 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const provider = core.providers.require(providerId);
     const profile = profileFor(provider);
     if (profile !== undefined && core.providers.enabled(providerId)) {
-      await pendingCommandVersion(profile)?.catch(() => undefined);
+      // A read can pass the profile on to a candidate not read yet: that one is waited for too, once per candidate at most.
+      for (let left = profile.executable.length, read = pendingCommandVersion(profile); read !== undefined && left > 0; left--, read = pendingCommandVersion(profile)) {
+        await read.catch(() => undefined);
+      }
       const account = core.journal.getAccount(accountId);
       // The probe's own spawn reports what could not be prepared.
       if (account !== null && account.providerId === providerId) try { core.accounts.prepare(account, provider); } catch { /* reported by the spawn */ }
@@ -327,6 +330,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         refreshProbes(protocol, providerId, accountId, piContext === undefined ? undefined
           : () => piContext === savedCatalogContext(core, providerId, accountId)?.key);
       }
+      // A request for one model reads behind what the driver kept once the agent changed since.
+      if (!refresh && model !== undefined && changedSinceRead(providerId, accountId, lane)) discardProbes(protocol, providerId, accountId);
       // A list a sign-in left with the driver names no program it came from.
       const unread = !refresh && model === undefined && !answered.has(lane) && readModelsOf(protocol, providerId, accountId) !== null;
       // Taken once the first identity is known: descriptors re-read while it

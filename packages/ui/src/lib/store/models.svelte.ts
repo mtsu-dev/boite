@@ -353,7 +353,8 @@ export class Models {
     const stale = attempted && Date.now() - (this.probeTimes.get(key) ?? 0) >= MODEL_CATALOG_MAX_AGE_MS;
     if (!client) return Promise.resolve();
     if (!refresh && attempted && !stale && !(options.validate && !this.confirmed.has(key))) {
-      if (options.look) void client.call('providers.probe', { providerId, accountId }).catch(() => undefined);
+      // Only once a read answered here: without a list, the look would start the agent at every opening.
+      if (options.look && this.confirmed.has(key)) void client.call('providers.probe', { providerId, accountId }).catch(() => undefined);
       return Promise.resolve();
     }
     const account = this.ctx.store.accountOf(accountId);

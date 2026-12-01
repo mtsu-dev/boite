@@ -303,7 +303,33 @@ test.skipIf(windows)('a release that becomes the agent while the fallback answer
   expect(await ask(account.id)).toEqual(second);
 }));
 
-test('a read that fails after a change is not tried again until something changes again',() => withAgent(async ({ client, program, reads, ask, fail }) => {
+test('a request for one model after the agent changed reads the agent, not what the driver kept from before', () => withAgent(async ({ client, program, reads, ask }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Effort after a change' });
+  expect(await ask(account.id)).toEqual(first);
+  writeFileSync(program, '#!/bin/sh\necho 2.0.0 # updated outside Boite\n');
+  touchLater(program);
+  const answer = await client.call('providers.probe', { providerId: 'echo', accountId: account.id, model: first[0]!.id });
+  expect(answer.models).toEqual(second);
+  expect(reads.get(account.id)).toBe(2);
+}));
+
+test.skipIf(windows)('a read that waits on two versions in turn records the program that answers, and the next look reads nothing', () => withAgent(async ({ harness, client, dir, program, reads, ask }) => {
+  // Neither release is read yet: the first is too old, so the second is asked next.
+  const next = join(dir, 'next');
+  writeFileSync(next, '#!/bin/sh\necho 2.0.0\n');
+  chmodSync(next, 0o755);
+  profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }, { kind: 'file', value: next, major: 2 }];
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Two versions' });
+  await client.call('providers.probe', { providerId: 'echo', accountId: account.id, refresh: true });
+  await versionsSettled();
+  await settle();
+  const before = reads.get(account.id) ?? 0;
+  await ask(account.id);
+  await settle();
+  expect(reads.get(account.id) ?? 0).toBe(before);
+}));
+
+test('a read that fails after a change is not tried again until something changes again', () => withAgent(async ({ client, program, reads, ask, fail }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Broken update' });
   expect(await ask(account.id)).toEqual(first);
   fail(true);
@@ -538,7 +564,8 @@ test.skipIf(windows)("pi's model sources are where pi reads them: its home short
     const pi = harness.core.providers.require('pi');
     const home = join(harness.dataDir, 'home');
     const sources = (dir?: string) => modelSourceFiles(pi, { HOME: home, ...(dir === undefined ? {} : { PI_CODING_AGENT_DIR: dir }) }, false);
-    const inside = (dir: string) => [join(dir, 'models.json'), join(dir, 'settings.json')];
+    // Only models.json: pi rewrites its settings.json at every model pick, and that file decides the model it starts on, not its list.
+    const inside = (dir: string) => [join(dir, 'models.json')];
     expect(sources('~/external')).toEqual(inside(join(home, 'external')));
     expect(sources(`file://${join(home, 'url')}`)).toEqual(inside(join(home, 'url')));
     expect(sources()).toEqual(inside(join(home, '.pi', 'agent')));

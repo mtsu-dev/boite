@@ -357,6 +357,7 @@ export class CodexSession {
     // thread/resume cannot replace dynamicTools. Replaying through the core's
     // existing session-loss retry installs them on thread/start before any prompt.
     if (ctx.protectedExecution && ctx.sessionId !== null) throw new ThreadLostError('Protected Codex tools require thread/start; replay the captured conversation');
+    noteOpening(ctx);
     const profile = profileFor(ctx.provider);
     const executable = profile === undefined ? null : resolveExecutable(profile);
     if (executable === null) {
@@ -447,7 +448,6 @@ export class CodexSession {
     const context = contextArgs(ctx.thread.contextMode);
     args = [...args, ...context, ...NO_NATIVE_SUBAGENTS, ...LIVE_TURN_SETTINGS];
     if (ctx.protectedExecution) {ctx.protectedExecution.check(); args = [...args, ...PROTECTED_CODEX_ARGS];}
-    noteOpening(ctx);
     const child = ctx.spawnChild(executable, args, {
       startup: true,
       cwd: ctx.thread.cwd,

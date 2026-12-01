@@ -215,6 +215,38 @@ test('reopening the picker within five minutes asks the core without forcing a r
   expect(calls).toEqual([{ providerId: 'claude', accountId: 'a-claude-main' }]);
 });
 
+test('reopening the picker after a read that failed asks the core nothing until five minutes pass', async () => {
+  // Every read fails from the start, so no list ever answered here.
+  const calls: unknown[] = [];
+  const original = FakeClient.prototype.call;
+  vi.spyOn(FakeClient.prototype, 'call').mockImplementation(async function (this: FakeClient, method, params) {
+    if (method === 'providers.probe') {
+      calls.push(params);
+      throw new Error('the agent did not start');
+    }
+    return original.call(this, method, params) as never;
+  });
+  const client = await mountAt('landing');
+  const thread = await client.call('threads.create', {
+    projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', title: 'Picker after a failure',
+  });
+  await waitFor(() => store.threads.some((entry) => entry.id === thread.id));
+  await store.open(thread.id);
+  await waitFor(() => store.openThread?.id === thread.id);
+  const trigger = document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!;
+  const menu = () => document.querySelector('[data-testid=composer-picker-menu]');
+  trigger.click();
+  await waitFor(() => calls.length > 0 && !store.isProbing('claude', 'a-claude-main'));
+  key(menu() as HTMLElement, 'Escape');
+  await waitFor(() => menu() === null);
+  calls.length = 0;
+  trigger.click();
+  await waitFor(() => menu() !== null);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // No list to answer from: the core would start the agent at every opening.
+  expect(calls).toEqual([]);
+});
+
 test('a column of hundreds of models draws its first rows until asked for all', async () => {
   await mountAt('recent');
 

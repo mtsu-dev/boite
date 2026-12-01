@@ -676,9 +676,10 @@ Codex's:
 - `modelSources[]` names the configuration files the agent's model list
   depends on, with the same `variable` and `path` as a hook source and no
   `format`: Claude's `settings.json`, Codex's `config.toml`, OpenCode's
-  `opencode.json`, pi's `settings.json`, Antigravity's
-  `antigravity-acp/settings.json`. Every pi agent's `models.json` counts
-  without being named, in the folder pi itself resolves. Editing one
+  `opencode.json`, Antigravity's `antigravity-acp/settings.json`. Every pi
+  agent's `models.json` counts without being named, in the folder pi itself
+  resolves; its `settings.json` does not, since pi rewrites it at every
+  model pick and it chooses the model pi starts on, not its list. Editing one
   outside Boite reads the account's list again
   ([the models probe](#the-models-probe)). Any agent may name them, hooks or not.
 - `sharedKeys[]` names top-level keys of a JSON file the account keeps as its
@@ -1326,19 +1327,32 @@ while the agent answered, or the agent failed after it moved (pi refusing a
 never saved or sent, and the agent is read once more. When that second read
 moves too it is dropped as well and fails like any read, recorded under the
 stamp found when it ends, so an agent that rewrites its own configuration
-costs one extra read, not a loop. A read that an account change, a reload,
+costs one extra read, not a loop; such an agent keeps the last list it gave
+until a read finishes with no move, and behind the subscription gateway the
+gateway's list is not published either. A read that an account change, a reload,
 a provider switch or a proxy change outdated is neither retried nor allowed to
 drop what replaced it; a providers list announced only because a version read
 let another candidate resolve leaves the retry standing. A list a
 sign-in left with the driver has no stamp: it answers the first look, and one
 refresh runs behind it. A thread's warm Codex or ACP host answers discovery
 only under the stamp it recorded when it started (`TurnContext.readCatalogIdentity`,
-read just before the spawn): one started before an update still runs the old
+read before the program is resolved): one started before an update still runs the old
 release, so every read after the update starts a disposable agent until the
 host is replaced. pi drops its own list as soon as its `models.json` changes;
 the last list answered still answers looks while the read behind it runs, and
-after that read fails until the retry delay passes, but model checks do not
-accept it meanwhile.
+after that read fails until a read succeeds, but model checks do not
+accept it meanwhile. A request for one model (its effort scale) after a change
+drops what the driver kept and reads the agent.
+
+What a stamp misses or overcounts: a version manager's shim that is no
+script on PATH (mise or asdf linking their own binary, Scoop's generic
+`.exe` with its `.shim` file) leaves the update unseen until the six-hour
+refresh. On Windows the npm folder holds every global package's launcher,
+so a `npm i -g` of anything reads each npm-installed agent once. On Linux a
+new hard link (Bun's cache, pnpm's store) moves the change time and costs one
+read. Credentials (`auth.json` of OpenCode and pi, refreshed with every token)
+and Claude's managed settings are not sources: a sign-in in a terminal is
+read at the next refresh.
 Cleanup starts the registry's bounded stop before waiting for process pipes to
 close. A missing close event gets one additional second, then a
 `provider.probeCleanup` warning. The original models or discovery error still

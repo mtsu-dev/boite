@@ -62,7 +62,7 @@ async function listModels(rpc: CodexRpc, provider: ProviderDescriptor): Promise<
 /** What the server each opening context started read its model list from (`TurnContext.readCatalogIdentity`). */
 const openedUnder = new WeakMap<SessionContext, string | null>();
 
-/** Called just before the spawn: a change landing in between makes the server look older, never newer. */
+/** Called before the program is resolved: a change landing before the spawn makes the server look older, never newer. */
 export function noteOpening(ctx: SessionContext): void {
   openedUnder.set(ctx, ctx.readCatalogIdentity?.() ?? null);
 }

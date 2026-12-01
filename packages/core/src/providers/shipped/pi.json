@@ -56,9 +56,6 @@
   "hookSources": [
     { "variable": "PI_CODING_AGENT_DIR", "path": "extensions", "format": "modules" }
   ],
-  "modelSources": [
-    {"variable": "PI_CODING_AGENT_DIR", "path": "settings.json"}
-  ],
   "models": [{ "id": "default", "name": "pi default", "default": true }],
   "capabilities": {
     "approvals": false,
