@@ -57,3 +57,37 @@ test('the composer keeps the context ring and adds its reading from the threshol
   await waitFor(() => document.querySelector('[data-testid=timeline] [data-testid=permission-card]') !== null);
   expect(query('[data-testid=composer-picker]').querySelector('.label')).not.toBeNull();
 });
+
+test('a compaction that names no size leaves the ring empty and dotted until the next answer measures it', async ({ app: _app }) => {
+  await waitFor(() => store.openThread?.id === 't-descriptors');
+  const bar = () => document.querySelector<HTMLElement>('[data-testid=composer] .bar [data-testid=context-meter]');
+  const send = async (text: string) => {
+    const input = query<HTMLTextAreaElement>('[data-testid=composer-input]');
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(() => !query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
+    query<HTMLButtonElement>('[data-testid=composer-send]').click();
+  };
+  // Nearly full: the words stand beside the ring.
+  store.openThread!.context = { ...store.openThread!.context!, tokens: 190_000, window: 200_000 };
+  await waitFor(() => bar()?.dataset.percent === '95');
+  expect(bar()!.textContent?.trim()).toBe('5% context left');
+
+  await send('[compact-unmeasured]');
+  await waitFor(() => store.openThread?.status === 'idle' && store.openThread.context?.pending === true);
+  // The old count is gone at once: no share, no words, a name that says why.
+  await waitFor(() => bar()?.dataset.pending === 'true');
+  expect(bar()!.dataset.percent).toBe('');
+  expect(bar()!.dataset.level).toBe('low');
+  expect(bar()!.textContent?.trim()).toBe('');
+  expect(bar()!.querySelector('[data-testid=context-trigger]')!.getAttribute('title')).toBe('Compacted. The new size is not measured yet.');
+  query<HTMLButtonElement>('[data-testid=context-trigger]').click();
+  await waitFor(() => document.querySelector('[data-testid=context-pending]') !== null);
+  expect(document.querySelector('[data-testid=context-popup] .total')).toBeNull();
+  expect(document.querySelector('[data-testid=context-info]')).toBeNull();
+
+  await send('next answer');
+  await waitFor(() => store.openThread?.status === 'idle' && store.openThread.context?.pending !== true);
+  await waitFor(() => bar()?.dataset.pending === undefined);
+  expect(Number(bar()!.dataset.percent)).toBeGreaterThan(0);
+});

@@ -27,7 +27,7 @@ compaction still waits for a selected moment, as described below.
 
 ## What is measured
 
-`ThreadSummary.context` is `{ tokens, window, at, breakdown? }` or null:
+`ThreadSummary.context` is `{ tokens, window, at, breakdown?, pending? }` or null:
 
 - `tokens` is what the last API request of the last turn carried: its input
   tokens, plus what it read from the prompt cache and what it wrote there.
@@ -43,22 +43,53 @@ compaction still waits for a selected moment, as described below.
 - `breakdown`, when available, contains disjoint input, cached-input and output
   counts. The UI displays a single segmented bar and exact counts. Providers
   without this detail show used and available capacity only.
+- `pending: true` means the agent compacted and has not measured what is left.
+  `tokens` is then 0 and measures nothing; read the count through
+  `contextTokens`, which returns null. The window stays. The ring draws a dotted
+  track with nothing filled, shows no percentage, and its name and the popup say
+  the new size is not measured yet. Automatic compaction and background copies
+  treat a pending thread as unmeasured, never as full.
 
 The core writes the meter at the end of every turn that reports one, through
 `thread.updated`, and keeps it in the journal (`threads.context`, schema 7),
 so a restart shows the last reading. A driver that hands a number that is not
 finite or below zero writes nothing.
 
+## After a compaction
+
+The core moves the meter when a compaction divider is drawn
+(`threads/turn-context.ts`), at once and before the turn ends, for every agent
+that draws one: to the divider's `postTokens`, or to pending when the agent
+gave no size. A divider drawn again for the same slot moves nothing. The next
+reading the agent reports replaces the pending state. ACP agents draw no
+divider: a completed `compaction_update` marks the meter pending and the next
+`usage_update` of that turn is written at once instead of at the turn's end.
+A background copy swapped in without a size also leaves the meter pending.
+
+| Agent | Right after a compaction | Then |
+|---|---|---|
+| Claude | `post_tokens` of `compact_boundary`, else pending; the result does not bring the old count back | the next request's `usage` |
+| Codex | the recount Codex 0.172 sends inside the `contextCompaction` item, a reading whose `total` did not move; pending when none came or the total grew (that reading is the summary request, the old context) | the next `thread/tokenUsage/updated` |
+| Muse Code | `tokensAfter` of the completed item, else pending | the next `session/contextUsage` |
+| pi | `estimatedTokensAfter` of `compaction_end` or the `compact` response; pending for a copy Boite's extension swapped in, which carries no estimate | the first assistant answer's usage after it (input, output and both cache counts), then `get_session_stats` at the turn's end |
+| OpenCode 2 | pending at `session.compaction.ended` | the next `session.step.ended` tokens, written at once |
+| ACP (Antigravity, Grok, other agents) | pending at a completed `compaction_update` | the next `usage_update`, written at once |
+| echo | `[compact]` 300; `[compact-unmeasured]` pending | a later `[tool]` or the next turn |
+
+Codex has no request that reads the size on demand: `ThreadTokenUsage` is only a
+notification and a thread record carries no usage. pi's `getContextUsage` stays
+null until the next answer, so the driver does not ask it after a compaction.
+
 ## Where each agent's reading comes from
 
 | Provider | The reading | The window | The divider |
 |---|---|---|---|
-| Claude | `usage` on each `assistant` message of the SDK stream, the last one wins; `conversation_reset` (`/clear`) sets it to 0 at once and `compact_boundary` to its `post_tokens`, both keeping the window; a request after a compaction measures again | `modelUsage[<model>].contextWindow` on the result message, the thread's model first, else the one model the turn ran on | the `compact_boundary` system message, with `pre_tokens` and `post_tokens` |
-| echo | 100 plus one token per character of the prompt | 2000 | `[compact]` in the prompt draws one, 1800 to 300 tokens, and lowers the reading to 300 |
-| Codex | `tokenUsage.last.totalTokens` in `thread/tokenUsage/updated` | `tokenUsage.modelContextWindow` when reported | completed `contextCompaction` items |
+| Claude | `usage` on each `assistant` message of the SDK stream, the last one wins; `conversation_reset` (`/clear`) sets it to 0 at once, keeping the window; a compaction follows [After a compaction](#after-a-compaction) | `modelUsage[<model>].contextWindow` on the result message, the thread's model first, else the one model the turn ran on | the `compact_boundary` system message, with `pre_tokens` and `post_tokens` |
+| echo | 100 plus one token per character of the prompt | 2000 | `[compact]` in the prompt draws one, 1800 to 300 tokens, and lowers the reading to 300; `[compact-unmeasured]` draws one with no size after |
+| Codex | `tokenUsage.last.totalTokens` in `thread/tokenUsage/updated` | `tokenUsage.modelContextWindow` when reported | completed `contextCompaction` items, with the last reading before the item and Codex's recount inside it |
 | Muse Code | `usedTokens` in `session/contextUsage` | `windowTokens` when reported | completed `compaction` items, with `tokensBefore` and `tokensAfter` |
-| pi | `contextUsage.tokens` of `get_session_stats`, read once after each turn; nothing right after a compaction, where pi reports null until its next answer | `contextUsage.contextWindow` | `compaction_end` of an automatic compaction (`threshold` or `overflow`), with `tokensBefore` and `estimatedTokensAfter`; the manual `compact` response, with the same two |
-| OpenCode, Antigravity, Grok | `used` in the last ACP `usage_update` of the turn, once at the end | `size` when above zero | none |
+| pi | `contextUsage.tokens` of `get_session_stats`, read once after each turn, and the first answer's usage after a compaction, where pi reports null until that answer | `contextUsage.contextWindow` | `compaction_end` of an automatic compaction (`threshold` or `overflow`), with `tokensBefore` and `estimatedTokensAfter`; the manual `compact` response, with the same two |
+| OpenCode, Antigravity, Grok | `used` in the last ACP `usage_update` of the turn, once at the end, and at once after a compaction; OpenCode 2's `session.step.ended` tokens | `size` when above zero | none |
 
 Codex's count includes the last request's output. When `totalTokens` is absent,
 the driver adds the reported input and output counts. Context notifications
@@ -102,7 +133,8 @@ request.
 
 The control is disabled while a turn runs, before a native session exists, or
 when the driver cannot compact. ACP must advertise the command. Compaction can make a provider
-call and incur usage. The driver does not invent a post-compaction token count.
+call and incur usage. No driver invents a post-compaction token count: without
+one the meter is pending ([After a compaction](#after-a-compaction)).
 The protocol operations follow the [Codex app-server
 documentation](https://learn.chatgpt.com/docs/app-server#trigger-thread-compaction)
 and [pi RPC
