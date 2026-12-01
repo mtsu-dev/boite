@@ -310,6 +310,11 @@ machine's thread or a subagent that runs elsewhere, the address
 `boite threads read` takes; the CLI drops the leading `@`. Nothing of the file
 or the transcript is inlined, so every driver gets the same text and reads it
 through its own tools. A conversation is never offered to its own composer.
+Only a composer on screen with an unlocked field takes a mention: each one
+registers its Store and draft key through `mentionDropTarget`, so the Mochis
+page's box counts, while a finished conversation, a team's, a stopped thread
+or one whose account is gone offers nothing. On a phone the box stays mounted
+under the thread list and the panel, so both still give to it.
 
 Drags use pointer events (`lib/pointer-drag.ts`), mouse only: the composer
 wears `data-mention-drop` and a drop is found with `elementFromPoint`. A thread

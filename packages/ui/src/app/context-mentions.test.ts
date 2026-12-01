@@ -2,6 +2,7 @@ import { expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
+import type { FakeClient } from '../lib/fake-client';
 import { mountOnFake, openWorkbench, query, showMobileThreads, test, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
@@ -96,6 +97,32 @@ test('a mention given mid-sentence leaves the caret past its space, so typing go
   const after = 'read @README.md '.length;
   await waitFor(() => input().selectionStart === after);
   expect(store.composerStates['t-trace']!.selection).toEqual({ start: after, end: after });
+});
+
+test('a conversation with no message box, a finished one, offers no Add to message', async () => {
+  await openWorkbench();
+  await store.archive('t-trace');
+  await store.open('t-trace');
+  await waitFor(() => document.querySelector('[data-testid=done-thread-notice]') !== null);
+  expect(document.querySelector('[data-testid=composer-input]')).toBeNull();
+  store.panel.openFiles();
+  await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
+  openMenuOn(query('[data-testid=files-row][data-path="README.md"]'));
+  await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
+  expect(document.querySelector(ADD)).toBeNull();
+  expect(store.composerStates['t-trace']?.text ?? '').toBe('');
+});
+
+test('a box the core stopped, its worktree removed, takes no mention while it stays hidden', async () => {
+  await openWorkbench();
+  await waitFor(() => !store.busy);
+  (store.client as unknown as FakeClient).removeWorktree('t-trace', { branch: 'trace', branchDeleted: false, reason: 'clean', removedAt: Date.now() });
+  await waitFor(() => query<HTMLElement>('[data-testid=composer]').hidden === true);
+  const other = [...document.querySelectorAll<HTMLElement>('[data-testid=thread-row]')].find(row => row.dataset.threadId !== 't-trace')!;
+  openMenuOn(other.closest('.thread')!);
+  await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
+  expect(document.querySelector(ADD)).toBeNull();
+  expect(store.composerStates['t-trace']?.text ?? '').toBe('');
 });
 
 test('a drag that ends off the box leaves the message as it was', async () => {

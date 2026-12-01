@@ -1,8 +1,8 @@
-import { tick } from 'svelte';
+import { tick, untrack } from 'svelte';
+import type { Attachment } from 'svelte/attachments';
 import { AtSign } from '@lucide/svelte';
 import type { MenuItem } from './menu';
 import { touchScreen } from './device';
-import { DRAFT_STASH_KEY } from './prefs';
 import { startPointerDrag, type DragGrip } from './pointer-drag';
 import { strings } from './strings';
 import type { Store } from './store.svelte';
@@ -26,13 +26,29 @@ export const ADD_MENTION = 'add-to-message';
 export const MENTION_DROP = 'data-mention-drop';
 
 /**
+ * A message box on screen: the machine it writes for and the draft it writes
+ * to now, null while its field is locked (`Composer.svelte`'s `stopped` and
+ * `accountGone`): a notice stands in its place or its account is gone.
+ */
+interface Box { store: Store; key: () => string | null }
+
+/**
+ * The boxes `mentionDropTarget` marks, the newest last. A page without one (a
+ * finished conversation, a team's, a locked or covered card) takes no mention.
+ * `mounted` makes a `$derived` that asks follow a box coming and going.
+ */
+const boxes: Box[] = [];
+let mounted = $state(0);
+
+/**
  * The key of the box `store` shows, the conversation's or the draft's, or null
- * when no box is on its chat page to take a mention.
+ * when no box of that machine is on screen to take a mention. A phone's box
+ * stays mounted under its list and panel, so both can still give to it.
  */
 export function mentionKey(store: Store): string | null {
-  if (store.page !== 'chat') return null;
-  if (store.openThread) return store.openThread.id;
-  return store.draft ? DRAFT_STASH_KEY : null;
+  void mounted;
+  for (let at = boxes.length - 1; at >= 0; at--) if (boxes[at]!.store === store) return boxes[at]!.key();
+  return null;
 }
 
 /**
@@ -44,8 +60,7 @@ export function mentionText(source: MentionSource, target: Store): string | null
   const key = mentionKey(target);
   if (key === null) return null;
   if (source.kind === 'file') {
-    const path = source.path.trim();
-    return source.store === target && path !== '' ? `@${path}` : null;
+    return source.store === target && source.path !== '' ? `@${source.path}` : null;
   }
   const here = source.store === target;
   // A thread of another machine needs that machine's core to be named; one here does not.
@@ -107,16 +122,27 @@ export interface MentionGhost extends DragGrip {
 export const mentionDrag = $state<{ current: MentionGhost | null; awaited: boolean; armed: boolean; x: number; y: number }>({ current: null, awaited: false, armed: false, x: 0, y: 0 });
 
 /**
- * The box's mark (`{@attach}`): a drop lands on it, and its `data-mention`
- * says when a drag is on its way (`awaited`) and when it would take it now
- * (`armed`), for the edge `DragGhost.svelte` draws.
+ * The box's mark (`{@attach mentionDropTarget(store, () => key)}`): it takes
+ * mentions for `store` at `key` while it is on screen and `key` names one, a drop lands on it, and
+ * its `data-mention` says when a drag is on its way (`awaited`) and when it
+ * would take it now (`armed`), for the edge `DragGhost.svelte` draws.
  */
-export function mentionDropTarget(node: HTMLElement): void {
-  node.setAttribute(MENTION_DROP, '');
-  $effect(() => {
-    if (mentionDrag.awaited) node.dataset.mention = mentionDrag.armed ? 'armed' : 'awaited';
-    else delete node.dataset.mention;
-  });
+export function mentionDropTarget(store: Store, key: () => string | null): Attachment<HTMLElement> {
+  return (node) => {
+    node.setAttribute(MENTION_DROP, '');
+    const box: Box = { store, key };
+    boxes.push(box);
+    // Read and written: untracked, or the attachment would run again on its own write.
+    untrack(() => mounted++);
+    $effect(() => {
+      if (mentionDrag.awaited) node.dataset.mention = mentionDrag.armed ? 'armed' : 'awaited';
+      else delete node.dataset.mention;
+    });
+    return () => {
+      boxes.splice(boxes.indexOf(box), 1);
+      untrack(() => mounted++);
+    };
+  };
 }
 
 /**
