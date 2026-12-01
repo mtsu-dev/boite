@@ -905,6 +905,26 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(none.add).toHaveBeenCalledTimes(1);
   }));
 
+  it.each([
+    ['the member', 'member grp b'],
+    ['the address its own probe found', DIRECT]
+  ])('asks no ticket for its own address once another window heard the group drop %s during the relayed hello', (_name, target) => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { stub, workspace: ws, added } = workspace([a]);
+    // While the carrier fails to reach the member, another window writes the group's drop.
+    stub.add.mockImplementation(async (endpoint: Endpoint) => {
+      added.push({ endpoint, label: 'B', quiet: true });
+      if (endpoint.url === RELAY) localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [target]: { at: Date.now(), epoch: 1 } }));
+      return endpoint.url !== RELAY;
+    });
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(storeOf(a).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+  }));
+
   it('keeps waiting on its own addresses when the carrying members fail, and is unreachable only once every route did', () => race(async () => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     const { workspace: ws, added } = workspace([a]);

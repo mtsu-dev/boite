@@ -731,7 +731,11 @@ export class GroupLinks {
         const groupId = via.store.group?.id;
         if (client === null || groupId === undefined) return false;
         // The rosters may have changed while the address was tried: it must still be one every hand-paired machine allows.
-        if (relay === null ? !this.#allowed(coreId, groupId).includes(url) : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url)) {
+        // Another window may also have heard the group drop the member, or this address of it, as `reconcile` reads it.
+        const gone = (): boolean => (relay === null ? !this.#allowed(coreId, groupId).includes(url) : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url))
+          || (isMemberDropped(groupId, coreId, core.epoch) && !this.#outlived(memberDroppedAt(groupId, coreId)))
+          || (relay === null && !this.#open(url, core.epoch));
+        if (gone()) {
           moved = true;
           return true;
         }
@@ -773,7 +777,7 @@ export class GroupLinks {
         // Through a member, the ticket names an address of the machine that member reaches it at, which it chooses.
         const { ticket } = await client.call('group.ticket', relay === null ? { coreId, url } : { coreId });
         // Asked again now that the ticket is here: the next line sends it.
-        if (relay === null ? !this.#allowed(coreId, groupId).includes(url) : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url)) {
+        if (gone()) {
           moved = true;
           return true;
         }
