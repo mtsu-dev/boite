@@ -86,12 +86,18 @@ export function threadArgument(typed: string): string {
  * `thr_x`, `<machine>/thr_x`, `<core-id prefix>/thr_x` or the full address,
  * each with or without a leading `@`.
  * Only the full address skips the directory: the others must name exactly one contact.
+ * `@thr_x` is the message box's mention of a thread of its own machine
+ * (`composer-mention.svelte.ts`), so it names this core's thread directly:
+ * one the directory leaves out (finished, or past its cap) included, and never
+ * another machine's that happens to share the id. The core then says whether
+ * this thread may read it.
  */
 export function resolveAgent(typed: string, contacts: AgentContact[], selfCore: string): AgentAddress {
   const target = threadArgument(typed);
   const parts = target.split('/');
   if (parts.length > 2 || parts.some(part => part.length === 0)) throw new AgentsUsage(`thread: expected <thread-id>, <machine>/<thread-id> or <core-id>/<thread-id>, got ${target}`);
   const [where, threadId] = parts.length === 2 ? [parts[0]!, parts[1]!] : [null, parts[0]!];
+  if (where === null && target !== typed) return { coreId: selfCore, threadId };
   if (where !== null && /^[0-9a-f]{64}$/.test(where)) return { coreId: where, threadId };
   const found = contacts.filter(contact => contact.threadId === threadId && (where === null
     || contact.machine.replace(/\s+/g, '-').toLowerCase() === where.toLowerCase()

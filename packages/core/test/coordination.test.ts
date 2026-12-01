@@ -743,6 +743,20 @@ test('search finds a contact by words of its chat, fields or both, and reading r
   expect(await thrown(h.core.coordination.read(a, dest(h, b)))).toThrow('not a contact');
 });
 
+test('a finished thread of the project stays readable by its address, while a message to it is still refused', async () => {
+  const { h, a, b } = await setup();
+  say(h, b, 'assistant', 'the migration finished on the staging copy', 1000);
+  const address = dest(h, b);
+  h.core.threads.archive(b, true);
+  expect((await h.core.coordination.read(a, address)).entries.map(e => e.text)).toEqual(['the migration finished on the staging copy']);
+  expect(await thrown(send(h, a, address))).toThrow('unavailable');
+  // Its own settings still hold: one closed before it finished stays closed.
+  h.core.threads.archive(b, false);
+  h.core.coordination.configure(b, { ...brief, mode: 'off' });
+  h.core.threads.archive(b, true);
+  expect(await thrown(h.core.coordination.read(a, address))).toThrow('not a contact');
+});
+
 test('a waiting agent takes its answer directly, and the recipient is not woken for it', async () => {
   const { h, a, b } = await setup();
   const projectId = h.core.threads.require(a).projectId!;

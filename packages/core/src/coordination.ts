@@ -77,7 +77,7 @@ export class Coordination {
       receive: (letter, threadId) => this.#core.journal.append({ type: 'coordination.received', threadId, version: 1, payload: letter }, () => this.#put(letter, 'in', threadId)),
       kick: threadId => this.#kick(threadId), changed: threadId => this.#changed(threadId), handToWaiter: threadId => this.#handToWaiter(threadId, null), self: threadId => this.#self(threadId) });
     this.#lookups = new CoordinationLookups(core, {
-      selfId: () => this.#self('').coreId, config: threadId => this.scope(threadId), own: threadId => this.config(threadId), trusted: () => this.trusted(), localReach: threadId => this.#localReach(threadId),
+      selfId: () => this.#self('').coreId, config: threadId => this.scope(threadId), own: threadId => this.config(threadId), trusted: () => this.trusted(), localReach: threadId => this.#localReach(threadId), readable: (threadId, targetId) => this.#readable(threadId, targetId),
       contact: (threadId, resident) => this.#contact(threadId, resident), checkLookupAccess: (threadId, remote) => this.checkLookupAccess(threadId, remote), mailboxes: this.mailboxes,
     });
     this.desk = new PeerDesk(core, {
@@ -248,12 +248,21 @@ export class Coordination {
   #count(threadId: string, direction: string): number {
     return (this.#core.journal.db.query('SELECT count(*) AS n FROM coordination_letters WHERE thread_id = ? AND direction = ? AND created_at > ?').get(threadId, direction, Date.now() - HOUR) as { n: number }).n;
   }
-  /** `resident`: a persistent agent reaches the threads of its projects whatever their communication settings, or its own, say. */
-  #contact(threadId: string, resident = false): AgentContact {
+  /** A thread `#localReach` leaves out (finished, or past its cap) that `threadId` may still read, under the same project and settings rule; a message to it stays refused. */
+  #readable(threadId: string, targetId: string): AgentContact | undefined {
+    const reader = this.#core.threads.require(threadId);
+    const target = this.#core.journal.getThread(targetId);
+    const config = this.scope(threadId);
+    if (!target || reader.archived || config.mode === 'off' || target.teamId || target.councilId || this.config(targetId).mode === 'off') return undefined;
+    const sameProject = reader.projectId !== null && target.projectId === reader.projectId;
+    return sameProject || (config.projects && this.config(targetId).remote) ? this.#contact(targetId, false, true) : undefined;
+  }
+  /** `resident`: a persistent agent reaches the threads of its projects whatever their settings. `finished`: described for a read (`#readable`), never a message. */
+  #contact(threadId: string, resident = false, finished = false): AgentContact {
     const thread = this.#core.threads.require(threadId);
     const config = this.config(threadId);
     // A team chat or a council's salon is no contact: its posts reach only its members, through the team or the council.
-    if (thread.archived || thread.teamId || thread.councilId || (config.mode === 'off' && !resident)) throw refused('recipient is unavailable or coordination is disabled');
+    if ((thread.archived && !finished) || thread.teamId || thread.councilId || (config.mode === 'off' && !resident)) throw refused('recipient is unavailable or coordination is disabled');
     const project = thread.projectId === null ? null : this.#core.journal.getProject(thread.projectId);
     return {
       ...this.#self(threadId), title: thread.title.slice(0, 200), machine: this.#core.info().hostname ?? 'Boite', resources: config.resources, status: thread.status, mode: config.mode,

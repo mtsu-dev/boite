@@ -67,6 +67,12 @@ test('a thread address written as the composer mentions it, with its @, names th
   const core = 'a'.repeat(64);
   const contacts: AgentContact[] = [{ ...contact, coreId: core, threadId: 'thr_0123456789ab' }];
   expect(resolveAgent('@thr_0123456789ab', contacts, core)).toEqual(resolveAgent('thr_0123456789ab', contacts, core));
+  // The box writes a bare id only for a thread of its own machine: it stays there when another machine has
+  // a thread of that id, and when the directory leaves it out (finished, or past its cap): the core decides.
+  const elsewhere: AgentContact[] = [{ ...contact, coreId: 'b'.repeat(64), threadId: 'thr_0123456789ab' }];
+  expect(resolveAgent('@thr_0123456789ab', elsewhere, core)).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
+  expect(resolveAgent('@thr_0123456789ab', [], core)).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
+  expect(() => resolveAgent('thr_0123456789ab', [], core)).toThrow('no reachable thread');
   expect(resolveAgent(`@${core}/thr_0123456789ab`, [], 'other')).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
   expect(threadArgument('@thr_0123456789ab')).toBe('thr_0123456789ab');
   expect(threadArgument('thr_0123456789ab')).toBe('thr_0123456789ab');
