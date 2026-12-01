@@ -111,7 +111,9 @@ describe('group links', () => {
     expect(links.states).toEqual({ b: 'connecting' });
     await settle();
     // The name is not tried over plain HTTP: only the addresses written as numbers.
-    expect(reach).toHaveBeenCalledWith(['http://100.64.0.2:1', 'http://192.168.1.20:1']);
+    expect(reach).toHaveBeenCalledWith(['http://100.64.0.2:1', 'http://192.168.1.20:1'], expect.any(AbortSignal));
+    // It answered at once: no member was asked to carry it.
+    expect(reach).toHaveBeenCalledTimes(1);
     // The ticket is asked for the address that answered, and is good nowhere else.
     expect(storeOf(a).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: 'http://192.168.1.20:1' });
     expect(added).toEqual([{ endpoint: { url: 'http://192.168.1.20:1', token: '', ticket: 'ticket-for-http://10.0.0.1:1', coreId: 'b', groupId: 'grp', epoch: 1 }, label: 'B', quiet: true }]);
@@ -122,14 +124,14 @@ describe('group links', () => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     const { workspace: ws, added } = workspace([a]);
     let now = 1_000_000;
-    const reach = vi.fn(async () => null);
+    const reach = vi.fn(async (_addresses: string[]) => null);
     const links = new GroupLinks(ws, { reach, secure: () => false, now: () => now });
     await links.reconcile();
     await settle();
     expect(links.states).toEqual({ b: 'unreachable' });
     expect(storeOf(a).client!.call).not.toHaveBeenCalled();
     // Its own addresses first, then through the machine this client was paired with.
-    expect(reach.mock.calls).toEqual([[['http://100.64.0.2:1', 'http://192.168.1.20:1']], [['http://10.0.0.1:1/group/relay/b']]]);
+    expect(reach.mock.calls.map(([addresses]) => addresses)).toEqual([['http://100.64.0.2:1', 'http://192.168.1.20:1'], ['http://10.0.0.1:1/group/relay/b']]);
     await links.reconcile();
     await settle();
     expect(reach).toHaveBeenCalledTimes(2);
@@ -198,7 +200,7 @@ describe('group links', () => {
     storeOf(a).group = group('a', [members[0]!, core('b', ['http://100.64.0.9:1'])]);
     await pass(46);
     expect(tried.at(-1)).toBe(46);
-    expect(reach).toHaveBeenLastCalledWith(['http://100.64.0.9:1']);
+    expect(reach).toHaveBeenLastCalledWith(['http://100.64.0.9:1'], expect.any(AbortSignal));
   });
 
   it('sleeps while the page is hidden, and tries again at once when it is shown or the network comes back', async () => {
@@ -679,7 +681,7 @@ describe('group links', () => {
     await links.reconcile();
     await settle();
     // Nothing of its own is dialled from a secure page; every hand-paired machine that lists it may carry it.
-    expect(reach.mock.calls).toEqual([[['https://other.example/group/relay/pc', `${page}/group/relay/pc`]]]);
+    expect(reach.mock.calls.map(([addresses]) => addresses)).toEqual([['https://other.example/group/relay/pc', `${page}/group/relay/pc`]]);
     expect(storeOf(served).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'pc' });
     expect(storeOf(other).client!.call).not.toHaveBeenCalled();
     expect(added).toEqual([{ endpoint: { url: `${page}/group/relay/pc`, token: '', ticket: `ticket-for-${page}`, coreId: 'pc', groupId: 'grp', epoch: 1 }, label: 'PC', quiet: true }]);
@@ -719,7 +721,7 @@ describe('group links', () => {
     await links.reconcile();
     await settle();
     // Its own addresses are tried, none answers: the carried machine stays as it is.
-    expect(reach.mock.calls).toEqual([[['http://100.64.0.2:1', 'http://192.168.1.20:1']]]);
+    expect(reach.mock.calls.map(([addresses]) => addresses)).toEqual([['http://100.64.0.2:1', 'http://192.168.1.20:1']]);
     expect(removed).toEqual([]);
     expect(added).toEqual([]);
     // Not again within the minute.
@@ -763,6 +765,186 @@ describe('group links', () => {
     const dropped = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!]) });
     expect(await dropped.vet([relayed], [anchor])).toEqual([]);
   });
+});
+
+type Probe = readonly [ms: number | null, answer: string | null];
+
+/**
+ * A `reach` whose member's own addresses and relay routes answer `answer` after `ms` (never for null), each unless
+ * it is called off first. `plan` may be changed between attempts.
+ */
+function racing(plan: { direct: Probe; relay: Probe }) {
+  const kindOf = (addresses: string[]) => (addresses[0]!.includes('/group/relay/') ? 'relay' : 'direct');
+  const calledOff: string[] = [];
+  const reach = vi.fn((addresses: string[], signal?: AbortSignal) => new Promise<string | null>((resolve) => {
+    const kind = kindOf(addresses);
+    const [ms, answer] = plan[kind];
+    const off = (): void => {
+      clearTimeout(timer);
+      calledOff.push(kind);
+      resolve(null);
+    };
+    const timer = ms === null ? undefined : setTimeout(() => {
+      signal?.removeEventListener('abort', off);
+      resolve(answer);
+    }, ms);
+    signal?.addEventListener('abort', off, { once: true });
+  }));
+  return { reach, calledOff, started: () => reach.mock.calls.map(([addresses]) => kindOf(addresses)) };
+}
+
+/** A member whose own addresses do not answer at once, raced against the members that carry it. */
+describe('a member whose own addresses are slow to answer', () => {
+  const RELAY = 'http://10.0.0.1:1/group/relay/b';
+  const DIRECT = 'http://100.64.0.2:1';
+
+  async function race<T>(body: () => Promise<T>): Promise<T> {
+    vi.useFakeTimers();
+    try {
+      return await body();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('is tried through the members that carry it 1.2 s after its own addresses, and the first route that answers takes it', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws, added } = workspace([a]);
+    // Its own addresses are blackholed: no answer, no refusal, until the 4 s probe gives up.
+    const { reach, started, calledOff } = racing({ direct: [4000, null], relay: [50, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1199);
+    expect(started()).toEqual(['direct']);
+    expect(links.states).toEqual({ b: 'connecting' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(started()).toEqual(['direct', 'relay']);
+    // Carried 1.25 s in, not after the 4 s its own addresses take to give up; their probe is called off.
+    await vi.advanceTimersByTimeAsync(50);
+    expect(calledOff).toEqual(['direct']);
+    expect(storeOf(a).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+    expect(links.states).toEqual({});
+  }));
+
+  it('carried after that race, it still moves to its own address once one answers', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { stub, workspace: ws, added, removed } = workspace([a]);
+    const plan = { direct: [null, null] as Probe, relay: [50, RELAY] as Probe };
+    const { reach, started } = racing(plan);
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+    // The key the ticket became is kept, and the machine it opens is in, carried.
+    localStorage.setItem(ENVIRONMENTS_STORAGE_KEY, JSON.stringify([{ url: RELAY, label: 'B', token: 'key', paired: true, coreId: 'b', groupId: 'grp' }]));
+    stub.machines.push(machine(RELAY, { group: group('b', members) }, { coreId: 'b' }));
+    // Its own address comes back: within the minute nothing is tried, then that address alone, with no relay probe.
+    plan.direct = [20, DIRECT];
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started()).toEqual(['direct', 'relay']);
+    await vi.advanceTimersByTimeAsync(58_750);
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(started()).toEqual(['direct', 'relay', 'direct']);
+    expect(storeOf(a).client!.call).toHaveBeenLastCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY, DIRECT]);
+    expect(removed).toEqual([RELAY]);
+  }));
+
+  it('takes its own address when that answers late, while the carrying members are still tried, and spends nothing on them', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws, added } = workspace([a]);
+    const { reach, started, calledOff } = racing({ direct: [1500, DIRECT], relay: [1000, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(started()).toEqual(['direct', 'relay']);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(calledOff).toEqual(['relay']);
+    expect(storeOf(a).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b', url: DIRECT });
+    // The carrying member would have answered at 2.2 s: it was called off, and nothing more is spent.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(storeOf(a).client!.call).toHaveBeenCalledTimes(1);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([DIRECT]);
+  }));
+
+  it('keeps waiting on its own addresses when the carrying members fail, and is unreachable only once every route did', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws, added } = workspace([a]);
+    const plan = { direct: [3000, DIRECT] as Probe, relay: [100, null] as Probe };
+    const { reach, started } = racing(plan);
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(started()).toEqual(['direct', 'relay']);
+    expect(links.states).toEqual({ b: 'connecting' });
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1700);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([DIRECT]);
+
+    // Nothing answers at all: no ticket, and the member is unreachable once the last route gave up.
+    const c = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: other, added: none } = workspace([c]);
+    plan.direct = [4000, null];
+    const quiet = new GroupLinks(other, { reach, secure: () => false, now: () => Date.now() });
+    await quiet.reconcile();
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(quiet.states).toEqual({ b: 'connecting' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(quiet.states).toEqual({ b: 'unreachable' });
+    expect(storeOf(c).client!.call).not.toHaveBeenCalled();
+    expect(none).toEqual([]);
+  }));
+
+  it('is tried through the carrying members at once when its own addresses fail before the head start', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws, added } = workspace([a]);
+    const { reach, started } = racing({ direct: [100, null], relay: [50, RELAY] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(started()).toEqual(['direct', 'relay']);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+  }));
+
+  it('spends the device key only on the route that won', () => race(async () => {
+    const [selfA, selfB] = ['a'.repeat(64), 'b'.repeat(64)];
+    const anchor = 'http://10.0.0.1:1';
+    const relayed = groupRelayUrl(anchor, selfB);
+    localStorage.setItem(ENVIRONMENTS_STORAGE_KEY, JSON.stringify([{ url: anchor, label: 'A', token: '', paired: true, signs: selfA }]));
+    const a = machine(anchor, { group: group(selfA, [core(selfA, [anchor]), core(selfB, [DIRECT])]) });
+    const { workspace: ws, added } = workspace([a]);
+    const { reach } = racing({ direct: [null, null], relay: [50, relayed] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(added.map((entry) => entry.endpoint)).toEqual([{ url: relayed, token: '', signs: selfB }]);
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+  }));
+
+  it('spends nothing on a route that won once a hand-paired machine stopped listing the member during the race', () => race(async () => {
+    // Two hand-paired machines list b and either may carry it; one removes it while its own addresses hang.
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [...members, core('c', ['http://10.0.0.7:1'])]) });
+    const { workspace: ws, added } = workspace([a, c]);
+    const { reach, started, calledOff } = racing({ direct: [null, null], relay: [50, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1220);
+    expect(started()).toEqual(['direct', 'relay']);
+    storeOf(c).group = group('c', [members[0]!, core('c', ['http://10.0.0.7:1'])]);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(calledOff).toEqual(['direct']);
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+    expect(storeOf(c).client!.call).not.toHaveBeenCalled();
+    expect(added).toEqual([]);
+    // Gone from the group: nothing is shown for it, and nothing is tried again.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await links.reconcile();
+    expect(links.states).toEqual({});
+    expect(started()).toEqual(['direct', 'relay']);
+  }));
 });
 
 describe('a machine the device key opens', () => {
@@ -915,7 +1097,7 @@ describe('a member the group lists, saved at a dead end', () => {
     await links.reconcile();
     await settle();
     // Tried, and said so: no machine left on Connecting with no attempt behind it.
-    expect(reach).toHaveBeenCalledWith([MEMBER]);
+    expect(reach).toHaveBeenCalledWith([MEMBER], expect.any(AbortSignal));
     expect(links.states).toEqual({ [ids.member]: 'unreachable' });
     expect(removed).toEqual([]);
     answers = true;

@@ -296,9 +296,15 @@ a phone whose page came over HTTPS, and a machine on a network the client is
 not on but another member is.
 
 The client tries the member's own addresses first, those it may send a key
-to. When none is usable or none answers, it tries
-`<member>/group/relay/<core id>/rpc` at once on every machine its own key opens
-or it was paired with by hand that lists that member, and the first that answers carries it. Its `hello` names, in
+to. 1.2 seconds later, or at once when none is usable or every one has
+already failed, it also tries `<member>/group/relay/<core id>/rpc` on every
+machine its own key opens or it was paired with by hand that lists that
+member. The first route that answers wins, its own address or a relay, and
+the probes still running are closed. A probe only opens a socket: no hello,
+so a relaying machine dials nothing, and the ticket or the device's signature
+goes to the winning route alone, once the rosters are checked again. A member
+whose own addresses are blackholed is carried about 1.2 seconds in, instead of
+after the 4 seconds those addresses take to give up. Its `hello` names, in
 `relay`, its credential for the relaying machine: a device's signature for that
 machine, or the key that machine issued, beside its credential for the member at
 the end. The relaying machine checks it (a device of its roster, a key it issued,

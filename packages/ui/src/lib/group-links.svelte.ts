@@ -19,6 +19,13 @@ const UNREACHED_MS = 30_000;
 /** Network signals come in bursts (every core, the browser): one retry at once, at most one more when the burst ends. */
 const NETWORK_SETTLE_MS = 1000;
 const PROBE_MS = 4000;
+/**
+ * A member's own addresses are tried alone this long before the members that carry it join the race, so a
+ * direct route that answers in time spends nothing on a relay. A direct socket opens in tens of milliseconds
+ * on a LAN or a tailnet (76 ms at most over HTTPS, 2026-12-01); 1.2 s also covers the four round trips of a
+ * TLS socket on a 300 ms mobile link, and comes well before `PROBE_MS` gives up on a blackholed address.
+ */
+const RELAY_HEAD_START_MS = 1200;
 /** At start, how long a machine paired by hand is given to open a socket before a held key is used as it was left. */
 const VOUCH_WAIT_MS = 3000;
 /**
@@ -36,8 +43,11 @@ export type GroupLinkState =
   | 'insecure';
 
 export interface GroupLinkOptions {
-  /** The first address that accepts a socket, or null. Replaced in tests, which have no network. */
-  reach?: (addresses: string[]) => Promise<string | null>;
+  /**
+   * The first address that accepts a socket, or null. `signal` calls the probe off once another route won:
+   * its sockets close and it answers null. Replaced in tests, which have no network.
+   */
+  reach?: (addresses: string[], signal?: AbortSignal) => Promise<string | null>;
   /** Whether this page may only open secure sockets. */
   secure?: () => boolean;
   now?: () => number;
@@ -112,9 +122,16 @@ export function holdsBack(entry: StoredEnvironment): boolean {
   return entry.coreId !== undefined && entry.url.startsWith('http://');
 }
 
-/** Resolves with `url` once a WebSocket opens on it. No hello is sent: the socket only proves the address answers. */
-function opens(url: string): Promise<string> {
+/**
+ * Resolves with `url` once a WebSocket opens on it. No hello is sent: the socket only proves the address answers.
+ * Through a member, it opens nothing past that member, which dials the machine only on a hello.
+ */
+function opens(url: string, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted === true) {
+      reject(new Error('called off'));
+      return;
+    }
     let socket: WebSocket;
     try {
       socket = new WebSocket(url.replace(/^http/, 'ws') + RPC_PATH);
@@ -124,24 +141,46 @@ function opens(url: string): Promise<string> {
     }
     const settle = (ok: boolean): void => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', off);
       socket.onopen = socket.onerror = socket.onclose = null;
       try { socket.close(); } catch { /* never opened */ }
       if (ok) resolve(url);
       else reject(new Error('unreachable'));
     };
     const timer = setTimeout(() => settle(false), PROBE_MS);
+    const off = (): void => settle(false);
+    signal?.addEventListener('abort', off, { once: true });
     socket.onopen = () => settle(true);
     socket.onerror = () => settle(false);
     socket.onclose = () => settle(false);
   });
 }
 
-async function firstReachable(addresses: string[]): Promise<string | null> {
+async function firstReachable(addresses: string[], signal?: AbortSignal): Promise<string | null> {
   try {
-    return await Promise.any(addresses.map(opens));
+    return await Promise.any(addresses.map((address) => opens(address, signal)));
   } catch {
     return null;
   }
+}
+
+/** Resolves after `ms`, or at once when `signal` is aborted. */
+function headStart(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+/** The way a member answered: one of its own addresses, or a relay route through a member that lists it. */
+interface Route {
+  url: string;
+  relayed: boolean;
 }
 
 /**
@@ -177,7 +216,7 @@ export class GroupLinks {
   #running = new Set<string>();
   /** Cores whose attempt was under way when the page came back or the network did: a failure tries again at once. */
   #again = new Set<string>();
-  #reach: (addresses: string[]) => Promise<string | null>;
+  #reach: (addresses: string[], signal?: AbortSignal) => Promise<string | null>;
   #secure: () => boolean;
   #now: () => number;
   #patience: number;
@@ -621,6 +660,44 @@ export class GroupLinks {
     }, Math.max(0, at + UNREACHED_MS - this.#now())));
   }
 
+  /**
+   * The first route to a member that answers. Its own addresses are tried first; the members that carry it
+   * join `RELAY_HEAD_START_MS` later, or at once when those addresses all failed sooner or there are none. The
+   * probes still running once one answered are called off. A probe spends nothing: the ticket or the device
+   * key goes only to the route that won, after the rosters are checked again.
+   */
+  async #route(addresses: string[], relays: string[]): Promise<Route | null> {
+    if (addresses.length === 0 && relays.length === 0) return null;
+    const over = new AbortController();
+    const probe = async (urls: string[], relayed: boolean): Promise<Route> => {
+      const url = await this.#reach(urls, over.signal);
+      if (url === null) throw new Error('unreachable');
+      return { url, relayed };
+    };
+    const tries: Promise<Route>[] = [];
+    const direct = addresses.length === 0 ? null : probe(addresses, false);
+    if (direct !== null) tries.push(direct);
+    if (relays.length > 0) {
+      const carried = (async (): Promise<Route> => {
+        if (direct !== null) {
+          // Waits out the head start, unless every own address failed before it: then there is nothing to wait for.
+          const failed = direct.then(() => new Promise<never>(() => {}), () => undefined);
+          await Promise.race([headStart(RELAY_HEAD_START_MS, over.signal), failed]);
+        }
+        if (over.signal.aborted) throw new Error('called off');
+        return probe(relays, true);
+      })();
+      tries.push(carried);
+    }
+    try {
+      return await Promise.any(tries);
+    } catch {
+      return null;
+    } finally {
+      over.abort();
+    }
+  }
+
   async #connect({ core, via: anchor, addresses, relays, upgrade }: Wanted & { upgrade?: Machine }): Promise<void> {
     const coreId = core.coreId;
     this.#running.add(coreId);
@@ -635,10 +712,10 @@ export class GroupLinks {
     // Whether the member is now reached, or is another machine's to reach: the next attempt then waits only the minute.
     let settled = false;
     try {
-      // Directly when an address answers, else through the first member that does.
-      const direct = addresses.length === 0 ? null : await this.#reach(addresses);
-      const relay = direct !== null || relays.length === 0 ? null : await this.#reach(relays);
-      const url = direct ?? relay;
+      // Directly when an address answers in time, else through the first member that does, whichever answers first.
+      const route = await this.#route(addresses, relays);
+      const url = route?.url ?? null;
+      const relay = route?.relayed === true ? route.url : null;
       if (url === null) {
         if (addresses.length === 0 && relays.length === 0) {
           if (!carried) state = 'insecure';
