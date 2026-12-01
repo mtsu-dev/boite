@@ -42,6 +42,6 @@
     "bench": "bun run bench/run.ts"
   },
   "devDependencies": {
-    "oxlint": "1.94.0"
+    "oxlint": "1.95.0"
   }
 }
