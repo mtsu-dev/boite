@@ -47,8 +47,13 @@ export function codexQuotaWindows(raw: unknown, limitIds = ['codex']): QuotaWind
   return windows;
 }
 
+/** Codex reports its Spark bucket as `codex_bengalfox`, named GPT-5.3-Codex-Spark (openai/codex#23150). */
+const SPARK_LIMIT_IDS = ['codex_bengalfox', 'spark', 'codex_spark', 'codex-spark'];
+
 export function codexQuotaReading(raw: unknown): QuotaReading {
-  const spark = codexQuotaWindows(raw, ['spark', 'codex_spark', 'codex-spark']);
+  const byId = object(object(raw)['rateLimitsByLimitId']);
+  const named = Object.keys(byId).find(id => id !== 'codex' && /(?:^|[^a-z0-9])spark(?:$|[^a-z0-9])/i.test(String(object(byId[id])['limitName'] ?? '')));
+  const spark = codexQuotaWindows(raw, named === undefined ? SPARK_LIMIT_IDS : [named, ...SPARK_LIMIT_IDS]);
   return { windows: codexQuotaWindows(raw), ...codexQuotaDetails(raw), ...(spark.length ? { scopedWindows: { spark } } : {}) };
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest';
-import { RpcErrorCode, type RpcEventName } from '@boite/contracts';
+import { LIMIT_SWITCH_NO_QUOTA, RpcErrorCode, type RpcEventName } from '@boite/contracts';
 import { FakeClient } from './fake-client';
 
 /*
@@ -28,6 +28,9 @@ function heard(client: FakeClient, names: RpcEventName[]): string[] {
   return lines;
 }
 
+/** The quota check a switch starts runs after the update answers, as the core's planner fires after its commit. */
+const checked = () => new Promise(resolve => setTimeout(resolve, 0));
+
 test.each([false, true])('a later switch resumes only while automatic retry is not cancelled (%s)', async cancel => {
   const url = location.href;
   try {
@@ -37,16 +40,52 @@ test.each([false, true])('a later switch resumes only while automatic retry is n
     const original = await client.call('threads.get', { threadId });
     const accounts = await client.call('accounts.list', {});
     const unavailable = accounts.find(account => account.providerId === 'echo')!;
+    // As `threads/limit-resume.ts`: the update answers the quota check, with the old reset forgotten.
     const changed = await client.call('threads.update', { threadId, accountId: unavailable.id });
-    expect(changed.retry).toBeNull();
-    expect(changed.recovery?.kind).toBe('usage-limit');
+    expect(changed.retry).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    expect(changed.recovery).toEqual({ kind: 'usage-limit', turnId: original.recovery!.turnId, resetsAt: null });
+    await checked();
+    const refused = await client.call('threads.get', { threadId });
+    expect(refused.retry).toBeNull();
+    expect(refused.recovery).toMatchObject({ kind: 'usage-limit', resetsAt: null, detail: LIMIT_SWITCH_NO_QUOTA });
     if (cancel) expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
     await client.call('threads.update', { threadId, accountId: original.accountId, model: original.model });
+    await checked();
     await client.settled();
     const resumed = await client.call('threads.get', { threadId });
     expect(resumed.retry).toBeNull();
     expect(resumed.turns).toHaveLength(original.turns.length + (cancel ? 0 : 1));
     if (!cancel) expect(resumed.turns.at(-1)?.execution).toMatchObject({ operation: 'resume', accountId: original.accountId });
+  } finally { history.replaceState(null, '', url); }
+});
+
+test.each(['resume', 'stop', 'off'] as const)('a limit with no reset time resumes on a switch with quota unless Stop or turning automatic resume off ends it (%s)', async ending => {
+  const url = location.href;
+  try {
+    history.replaceState(null, '', '?retry=usage-unknown');
+    const client = await fake();
+    const threadId = 't-trace';
+    const read = () => client.call('threads.get', { threadId });
+    const original = await read();
+    expect(original.retry).toBeNull();
+    expect(original.recovery).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    // As `LimitResumes`: turning the setting off cancels what a switch could still resume.
+    if (ending === 'off') {
+      await client.call('settings.set', { autoResumeLimitedThreads: false });
+      expect((await read()).recovery?.detail).toBe('automatic resume was turned off');
+      await client.call('settings.set', { autoResumeLimitedThreads: true });
+    }
+    const switched = await client.call('threads.update', { threadId, model: 'claude-opus-5-5' });
+    if (ending === 'off') expect(switched.retry).toBeNull();
+    else expect(switched.retry).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    if (ending === 'stop') expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true });
+    await checked();
+    await client.settled();
+    const after = await read();
+    expect(after.retry).toBeNull();
+    expect(after.turns).toHaveLength(original.turns.length + (ending === 'resume' ? 1 : 0));
+    if (ending === 'resume') expect(after.turns.at(-1)?.execution).toMatchObject({ operation: 'resume', model: 'claude-opus-5-5' });
+    else expect(after.recovery?.detail).toBe(ending === 'stop' ? 'the user stopped the thread' : 'automatic resume was turned off');
   } finally { history.replaceState(null, '', url); }
 });
 

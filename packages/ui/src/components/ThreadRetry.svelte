@@ -19,7 +19,8 @@
   let pending = $state(false);
 
   $effect(() => {
-    if (!retry) return;
+    // A quota check after a switch counts nothing down.
+    if (!retry || (retry.kind === 'usage-limit' && retry.resetsAt === null)) return;
     now = Date.now();
     // A second is the countdown's finest step; a long wait for a reset needs no more.
     const timer = setInterval(() => { now = Date.now(); }, 1000);

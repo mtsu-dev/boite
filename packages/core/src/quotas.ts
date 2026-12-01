@@ -152,7 +152,8 @@ export class QuotaStore {
    * stops belonging to the account: removed, disabled or signed in as someone else.
    */
   #lastGood = new Map<string, { value: AccountQuota; identity: string | null }>();
-  #pending = new Map<string, Promise<AccountQuota>>();
+  /** The read in flight per account, with the login it started under: another login never joins it. */
+  #pending = new Map<string, { read: Promise<AccountQuota>; epoch: number; identity: string | null }>();
   /** Bumped by an invalidation of every account; `accountGenerations` by one of a single account. */
   #generation = 0;
   #accountGenerations = new Map<string, number>();
@@ -170,7 +171,7 @@ export class QuotaStore {
       return withQuotaProbe(core, account, 'codex reset', (ctx) => consumeCodexReset(ctx, requestId, selection), true);
     }), async (account) => {
       // A pre-reset read must settle before the new reading can replace it.
-      await this.#pending.get(account.id);
+      await this.#pending.get(account.id)?.read;
       this.#cache.delete(account.id);
       const quota = await this.#one(account, true);
       this.#core.bus.emit('quotas.updated', this.#known());
@@ -186,7 +187,9 @@ export class QuotaStore {
       if (name === 'accounts.updated') {
         const account = payload as Account;
         const kept = this.#lastGood.get(account.id);
-        if (kept && !sameLogin(kept.identity, account.identity)) {
+        const pending = this.#pending.get(account.id);
+        // A late read from the previous login must not replace the new login's fallback.
+        if ((kept && !sameLogin(kept.identity, account.identity)) || (pending && !sameLogin(pending.identity, account.identity))) {
           this.forget((id) => id === account.id);
           this.alerts.rearm(account.id);
         }
@@ -218,7 +221,8 @@ export class QuotaStore {
   #base(account: Account): AccountQuota {
     const preferences = object(this.#core.journal.getSetting('quota-accounts'));
     const provider = this.#core.providers.get(account.providerId);
-    const proxied = provider && activeSubscriptionProxy(this.#core, provider);
+    // OpenCode adds the gateway beside its own providers: its OpenCode Go login still serves `opencode-go/` models.
+    const proxied = provider && !isOpenCode(account.providerId) && activeSubscriptionProxy(this.#core, provider);
     // A provider turned off is never read: its accounts stand as they would with no reader.
     const summary = this.#core.providers.summary(account.providerId);
     const supported = !proxied && summary?.enabled !== false && (this.#isMuse(account) || ['claude', 'codex', 'grok', 'opencode', OPENCODE_V2].includes(account.providerId) || readsAntigravitySignIn(provider));
@@ -358,11 +362,11 @@ export class QuotaStore {
     const inReadyDebounce = cached !== undefined && cached.value.status === 'ready' && Date.now() < cached.retryAt;
     const inErrorBackoff = cached !== undefined && cached.value.status !== 'ready' && Date.now() < cached.retryAt;
     if (cached && (inErrorBackoff || (!bypassFreshCache && (inReadyDebounce || (!refresh && Date.now() - (cached.value.checkedAt ?? 0) < CACHE_MS))))) return cached.value;
+    const epoch = this.#epochs.get(account.id) ?? 0;
     const existing = this.#pending.get(account.id);
-    if (existing) return this.#settled(account, existing);
+    if (existing?.epoch === epoch && existing.identity === account.identity) return this.#settled(account, existing.read);
     const generation = this.#generation;
     const accountGeneration = this.#accountGenerations.get(account.id) ?? 0;
-    const epoch = this.#epochs.get(account.id) ?? 0;
     const running = (async () => {
       let value: AccountQuota;
       const startedAt = Date.now();
@@ -386,9 +390,30 @@ export class QuotaStore {
       if (generation === this.#generation && accountGeneration === (this.#accountGenerations.get(account.id) ?? 0) && epoch === (this.#epochs.get(account.id) ?? 0)) this.#cache.set(account.id, value.status === 'ready' ? { value, retryAt: Date.now() + 10_000, readAt: value.checkedAt! } : { value, retryAt: Date.now() + RETRY_MS });
       return value;
     })();
-    this.#pending.set(account.id, running);
-    try { return await this.#settled(account, running); } finally { this.#pending.delete(account.id); }
+    const pending = { read: running, epoch, identity: account.identity };
+    this.#pending.set(account.id, pending);
+    try { return await this.#settled(account, running); } finally { if (this.#pending.get(account.id) === pending) this.#pending.delete(account.id); }
   }
+  /**
+   * A fresh reading that belongs to the login the account has when it lands.
+   * A read that a sign-in as someone else overtook is read once more while the
+   * account can still be read; an observation older than `CACHE_MS` proves nothing.
+   */
+  async readCurrent(accountId: string): Promise<AccountQuota | null> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = this.#core.journal.getAccount(accountId);
+      if (before === null) return null;
+      const epoch = this.#epochs.get(accountId);
+      const quota = await this.readAccount(accountId, true, true);
+      const after = this.#core.journal.getAccount(accountId);
+      if (after === null || quota === null) return null;
+      if (after.identity !== before.identity || this.#epochs.get(accountId) !== epoch) continue;
+      if (quota.source === 'observation' && Date.now() - (quota.checkedAt ?? 0) >= CACHE_MS) return null;
+      return quota;
+    }
+    return null;
+  }
+
   /** A read still running when its row was turned off, by the user or the policy, answers the row as it is now. */
   async #settled(account: Account, read: Promise<AccountQuota>): Promise<AccountQuota> {
     const value = await read;

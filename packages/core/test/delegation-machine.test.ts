@@ -1,7 +1,7 @@
 import { afterEach, expect, jest, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { mergeWorkingChildren, RpcErrorCode, threadState, workingChildren, type DelegatedAgent, type ModelInfo, type RpcParams, type ThreadSummary } from '@boite/contracts';
+import { LIMIT_SWITCH_NO_QUOTA, mergeWorkingChildren, RpcErrorCode, threadState, workingChildren, type DelegatedAgent, type ModelInfo, type RpcParams, type ThreadSummary } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import { connect, type CoreClient } from '../src/client.ts';
 import { Outbox } from '../src/delegation/outbox.ts';
@@ -223,6 +223,49 @@ test('a remote child does not resume while its parent\'s Stop is in transit', as
     expect(prompts.get(agentId)).toHaveLength(1);
     expect(pc.core.journal.lastTurn(agentId)?.status).toBe('error');
   } finally { LIMIT_RESUME.marginMs = marginMs; }
+});
+
+test('a switched remote child reads its quota again after the parent confirms, under the login signed in then', async () => {
+  const { held, prompts } = answering();
+  const { pc, pcOwner, spawn } = await setup();
+  const requested = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const agentId = child.thread.id;
+    await waitFor(() => held.has(agentId));
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 3_600_000 } });
+    await waitFor(() => pc.core.threads.resumes.planned(agentId));
+    const account = pc.core.accounts.add({ providerId: 'echo', label: 'Switched' });
+    const signIn = (identity: string) => {
+      const next = { ...pc.core.accounts.require(account.id), identity };
+      pc.core.journal.putAccount(next);
+      pc.core.bus.emit('accounts.updated', next);
+    };
+    signIn('old@example.com');
+    // The old login has room, the one signed in during the parent's confirmation has none.
+    const reads: (string | null)[] = [];
+    pc.core.quotas.readCurrent = async accountId => {
+      const identity = pc.core.accounts.require(accountId).identity;
+      reads.push(identity);
+      return { accountId, providerId: 'echo', providerName: 'Echo', label: 'Switched', enabled: true, status: 'ready', checkedAt: Date.now(), error: null,
+        windows: [{ id: 'primary', label: '5 hours', usedPercent: identity === 'old@example.com' ? 10 : 100, resetsAt: Date.now() + 60_000 }] };
+    };
+    const request = pc.core.coordination.request.bind(pc.core.coordination);
+    pc.core.coordination.request = (async (peer, operation, payload) => {
+      if (operation !== 'delegation.resume') return request(peer, operation, payload);
+      requested.resolve();
+      await release.promise;
+      return request(peer, operation, payload);
+    }) as typeof pc.core.coordination.request;
+    await pcOwner.call('threads.update', { threadId: agentId, accountId: account.id });
+    await requested.promise;
+    signIn('new@example.com');
+    release.resolve();
+    await waitFor(() => !pc.core.threads.resumes.planned(agentId));
+    expect(reads).toEqual(['old@example.com', 'new@example.com']);
+    expect(prompts.get(agentId)).toHaveLength(1);
+    expect(pc.core.threads.resumes.entry(agentId)?.recovery?.detail).toBe(LIMIT_SWITCH_NO_QUOTA);
+  } finally { release.resolve(); }
 });
 
 test.each(['delivered', 'removed', 'archived after removal', 'rejoined'] as const)('a remote quota resume in transit receives a confirmed Stop only when delivered (%s)', async outcome => {

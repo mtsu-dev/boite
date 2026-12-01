@@ -282,6 +282,36 @@ test('a failed read after an invalidation shows the last good reading as stale u
   expect(changed.credits).toBeUndefined();
 });
 
+test('a first read of the old login that lands after the new login read keeps the new login as the fallback', async () => {
+  harness = await startTestCore();
+  const h = harness;
+  const account = h.core.accounts.add({ providerId: 'claude', label: 'Default' });
+  const signIn = (identity: string) => {
+    const next = { ...h.core.accounts.require(account.id), identity };
+    h.core.journal.putAccount(next);
+    h.core.bus.emit('accounts.updated', next);
+  };
+  signIn('a@example.com');
+  const late = Promise.withResolvers<{ windows: AccountQuota['windows'] }>(), entered = Promise.withResolvers<void>();
+  const window = (usedPercent: number) => [{ id: 'five_hour', label: '5 hours', usedPercent, resetsAt: null }];
+  let reads = 0;
+  const store = new QuotaStore(h.core, async () => {
+    reads++;
+    if (reads === 1) { entered.resolve(); return late.promise; }
+    if (reads === 2) return { windows: window(20) };
+    throw new Error('fixture offline');
+  });
+  // No reading was kept yet: A's read is the only thing the sign-in as B can tell apart.
+  const first = store.readAccount(account.id, true, true);
+  await entered.promise;
+  signIn('b@example.com');
+  expect((await store.readAccount(account.id, true, true))?.windows).toEqual(window(20));
+  late.resolve({ windows: window(90) });
+  await first;
+  h.core.bus.emit('providers.updated', h.core.providers.list());
+  expect(await store.readAccount(account.id, true, true)).toMatchObject({ status: 'unavailable', windows: window(20), error: 'fixture offline' });
+});
+
 test('an Antigravity account has its own limits row', async () => {
   harness = await startTestCore();
   const account = harness.core.accounts.add({ providerId: 'antigravity', label: 'Google' });

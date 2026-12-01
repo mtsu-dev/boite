@@ -630,10 +630,11 @@ A dispatching plan without a receipt is armed again.
 When the owner switches a thread's account, model or provider, the same
 transaction replaces its old timer with a plan due immediately. It checks the
 new selection's subscription quota and applies the same guards before
-admitting the continuation. A check with no confirmed quota drops the plan
-and keeps manual recovery and a later switch available. The reading must cover
-the selected route, such as the Codex Spark bucket or OpenCode Go models. The
-switch can also continue an interrupted conversation whose reset time is unknown.
+admitting the continuation. A check with no confirmed quota drops the plan.
+A conversation keeps manual recovery and can resume on a later switch. A
+delegated assignment reports the interruption to its parent. The reading must
+cover the selected route, such as the Codex Spark bucket or OpenCode Go models.
+The switch can also continue an interrupted conversation whose reset time is unknown.
 The resume is a `resume` turn with the request id `limit-resume_<turnId>`,
 whose prompt asks the agent to continue without repeating work.
 
@@ -643,7 +644,7 @@ shown as `retry` with `kind: 'auto-continue'`.
 
 `turns.cancelRetry` and `turns.stop` cancel every kind; a paired phone may
 call both, since cancelling spends nothing. `?fake=1&retry=capacity`,
-`?fake=1&retry=usage-limit`, `?fake=1&retry=usage-switch` and
+`?fake=1&retry=usage-limit`, `?fake=1&retry=usage-switch`, `?fake=1&retry=usage-unknown` and
 `?fake=1&retry=auto-continue` put each banner on a fake thread.
 
 ## Paired devices

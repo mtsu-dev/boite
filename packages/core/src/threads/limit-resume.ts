@@ -1,4 +1,4 @@
-import type { GatewayQuotaProvider, ProviderDescriptor, QuotaWindow, Settings, ThreadSummary, Turn } from '@boite/contracts';
+import { gatewayPoolHasRoom, limitQuotaRoute, limitWindowsHaveRoom, matchGatewayProvider, type GatewayQuotaProvider, type LimitQuotaRoute, type ProviderDescriptor, type QuotaWindow, type Settings, type ThreadSummary, type Turn } from '@boite/contracts';
 import { abortable } from '../abortable.ts';
 import type { Core } from '../core.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
@@ -14,7 +14,6 @@ export const LIMIT_RESUME = RESUME_TIMING.limit;
 
 /** Two readings of the same window can differ by the second their reset was rounded to. */
 const SAME_WINDOW_MS = 120_000;
-const SPARK = /(?:^|[^a-z0-9])spark(?:$|[^a-z0-9])/i;
 
 /**
  * Automatic resume after a usage limit (`autoResumeLimitedThreads`, on unless
@@ -78,25 +77,23 @@ export class LimitResumes {
     }, `Checking quota on the new selection to resume turn ${turn.id}`);
   }
 
-  /** Only a ready reading with usable subscription windows can confirm room. */
+  /** Only a fresh, ready reading of the selected route with usable subscription windows can confirm room. */
   async hasQuota(thread: ThreadSummary): Promise<boolean> {
     const provider = this.core.providers.get(thread.providerId);
     if (!provider) return false;
     const model = thread.model ?? defaultModel(provider);
-    const openCode = isOpenCode(provider.id);
-    const proxy = openCode && !model?.startsWith('douane/') ? null : activeSubscriptionProxy(this.core, provider);
-    const codex = provider.protocol === 'codex-appserver';
-    const spark = codex && SPARK.test(model ?? '');
-    if (proxy?.kind === 'douane') {
+    const route = this.#route(provider, model);
+    if (route?.kind === 'gateway') {
       const gateway = await this.core.quotas.gateway.read(true);
-      const pool = gateway.status === 'ready' ? matchGatewayProvider(gateway.providers, provider, model) : null;
-      return pool?.entries.some(entry => entry.status === 'ready' && entry.error === null && entry.accounts === 1 &&
-        windowsHaveRoom(codex ? entry.windows.filter(window => SPARK.test(window.id) === spark) : entry.windows, model, provider)) === true;
+      return gatewayPoolHasRoom(gateway.status === 'ready' ? matchGatewayProvider(gateway.providers, provider, model) : null, route);
     }
-    if (proxy) return false;
-    if (openCode && !model?.startsWith('opencode-go/')) return false;
-    const quota = await this.core.quotas.readAccount(thread.accountId, true, true);
-    return quota?.status === 'ready' && windowsHaveRoom(spark ? quota.scopedWindows?.spark ?? [] : quota.windows, model, provider);
+    if (!route) return false;
+    const quota = await this.core.quotas.readCurrent(thread.accountId);
+    return quota?.status === 'ready' && limitWindowsHaveRoom(route.windows(quota));
+  }
+
+  #route(provider: ProviderDescriptor, model: string | null): LimitQuotaRoute | null {
+    return limitQuotaRoute(provider, model, activeSubscriptionProxy(this.core, provider), isOpenCode(provider.id));
   }
 
   /** Read before settling the child so waits cannot mistake it for a final result. */
@@ -166,18 +163,21 @@ export class LimitResumes {
    */
   private async spentWindowReset(providerId: string, accountId: string, model: string | null, failedAt: number): Promise<number | null> {
     const provider = this.core.providers.get(providerId);
-    const proxy = provider ? activeSubscriptionProxy(this.core, provider) : null;
-    if (proxy?.kind === 'douane' && provider) {
+    if (!provider) return null;
+    const selected = model ?? defaultModel(provider);
+    const route = this.#route(provider, selected);
+    if (!route) return null;
+    if (route.kind === 'gateway') {
       const gateway = await this.core.quotas.gateway.read(true).catch(() => null);
       if (gateway && gateway.providers.length > 0) {
-        const matched = matchGatewayProvider(gateway.providers, provider, model);
-        if (matched !== null) return gatewayPoolReset(matched, failedAt);
+        const matched = matchGatewayProvider(gateway.providers, provider, selected);
+        if (matched !== null) return gatewayPoolReset(matched, failedAt, route.windows);
       }
       return null;
     }
     const quota = await this.core.quotas.readAccount(accountId, true, true).catch(() => null);
     let latest: number | null = null;
-    for (const window of quota?.windows ?? []) {
+    for (const window of quota ? route.windows(quota) : []) {
       if (window.usedPercent < 100 || window.resetsAt === null || window.resetsAt <= failedAt) continue;
       if (latest === null || window.resetsAt > latest) latest = window.resetsAt;
     }
@@ -185,75 +185,16 @@ export class LimitResumes {
   }
 }
 
-function modelFamily(model: string): string | undefined {
-  const words = model.toLowerCase().split(/[^a-z0-9]+/);
-  return words.find(word => /^(opus|sonnet|haiku|fable|gemini|gpt)$/.test(word)) ?? (words.includes('claude') ? 'claude' : undefined);
-}
-
-function windowsHaveRoom(windows: QuotaWindow[], model: string | null, provider: ProviderDescriptor): boolean {
-  const now = Date.now();
-  const family = model === null ? undefined : modelFamily(model);
-  const relevant = windows.filter(window => (window.resetsAt === null || window.resetsAt > now)
-    && windowApplies(window.id.toLowerCase(), family, provider.quirks?.includes('antigravity') === true));
-  return relevant.length > 0 && relevant.every(window => window.usedPercent < 100);
-}
-
-function windowApplies(id: string, family: string | undefined, antigravity: boolean): boolean {
-  if (!family) return true;
-  if (antigravity) {
-    if (id.startsWith('gemini-')) return family === 'gemini';
-    if (id.startsWith('3p-')) return family !== 'gemini';
-    const vendor = id.match(/^(claude|gpt)-/)?.[1];
-    if (vendor) return vendor === (family === 'gemini' || family === 'gpt' ? family : 'claude');
-  }
-  const name = id.match(/^(?:five[-_]hour[-_]|seven[-_]day[-_]|model:)(.+)$/)?.[1];
-  const scope = name && modelFamily(name);
-  return !scope || scope === 'claude' || family === 'claude' || scope === family;
-}
-
-const GATEWAY_ALIAS: Record<string, string[]> = {
-  grok: ['xai', 'grok'],
-  anthropic: ['claude', 'anthropic'],
-  openai: ['codex', 'openai'],
-};
-
-function gatewayCandidates(provider: ProviderDescriptor, model: string | null): string[] {
-  const out: string[] = [];
-  const add = (id: string | null | undefined): void => {
-    if (!id) return;
-    const lower = id.toLowerCase();
-    if (!out.includes(lower)) out.push(lower);
-    for (const alias of GATEWAY_ALIAS[lower] ?? []) if (!out.includes(alias)) out.push(alias);
-  };
-  if (model) {
-    const stripped = model.replace(/^douane\//i, '');
-    const slash = stripped.indexOf('/');
-    if (slash > 0) add(stripped.slice(0, slash));
-  }
-  add(provider.id);
-  if (provider.protocol === 'claude-sdk') add('claude');
-  if (provider.protocol === 'codex-appserver') add('codex');
-  return out;
-}
-
-function matchGatewayProvider(providers: GatewayQuotaProvider[], provider: ProviderDescriptor, model: string | null): GatewayQuotaProvider | null {
-  for (const candidate of gatewayCandidates(provider, model)) {
-    const found = providers.find((entry) => entry.providerId.toLowerCase() === candidate);
-    if (found !== undefined) return found;
-  }
-  return null;
-}
-
 /**
  * In a Douane pool, one entry is blocked until its latest spent window resets,
  * and the pool as a whole unblocks as soon as the earliest active entry does.
  */
-function gatewayPoolReset(provider: GatewayQuotaProvider, failedAt: number): number | null {
+function gatewayPoolReset(provider: GatewayQuotaProvider, failedAt: number, applicable: (windows: QuotaWindow[]) => QuotaWindow[]): number | null {
   let earliest: number | null = null;
   for (const entry of provider.entries) {
     if (entry.status === 'disabled') continue;
     let blocking: number | null = null;
-    for (const window of entry.windows) {
+    for (const window of applicable(entry.windows)) {
       if (window.usedPercent < 100 || window.resetsAt === null || window.resetsAt <= failedAt) continue;
       if (blocking === null || window.resetsAt > blocking) blocking = window.resetsAt;
     }

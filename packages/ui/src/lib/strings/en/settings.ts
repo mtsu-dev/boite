@@ -77,7 +77,7 @@ export const strings = {
       reapOrphans: 'A process an agent leaves behind stops ten seconds after the turn',
       keepAwake: 'This machine does not go to sleep while a turn runs or waits in the queue',
       listenOnLan: 'A phone on the same network can reach this computer',
-      autoResume: 'A thread stopped by a usage limit resumes once the limit resets',
+      autoResume: 'A thread stopped by a usage limit resumes after the reset or when you switch to an account, model or provider with quota left',
       agentAccess: 'Agents can check whether Boite failed and draft an issue about it',
       cacheKeepalive: 'A conversation waiting on its agents pings them so its cached prompt stays cheap',
       backgroundCompaction: 'Automatic compactions run in the background while you work',

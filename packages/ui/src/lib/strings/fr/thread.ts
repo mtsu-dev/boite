@@ -13,6 +13,7 @@ export const fr: Translation = {
     resumeInterruptedBody: 'Continuer la demande interrompue.',
     resumeKnownReset: 'Le quota se réinitialise à {time}.',
     resumeUnknownReset: 'L’heure de réinitialisation du quota est inconnue.',
+    resumeNoQuota: 'Le compte ou le modèle choisi n’a plus de quota confirmé.',
     retryCapacityTitle: 'Modèle saturé',
     retryCapacityBody: 'Nouvel essai dans {time}, essai {attempt} sur {attempts}.',
     retryCapacityCancel: 'Arrêter les essais',

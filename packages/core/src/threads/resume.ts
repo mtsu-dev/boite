@@ -1,4 +1,4 @@
-import { resumeModelSelection, resumeReceiptConflict, type PluginActor, type ResumeSelectionReceipt, type RpcEvents, type RpcParams, type ThreadId, type ThreadRecovery, type ThreadRetry, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
+import { LIMIT_SWITCH_NO_QUOTA, resumeModelSelection, resumeReceiptConflict, type PluginActor, type ResumeSelectionReceipt, type RpcEvents, type RpcParams, type ThreadId, type ThreadRecovery, type ThreadRetry, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { confirmQuotaResume } from '../delegation/quota-resume.ts';
@@ -246,7 +246,8 @@ export class ResumePlanner {
     const full: Plan = { ...plan, turnId: turn.id };
     const record = this.#load();
     const current = record[threadId];
-    const recovery = current?.recovery?.turnId === turn.id ? current.recovery : recoveryForPlan(full);
+    // A switch drops the old reset: the recovery no longer shows when the spent window comes back.
+    const recovery = current?.recovery?.turnId === turn.id && !full.afterSwitch ? current.recovery : recoveryForPlan(full);
     record[threadId] = { ...current, handled: turn.id, plan: full, recovery };
     this.#write(record);
     return () => {
@@ -372,7 +373,7 @@ export class ResumePlanner {
     if (plan.afterSwitch && !quotaConfirmed) {
       if (this.#checkingQuota.get(threadId) !== plan) {
         this.#checkingQuota.set(threadId, plan);
-        void this.#checkQuota(thread, plan);
+        void this.#checkQuota(thread, plan, confirmed);
       }
       return;
     }
@@ -380,7 +381,7 @@ export class ResumePlanner {
     if (link && !confirmed) {
       if (this.#confirming.get(threadId) !== plan) {
         this.#confirming.set(threadId, plan);
-        void this.#confirm(threadId, plan, link, quotaConfirmed);
+        void this.#confirm(threadId, plan, link);
       }
       return;
     }
@@ -392,7 +393,7 @@ export class ResumePlanner {
       // The request id makes the resume one turn whatever happens: a second call returns the first.
       const limit = plan.reason === 'limit';
       const source = this.#core.journal.getTurn(plan.turnId);
-      const input = source ? this.threads.handoff.continuation(source, plan.prompt, { includeDelegationPrompt: limit }) : { prompt: plan.prompt };
+      const input = source ? this.threads.handoff.continuation(source, plan.prompt, { includeSystemOpening: limit }) : { prompt: plan.prompt };
       const label = plan.afterSwitch ? RESUME_TEXT.limitSwitch.label : RESUME_TEXT[plan.reason].label;
       const turn = this.threads.startTurn(threadId, { ...input, display: label },
         { kind: 'resume', reason: limit ? 'limit' : 'carry-on', requestId: requestId(plan.turnId, limit) });
@@ -405,6 +406,8 @@ export class ResumePlanner {
       const after = this.#load();
       const updated = settled(after[threadId] ?? entry, plan, sent);
       if (failure && updated.recovery?.turnId === plan.turnId) updated.recovery = { ...updated.recovery, detail: failure };
+      // Refused before any turn or receipt: a later switch to a selection that can take the request may still resume it.
+      if (failure && plan.reason === 'limit' && !plan.delegated && this.#core.journal.turnRequest(threadId, requestId(plan.turnId, true)) === null) delete updated.handled;
       after[threadId] = updated;
       this.#save(after);
       if (!sent) this.#settleChildLimit(threadId, plan);
@@ -412,22 +415,24 @@ export class ResumePlanner {
     }
   }
 
-  async #checkQuota(thread: ThreadSummary, plan: Plan): Promise<void> {
+  /** `confirmed`: the parent already accepted, so the reading taken now is the one admission relies on. */
+  async #checkQuota(thread: ThreadSummary, plan: Plan, confirmed: boolean): Promise<void> {
     const { id } = thread;
     const available = await this.threads.limitResumes.hasQuota(thread).catch(() => false);
     if (this.#checkingQuota.get(id) === plan) this.#checkingQuota.delete(id);
     if (this.#closed || this.#core.stopping || this.#load()[id]?.plan !== plan) return;
-    if (available) this.#fire(id, plan, false, false, true);
-    else this.cancel(id, 'the selected account or model has no confirmed quota left', true);
+    if (available) this.#fire(id, plan, false, confirmed, true);
+    else this.cancel(id, LIMIT_SWITCH_NO_QUOTA, true);
   }
 
-  async #confirm(threadId: ThreadId, plan: Plan, link: ParentLink, quotaConfirmed: boolean): Promise<void> {
+  async #confirm(threadId: ThreadId, plan: Plan, link: ParentLink): Promise<void> {
     const allowed = await confirmQuotaResume(this.#core, link, threadId);
     if (this.#confirming.get(threadId) === plan) this.#confirming.delete(threadId);
     if (this.#closed || this.#core.stopping || this.#load()[threadId]?.plan !== plan) return;
     if (allowed === null) this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
     else if (!allowed) this.cancel(threadId, 'the parent no longer accepts the subagent resume');
-    else this.#fire(threadId, plan, false, true, quotaConfirmed);
+    // A sign-in during the parent's answer may change whose quota the switch relies on: read it again.
+    else this.#fire(threadId, plan, false, true);
   }
 
   /** A replaced turn has a later result. A cancelled or refused resume leaves the failure as the result. */

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { effectiveSetting, type AccountQuota, type Message, type ThreadRetry } from '@boite/contracts';
+import { effectiveSetting, type AccountQuota, type Message, type QuotaReading, type ThreadRetry } from '@boite/contracts';
 import { Core } from '../src/core.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
@@ -477,12 +477,18 @@ test('a Douane reading only confirms capacity for the selected model and only wh
   let readError: string | null = null;
   const reset = new Date(Date.now() + 60_000).toISOString();
   const gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
-    if (new URL(request.url).pathname !== '/v1/quotas') return new Response(null, { status: 404 });
+    const path = new URL(request.url).pathname;
+    // A Douane that serves Muse's native routes reports that subscription as its Meta pool.
+    if (path === '/muse-code/models') return Response.json({ data: [{ id: 'muse-spark-1.3', metadata: { 'muse-code': { name: 'Muse Spark 1.3' } } }] });
+    if (path === '/muse-code/responses') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+    if (path !== '/v1/quotas') return new Response(null, { status: 404 });
     const available = { id: 'five-hour', used_percent: 25, reset_at: reset };
     return Response.json({ providers: [{ provider: 'claude', display: 'accounts', entries: [{
       id: 'seat', label: 'Seat', accounts: 1, status: 'ready', read_error: readError,
       windows: readError ? [] : [available, { id: 'seven-day-opus', used_percent: 100, reset_at: reset }],
     }] }, { provider: 'codex', display: 'accounts', entries: [{
+      id: 'seat', label: 'Seat', accounts: 1, status: 'ready', windows: [available],
+    }] }, { provider: 'meta', display: 'accounts', entries: [{
       id: 'seat', label: 'Seat', accounts: 1, status: 'ready', windows: [available],
     }] }] });
   } });
@@ -502,6 +508,7 @@ test('a Douane reading only confirms capacity for the selected model and only wh
     const openCode = { ...thread, providerId: 'opencode-v2' };
     expect(await quotas.hasQuota({ ...openCode, model: 'openai/gpt-5.3-codex' })).toBe(false);
     expect(await quotas.hasQuota({ ...openCode, model: 'douane/openai/gpt-5.3-codex' })).toBe(true);
+    expect(await quotas.hasQuota({ ...thread, providerId: 'muse', model: 'muse-spark-1.3' })).toBe(true);
     readError = 'upstream quota read timed out';
     expect(await quotas.hasQuota(thread)).toBe(false);
     expect(h.core.quotas.gateway.rows()[0]?.windows[0]?.usedPercent).toBe(25);
@@ -517,23 +524,40 @@ test('a separate model route needs its own quota reading', async () => {
     const codex = h.core.accounts.add({ providerId: 'codex', label: 'Codex fixture' });
     const openCode = h.core.accounts.add({ providerId: 'opencode-v2', label: 'OpenCode fixture' });
     const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    const sparkResetsAt = resetsAt + 1800;
     let sparkUsed = 100;
+    let goUsed = 25;
+    // The shape codex-cli answers to account/rateLimits/read, with its Spark bucket (openai/codex#23150).
+    const window = (usedPercent: number, windowDurationMins: number, at: number) => ({ usedPercent, windowDurationMins, resetsAt: at });
     const fixture = new QuotaStore(h.core, async account => account.id === codex.id ? codexQuotaReading({
+      rateLimits: { limitId: 'codex', limitName: null, primary: window(25, 300, resetsAt), secondary: window(9, 10080, resetsAt), credits: null, planType: 'pro' },
       rateLimitsByLimitId: {
-        codex: { limitId: 'codex', primary: { usedPercent: 25, resetsAt } },
-        spark: { limitId: 'spark', primary: { usedPercent: sparkUsed, resetsAt } },
+        codex: { limitId: 'codex', limitName: null, primary: window(25, 300, resetsAt), secondary: window(9, 10080, resetsAt), credits: null, planType: 'pro' },
+        codex_bengalfox: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: window(sparkUsed, 300, sparkResetsAt), secondary: window(0, 10080, resetsAt), credits: null, planType: 'pro' },
       },
-    }) : openCodeQuotaWindows({ usage: { weekly: { percent: 25, resetInSec: 3600 } } }));
+    }) : openCodeQuotaWindows({ usage: { weekly: { percent: goUsed, resetInSec: 3600 } } }));
     h.core.quotas.readAccount = fixture.readAccount.bind(fixture);
     const quotas = h.core.threads.limitResumes;
+    const reset = (providerId: string, accountId: string, model: string) => quotas['spentWindowReset'](providerId, accountId, model, Date.now());
     const codexThread = { ...thread, providerId: codex.providerId, accountId: codex.id, model: 'gpt-5.3-codex-spark' };
     expect(await quotas.hasQuota(codexThread)).toBe(false);
     expect(await quotas.hasQuota({ ...codexThread, model: 'gpt-5.3-codex' })).toBe(true);
+    expect(await reset(codex.providerId, codex.id, 'gpt-5.3-codex-spark')).toBe(sparkResetsAt * 1000);
+    expect(await reset(codex.providerId, codex.id, 'gpt-5.3-codex')).toBeNull();
     sparkUsed = 20;
     expect(await quotas.hasQuota(codexThread)).toBe(true);
     const openCodeThread = { ...thread, providerId: openCode.providerId, accountId: openCode.id };
-    expect(await quotas.hasQuota({ ...openCodeThread, model: 'openrouter/deepseek-v4' })).toBe(false);
-    expect(await quotas.hasQuota({ ...openCodeThread, model: 'opencode-go/deepseek-v4' })).toBe(true);
+    // OpenCode keeps its Go login beside either gateway; its other providers never borrow that quota.
+    for (const kind of [null, 'cliproxyapi', 'douane'] as const) {
+      h.core.settings.set({ subscriptionProxy: kind === null ? null : { enabled: true, kind, baseUrl: 'http://127.0.0.1:9/v1', dashboardUrl: 'http://127.0.0.1:9/admin/#quotas' } });
+      goUsed = 25;
+      expect(await quotas.hasQuota({ ...openCodeThread, model: 'openrouter/deepseek-v4' })).toBe(false);
+      expect(await quotas.hasQuota({ ...openCodeThread, model: 'opencode-go/deepseek-v4' })).toBe(true);
+      goUsed = 100;
+      expect(await quotas.hasQuota({ ...openCodeThread, model: 'opencode-go/deepseek-v4' })).toBe(false);
+      expect(await reset(openCode.providerId, openCode.id, 'opencode-go/deepseek-v4')).toBeGreaterThan(Date.now());
+      expect(await reset(openCode.providerId, openCode.id, 'openrouter/deepseek-v4')).toBeNull();
+    }
   } finally { await h.stop(); }
 });
 
@@ -585,11 +609,180 @@ test.each(['stop', 'cancel', 'answer', 'archive', 'pause', 'approval', 'switch a
       expect(retryOf(h, threadId)).toBeNull();
     }
     if (switchedAgain) {
+      // The spent selection drops the plan, and the old reset with it.
+      expect(h.core.threads.resumes.entry(threadId)?.recovery).toMatchObject({ resetsAt: null, detail: 'the selected account or model has no confirmed quota left' });
       await client.call('threads.update', { threadId, accountId: account.id });
       await waitFor(() => h.core.journal.listTurns(threadId)[1]?.status === 'done');
       expect(h.core.journal.listTurns(threadId)[1]?.execution).toMatchObject({ operation: 'resume', accountId: account.id });
     }
   } finally { held.resolve(availableQuota('unused', Date.now())); await h.stop(); }
+});
+
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+/** The echo driver fails the first turn whose prompt has `marker` on a usage limit, and answers every other. */
+function limitedOnce(resetsAt: number, marker = ''): { contexts: TurnContext[]; restore: () => void } {
+  const contexts: TurnContext[] = [];
+  let limited = false;
+  const restore = setDriver('echo', {
+    protocol: 'echo',
+    startTurn(ctx) {
+      contexts.push(ctx);
+      const limit = !limited && ctx.prompt.includes(marker);
+      limited ||= limit;
+      return { stop() {}, done: Promise.resolve(limit
+        ? { status: 'error', sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } }
+        : { status: 'done', sessionId: 'native', usage: null }) };
+    },
+  });
+  return { contexts, restore };
+}
+
+test('a quota read that a sign-in as someone else overtook is read again before it confirms room', async () => {
+  const h = await startTestCore();
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const account = h.core.accounts.add({ providerId: 'codex', label: 'Changing login' });
+    const signIn = (identity: string) => {
+      const next = { ...h.core.accounts.require(account.id), identity };
+      h.core.journal.putAccount(next);
+      h.core.bus.emit('accounts.updated', next);
+    };
+    signIn('old@example.com');
+    const held = Promise.withResolvers<QuotaReading>();
+    const entered = Promise.withResolvers<void>();
+    const reads: (string | null)[] = [];
+    const store = new QuotaStore(h.core, async row => {
+      reads.push(row.identity);
+      if (reads.length === 1) { entered.resolve(); return held.promise; }
+      return { windows: [{ id: 'primary', label: '5 hours', usedPercent: 100, resetsAt: Date.now() + 60_000 }] };
+    });
+    h.core.quotas.readCurrent = store.readCurrent.bind(store);
+    const thread = { ...h.core.threads.require(threadId), providerId: 'codex', accountId: account.id, model: 'gpt-5.3-codex' };
+    const checking = h.core.threads.limitResumes.hasQuota(thread);
+    await entered.promise;
+    signIn('new@example.com');
+    // A check that starts after the sign-in never joins the old login's read.
+    const later = h.core.threads.limitResumes.hasQuota(thread);
+    held.resolve({ windows: [{ id: 'primary', label: '5 hours', usedPercent: 10, resetsAt: Date.now() + 60_000 }] });
+    expect([await checking, await later]).toEqual([false, false]);
+    expect(reads[0]).toBe('old@example.com');
+    expect(reads.slice(1).length).toBeGreaterThan(0);
+    expect(reads.slice(1).every(identity => identity === 'new@example.com')).toBe(true);
+  } finally { await h.stop(); }
+});
+
+test('an owner route change on a mochi resumes its quota-cut turn once and drops the old timer', async () => {
+  const h = await startTestCore();
+  const resetsAt = Date.now() + 1_500;
+  const { contexts, restore } = limitedOnce(resetsAt, 'Draft the weekly note');
+  try {
+    const client = await h.connect();
+    h.core.providers.require('echo').models.push({ id: 'alternate-sonnet', name: 'Alternate' });
+    const account = (await client.call('accounts.list', {})).find(row => row.providerId === 'echo')!;
+    let agent = await client.call('agents.profile.save', { value: {
+      name: 'Ada', domain: '', instructions: '', avatar: '', status: 'active',
+      selection: { providerId: 'echo', accountId: account.id, model: 'echo', effort: null, permissionMode: 'default' },
+    } });
+    const threadId = h.core.workforce.sessionOf(agent.id)!.threadId;
+    // Its introduction answers first.
+    await waitFor(() => h.core.journal.listTurns(threadId).some(turn => turn.status === 'done') && !h.core.threads.isBusy(threadId));
+    const first = await client.call('turns.start', { threadId, prompt: 'Draft the weekly note' });
+    // A mochi's thread is not in the thread list: its row is read from the planner.
+    await waitFor(() => h.core.threads.resumes.retryOf(threadId)?.turnId === first.id);
+    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000));
+    const runtime = await client.call('agents.runtime.get', { agentId: agent.id });
+    const route = { ...agent.selection, model: 'alternate-sonnet' };
+    const asked = contexts.length;
+    agent = await client.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: agent.revision, config: {
+      ...runtime, defaultRoute: route, allowedRoutes: [...runtime.allowedRoutes, { ...route, id: 'alternate', name: 'Alternate' }],
+    } });
+    await waitFor(() => contexts.length === asked + 1, 1_000);
+    // The old reset passes without a second resume.
+    await Bun.sleep(Math.max(0, resetsAt + 300 - Date.now()));
+    const resumes = h.core.journal.listTurns(threadId).filter(turn => turn.execution?.operation === 'resume');
+    expect(contexts).toHaveLength(asked + 1);
+    expect(resumes).toHaveLength(1);
+    expect(resumes[0]!.execution).toMatchObject({ model: 'alternate-sonnet' });
+    expect(contexts.at(-1)!.prompt).toContain('Draft the weekly note');
+    expect(h.core.threads.resumes.retryOf(threadId)).toBeNull();
+  } finally { restore(); await h.stop(); }
+});
+
+test('a switch keeps the routine that opened the turn and forgets the old reset', async () => {
+  const h = await startTestCore();
+  const { contexts, restore } = limitedOnce(Date.now() + 60_000);
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    h.core.providers.require('echo').models.push({ id: 'alternate-sonnet', name: 'Alternate' });
+    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000));
+    const first = h.core.threads.startTurn(threadId, { prompt: 'Routine: summarise the inbox', display: 'Routine' }, { kind: 'routine', requestId: 'routine-fixture' });
+    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+    const selected = await client.call('threads.update', { threadId, model: 'alternate-sonnet' });
+    expect(selected.recovery).toMatchObject({ kind: 'usage-limit', turnId: first.id, resetsAt: null });
+    await waitFor(() => contexts.length === 2, 1_000);
+    expect(contexts[1]!.prompt).toContain('Routine: summarise the inbox');
+  } finally { restore(); await h.stop(); }
+});
+
+test('a resume refused before admission leaves a later compatible switch eligible', async () => {
+  const h = await startTestCore();
+  const { contexts, restore } = limitedOnce(Date.now() + 60_000);
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    h.core.providers.require('echo').models.push({ id: 'text-only', name: 'Text only', images: false }, { id: 'alternate-sonnet', name: 'Alternate' });
+    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000));
+    const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
+    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+    await client.call('threads.update', { threadId, model: 'text-only' });
+    await waitFor(() => retryOf(h, threadId) === null && h.core.threads.resumes.entry(threadId)?.recovery?.detail?.includes('takes no images') === true);
+    expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
+    await client.call('threads.update', { threadId, model: 'alternate-sonnet' });
+    await waitFor(() => contexts.length === 2, 1_000);
+    expect(contexts[1]!.attachments.map(attachment => attachment.name)).toEqual(['chart.png']);
+    expect(h.core.journal.listTurns(threadId)).toHaveLength(2);
+  } finally { restore(); await h.stop(); }
+});
+
+test('a switch planned before a restart checks quota once and sends the request and its image', async () => {
+  const h = await startTestCore();
+  const { contexts, restore } = limitedOnce(Date.now() + 60_000);
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  const alternate = { id: 'alternate-sonnet', name: 'Alternate' };
+  h.core.providers.require('echo').models.push(alternate);
+  const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
+  await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+  const entered = Promise.withResolvers<void>();
+  spyOn(h.core.quotas, 'readAccount').mockImplementation(() => { entered.resolve(); return new Promise(() => {}); });
+  await client.call('threads.update', { threadId, model: alternate.id });
+  await entered.promise;
+  expect(h.core.threads.resumes.entry(threadId)?.plan).toMatchObject({ afterSwitch: true, turnId: first.id });
+  client.close();
+  await h.server.stop();
+  await h.core.close();
+
+  const next = new Core({ dataDir: h.dataDir, token: h.token });
+  next.providers.require('echo').models.push(alternate);
+  const quota = spyOn(next.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000));
+  try {
+    await waitFor(() => next.journal.listTurns(threadId).length === 2, 5_000);
+    const resumed = next.journal.listTurns(threadId)[1]!;
+    await waitFor(() => next.journal.getTurn(resumed.id)?.status === 'done');
+    expect(contexts).toHaveLength(2);
+    expect(contexts[1]!.prompt).toContain('Describe the chart');
+    expect(contexts[1]!.attachments.map(attachment => attachment.name)).toEqual(['chart.png']);
+    expect(quota).toHaveBeenCalledTimes(1);
+    expect(next.journal.turnRequest(threadId, `limit-resume_${first.id}`)?.turn_id).toBe(resumed.id);
+    expect(resumed.execution).toMatchObject({ operation: 'resume', model: alternate.id });
+  } finally {
+    restore();
+    await next.close();
+    await removeDir(h.dataDir);
+  }
 });
 
 test('an archive that rolls back keeps the planned resume, which still fires', async () => {

@@ -1,5 +1,7 @@
 import { afterEach, expect, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import { LIMIT_SWITCH_NO_QUOTA } from '@boite/contracts';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 import { FakeContext } from '../lib/fake-client/context';
 import { offerRecovery, resumeTurn } from '../lib/fake-client/recovery';
 import { seed } from '../lib/fake-client/seed';
@@ -83,6 +85,24 @@ test('a paired client can resume a usage-limited turn on a different offered mod
   expect((await client.call('turns.resume', { threadId, turnId, model: model.id, effort })).id).toBe(resumedId);
   await expect(client.call('turns.resume', { threadId, turnId, model: model.id, effort: model.effort!.default })).rejects.toThrow('already resumed');
   expect(store.openThread?.recovery).toBeNull();
+});
+
+test('the core\'s no-quota reason after a switch reads in the user\'s language', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const threadId = 't-trace';
+  await store.open(threadId);
+  const turnId = store.openThread!.turns.at(-1)!.id;
+  client.offerRecovery(threadId, { kind: 'usage-limit', turnId, resetsAt: null, detail: LIMIT_SWITCH_NO_QUOTA });
+  await vi.waitFor(() => expect(store.openThread?.recovery?.detail).toBe(LIMIT_SWITCH_NO_QUOTA));
+  try {
+    view = mount(ThreadRecovery, { target: document.body, props: { store } });
+    flushSync();
+    expect(document.body.textContent).toContain('The selected account or model has no confirmed quota left.');
+    await setLocaleSetting('fr');
+    flushSync();
+    expect(document.body.textContent).toContain('Le compte ou le modèle choisi n’a plus de quota confirmé.');
+    expect(document.body.textContent).not.toContain(LIMIT_SWITCH_NO_QUOTA);
+  } finally { await setLocaleSetting('en'); }
 });
 
 test('the fake client remembers the overridden effort of a removed resume alias', async () => {

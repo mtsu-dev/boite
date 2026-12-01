@@ -11,6 +11,7 @@ export const strings = {
     resumeInterruptedBody: 'Continue the interrupted request.',
     resumeKnownReset: 'Quota resets at {time}.',
     resumeUnknownReset: 'The quota reset time is unknown.',
+    resumeNoQuota: 'The selected account or model has no confirmed quota left.',
     retryCapacityTitle: 'Model at capacity',
     retryCapacityBody: 'Trying again in {time}, try {attempt} of {attempts}.',
     retryCapacityCancel: 'Stop retrying',
