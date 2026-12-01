@@ -1,17 +1,20 @@
-import type { GatewayQuotaProvider, ProviderDescriptor, Settings, ThreadSummary, Turn } from '@boite/contracts';
+import type { GatewayQuotaProvider, ProviderDescriptor, QuotaWindow, Settings, ThreadSummary, Turn } from '@boite/contracts';
 import { abortable } from '../abortable.ts';
 import type { Core } from '../core.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { messageOf } from '../errors.ts';
+import { isOpenCode } from '../providers/opencode.ts';
 import { activeSubscriptionProxy } from '../subscription-proxy.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { RESUME_TIMING, type ResumePlanner } from './resume.ts';
+import { defaultModel } from './selection.ts';
 
 /** Mutable so a test can shorten them (`threads/resume.ts`). */
 export const LIMIT_RESUME = RESUME_TIMING.limit;
 
 /** Two readings of the same window can differ by the second their reset was rounded to. */
 const SAME_WINDOW_MS = 120_000;
+const SPARK = /(?:^|[^a-z0-9])spark(?:$|[^a-z0-9])/i;
 
 /**
  * Automatic resume after a usage limit (`autoResumeLimitedThreads`, on unless
@@ -20,8 +23,9 @@ const SAME_WINDOW_MS = 120_000;
  * reported, else the spent window of the account's quota reading (or Douane
  * pool when routed through Douane). `ResumePlanner` journals the plan and
  * checks everything again when it fires: a thread answered, stopped, archived,
- * switched to another account, model or provider, a paused team or a pending
- * approval cancels it. A failure that reports a window already reset plans
+ * a paused team or a pending approval cancels it. A user selection change
+ * replaces the reset timer with a quota check on the new target.
+ * A failure that reports a window already reset plans
  * nothing, and a thread resumes once per window, so a limit never turns into
  * a retry loop.
  */
@@ -30,7 +34,7 @@ export class LimitResumes {
     // A setting that rolls back keeps the plans.
     core.bus.onCommitted((name, payload) => {
       if (name === 'settings.updated' && (payload as Settings).autoResumeLimitedThreads === false) {
-        resumes.cancelAll('automatic resume was turned off', plan => plan.reason === 'limit');
+        resumes.cancelLimits('automatic resume was turned off');
       }
     });
   }
@@ -45,11 +49,54 @@ export class LimitResumes {
     if (operation !== undefined && operation !== 'resume' && operation !== 'routine' && operation !== 'event') return;
     this.resumes.offer(turn, { kind: 'usage-limit', resetsAt });
     if (this.core.settings.get().autoResumeLimitedThreads === false) return;
+    const recovery = this.resumes.entry(thread.id)?.recovery;
     try {
-      this.plan(thread.id, turn, await this.resetOf(thread, turn, resetsAt), false)?.();
+      const reset = await this.resetOf(thread, turn, resetsAt);
+      const entry = this.resumes.entry(thread.id);
+      // Stop, a new turn or a switch can take ownership while the reset is read.
+      if (entry?.plan || entry?.recovery !== recovery) return;
+      this.plan(thread.id, turn, reset, false)?.();
     } catch (error) {
       this.planFailed(thread.id, error);
     }
+  }
+
+  /** Replace the reset plan in the transaction that saves the owner's new selection. */
+  stageSelectionChange(before: ThreadSummary, next: ThreadSummary): (() => void) | undefined {
+    if (next.archived || (before.accountId === next.accountId && before.model === next.model)) return;
+    if (this.core.settings.get().autoResumeLimitedThreads === false) return;
+    const entry = this.resumes.entry(next.id);
+    const plan = entry?.plan;
+    const turn = this.resumes.lastTurn(next.id);
+    if (turn?.status !== 'error' || plan?.dispatching) return;
+    if (plan ? plan.reason !== 'limit' || plan.turnId !== turn.id
+      : entry?.recovery?.kind !== 'usage-limit' || entry.recovery.turnId !== turn.id || entry.handled === turn.id) return;
+    return this.resumes.stageSchedule(next.id, turn, {
+      reason: 'limit', at: Date.now(), afterSwitch: true, prompt: RESUME_TEXT.limitSwitch.prompt,
+      ...(plan?.delegated ? { delegated: true } : {}),
+      selection: { providerId: next.providerId, accountId: next.accountId, model: next.model, sessionGeneration: next.sessionGeneration ?? 0 },
+    }, `Checking quota on the new selection to resume turn ${turn.id}`);
+  }
+
+  /** Only a ready reading with usable subscription windows can confirm room. */
+  async hasQuota(thread: ThreadSummary): Promise<boolean> {
+    const provider = this.core.providers.get(thread.providerId);
+    if (!provider) return false;
+    const model = thread.model ?? defaultModel(provider);
+    const openCode = isOpenCode(provider.id);
+    const proxy = openCode && !model?.startsWith('douane/') ? null : activeSubscriptionProxy(this.core, provider);
+    const codex = provider.protocol === 'codex-appserver';
+    const spark = codex && SPARK.test(model ?? '');
+    if (proxy?.kind === 'douane') {
+      const gateway = await this.core.quotas.gateway.read(true);
+      const pool = gateway.status === 'ready' ? matchGatewayProvider(gateway.providers, provider, model) : null;
+      return pool?.entries.some(entry => entry.status === 'ready' && entry.error === null && entry.accounts === 1 &&
+        windowsHaveRoom(codex ? entry.windows.filter(window => SPARK.test(window.id) === spark) : entry.windows, model, provider)) === true;
+    }
+    if (proxy) return false;
+    if (openCode && !model?.startsWith('opencode-go/')) return false;
+    const quota = await this.core.quotas.readAccount(thread.accountId, true, true);
+    return quota?.status === 'ready' && windowsHaveRoom(spark ? quota.scopedWindows?.spark ?? [] : quota.windows, model, provider);
   }
 
   /** Read before settling the child so waits cannot mistake it for a final result. */
@@ -136,6 +183,32 @@ export class LimitResumes {
     }
     return latest;
   }
+}
+
+function modelFamily(model: string): string | undefined {
+  const words = model.toLowerCase().split(/[^a-z0-9]+/);
+  return words.find(word => /^(opus|sonnet|haiku|fable|gemini|gpt)$/.test(word)) ?? (words.includes('claude') ? 'claude' : undefined);
+}
+
+function windowsHaveRoom(windows: QuotaWindow[], model: string | null, provider: ProviderDescriptor): boolean {
+  const now = Date.now();
+  const family = model === null ? undefined : modelFamily(model);
+  const relevant = windows.filter(window => (window.resetsAt === null || window.resetsAt > now)
+    && windowApplies(window.id.toLowerCase(), family, provider.quirks?.includes('antigravity') === true));
+  return relevant.length > 0 && relevant.every(window => window.usedPercent < 100);
+}
+
+function windowApplies(id: string, family: string | undefined, antigravity: boolean): boolean {
+  if (!family) return true;
+  if (antigravity) {
+    if (id.startsWith('gemini-')) return family === 'gemini';
+    if (id.startsWith('3p-')) return family !== 'gemini';
+    const vendor = id.match(/^(claude|gpt)-/)?.[1];
+    if (vendor) return vendor === (family === 'gemini' || family === 'gpt' ? family : 'claude');
+  }
+  const name = id.match(/^(?:five[-_]hour[-_]|seven[-_]day[-_]|model:)(.+)$/)?.[1];
+  const scope = name && modelFamily(name);
+  return !scope || scope === 'claude' || family === 'claude' || scope === family;
 }
 
 const GATEWAY_ALIAS: Record<string, string[]> = {

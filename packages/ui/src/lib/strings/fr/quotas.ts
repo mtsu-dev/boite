@@ -78,7 +78,7 @@ export const fr: Translation = {
     tracked: 'Comptes suivis',
     trackedHint: 'Boite n\'interroge que les comptes activés ici.',
     autoResume: 'Reprendre les fils après une limite d\'usage',
-    autoResumeHint: 'Un fil arrêté par une limite d\'usage reprend seul une minute après la réinitialisation, une fois par fenêtre. Stop, un nouveau message ou un autre modèle l\'annule.',
+    autoResumeHint: 'Un fil arrêté par une limite d\'usage reprend une minute après la réinitialisation, une fois par fenêtre. Il reprend sans attendre si le nouveau compte, modèle ou fournisseur a du quota. Stop ou un nouveau message annule la reprise.',
     providers: 'Gérer les fournisseurs',
     unavailable: 'Aucune lecture de quota disponible.',
     refresh: 'Actualiser les quotas',

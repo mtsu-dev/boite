@@ -27,11 +27,14 @@ export function quotaWindow(id: string, label: string, percent: unknown, reset: 
 }
 
 /** Here rather than in quotas.ts, so the Codex driver maps a session's rolling update without importing the store. */
-export function codexQuotaWindows(raw: unknown): QuotaWindow[] {
+export function codexQuotaWindows(raw: unknown, limitIds = ['codex']): QuotaWindow[] {
   const root = object(raw);
   const byId = object(root['rateLimitsByLimitId']);
-  const snapshot = object(byId['codex'] ?? root['rateLimits']);
-  if (snapshot['limitId'] && snapshot['limitId'] !== 'codex') return [];
+  const fallback = object(root['rateLimits']);
+  const bucket = limitIds.find(id => byId[id] !== undefined);
+  const snapshot = bucket === undefined ? fallback : object(byId[bucket]);
+  const id = snapshot['limitId'] ?? bucket ?? 'codex';
+  if (typeof id !== 'string' || !limitIds.includes(id)) return [];
   const windows: QuotaWindow[] = [];
   for (const id of ['primary', 'secondary']) {
     const value = object(snapshot[id]);
@@ -42,6 +45,11 @@ export function codexQuotaWindows(raw: unknown): QuotaWindow[] {
     if (mapped) windows.push(mapped);
   }
   return windows;
+}
+
+export function codexQuotaReading(raw: unknown): QuotaReading {
+  const spark = codexQuotaWindows(raw, ['spark', 'codex_spark', 'codex-spark']);
+  return { windows: codexQuotaWindows(raw), ...codexQuotaDetails(raw), ...(spark.length ? { scopedWindows: { spark } } : {}) };
 }
 
 function liveExpiration(value: unknown, now: number): boolean {

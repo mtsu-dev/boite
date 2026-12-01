@@ -5,7 +5,7 @@ import type { Account, AccountQuota, QuotaAlertPeriod, QuotaReading, QuotaWindow
 import type { Core } from './core.ts';
 import { homePath } from './paths.ts';
 import { invalidParams } from './errors.ts';
-import { claudeQuotaDetails, claudeUsageAgent, codexQuotaDetails, codexQuotaWindows, quotaWindow } from './quota-details.ts';
+import { claudeQuotaDetails, claudeUsageAgent, codexQuotaReading, quotaWindow } from './quota-details.ts';
 import { consumeClaudeReset, QuotaResetStore, type QuotaResetConsumer } from './quota-resets.ts';
 import { readExtraQuota, readsAntigravitySignIn } from './quota-readers.ts';
 import type { ProbeContext } from './drivers/types.ts';
@@ -21,7 +21,8 @@ const OBSERVED_MS = 300_000;
 /** A disabled spending budget alone does not report subscription usage. */
 function hasQuota(reading: QuotaReading): boolean {
   return reading.windows.length > 0 || reading.resetCredits !== undefined ||
-    reading.credits?.kind === 'balance' || reading.credits?.enabled === true;
+    reading.credits?.kind === 'balance' || reading.credits?.enabled === true ||
+    Object.values(reading.scopedWindows ?? {}).some(windows => windows.length > 0);
 }
 /** An identity not read yet names nobody else: only two known, different identities are two logins. */
 const sameLogin = (a: string | null, b: string | null) => a === null || b === null || a === b;
@@ -97,7 +98,7 @@ async function readClaudeFromCli(core: Core, account: Account): Promise<QuotaRea
 async function readCodex(core: Core, account: Account): Promise<QuotaReading> {
   const { readCodexQuota } = await import('./drivers/codex.ts');
   const raw = await withQuotaProbe(core, account, 'codex', readCodexQuota);
-  return { windows: codexQuotaWindows(raw), ...codexQuotaDetails(raw) };
+  return codexQuotaReading(raw);
 }
 
 /** A CLI started for one quota read or reset, in a scratch directory, traced and stopped whatever happens. Exported for tests. */

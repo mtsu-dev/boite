@@ -18,6 +18,7 @@ export const fr: Translation = {
     retryCapacityCancel: 'Arrêter les essais',
     retryLimitTitle: 'Limite d\'usage atteinte',
     retryLimitBody: 'Reprise à {time}, une fois la limite réinitialisée, dans {in}.',
+    retryLimitSwitchBody: 'Vérification du quota de la nouvelle sélection avant la reprise.',
     retryLimitCancel: 'Ne pas reprendre',
     retryContinueTitle: 'Arrêté avant sa réponse',
     retryContinueBody: 'Reprise automatique dans {time}, reprise {attempt} sur {attempts}.',

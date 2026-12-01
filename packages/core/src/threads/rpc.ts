@@ -255,7 +255,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
       await discover(provider.id, account.id, model, effort, speed);
     }
     // Discovery can yield to another client's selection; never overwrite that choice with stale metadata.
-    return core.threads.update({ ...params, expectedSelectionVersion: params.expectedSelectionVersion ?? version });
+    return core.threads.update({ ...params, expectedSelectionVersion: params.expectedSelectionVersion ?? version }, true);
   });
   core.router.register('threads.retitle', (params) => core.threads.retitle(params.threadId));
   core.router.register('threads.archive', async (params, { connection }) => {

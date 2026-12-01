@@ -28,6 +28,28 @@ function heard(client: FakeClient, names: RpcEventName[]): string[] {
   return lines;
 }
 
+test.each([false, true])('a later switch resumes only while automatic retry is not cancelled (%s)', async cancel => {
+  const url = location.href;
+  try {
+    history.replaceState(null, '', '?retry=usage-limit');
+    const client = await fake();
+    const threadId = 't-trace';
+    const original = await client.call('threads.get', { threadId });
+    const accounts = await client.call('accounts.list', {});
+    const unavailable = accounts.find(account => account.providerId === 'echo')!;
+    const changed = await client.call('threads.update', { threadId, accountId: unavailable.id });
+    expect(changed.retry).toBeNull();
+    expect(changed.recovery?.kind).toBe('usage-limit');
+    if (cancel) expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
+    await client.call('threads.update', { threadId, accountId: original.accountId, model: original.model });
+    await client.settled();
+    const resumed = await client.call('threads.get', { threadId });
+    expect(resumed.retry).toBeNull();
+    expect(resumed.turns).toHaveLength(original.turns.length + (cancel ? 0 : 1));
+    if (!cancel) expect(resumed.turns.at(-1)?.execution).toMatchObject({ operation: 'resume', accountId: original.accountId });
+  } finally { history.replaceState(null, '', url); }
+});
+
 async function code(call: Promise<unknown>): Promise<number | 'answered'> {
   try {
     await call;

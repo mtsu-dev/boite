@@ -96,9 +96,11 @@ Resume with another model to pick one available on the same account for that
 turn. The model selected for later messages stays as it was.
 
 Resume threads after a usage limit, in Settings, Limits, is on by default.
-A Claude or Codex thread stopped by a subscription limit resumes by itself a
-minute after the limit resets, once per window. Stop, a new message or a
-changed model cancels it, and the banner above the box has Do not resume.
+A thread stopped by a subscription limit resumes a minute after the limit
+resets, once per window. Changing its account, model or provider cancels the
+old timer. If Boite confirms quota is available on the new selection, it
+continues the interrupted request right away. Stop, a new message or Do not
+resume in the banner cancels the automatic resume.
 Subagents also wait for the reset and send their result to the conversation
 that started them. Stopping a subagent or pausing its team cancels its resume.
 

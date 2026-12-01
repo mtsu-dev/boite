@@ -70,7 +70,7 @@ export const strings = {
     tracked: 'Tracked accounts',
     trackedHint: 'Boite only asks the accounts switched on here.',
     autoResume: 'Resume threads after a usage limit',
-    autoResumeHint: 'A thread stopped by a subscription usage limit resumes by itself a minute after the limit resets, once per limit window. Stop, a new message or a changed model cancels it.',
+    autoResumeHint: 'A thread stopped by a usage limit resumes a minute after the reset, once per window. Switching to an account, model or provider with quota left resumes it without waiting for the reset. Stop or a new message cancels the resume.',
     providers: 'Manage providers',
     unavailable: 'No quota reading available.',
     refresh: 'Refresh quotas',

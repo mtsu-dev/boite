@@ -2,10 +2,13 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { effectiveSetting, type Message, type ThreadRetry } from '@boite/contracts';
+import { effectiveSetting, type AccountQuota, type Message, type ThreadRetry } from '@boite/contracts';
 import { Core } from '../src/core.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
+import { codexQuotaReading } from '../src/quota-details.ts';
+import { openCodeQuotaWindows } from '../src/quota-readers.ts';
+import { QuotaStore } from '../src/quotas.ts';
 import { CAPACITY_CONTINUE_PROMPT, CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
 import { RESUME_TEXT } from '../src/threads/resume-text.ts';
@@ -403,6 +406,190 @@ test('a resume refuses a thread whose model changed since the limit', async () =
     const cancelled = (await h.core.logs.query({ limit: 500 })).filter(record => record.threadId === threadId && record.event === 'limit-resume.cancelled');
     expect(cancelled[0]?.message).toContain('model changed');
   } finally { await h.stop(); }
+});
+
+test.each(['account', 'model', 'provider', 'account without a reset time'])('changing the %s resumes a quota-cut turn once when the new target has room', async target => {
+  const h = await startTestCore();
+  const contexts: TurnContext[] = [];
+  const resetsAt = Date.now() + 60_000;
+  const unknownReset = target === 'account without a reset time';
+  const finish = (ctx: TurnContext) => {
+    contexts.push(ctx);
+    return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'resumed', usage: null }) };
+  };
+  const restore = setDriver('echo', {
+    protocol: 'echo',
+    startTurn(ctx) {
+      if (contexts.length > 0) return finish(ctx);
+      contexts.push(ctx);
+      return { stop() {}, done: Promise.resolve({ status: 'error', sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: unknownReset ? null : resetsAt } }) };
+    },
+  });
+  const restoreClaude = setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn: finish });
+  try {
+    const client = await h.connect();
+    const { threadId, accountId } = await echoThread(h, client);
+    h.core.providers.require('echo').models.push({ id: 'alternate-sonnet', name: 'Alternate' });
+    if (target === 'provider') scriptedClaude(h);
+    const next = target === 'model' ? { accountId, model: 'alternate-sonnet' }
+      : { accountId: h.core.accounts.add({ providerId: target === 'provider' ? 'claude' : 'echo', label: 'New target' }).id };
+    if (target === 'provider') {
+      const dir = h.core.accounts.accountEnv(h.core.accounts.require(next.accountId), h.core.providers.require('claude'))['CLAUDE_CONFIG_DIR']!;
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-token' } }));
+      h.core.accounts.check(next.accountId);
+    }
+    const quota = spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => {
+      if (unknownReset && id === accountId) return null;
+      const row = availableQuota(id, resetsAt, target === 'provider' ? 'claude' : 'echo');
+      if (target === 'model') row.windows.push({ id: 'model:Opus', label: 'Weekly · Opus', usedPercent: 100, resetsAt });
+      return row;
+    });
+    const first = await client.call('turns.start', { threadId, prompt: 'Finish the report with all attachments' });
+    if (unknownReset) {
+      await waitFor(() => h.core.threads.resumes.entry(threadId)?.recovery?.detail === 'the quota reset time is unknown');
+      expect(retryOf(h, threadId)).toBeNull();
+    } else await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+
+    const selected = await client.call('threads.update', { threadId, ...next });
+    expect(selected.retry).toMatchObject({ kind: 'usage-limit', turnId: first.id, resetsAt: null });
+    await waitFor(() => contexts.length === 2, 1_000);
+    const resumed = h.core.journal.listTurns(threadId)[1]!;
+    await waitFor(() => h.core.journal.getTurn(resumed.id)?.status === 'done');
+    expect(resumed.execution).toMatchObject({ operation: 'resume', accountId: next.accountId, providerId: selected.providerId, model: selected.model });
+    expect(contexts[1]!.prompt).toContain('Finish the report with all attachments');
+    expect(quota.mock.calls.map(([id]) => id)).toEqual(unknownReset ? [accountId, next.accountId] : [next.accountId]);
+    expect(retryOf(h, threadId)).toBeNull();
+    await client.call('threads.update', { threadId, ...next });
+    expect(h.core.journal.listTurns(threadId)).toHaveLength(2);
+  } finally { restoreClaude(); restore(); await h.stop(); }
+});
+
+function availableQuota(accountId: string, resetsAt: number, providerId = 'echo'): AccountQuota {
+  return {
+    accountId, providerId, providerName: 'Fixture', label: 'Fixture', enabled: true,
+    status: 'ready', checkedAt: Date.now(), error: null,
+    windows: [{ id: 'weekly', label: 'Weekly', usedPercent: 25, resetsAt }],
+  };
+}
+
+test('a Douane reading only confirms capacity for the selected model and only while fresh', async () => {
+  let readError: string | null = null;
+  const reset = new Date(Date.now() + 60_000).toISOString();
+  const gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    if (new URL(request.url).pathname !== '/v1/quotas') return new Response(null, { status: 404 });
+    const available = { id: 'five-hour', used_percent: 25, reset_at: reset };
+    return Response.json({ providers: [{ provider: 'claude', display: 'accounts', entries: [{
+      id: 'seat', label: 'Seat', accounts: 1, status: 'ready', read_error: readError,
+      windows: readError ? [] : [available, { id: 'seven-day-opus', used_percent: 100, reset_at: reset }],
+    }] }, { provider: 'codex', display: 'accounts', entries: [{
+      id: 'seat', label: 'Seat', accounts: 1, status: 'ready', windows: [available],
+    }] }] });
+  } });
+  const h = await startTestCore();
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const baseUrl = `http://127.0.0.1:${gateway.port}`;
+    await client.call('subscriptionProxy.configure', {
+      subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: `${baseUrl}/v1`, dashboardUrl: `${baseUrl}/admin/#quotas` },
+      key: 'quota-fixture-key',
+    });
+    const thread = { ...h.core.threads.require(threadId), providerId: 'claude', model: 'claude-sonnet-5' };
+    const quotas = h.core.threads.limitResumes;
+    expect(await quotas.hasQuota({ ...thread, model: 'claude-opus-5' })).toBe(false);
+    expect(await quotas.hasQuota(thread)).toBe(true);
+    const openCode = { ...thread, providerId: 'opencode-v2' };
+    expect(await quotas.hasQuota({ ...openCode, model: 'openai/gpt-5.3-codex' })).toBe(false);
+    expect(await quotas.hasQuota({ ...openCode, model: 'douane/openai/gpt-5.3-codex' })).toBe(true);
+    readError = 'upstream quota read timed out';
+    expect(await quotas.hasQuota(thread)).toBe(false);
+    expect(h.core.quotas.gateway.rows()[0]?.windows[0]?.usedPercent).toBe(25);
+  } finally { gateway.stop(true); await h.stop(); }
+});
+
+test('a separate model route needs its own quota reading', async () => {
+  const h = await startTestCore();
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const thread = h.core.threads.require(threadId);
+    const codex = h.core.accounts.add({ providerId: 'codex', label: 'Codex fixture' });
+    const openCode = h.core.accounts.add({ providerId: 'opencode-v2', label: 'OpenCode fixture' });
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    let sparkUsed = 100;
+    const fixture = new QuotaStore(h.core, async account => account.id === codex.id ? codexQuotaReading({
+      rateLimitsByLimitId: {
+        codex: { limitId: 'codex', primary: { usedPercent: 25, resetsAt } },
+        spark: { limitId: 'spark', primary: { usedPercent: sparkUsed, resetsAt } },
+      },
+    }) : openCodeQuotaWindows({ usage: { weekly: { percent: 25, resetInSec: 3600 } } }));
+    h.core.quotas.readAccount = fixture.readAccount.bind(fixture);
+    const quotas = h.core.threads.limitResumes;
+    const codexThread = { ...thread, providerId: codex.providerId, accountId: codex.id, model: 'gpt-5.3-codex-spark' };
+    expect(await quotas.hasQuota(codexThread)).toBe(false);
+    expect(await quotas.hasQuota({ ...codexThread, model: 'gpt-5.3-codex' })).toBe(true);
+    sparkUsed = 20;
+    expect(await quotas.hasQuota(codexThread)).toBe(true);
+    const openCodeThread = { ...thread, providerId: openCode.providerId, accountId: openCode.id };
+    expect(await quotas.hasQuota({ ...openCodeThread, model: 'openrouter/deepseek-v4' })).toBe(false);
+    expect(await quotas.hasQuota({ ...openCodeThread, model: 'opencode-go/deepseek-v4' })).toBe(true);
+  } finally { await h.stop(); }
+});
+
+test.each(['stop', 'cancel', 'answer', 'archive', 'pause', 'approval', 'switch again'])('a quota check cannot resume work after %s', async action => {
+  const h = await startTestCore();
+  const held = Promise.withResolvers<AccountQuota>();
+  const entered = Promise.withResolvers<void>();
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const account = h.core.accounts.add({ providerId: 'echo', label: 'Held quota' });
+    const other = h.core.accounts.add({ providerId: 'echo', label: 'Spent quota' });
+    const first = await client.call('turns.start', { threadId, prompt: '[usage-limit:60000]' });
+    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+    const resetsAt = retryOf(h, threadId)!.resetsAt!;
+    const quota = spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => {
+      if (id === account.id) {
+        entered.resolve();
+        return held.promise;
+      }
+      const row = availableQuota(id, resetsAt);
+      row.windows[0]!.usedPercent = 100;
+      row.windows[0]!.resetsAt = null;
+      return row;
+    });
+    await client.call('threads.update', { threadId, accountId: account.id });
+    await entered.promise;
+    let approval: ReturnType<typeof h.core.threads.cards.requestPermission> | undefined;
+    switch (action) {
+      case 'stop': expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true }); break;
+      case 'cancel': expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true }); break;
+      case 'answer': await client.call('turns.start', { threadId, prompt: 'The task has changed' }); break;
+      case 'archive': await client.call('threads.archive', { threadId }); break;
+      case 'pause': h.core.delegation.configure(threadId, { ...h.core.delegation.config(threadId), paused: true }); break;
+      case 'approval': approval = h.core.threads.cards.requestPermission(h.core.threads.require(threadId), first, 'fixture', {}, null); break;
+      case 'switch again': await client.call('threads.update', { threadId, accountId: other.id }); break;
+    }
+
+    held.resolve(availableQuota(account.id, resetsAt));
+    await waitFor(() => retryOf(h, threadId) === null);
+    approval?.withdraw();
+    const switchedAgain = action === 'switch again';
+    const turns = h.core.journal.listTurns(threadId);
+    expect(turns).toHaveLength(action === 'answer' ? 2 : 1);
+    expect(turns.some(turn => turn.execution?.operation === 'resume')).toBe(false);
+    expect(quota.mock.calls.map(([id]) => id)).toEqual(switchedAgain ? [account.id, other.id] : [account.id]);
+    if (action === 'stop' || action === 'cancel') {
+      await client.call('threads.update', { threadId, accountId: other.id });
+      expect(retryOf(h, threadId)).toBeNull();
+    }
+    if (switchedAgain) {
+      await client.call('threads.update', { threadId, accountId: account.id });
+      await waitFor(() => h.core.journal.listTurns(threadId)[1]?.status === 'done');
+      expect(h.core.journal.listTurns(threadId)[1]?.execution).toMatchObject({ operation: 'resume', accountId: account.id });
+    }
+  } finally { held.resolve(availableQuota('unused', Date.now())); await h.stop(); }
 });
 
 test('an archive that rolls back keeps the planned resume, which still fires', async () => {

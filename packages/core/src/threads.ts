@@ -319,7 +319,7 @@ export class ThreadStore {
     effort?: string | null;
     speed?: string | null;
     permissionMode?: ThreadSummary['permissionMode'];
-  }): ThreadSummary {
+  }, resumeOnSwitch = false): ThreadSummary {
     const thread = this.require(params.threadId);
     this.#checkSelection(thread, params.expectedSelectionVersion);
     const next: ThreadSummary = { ...thread };
@@ -374,9 +374,19 @@ export class ThreadStore {
       next.selectionVersion = (thread.selectionVersion ?? 0) + 1;
     }
     // The session left is kept; the one this account left before comes back when it can (`threads/account-sessions.ts`).
-    const saved = switched ? this.accountSessions.switched(thread, next, () => this.#save(next, 'thread.updated')) : this.#save(next, 'thread.updated');
+    let publishResume: (() => void) | undefined;
+    const save = () => {
+      const saved = this.#save(next, 'thread.updated');
+      if (resumeOnSwitch && changedModel) {
+        publishResume = this.limitResumes.stageSelectionChange(thread, next);
+        if (publishResume) this.#core.bus.whenCommitted(publishResume);
+      }
+      return saved;
+    };
+    const saved = switched ? this.accountSessions.switched(thread, next, save)
+      : resumeOnSwitch && changedModel ? this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(save)()) : save();
     this.runner.selectionChanged(thread, next);
-    return saved;
+    return publishResume ? this.#withLoad(saved) : saved;
   }
 
   #checkSelection(thread: ThreadSummary, expected?: number): void {

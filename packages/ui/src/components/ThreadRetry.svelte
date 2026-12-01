@@ -31,7 +31,8 @@
     ? fill(strings.thread.retryCapacityBody, { time: left, attempt: String(retry.attempt), attempts: String(retry.attempts) })
     : retry.kind === 'auto-continue'
       ? fill(strings.thread.retryContinueBody, { time: left, attempt: String(retry.attempt), attempts: String(retry.attempts) })
-      : fill(strings.thread.retryLimitBody, { time: clockTime(retry.at, now), in: left }));
+      : retry.resetsAt === null ? strings.thread.retryLimitSwitchBody
+        : fill(strings.thread.retryLimitBody, { time: clockTime(retry.at, now), in: left }));
   let title = $derived(!retry ? '' : retry.kind === 'capacity' ? strings.thread.retryCapacityTitle : retry.kind === 'auto-continue' ? strings.thread.retryContinueTitle : strings.thread.retryLimitTitle);
 
   async function cancel() {

@@ -247,6 +247,9 @@ export class TurnRunner {
       return;
     }
     if (next.archived) releaseThread(threadId);
+    // Expose the interrupted turn before any asynchronous work can let the user
+    // change the selection or stop it. Reading the reset can finish later.
+    if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit.resetsAt);
     this.#core.bus.emit('thread.updated', withLoad(this.#core, next));
     // A move the agent asked for during the turn happens now that no process
     // works in the old folder, before any wake or held answer starts the next.
@@ -258,8 +261,6 @@ export class TurnRunner {
     // A Stop pauses coordination until the user's next message. Failures and queued follow-ups leave it available.
     // A keepalive was only waiting.
     if (result.status === 'stopped' && !keepalive && !result.queuedInputCancelled && !queuedInputInterrupted) this.#core.coordination.pause(threadId);
-    // A spent subscription window: the thread may resume by itself once it resets (`threads/limit-resume.ts`).
-    if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit.resetsAt);
     // Any other stop before the answer resumes by itself, twice in a row at most (`threads/auto-continue.ts`).
     this.threads.autoContinue.turnFinished(next, finished, result);
     if (result.status === 'done' && sameSession && !queued.execution?.operation) this.threads.titles.autoRefine(threadId);

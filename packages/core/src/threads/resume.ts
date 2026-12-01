@@ -30,7 +30,7 @@ const LEGACY_CARRY_ON_KEY = 'auto-continues';
 /** How long a resume waits for a cache ping it stopped to end. */
 const PING_YIELD_MS = 1_000;
 
-/** The account, model and session a usage limit was hit on: a resume on another one would not be the same work. */
+/** The selection the plan is allowed to resume on. */
 interface LimitSelection {
   providerId: string;
   accountId: string;
@@ -47,6 +47,8 @@ export interface Plan {
   /** A usage limit's: the reset of the spent window, and what it was spent on. */
   resetsAt?: number;
   selection?: LimitSelection;
+  /** A user switch replaced the reset timer. Check the destination's quota before sending. */
+  afterSwitch?: true;
   /** Its parent still awaits the result while the quota plan stands. */
   delegated?: true;
   /** Written just before dispatch; the request receipt records its durable admission. */
@@ -79,6 +81,7 @@ type Record_ = Record<ThreadId, Entry>;
 export class ResumePlanner {
   readonly #timers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
   readonly #confirming = new Map<ThreadId, Plan>();
+  readonly #checkingQuota = new Map<ThreadId, Plan>();
   #closed = false;
   #cached: Record_ | null = null;
 
@@ -264,26 +267,32 @@ export class ResumePlanner {
     if (entry.recovery !== previousRecovery) this.#announce(threadId);
   }
 
-  /** Drops the plan of the thread, when `which` accepts it. False when it had none. */
-  cancel(threadId: ThreadId, reason: string, which: (plan: Plan) => boolean = () => true): boolean {
+  /** Cancels automatic recovery while keeping the interrupted turn available for manual resume. */
+  cancel(threadId: ThreadId, reason: string, allowAnotherSwitch = false): boolean {
     const record = this.#load();
     const entry = record[threadId];
     const plan = entry?.plan;
-    if (entry === undefined || plan === undefined || plan.dispatching || !which(plan)) return false;
+    if (entry === undefined || plan?.dispatching) return false;
+    const turnId = plan?.turnId ?? (entry.recovery?.kind === 'usage-limit' && entry.recovery.turnId !== entry.handled ? entry.recovery.turnId : undefined);
+    if (turnId === undefined) return false;
     this.#disarm(threadId);
     const { plan: _, ...rest } = entry;
-    const recovery = rest.recovery?.turnId === plan.turnId ? { ...rest.recovery, detail: reason } : rest.recovery;
-    record[threadId] = { ...rest, handled: plan.turnId, recovery };
+    const recovery = rest.recovery?.turnId === turnId ? { ...rest.recovery, detail: reason } : rest.recovery;
+    record[threadId] = { ...rest, handled: allowAnotherSwitch && !plan?.delegated ? undefined : turnId, recovery };
     this.#save(record);
-    this.log('info', threadId, `The ${what(plan)} of turn ${plan.turnId} is cancelled: ${reason}`, 'cancelled', plan);
-    this.#settleChildLimit(threadId, plan);
+    if (plan) {
+      this.log('info', threadId, `The ${what(plan)} of turn ${turnId} is cancelled: ${reason}`, 'cancelled', plan);
+      this.#settleChildLimit(threadId, plan);
+    }
     this.#announce(threadId);
     return true;
   }
 
-  cancelAll(reason: string, which: (plan: Plan) => boolean): void {
+  cancelLimits(reason: string): void {
     if (this.#core.journal.isClosed()) return;
-    for (const threadId of Object.keys(this.#load())) this.cancel(threadId, reason, which);
+    for (const [threadId, entry] of Object.entries(this.#load())) {
+      if (entry.plan ? entry.plan.reason === 'limit' : entry.recovery?.kind === 'usage-limit') this.cancel(threadId, reason);
+    }
   }
 
   /**
@@ -340,7 +349,7 @@ export class ResumePlanner {
     this.#timers.delete(threadId);
   }
 
-  #fire(threadId: ThreadId, expected?: Plan, stepped = false, confirmed = false): void {
+  #fire(threadId: ThreadId, expected?: Plan, stepped = false, confirmed = false, quotaConfirmed = false): void {
     if (this.#closed || this.#core.stopping || this.#core.journal.isClosed()) return;
     const record = this.#load();
     const entry = record[threadId];
@@ -360,11 +369,18 @@ export class ResumePlanner {
       void version.then(retry, retry);
       return;
     }
+    if (plan.afterSwitch && !quotaConfirmed) {
+      if (this.#checkingQuota.get(threadId) !== plan) {
+        this.#checkingQuota.set(threadId, plan);
+        void this.#checkQuota(thread, plan);
+      }
+      return;
+    }
     const link = plan.delegated ? this.#core.delegation.remote.parentOf(threadId) : undefined;
     if (link && !confirmed) {
       if (this.#confirming.get(threadId) !== plan) {
         this.#confirming.set(threadId, plan);
-        void this.#confirm(threadId, plan, link);
+        void this.#confirm(threadId, plan, link, quotaConfirmed);
       }
       return;
     }
@@ -377,7 +393,8 @@ export class ResumePlanner {
       const limit = plan.reason === 'limit';
       const source = this.#core.journal.getTurn(plan.turnId);
       const input = source ? this.threads.handoff.continuation(source, plan.prompt, { includeDelegationPrompt: limit }) : { prompt: plan.prompt };
-      const turn = this.threads.startTurn(threadId, { ...input, display: RESUME_TEXT[plan.reason].label },
+      const label = plan.afterSwitch ? RESUME_TEXT.limitSwitch.label : RESUME_TEXT[plan.reason].label;
+      const turn = this.threads.startTurn(threadId, { ...input, display: label },
         { kind: 'resume', reason: limit ? 'limit' : 'carry-on', requestId: requestId(plan.turnId, limit) });
       sent = turn.id;
       this.log('info', threadId, `Turn ${turn.id} resumes the thread after turn ${plan.turnId} stopped (${plan.reason})`, 'started', plan);
@@ -395,13 +412,22 @@ export class ResumePlanner {
     }
   }
 
-  async #confirm(threadId: ThreadId, plan: Plan, link: ParentLink): Promise<void> {
+  async #checkQuota(thread: ThreadSummary, plan: Plan): Promise<void> {
+    const { id } = thread;
+    const available = await this.threads.limitResumes.hasQuota(thread).catch(() => false);
+    if (this.#checkingQuota.get(id) === plan) this.#checkingQuota.delete(id);
+    if (this.#closed || this.#core.stopping || this.#load()[id]?.plan !== plan) return;
+    if (available) this.#fire(id, plan, false, false, true);
+    else this.cancel(id, 'the selected account or model has no confirmed quota left', true);
+  }
+
+  async #confirm(threadId: ThreadId, plan: Plan, link: ParentLink, quotaConfirmed: boolean): Promise<void> {
     const allowed = await confirmQuotaResume(this.#core, link, threadId);
     if (this.#confirming.get(threadId) === plan) this.#confirming.delete(threadId);
     if (this.#closed || this.#core.stopping || this.#load()[threadId]?.plan !== plan) return;
     if (allowed === null) this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
     else if (!allowed) this.cancel(threadId, 'the parent no longer accepts the subagent resume');
-    else this.#fire(threadId, plan, false, true);
+    else this.#fire(threadId, plan, false, true, quotaConfirmed);
   }
 
   /** A replaced turn has a later result. A cancelled or refused resume leaves the failure as the result. */
@@ -430,6 +456,10 @@ export class ResumePlanner {
     const selection = plan.selection;
     if (selection && (thread.providerId !== selection.providerId || thread.accountId !== selection.accountId || thread.model !== selection.model || (thread.sessionGeneration ?? 0) !== selection.sessionGeneration)) {
       return "the thread's provider, account or model changed";
+    }
+    if (plan.afterSwitch) {
+      const account = this.#core.journal.getAccount(thread.accountId);
+      if (account === null || account.providerId !== thread.providerId || account.status === 'unauthenticated') return 'the selected account is no longer available';
     }
     if (this.threads.cards.listPermissions(threadId).length > 0 || this.threads.cards.listQuestions(threadId).some(question => !question.async)) return 'a card waits for the user';
     const team = this.#core.delegation.config(threadId);
