@@ -5,11 +5,17 @@ import { closeTabs } from './panel-close';
 import { baseName, type BoundPanel, type Surface } from './right-panel.svelte';
 import { strings } from './strings';
 import type { Store } from './store.svelte';
-import { ADD_MENTION, addMentionFromPanel, mentionItems, startMentionDrag, type MentionSource } from './composer-mention.svelte';
+import { ADD_MENTION, addMentionFromPanel, mentionItems, mentionText, startMentionDrag, type MentionSource } from './composer-mention.svelte';
 
 /** A file tab names its file in the message box (`composer-mention.svelte.ts`); other tabs name nothing. */
 function mentionOf(store: Store, surface: Surface): Extract<MentionSource, { kind: 'file' }> | null {
   return surface.kind === 'file' && surface.path ? { kind: 'file', store, path: surface.path } : null;
+}
+
+/** Whether a tab's press belongs to its mention drag: a file the box on screen takes, else the press moves a floating panel. */
+export function tabMentions(store: Store, surface: Surface): boolean {
+  const source = mentionOf(store, surface);
+  return source !== null && mentionText(source, store) !== null;
 }
 
 /**

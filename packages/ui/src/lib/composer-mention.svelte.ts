@@ -82,6 +82,8 @@ export function addMention(target: Store, source: MentionSource): boolean {
   const text = mentionText(source, target);
   if (key === null || text === null) return false;
   target.insertComposerMention(key, text);
+  // A desktop panel maximized over the chat gives the chat its column back, so the box with the mention shows.
+  if (rightPanel.maximized) rightPanel.maximized = false;
   if (!touchScreen()) void tick().then(() => {
     const field = document.querySelector<HTMLTextAreaElement>(`[${MENTION_DROP}] [data-testid=composer-input]`);
     const draft = target.composerStates[key];
@@ -96,15 +98,12 @@ export function addMention(target: Store, source: MentionSource): boolean {
 }
 
 /**
- * `addMention` from a side panel's row or tab. A panel that covers the
- * conversation steps aside so the box with the mention shows: a phone's sheet
- * hides, as Back does, and a desktop panel maximized over the chat leaves the
- * chat its column again.
+ * `addMention` from a side panel's row or tab. A phone's sheet covers the
+ * conversation: it hides, as Back does, so the box with the mention shows.
  */
 export function addMentionFromPanel(target: Store, source: MentionSource, panel: { hide(): void }): boolean {
   const added = addMention(target, source);
   if (added && window.matchMedia(PHONE_LAYOUT).matches) panel.hide();
-  else if (added) rightPanel.maximized = false;
   return added;
 }
 

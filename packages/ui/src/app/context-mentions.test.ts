@@ -128,6 +128,12 @@ test('a panel maximized over the chat steps back when it gives a mention, so the
     await pickAdd(query('[data-testid=files-row][data-path="README.md"]'));
     await waitFor(() => input().value === '@README.md ');
     expect(rightPanel.maximized).toBe(false);
+    // The same from the thread list's menu, which the maximized panel leaves on screen.
+    rightPanel.maximized = true;
+    const other = [...document.querySelectorAll<HTMLElement>('[data-testid=thread-row]')].find(row => row.dataset.threadId !== 't-trace')!;
+    await pickAdd(other.closest('.thread')!);
+    await waitFor(() => input().value === `@README.md @${other.dataset.threadId} `);
+    expect(rightPanel.maximized).toBe(false);
   } finally { rightPanel.maximized = false; }
 });
 
@@ -253,6 +259,10 @@ test('another conversation of the list joins the message as its thread address; 
   await waitFor(() => input().value === `see @${otherId} @${otherId} `);
   expect(store.threads.find(thread => thread.id === otherId)!.projectId).toBe(project);
   expect(workspace.active.openThread?.id).toBe(open);
+  // A press on the row's menu button that drifts stays the button's: no mention.
+  dragOntoComposer(other.closest('.thread')!.querySelector('[data-testid=thread-menu]')!);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(input().value).toBe(`see @${otherId} @${otherId} `);
 });
 
 test('a finished conversation of the list joins the message from its menu and by a drag, and stays put away', async () => {

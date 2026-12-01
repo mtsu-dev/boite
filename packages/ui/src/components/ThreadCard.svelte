@@ -118,6 +118,8 @@
       Any row also goes into the message box on screen, which then names the conversation. */
   let movable = $derived(canMove(thread) && !moveBlocked(owner, thread.id));
   function dragStart(event: PointerEvent) {
+    // The row's own buttons, its pull request link and an Activity action keep their press: a small drift stays a click.
+    if (event.target instanceof Element && event.target.closest('.actions, .done, .feed-actions, a')) return;
     startThreadDrag(event, owner, { machineId: machine.id, threadId: thread.id, projectId: thread.projectId, movable }, { title: thread.title, providerId: thread.providerId }, workspace.active);
   }
   /** The common actions first; All tools opens the rest in the same place, and Back returns. */

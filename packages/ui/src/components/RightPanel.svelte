@@ -6,7 +6,7 @@
   import { browserBridge } from '../lib/browser-bridge';
   import { stripOverflows } from '../lib/strip-overflow';
   import { longPress } from '../lib/long-press';
-  import { dragTab, openTabMenu } from '../lib/tab-menu';
+  import { dragTab, openTabMenu, tabMentions } from '../lib/tab-menu';
   import { controlMenu, CONTROLS_SECTION } from '../lib/controls';
   import type { ControlId } from '../lib/work-prefs.svelte';
   import { separator, type MenuItem } from '../lib/menu';
@@ -421,7 +421,7 @@
           onclick={() => panel.activate(surface.id)}
           onkeydown={(event) => onTabKey(event, surface)}
           onmousedown={(event) => onTabPointerDown(event, surface)}
-          data-mention-drag={surface.kind === 'file' && surface.path ? '' : undefined}
+          data-mention-drag={tabMentions(store, surface) ? '' : undefined}
           onpointerdown={(event) => dragTab(event, store, surface)}
           oncontextmenu={(event) => openTabMenu(event, store, panel, surfaces, surface)}
           use:longPress
