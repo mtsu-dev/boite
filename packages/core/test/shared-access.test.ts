@@ -9,7 +9,7 @@ import { thrown } from './settle.ts';
 import { waitForComputeJob } from './shared-compute-fixture.ts';
 import { sharedExecutionProtection } from '../src/contacts/compute-policy.ts';
 import { snapshot } from '../src/threads/checkpoint-files.ts';
-import {protectedProviderApi} from './fixtures/protected-provider-api.ts';
+import {OPENCODE_FIXTURE_ENV, protectedProviderApi} from './fixtures/protected-provider-api.ts';
 import {museExecutable} from '../src/drivers/muse/mapping.ts';
 import { COMPACTION_TAIL_PREFIX } from '../src/threads/background-compact.ts';
 
@@ -133,10 +133,11 @@ async function nativeHost(b: Awaited<ReturnType<typeof side>>, protocol: NativeP
   const provider = b.h.core.providers.require(protocol);
   const model = protocol === 'claude' ? 'claude-sonnet-5' : protocol === 'muse' ? 'protected-model' : protocol === 'codex' ? 'gpt-6.1-sol' : 'fixture/protected-model';
   provider.models = [{id: model, name: 'Synthetic fixture', default: true}];
+  // Every launch reads these through the account's profile variables, the ordinary warm turn included.
   for (const profile of Object.values(provider.profiles)) if (profile) {
     profile.executable = [{kind: 'file', value: (process.env[`BOITE_TEST_${protocol.toUpperCase()}_CLI`] || Bun.which(protocol)) ?? (() => {throw new Error(`Native fixture requires installed ${protocol}`);})()}];
     if (protocol === 'pi' && process.platform === 'win32') profile.executable = [{kind: 'npm', value: '@earendil-works/pi-coding-agent#pi'}];
-    profile.isolation = {...profile.isolation, HOME: accountDir, ...(protocol === 'pi' ? {PI_CODING_AGENT_DIR: accountDir} : protocol === 'opencode' ? {XDG_CONFIG_HOME: accountDir, XDG_DATA_HOME: accountDir} : {}), ...(protocol === 'claude' ? {ANTHROPIC_API_KEY: 'synthetic-fixture-key', ANTHROPIC_BASE_URL: api.url,
+    profile.isolation = {...profile.isolation, HOME: accountDir, ...(protocol === 'pi' ? {PI_CODING_AGENT_DIR: accountDir} : protocol === 'opencode' ? {XDG_CONFIG_HOME: accountDir, XDG_DATA_HOME: accountDir, ...OPENCODE_FIXTURE_ENV} : {}), ...(protocol === 'claude' ? {ANTHROPIC_API_KEY: 'synthetic-fixture-key', ANTHROPIC_BASE_URL: api.url,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1'} : {})};
   }
   if (protocol === 'muse') {

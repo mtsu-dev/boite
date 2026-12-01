@@ -47,8 +47,7 @@
  *   -32603 "OpenCode service failure" with `{ service: 'session' }`.
  * - `[internal]` in a prompt: `session/prompt` fails the way the SDK maps any
  *   agent failure, -32603 "Internal error" with the reason in `data.details`.
- * - `[crash]` in a prompt: exit 3 mid-prompt. With `[late-completion]`, a
- *   grandchild holding stdout completes `async-child` 150 ms after that exit.
+ * - `[crash]` in a prompt: exit 3 mid-prompt.
  *
  * `ACP_FAKE_OPENCODE2=1` answers the way OpenCode 2 does: its effort option
  * lists `default` beside the levels, a model change puts the effort back on
@@ -65,7 +64,6 @@
  * `<ACP_FAKE_LOG>.costs.json`. `ACP_FAKE_COST_PER_PROCESS=1` makes it the
  * agent that counts each process from zero instead.
  */
-import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { instructionsOf } from './history.ts';
 import { acpReplay, replayPause } from './replay.ts';
@@ -742,12 +740,6 @@ const app = agent({ name: 'acp-fake' })
         case 'internal':
           throw RequestError.internalError({ details: 'no available subscription for this model' });
         case 'crash':
-          if (instructions.includes('[late-completion]')) {
-            // A grandchild holds stdout past the exit and ends the background child there,
-            // a notification still in the pipe when the agent's own exit is seen.
-            const frame = JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'async-child', status: 'completed' } } });
-            spawn(process.execPath, ['-e', `setTimeout(() => process.stdout.write(${JSON.stringify(`${frame}\n`)}), 150)`], { stdio: ['ignore', 'inherit', 'ignore'] });
-          }
           process.stderr.write('boom\n');
           setTimeout(() => {
             process.exit(3);

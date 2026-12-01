@@ -1410,14 +1410,61 @@ test('a crashed ACP process reports commands that outlived their prompt', async 
   await expectBackgroundRecovery(client, threadId, ['Watch the build', 'Review the async parser']);
 });
 
+/** Past the driver's own tick after the exit, well inside `EXIT_GRACE_MS`. */
+const LATE_FRAME_MS = 100;
+
+/**
+ * Hold the next agent process's stdout open past its exit and inject the `async-child` completion.
+ * A grandchild inheriting the pipe delivered that frame on Linux, but the Windows runner never saw it.
+ */
+function completeAfterExit(h: TestCore, threadId: string): void {
+  const procs = h.core.procs;
+  const launch = procs.spawnChild;
+  procs.spawnChild = (scope, cmd, args, opts) => {
+    const child = launch.call(procs, scope, cmd, args, opts);
+    if (scope !== threadId) return child;
+    procs.spawnChild = launch;
+    // Read through the real stream first, so the exit does not resume a reader of its own.
+    const real = child.stdout;
+    const held = new PassThrough();
+    let sessionId: string | null = null;
+    real.on('data', (chunk: Buffer) => {
+      sessionId ??= /"sessionId":"([^"]+)"/.exec(chunk.toString())?.[1] ?? null;
+    });
+    real.pipe(held, { end: false });
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    const drained = new Promise(resolve => real.once('end', resolve));
+    void Promise.all([exited, drained]).then(() => setTimeout(() => {
+      const frame = { jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'async-child', status: 'completed' } } };
+      held.end(`${JSON.stringify(frame)}\n`);
+    }, LATE_FRAME_MS));
+    // A child closes once all its stdio closed, the held stdout included.
+    const emit = child.emit.bind(child);
+    let closing: unknown[] | null = null;
+    let heldClosed = false;
+    held.once('close', () => {
+      heldClosed = true;
+      if (closing !== null) emit('close', ...closing);
+    });
+    child.emit = ((event: string | symbol, ...rest: unknown[]) => {
+      if (event !== 'close' || heldClosed) return emit(event, ...rest);
+      closing = rest;
+      return true;
+    }) as typeof child.emit;
+    Object.defineProperty(child, 'stdout', { value: held });
+    return child;
+  };
+}
+
 test('an ACP process dying during its prompt reports the background work its last notifications left running', async () => {
   const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
   await client.call('threads.subscribe', { threadId });
   const lost = (text: string) => text.startsWith('Background work did not finish');
   const notice = client.next('message.started', message => message.threadId === threadId && message.role === 'system'
     && message.parts.some(part => part.type === 'text' && lost(part.text)), 4_000);
-  // The grandchild ends the background child after the exit: that completion is in the pipe, not lost.
-  const failed = await (await startTurn(client, threadId, '[background-work][late-completion][crash]', 20_000)).finished;
+  // The background child ends after the exit: that completion is in the pipe, not lost.
+  completeAfterExit(harness!, threadId);
+  const failed = await (await startTurn(client, threadId, '[background-work][crash]', 20_000)).finished;
   expect(failed.status).toBe('error');
   expect(failed.error).toContain('exited with code 3');
   expect((await notice).parts).toEqual([expect.objectContaining({

@@ -7,7 +7,7 @@ import {createPiDriver} from '../src/drivers/pi.ts';
 import {createAcpDriver} from '../src/drivers/acp.ts';
 import type {Driver, TurnContext} from '../src/drivers/types.ts';
 import {protectedTools} from '../src/protected-tools.ts';
-import {protectedProviderApi} from './fixtures/protected-provider-api.ts';
+import {OPENCODE_FIXTURE_ENV, protectedProviderApi} from './fixtures/protected-provider-api.ts';
 import {startTestCore, waitFor, type TestCore} from './harness.ts';
 
 let harness: TestCore | undefined, driver: Driver | undefined;
@@ -63,10 +63,8 @@ describe.skipIf(!native)('native protected extensions', () => {
     const workspaces: string[] = [];
     const processes: {pid: number | undefined; command: string; args: string[]; cwd: string | undefined; events: Record<string, unknown>[]}[] = [];
     const tracePiStartup = protocol === 'pi' && process.platform === 'win32';
-    // OpenCode 1.19.3 bootstrap waits on a registry install of its plugin package and
-    // refreshes the models.dev catalogue: the synthetic fixture needs neither, its
-    // provider is local. The profile's stderr milestones reach `logs`, printed on failure.
-    const openCodeFixtureEnv = protocol === 'opencode' ? {npm_config_offline: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_ACP_PROFILE: '1'} : {};
+    // The profile's stderr milestones reach `logs`, printed on failure.
+    const openCodeFixtureEnv = protocol === 'opencode' ? OPENCODE_FIXTURE_ENV : {};
     const ctx: TurnContext = {thread: {...thread, contextMode: {...TOOL_FREE_CONTEXT}}, account, provider, accountEnv, protectedExecution, prompt: 'Run the deterministic fixture.', attachments: [], sessionId: null,
       turn: {id: 'synthetic-turn', threadId: thread.id} as TurnContext['turn'], warmProcessMinutes: 1,
       emit: {startMessage: () => 'synthetic-message', delta: () => {}, part: () => {}, patchTool: () => {}, complete: () => {}},
