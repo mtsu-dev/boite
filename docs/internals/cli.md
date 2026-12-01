@@ -580,6 +580,10 @@ Use `boite <command> help`, `boite <command> --help` or `boite help <command>`
 for help without a core connection. Add `--json` for a JSON object with a
 `help` field. Use `--` before a literal argument that looks like a flag or help.
 
+A `<thread>` is `thr_x`, `<machine>/thr_x`, `<core-id>/thr_x` or a unique
+core-id prefix before the slash. A leading `@`, as the composer writes a
+conversation it mentions, is dropped.
+
 `answer` accepts option IDs or labels alone, free text alone, or options
 followed by `--text <note>`. To attach files to an answer, use the conversation
 composer in the app. The app also provides steering, message editing, retry and

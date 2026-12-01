@@ -77,11 +77,18 @@ export function contactLine(contact: AgentContact, selfCore: string, now = Date.
   return `${shortAddress(contact, selfCore)}  ${JSON.stringify(contact.title)}  (${facts.join(', ')})${resources}${warning}`;
 }
 
+/** A thread address as typed, without the `@` the message box writes before a conversation it mentions. */
+export function threadArgument(typed: string): string {
+  return typed.startsWith('@') ? typed.slice(1) : typed;
+}
+
 /**
- * `thr_x`, `<machine>/thr_x`, `<core-id prefix>/thr_x` or the full address.
+ * `thr_x`, `<machine>/thr_x`, `<core-id prefix>/thr_x` or the full address,
+ * each with or without a leading `@`.
  * Only the full address skips the directory: the others must name exactly one contact.
  */
-export function resolveAgent(target: string, contacts: AgentContact[], selfCore: string): AgentAddress {
+export function resolveAgent(typed: string, contacts: AgentContact[], selfCore: string): AgentAddress {
+  const target = threadArgument(typed);
   const parts = target.split('/');
   if (parts.length > 2 || parts.some(part => part.length === 0)) throw new AgentsUsage(`thread: expected <thread-id>, <machine>/<thread-id> or <core-id>/<thread-id>, got ${target}`);
   const [where, threadId] = parts.length === 2 ? [parts[0]!, parts[1]!] : [null, parts[0]!];
@@ -168,7 +175,7 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
   const view = (): Promise<CoordinationView> => client.call('collaboration.get', { threadId });
   const directory = () => client.call('collaboration.directory', { threadId });
   const resolve = async (target: string): Promise<{ to: AgentAddress; self: AgentAddress; contact?: AgentContact }> => {
-    const [{ self }, { agents }] = await Promise.all([view(), /^[0-9a-f]{64}\//.test(target) ? Promise.resolve({ agents: [] as AgentContact[] }) : directory()]);
+    const [{ self }, { agents }] = await Promise.all([view(), /^[0-9a-f]{64}\//.test(threadArgument(target)) ? Promise.resolve({ agents: [] as AgentContact[] }) : directory()]);
     const to = resolveAgent(target, agents, self.coreId);
     return { to, self, contact: agents.find(agent => sameAddress(agent, to)) };
   };
@@ -196,7 +203,7 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
     if (lines.length === 0) lines.push(`no reachable thread matches ${JSON.stringify(query)}`);
     print([...lines, ...(result.matches.some(match => inactiveContact(match, now)) ? [INACTIVE_CONTACT_WARNING] : []), ...result.unavailable.map(name => `unavailable: ${name}`)], result);
   } else if (action === 'read') {
-    const typed = want(1, 'a thread from boite threads');
+    const typed = threadArgument(want(1, 'a thread from boite threads'));
     // Its own id needs no directory: the history a fresh session carries points at its own tool output.
     const { to, self } = typed === threadId ? await view().then(({ self }) => ({ to: self, self })) : await resolve(typed);
     if (options.offset !== undefined && options.entry === undefined) throw new AgentsUsage('threads read --offset goes with --entry <id>');

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { COORDINATION_RECENT_COMPLETION_MS, type AgentContact } from '@boite/contracts';
-import { askArgs, contactLine } from '../src/agents-cli.ts';
+import { askArgs, contactLine, resolveAgent, threadArgument } from '../src/agents-cli.ts';
 import { parse } from '../src/cli-args.ts';
 
 const now = 1_800_000_000_000;
@@ -61,4 +61,13 @@ test('threads ask keeps its own flags out of the request text, and the CLI hands
   expect(askArgs(typed.positional.slice(2))).toEqual({ text: 'how to pass --timeout to curl', wait: true });
   // Other threads commands still refuse a flag they do not know.
   expect(() => parse(['threads', 'send', 'thr_a', 'hi', '--new'])).toThrow('unknown flag --new');
+});
+
+test('a thread address written as the composer mentions it, with its @, names the same thread', () => {
+  const core = 'a'.repeat(64);
+  const contacts: AgentContact[] = [{ ...contact, coreId: core, threadId: 'thr_0123456789ab' }];
+  expect(resolveAgent('@thr_0123456789ab', contacts, core)).toEqual(resolveAgent('thr_0123456789ab', contacts, core));
+  expect(resolveAgent(`@${core}/thr_0123456789ab`, [], 'other')).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
+  expect(threadArgument('@thr_0123456789ab')).toBe('thr_0123456789ab');
+  expect(threadArgument('thr_0123456789ab')).toBe('thr_0123456789ab');
 });
