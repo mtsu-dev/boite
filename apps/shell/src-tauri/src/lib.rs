@@ -61,8 +61,8 @@ pub(crate) fn process_test_guard() -> std::sync::MutexGuard<'static, ()> {
     PROCESS_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// A system toast for a thread. A click brings the window back and tells the
-/// UI which thread through `notification://open`; the UI opens it.
+/// A system toast for a thread. On Windows a click returns the thread ID to
+/// the UI through `notification://open`.
 #[tauri::command]
 fn notify(app: AppHandle, webview: Webview, title: String, body: String, thread_id: String) -> Result<(), String> {
     quota_window::only_ui(&webview)?;
@@ -270,6 +270,8 @@ pub fn run() {
             // command table, Tauri's builder and its event loop.
             phase("pre-setup", launched);
             let setup = std::time::Instant::now();
+            #[cfg(target_os = "macos")]
+            platform::macos_notifications::setup();
             let handle = app.handle().clone();
             match login_item {
                 Ok(item) => { app.manage(item); }
