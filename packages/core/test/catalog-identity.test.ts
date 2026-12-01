@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
@@ -7,8 +7,9 @@ import { getDriver, setDriver } from '../src/drivers/index.ts';
 import { removeDir } from '../src/fs-retry.ts';
 import { catalogIdentity, launchFiles, modelSourceFiles } from '../src/providers/catalog-identity.ts';
 import { profileFor } from '../src/providers/resolve.ts';
+import { versionsSettled } from '../src/providers/versions.ts';
 import type { CoreClient } from '../src/client.ts';
-import { startTestCore, type TestCore } from './harness.ts';
+import { startTestCore, waitFor, type TestCore } from './harness.ts';
 
 const first: ModelInfo[] = [{ id: 'first', name: 'First', default: true }];
 const second: ModelInfo[] = [{ id: 'second', name: 'Second', default: true }];
@@ -29,6 +30,10 @@ interface Agent {
   hold(): () => void;
   /** Makes the next reads fail. */
   fail(on: boolean): void;
+  /** Runs inside every read, while the agent answers. */
+  during(action: (() => void) | null): void;
+  /** Leaves a list with the driver as a sign-in does, read by no probe. */
+  seed(accountId: string, models: ModelInfo[]): void;
 }
 
 /**
@@ -46,11 +51,16 @@ async function withAgent(run: (agent: Agent) => Promise<void>): Promise<void> {
   const kept = new Map<string, ModelInfo[]>();
   let gate: Promise<void> | null = null;
   let failing = false;
+  let action: (() => void) | null = null;
   const restore = setDriver('echo', {
     ...getDriver('echo'),
     probe: async (ctx) => {
+      // What the driver keeps answers without starting the agent, as ACP's does.
+      const held = kept.get(ctx.accountId);
+      if (held !== undefined) return { models: held, probedAt: Date.now() };
       const count = (reads.get(ctx.accountId) ?? 0) + 1;
       reads.set(ctx.accountId, count);
+      action?.();
       if (gate !== null) await gate;
       if (failing) throw new Error('the agent did not start');
       const models = count === 1 ? first : second;
@@ -80,6 +90,8 @@ async function withAgent(run: (agent: Agent) => Promise<void>): Promise<void> {
         return () => { gate = null; opened.resolve(); };
       },
       fail: on => { failing = on; },
+      during: next => { action = next; },
+      seed: (accountId, models) => { kept.set(accountId, models); },
     });
   } finally {
     restore();
@@ -197,19 +209,73 @@ test("an edit to the user's copy of a shared configuration reads an isolated acc
   }
 }));
 
-test('a change while the agent answers keeps that list, and the next look reads again', () => withAgent(async ({ client, program, reads, ask, fresh, hold }) => {
+test('a list read while the agent changed is never published: the agent is read once more', () => withAgent(async ({ client, program, reads, ask, hold }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Changed during the read' });
+  const published: ModelInfo[][] = [];
+  client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models); });
   const open = hold();
   const answer = ask(account.id);
   await settle();
   writeFileSync(program, '#!/bin/sh\necho 2.0.0 # installed while the agent answered\n');
   touchLater(program);
   open();
-  expect(await answer).toEqual(first);
+  expect(await answer).toEqual(second);
+  for (let i = 0; i < 3; i++) expect(await ask(account.id)).toEqual(second);
+  await settle();
+  expect(reads.get(account.id)).toBe(2);
+  expect(published).toEqual([second]);
+}));
+
+test('an agent that rewrites its own configuration on every run keeps the last good list and is not read again in a loop', () => withAgent(async ({ client, reads, ask, during }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Rewrites itself' });
+  const published: ModelInfo[][] = [];
+  client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models); });
+  expect(await ask(account.id)).toEqual(first);
+  const config = join(account.isolationDir!, 'models.toml');
+  let run = 0;
+  during(() => writeFileSync(config, `run = ${++run}\n`));
+  writeFileSync(config, 'model = "edited"\n');
+  expect(await ask(account.id)).toEqual(first);
+  await settle();
+  // Both reads moved under the agent: neither is published.
+  expect(reads.get(account.id)).toBe(3);
+  for (let i = 0; i < 3; i++) expect(await ask(account.id)).toEqual(first);
+  await settle();
+  expect(reads.get(account.id)).toBe(3);
+  expect(published).toEqual([first]);
+}));
+
+test('a list a sign-in left answers the first look, and one read behind it says what the agent runs now', () => withAgent(async ({ client, program, reads, ask, seed }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Signed in' });
+  const signedIn: ModelInfo[] = [{ id: 'signed-in', name: 'Signed in', default: true }];
+  seed(account.id, signedIn);
+  // Updated after the sign-in read its list, before anything looked at it.
+  writeFileSync(program, '#!/bin/sh\necho 2.0.0 # updated after the sign-in\n');
+  touchLater(program);
+  const read = client.next('providers.probed', event => event.accountId === account.id && event.models[0]?.id === 'first', 5000);
+  expect(await ask(account.id)).toEqual(signedIn);
+  expect((await read).models).toEqual(first);
+  for (let i = 0; i < 3; i++) expect(await ask(account.id)).toEqual(first);
+  await settle();
+  expect(reads.get(account.id)).toBe(1);
+}));
+
+test.skipIf(windows)('a release that becomes the agent while a read waits for its version is read and published', () => withAgent(async ({ harness, client, dir, program, reads, ask, fresh }) => {
+  // The first candidate needs a major release the installed one is not yet: the fallback runs.
+  const fallback = join(dir, 'fallback');
+  writeFileSync(fallback, '#!/bin/sh\necho 2.0.0\n');
+  chmodSync(fallback, 0o755);
+  profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }, { kind: 'file', value: fallback }];
+  await client.call('providers.list', {});
+  await versionsSettled();
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'New major' });
+  expect(await ask(account.id)).toEqual(first);
+  // Updated in place: its version is read again before the read behind this look starts it.
+  writeFileSync(program, '#!/bin/sh\necho 2.0.0 # now the first candidate qualifies\n');
+  touchLater(program);
   const read = fresh(account.id);
   expect(await ask(account.id)).toEqual(first);
   expect(await read).toEqual(second);
-  await settle();
   expect(reads.get(account.id)).toBe(2);
 }));
 
@@ -263,5 +329,242 @@ test("an isolated account's model sources include the user's own copy of a share
     expect(catalogIdentity(provider, { MINE_HOME: account }, true)).not.toBe(before);
   } finally {
     await removeDir(home);
+  }
+});
+
+test.skipIf(windows)('the program a wrapper first on PATH runs counts, not only the wrapper', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-wrapped-agent-'));
+  const path = process.env.PATH;
+  try {
+    const shims = join(dir, 'shims');
+    const programs = join(dir, 'programs');
+    mkdirSync(shims);
+    mkdirSync(programs);
+    // A launcher that caps agents runs the next program of its name on PATH.
+    writeFileSync(join(shims, 'wrapped-agent'), '#!/bin/sh\nexec next-on-path "$@"\n', { mode: 0o755 });
+    writeFileSync(join(programs, 'wrapped-agent'), '#!/bin/sh\necho 1.0.0\n', { mode: 0o755 });
+    process.env.PATH = [shims, programs, path].join(':');
+    const profile = { detect: {}, executable: [{ kind: 'path', value: 'wrapped-agent' }], env: {} };
+    const provider = { id: 'wrapped', protocol: 'acp', profiles: { linux: profile, macos: profile, windows: profile } } as unknown as ProviderDescriptor;
+    const before = catalogIdentity(provider, {}, false);
+    writeFileSync(join(programs, 'wrapped-agent'), '#!/bin/sh\necho 2.0.0 # updated\n');
+    touchLater(join(programs, 'wrapped-agent'));
+    expect(catalogIdentity(provider, {}, false)).not.toBe(before);
+  } finally {
+    process.env.PATH = path;
+    await removeDir(dir);
+  }
+});
+
+test.skipIf(windows || !['x64', 'arm64'].includes(process.arch))("behind a wrapper, the native binary npm's Codex launcher starts counts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-wrapped-codex-'));
+  const path = process.env.PATH;
+  try {
+    const shims = join(dir, 'shims');
+    const npmBin = join(dir, 'npm', 'bin');
+    const codexPackage = join(dir, 'npm', 'lib', 'node_modules', '@openai', 'codex');
+    const [pkg, triple] = process.platform === 'darwin'
+      ? [`codex-darwin-${process.arch}`, process.arch === 'x64' ? 'x86_64-apple-darwin' : 'aarch64-apple-darwin']
+      : [`codex-linux-${process.arch}`, process.arch === 'x64' ? 'x86_64-unknown-linux-musl' : 'aarch64-unknown-linux-musl'];
+    const nativeDir = join(codexPackage, 'node_modules', '@openai', pkg, 'vendor', triple, 'bin');
+    const native = join(nativeDir, 'codex');
+    for (const folder of [shims, npmBin, join(codexPackage, 'bin'), nativeDir]) mkdirSync(folder, { recursive: true });
+    writeFileSync(native, '#!/bin/sh\necho 1.0.0\n', { mode: 0o755 });
+    writeFileSync(join(codexPackage, 'bin', 'codex.js'), `#!/bin/sh\nexec "${native}" "$@"\n`, { mode: 0o755 });
+    symlinkSync(join(codexPackage, 'bin', 'codex.js'), join(npmBin, 'codex'));
+    writeFileSync(join(shims, 'codex'), '#!/bin/sh\nexec next-on-path "$@"\n', { mode: 0o755 });
+    process.env.PATH = [shims, npmBin, path].join(':');
+    const profile = { detect: {}, executable: [{ kind: 'path', value: 'codex' }], env: {} };
+    const provider = { id: 'codex', protocol: 'codex-appserver', profiles: { linux: profile, macos: profile, windows: profile } } as unknown as ProviderDescriptor;
+    const before = catalogIdentity(provider, {}, false);
+    // An update that replaces only the native binary.
+    writeFileSync(native, '#!/bin/sh\necho 2.0.0 # updated\n');
+    touchLater(native);
+    expect(catalogIdentity(provider, {}, false)).not.toBe(before);
+  } finally {
+    process.env.PATH = path;
+    await removeDir(dir);
+  }
+});
+
+test("Muse's release record and the binary it names count, not only its launcher", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-muse-launcher-'));
+  try {
+    const launcher = join(dir, windows ? 'muse.cmd' : 'muse');
+    const binary = (version: string) => join(dir, `muse-bin-${version}${windows ? '.exe' : ''}`);
+    writeFileSync(launcher, 'launcher', { mode: 0o755 });
+    writeFileSync(join(dir, '.muse-version'), '1.4.1');
+    writeFileSync(binary('1.4.1'), 'first');
+    writeFileSync(binary('1.4.2'), 'second');
+    const profile = { detect: {}, executable: [{ kind: 'file', value: launcher }], env: {} };
+    const provider = { id: 'muse', protocol: 'muse', profiles: { linux: profile, macos: profile, windows: profile } } as unknown as ProviderDescriptor;
+    const stamps = [catalogIdentity(provider, {}, false)];
+    // The launcher's own update writes the record in place, beside a binary already there.
+    writeFileSync(join(dir, '.muse-version'), '1.4.2');
+    touchLater(join(dir, '.muse-version'));
+    stamps.push(catalogIdentity(provider, {}, false));
+    // A build copied over the binary the record names.
+    writeFileSync(binary('1.4.2'), 'second, rebuilt');
+    touchLater(binary('1.4.2'));
+    stamps.push(catalogIdentity(provider, {}, false));
+    expect(new Set(stamps).size).toBe(3);
+  } finally {
+    await removeDir(dir);
+  }
+});
+
+/**
+ * The real pi driver started through a launcher on disk that can rewrite its
+ * own `models.json` as it starts, the way an edit lands while pi answers.
+ */
+async function withPi(run: (pi: { client: CoreClient; config: string; reads: () => number; editDuringNextRead: () => void; breakReads: () => void; accountId: string }) => Promise<void>): Promise<void> {
+  const harness = await startTestCore();
+  const dir = harness.dataDir;
+  const home = join(dir, 'pi-agent');
+  const config = join(home, 'models.json');
+  const transcript = join(dir, 'pi-reads');
+  const marker = join(dir, 'pi-edit-during-read');
+  const broken = join(dir, 'pi-broken');
+  const fixture = join(import.meta.dir, 'fixtures', 'pi-agent.ts');
+  mkdirSync(home);
+  writeFileSync(config, '{}');
+  const program = join(dir, 'pi.sh');
+  writeFileSync(program, [
+    '#!/bin/sh',
+    `printf 'read\\n' >> "${transcript}"`,
+    `if test -f "${marker}"; then rm "${marker}"; printf '{"edited":true}' > "${config}"; fi`,
+    `if test -f "${broken}"; then exit 3; fi`,
+    `exec "${process.execPath}" "${fixture}" "$@"`,
+  ].join('\n') + '\n', { mode: 0o755 });
+  const profile = profileFor(harness.core.providers.require('pi'))!;
+  profile.executable = [{ kind: 'file', value: program }];
+  profile.env = { ...profile.env, PI_CODING_AGENT_DIR: home };
+  try {
+    const client = await harness.connect();
+    const account = await client.call('accounts.add', { providerId: 'pi', label: 'Fixture pi', useDefaultLocation: true });
+    await run({
+      client, config, accountId: account.id,
+      reads: () => readFileSync(transcript, 'utf8').trim().split('\n').length,
+      editDuringNextRead: () => writeFileSync(marker, ''),
+      breakReads: () => writeFileSync(broken, ''),
+    });
+  } finally {
+    delete process.env['PI_FAKE_CASE'];
+    await harness.stop();
+  }
+}
+
+test.skipIf(windows)("pi's models.json edited while pi answers is read once more, not refused", () => withPi(async ({ client, reads, editDuringNextRead, accountId }) => {
+  const published: number[] = [];
+  client.on('providers.probed', event => { if (event.accountId === accountId) published.push(event.probedAt); });
+  const first = await client.call('providers.probe', { providerId: 'pi', accountId });
+  editDuringNextRead();
+  const again = await client.call('providers.probe', { providerId: 'pi', accountId, refresh: true });
+  expect(again.models).toEqual(first.models);
+  expect(reads()).toBe(3);
+  expect(published).toHaveLength(2);
+}));
+
+test.skipIf(windows)("an edit to pi's models.json shows the last list at once and publishes the new one behind it", () => withPi(async ({ client, config, reads, accountId }) => {
+  const before = await client.call('providers.probe', { providerId: 'pi', accountId });
+  process.env['PI_FAKE_CASE'] = 'only';
+  writeFileSync(config, '{"after":true}');
+  const read = client.next('providers.probed', event => event.accountId === accountId, 5000);
+  const look = await client.call('providers.probe', { providerId: 'pi', accountId });
+  expect(look.models).toEqual(before.models);
+  const after = (await read).models.map(model => model.id);
+  expect(after).toContain('fake-b/Plain');
+  expect(after).not.toEqual(before.models.map(model => model.id));
+  expect(reads()).toBe(2);
+}));
+
+test.skipIf(windows)("after an edit to pi's models.json, a read that fails leaves the last list answering until the retry delay", () => withPi(async ({ client, config, reads, breakReads, accountId }) => {
+  const before = await client.call('providers.probe', { providerId: 'pi', accountId });
+  breakReads();
+  writeFileSync(config, '{"after":true}');
+  expect((await client.call('providers.probe', { providerId: 'pi', accountId })).models).toEqual(before.models);
+  // The read behind that look fails.
+  await waitFor(() => reads() === 2);
+  await settle();
+  for (let i = 0; i < 3; i++) expect((await client.call('providers.probe', { providerId: 'pi', accountId })).models).toEqual(before.models);
+  await settle();
+  expect(reads()).toBe(2);
+}));
+
+test('a read the account outdated while it ran is not read again over what replaced it', () => withAgent(async ({ client, program, reads, ask, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Renamed during the read' });
+  expect(await ask(account.id)).toEqual(first);
+  const open = hold();
+  const refresh = client.call('providers.probe', { providerId: 'echo', accountId: account.id, refresh: true }).catch(error => String(error));
+  await waitFor(() => reads.get(account.id) === 2);
+  writeFileSync(program, '#!/bin/sh\necho 2.0.0 # installed while the agent answered\n');
+  touchLater(program);
+  await client.call('accounts.rename', { accountId: account.id, label: 'Renamed' });
+  open();
+  expect(await refresh).toContain('the provider or account changed during discovery');
+  await settle();
+  expect(reads.get(account.id)).toBe(2);
+}));
+
+test.skipIf(windows)("pi's model sources are where pi reads them: its home shorthand, a file URL, the core's own variable and its default folder", async () => {
+  const harness = await startTestCore();
+  const inherited = process.env['PI_CODING_AGENT_DIR'];
+  delete process.env['PI_CODING_AGENT_DIR'];
+  try {
+    const pi = harness.core.providers.require('pi');
+    const home = join(harness.dataDir, 'home');
+    const sources = (dir?: string) => modelSourceFiles(pi, { HOME: home, ...(dir === undefined ? {} : { PI_CODING_AGENT_DIR: dir }) }, false);
+    const inside = (dir: string) => [join(dir, 'models.json'), join(dir, 'settings.json')];
+    expect(sources('~/external')).toEqual(inside(join(home, 'external')));
+    expect(sources(`file://${join(home, 'url')}`)).toEqual(inside(join(home, 'url')));
+    expect(sources()).toEqual(inside(join(home, '.pi', 'agent')));
+    // pi starts with the core's environment under the account's.
+    process.env['PI_CODING_AGENT_DIR'] = '~/inherited';
+    expect(sources()).toEqual(inside(join(home, 'inherited')));
+    delete process.env['PI_CODING_AGENT_DIR'];
+    // A relative folder follows the folder pi starts in, which the core cannot know here.
+    expect(sources('relative/agent')).toEqual([]);
+  } finally {
+    if (inherited === undefined) delete process.env['PI_CODING_AGENT_DIR'];
+    else process.env['PI_CODING_AGENT_DIR'] = inherited;
+    await harness.stop();
+  }
+});
+
+test.skipIf(windows)('behind the subscription gateway, a native read that fails while the agent changes is read again before anything is published', async () => {
+  const gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ data: [{ id: 'codex/routed', name: 'Routed', supported_endpoint_types: ['openai-response'] }] }) });
+  const base = `http://127.0.0.1:${gateway.port}`;
+  const harness = await startTestCore({ settings: { subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: `${base}/v1`, dashboardUrl: `${base}/admin/#quotas` } } });
+  const program = join(harness.dataDir, 'codex');
+  let reads = 0;
+  const restore = setDriver('codex-appserver', {
+    ...getDriver('codex-appserver'),
+    probe: async () => {
+      reads++;
+      if (reads === 2) {
+        writeFileSync(program, '#!/bin/sh\necho 2.0.0 # replaced while it started\n');
+        touchLater(program);
+        throw new Error('the agent did not start while it was replaced');
+      }
+      const id = reads === 1 ? 'native-old' : 'native-new';
+      return { models: [{ id, name: id }], probedAt: Date.now() };
+    },
+  });
+  try {
+    writeFileSync(program, '#!/bin/sh\necho 1.0.0\n', { mode: 0o755 });
+    profileFor(harness.core.providers.require('codex'))!.executable = [{ kind: 'file', value: program }];
+    const client = await harness.connect();
+    const account = await client.call('accounts.add', { providerId: 'codex', label: 'Behind the gateway' });
+    const params = { providerId: 'codex', accountId: account.id };
+    expect((await client.call('providers.probe', params)).models.map(model => model.id)).toEqual(['native-old', 'codex/routed']);
+    const published: string[][] = [];
+    client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models.map(model => model.id)); });
+    expect((await client.call('providers.probe', { ...params, refresh: true })).models.map(model => model.id)).toEqual(['native-new', 'codex/routed']);
+    expect(reads).toBe(3);
+    expect(published).toEqual([['native-new', 'codex/routed']]);
+  } finally {
+    restore();
+    await harness.stop();
+    gateway.stop(true);
   }
 });

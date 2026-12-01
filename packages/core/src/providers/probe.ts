@@ -1,7 +1,7 @@
 import { providerOffFailure } from '../policy.ts';
 import type { AccountId, ModelInfo, ProviderId, RpcEvents, RpcParams, RpcResult, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { forgetProbes, getDriver, holdModels, probedModelsOf, probeModels, readModelsOf, refreshProbes, rememberExternalModels, settleRefresh } from '../drivers/index.ts';
+import { discardProbes, forgetProbes, getDriver, holdModels, probedModelsOf, probeModels, readModelsOf, refreshProbes, rememberExternalModels, settleRefresh } from '../drivers/index.ts';
 import { launchTemp, type LaunchTemp } from '../drivers/launch-temp.ts';
 import { publicModel } from '../drivers/model-capabilities.ts';
 import { mergeProxyModels, readSubscriptionProxyModels, savedRowOffered } from '../subscription-proxy.ts';
@@ -33,7 +33,9 @@ async function probeProvider(
   cleanups: Promise<void>[],
   natives: Map<string, ModelInfo[]>,
   model?: string,
+  read: ReadOptions = {},
 ): Promise<{ result: RpcResult<'providers.probe'>; partial: boolean }> {
+  const { moved, identity } = read;
   const provider = core.providers.require(providerId);
   const account = core.accounts.require(accountId);
   if (account.providerId !== provider.id) {
@@ -49,21 +51,24 @@ async function probeProvider(
   }
 
   const proxyModels = await readSubscriptionProxyModels(core, provider);
-  if (proxyModels !== null) return probeThroughGateway(core, provider, accountId, isCurrent, cleanups, natives, proxyModels, model);
+  const checkMoved = moved === undefined ? undefined : () => { if (moved()) throw new CatalogMoved(); };
+  if (proxyModels !== null) return probeThroughGateway(core, provider, accountId, isCurrent, cleanups, natives, proxyModels, model, checkMoved, identity);
   try {
     const piContext = provider.protocol === 'pi' ? savedCatalogContext(core, provider.id, accountId) : null;
-    const checkCatalog = piContext === null ? undefined : () => {
+    const checkCatalog = piContext === null ? checkMoved : () => {
+      checkMoved?.();
       if (piContext.key === savedCatalogContext(core, provider.id, accountId)?.key) return;
       if (isCurrent()) getDriver('pi').forgetProbes?.({ providerId, accountId });
       throw refused("pi's models.json changed during discovery; refresh models");
     };
-    const native = await probeNative(core, provider, account.id, cleanups, model, checkCatalog);
+    const native = await probeNative(core, provider, account.id, cleanups, model, checkCatalog, identity);
     const { probedAt } = native;
     const models = native.models.map(publicModel);
     core.accounts.require(account.id);
     if (!isCurrent()) throw refused('the provider or account changed during discovery; refresh models');
+    // Checked again here for a driver that keeps its list without asking.
+    checkCatalog?.();
     if (piContext !== null) {
-      checkCatalog?.();
       // Save under the input that was read even if the file changes again after the validation.
       try { saveCatalog(core, provider.id, accountId, { models, probedAt }, true, piContext.key); }
       catch (error) { core.log('warn', `saving the ${provider.id} model list: ${logMessageOf(error)}`); }
@@ -71,21 +76,43 @@ async function probeProvider(
     core.bus.emit('providers.probed', { providerId: provider.id, accountId: account.id, models, probedAt });
     return { result: { models, probedAt }, partial: false };
   } catch (error) {
-    core.logs.record('warn', logMessageOf(error), { source: provider.id, event: 'provider.probeFailed', threadId: probeThreadId(provider.id, account.id) });
+    if (!(error instanceof CatalogMoved)) core.logs.record('warn', logMessageOf(error), { source: provider.id, event: 'provider.probeFailed', threadId: probeThreadId(provider.id, account.id) });
     throw error;
   }
+}
+
+/**
+ * The agent's program or model configuration changed while it answered: what
+ * it read is not published, cached or saved, and one read starts again.
+ */
+class CatalogMoved extends Error {
+  constructor() { super('the agent or its model configuration changed during discovery'); }
+}
+
+interface ReadOptions {
+  /** Whether the agent's program or model configuration changed since the read began. */
+  moved?: () => boolean;
+  /** The identity the read started under: a warm host started under another one does not answer it. */
+  identity?: string;
 }
 
 /** Keep the native reading with its provenance, scoped to the account and gateway. */
 async function probeThroughGateway(
   core: Core, provider: ReturnType<Core['providers']['require']>, accountId: AccountId,
   isCurrent: () => boolean, cleanups: Promise<void>[], natives: Map<string, ModelInfo[]>, proxyModels: ModelInfo[], model?: string,
+  checkMoved?: () => void,
+  identity?: string,
 ): Promise<{ result: RpcResult<'providers.probe'>; partial: boolean }> {
   const lane = JSON.stringify([provider.id, accountId]);
   let native: ModelInfo[] | null = null;
-  try { native = (await probeNative(core, provider, accountId, cleanups, model)).models; }
-  catch (error) { core.logs.record('warn', logMessageOf(error), { source: provider.id, event: 'provider.probeFailed', threadId: probeThreadId(provider.id, accountId) }); }
+  try { native = (await probeNative(core, provider, accountId, cleanups, model, checkMoved, identity)).models; }
+  catch (error) {
+    if (error instanceof CatalogMoved) throw error;
+    core.logs.record('warn', logMessageOf(error), { source: provider.id, event: 'provider.probeFailed', threadId: probeThreadId(provider.id, accountId) });
+  }
   if (!isCurrent()) throw refused('the subscription proxy changed during discovery; refresh models');
+  // A native read that failed while the agent changed is read again too, before the fallback is published.
+  checkMoved?.();
   if (native !== null && model === undefined) {
     natives.set(lane, native);
     try { saveNativeList(core, provider.id, accountId, native); }
@@ -110,6 +137,7 @@ async function probeNative(
   cleanups: Promise<void>[],
   model?: string,
   checkCatalog?: () => void,
+  identity?: string,
 ): Promise<{ models: ModelInfo[]; probedAt: number }> {
   const account = core.accounts.require(accountId);
   const threadId = probeThreadId(provider.id, account.id);
@@ -129,6 +157,8 @@ async function probeNative(
       cwd: operation.scratch('boite-probe-'),
       catalogThread: core.drafts.catalogThread(provider.id, account.id)
         ?? core.threads.list({}).find(thread => thread.providerId === provider.id && thread.accountId === account.id && core.threads.focus.viewed(thread.id)),
+      // A thread's warm agent started before the program changed still runs the old one.
+      ...(identity === undefined ? {} : { catalogIdentity: identity }),
       ...(model === undefined ? {} : { model }),
       checkCatalog,
       spawnChild: operation.spawnChild,
@@ -180,8 +210,12 @@ export function registerProbeMethods(core: Core): ProviderProbe {
    * (`catalogIdentity`), failed reads included, so one change starts one read.
    */
   const readUnder = new Map<string, string>();
+  /** The list each account's last read answered, shown while a driver that dropped it on a change reads again. */
+  const shown = new Map<string, RpcResult<'providers.probe'>['models']>();
+  /** Accounts whose last read failed: their last list still answers until the retry delay passes. */
+  const failed = new Set<string>();
   const forgetAnswered = (accountId?: AccountId): void => {
-    for (const map of [answered, nextReadAt, natives, readUnder]) {
+    for (const map of [answered, nextReadAt, natives, readUnder, shown, failed]) {
       for (const lane of map.keys()) if (accountId === undefined || (JSON.parse(lane) as string[])[1] === accountId) map.delete(lane);
     }
   };
@@ -211,7 +245,13 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const known = answered.get(lane);
     if (known !== undefined) {
       const models = probedModelsOf(provider.protocol, providerId, accountId);
-      return models === null ? null : { models: models.map(publicModel), probedAt: known };
+      if (models !== null) return { models: models.map(publicModel), probedAt: known };
+      // pi drops its list as soon as its models.json changes. The last one
+      // still answers the look, as for any other agent, while the read behind
+      // it runs, and after that read failed until the retry delay passes;
+      // validation does not accept it meanwhile.
+      const last = shown.get(lane);
+      return last !== undefined && (failed.has(lane) || changedSinceRead(providerId, accountId, lane)) ? { models: last, probedAt: known } : null;
     }
     // A list from sign-in or from a turn takes precedence over the saved one.
     if (!core.providers.enabled(providerId) || readModelsOf(provider.protocol, providerId, accountId) !== null) return null;
@@ -223,6 +263,25 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       ? () => saved.context === savedCatalogContext(core, providerId, accountId)?.key : undefined);
     return { models, probedAt: saved.probedAt };
   }
+
+  /**
+   * The identity a read starts under, taken just before the agent starts. It
+   * waits for a version read in flight, since a program not read yet resolves
+   * to nothing, and for the copy of the user's shared files an isolated account
+   * gets before every spawn, so it names what the agent is about to read. A
+   * provider turned off starts neither.
+   */
+  const identityBeforeRead = async (providerId: ProviderId, accountId: AccountId): Promise<string | null> => {
+    const provider = core.providers.require(providerId);
+    const profile = profileFor(provider);
+    if (profile !== undefined && core.providers.enabled(providerId)) {
+      await pendingCommandVersion(profile)?.catch(() => undefined);
+      const account = core.journal.getAccount(accountId);
+      // The probe's own spawn reports what could not be prepared.
+      if (account !== null && account.providerId === providerId) try { core.accounts.prepare(account, provider); } catch { /* reported by the spawn */ }
+    }
+    return identityOf(providerId, accountId);
+  };
 
   const remember = (lane: string, identity: string | null): void => {
     if (identity === null) readUnder.delete(lane);
@@ -266,38 +325,65 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         refreshProbes(protocol, providerId, accountId, piContext === undefined ? undefined
           : () => piContext === savedCatalogContext(core, providerId, accountId)?.key);
       }
-      // The identity is taken before the agent starts: a change while it
-      // answers leaves the list under the older one, and the next look reads
-      // again. It waits for a version read in flight, since a program not read
-      // yet resolves to nothing, and for the copy of the user's shared files an
-      // isolated account gets before every spawn, so it names what the agent
-      // is about to read. A provider turned off starts neither.
-      const provider = core.providers.require(params.providerId);
-      const profile = profileFor(provider);
-      if (profile !== undefined && core.providers.enabled(providerId)) {
-        await pendingCommandVersion(profile)?.catch(() => undefined);
-        const account = core.journal.getAccount(accountId);
-        // The probe's own spawn reports what could not be prepared.
-        if (account !== null && account.providerId === providerId) try { core.accounts.prepare(account, provider); } catch { /* reported by the spawn */ }
-      }
-      const identity = identityOf(providerId, accountId);
-      const startedAtRevision = revision;
-      const startedAtAccount = accountRevision(params.accountId);
+      // A list a sign-in left with the driver names no program it came from.
+      const unread = !refresh && model === undefined && !answered.has(lane) && readModelsOf(protocol, providerId, accountId) !== null;
+      // Taken once the first identity is known: descriptors re-read while it
+      // waited on a version are what that identity, and this read, describe.
+      let startedAtRevision = revision;
+      let startedAtAccount = accountRevision(params.accountId);
       const isCurrent = () => revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount;
-      const read = probeProvider(core, params.providerId, params.accountId, isCurrent, cleanups, natives, params.model);
-      return read.then(({ result, partial }) => {
+      let identity: string | null = null;
+      // A read whose program or configuration moved while the agent answered
+      // is dropped and read once more, from a new process. A second move drops
+      // that read too and fails like any read: the list held behind it stays,
+      // and the next look after the retry delay, or after another change, reads
+      // again. An agent that rewrites its own configuration on every run never
+      // gets a list it read mid-change published.
+      const attempt = async (retry: boolean): Promise<{ result: RpcResult<'providers.probe'>; partial: boolean }> => {
+        identity = await identityBeforeRead(providerId, accountId);
+        if (!retry) {
+          startedAtRevision = revision;
+          startedAtAccount = accountRevision(params.accountId);
+        }
+        const startedWith = identity;
+        const moved = startedWith === null ? undefined : () => identityOf(providerId, accountId) !== startedWith;
+        try {
+          return await probeProvider(core, params.providerId, params.accountId, isCurrent, cleanups, natives, params.model,
+            { moved, ...(startedWith === null ? {} : { identity: startedWith }) });
+        } catch (error) {
+          // A driver may notice the change first and fail in its own words (pi's models.json).
+          if (!(error instanceof CatalogMoved) && moved?.() !== true) throw error;
+          // A read the account or the descriptors outdated meanwhile touches neither what replaced it nor the agent again.
+          if (!isCurrent()) throw refused('the provider or account changed during discovery; refresh models');
+          discardProbes(protocol, providerId, accountId);
+          if (retry) {
+            identity = identityOf(providerId, accountId);
+            throw refused('the agent or its model configuration changed twice during discovery; refresh models');
+          }
+          // The next agent runs under the same synthetic thread: the last one is gone first.
+          await Promise.all(cleanups).catch(() => undefined);
+          if (!isCurrent()) throw refused('the provider or account changed during discovery; refresh models');
+          return attempt(true);
+        }
+      };
+      return attempt(false).then(({ result, partial }) => {
         if (!isCurrent()) return result;
         const completePiList = protocol === 'pi' && !partial;
         if (refresh || completePiList) settleRefresh(providerId, accountId);
         if (model === undefined || completePiList) {
           answered.set(lane, result.probedAt);
+          shown.set(lane, result.models);
+          failed.delete(lane);
           nextReadAt.set(lane, Date.now() + (partial ? RETRY_CATALOG_MS : STALE_CATALOG_MS));
-          remember(lane, identity);
+          remember(lane, unread ? null : identity);
+          // The driver answered from that list without starting the agent: one read behind it says what it runs now.
+          if (unread) void probe({ providerId, accountId, refresh: true }).catch(() => undefined);
         }
         return result;
       }, (error) => {
         if (model === undefined && isCurrent()) {
           nextReadAt.set(lane, Date.now() + RETRY_CATALOG_MS);
+          failed.add(lane);
           remember(lane, identity);
         }
         throw error;

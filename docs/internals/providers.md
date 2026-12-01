@@ -676,7 +676,10 @@ Codex's:
 - `modelSources[]` names the configuration files the agent's model list
   depends on, with the same `variable` and `path` as a hook source and no
   `format`: Claude's `settings.json`, Codex's `config.toml`, OpenCode's
-  `opencode.json`. Editing one outside Boite reads the account's list again
+  `opencode.json`, pi's `settings.json`, Antigravity's
+  `antigravity-acp/settings.json`. Every pi agent's `models.json` counts
+  without being named, in the folder pi itself resolves. Editing one
+  outside Boite reads the account's list again
   ([the models probe](#the-models-probe)). Any agent may name them, hooks or not.
 - `sharedKeys[]` names top-level keys of a JSON file the account keeps as its
   own, set from the user's copy before every spawn. Claude's user-scope MCP
@@ -1299,16 +1302,41 @@ outside Boite: an agent updated in place (`npm i -g`, `brew upgrade`, a new
 binary copied over the same path) or a configuration edited in a terminal
 changes neither the descriptor, the path nor the account.
 `providers/catalog-identity.ts` stamps the file PATH resolved, the program
-spawned, an npm candidate's bin script and, for a Windows `.cmd`, `.bat` or
-`.ps1` launcher, its folder, plus each `modelSources` file the account's agent
-reads (and the user's own copy of one `shared` copies into an isolated
-account). A stamp is the path, real path, size, modification and change times,
-inode and device; no content is read. Each read records the stamp it started
-with, a failed one included: a look under another stamp answers the cached list
-and starts one refresh for that provider and account, which reaches clients as
-`providers.probed`; a look under the same stamp starts nothing. A change while
-the agent answers leaves that list under the older stamp, so the next look
-reads again. A list from a sign-in or a turn has no stamp of its own.
+spawned, an npm candidate's bin script, every copy of the program a wrapper
+first on PATH may run behind it (`wrapperChain`, whose last entry is
+`programBehindWrappers`) and, for Codex, the native binary
+npm's launcher starts behind that wrapper, for a Windows `.cmd`, `.bat` or
+`.ps1` launcher its folder, for Muse the `.muse-version` record and the binary
+it names, plus each `modelSources` file the account's agent reads (and the
+user's own copy of one `shared` copies into an isolated account). A stamp is
+the path, real path, size, modification and change times, inode and device:
+stamping reads no file. Finding the files reads what resolving the program
+always reads, an npm package manifest, the first bytes of a script and Muse's
+`.muse-version`. A version kept for a candidate that names a major
+(`providers/versions.ts`) also follows the inode and the change time, since
+npm unpacks every file with one fixed modification date, and the copies behind
+a wrapper first on PATH, which an update replaces while the wrapper stays. Each read records the stamp it started with, a failed one
+included: a look under another stamp answers the cached list and starts one
+refresh for that provider and account, which reaches clients as
+`providers.probed`; a look under the same stamp starts nothing. The picker asks
+the core on every opening for that reason, with `refresh` only after five
+minutes. A read is checked again before it is published: when the stamp moved
+while the agent answered, or the agent failed after it moved (pi refusing a
+`models.json` edited under it), the list is dropped from the driver's cache,
+never saved or sent, and the agent is read once more. When that second read
+moves too it is dropped as well and fails like any read, recorded under the
+stamp found when it ends, so an agent that rewrites its own configuration
+costs one extra read, not a loop. A read that an account change or a reload
+outdated is neither retried nor allowed to drop what replaced it. A list a
+sign-in left with the driver has no stamp: it answers the first look, and one
+refresh runs behind it. A thread's warm Codex or ACP host answers discovery
+only under the stamp it recorded when it started (`TurnContext.readCatalogIdentity`,
+read just before the spawn): one started before an update still runs the old
+release, so every read after the update starts a disposable agent until the
+host is replaced. pi drops its own list as soon as its `models.json` changes;
+the last list answered still answers looks while the read behind it runs, and
+after that read fails until the retry delay passes, but model checks do not
+accept it meanwhile.
 Cleanup starts the registry's bounded stop before waiting for process pipes to
 close. A missing close event gets one additional second, then a
 `provider.probeCleanup` warning. The original models or discovery error still

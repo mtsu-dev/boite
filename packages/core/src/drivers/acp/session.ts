@@ -84,6 +84,8 @@ export class AcpSession {
    * through `current`, or the list would be dropped between turns.
    */
   #ctx: SessionContext | null = null;
+  /** What the running agent's model list depended on when it started (`TurnContext.readCatalogIdentity`). */
+  #hostIdentity: string | null = null;
 
   #sessionId: string | null = null;
   #canLoad = false;
@@ -178,6 +180,8 @@ export class AcpSession {
     // still initializing. Share that work before deciding a probe is needed.
     try { await this.#starting; } catch { return null; }
     if (!this.#catalogValid || this.#ended || this.#closing || this.#sessionId === null) return null;
+    // Known once the agent started: one started before a change does not answer a read after it.
+    if (ctx.catalogIdentity !== undefined && ctx.catalogIdentity !== this.#hostIdentity) return null;
     return this.#controls.catalog(setup);
   }
 
@@ -648,6 +652,8 @@ export class AcpSession {
     if (this.#ended) throw Object.assign(new Error('the acp session was closed before it started'), { abandoned: true });
     const current = () => this.#current;
     this.#mcp = sessionMcp(ctx);
+    // Taken before the start: a change landing in between makes the host look older, never newer.
+    this.#hostIdentity = ctx.readCatalogIdentity?.() ?? null;
     const transport = spawnTransport(ctx, this.#deps, this.#memory, current, this.#mcp);
     const child = transport.child;
     this.#geminiHome = isAntigravity(ctx.provider) ? transport.env['GEMINI_HOME'] ?? null : null;

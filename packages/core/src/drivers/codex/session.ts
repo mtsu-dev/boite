@@ -8,7 +8,7 @@ import type { SpawnedChild } from '../../procs.ts';
 import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
 import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import type { LiveTurnSettings, ProbeContext, QuestionAsk, SessionContext, TurnContext } from '../types.ts';
-import { preparedModels } from './models.ts';
+import { noteOpening, preparedModels } from './models.ts';
 import { exitSentence, exitWithin } from '../exit.ts';
 import {
   answerTextOf,
@@ -447,6 +447,7 @@ export class CodexSession {
     const context = contextArgs(ctx.thread.contextMode);
     args = [...args, ...context, ...NO_NATIVE_SUBAGENTS, ...LIVE_TURN_SETTINGS];
     if (ctx.protectedExecution) {ctx.protectedExecution.check(); args = [...args, ...PROTECTED_CODEX_ARGS];}
+    noteOpening(ctx);
     const child = ctx.spawnChild(executable, args, {
       startup: true,
       cwd: ctx.thread.cwd,

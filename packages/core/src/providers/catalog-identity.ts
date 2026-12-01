@@ -16,10 +16,13 @@
  */
 import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
-import { isAbsolute, posix, win32 } from 'node:path';
+import { isAbsolute, join, posix, win32 } from 'node:path';
 import type { OsProfile, ProviderDescriptor, ProviderModelSource } from '@boite/contracts';
+import { museLaunchFiles } from '../drivers/muse/launcher.ts';
+import { codexBehindLauncher } from './codex-launcher.ts';
+import { agentEnv as piLaunchEnv, configuredAgentDir, piPathFollowsCwd } from '../drivers/pi/mapping.ts';
 import { sourcePath } from '../hooks.ts';
-import { profileFor, resolveCommand, type ResolvedCommand } from './resolve.ts';
+import { profileFor, resolveCommand, wrapperChain, type ResolvedCommand } from './resolve.ts';
 
 type FileStamp = [path: string, real: string | null, size: string, mtime: string, ctime: string, ino: string, dev: string] | [path: string, missing: null];
 
@@ -59,6 +62,26 @@ function sharedSource(provider: ProviderDescriptor, source: ProviderModelSource)
 }
 
 /**
+ * Where the account's agent reads one source. pi names its folder as pi itself
+ * normalizes `PI_CODING_AGENT_DIR` in the environment it starts with, the
+ * core's own included: `~`, a `file://` URL and its default folder when the
+ * variable is unset; a relative one follows the folder pi starts in.
+ */
+function ownSourcePath(provider: ProviderDescriptor, source: ProviderModelSource, accountEnv: Record<string, string>): string | null {
+  if (provider.protocol === 'pi' && source.variable === 'PI_CODING_AGENT_DIR') {
+    const dir = piFolder(accountEnv);
+    return dir === null ? null : join(dir, source.path);
+  }
+  return sourcePath(source, { env: accountEnv });
+}
+
+/** pi's own folder for the account, or null when it follows the folder pi starts in. */
+function piFolder(accountEnv: Record<string, string>): string | null {
+  const dir = configuredAgentDir(piLaunchEnv(accountEnv));
+  return piPathFollowsCwd(dir) ? null : dir;
+}
+
+/**
  * The model sources of an account, at the paths its agent reads: the account's
  * own when it is isolated, plus the user's copy of a shared one, which an edit
  * reaches first and the account only at its next spawn. A variable that names a
@@ -68,13 +91,33 @@ function sharedSource(provider: ProviderDescriptor, source: ProviderModelSource)
 export function modelSourceFiles(provider: ProviderDescriptor, accountEnv: Record<string, string>, isolated: boolean): string[] {
   const profile = profileFor(provider);
   const files: string[] = [];
+  // Every pi reads its models.json, whatever its descriptor names.
+  const piModels = provider.protocol === 'pi' ? piFolder(accountEnv) : null;
+  if (piModels !== null) files.push(join(piModels, 'models.json'));
   for (const source of provider.modelSources ?? []) {
-    const own = sourcePath(source, { env: accountEnv });
+    const own = ownSourcePath(provider, source, accountEnv);
     if (own !== null && isAbsolute(own)) files.push(own);
     if (!isolated || !sharedSource(provider, source)) continue;
     const user = sourcePath(source, profile);
     if (user !== null && isAbsolute(user)) files.push(user);
   }
+  return [...new Set(files)];
+}
+
+/**
+ * Every file the agent's next start depends on: its launch files, the copies a
+ * wrapper first on PATH (a launcher that caps or sandboxes agents) may run
+ * behind it, for Codex the native binary npm's launcher starts behind such a wrapper,
+ * and for Muse the release record and binary its own launcher picks.
+ */
+function programFiles(provider: ProviderDescriptor, command: ResolvedCommand): string[] {
+  const chain = wrapperChain(command.shown);
+  const behind = chain.at(-1) ?? command.shown;
+  const files = [...launchFiles(command), ...chain];
+  if (provider.protocol === 'muse') files.push(...museLaunchFiles(command.executable), ...museLaunchFiles(behind));
+  // The wrapper reaches npm's Codex launcher, which starts its native binary: an update may replace only that.
+  const native = provider.protocol === 'codex-appserver' && behind !== command.executable ? codexBehindLauncher(behind) : null;
+  if (native !== null) files.push(native);
   return [...new Set(files)];
 }
 
@@ -89,7 +132,7 @@ export function catalogIdentity(provider: ProviderDescriptor, accountEnv: Record
   const profile: OsProfile | undefined = profileFor(provider);
   const command = profile === undefined || profile.executable.length === 0 ? null : resolveCommand(profile, false);
   const stamps = [
-    ...(command === null ? [] : launchFiles(command)).map(fileStamp),
+    ...(command === null ? [] : programFiles(provider, command)).map(fileStamp),
     null,
     ...modelSourceFiles(provider, accountEnv, isolated).map(fileStamp),
   ];
