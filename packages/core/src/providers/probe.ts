@@ -189,8 +189,10 @@ export const RETRY_CATALOG_MS = 5 * 60 * 1000;
 export type ProviderProbe = (params: RpcParams<'providers.probe'>) => Promise<RpcResult<'providers.probe'>>;
 
 export function registerProbeMethods(core: Core): ProviderProbe {
-  /** Bumped when the descriptors are re-read, which outdates every probe. */
+  /** Bumped at every providers list announced, which outdates every probe. */
   let revision = 0;
+  /** Bumped when the subscription proxy changes. */
+  let proxyRevision = 0;
   let proxyConfig = JSON.stringify(core.settings.get().subscriptionProxy);
   /** Bumped per account: another account signing in says nothing about this one's models. */
   const accountRevisions = new Map<AccountId, number>();
@@ -332,6 +334,14 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       let startedAtRevision = revision;
       let startedAtAccount = accountRevision(params.accountId);
       const isCurrent = () => revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount;
+      // A list announced after a version read let another candidate resolve
+      // keeps this provider's descriptor, its switch, the proxy and the
+      // account: the retry reads under it, as it reads under the new identity.
+      let descriptor = core.providers.get(providerId);
+      let proxyAt = proxyRevision;
+      const sameSetup = () => core.providers.get(providerId) === descriptor && core.providers.enabled(providerId)
+        && proxyRevision === proxyAt && accountRevision(params.accountId) === startedAtAccount;
+      const outdated = () => !isCurrent() && !sameSetup();
       let identity: string | null = null;
       // A read whose program or configuration moved while the agent answered
       // is dropped and read once more, from a new process. A second move drops
@@ -344,6 +354,11 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         if (!retry) {
           startedAtRevision = revision;
           startedAtAccount = accountRevision(params.accountId);
+          descriptor = core.providers.get(providerId);
+          proxyAt = proxyRevision;
+        } else {
+          if (outdated()) throw refused('the provider or account changed during discovery; refresh models');
+          startedAtRevision = revision;
         }
         const startedWith = identity;
         const moved = startedWith === null ? undefined : () => identityOf(providerId, accountId) !== startedWith;
@@ -354,7 +369,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
           // A driver may notice the change first and fail in its own words (pi's models.json).
           if (!(error instanceof CatalogMoved) && moved?.() !== true) throw error;
           // A read the account or the descriptors outdated meanwhile touches neither what replaced it nor the agent again.
-          if (!isCurrent()) throw refused('the provider or account changed during discovery; refresh models');
+          if (outdated()) throw refused('the provider or account changed during discovery; refresh models');
           discardProbes(protocol, providerId, accountId);
           if (retry) {
             identity = identityOf(providerId, accountId);
@@ -362,7 +377,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
           }
           // The next agent runs under the same synthetic thread: the last one is gone first.
           await Promise.all(cleanups).catch(() => undefined);
-          if (!isCurrent()) throw refused('the provider or account changed during discovery; refresh models');
+          if (outdated()) throw refused('the provider or account changed during discovery; refresh models');
           return attempt(true);
         }
       };
@@ -414,6 +429,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       if (nextProxy === proxyConfig) return;
       proxyConfig = nextProxy;
       revision++;
+      proxyRevision++;
       forgetProbes();
       forgetAnswered();
       return;

@@ -1326,8 +1326,10 @@ while the agent answered, or the agent failed after it moved (pi refusing a
 never saved or sent, and the agent is read once more. When that second read
 moves too it is dropped as well and fails like any read, recorded under the
 stamp found when it ends, so an agent that rewrites its own configuration
-costs one extra read, not a loop. A read that an account change or a reload
-outdated is neither retried nor allowed to drop what replaced it. A list a
+costs one extra read, not a loop. A read that an account change, a reload,
+a provider switch or a proxy change outdated is neither retried nor allowed to
+drop what replaced it; a providers list announced only because a version read
+let another candidate resolve leaves the retry standing. A list a
 sign-in left with the driver has no stamp: it answers the first look, and one
 refresh runs behind it. A thread's warm Codex or ACP host answers discovery
 only under the stamp it recorded when it started (`TurnContext.readCatalogIdentity`,

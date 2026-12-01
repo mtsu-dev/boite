@@ -279,7 +279,31 @@ test.skipIf(windows)('a release that becomes the agent while a read waits for it
   expect(reads.get(account.id)).toBe(2);
 }));
 
-test('a read that fails after a change is not tried again until something changes again', () => withAgent(async ({ client, program, reads, ask, fail }) => {
+test.skipIf(windows)('a release that becomes the agent while the fallback answers is read once more and published', () => withAgent(async ({ harness, client, dir, program, reads, ask, hold }) => {
+  const fallback = join(dir, 'fallback');
+  writeFileSync(fallback, '#!/bin/sh\necho 2.0.0\n');
+  chmodSync(fallback, 0o755);
+  profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }, { kind: 'file', value: fallback }];
+  await client.call('providers.list', {});
+  await versionsSettled();
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'New major mid-read' });
+  const published: ModelInfo[][] = [];
+  client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models); });
+  const open = hold();
+  const answer = client.call('providers.probe', { providerId: 'echo', accountId: account.id, refresh: true });
+  await settle();
+  // Installed with npm's fixed date while the fallback answers: its version is read before the read again, which announces the providers.
+  writeFileSync(`${program}.new`, '#!/bin/sh\necho 2.0.0\n', { mode: 0o755 });
+  utimesSync(`${program}.new`, 1670000000, 1670000000);
+  renameSync(`${program}.new`, program);
+  open();
+  expect((await answer).models).toEqual(second);
+  expect(reads.get(account.id)).toBe(2);
+  expect(published).toEqual([second]);
+  expect(await ask(account.id)).toEqual(second);
+}));
+
+test('a read that fails after a change is not tried again until something changes again',() => withAgent(async ({ client, program, reads, ask, fail }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Broken update' });
   expect(await ask(account.id)).toEqual(first);
   fail(true);
