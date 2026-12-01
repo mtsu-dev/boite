@@ -335,8 +335,12 @@ export class Models {
   /**
    * Ask the agent what it can run. Reopening after five minutes forces a fresh
    * catalog; cached rows stay visible while it reads, including after a failure.
+   * `look` is the user opening the picker: before five minutes it still asks
+   * the core, which answers from its cache and reads again behind the answer
+   * only when the agent was updated or reconfigured outside Boite; the new list
+   * then arrives as `providers.probed`.
    */
-  probeModels(providerId: ProviderId, accountId: string, refresh = false, options: { validate?: boolean; model?: string } = {}): Promise<void> {
+  probeModels(providerId: ProviderId, accountId: string, refresh = false, options: { validate?: boolean; model?: string; look?: boolean } = {}): Promise<void> {
     const client = this.ctx.client;
     const key = probeKey(providerId, accountId);
     const existing = this.probeRequests.get(key);
@@ -347,7 +351,11 @@ export class Models {
     }
     const attempted = this.probeAttempts.has(key);
     const stale = attempted && Date.now() - (this.probeTimes.get(key) ?? 0) >= MODEL_CATALOG_MAX_AGE_MS;
-    if (!client || (!refresh && attempted && !stale && !(options.validate && !this.confirmed.has(key)))) return Promise.resolve();
+    if (!client) return Promise.resolve();
+    if (!refresh && attempted && !stale && !(options.validate && !this.confirmed.has(key))) {
+      if (options.look) void client.call('providers.probe', { providerId, accountId }).catch(() => undefined);
+      return Promise.resolve();
+    }
     const account = this.ctx.store.accountOf(accountId);
     if (!refresh && (account?.status === 'unauthenticated' || account?.status === 'error')) return Promise.resolve();
     this.probeAttempts.add(key);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { Check, ChevronRight, Star, RefreshCw } from '@lucide/svelte';
   import { orderedModels } from '../lib/model-order';
@@ -182,14 +182,17 @@
 
   // An ACP agent owns its model list, so the descriptor cannot carry it: the
   // core reads it from one short-lived agent process. Reopening also refreshes
-  // a catalog whose cached answer has expired.
+  // a catalog whose cached answer has expired, and asks the core to check the
+  // agent behind a fresh one.
   // Nothing is asked of a provider whose executable is not on the machine.
   $effect(() => {
     if (!popover.open || favoritesOpen || !shown || needsInstall) return;
     if (!agentListed(shown.protocol)) return;
     const accountId = shownAccountId;
     if (accountId === null) return;
-    void store.probeModels(shown.id, accountId);
+    const id = shown.id;
+    // What the store reads while asking is not what this look depends on.
+    untrack(() => void store.probeModels(id, accountId, false, { look: true }));
   });
 
   // Keep the shown provider visible in the vertical rail or phone strip.

@@ -188,6 +188,33 @@ test('Escape from a model row restores focus to the picker trigger', async () =>
   expect(document.activeElement).toBe(trigger);
 });
 
+test('reopening the picker within five minutes asks the core without forcing a read', async () => {
+  const client = await mountAt('landing');
+  const thread = await client.call('threads.create', {
+    projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-sonnet-5-5', title: 'Picker looks',
+  });
+  await waitFor(() => store.threads.some((entry) => entry.id === thread.id));
+  await store.open(thread.id);
+  await waitFor(() => store.openThread?.id === thread.id);
+  const calls: unknown[] = [];
+  const original = FakeClient.prototype.call;
+  vi.spyOn(FakeClient.prototype, 'call').mockImplementation(async function (this: FakeClient, method, params) {
+    if (method === 'providers.probe') calls.push(params);
+    return original.call(this, method, params) as never;
+  });
+  const trigger = document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!;
+  const firstRow = () => document.querySelector<HTMLButtonElement>('[data-testid=composer-picker-menu] [data-row]:not(:disabled)');
+  trigger.click();
+  await waitFor(() => firstRow() !== null && !store.isProbing('claude', 'a-claude-main'));
+  key(firstRow()!, 'Escape');
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') === null);
+  calls.length = 0;
+  trigger.click();
+  await waitFor(() => calls.length > 0);
+  // The core answers from its cache and reads behind the answer only when the agent changed outside Boite.
+  expect(calls).toEqual([{ providerId: 'claude', accountId: 'a-claude-main' }]);
+});
+
 test('a column of hundreds of models draws its first rows until asked for all', async () => {
   await mountAt('recent');
 
