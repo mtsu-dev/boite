@@ -925,6 +925,40 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
   }));
 
+  it.each([
+    ['its own address answers at 1.5 s', 1500, null, 'http://100.64.0.2:1', 1500],
+    ['the carrying member answers at 1.25 s', null, 50, RELAY, 1250]
+  ])('with its real probes, closes every socket it no longer needs once %s, having sent nothing on any', (_name, directIn, relayIn, taken, at) => race(async () => {
+    const sockets: { url: string; sent: number; closed: boolean }[] = [];
+    vi.stubGlobal('WebSocket', class {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      readonly probe: { url: string; sent: number; closed: boolean };
+      constructor(url: string) {
+        this.probe = { url, sent: 0, closed: false };
+        sockets.push(this.probe);
+        const opensIn = url.includes('/group/relay/') ? relayIn : url.includes('100.64.0.2') ? directIn : null;
+        if (opensIn !== null) setTimeout(() => { if (!this.probe.closed) this.onopen?.(); }, opensIn);
+      }
+      send(): void { this.probe.sent++; }
+      close(): void { this.probe.closed = true; }
+    });
+    try {
+      const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+      const { workspace: ws, added } = workspace([a]);
+      const links = new GroupLinks(ws, { secure: () => false, now: () => Date.now() });
+      await links.reconcile();
+      await vi.advanceTimersByTimeAsync(at);
+      expect(added.map((entry) => entry.endpoint.url)).toEqual([taken]);
+      expect(sockets.some((socket) => socket.url.startsWith('ws://10.0.0.1:1/group/relay/b'))).toBe(true);
+      // Taken well before the 4 s probe ends: the probes that lost, or ran behind the one taken, are closed now.
+      expect(sockets.filter((socket) => !socket.closed || socket.sent > 0)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }));
+
   it('keeps waiting on its own addresses when the carrying members fail, and is unreachable only once every route did', () => race(async () => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     const { workspace: ws, added } = workspace([a]);
