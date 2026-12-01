@@ -76,6 +76,15 @@ describe('hook descriptors', () => {
       .toMatchObject({ field: 'hookSources', expected: 'capabilities.hooks set to true' });
   });
 
+  test('model sources load as written, need no hooks, and are refused where a hook source would be', () => {
+    const sources = [{ variable: 'MINE_HOME', path: 'config.toml' }, { path: '~/.mine/models.json' }];
+    expect(validateDescriptor(descriptor({ modelSources: sources }, false), 'mine.json', new Set(), tmpdir()).modelSources).toEqual(sources);
+    expect(refusal(descriptor({ modelSources: [{ path: '/etc/mine.toml' }] }))).toMatchObject({ field: 'modelSources[0].path' });
+    expect(refusal(descriptor({ modelSources: [{ variable: 'MINE_HOME', path: '../config.toml' }] }))).toMatchObject({ field: 'modelSources[0].path' });
+    expect(refusal(descriptor({ modelSources: [{ variable: 'OTHER_HOME', path: 'config.toml' }] }))).toMatchObject({ field: 'modelSources[0].variable' });
+    expect(refusal(descriptor({ modelSources: [{ variable: 'MINE_HOME', path: 'config.toml', format: 'events' }] }))).toMatchObject({ field: 'modelSources[0].format' });
+  });
+
   test('shared keys load as written and are refused where a share would be', () => {
     const loaded = validateDescriptor(descriptor({
       sharedKeys: [{ variable: 'MINE_HOME', path: 'state.json', home: '~/.mine.json', keys: ['servers', 'servers'] }],
