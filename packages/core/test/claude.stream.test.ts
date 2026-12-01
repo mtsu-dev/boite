@@ -822,6 +822,43 @@ describe('claude driver', () => {
     ]);
   });
 
+  test.each(['assistant', 'message_delta'])('the context meter uses the last main-model pass from %s', async (source) => {
+    const { client, threadId } = await openClaudeThread();
+    const first = { input_tokens: 3_000, cache_read_input_tokens: 530_000, cache_creation_input_tokens: 7_000, output_tokens: 100 };
+    const usage = {
+      input_tokens: 14_000, cache_read_input_tokens: 1_060_000, cache_creation_input_tokens: 16_000,
+      output_tokens: 450,
+      iterations: [
+        { type: 'message', ...first },
+        { type: 'advisor_message', input_tokens: 6_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 200 },
+        { type: 'message', input_tokens: 5_000, cache_read_input_tokens: 530_000, cache_creation_input_tokens: 9_000, output_tokens: 150 },
+        { type: 'compaction', input_tokens: 1_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 50 },
+      ],
+    };
+    scripted(() => undefined, (fake) => {
+      const sessionId = 'sess-multipass';
+      const id = 'msg_multipass';
+      fake.emit(init(sessionId));
+      if (source === 'message_delta') fake.emit(streamEvent(sessionId, { type: 'message_start', message: { id, usage: first } }));
+      fake.emit(sdk({
+        ...assistant(sessionId, []),
+        message: { id, content: [{ type: 'text', text: 'done' }], usage: source === 'assistant' ? usage : first },
+      }));
+      if (source === 'message_delta') {
+        fake.emit(streamEvent(sessionId, { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage }));
+        fake.emit(streamEvent(sessionId, { type: 'message_stop' }));
+      }
+      fake.emit(sdk({ ...success(sessionId), usage }));
+    });
+
+    expect(await runTurn(client, threadId, 'measure')).toBe('done');
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.context?.tokens).toBe(544_000);
+    expect(thread.turns.at(-1)?.usage).toMatchObject({
+      inputTokens: 14_000, cacheReadTokens: 1_060_000, cacheWriteTokens: 16_000, outputTokens: 450,
+    });
+  });
+
   test('a cleared conversation empties the context meter at once', async () => {
     const { client, threadId } = await openClaudeThread();
 

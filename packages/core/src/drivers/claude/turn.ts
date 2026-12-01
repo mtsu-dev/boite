@@ -18,6 +18,7 @@ import {
   errorSentence,
   FORBIDDEN,
   forbiddenReason,
+  lastMessageTokens,
   mapUsage,
   NOTHING_HELD,
   RejectedWindows,
@@ -433,6 +434,14 @@ export class ClaudeTurn extends TurnParts {
     this.ctx.context({ tokens: 0, window: this.#window ?? this.ctx.thread.context?.window ?? null });
   }
 
+  #noteContext(apiId: string, tokens: number | null): void {
+    if (tokens === null) return;
+    this.#contextTokens = tokens;
+    if (apiId === this.#measuredFor) return;
+    this.#measuredFor = apiId;
+    this.#addedChars = 0;
+  }
+
   #handleStream(event: StreamEvent): void {
     switch (event.type) {
       case 'message_start':
@@ -497,6 +506,8 @@ export class ClaudeTurn extends TurnParts {
         break;
       }
       case 'message_delta':
+        // The CLI can emit assistant snapshots before the final per-pass usage arrives.
+        this.#noteContext(this.#apiMessageId, lastMessageTokens(event.usage));
         // The CLI also synthesizes message_stop when a stream is interrupted.
         if (event.delta?.stop_reason) this.#attemptStart = null;
         break;
@@ -575,12 +586,7 @@ export class ClaudeTurn extends TurnParts {
       this.#apiModel = body?.model ?? null;
       this.#requestAt = Date.now();
     }
-    const carried = requestTokens(body?.usage);
-    if (carried !== null) this.#contextTokens = carried;
-    if (carried !== null && apiId !== this.#measuredFor) {
-      this.#measuredFor = apiId;
-      this.#addedChars = 0;
-    }
+    this.#noteContext(apiId, requestTokens(body?.usage));
     this.#addedChars += JSON.stringify(body?.content ?? '').length;
     this.#cacheLife = cacheLifeOf(body?.usage) ?? this.#cacheLife;
     for (const block of contentBlocks(body?.content)) {

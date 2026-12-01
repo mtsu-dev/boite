@@ -17,7 +17,9 @@ see the exact counts:
 - Compactions and Messages sent in this conversation.
 
 The numbers come from the agent itself: Boite never estimates them. The ring
-stays empty until the agent sends a first measurement. On a Claude thread,
+stays empty until the agent sends a first measurement. When Claude uses a
+server tool such as its advisor, the meter shows what the main model saw on its
+last pass. On a Claude thread,
 `/clear` empties it at once, a compaction lowers it at once to what Claude reports is left, and What the agent sees opens the system prompt
 and tool definitions of the last request, with an estimated size.
 

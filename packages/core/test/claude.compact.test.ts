@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { answerEach, assistant, calls, claudeThread, harness, init, queries, runTurn, scripted, sdk, success, toolResult, useClaudeHarness } from './fixtures/claude-query.ts';
+import { answerEach, assistant, calls, claudeThread, harness, init, queries, runTurn, scripted, sdk, streamEvent, success, toolResult, useClaudeHarness } from './fixtures/claude-query.ts';
 import { waitFor } from './harness.ts';
 import { STEP_HOOK_TIMEOUT_S } from '../src/drivers/claude/step.ts';
 import { ClaudeTurn } from '../src/drivers/claude/turn.ts';
@@ -230,7 +230,7 @@ const STEP_LIMIT = 200_000;
  * copy answer too. `preCompact`: after the second batch, the CLI's own
  * threshold is crossed and it runs `PreCompact(auto)` before compacting.
  */
-function stepTurn(plan: { first: number; second: number; preCompact?: boolean; copyResult?: object; resumedResult?: object }) {
+function stepTurn(plan: { first: number; second: number; secondFinalUsage?: object; preCompact?: boolean; copyResult?: object; resumedResult?: object }) {
   const hooks: { event: string; output: unknown }[] = [];
   scripted(() => undefined, (fake, prompt) => {
     const { options } = calls[queries.indexOf(fake)]!;
@@ -255,9 +255,17 @@ function stepTurn(plan: { first: number; second: number; preCompact?: boolean; c
       return output;
     };
     const batch = async (index: number, tokens: number): Promise<unknown> => {
+      const usage = { input_tokens: tokens, output_tokens: 10 };
+      const id = `msg_${index}`;
+      const finalUsage = index === 2 ? plan.secondFinalUsage : undefined;
+      if (finalUsage !== undefined) fake.emit(streamEvent('sess-main', { type: 'message_start', message: { id, usage } }));
       fake.emit(sdk({ type: 'assistant', session_id: 'sess-main', parent_tool_use_id: null, uuid: `call-${index}`,
-        message: { id: `msg_${index}`, role: 'assistant', model: 'claude-opus-5', usage: { input_tokens: tokens, output_tokens: 10 },
+        message: { id, role: 'assistant', model: 'claude-opus-5', usage,
           content: [{ type: 'tool_use', id: `tool-${index}`, name: 'Bash', input: { command: `echo ${index}` } }] } }));
+      if (finalUsage !== undefined) {
+        fake.emit(streamEvent('sess-main', { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: finalUsage }));
+        fake.emit(streamEvent('sess-main', { type: 'message_stop' }));
+      }
       fake.emit(sdk({ ...(toolResult('sess-main', `tool-${index}`, `${index}`) as object), uuid: `entry-${index}` }));
       return hook('PostToolBatch', { tool_calls: [{ tool_name: 'Bash', tool_input: { command: `echo ${index}` }, tool_use_id: `tool-${index}` }] });
     };
@@ -321,6 +329,27 @@ test('a tool batch past the limit swaps in the copy forked at a tool result, and
     expect(parts.some(part => part.type === 'error')).toBe(false);
     await waitFor(() => finished.length > 0);
     expect(finished).toEqual(['done']);
+  } finally { client.close(); }
+});
+
+test('advisor usage does not trigger a Claude step compaction below the limit', async () => {
+  const client = await harness.connect();
+  try {
+    const { threadId } = await stepThread(client);
+    const hooks = stepTurn({ first: 175_000, second: 200_500, secondFinalUsage: {
+      input_tokens: 401_000, output_tokens: 30,
+      iterations: [
+        { type: 'message', input_tokens: 200_500, output_tokens: 10 },
+        { type: 'advisor_message', input_tokens: 19_500, output_tokens: 10 },
+        { type: 'message', input_tokens: 181_000, output_tokens: 10 },
+      ],
+    } });
+    expect(await runTurn(client, threadId, 'work')).toBe('done');
+    expect(hooks).toEqual([
+      { event: 'PostToolBatch', output: {} },
+      { event: 'PostToolBatch', output: {} },
+    ]);
+    expect((await client.call('threads.get', { threadId })).sessionId).toBe('sess-main');
   } finally { client.close(); }
 });
 
