@@ -276,8 +276,14 @@ export async function publishInterruptedCheckoutRecoveries(core: Core, registere
   }
 }
 
+interface CheckoutPreparation {
+  branch: string;
+  head: string;
+  undo(cwd: string, git: CheckoutGit): Promise<void>;
+}
+
 /** Reclaims a clean directory only by rmdir, then asks Git to remove its obsolete registration. */
-export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit): Promise<CheckoutGitResult> {
+export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation): Promise<CheckoutGitResult> {
   if (!existsSync(path)) return git(['worktree', 'remove', path]);
   const admin = await checkoutAdmin(path);
   if (!admin) return failure(`cannot verify the Git directory of ${path}`);
@@ -297,6 +303,17 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
     core.journal.setSetting(key, move);
     const moved = await git(['worktree', 'move', path, staged]);
     if (moved.code !== 0) return moved;
+    if (preparation) {
+      // Check ownership again after moving out of the public path and before
+      // undoing any of the unpublished transfer's imported changes.
+      const local: CheckoutGit = (args, index) => git(['-C', staged, ...args], index);
+      const branch = await local(['symbolic-ref', '-q', 'HEAD']);
+      const current = await local(['rev-parse', '--verify', 'HEAD^{commit}']);
+      if (branch.code !== 0 || current.code !== 0 || branch.stdout.trim() !== preparation.branch || current.stdout.trim() !== preparation.head) {
+        return failure('the checkout changed branch or commit before import cleanup');
+      }
+      await preparation.undo(staged, local);
+    }
     const status = await git(statusArgs(staged));
     if (status.code !== 0) return status;
     if (status.stdout || status.stderr) return failure('the checkout has uncommitted files, including ignored files');

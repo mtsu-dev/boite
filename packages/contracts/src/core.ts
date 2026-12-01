@@ -68,6 +68,7 @@ export interface CoreInfo {
     botMove?: boolean;
     /** `agents.move.queue|cancel` and `AgentStatus.leaving`: a move asked while the bot works waits for its turn to end. */
     botMoveQueue?: boolean;
+    threadMachineMove?: boolean;
     /** `threads.listChanges`: a reconnect reads only the threads that changed while it was away. */
     listChanges?: boolean;
     /** `threads.listChanges` can return the full list in byte-bounded pages. */

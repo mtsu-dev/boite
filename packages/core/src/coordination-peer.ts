@@ -107,7 +107,7 @@ export class PeerDesk {
       if (rate.count > 120) return this.#signed({nonce: envelope.nonce, error: 'peer rate limit'}, 429, sealing);
     } catch { return new Response('invalid signed message', { status: 403 }); }
     const groupOnly = envelope.operation === 'group.sync' || envelope.operation === 'group.push' || envelope.operation === 'contact.route' || envelope.operation === 'contact.hand'
-      || envelope.operation === 'thread.start' || envelope.operation === 'project.add' || envelope.operation.startsWith('delegation.') || envelope.operation.startsWith('setting.') || envelope.operation.startsWith('bot.') || envelope.operation.startsWith('team.'); // the group's own: sealed, from a member
+      || envelope.operation.startsWith('thread.') || envelope.operation === 'project.add' || envelope.operation.startsWith('delegation.') || envelope.operation.startsWith('setting.') || envelope.operation.startsWith('bot.') || envelope.operation.startsWith('team.'); // the group's own: sealed, from a member
     if (this.#core.group.removedPeer(peer.coreId) !== null && (groupOnly || !this.#side.trusted().some(p => p.coreId === peer.coreId))) {
       return this.#signed({ nonce: envelope.nonce, error: 'this machine was removed from the group', gone: true }, 410, sealing);
     }
@@ -133,6 +133,7 @@ export class PeerDesk {
         if (!contact && envelope.operation.startsWith('contact.') && envelope.operation !== 'contact.route' && envelope.operation !== 'contact.hand') throw refused('operation: only a contact sends contact operations');
         if (!member && envelope.operation.startsWith('relay.')) throw refused('operation: only a machine of this core\'s group relays for a contact');
         if (!member && envelope.operation === 'thread.start') throw refused('operation: only a machine of this core\'s group starts threads here');
+        if (!member && envelope.operation === 'thread.move') throw refused('operation: only a machine of this core\'s group moves threads here');
         if (!member && envelope.operation === 'project.add') throw refused('operation: only a machine of this core\'s group adds projects here');
         if (!member && envelope.operation.startsWith('delegation.')) throw refused('operation: only a machine of this core\'s group reads its models or runs subagents here');
         if (!member && envelope.operation.startsWith('setting.')) throw refused('operation: only a machine of this core\'s group reads or announces its settings');
@@ -173,6 +174,7 @@ export class PeerDesk {
           if (!as || (relayed.grants.length === 0 && !byRelation)) throw refused('nothing of this machine is opened to that contact any more');
           result = await this.contact(as, relay?.operation as string, relay?.payload, true, request.signal);
         } else if (envelope.operation === 'thread.start') result = await this.#core.threads.spawns.startFor(currentPeer, envelope.payload);
+        else if (envelope.operation === 'thread.move') result = await this.#core.threads.machineMoves.receiver.receive(currentPeer, envelope.payload);
         else if (envelope.operation === 'project.add') result = this.#core.threads.spawns.addFor(envelope.payload);
         else if (envelope.operation === 'delegation.catalog') result = await this.#core.threads.spawns.catalogFor(envelope.payload);
         else if (envelope.operation.startsWith('delegation.')) result = await this.#core.delegation.remote.peer(currentPeer, envelope.operation, envelope.payload);

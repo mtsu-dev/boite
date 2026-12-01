@@ -1,0 +1,63 @@
+import { machineMoveLocks, type ThreadId, type ThreadMoveMachine, type ThreadSummary } from '@boite/contracts';
+import { Closing } from './closing.svelte';
+import { confirm } from './confirm.svelte';
+import { errorText } from './errors';
+import { focusedElement, restoreFocus } from './focus';
+import type { Store } from './store.svelte';
+import { fill, strings } from './strings';
+import { canMove } from './thread-move.svelte';
+
+export function canMoveToMachine(store: Store, thread: ThreadSummary): boolean {
+  return store.owner && store.core?.features?.threadMachineMove === true && !!store.group
+    && canMove(thread) && !thread.teamId && !thread.councilId && !machineMoveLocks(thread.machineMove);
+}
+
+class MachineMovePicker {
+  readonly popover = new Closing();
+  request = $state.raw<{ store: Store; threadId: ThreadId; trigger: HTMLElement | null } | null>(null);
+  targets = $state.raw<ThreadMoveMachine[]>([]);
+  loading = $state(false);
+  error = $state('');
+
+  async open(store: Store, threadId: ThreadId, trigger = focusedElement()): Promise<void> {
+    const client = store.client;
+    if (!client || !store.owner) return;
+    const request = { store, threadId, trigger };
+    this.request = request;
+    this.targets = [];
+    this.error = '';
+    this.loading = true;
+    this.popover.show();
+    try {
+      const targets = await client.call('threads.moveMachines', { threadId });
+      if (this.request === request && store.client === client) this.targets = targets;
+    } catch (error) {
+      if (this.request === request) this.error = errorText(error);
+    } finally {
+      if (this.request === request) this.loading = false;
+    }
+  }
+
+  close(refocus = false): void {
+    const trigger = this.request?.trigger ?? null;
+    this.request = null;
+    this.popover.hide();
+    if (refocus) restoreFocus(trigger);
+  }
+
+  async pick(target: ThreadMoveMachine): Promise<void> {
+    const request = this.request;
+    if (!request) return;
+    this.close();
+    const labels = strings.threadMove.machine;
+    if (!await confirm.ask({
+      title: fill(labels.confirmTitle, { machine: target.machine }),
+      body: labels.confirmBody,
+      confirmLabel: labels.confirm,
+      cancelLabel: strings.common.cancel,
+    })) return;
+    await request.store.moveToMachine(request.threadId, target.coreId, target.projectId);
+  }
+}
+
+export const machineMovePicker = new MachineMovePicker();

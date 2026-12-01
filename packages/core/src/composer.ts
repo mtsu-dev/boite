@@ -208,7 +208,13 @@ export class Composer {
         }
       }
     }
-    const record = this.#atomic(() => this.storage.save(params.section, params.id, value, connection, returnsRecord ? connection.id : undefined));
+    const newMessage = params.section === 'inputs' && value?.input.queued.some(item => !current.value?.input.queued.some(previous => previous.id === item.id));
+    if (newMessage || (params.section === 'inputs' && params.sendNow)) this.#core.threads.machineMoves.assertWritable(params.id);
+    const record = this.#atomic(() => {
+      const saved = this.storage.save(params.section, params.id, value, connection, returnsRecord ? connection.id : undefined);
+      if (newMessage) this.#core.threads.machineMoves.cancelForInput(params.id);
+      return saved;
+    });
     if (params.section === 'inputs') {
       if (!record.value?.input.queued.length) { this.#boundaries.delete(params.id); this.#forced.delete(params.id); }
       else if (params.sendNow) this.#forced.set(params.id, record.value.input.queued[0]!.id);

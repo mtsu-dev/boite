@@ -78,6 +78,7 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
   ] };
   const steering = runner.beginSteering(threadId, handle);
   if (!steering) return { accepted: false };
+  threads.machineMoves.cancelForInput(threadId);
   let published = false;
   const publish = (): void => {
     if (published || steering.signal.aborted) return;

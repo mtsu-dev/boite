@@ -14,6 +14,7 @@ export const USAGE = `usage: boite <command> [args] [--json]
   thread move <project>          move this thread to another project (name,
                                  id or folder) when this turn ends
   thread new <project> <brief>   start a thread and receive its first answer
+  thread propose-move <reason>   ask the owner to move this thread to another machine
                                  (--worktree, --title <title>, --core <url> in a terminal).
                                  Agents use --machine <name> with owner permission.
                                  Mochis use <machine>/<project> for entrusted projects.

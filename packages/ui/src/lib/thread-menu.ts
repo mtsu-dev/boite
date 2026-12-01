@@ -1,5 +1,5 @@
-import { Archive, ArrowRightLeft, CircleCheck, Copy, Download, FolderInput, GitPullRequest, MessageSquare, PencilLine, Pin, PinOff, Sparkles, Trash2, X } from '@lucide/svelte';
-import type { ThreadSummary } from '@boite/contracts';
+import { Archive, ArrowRightLeft, CircleCheck, Copy, Download, FolderInput, GitPullRequest, Laptop, MessageSquare, PencilLine, Pin, PinOff, Sparkles, Trash2, X } from '@lucide/svelte';
+import { machineMoveLocks, type ThreadSummary } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { separator, type MenuItem } from './menu';
 import { markDone, markDoneBlocker } from './recent.svelte';
@@ -10,6 +10,7 @@ import { entrustItems, pickEntrustItem } from './thread-entrust';
 import { workspace } from './workspace.svelte';
 import { strings } from './strings';
 import { openThreadExport } from './thread-export-request.svelte';
+import { canMoveToMachine, machineMovePicker } from './thread-machine-move.svelte';
 
 interface ThreadMenuOptions {
   /** Rows can open their thread; the header is already there. */
@@ -68,6 +69,7 @@ function manageParts(store: Store, thread: ThreadSummary, options: ThreadMenuOpt
  * which is a row on the first level instead. A phone folds it too, in its sheet.
  */
 export function threadToolItems(store: Store, thread: ThreadSummary, options: ThreadMenuOptions = {}): MenuItem[] {
+  if (machineMoveLocks(thread.machineMove)) return [];
   const { name, rows } = manageParts(store, thread, options);
   if (rows.filter(item => !item.separator).length < 2) return [];
   // The way back names the level it stands on (`BackRow.svelte`), as every second level does.
@@ -91,11 +93,16 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
   // or moves it, and deleting it is what leaving does anyway.
   const kept = !thread.incognito;
   const own = options.tools ?? [];
+  const opening: MenuItem[] = options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }, separator('sep-open')];
+  const canExport = Boolean(options.exportConversation && !thread.councilId);
+  if (machineMoveLocks(thread.machineMove)) return [
+    ...opening, ...own, ...(canExport ? [threadExportItem()] : []),
+    { id: 'copy-thread-id', label: strings.sidebar.copyThreadId, glyph: Copy },
+  ];
   const group = threadToolItems(store, thread, options);
   const loose = group.length ? [] : manageParts(store, thread, options).rows;
   const retitling = store.retitling.includes(thread.id);
-  const opening: MenuItem[] = options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }, separator('sep-open')];
-  const canExport = Boolean(options.exportConversation && !thread.councilId);
+  const movesToMachine = canMoveToMachine(store, thread);
   const items: MenuItem[] = [
     ...opening,
     ...own,
@@ -113,7 +120,8 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
       ...(options.showDone ? [doneItem(store, thread)] : []),
       { id: 'archive', label: strings.sidebar.archive, glyph: Archive }
     ] : []),
-    ...(group.length || loose.length ? [separator('sep-tools')] : []),
+    ...(group.length || loose.length || movesToMachine ? [separator('sep-tools')] : []),
+    ...(movesToMachine ? [{ id: 'move-machine', label: strings.threadMove.machine.menu, glyph: Laptop }] : []),
     // A transfer sign: the group moves the thread or hands it over, it sets nothing.
     ...(group.length ? [{ id: 'more', label: group[0]!.label, glyph: ArrowRightLeft, submenu: true, hint: '›', items: group }] : loose)
   ];
@@ -143,6 +151,7 @@ export function pickThreadAction(store: Store, thread: ThreadSummary, action: st
     case 'rename': view.rename(); return true;
     case 'retitle': void store.retitle(thread.id); return true;
     case 'copy-thread-id': void store.copy(thread.id); return true;
+    case 'move-machine': void machineMovePicker.open(store, thread.id, view.anchor?.() ?? undefined); return true;
     case 'export-thread': if (!thread.councilId) openThreadExport(store, thread); return true;
     case 'copy': void store.copy(thread.cwd); return true;
     case 'pr': view.refreshPr?.(); return true;

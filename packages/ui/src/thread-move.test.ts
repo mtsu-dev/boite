@@ -364,3 +364,33 @@ test('a move back to where the thread was takes the pending notice away', async 
   await waitFor(() => document.querySelector('[data-testid=move-pending]') === null);
   expect(store.openThread?.moveNote ?? null).toBeNull();
 });
+
+test('a move to Builder leaves the source read-only and opens the new conversation on Builder', async () => {
+  await mountOnFake('/?fake=1&machines=1&open=recent');
+  await waitFor(() => workspace.machines.some(machine => machine.label === 'Builder' && !!machine.store.group));
+  const builder = workspace.machines.find(machine => machine.label === 'Builder')!.store;
+  await builder.client!.call('settings.set', { groupThreads: true });
+  await workspace.select(store, 't-trace');
+
+  query<HTMLButtonElement>('[data-testid=thread-menu-trigger]').click();
+  const moveItem = '[data-testid=thread-menu-trigger-menu] [data-value=move-machine]';
+  await waitFor(() => document.querySelector(moveItem) !== null);
+  query<HTMLButtonElement>(moveItem).click();
+  const target = '[data-testid=move-machine-menu] [data-row]';
+  await waitFor(() => document.querySelector(target) !== null);
+  expect(query(target).textContent).toContain('Builder');
+  query<HTMLButtonElement>(target).click();
+  await waitFor(() => document.querySelector('[data-testid=confirm-ok]') !== null);
+  query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+
+  const receipt = '[data-testid=thread-machine-move][data-status=moved]';
+  await waitFor(() => document.querySelector(receipt) !== null);
+  expect(document.querySelector('[aria-label="Message Echo"]')).toBeNull();
+  const move = store.openThread?.machineMove;
+  if (move?.status !== 'moved') throw Error('missing destination thread');
+  // Builder already has a fixture with the old ID. The receipt opens the new one.
+  expect(builder.threads.some(thread => thread.id === 't-trace')).toBe(true);
+  query<HTMLButtonElement>(`${receipt} button`).click();
+  await waitFor(() => workspace.active === builder && builder.openThread?.id === move.thread.threadId);
+  expect(builder.openThread?.title).toBe('Finish the trace tab');
+});

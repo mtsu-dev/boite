@@ -81,6 +81,7 @@ import { capabilityMethods, threadStatsMethods } from './fake-client/capabilitie
 import { agentShapeMethods } from './fake-client/agent-shape';
 import { deleteExpiredDoneThreads, purgeDeletedThreads, threadMethods } from './fake-client/threads';
 import { threadMoveMethods } from './fake-client/thread-move';
+import { fakeMachineMoveMethods } from './fake-client/thread-machine-move';
 import { spawnMethods } from './fake-client/spawn';
 import { todoMethods } from './fake-client/todos';
 import { workdirMethods } from './fake-client/workdir';
@@ -684,6 +685,7 @@ export class FakeClient implements ObservableClient {
       ...forkReturnMethods(ctx),
       ...journalInspectionMethods(ctx),
       ...threadMoveMethods(ctx),
+      ...fakeMachineMoveMethods(ctx),
       ...spawnMethods(ctx, threads['threads.create'], projects['projects.add']),
       ...activityMethods(ctx),
       ...requestMethods(ctx),

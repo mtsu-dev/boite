@@ -1,0 +1,368 @@
+import { afterEach, expect, test } from 'bun:test';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { deviceAdmitInput } from '@boite/contracts';
+import { connect } from '../src/client.ts';
+import { DraftReservationLedger, type DraftOwnership } from '../src/threads/draft-reservation-ledger.ts';
+import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
+
+const cores: TestCore[] = [];
+const directories: string[] = [];
+afterEach(async () => {
+  for (const core of cores.splice(0)) await core.stop();
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+async function group(dataDir?: string) {
+  const source = await startTestCore({ dataDir });
+  cores.push(source);
+  const destination = await startTestCore();
+  cores.push(destination);
+  const owner = await source.connect();
+  const remoteOwner = await destination.connect();
+  await source.core.group.create('Test workspaces');
+  await destination.core.group.join((await source.core.group.invite()).invite);
+  const coreId = destination.core.coordination.card().coreId;
+  await waitFor(() => source.core.group.peers().some(peer => peer.coreId === coreId));
+  await remoteOwner.call('settings.set', { groupThreads: true });
+  const account = source.core.accounts.list().find(item => item.providerId === 'echo')!;
+  return { source, destination, owner, remoteOwner, coreId, account };
+}
+
+function git(cwd: string, ...args: string[]) {
+  const result = Bun.spawnSync(['git', ...args], { cwd, env: {
+    ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@boite.invalid',
+    GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@boite.invalid',
+  } });
+  if (!result.success) throw new Error(result.stderr.toString());
+  return result.stdout.toString();
+}
+
+async function repositories(dataDir?: string) {
+  const pair = await group(dataDir);
+  const { source, destination, owner, remoteOwner, account } = pair;
+  const here = join(source.dataDir, 'field-guide');
+  const there = join(destination.dataDir, 'guide-clone');
+  mkdirSync(here);
+  git(here, 'init', '-q');
+  writeFileSync(join(here, 'guide.txt'), 'base\n');
+  writeFileSync(join(here, 'keep-local.txt'), 'Keep the file outside the index.\n');
+  git(here, 'add', '.');
+  git(here, 'commit', '-qm', 'Initial guide');
+  git(destination.dataDir, 'clone', '-q', here, there);
+  // Both are local fixture clones. Their configured remote identifies the same upstream.
+  git(here, 'remote', 'add', 'origin', 'https://example.invalid/fixture/guide.git');
+  git(there, 'remote', 'set-url', 'origin', 'git@example.invalid:fixture/guide');
+  const project = await owner.call('projects.add', { path: here, name: 'Field guide' });
+  const target = await remoteOwner.call('projects.add', { path: there, name: 'Guide clone' });
+  const thread = await owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Update the guide', worktree: {} });
+  return { ...pair, here, there, project, target, thread, move: { threadId: thread.id, coreId: pair.coreId, projectId: target.id } };
+}
+
+test('a group thread carries its commits, staged and unstaged files, and recent conversation to a new thread', async () => {
+  const { source, destination, owner, remoteOwner, coreId, here, project, target, thread, move } = await repositories();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'committed\n');
+  git(thread.cwd, 'commit', '-qam', 'Local guide work');
+  const head = git(thread.cwd, 'rev-parse', 'HEAD').trim();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'staged\n');
+  git(thread.cwd, 'add', 'guide.txt');
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'unstaged\n');
+  git(thread.cwd, 'rm', '--cached', 'keep-local.txt');
+  writeFileSync(join(thread.cwd, 'sample.bin'), Buffer.from([0, 7, 255]));
+  const sample = Buffer.concat(Array.from({ length: 8192 }, (_, index) => createHash('sha256').update(String(index)).digest()));
+  writeFileSync(join(thread.cwd, 'scan.bin'), sample);
+  const first = await owner.call('turns.start', { threadId: thread.id, prompt: 'Remember the blue notebook.' });
+  await waitFor(() => source.core.journal.getTurn(first.id)?.status === 'done');
+
+  expect(await owner.call('threads.moveMachines', { threadId: thread.id })).toContainEqual(expect.objectContaining({ coreId, projectId: target.id }));
+  let gitBytes = 0, requestBytes = 0, requests = 0;
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  source.core.coordination.request = (peer, operation, payload) => {
+    if (operation === 'thread.move') {
+      requests++;
+      requestBytes += Buffer.byteLength(JSON.stringify(payload));
+      const { phase, data } = payload as { phase: string; data?: string };
+      if (phase === 'chunk' && data) gitBytes += Buffer.from(data, 'base64').length;
+    }
+    return request(peer, operation, payload);
+  };
+  const started = performance.now();
+  const moved = await owner.call('threads.moveToMachine', move);
+  if (process.env.BOITE_MEASURE_THREAD_MOVE === '1') console.log(JSON.stringify({ ms: performance.now() - started, gitBytes, requestBytes, requests, restoredBinaryBytes: sample.length }));
+  if (moved.machineMove?.status !== 'moved') throw Error(`missing destination link: ${JSON.stringify(moved.machineMove)}`);
+  const arrived = await remoteOwner.call('threads.get', { threadId: moved.machineMove.thread.threadId });
+  expect(arrived).toMatchObject({ providerId: 'echo', model: thread.model, sessionId: null, archived: false });
+  expect(git(arrived.cwd, 'rev-parse', 'HEAD').trim()).toBe(head);
+  expect(git(arrived.cwd, 'show', ':guide.txt')).toBe('staged\n');
+  expect(readFileSync(join(arrived.cwd, 'guide.txt'), 'utf8')).toBe('unstaged\n');
+  expect(readFileSync(join(arrived.cwd, 'keep-local.txt'), 'utf8')).toBe('Keep the file outside the index.\n');
+  expect(readFileSync(join(arrived.cwd, 'sample.bin'))).toEqual(Buffer.from([0, 7, 255]));
+  expect(readFileSync(join(arrived.cwd, 'scan.bin'))).toEqual(sample);
+  expect(git(arrived.cwd, 'status', '--short')).toBe(git(thread.cwd, 'status', '--short'));
+  expect(arrived.messages.some(message => message.role === 'user' && message.parts.some(part => part.type === 'text' && part.text.includes('blue notebook')))).toBe(true);
+  expect(destination.core.journal.listTurns(arrived.id).every(turn => turn.usage === null)).toBe(true);
+  expect(await thrown(owner.call('turns.start', { threadId: thread.id, prompt: 'Another live copy' }))).toThrow(/moved/i);
+
+  const next = await remoteOwner.call('turns.start', { threadId: arrived.id, prompt: 'Continue the guide.' });
+  await waitFor(() => destination.core.journal.getTurn(next.id)?.status === 'done');
+  const continued = destination.core.journal.listMessages(arrived.id).filter(message => message.turnId === next.id && message.role === 'assistant');
+  expect(continued.flatMap(message => message.parts.filter(part => part.type === 'text').map(part => part.text)).join(' ')).toContain('blue notebook');
+
+  await owner.call('settings.set', { groupThreads: true });
+  // The receiving checkout already knows the moved commit and has advanced past it.
+  git(here, 'merge', '--ff-only', head);
+  writeFileSync(join(here, 'extra.txt'), 'Later default branch work.\n');
+  git(here, 'add', 'extra.txt');
+  git(here, 'commit', '-qm', 'Advance the default branch');
+  git(arrived.cwd, 'fetch', here, 'HEAD');
+  const returned = await remoteOwner.call('threads.moveToMachine', { threadId: arrived.id, coreId: source.core.coordination.card().coreId, projectId: project.id });
+  if (returned.machineMove?.status !== 'moved') throw Error(JSON.stringify(returned.machineMove));
+  const back = await owner.call('threads.get', { threadId: returned.machineMove.thread.threadId });
+  expect(back.branch).not.toBe(thread.branch);
+  expect(git(back.cwd, 'rev-parse', 'HEAD').trim()).toBe(head);
+  expect(git(back.cwd, 'status', '--short')).toBe(git(thread.cwd, 'status', '--short'));
+});
+
+async function folders() {
+  const pair = await group();
+  const add = async (core: TestCore, owner: Awaited<ReturnType<TestCore['connect']>>) => {
+    const path = join(core.dataDir, 'field-guide');
+    mkdirSync(path);
+    return owner.call('projects.add', { path, name: 'Field guide' });
+  };
+  const project = await add(pair.source, pair.owner);
+  const target = await add(pair.destination, pair.remoteOwner);
+  const thread = await pair.owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: pair.account.id, title: 'Update the guide' });
+  return { ...pair, project, target, thread, move: { threadId: thread.id, coreId: pair.coreId, projectId: target.id } };
+}
+
+test('only the owner picks a machine, and sending while a move waits cancels it', async () => {
+  const { source, destination, owner, remoteOwner, thread, target, move } = await folders();
+  await owner.call('threads.subscribe', { threadId: thread.id });
+  const agent = await connect(source.url, source.core.agents.tokenFor(thread.id));
+  try {
+    await agent.call('agent.proposeMachineMove', { threadId: thread.id, reason: 'Finish the guide overnight.' });
+    expect(await owner.call('threads.get', { threadId: thread.id })).toMatchObject({ machineMove: { status: 'proposed', reason: 'Finish the guide overnight.' } });
+    expect(await thrown(agent.call('threads.moveToMachine', move))).toThrow();
+    expect(await thrown(agent.call('agent.proposeMachineMove', { threadId: 'thr_other', reason: 'Move somebody else' }))).toThrow();
+  } finally { agent.close(); }
+  const hold = async () => {
+    const requested = owner.next('permission.requested', card => card.threadId === thread.id);
+    await owner.call('turns.start', { threadId: thread.id, prompt: '[permission]' });
+    return requested;
+  };
+  const first = await hold();
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'waiting' } });
+  await owner.call('composer.enqueue', { threadId: thread.id, prompt: 'Keep working here.', clientRequestId: 'continue-here' });
+  expect((await owner.call('threads.get', { threadId: thread.id })).machineMove).toBeNull();
+  await owner.call('permissions.answer', { requestId: first.id, decision: 'allow' });
+  await waitFor(() => source.core.journal.listTurns(thread.id).length === 2 && !source.core.threads.isBusy(thread.id));
+  expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
+
+  const second = await hold();
+  const { url } = await source.core.group.clients.addDevice();
+  const grant = new URL(url).searchParams.get('grant')!;
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const key = publicKey.export({ format: 'jwk' }).x!;
+  const sig = sign(null, Buffer.from(deviceAdmitInput(grant, key)), privateKey).toString('base64url');
+  const phone = await connect(source.url, '', { grant, device: { publicKey: key, sig }, client: { name: 'pwa', version: 'test' } });
+  expect(await phone.call('threads.moveMachines', { threadId: thread.id })).toMatchObject([{ coreId: move.coreId, projectId: target.id }]);
+  expect(await phone.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'waiting' } });
+  const updated = owner.next('thread.updated', row => row.id === thread.id && row.machineMove?.status === 'moved');
+  await owner.call('permissions.answer', { requestId: second.id, decision: 'allow' });
+  const { machineMove } = await updated;
+  if (machineMove?.status !== 'moved') throw Error('missing destination');
+  expect(await remoteOwner.call('threads.get', { threadId: machineMove.thread.threadId })).toMatchObject({ cwd: target.path, branch: null });
+  phone.close();
+});
+
+test('a refusal leaves the source usable, and a lost activation reply keeps it locked without duplicating the destination', async () => {
+  const { source, owner, remoteOwner, target, thread, move } = await folders();
+  await remoteOwner.call('settings.set', { groupThreads: false });
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+  const continued = await owner.call('turns.start', { threadId: thread.id, prompt: 'Continue here after refusal.' });
+  await waitFor(() => source.core.journal.getTurn(continued.id)?.status === 'done');
+  await remoteOwner.call('settings.set', { groupThreads: true });
+
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  let fail = true;
+  source.core.coordination.request = async (peer, operation, payload) => {
+    const answer = await request(peer, operation, payload);
+    if (fail && operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
+      fail = false;
+      throw new Error('test: activation reply lost');
+    }
+    return answer;
+  };
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'confirming' } });
+  expect(await thrown(owner.call('turns.start', { threadId: thread.id, prompt: 'Must stay locked' }))).toThrow(/moving/);
+  const [arrived] = await remoteOwner.call('threads.list', { projectId: target.id });
+  expect(arrived).toBeDefined();
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'moved', thread: { threadId: arrived!.id } } });
+  expect(await remoteOwner.call('threads.list', { projectId: target.id })).toHaveLength(1);
+});
+
+test('a restarted source replaces a prepared copy with its current checkout', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'boite-move-restart-'));
+  directories.push(dataDir);
+  const { source, owner, remoteOwner, thread, target, move } = await repositories(dataDir);
+  const port = Number(new URL(source.url).port);
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'Before the restart.\n');
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  let markPrepared!: () => void;
+  const prepared = new Promise<void>(resolve => { markPrepared = resolve; });
+  let release!: () => void;
+  const stopped = new Promise<void>(resolve => { release = resolve; });
+  source.core.coordination.request = async (peer, operation, payload) => {
+    const reply = await request(peer, operation, payload);
+    if (operation === 'thread.move' && (payload as { phase: string }).phase === 'prepare') {
+      markPrepared();
+      await stopped;
+    }
+    return reply;
+  };
+  const sending = owner.call('threads.moveToMachine', move).catch(() => undefined);
+  try {
+    await prepared;
+    await source.core.drain();
+  } finally { release(); }
+  await source.stop();
+  await sending;
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'After the restart.\n');
+  const restarted = await startTestCore({ port, dataDir });
+  cores.push(restarted);
+  await waitFor(() => restarted.core.group.peers().some(peer => peer.coreId === move.coreId));
+  await restarted.core.threads.machineMoves.recover();
+  const [arrived] = await remoteOwner.call('threads.list', { projectId: target.id });
+  expect(arrived).toBeDefined();
+  expect(readFileSync(join(arrived!.cwd, 'guide.txt'), 'utf8')).toBe('After the restart.\n');
+  expect(restarted.core.threads.machineMoves.state(thread.id)).toMatchObject({ status: 'moved', thread: { threadId: arrived!.id } });
+});
+
+test('a move leaves a source with an in-progress message edit available', async () => {
+  const { source, destination, owner, thread, target, move } = await folders();
+  const turn = await owner.call('turns.start', { threadId: thread.id, prompt: 'A message to edit.' });
+  await waitFor(() => source.core.journal.getTurn(turn.id)?.status === 'done');
+  const message = source.core.journal.listMessages(thread.id).find(row => row.role === 'user')!;
+  const checkpoint = source.core.threads.codeCheckpoints;
+  const rewind = checkpoint.rewind.bind(checkpoint);
+  let markEditing!: () => void;
+  const editing = new Promise<void>(resolve => { markEditing = resolve; });
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  checkpoint.rewind = async (...args) => { markEditing(); await ready; return rewind(...args); };
+  const secondWindow = await source.connect();
+  const edit = owner.call('threads.rewind', { threadId: thread.id, messageId: message.id });
+  try {
+    await editing;
+    expect(await secondWindow.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed', reason: expect.stringMatching(/message edit/) } });
+  } finally { release(); }
+  await edit;
+  expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
+  expect(source.core.journal.getMessage(message.id)).toBeNull();
+});
+
+test('discarding an imported worktree removes the transferred changes and preserves unrelated destination files', async () => {
+  const { source, destination, owner, remoteOwner, there, thread, target, move } = await repositories();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'Staged guide.\n');
+  git(thread.cwd, 'add', 'guide.txt');
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'Unstaged guide.\n');
+  writeFileSync(join(thread.cwd, 'untracked.txt'), 'Untracked guide.\n');
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  const worktree = () => git(there, 'worktree', 'list', '--porcelain').split('\n')
+    .find(line => line.startsWith('worktree ') && line.slice(9) !== there)?.slice(9);
+  let keepFile = false;
+  let preparedPath: string | undefined;
+  source.core.coordination.request = async (peer, operation, payload) => {
+    if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
+      preparedPath = worktree();
+      if (!preparedPath) throw Error('transfer did not prepare a checkout');
+      if (keepFile) writeFileSync(join(preparedPath, 'destination.txt'), 'Keep the destination file.\n');
+      await remoteOwner.call('settings.set', { groupThreads: false });
+    }
+    return request(peer, operation, payload);
+  };
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+  await waitFor(() => worktree() === undefined);
+  expect(existsSync(preparedPath!)).toBe(false);
+  expect(readFileSync(join(thread.cwd, 'guide.txt'), 'utf8')).toBe('Unstaged guide.\n');
+
+  keepFile = true;
+  await remoteOwner.call('settings.set', { groupThreads: true });
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+  await waitFor(() => !!preparedPath && existsSync(join(preparedPath, 'destination.txt')) && !existsSync(join(preparedPath, 'untracked.txt')));
+  expect(readFileSync(join(preparedPath!, 'destination.txt'), 'utf8')).toBe('Keep the destination file.\n');
+  expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
+});
+
+test('interrupted rollback never reverses the same import twice', async () => {
+  const { source, destination, owner, remoteOwner, there, thread, move } = await repositories();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'Imported change.\n');
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  const history = new DraftReservationLedger(destination.core);
+  const set = destination.core.journal.setSetting.bind(destination.core.journal);
+  const run = destination.core.worktrees.git.bind(destination.core.worktrees);
+  let rollback = 0;
+  let interrupted = false;
+  destination.core.worktrees.git = (...args) => {
+    if (args[2].includes('--reverse')) rollback++;
+    return run(...args);
+  };
+  destination.core.journal.setSetting = (key, value) => {
+    if (rollback === 1 && !interrupted && key === 'draftReservationOwnership'
+      && (value as DraftOwnership[])[0]?.imported?.patches.length === 0) {
+      interrupted = true;
+      throw Error('test: lost the checkpoint immediately after reversing the import');
+    }
+    return set(key, value);
+  };
+  source.core.coordination.request = async (peer, operation, payload) => {
+    if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
+      await remoteOwner.call('settings.set', { groupThreads: false });
+    }
+    return request(peer, operation, payload);
+  };
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+  const [reservation] = history.list();
+  expect(reservation?.imported?.patches).toHaveLength(1);
+  await waitFor(() => interrupted && existsSync(reservation!.path));
+  expect(readFileSync(join(reservation!.path, 'guide.txt'), 'utf8')).toBe('base\n');
+  await history.recover();
+  expect(rollback).toBe(1);
+  expect(history.list()).toHaveLength(0);
+  expect(git(there, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+});
+
+test('a checkout taken over after the cleanup starts keeps its new branch and files', async () => {
+  const { source, destination, owner, remoteOwner, there, thread, move } = await repositories();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'Keep the imported file on this branch.\n');
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  const run = destination.core.worktrees.git.bind(destination.core.worktrees);
+  let preparedPath = '';
+  let switched = false;
+  let checkedBranch = false;
+  destination.core.worktrees.git = async (...args) => {
+    const result = await run(...args);
+    const [, cwd, command] = args;
+    if (!switched && preparedPath && cwd === there && command[0] === 'worktree' && command[1] === 'list') {
+      switched = true;
+      git(preparedPath, 'switch', '-qc', 'local-save');
+    }
+    if (switched && command.includes('symbolic-ref') && result.stdout.trim() === 'refs/heads/local-save') checkedBranch = true;
+    return result;
+  };
+  source.core.coordination.request = async (peer, operation, payload) => {
+    if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
+      preparedPath = new DraftReservationLedger(destination.core).list()[0]!.path;
+      await remoteOwner.call('settings.set', { groupThreads: false });
+    }
+    return request(peer, operation, payload);
+  };
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+  await waitFor(() => checkedBranch && existsSync(preparedPath));
+  expect(git(preparedPath, 'branch', '--show-current').trim()).toBe('local-save');
+  expect(readFileSync(join(preparedPath, 'guide.txt'), 'utf8')).toBe('Keep the imported file on this branch.\n');
+});

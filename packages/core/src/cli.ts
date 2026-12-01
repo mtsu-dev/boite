@@ -309,7 +309,13 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     },
     projects: async () => { await (await families()).projectsCommand(client, caller, threadId, parsed, io.cwd, print); },
     thread: async () => {
-      const action = want(0, 'move or new');
+      const action = want(0, 'move, propose-move or new');
+      if (action === 'propose-move') {
+        const reason = requiredText(rest, 1, 'thread propose-move needs a reason');
+        const proposal = await client.call('agent.proposeMachineMove', { threadId, reason });
+        print(['Move proposed. The owner chooses the destination in the thread.'], proposal);
+        return;
+      }
       if (action === 'new' && caller === 'owner') {
         if (parsed.machine !== undefined) throw new Usage('thread new --machine is for an agent in a thread; from a terminal, reach that machine with --core');
         // From a terminal the brief is the user's own prompt, not an agent's.

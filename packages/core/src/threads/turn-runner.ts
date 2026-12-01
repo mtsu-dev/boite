@@ -248,6 +248,8 @@ export class TurnRunner {
     }
     if (next.archived) releaseThread(threadId);
     this.#core.bus.emit('thread.updated', withLoad(this.#core, next));
+    await this.threads.machineMoves.applyWaiting(threadId);
+    if (this.threads.machineMoves.blocked(threadId)) return;
     // A move the agent asked for during the turn happens now that no process
     // works in the old folder, before any wake or held answer starts the next.
     await this.threads.moves.applyWaiting(threadId);

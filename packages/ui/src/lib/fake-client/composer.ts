@@ -6,6 +6,7 @@ import {
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
+import { assertFakeMachineWritable, cancelFakeMachineMoveForInput } from './thread-machine-move';
 import { refusal } from './shared';
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -346,7 +347,11 @@ export function composerMethods(ctx: FakeContext, methods: () => FakeMethods): P
           }
         }
       }
+      const thread = params.section === 'inputs' ? ctx.threads.get(params.id) : undefined;
+      const newMessage = value?.input.queued.some(item => !existing.value?.input.queued.some(previous => previous.id === item.id));
+      if (thread && (newMessage || params.sendNow)) assertFakeMachineWritable(thread);
       const record = state.write(params.section, params.id, value, privateMode ? ctx : undefined, ctx);
+      if (thread && newMessage) cancelFakeMachineMoveForInput(ctx, thread);
       if (params.section === 'inputs' && params.sendNow && value?.input.queued.length) state.sendNow(params.id);
       state.schedule(ctx);
       return { accepted: true, record };

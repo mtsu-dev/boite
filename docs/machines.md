@@ -59,7 +59,7 @@ or when the network is public and must be marked private in Windows settings.
 ## Switch between machines
 
 - Opening a conversation switches the chat, the composer and Settings to its
-  machine. Nothing moves between machines.
+  machine.
 - The machine button at the foot of the app rail, or the display menu over
   the thread list, narrows the list from All machines to one machine.
 - The command palette (Ctrl+K) finds conversations, projects and machine
@@ -80,6 +80,23 @@ Each machine's row in the group card holds its Machine name and Machine icon.
 They are saved on this device. A server can set its own name, see
 [server](server.md).
 
+## Move a conversation
+
+On desktop or phone, open the conversation's menu and choose **Move to
+another machine**. The destination needs **Threads from the other machines**
+enabled and a project for the same Git repository. For a project without Git,
+the folder name must match.
+
+The new conversation starts with recent messages as text and uses the same
+agent and model when available. For Git projects, the new worktree carries the
+current commit, staged and unstaged changes, and untracked files. Git transfers
+can carry up to 8 MiB. Ignored files stay in the original checkout.
+
+A move requested during a turn waits for it to finish. Sending a message in
+the meantime cancels the request. When the move succeeds, the original
+conversation stays readable and links to the new one. An agent can propose a
+move in chat. You choose the machine.
+
 ## When a machine is off
 
 Its conversations stay listed, greyed, and still open with what was last
@@ -99,7 +116,7 @@ this device's key, which offers Add again.
 | --- | --- | --- |
 | Settings | Group card | Every other machine follows this one's settings. A setting changed on a follower stays there with a star; click the star to follow again. |
 | Mochis | Group card | Hosts new mochis and the Contacts mochi. |
-| Threads from the other machines | A machine's row | Agents on other machines may start threads in this machine's projects and add its folders. Off by default. |
+| Threads from the other machines | A machine's row | Accept moved conversations. Agents on other machines may start threads in this machine's projects and add its folders. Off by default. |
 | Mochis from the other machines | A machine's row | A mochi of another machine may look after this machine's projects entrusted to it. Off by default. |
 
 The settings copy runs from a window connected to both machines, while it is

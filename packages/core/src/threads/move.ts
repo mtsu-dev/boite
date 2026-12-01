@@ -224,6 +224,8 @@ export class ThreadMove {
   /** Every refusal, by field, before anything is made. Answers the target project. */
   private check(thread: ThreadSummary, projectId: ProjectId, stopBackground: boolean | undefined, phase: Phase): Project {
     const threadId = thread.id;
+    this.threads.machineMoves.assertWritable(threadId);
+    if (this.threads.machineMoves.state(threadId)?.status === 'waiting') throw refused('Cancel the move to another machine before moving this thread to another project');
     if (thread.agentSessionId || thread.projectId === null) {
       throw refused('a mochi\'s thread stays its own and cannot move to a project', { threadId, field: 'threadId', expected: 'a conversation thread' });
     }

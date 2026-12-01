@@ -26,11 +26,13 @@
   import ProjectTile from './ProjectTile.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import DoneThreadNotice from './DoneThreadNotice.svelte';
+  import ThreadMachineMoveNotice from './ThreadMachineMoveNotice.svelte';
   import WorktreeGoneNotice from './WorktreeGoneNotice.svelte';
   import ContactHoldNotice from './ContactHoldNotice.svelte';
   import { firstRunScreen, needsAnAI } from '../lib/first-run';
   import { restingTurn } from '../lib/resting-turn';
   import { backdropEntry } from '../lib/backdrop-entry.svelte';
+  import { machineMoveLocks } from '@boite/contracts';
 
   /**
    * `locked`: the conversation reads but takes nothing more, said in place of the composer (an archived agent's).
@@ -193,7 +195,7 @@
 
     {#if pinnedHere && pinnedQuotas.crowded.get(store) && (thread || sending)}<Deferred part={parts.PinnedQuota} quiet>{#snippet children(PinnedQuota)}<PinnedQuota {store} inline area={discussion} />{/snippet}</Deferred>{/if}
 
-    {#if thread}<ThreadRecovery {store} /><ThreadRetry {store} />{/if}
+    {#if thread && !machineMoveLocks(thread.machineMove)}<ThreadRecovery {store} /><ThreadRetry {store} />{/if}
     {#if thread?.contactToolsHeld && !thread.contactHold && !thread.archived && !locked}
       <ContactHoldNotice {store} threadId={thread.id} contacts={null} />
     {/if}
@@ -207,7 +209,10 @@
     {:else if thread?.archived}
       {#if store.openProject?.missing === true && !thread.agentSessionId}<FolderGoneNotice {store} project={store.openProject} replaces={false} />{/if}
       <DoneThreadNotice {store} threadId={thread.id} removal={thread.worktreeRemoved ?? null} />
-    {:else if !thread?.teamId}<Composer {store} centered={!thread && !sending} notice={stopNotice} />{/if}
+    {:else}
+      {#if thread?.machineMove}<ThreadMachineMoveNotice {store} threadId={thread.id} move={thread.machineMove} />{/if}
+      {#if !thread?.teamId && !machineMoveLocks(thread?.machineMove)}<Composer {store} centered={!thread && !sending} notice={stopNotice} />{/if}
+    {/if}
 
     <!-- The draft's heading and composer are one block in the middle of the
          column: the body above and this tail below share the free space. -->
