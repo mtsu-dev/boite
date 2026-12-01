@@ -79,7 +79,7 @@ import type {
   Usage,
 } from '@agentclientprotocol/sdk/unstable';
 
-const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
+const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
 /** `[mode-switch <id>]`: the agent changes mode on its own before it answers. */
 const MODE_SWITCH = /\[mode-switch ([\w-]+)\]/g;
 const CHUNKS = 3;
@@ -94,6 +94,7 @@ type Directive =
   | 'question'
   | 'thought'
   | 'usage'
+  | 'compact-usage'
   | 'slow'
   | 'internal'
   | 'deaf'
@@ -601,6 +602,20 @@ const app = agent({ name: 'acp-fake' })
     let usage: Usage | null = null;
     for (const directive of directives) {
       switch (directive) {
+        case 'compact-usage': {
+          // The agent measures the old context, compacts, and measures again
+          // only once the gate `<log>.measure` exists, then waits for `<log>.end`.
+          const gate = async (name: string) => { while (!existsSync(`${process.env['ACP_FAKE_LOG']}.${name}`)) await Bun.sleep(10); };
+          await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'in_progress' });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'completed' });
+          log('compacted');
+          await gate('measure');
+          await send({ sessionUpdate: 'usage_update', used: 40, size: 200 });
+          log('measured');
+          await gate('end');
+          break;
+        }
         case 'agents':
           await send({ sessionUpdate: 'tool_call', toolCallId: 'native-acp', name: 'task', title: 'Review parser boundaries', kind: 'other', status: 'in_progress', rawInput: { subagent_type: 'reviewer', prompt: 'Review parser boundaries' } });
           await send({ sessionUpdate: 'tool_call_update', toolCallId: 'native-acp', status: 'completed', rawOutput: 'Parser checked' });

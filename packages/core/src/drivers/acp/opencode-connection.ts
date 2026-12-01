@@ -276,7 +276,14 @@ export class OpenCodeConnection {
     if (data['sessionID'] === this.#sessionId) {
       if (type === 'session.step.ended' || type === 'session.step.failed') {
         this.#noteTokens(object(data['tokens']));
+        // The first step after a compaction measures what is left: the meter takes it at once.
+        if (this.#lastTokens > 0) turn.noteContext(this.#lastTokens, this.#controls.contextWindow());
         return;
+      }
+      // At receipt, ahead of the next step's tokens: the step before measured the old conversation.
+      if (type === 'session.compaction.ended') {
+        this.#lastTokens = 0;
+        turn.compacted();
       }
       this.#noteReceipt(pending, type, data);
       if (turn.isStopped) {

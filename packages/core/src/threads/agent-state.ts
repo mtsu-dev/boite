@@ -167,13 +167,22 @@ export class AgentState {
     this.core.bus.emit('thread.commands', { threadId, commands });
   }
 
-  /** The context meter, whole numbers only: a driver that misreads its agent writes nothing. */
+  /**
+   * The context meter, whole numbers only: a driver that misreads its agent writes nothing.
+   * A pending reading (a compaction the agent has not measured yet) keeps the window the ring had.
+   */
   noteContext(threadId: ThreadId, use: Omit<import('@boite/contracts').ContextUse, 'at'>): void {
+    const thread = this.core.journal.getThread(threadId);
+    if (thread === null) return;
+    if (use.pending === true) {
+      const window = use.window !== null && Number.isFinite(use.window) && use.window > 0 ? Math.round(use.window) : thread.context?.window ?? null;
+      if (thread.context?.pending === true && thread.context.window === window) return;
+      saveThread(this.core, { ...thread, context: { tokens: 0, window, pending: true, at: Date.now() } }, 'thread.context');
+      return;
+    }
     const tokens = Number.isFinite(use.tokens) && use.tokens >= 0 ? Math.round(use.tokens) : null;
     if (tokens === null) return;
     const window = use.window !== null && Number.isFinite(use.window) && use.window > 0 ? Math.round(use.window) : null;
-    const thread = this.core.journal.getThread(threadId);
-    if (thread === null) return;
     const breakdown = use.breakdown && Object.values(use.breakdown).every(n => Number.isFinite(n) && n >= 0)
       && Math.abs(use.breakdown.input + use.breakdown.cache + use.breakdown.output - tokens) <= 1 ? use.breakdown : undefined;
     saveThread(this.core, { ...thread, context: { tokens, window, ...(breakdown ? {breakdown} : {}), at: Date.now() } }, 'thread.context');

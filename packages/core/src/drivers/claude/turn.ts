@@ -401,22 +401,21 @@ export class ClaudeTurn extends TurnParts {
         preTokens: meta.pre_tokens,
         postTokens: typeof meta.post_tokens === 'number' ? meta.post_tokens : null,
       });
-      if (typeof meta.post_tokens === 'number') this.#compacted(meta.post_tokens);
+      this.#compacted(typeof meta.post_tokens === 'number' ? meta.post_tokens : null);
     }
   }
 
   /**
-   * The CLI compacted the conversation (`/compact` or its own threshold): the
-   * meter reads what is left at once rather than at the next request. The
+   * The CLI compacted the conversation (`/compact` or its own threshold). The
+   * core moves the meter with the divider (`threads/turn-context.ts`); the
    * reading taken before the cut is the old conversation, so the result does
-   * not bring it back; a request after the cut measures again and wins.
+   * not bring it back, and a request after the cut measures again and wins.
    */
-  #compacted(postTokens: number): void {
+  #compacted(postTokens: number | null): void {
     this.#contextTokens = postTokens;
     this.#addedChars = 0;
     this.#measuredFor = '';
     this.#window = this.#window ?? this.ctx.thread.context?.window ?? null;
-    this.ctx.context({ tokens: postTokens, window: this.#window });
   }
 
   /**

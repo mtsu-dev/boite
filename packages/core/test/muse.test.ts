@@ -11,7 +11,7 @@ import * as museMapping from '../src/drivers/muse/mapping.ts';
 import { mintUuidV7 } from '../src/drivers/muse/rpc.ts';
 import { setMuseStartupDeadlineForTests } from '../src/drivers/muse/session.ts';
 import { StdioTransport } from '../src/drivers/stdio.ts';
-import { removeDir, startTestCore, startTurn, waitFor } from './harness.ts';
+import { removeDir, startTestCore, startTurn, waitFor, recordReadings } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
 
@@ -80,6 +80,7 @@ afterEach(async () => {
   delete process.env['MUSE_FAKE_LOG'];
   delete process.env['MUSE_FAKE_HOME'];
   delete process.env['MUSE_FAKE_INIT'];
+  delete process.env['MUSE_FAKE_COMPACT'];
   setMuseStartupDeadlineForTests(null);
   if (open !== null) await open.stop();
 });
@@ -596,6 +597,7 @@ describe('muse driver', () => {
   test('manual compaction goes through session/compact and draws its part', async () => {
     const { client, threadId } = await startThread();
     await runTurn(client, threadId, 'remember this');
+    const readings = recordReadings(client, threadId);
     const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
     const turn = await client.call('threads.compact', { threadId });
     expect(turn.execution?.operation).toBe('compact');
@@ -603,6 +605,7 @@ describe('muse driver', () => {
 
     const thread = await client.call('threads.get', { threadId });
     expect(thread.context?.tokens).toBe(32000);
+    expect(readings).toEqual([32000]);
     expect(thread.messages.flatMap((message) => message.parts)).toContainEqual({
       type: 'compaction',
       trigger: 'manual',
@@ -610,6 +613,21 @@ describe('muse driver', () => {
       postTokens: 32000,
     });
     expect(fakeLog()).toContain('session/compact');
+  });
+
+  test('a compaction item that names no size leaves the meter pending until the host measures', async () => {
+    process.env['MUSE_FAKE_COMPACT'] = 'uncounted';
+    // Warm: the host's later measure reaches a process Boite still holds.
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, 'remember this');
+    const readings = recordReadings(client, threadId);
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
+    await client.call('threads.compact', { threadId });
+    expect((await finished).status).toBe('done');
+    await waitFor(() => readings.at(-1) === 32000);
+    expect(readings).toEqual(['pending', 32000]);
+    expect((await client.call('threads.get', { threadId })).messages.flatMap((message) => message.parts))
+      .toContainEqual({ type: 'compaction', trigger: 'manual', preTokens: 90000, postTokens: null });
   });
 
   test('a warm host takes a model switch and a new approval mode without restarting', async () => {

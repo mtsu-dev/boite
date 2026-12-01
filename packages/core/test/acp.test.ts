@@ -20,7 +20,7 @@ import { forgetProbes, getDriver, setDriver } from '../src/drivers/index.ts';
 import { withVacantCheckout } from '../src/checkout-removal.ts';
 import * as threadCwd from '../src/threads/cwd.ts';
 import { CAPACITY_CONTINUE_PROMPT, CAPACITY_RETRY, STOP_DEADLINE } from '../src/threads/turn-attempts.ts';
-import { echoThread, startTestCore, startTurn, waitFor } from './harness.ts';
+import { echoThread, recordReadings, startTestCore, startTurn, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
 import { thrown } from './settle.ts';
@@ -1645,6 +1645,29 @@ describe('acp driver', () => {
     const thread = await client.call('threads.get', { threadId });
     expect(thread.context).toMatchObject({ tokens: 12, window: 200 });
     expect(thread.context?.at).toBeGreaterThan(0);
+  });
+
+  test('a compaction empties the context meter at once and the next reading fills it before the turn ends', async () => {
+    const { client, threadId } = await startThread();
+    const readings = recordReadings(client, threadId);
+    const { finished } = await startTurn(client, threadId, '[compact-usage]', 20000);
+
+    await waitFor(() => fakeLog().includes('compacted'));
+    // The pre-compaction reading (150 of 200) no longer describes what the agent holds.
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending === true);
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, window: 200, pending: true });
+
+    writeFileSync(`${logFile}.measure`, 'ready');
+    await waitFor(() => fakeLog().includes('measured'));
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending !== true);
+    expect(harness!.core.journal.lastTurn(threadId)?.status).toBe('running');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 40, window: 200 });
+
+    writeFileSync(`${logFile}.end`, 'ready');
+    expect((await finished).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 40, window: 200 });
+    // The pre-compaction 150 never reaches the meter: the turn's held reading went with the compaction.
+    expect(readings).toEqual(['pending', 40]);
   });
 
   test("the session's running cost is split into what each turn added", async () => {

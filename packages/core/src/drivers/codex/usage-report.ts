@@ -1,4 +1,4 @@
-import type { ContextUse } from '@boite/contracts';
+import { contextTokens, type ContextUse } from '@boite/contracts';
 import type { LateUsageReports } from '../types.ts';
 import { addCounts, countsOf, mapUsage, usageDelta, type CodexTokenCounts } from './mapping.ts';
 import type { CodexTokenUsage } from './protocol.ts';
@@ -21,6 +21,10 @@ function sameCounts(a: CodexTokenCounts | null, b: CodexTokenCounts): boolean {
 export class CodexUsageReports {
   #finished: LateUsageReports<Tally> | undefined;
   #drainUntil = 0;
+  /** The thread's cumulative `total` in the last usage notification, as JSON. */
+  #lastTotal: string | null = null;
+  /** The last context size Codex reported, a compaction divider's "before". */
+  #lastReading: number | null = null;
 
   get drainMs(): number { return Math.max(0, this.#drainUntil - performance.now()); }
 
@@ -39,7 +43,36 @@ export class CodexUsageReports {
     this.#finished = undefined;
   }
 
+  /** A `contextCompaction` item began: the size before it is the last reading. */
+  compactionStarted(turn: CodexTurn): void {
+    turn.compaction ??= { reading: null, before: this.#lastReading ?? contextTokens(turn.ctx.thread.context) };
+  }
+
+  /** The item completed: its sizes, after the cut null when Codex counted nothing, so the meter shows pending. */
+  compactionEnded(turn: CodexTurn): { preTokens: number | null; postTokens: number | null } {
+    const before = turn.compaction ? turn.compaction.before : this.#lastReading ?? contextTokens(turn.ctx.thread.context);
+    const sizes = { preTokens: before, postTokens: turn.compaction?.reading ?? null };
+    turn.compaction = null;
+    return sizes;
+  }
+
+  /**
+   * Inside a compaction item, Codex 0.172 counts the compacted history and
+   * sends that count as a reading whose thread total did not move, the last
+   * before the item completes: the size the divider names. A reading whose
+   * total grew is a request (a summary written locally), the old context.
+   */
   update(params: Record<string, unknown>, current: CodexTurn | null): Omit<ContextUse, 'at'> | null {
+    const use = this.#read(params, current);
+    const total = JSON.stringify((params['tokenUsage'] as { total?: unknown } | undefined)?.total ?? null);
+    const known = this.#lastTotal;
+    this.#lastTotal = total;
+    if (use && current?.compaction) current.compaction.reading = known === null || total === 'null' || total === known ? use.tokens : null;
+    if (use) this.#lastReading = use.tokens;
+    return use;
+  }
+
+  #read(params: Record<string, unknown>, current: CodexTurn | null): Omit<ContextUse, 'at'> | null {
     const usage = params['tokenUsage'] as { total?: CodexTokenUsage; last?: CodexTokenUsage; modelContextWindow?: number } | undefined;
     if (!usage?.last) return null;
     const { last, total } = usage;

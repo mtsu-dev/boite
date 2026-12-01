@@ -664,9 +664,8 @@ export class CodexSession {
         turn.ctx.reportProgress?.('thinking');
         return;
       case 'contextCompaction':
-        if (completed) {
-          turn.part(turn.takeIndex(), { type: 'compaction', trigger: turn.ctx.turn.execution?.operation === 'compact' ? 'manual' : 'auto', preTokens: turn.ctx.thread.context?.tokens ?? null, postTokens: null });
-        } else turn.ctx.reportProgress?.('compacting');
+        if (completed) turn.part(turn.takeIndex(), { type: 'compaction', trigger: turn.ctx.turn.execution?.operation === 'compact' ? 'manual' : 'auto', ...this.#usage.compactionEnded(turn) });
+        else { this.#usage.compactionStarted(turn); turn.ctx.reportProgress?.('compacting'); }
         return;
       case 'agentMessage':
         if (item.delivery === 'async') {

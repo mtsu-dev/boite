@@ -524,7 +524,8 @@ function handle(method: string, raw: unknown, requestId?: unknown): unknown {
             trigger: 'manual',
             outcome: 'completed',
             tokensBefore: 90000,
-            tokensAfter: 32000,
+            // `MUSE_FAKE_COMPACT=uncounted`: the item names no size after the cut.
+            ...(process.env['MUSE_FAKE_COMPACT'] === 'uncounted' ? {} : { tokensAfter: 32000 }),
           },
         });
         // Well after the item, as a busy host may send it: the meter must not wait for it.

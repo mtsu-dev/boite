@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { crc32, deflateSync } from 'node:zlib';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { MessagePart } from '@boite/contracts';
-import { startTurn, waitFor } from './harness.ts';
+import { startTurn, waitFor, recordReadings } from './harness.ts';
 import {
   type FakeQuery,
   answerEach,
@@ -894,5 +894,35 @@ describe('claude driver', () => {
     (compacting as FakeQuery | null)?.emit(success('sess-compact'));
     expect((await finished).status).toBe('done');
     expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 20_000, window: 200_000 });
+  });
+
+  test('a compaction that names no size leaves the meter pending, and the result does not bring the old count back', async () => {
+    const { client, threadId } = await openClaudeThread();
+    const reading = (sessionId: string, tokens: number): SDKMessage => sdk({
+      type: 'assistant', session_id: sessionId, parent_tool_use_id: null,
+      message: { id: `msg_${tokens}`, role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: tokens } },
+    });
+    scripted(() => undefined, (fake, prompt) => {
+      fake.emit(init('sess-uncounted'));
+      fake.emit(reading('sess-uncounted', 95_000));
+      if (prompt.includes('/compact')) {
+        fake.emit(sdk({
+          type: 'system', subtype: 'compact_boundary', session_id: 'sess-uncounted', uuid: 'uuid-compact-uncounted',
+          compact_metadata: { trigger: 'manual', pre_tokens: 95_000 },
+        }));
+      }
+      const result = success('sess-uncounted') as SDKMessage & { modelUsage: Record<string, unknown> };
+      result.modelUsage = { 'claude-opus-5-20260401': { contextWindow: 200_000 } };
+      fake.emit(result);
+    });
+
+    expect(await runTurn(client, threadId, 'fill it')).toBe('done');
+    const readings = recordReadings(client, threadId);
+    expect(await runTurn(client, threadId, '/compact')).toBe('done');
+    expect(readings).toEqual([95_000, 'pending']);
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 0, window: 200_000, pending: true });
+    // The next answer measures the compacted conversation.
+    expect(await runTurn(client, threadId, 'go on')).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 95_000, window: 200_000 });
   });
 });

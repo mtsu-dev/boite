@@ -136,6 +136,8 @@ export class AcpTurn extends TurnParts {
   costBefore: number | null = 0;
   /** `used` and `size` of the last `usage_update`, reported once when the turn ends. */
   contextUse: { tokens: number; window: number | null } | null = null;
+  /** Set by a compaction until the next reading: the window the meter keeps. */
+  #compactedWindow: number | null | undefined = undefined;
   /**
    * The agent refused to load the thread's session in a way that says it no
    * longer has it: the thread's next turn starts a new session and carries the
@@ -236,10 +238,27 @@ export class AcpTurn extends TurnParts {
     this.#status = 'stopped';
   }
 
-  /** `usage_update`: only the latest reading counts, and it is reported once, at the end. */
+  /**
+   * `usage_update`: only the latest reading counts, and it is reported once, at
+   * the end, except the first after a compaction, which the meter waits for.
+   */
   noteContext(used: number, size: number): void {
     if (!Number.isFinite(used) || used < 0) return;
-    this.contextUse = { tokens: used, window: Number.isFinite(size) && size > 0 ? size : null };
+    this.contextUse = { tokens: used, window: Number.isFinite(size) && size > 0 ? size : this.#compactedWindow ?? null };
+    if (this.#compactedWindow === undefined) return;
+    this.#compactedWindow = undefined;
+    this.ctx.context(this.contextUse);
+  }
+
+  /**
+   * The agent compacted its context. A reading taken before is of the old
+   * conversation, so it goes, and the meter shows pending until the agent's
+   * next reading, written as soon as it comes.
+   */
+  compacted(): void {
+    this.#compactedWindow = this.contextUse?.window ?? this.ctx.thread.context?.window ?? null;
+    this.contextUse = null;
+    this.ctx.context({ tokens: 0, window: this.#compactedWindow, pending: true });
   }
 
   settle(): void {

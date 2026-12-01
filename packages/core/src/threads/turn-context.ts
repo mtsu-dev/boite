@@ -212,6 +212,12 @@ export class TurnContexts {
     const progress = (phase: import('@boite/contracts').ThreadProgress['phase'], detail: string | null = null): void =>
       this.#threads.progress.report(threadId, turn.id, phase, detail);
     const thinking = new Map<MessageId, { index: number; startedAt: number }>();
+    /** The meter, unless the user picked another model or account meanwhile: that reading is of another conversation. */
+    const publishContext = (use: Omit<import('@boite/contracts').ContextUse, 'at'>): void => {
+      if ((this.#threads.require(threadId).selectionVersion ?? 0) === (thread.selectionVersion ?? 0)) this.#threads.agentState.noteContext(threadId, use);
+    };
+    /** Compaction dividers that already moved the meter, by slot: a part sent again is no new compaction. */
+    const compacted = new Set<string>();
     const publishPart = (messageId: MessageId, partIndex: number, raw: MessagePart): void => {
       // A secret in use on the thread never reaches the journal or a client in clear (docs/internals/secrets.md).
       const part = this.#core.secrets.maskPart(threadId, raw);
@@ -378,6 +384,12 @@ export class TurnContexts {
         if (part.type === 'compaction') {
           forgetBrainContext(this.#core, threadId);
           forgetCoordinationGuide(this.#core, threadId);
+          // The meter drops with the divider, once per divider: what the agent says is left, or pending until it measures.
+          if (!compacted.has(`${messageId}:${partIndex}`)) {
+            compacted.add(`${messageId}:${partIndex}`);
+            const window = this.#core.journal.getThread(threadId)?.context?.window ?? null;
+            publishContext(part.postTokens === null ? { tokens: 0, window, pending: true } : { tokens: part.postTokens, window });
+          }
         }
         if (boundary) this.#core.bus.emit('turn.toolCompleted', { threadId, turnId: turn.id, boundary: `${messageId}:${partIndex}` });
         if (segment && answer && segment !== answer.segments.at(-1)) closeIdle(segment);
@@ -594,9 +606,7 @@ export class TurnContexts {
         commands: (list: AgentCommand[]) => {
           if ((this.#threads.require(threadId).sessionGeneration ?? 0) === (thread.sessionGeneration ?? 0)) this.#threads.agentState.noteCommands(threadId, list);
         },
-        context: (use) => {
-          if ((this.#threads.require(threadId).selectionVersion ?? 0) === (thread.selectionVersion ?? 0)) this.#threads.agentState.noteContext(threadId, use);
-        },
+        context: publishContext,
         quota: (reading, observedAt) => this.#core.quotas.observe(account.id, reading, observedAt),
         tasks: (list) => this.#core.activity.tasks(threadId, list),
         hook: (report) => {

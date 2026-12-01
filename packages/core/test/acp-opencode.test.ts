@@ -7,9 +7,9 @@ import { AcpTurn } from '../src/drivers/acp/turn.ts';
 import * as openCodeContent from '../src/drivers/acp/opencode-content.ts';
 import { drawUpdate } from '../src/drivers/acp/updates.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { recordReadings, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 let harness: TestCore | undefined;
 afterEach(async () => {
@@ -97,6 +97,26 @@ test.each(['terminal received', 'execution active', 'cost unavailable'] as const
     expect(next.status).toBe('done');
     expect(next.usage?.costUsdEquivalent).toBeCloseTo(0.02, 6);
   } finally { release.resolve([]); content.mockRestore(); }
+}, 12_000);
+
+test('OpenCode empties the context meter at a compaction and takes the next step\'s tokens at once', async () => {
+  const { owner, threadId, trace } = await loopbackThread();
+  const traceFile = join(harness!.dataDir, 'native-trace.txt');
+  const readings = recordReadings(owner, threadId);
+  const finished = owner.next('turn.finished', event => event.threadId === threadId, 10_000);
+  await owner.call('turns.start', { threadId, prompt: '[compact]' });
+  await waitFor(() => trace().includes('compacted'));
+  await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending === true);
+  expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, pending: true });
+  appendFileSync(traceFile, 'measure\n');
+  await waitFor(() => trace().includes('measured'));
+  await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending !== true);
+  expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 4200, window: 32000 });
+  expect(harness!.core.journal.lastTurn(threadId)?.status).toBe('running');
+  appendFileSync(traceFile, 'end\n');
+  expect((await finished).status).toBe('done');
+  expect((await owner.call('threads.get', { threadId })).context).toMatchObject({ tokens: 4200, window: 32000 });
+  expect(readings).toEqual(['pending', 4200]);
 }, 12_000);
 
 test('OpenCode keeps the terminal result and tokens when the cost read fails', async () => {

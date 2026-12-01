@@ -1,4 +1,4 @@
-import { effectiveCompaction } from '@boite/contracts';
+import { contextTokens, effectiveCompaction } from '@boite/contracts';
 import type { Account, AgentTotals, ContextUse, Message, MessagePart, ProviderDescriptor, ThreadId, ThreadSummary, Turn, TurnId } from '@boite/contracts';
 import { prepareHistoryImages } from '../attachments.ts';
 import { stepTail, type HistoryInput, type PartPlace, type TailAnchor } from '../continuation.ts';
@@ -435,7 +435,7 @@ export class BackgroundCompaction {
 
   /** The context and the fork point of a copy cut at the end of `turn`, a done turn of the thread's current session, or null. */
   #source(thread: ThreadSummary, turn: Turn): { tokens: number; checkpoint: { sessionId: string; entry: string } } | null {
-    const tokens = thread.context?.tokens ?? null;
+    const tokens = contextTokens(thread.context);
     if (tokens === null || thread.sessionId === null || (thread.sessionResumeAt ?? null) !== null) return null;
     const execution = turn.execution;
     if (!execution || execution.operation === 'compact' || execution.operation === 'keepalive' || execution.operation === 'background') return null;
@@ -641,7 +641,7 @@ export class BackgroundCompaction {
     const now = Date.now();
     const generation = (thread.sessionGeneration ?? 0) + 1;
     const next = this.#swapped(thread, ready, generation, now);
-    const divider = this.#divider(thread.id, this.#core.journal.lastTurn(thread.id)?.id ?? newId('trn_'), thread.context?.tokens ?? null, ready.postTokens, now);
+    const divider = this.#divider(thread.id, this.#core.journal.lastTurn(thread.id)?.id ?? newId('trn_'), contextTokens(thread.context), ready.postTokens, now);
     const { anchor } = copy.source;
     const tail: CompactionTail = { generation, after: anchor.turnId, ...(anchor.afterPart === null ? {} : { afterPart: anchor.afterPart }) };
     this.threads.releaseAgent(thread.id);
@@ -707,7 +707,9 @@ export class BackgroundCompaction {
 
   /** The thread on the compacted session, a generation on. */
   #swapped(thread: ThreadSummary, ready: NonNullable<Copy['ready']>, generation: number, now: number): ThreadSummary {
-    const context: ContextUse | null = ready.postTokens === null ? null : { tokens: ready.postTokens, window: ready.window ?? thread.context?.window ?? null, at: now };
+    // A copy that named no size leaves the meter pending until the compacted session's first request measures it.
+    const window = ready.window ?? thread.context?.window ?? null;
+    const context: ContextUse = ready.postTokens === null ? { tokens: 0, window, pending: true, at: now } : { tokens: ready.postTokens, window, at: now };
     return { ...thread, sessionId: ready.sessionId, sessionResumeAt: null, sessionGeneration: generation, context, promptCache: null, updatedAt: now };
   }
 

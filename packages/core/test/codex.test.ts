@@ -15,7 +15,7 @@ import { readOnlyEnv } from '../src/drivers/codex/protocol.ts';
 import type { CodexRpc } from '../src/drivers/codex/rpc.ts';
 import { nativeScopeOf } from '../src/platform/scoped.ts';
 import { memoryLimitOfJob, cpuRateOfGlobalJob } from '../src/platform/windows/jobs.ts';
-import { startTestCore, startTurn, waitFor } from './harness.ts';
+import { recordReadings, startTestCore, startTurn, waitFor } from './harness.ts';
 import { TITLE_RETRY } from '../src/threads/retitle.ts';
 import { CONFIG_READ } from '../src/drivers/codex/config.ts';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
@@ -26,7 +26,7 @@ import { thrown } from './settle.ts';
 /** The fake Codex app-server: a real ndjson JSON-RPC process over stdio, run by bun. */
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
-const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION'];
+const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_COMPACT'];
 
 test('native collaboration is journalled and appears in Team without using Boite delegation', async () => {
   const { client, threadId } = await startThread();
@@ -966,16 +966,54 @@ describe('codex driver', () => {
     await client.call('turns.start', { threadId, prompt: 'remember this' });
     await finished;
     const before = await client.call('threads.get', { threadId });
+    const gauge = recordReadings(client, threadId);
+    const readings: unknown[] = [];
+    const order: string[] = [];
+    client.on('thread.updated', (thread) => {
+      if (thread.id !== threadId) return;
+      readings.push(thread.context);
+      if (thread.context?.tokens === 32000) order.push('dropped');
+    });
+    client.on('turn.finished', (turn) => { if (turn.threadId === threadId) order.push('finished'); });
     finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
     const turn = await client.call('threads.compact', { threadId });
     expect(turn.execution?.operation).toBe('compact');
     expect((await finished).status).toBe('done');
+    // The gauge drops before the compaction turn ends, to the count Codex gave of what is left.
+    expect(order[0]).toBe('dropped');
     const after = await client.call('threads.get', { threadId });
     expect(after.sessionId).toBe(before.sessionId);
-    expect(after.context?.tokens).toBe(32000);
-    expect(after.context?.window).toBe(200000);
-    expect(after.messages.flatMap((m) => m.parts).some((p) => p.type === 'compaction')).toBe(true);
+    expect(after.context).toMatchObject({ tokens: 32000, window: 200000 });
+    expect(after.context?.pending).toBeUndefined();
+    expect(readings).not.toContainEqual(expect.objectContaining({ pending: true }));
+    expect(gauge).toEqual([95000, 32000]);
+    const divider = after.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction');
+    expect(divider).toMatchObject({ type: 'compaction', trigger: 'manual', preTokens: 95000, postTokens: 32000 });
     expect(fakeLog()).toContain('thread/compact/start');
+    client.close();
+  });
+
+  test.each(['silent', 'summary'])('a compaction Codex does not count (%s) leaves the gauge pending until the next reading', async (mode) => {
+    process.env['CODEX_FAKE_COMPACT'] = mode;
+    const { client, threadId } = await startThread();
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    await waitFor(() => (harness!.core.journal.getThread(threadId)?.context?.tokens ?? 0) > 0);
+    const gauge = recordReadings(client, threadId);
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await finished).status).toBe('done');
+    const compacted = await client.call('threads.get', { threadId });
+    // Neither the summary request's cost nor the old conversation: nothing measured yet.
+    expect(compacted.context).toMatchObject({ tokens: 0, window: 200000, pending: true });
+    expect(compacted.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction')).toMatchObject({ postTokens: null });
+    const next = await startTurn(client, threadId, '[usage]');
+    expect((await next.finished).status).toBe('done');
+    const measured = await client.call('threads.get', { threadId });
+    expect(measured.context?.pending).toBeUndefined();
+    expect(measured.context?.tokens).toBeGreaterThan(0);
+    // The gauge empties when the compaction ends; a summary request's larger reading never outlives it.
+    const compaction = gauge.slice(gauge.indexOf(95000), gauge.indexOf('pending') + 1);
+    expect(compaction).toEqual(mode === 'summary' ? [95000, 98000, 'pending'] : [95000, 'pending']);
     client.close();
   });
   test('getDriver returns the codex driver', () => {
