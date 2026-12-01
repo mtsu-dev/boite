@@ -18,30 +18,20 @@ import {
   errorSentence,
   FORBIDDEN,
   forbiddenReason,
-  lastMessageTokens,
   mapUsage,
   NOTHING_HELD,
   RejectedWindows,
-  requestTokens,
   subagentOf,
   toolResultOf,
 } from './mapping.ts';
 import type { HeldUsage, StreamEvent } from './mapping.ts';
+import { ContextUsage } from './context-usage.ts';
 import { CONTEXT_FULL, contextFullReason } from './context-full.ts';
 import { hookEndPart } from './hooks.ts';
 import { noticePart } from './notices.ts';
 import { PROMPT_EFFORT } from './config.ts';
 import type { ClaudeSession } from './session.ts';
 import { claudeProgress } from './progress.ts';
-
-/** The rough size of a token, for what a step adds to the context after the last measured request. */
-const CHARS_PER_TOKEN = 4;
-/**
- * What one image of a tool result adds to the context, in characters at
- * `CHARS_PER_TOKEN`: the model reads an image as about 1,600 tokens at the
- * size the CLI sends, not as its base64.
- */
-const IMAGE_CONTEXT_CHARS = 1600 * CHARS_PER_TOKEN;
 
 /** What the CLI answers a `resume` whose transcript is gone (CLI 2.1.282, probed offline). */
 const MISSING_SESSION = /^No conversation found with session ID: /;
@@ -101,7 +91,13 @@ function writesProgressAsThinking(model: string | null): boolean {
 
 /** One turn: what it wrote, what it cost, and the promise the scheduler waits on. */
 export class ClaudeTurn extends TurnParts {
+  /**
+   * The API message the stream reads, from its `message_start`: a key of this
+   * turn when that start names no ID, which its ID-less snapshots and delta
+   * share. Empty before any start, after a reset and once a user frame follows.
+   */
   #apiMessageId = '';
+  #anonymousStarts = 0;
   /** Parts of the current API attempt, until a message_delta confirms its completion. */
   #attemptStart: number | null = null;
   readonly #tools = new Map<string, ToolEntry>();
@@ -140,10 +136,8 @@ export class ClaudeTurn extends TurnParts {
   readonly #answered = new Set<string>();
   readonly #pendingPromptIds = new Set<string>();
   #entryWaiters: (() => void)[] = [];
-  /** What the CLI wrote since the request `contextTokens` measured, in characters. */
-  #addedChars = 0;
-  /** The API message `contextTokens` was read from. */
-  #measuredFor = '';
+  /** The last measured request and what the CLI wrote since: the meter and the step estimate. */
+  readonly #context = new ContextUsage();
   #window: number | null = null;
   /** A swap the core gave at a step boundary, until the session hands the turn over (`takeSwap`). */
   #swap: StepDecision['swap'] | null = null;
@@ -158,8 +152,6 @@ export class ClaudeTurn extends TurnParts {
   #agentTotals: AgentTotals | null = null;
   /** The session generation the turn went on to with a swap, which its later totals belong to. */
   #swappedTo: number | null = null;
-  /** What the last API request of the turn carried, the context meter's reading. */
-  #contextTokens: number | null = null;
   /** The lifetime of the last cache write the main loop made in this turn. */
   #cacheLife: PromptCacheLife | null = null;
   /**
@@ -208,9 +200,10 @@ export class ClaudeTurn extends TurnParts {
    * no result yet, or with nothing measured.
    */
   boundary(toolIds: readonly string[] | null, floor: number): StepBoundary | null {
-    if (this.#sessionId === null || this.#lastEntry === null || !this.#lastIsResult || this.#contextTokens === null) return null;
+    const estimate = this.#context.estimate();
+    if (this.#sessionId === null || this.#lastEntry === null || !this.#lastIsResult || estimate === null) return null;
     if (toolIds !== null && toolIds.some(id => !this.#answered.has(id))) return null;
-    const tokens = Math.max(floor, this.#contextTokens + Math.ceil(this.#addedChars / CHARS_PER_TOKEN));
+    const tokens = Math.max(floor, estimate);
     return { checkpoint: { sessionId: this.#sessionId, entry: this.#lastEntry }, tokens, window: this.#window };
   }
 
@@ -286,9 +279,7 @@ export class ClaudeTurn extends TurnParts {
     this.#lastIsResult = false;
     this.#answered.clear();
     this.#pendingPromptIds.clear();
-    this.#contextTokens = swap.postTokens;
-    this.#addedChars = 0;
-    this.#measuredFor = '';
+    this.#forgetMeasure(swap.postTokens);
     this.#usageBefore = this.#usage;
     this.#costBefore = 0;
     this.#heldBefore = NOTHING_HELD;
@@ -413,9 +404,7 @@ export class ClaudeTurn extends TurnParts {
    * not bring it back; a request after the cut measures again and wins.
    */
   #compacted(postTokens: number): void {
-    this.#contextTokens = postTokens;
-    this.#addedChars = 0;
-    this.#measuredFor = '';
+    this.#forgetMeasure(postTokens);
     this.#window = this.#window ?? this.ctx.thread.context?.window ?? null;
     this.ctx.context({ tokens: postTokens, window: this.#window });
   }
@@ -428,18 +417,14 @@ export class ClaudeTurn extends TurnParts {
    * boundary handed to the background compaction brings that count back.
    */
   #resetContext(): void {
-    this.#contextTokens = null;
-    this.#addedChars = 0;
-    this.#measuredFor = '';
+    this.#forgetMeasure(null);
     this.ctx.context({ tokens: 0, window: this.#window ?? this.ctx.thread.context?.window ?? null });
   }
 
-  #noteContext(apiId: string, tokens: number | null): void {
-    if (tokens === null) return;
-    this.#contextTokens = tokens;
-    if (apiId === this.#measuredFor) return;
-    this.#measuredFor = apiId;
-    this.#addedChars = 0;
+  /** No request measured the conversation as it is now: a compaction, a reset or a swap. */
+  #forgetMeasure(tokens: number | null): void {
+    this.#apiMessageId = '';
+    this.#context.reset(tokens);
   }
 
   #handleStream(event: StreamEvent): void {
@@ -450,7 +435,7 @@ export class ClaudeTurn extends TurnParts {
         this.thinkingIndex = null;
         this.#attemptStart = this.nextIndex;
         this.#requestAt = Date.now();
-        this.#apiMessageId = event.message?.id ?? '';
+        this.#apiMessageId = event.message?.id || `anonymous:${++this.#anonymousStarts}`;
         this.#streamedText = '';
         this.#streamedThinking = '';
         this.#streamedFor = this.#apiMessageId;
@@ -507,7 +492,7 @@ export class ClaudeTurn extends TurnParts {
       }
       case 'message_delta':
         // The CLI can emit assistant snapshots before the final per-pass usage arrives.
-        this.#noteContext(this.#apiMessageId, lastMessageTokens(event.usage));
+        this.#context.noteDelta(this.#apiMessageId, event.usage);
         // The CLI also synthesizes message_stop when a stream is interrupted.
         if (event.delta?.stop_reason) this.#attemptStart = null;
         break;
@@ -578,7 +563,8 @@ export class ClaudeTurn extends TurnParts {
       return;
     }
     const body = message.message as { id?: string; model?: string; content?: unknown; usage?: unknown } | undefined;
-    const apiId = body?.id ?? '';
+    // A snapshot without an ID belongs to the message the stream started.
+    const apiId = body?.id || this.#apiMessageId;
     // A streamed message logged its blocks as they opened; a snapshot alone logs them here.
     const logs = !this.#streamedIds.has(apiId);
     if (logs && apiId !== this.#blocksOf) {
@@ -586,8 +572,7 @@ export class ClaudeTurn extends TurnParts {
       this.#apiModel = body?.model ?? null;
       this.#requestAt = Date.now();
     }
-    this.#noteContext(apiId, requestTokens(body?.usage));
-    this.#addedChars += JSON.stringify(body?.content ?? '').length;
+    this.#context.noteSnapshot(apiId, body?.usage, body?.content);
     this.#cacheLife = cacheLifeOf(body?.usage) ?? this.#cacheLife;
     for (const block of contentBlocks(body?.content)) {
       if (block.type === 'text') {
@@ -618,12 +603,14 @@ export class ClaudeTurn extends TurnParts {
   }
 
   #handleUser(message: UserMessage): void {
+    // The chain moved past the streamed message: a later snapshot without an ID is another one.
+    this.#apiMessageId = '';
     const body = message.message as { content?: unknown } | undefined;
     for (const block of contentBlocks(body?.content)) {
       if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') continue;
       const { output, images } = toolResultOf(block.content);
       this.#answered.add(block.tool_use_id);
-      this.#addedChars += output.length + images.length * IMAGE_CONTEXT_CHARS;
+      this.#context.noteToolResult(output, images.length);
       this.finishTool(block.tool_use_id, output, block.is_error === true ? 'error' : 'done', images);
     }
   }
@@ -638,9 +625,8 @@ export class ClaudeTurn extends TurnParts {
     this.#window = contextWindowOf(message, this.ctx.thread.model) ?? this.#window;
     // The run a swap ended measured the old session: the core already reads the compacted one.
     if (this.#swap !== null) return;
-    if (this.#contextTokens !== null) {
-      this.ctx.context({ tokens: this.#contextTokens, window: this.#window });
-    }
+    const measured = this.#context.tokens;
+    if (measured !== null) this.ctx.context({ tokens: measured, window: this.#window });
     const refused = this.#resumeRefused(message);
     if (refused !== null) {
       this.loseSession(refused);

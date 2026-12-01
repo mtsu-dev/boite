@@ -230,7 +230,10 @@ const STEP_LIMIT = 200_000;
  * copy answer too. `preCompact`: after the second batch, the CLI's own
  * threshold is crossed and it runs `PreCompact(auto)` before compacting.
  */
-function stepTurn(plan: { first: number; second: number; secondFinalUsage?: object; preCompact?: boolean; copyResult?: object; resumedResult?: object }) {
+function stepTurn(plan: {
+  first: number; second: number; secondFinalUsage?: object; finalInSnapshot?: boolean; secondContent?: unknown[]; firstOutput?: string; anonymous?: boolean;
+  preCompact?: boolean; copyResult?: object; resumedResult?: object;
+}) {
   const hooks: { event: string; output: unknown }[] = [];
   scripted(() => undefined, (fake, prompt) => {
     const { options } = calls[queries.indexOf(fake)]!;
@@ -256,17 +259,22 @@ function stepTurn(plan: { first: number; second: number; secondFinalUsage?: obje
     };
     const batch = async (index: number, tokens: number): Promise<unknown> => {
       const usage = { input_tokens: tokens, output_tokens: 10 };
-      const id = `msg_${index}`;
+      // An API message the CLI reports without an ID.
+      const id = plan.anonymous ? undefined : `msg_${index}`;
       const finalUsage = index === 2 ? plan.secondFinalUsage : undefined;
-      if (finalUsage !== undefined) fake.emit(streamEvent('sess-main', { type: 'message_start', message: { id, usage } }));
+      // Without partial messages, the snapshot itself carries the per-pass usage.
+      const streams = finalUsage !== undefined && !plan.finalInSnapshot;
+      const call = { type: 'tool_use', id: `tool-${index}`, name: 'Bash', input: { command: `echo ${index}` } };
+      if (streams) fake.emit(streamEvent('sess-main', { type: 'message_start', message: { id, usage } }));
       fake.emit(sdk({ type: 'assistant', session_id: 'sess-main', parent_tool_use_id: null, uuid: `call-${index}`,
-        message: { id, role: 'assistant', model: 'claude-opus-5', usage,
-          content: [{ type: 'tool_use', id: `tool-${index}`, name: 'Bash', input: { command: `echo ${index}` } }] } }));
-      if (finalUsage !== undefined) {
+        message: { id, role: 'assistant', model: 'claude-opus-5', usage: streams ? usage : finalUsage ?? usage,
+          content: [...(index === 2 ? plan.secondContent ?? [] : []), call] } }));
+      if (streams) {
         fake.emit(streamEvent('sess-main', { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: finalUsage }));
         fake.emit(streamEvent('sess-main', { type: 'message_stop' }));
       }
-      fake.emit(sdk({ ...(toolResult('sess-main', `tool-${index}`, `${index}`) as object), uuid: `entry-${index}` }));
+      const output = index === 1 ? plan.firstOutput ?? '1' : `${index}`;
+      fake.emit(sdk({ ...(toolResult('sess-main', `tool-${index}`, output) as object), uuid: `entry-${index}` }));
       return hook('PostToolBatch', { tool_calls: [{ tool_name: 'Bash', tool_input: { command: `echo ${index}` }, tool_use_id: `tool-${index}` }] });
     };
     void (async () => {
@@ -332,18 +340,45 @@ test('a tool batch past the limit swaps in the copy forked at a tool result, and
   } finally { client.close(); }
 });
 
-test('advisor usage does not trigger a Claude step compaction below the limit', async () => {
+test.each(['a delta', 'an anonymous snapshot'])('advisor usage from %s does not trigger a Claude step compaction below the limit', async (source) => {
   const client = await harness.connect();
   try {
     const { threadId } = await stepThread(client);
-    const hooks = stepTurn({ first: 175_000, second: 200_500, secondFinalUsage: {
-      input_tokens: 401_000, output_tokens: 30,
-      iterations: [
-        { type: 'message', input_tokens: 200_500, output_tokens: 10 },
-        { type: 'advisor_message', input_tokens: 19_500, output_tokens: 10 },
-        { type: 'message', input_tokens: 181_000, output_tokens: 10 },
+    // About 5 000 tokens of advice, which the final pass already read as input.
+    const advice = 'Run the migration before the backfill, then check the index again. '.repeat(300);
+    const hooks = stepTurn({
+      first: 175_000, second: 190_000, finalInSnapshot: source === 'an anonymous snapshot', anonymous: source === 'an anonymous snapshot',
+      secondContent: [
+        { type: 'text', text: 'Checking the plan with the advisor.' },
+        { type: 'server_tool_use', id: 'srvtoolu_1', name: 'advisor', input: {} },
+        { type: 'advisor_tool_result', tool_use_id: 'srvtoolu_1', content: { type: 'advisor_result', text: advice, stop_reason: 'end_turn' } },
+        { type: 'text', text: 'The advisor agrees, running it.' },
       ],
-    } });
+      secondFinalUsage: {
+        input_tokens: 576_000, output_tokens: 5_450,
+        iterations: [
+          { type: 'message', input_tokens: 190_000, output_tokens: 300 },
+          { type: 'advisor_message', input_tokens: 190_300, output_tokens: 5_000 },
+          { type: 'message', input_tokens: 195_700, output_tokens: 150 },
+        ],
+      },
+    });
+    expect(await runTurn(client, threadId, 'work')).toBe('done');
+    expect(hooks).toEqual([
+      { event: 'PostToolBatch', output: {} },
+      { event: 'PostToolBatch', output: {} },
+    ]);
+    expect((await client.call('threads.get', { threadId })).sessionId).toBe('sess-main');
+  } finally { client.close(); }
+});
+
+test('API messages without an ID each restart the Claude step estimate', async () => {
+  const client = await harness.connect();
+  try {
+    const { threadId } = await stepThread(client);
+    // About 12 000 tokens of output, which the second request already carries.
+    const output = 'src/build/step.ts: compiled in 12 ms, no warnings\n'.repeat(960);
+    const hooks = stepTurn({ first: 180_000, second: 192_100, firstOutput: output, anonymous: true });
     expect(await runTurn(client, threadId, 'work')).toBe('done');
     expect(hooks).toEqual([
       { event: 'PostToolBatch', output: {} },

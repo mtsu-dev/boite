@@ -291,21 +291,26 @@ export function cacheLifeOf(usage: unknown): PromptCacheLife | null {
   return null;
 }
 
-/** The last main-model pass's input, including cache reads and writes. */
-export function requestTokens(usage: unknown): number | null {
-  return lastMessageTokens(usage) ?? inputTokensOf(usage);
+/** One main-model pass: its input, including cache reads and writes, and its output when reported. */
+export interface PassTokens {
+  input: number;
+  output: number | null;
 }
 
-/** The final main-model pass when the API reports per-pass usage. */
-export function lastMessageTokens(usage: unknown): number | null {
+/** The final main-model pass when the API reports per-pass usage and that pass names its input. */
+export function lastMessagePass(usage: unknown): PassTokens | null {
   if (usage === null || typeof usage !== 'object' || !('iterations' in usage) || !Array.isArray(usage.iterations)) return null;
   // Top-level usage can sum several passes when Claude runs a server tool.
-  const last = usage.iterations.findLast((entry: unknown) =>
+  const last: unknown = usage.iterations.findLast((entry: unknown) =>
     entry !== null && typeof entry === 'object' && 'type' in entry && entry.type === 'message');
-  return inputTokensOf(last);
+  const input = inputTokensOf(last);
+  if (input === null) return null;
+  const output = (last as Record<string, unknown>).output_tokens;
+  return { input, output: typeof output === 'number' && Number.isFinite(output) && output >= 0 ? output : null };
 }
 
-function inputTokensOf(usage: unknown): number | null {
+/** What one API request carried, with its cache reads and writes, from top-level usage. */
+export function inputTokensOf(usage: unknown): number | null {
   if (usage === null || typeof usage !== 'object') return null;
   const fields = usage as Record<string, unknown>;
   const input = fields.input_tokens;

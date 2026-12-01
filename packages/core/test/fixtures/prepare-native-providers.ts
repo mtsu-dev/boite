@@ -53,12 +53,7 @@ async function main() {
     walk(join(root, 'node_modules'), 0);
     wanted['BOITE_TEST_PI_CLI'] = join(root, 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js');
     wanted['BOITE_TEST_MUSE_CLI'] = await prepareWindowsMuse(root);
-    if (process.env['GITHUB_ENV']) {
-      // The scenarios configure their own OpenCode models and mock API.
-      const catalogue = join(root, 'opencode-models.json');
-      writeFileSync(catalogue, '{}');
-      appendFileSync(process.env['GITHUB_ENV'], `npm_config_prefix=${root}\nOPENCODE_MODELS_PATH=${catalogue}\nOPENCODE_DISABLE_MODELS_FETCH=1\n`);
-    }
+    if (process.env['GITHUB_ENV']) appendFileSync(process.env['GITHUB_ENV'], `npm_config_prefix=${root}\n`);
     for (const name of ['CLAUDE', 'CODEX', 'OPENCODE', 'PI', 'MUSE']) {
       const key = `BOITE_TEST_${name}_CLI`, value = wanted[key];
       if (!value) throw new Error(`native fixture: no installed ${name} executable`);
