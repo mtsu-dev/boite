@@ -159,6 +159,8 @@ export class ClaudeTurn extends TurnParts {
   #swappedTo: number | null = null;
   /** What the last API request of the turn carried, the context meter's reading. */
   #contextTokens: number | null = null;
+  /** The meter is pending after a compaction that named no size: the next request's reading is written at once. */
+  #awaitingReading: boolean;
   /** The lifetime of the last cache write the main loop made in this turn. */
   #cacheLife: PromptCacheLife | null = null;
   /**
@@ -185,6 +187,7 @@ export class ClaudeTurn extends TurnParts {
   constructor(ctx: TurnContext) {
     super(ctx);
     this.#sessionId = ctx.sessionId;
+    this.#awaitingReading = ctx.thread.context?.pending === true;
   }
 
   /** `ultrathink` is not an option of the CLI: the word in the prompt is what asks for it. */
@@ -286,6 +289,7 @@ export class ClaudeTurn extends TurnParts {
     this.#answered.clear();
     this.#pendingPromptIds.clear();
     this.#contextTokens = swap.postTokens;
+    this.#awaitingReading = false;
     this.#addedChars = 0;
     this.#measuredFor = '';
     this.#usageBefore = this.#usage;
@@ -413,6 +417,7 @@ export class ClaudeTurn extends TurnParts {
    */
   #compacted(postTokens: number | null): void {
     this.#contextTokens = postTokens;
+    this.#awaitingReading = postTokens === null;
     this.#addedChars = 0;
     this.#measuredFor = '';
     this.#window = this.#window ?? this.ctx.thread.context?.window ?? null;
@@ -579,6 +584,11 @@ export class ClaudeTurn extends TurnParts {
     if (carried !== null && apiId !== this.#measuredFor) {
       this.#measuredFor = apiId;
       this.#addedChars = 0;
+    }
+    if (carried !== null && this.#awaitingReading && this.#swap === null) {
+      this.#awaitingReading = false;
+      this.#window = this.#window ?? this.ctx.thread.context?.window ?? null;
+      this.ctx.context({ tokens: carried, window: this.#window });
     }
     this.#addedChars += JSON.stringify(body?.content ?? '').length;
     this.#cacheLife = cacheLifeOf(body?.usage) ?? this.#cacheLife;

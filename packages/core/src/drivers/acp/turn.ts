@@ -136,8 +136,13 @@ export class AcpTurn extends TurnParts {
   costBefore: number | null = 0;
   /** `used` and `size` of the last `usage_update`, reported once when the turn ends. */
   contextUse: { tokens: number; window: number | null } | null = null;
-  /** Set by a compaction until the next reading: the window the meter keeps. */
+  /**
+   * Set while the meter is pending, from a compaction in this turn or an
+   * earlier one, until the next reading: the window the meter keeps.
+   */
   #compactedWindow: number | null | undefined = undefined;
+  /** Compactions this session already ended, shared by its turns: a later patch of one ends nothing. */
+  endedCompactions = new Set<string>();
   /**
    * The agent refused to load the thread's session in a way that says it no
    * longer has it: the thread's next turn starts a new session and carries the
@@ -155,6 +160,7 @@ export class AcpTurn extends TurnParts {
     super(ctx);
     this.antigravity = ctx.provider.quirks?.includes('antigravity') === true;
     this.sessionId = ctx.sessionId;
+    if (ctx.thread.context?.pending === true) this.#compactedWindow = ctx.thread.context.window;
   }
 
   noteSession(sessionId: string): void {

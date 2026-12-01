@@ -13,6 +13,15 @@ interface Tally {
   usageLast: CodexTokenCounts | null;
 }
 
+/**
+ * Codex's recount of a compacted history (`recompute_token_usage`): every
+ * component of `last` is zero and only `totalTokens` holds the estimate. A
+ * request's usage, the summary one included, always counts its input.
+ */
+function isRecount(last: CodexTokenUsage): boolean {
+  return (last.totalTokens ?? 0) > 0 && !last.inputTokens && !last.cachedInputTokens && !last.outputTokens && !last.cacheWriteInputTokens;
+}
+
 function sameCounts(a: CodexTokenCounts | null, b: CodexTokenCounts): boolean {
   return a !== null && a.input === b.input && a.cached === b.cached && a.cacheWrite === b.cacheWrite && a.output === b.output;
 }
@@ -21,10 +30,10 @@ function sameCounts(a: CodexTokenCounts | null, b: CodexTokenCounts): boolean {
 export class CodexUsageReports {
   #finished: LateUsageReports<Tally> | undefined;
   #drainUntil = 0;
-  /** The thread's cumulative `total` in the last usage notification, as JSON. */
-  #lastTotal: string | null = null;
-  /** The last context size Codex reported, a compaction divider's "before". */
+  /** The last context size Codex reported, a compaction divider's "before"; null once a cut left it unknown. */
   #lastReading: number | null = null;
+  /** When the turn of the last compaction started: a turn begun before it measured the old conversation. */
+  #cutAt: number | null = null;
 
   get drainMs(): number { return Math.max(0, this.#drainUntil - performance.now()); }
 
@@ -53,28 +62,31 @@ export class CodexUsageReports {
     const before = turn.compaction ? turn.compaction.before : this.#lastReading ?? contextTokens(turn.ctx.thread.context);
     const sizes = { preTokens: before, postTokens: turn.compaction?.reading ?? null };
     turn.compaction = null;
+    this.#lastReading = sizes.postTokens;
+    this.#cutAt = turn.ctx.turn.startedAt;
     return sizes;
   }
 
   /**
-   * Inside a compaction item, Codex 0.172 counts the compacted history and
-   * sends that count as a reading whose thread total did not move, the last
-   * before the item completes: the size the divider names. A reading whose
-   * total grew is a request (a summary written locally), the old context.
+   * The context reading a usage notification carries, for the meter. Inside a
+   * compaction item, Codex's recount of the compacted history is the size the
+   * divider names; a request's usage there (a summary written locally) is the
+   * old context. A late reading from a turn begun before the last compaction
+   * still bills that turn, but measured the old conversation: the meter skips it.
    */
   update(params: Record<string, unknown>, current: CodexTurn | null): Omit<ContextUse, 'at'> | null {
-    const use = this.#read(params, current);
-    const total = JSON.stringify((params['tokenUsage'] as { total?: unknown } | undefined)?.total ?? null);
-    const known = this.#lastTotal;
-    this.#lastTotal = total;
-    if (use && current?.compaction) current.compaction.reading = known === null || total === 'null' || total === known ? use.tokens : null;
-    if (use) this.#lastReading = use.tokens;
+    const { use, startedAt } = this.#read(params, current);
+    if (!use) return null;
+    if (startedAt !== null && this.#cutAt !== null && startedAt < this.#cutAt) return null;
+    const last = (params['tokenUsage'] as { last: CodexTokenUsage }).last;
+    if (current?.compaction && isRecount(last)) current.compaction.reading = use.tokens;
+    this.#lastReading = use.tokens;
     return use;
   }
 
-  #read(params: Record<string, unknown>, current: CodexTurn | null): Omit<ContextUse, 'at'> | null {
+  #read(params: Record<string, unknown>, current: CodexTurn | null): { use: Omit<ContextUse, 'at'> | null; startedAt: number | null } {
     const usage = params['tokenUsage'] as { total?: CodexTokenUsage; last?: CodexTokenUsage; modelContextWindow?: number } | undefined;
-    if (!usage?.last) return null;
+    if (!usage?.last) return { use: null, startedAt: null };
     const { last, total } = usage;
     const turnId = typeof params['turnId'] === 'string' ? params['turnId'] : null;
     const turn = turnId !== null && turnId === current?.turnId ? current : null;
@@ -96,9 +108,10 @@ export class CodexUsageReports {
       }
     }
     const cache = last.cachedInputTokens ?? 0;
-    const breakdown = typeof last.inputTokens === 'number' && typeof last.outputTokens === 'number'
+    const breakdown = typeof last.inputTokens === 'number' && typeof last.outputTokens === 'number' && !isRecount(last)
       ? { input: last.inputTokens - cache, cache, output: last.outputTokens } : undefined;
     const tokens = last.totalTokens ?? (breakdown ? breakdown.input + cache + breakdown.output : null);
-    return tokens === null ? null : { tokens, window: usage.modelContextWindow ?? null, ...(breakdown ? { breakdown } : {}) };
+    const startedAt = finished?.startedAt ?? null;
+    return { use: tokens === null ? null : { tokens, window: usage.modelContextWindow ?? null, ...(breakdown ? { breakdown } : {}) }, startedAt };
   }
 }

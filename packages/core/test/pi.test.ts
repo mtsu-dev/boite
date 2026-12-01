@@ -2097,6 +2097,16 @@ describe('pi driver', () => {
     ]);
   });
 
+  test('a gauge a compaction left pending takes the next turn\'s first answer at once', async () => {
+    const { client, threadId } = await startThread();
+    await runTurn(client, threadId, '[swapped] go on');
+    expect((await client.call('threads.get', { threadId })).context?.pending).toBe(true);
+    const readings = recordReadings(client, threadId);
+    await runTurn(client, threadId, '[usage] next');
+    // 15 is the first answer's usage, written as it ends; 4321 is pi's count when the run settles.
+    expect(readings).toEqual(['pending', 15, 4321]);
+  });
+
   test('a warm process takes a new effort and a new model over RPC instead of restarting', async () => {
     process.env['PI_FAKE_LITERAL'] = '1';
     const client = await startCore({ warmProcessMinutes: 5 });

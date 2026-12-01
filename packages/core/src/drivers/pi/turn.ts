@@ -26,9 +26,10 @@ export class PiTurn extends DecidedTurnParts {
   /** When the last assistant message started streaming, a little after its request left (`TurnResult.cacheAt`). */
   requestAt: number | null = null;
   /**
-   * pi compacted the context in this run: the next answer's usage is the first
-   * measure of what is left, written at once, since `get_session_stats` reads
-   * null until then and the meter would wait for the run's end.
+   * pi compacted the context, in this run or one that left the meter pending:
+   * the next answer's usage is the first measure of what is left, written at
+   * once, since `get_session_stats` reads null until then and the meter would
+   * wait for the run's end.
    */
   measureNext = false;
   /** The error of the last assistant message, promoted only if the run settles on it. */
@@ -46,6 +47,7 @@ export class PiTurn extends DecidedTurnParts {
   constructor(ctx: TurnContext) {
     super(ctx);
     this.sessionId = ctx.sessionId;
+    this.measureNext = ctx.thread.context?.pending === true;
   }
 
   noteSession(sessionId: string): void {

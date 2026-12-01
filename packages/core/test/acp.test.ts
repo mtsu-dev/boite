@@ -1663,11 +1663,25 @@ describe('acp driver', () => {
     expect(harness!.core.journal.lastTurn(threadId)?.status).toBe('running');
     expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 40, window: 200 });
 
+    await waitFor(() => fakeLog().includes('repatched'));
     writeFileSync(`${logFile}.end`, 'ready');
     expect((await finished).status).toBe('done');
     expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 40, window: 200 });
-    // The pre-compaction 150 never reaches the meter: the turn's held reading went with the compaction.
+    // The pre-compaction 150 never reaches the meter, and the compaction's later patch does not empty it again.
     expect(readings).toEqual(['pending', 40]);
+  });
+
+  test('a compaction left pending by one turn takes the next turn\'s first reading at once', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    expect((await (await startTurn(client, threadId, '[compact-quiet]', 20000)).finished).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 0, window: 200, pending: true });
+    const { finished } = await startTurn(client, threadId, '[usage-held]', 20000);
+    await waitFor(() => fakeLog().includes('measured-held'));
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending !== true);
+    expect(harness!.core.journal.lastTurn(threadId)?.status).toBe('running');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: 200 });
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
   });
 
   test("the session's running cost is split into what each turn added", async () => {

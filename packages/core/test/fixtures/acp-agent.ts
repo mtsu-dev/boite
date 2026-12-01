@@ -79,7 +79,7 @@ import type {
   Usage,
 } from '@agentclientprotocol/sdk/unstable';
 
-const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
+const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|usage-held|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
 /** `[mode-switch <id>]`: the agent changes mode on its own before it answers. */
 const MODE_SWITCH = /\[mode-switch ([\w-]+)\]/g;
 const CHUNKS = 3;
@@ -95,6 +95,8 @@ type Directive =
   | 'thought'
   | 'usage'
   | 'compact-usage'
+  | 'compact-quiet'
+  | 'usage-held'
   | 'slow'
   | 'internal'
   | 'deaf'
@@ -613,7 +615,23 @@ const app = agent({ name: 'acp-fake' })
           await gate('measure');
           await send({ sessionUpdate: 'usage_update', used: 40, size: 200 });
           log('measured');
+          // A later patch of the same compaction (its summary) ends nothing new.
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'completed' });
+          log('repatched');
           await gate('end');
+          break;
+        }
+        case 'compact-quiet':
+          // A compaction with no reading after it in this turn.
+          await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'quiet-compaction', status: 'in_progress' });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'quiet-compaction', status: 'completed' });
+          break;
+        case 'usage-held': {
+          // One reading, then the turn waits for the gate `<log>.held`.
+          await send({ sessionUpdate: 'usage_update', used: 60, size: 200 });
+          log('measured-held');
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.held`)) await Bun.sleep(10);
           break;
         }
         case 'agents':

@@ -221,7 +221,7 @@ test('OpenCode 2 accepts both tool-boundary and immediate messages in the same t
 
 test('OpenCode 2 keeps the tool name and plain output when ACP titles change', () => {
   const parts: MessagePart[] = [];
-  const turn = new AcpTurn({ provider: { id: 'opencode-v2' }, sessionId: null,
+  const turn = new AcpTurn({ provider: { id: 'opencode-v2' }, sessionId: null, thread: { context: null },
     emit: { startMessage: () => 'message', part: (_id: string, _index: number, part: MessagePart) => parts.push(part) },
   } as unknown as TurnContext);
   drawUpdate(turn, { sessionUpdate: 'tool_call', toolCallId: 'shell-1', name: 'shell', title: 'shell', rawInput: {}, status: 'pending' });

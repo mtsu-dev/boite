@@ -427,7 +427,7 @@ test('a boundary the core answers with no swap leaves the loop and the native co
 });
 
 test('a boundary wait that timed out leaves no waiter for the next entry to wake', async () => {
-  const turn = new ClaudeTurn({ log: () => undefined } as unknown as TurnContext);
+  const turn = new ClaudeTurn({ log: () => undefined, thread: { context: null } } as unknown as TurnContext);
   const timers: unknown[] = [];
   const cleared: unknown[] = [];
   let polling = false;

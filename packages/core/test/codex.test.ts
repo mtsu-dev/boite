@@ -1006,14 +1006,49 @@ describe('codex driver', () => {
     // Neither the summary request's cost nor the old conversation: nothing measured yet.
     expect(compacted.context).toMatchObject({ tokens: 0, window: 200000, pending: true });
     expect(compacted.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction')).toMatchObject({ postTokens: null });
+    // The gauge empties when the compaction ends; a summary request's larger reading never outlives it.
+    const compaction = gauge.slice(gauge.indexOf(95000), gauge.indexOf('pending') + 1);
+    expect(compaction).toEqual(mode === 'summary' ? [95000, 98000, 'pending'] : [95000, 'pending']);
     const next = await startTurn(client, threadId, '[usage]');
     expect((await next.finished).status).toBe('done');
     const measured = await client.call('threads.get', { threadId });
     expect(measured.context?.pending).toBeUndefined();
     expect(measured.context?.tokens).toBeGreaterThan(0);
-    // The gauge empties when the compaction ends; a summary request's larger reading never outlives it.
-    const compaction = gauge.slice(gauge.indexOf(95000), gauge.indexOf('pending') + 1);
-    expect(compaction).toEqual(mode === 'summary' ? [95000, 98000, 'pending'] : [95000, 'pending']);
+    client.close();
+  });
+
+  test('after an uncounted compaction, the next one names no stale size and a summary request with no reading before it is not taken for the count', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread();
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    let finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    await finished;
+    process.env['CODEX_FAKE_COMPACT'] = 'cold';
+    finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    await finished;
+    const thread = await client.call('threads.get', { threadId });
+    const dividers = thread.messages.flatMap((m) => m.parts).filter((p) => p.type === 'compaction');
+    expect(dividers).toMatchObject([{ preTokens: 95000, postTokens: null }, { preTokens: null, postTokens: null }]);
+    expect(thread.context).toMatchObject({ tokens: 0, window: 200000, pending: true });
+    client.close();
+  });
+
+  test('a late reading from a turn begun before an uncounted compaction bills that turn but leaves the gauge pending', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 1 });
+    const gate = join(harness!.dataDir, 'usage-ready');
+    process.env['CODEX_FAKE_USAGE_GATE'] = gate;
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const earlier = await startTurn(client, threadId, '[late-context]', 20000);
+    const ended = await earlier.finished;
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    await finished;
+    expect((await client.call('threads.get', { threadId })).context?.pending).toBe(true);
+    writeFileSync(gate, 'release');
+    await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 10, 1500);
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, pending: true });
     client.close();
   });
   test('getDriver returns the codex driver', () => {

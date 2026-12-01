@@ -843,23 +843,25 @@ function handle(method: string, raw: unknown): unknown {
       log('thread/compact/start');
       const compactId = `compact-${++turnCounter}`;
       // Like Codex 0.172: after the summary request it counts the compacted
-      // history again, and reports that count as a reading whose thread total
-      // has not moved, before the compaction item completes.
-      // `CODEX_FAKE_COMPACT=silent` sends no reading at all; `summary` sends
-      // only the summary request's own reading, which grows the total.
+      // history again (`recompute_token_usage`) and reports that count before
+      // the compaction item completes: every component of `last` is zero and
+      // only its total holds the estimate.
+      // `CODEX_FAKE_COMPACT=silent` sends no reading inside the item; `summary`
+      // sends only the summary request's own reading; `cold` sends that one
+      // alone, with no reading before it.
       const mode = process.env['CODEX_FAKE_COMPACT'];
       setTimeout(() => {
         const item = { id: 'compact-item', type: 'contextCompaction' };
         const before = { inputTokens: 90000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 95000 };
         notify('turn/started', { threadId, turn: turnRecord(compactId, 'inProgress') });
-        notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: before } });
+        if (mode !== 'cold') notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: before } });
         notify('item/started', { threadId, turnId: compactId, item });
-        if (mode === 'summary') {
+        if (mode === 'summary' || mode === 'cold') {
           const summary = { inputTokens: 95000, cachedInputTokens: 0, outputTokens: 3000, totalTokens: 98000 };
           const total = { inputTokens: 185000, cachedInputTokens: 0, outputTokens: 8000, totalTokens: 193000 };
           notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total, last: summary } });
         } else if (mode !== 'silent') {
-          notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 30000, outputTokens: 2000, totalTokens: 32000 } } });
+          notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } } });
         }
         log('compaction counted');
         notify('item/completed', { threadId, turnId: compactId, item });

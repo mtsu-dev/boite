@@ -214,7 +214,10 @@ export function drawUpdate(turn: AcpTurn, update: Update, sessionId = turn.sessi
       if (status === 'in_progress') turn.activeCompactions.add(compactionId);
       else if (status === 'completed' || status === 'failed' || status === 'cancelled') turn.activeCompactions.delete(compactionId);
       else break;
-      if (status === 'completed') turn.compacted();
+      if (status === 'completed' && !turn.endedCompactions.has(compactionId)) {
+        turn.endedCompactions.add(compactionId);
+        turn.compacted();
+      }
       turn.outputRevision += 1;
       turn.ctx.reportProgress?.(turn.activeCompactions.size > 0 ? 'compacting' : 'working', error ?? null);
       break;

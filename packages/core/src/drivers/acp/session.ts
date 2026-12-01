@@ -119,6 +119,8 @@ export class AcpSession {
   readonly #retention = new SessionRetention();
   /** The turn receiving updates, including Antigravity's reply after the prompt. */
   #current: AcpTurn | null = null;
+  /** `compaction_update` ids that completed in this process, whichever turn saw them. */
+  readonly #endedCompactions = new Set<string>();
   /** The turn the queue is running, from its start to its end, prompt or not. */
   #active: AcpTurn | null = null;
   /** Armed by a stop on a prompt in flight: an agent that ignores the cancel is closed. */
@@ -278,6 +280,7 @@ export class AcpSession {
   }
 
   attach(turn: AcpTurn, warmMs: number): void {
+    turn.endedCompactions = this.#endedCompactions;
     this.#warmMs = warmMs;
     this.#retention.beginTurn();
     this.#idle.clear();

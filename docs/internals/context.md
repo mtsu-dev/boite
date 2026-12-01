@@ -61,17 +61,19 @@ The core moves the meter when a compaction divider is drawn
 (`threads/turn-context.ts`), at once and before the turn ends, for every agent
 that draws one: to the divider's `postTokens`, or to pending when the agent
 gave no size. A divider drawn again for the same slot moves nothing. The next
-reading the agent reports replaces the pending state. ACP agents draw no
-divider: a completed `compaction_update` marks the meter pending and the next
-`usage_update` of that turn is written at once instead of at the turn's end.
-A background copy swapped in without a size also leaves the meter pending.
+reading the agent reports replaces the pending state, written as soon as it
+comes, in the same turn or the next: a turn that starts pending waits for no
+turn end. ACP agents draw no divider: a completed `compaction_update` marks the
+meter pending once per `compactionId` in the session, so a later patch of the
+same compaction (its summary) leaves a newer reading in place. A background
+copy swapped in without a size also leaves the meter pending.
 
 | Agent | Right after a compaction | Then |
 |---|---|---|
-| Claude | `post_tokens` of `compact_boundary`, else pending; the result does not bring the old count back | the next request's `usage` |
-| Codex | the recount Codex 0.172 sends inside the `contextCompaction` item, a reading whose `total` did not move; pending when none came or the total grew (that reading is the summary request, the old context) | the next `thread/tokenUsage/updated` |
+| Claude | `post_tokens` of `compact_boundary`, else pending; the result does not bring the old count back | the next request's `usage`, written at once |
+| Codex | the recount Codex sends inside the `contextCompaction` item (`recompute_token_usage`: every component of `last` is 0, only `totalTokens` holds the estimate); pending when none came, since a request's usage there is the summary request, the old context | the next `thread/tokenUsage/updated` of a turn begun after the compaction; a late one from an earlier turn bills that turn only |
 | Muse Code | `tokensAfter` of the completed item, else pending | the next `session/contextUsage` |
-| pi | `estimatedTokensAfter` of `compaction_end` or the `compact` response; pending for a copy Boite's extension swapped in, which carries no estimate | the first assistant answer's usage after it (input, output and both cache counts), then `get_session_stats` at the turn's end |
+| pi | `estimatedTokensAfter` of `compaction_end` or the `compact` response; pending for a copy Boite's extension swapped in, which carries no estimate | the first assistant answer's usage after it (input, output and both cache counts), in that turn or the next, then `get_session_stats` at the turn's end |
 | OpenCode 2 | pending at `session.compaction.ended` | the next `session.step.ended` tokens, written at once |
 | ACP (Antigravity, Grok, other agents) | pending at a completed `compaction_update` | the next `usage_update`, written at once |
 | echo | `[compact]` 300; `[compact-unmeasured]` pending | a later `[tool]` or the next turn |

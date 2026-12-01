@@ -896,33 +896,50 @@ describe('claude driver', () => {
     expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 20_000, window: 200_000 });
   });
 
-  test('a compaction that names no size leaves the meter pending, and the result does not bring the old count back', async () => {
+  test('a compaction that names no size leaves the meter pending, and the next request\'s reading shows at once, in that turn or the next', async () => {
     const { client, threadId } = await openClaudeThread();
     const reading = (sessionId: string, tokens: number): SDKMessage => sdk({
       type: 'assistant', session_id: sessionId, parent_tool_use_id: null,
       message: { id: `msg_${tokens}`, role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: tokens } },
     });
+    const boundary = (id: string) => sdk({
+      type: 'system', subtype: 'compact_boundary', session_id: 'sess-uncounted', uuid: `uuid-${id}`,
+      compact_metadata: { trigger: 'manual', pre_tokens: 95_000 },
+    });
+    // Each answer holds its result until the test lets it go, so a reading written only at the end shows late.
+    let release = (): void => undefined;
     scripted(() => undefined, (fake, prompt) => {
       fake.emit(init('sess-uncounted'));
-      fake.emit(reading('sess-uncounted', 95_000));
-      if (prompt.includes('/compact')) {
-        fake.emit(sdk({
-          type: 'system', subtype: 'compact_boundary', session_id: 'sess-uncounted', uuid: 'uuid-compact-uncounted',
-          compact_metadata: { trigger: 'manual', pre_tokens: 95_000 },
-        }));
-      }
+      if (prompt.includes('fill')) fake.emit(reading('sess-uncounted', 95_000));
+      if (prompt.includes('/compact')) fake.emit(boundary(prompt.includes('again') ? 'second' : 'first'));
+      if (prompt.includes('go on')) fake.emit(reading('sess-uncounted', 40_000));
+      if (prompt.includes('again')) fake.emit(reading('sess-uncounted', 30_000));
       const result = success('sess-uncounted') as SDKMessage & { modelUsage: Record<string, unknown> };
       result.modelUsage = { 'claude-opus-5-20260401': { contextWindow: 200_000 } };
-      fake.emit(result);
+      release = () => fake.emit(result);
+      if (prompt.includes('fill')) release();
     });
+    const held = async (prompt: string, until: () => boolean): Promise<void> => {
+      const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 10000);
+      await client.call('turns.start', { threadId, prompt });
+      await waitFor(until);
+      expect((await client.call('threads.get', { threadId })).status).toBe('running');
+      release();
+      expect((await finished).status).toBe('done');
+    };
+    let latest: { tokens: number; pending?: true } | null | undefined;
+    client.on('thread.updated', (thread) => { if (thread.id === threadId) latest = thread.context; });
+    const context = () => latest;
 
     expect(await runTurn(client, threadId, 'fill it')).toBe('done');
     const readings = recordReadings(client, threadId);
-    expect(await runTurn(client, threadId, '/compact')).toBe('done');
-    expect(readings).toEqual([95_000, 'pending']);
-    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 0, window: 200_000, pending: true });
-    // The next answer measures the compacted conversation.
-    expect(await runTurn(client, threadId, 'go on')).toBe('done');
-    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 95_000, window: 200_000 });
+    await held('/compact', () => context()?.pending === true);
+    // The result does not bring the old count back.
+    expect(context()).toMatchObject({ tokens: 0, window: 200_000, pending: true });
+    // The next turn's first request measures the compacted conversation before the turn ends.
+    await held('go on', () => context()?.tokens === 40_000);
+    // A request after the cut in the same turn does too.
+    await held('/compact again', () => context()?.tokens === 30_000);
+    expect(readings).toEqual([95_000, 'pending', 40_000, 'pending', 30_000]);
   });
 });
