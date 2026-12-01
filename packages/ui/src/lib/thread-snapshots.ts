@@ -23,8 +23,9 @@
  * it is asked, before it takes its page, encrypts outside any transaction, and
  * commits in one transaction that stores nothing unless both generations and
  * the key are unchanged. Making a missing key checks the purge generation the
- * same way. A purge is also told to the other windows on a `BroadcastChannel`,
- * only so they let their waiting writes go early.
+ * same way, record generations included. A purge is also told to the other windows on a
+ * `BroadcastChannel` once its transaction committed, so a window that hears it reads what is left, and
+ * lets its waiting writes go early.
  *
  * A browser without IndexedDB or `crypto.subtle` skips all of it.
  */
@@ -78,20 +79,18 @@ export interface SnapshotDb {
   /** The generations and key a write of `threadId`, reaching the machine at `address`, starts from. */
   mark(machine: string, threadId: string, address: string | null): Promise<SnapshotMark>;
   /**
-   * Keeps `entry` unless the machine has a key already, and only while no
-   * purge of everything, of the machine or of the mark's address came since
-   * `mark`; the address is recorded with the key in the same step: answers the key kept, so two windows making a
+   * Keeps `entry` unless the machine has a key already, and only while nothing
+   * `mark` was read for, the record `threadId` included (its credential, its drop), moved since;
+   * the address is recorded with the key in the same step: answers the key kept, so two windows making a
    * machine's first key at once both use the one that won, or undefined.
    */
-  addMachine(entry: SnapshotMachine, mark: SnapshotMark): Promise<SnapshotMachine | undefined>;
-  /** Adds `url` to the machine's addresses, only while the machine has a key. */
-  noteUrl(machine: string, url: string): Promise<void>;
+  addMachine(entry: SnapshotMachine, mark: SnapshotMark, threadId: string): Promise<SnapshotMachine | undefined>;
   metas(): Promise<SnapshotMeta[]>;
   data(machine: string, threadId: string): Promise<SnapshotData | undefined>;
   /**
    * Stores the record only while no purge or drop of it came since `mark` and
    * the machine's stored key is the one with id `keyId`, all checked in the
-   * same step as the write. Answers whether it was stored.
+   * same step as the write, which also adds the mark's address to the machine's. Answers whether it was stored.
    */
   put(meta: SnapshotMeta, data: SnapshotData, mark: SnapshotMark, keyId: string): Promise<boolean>;
   /** The thread's record goes and its drop generation moves on, unless an optional mark is stale. */
@@ -150,6 +149,11 @@ function revokedRows<T extends { machine: string; threadId: string }>(rows: Iter
   return all.filter(row => inScope(row.threadId, scope) || (reached.has(row.machine) && recordScope(row.threadId) === undefined));
 }
 
+/** The machine's entry with `address` added, or undefined when it has it already. */
+function withAddress(entry: SnapshotMachine, address: string | null): SnapshotMachine | undefined {
+  return address === null || entry.urls.includes(address) ? undefined : { ...entry, urls: [...entry.urls, address] };
+}
+
 /** Whether a write marked `mark` may still land, given what is stored now. */
 function unchanged(mark: SnapshotMark, now: Generations): boolean {
   return mark.all === now.all && mark.purge === now.purge && mark.url === now.url && mark.scope === now.scope && mark.drop === now.drop;
@@ -170,21 +174,20 @@ export class MemorySnapshotDb implements SnapshotDb {
   async machine(machine: string) { return this.keys.get(machine); }
   async machines() { return [...this.keys.values()]; }
   async mark(machine: string, threadId: string, address: string | null) { return { ...this.#now(machine, threadId, address), address, keyId: this.keys.get(machine)?.id ?? null }; }
-  async addMachine(entry: SnapshotMachine, mark: SnapshotMark) {
-    if (!unchanged(mark, { ...this.#now(entry.machine, '', mark.address), drop: mark.drop, scope: mark.scope })) return undefined;
+  async addMachine(entry: SnapshotMachine, mark: SnapshotMark, threadId: string) {
+    if (!unchanged(mark, this.#now(entry.machine, threadId, mark.address))) return undefined;
     const held = this.keys.get(entry.machine);
     if (held) return held;
     this.keys.set(entry.machine, entry);
     return entry;
   }
-  async noteUrl(machine: string, url: string) {
-    const entry = this.keys.get(machine);
-    if (entry && !entry.urls.includes(url)) this.keys.set(machine, { ...entry, urls: [...entry.urls, url] });
-  }
   async metas() { return [...this.meta.values()]; }
   async data(machine: string, threadId: string) { return this.records.get(recordKey(machine, threadId)); }
   async put(meta: SnapshotMeta, data: SnapshotData, mark: SnapshotMark, keyId: string) {
-    if (!unchanged(mark, this.#now(meta.machine, meta.threadId, mark.address)) || this.keys.get(meta.machine)?.id !== keyId) return false;
+    const entry = this.keys.get(meta.machine);
+    if (!unchanged(mark, this.#now(meta.machine, meta.threadId, mark.address)) || !entry || entry.id !== keyId) return false;
+    const aliased = withAddress(entry, mark.address);
+    if (aliased) this.keys.set(meta.machine, aliased);
     const key = recordKey(meta.machine, meta.threadId);
     this.meta.set(key, meta);
     this.records.set(key, data);
@@ -334,10 +337,10 @@ export class IndexedSnapshotDb implements SnapshotDb {
       this.#now(t, machine, threadId, address, (now, entry) => answer({ ...now, address, keyId: entry?.id ?? null }));
     }, UNREADABLE);
   }
-  addMachine(entry: SnapshotMachine, mark: SnapshotMark) {
+  addMachine(entry: SnapshotMachine, mark: SnapshotMark, threadId: string) {
     return this.#write<SnapshotMachine | undefined>(['machines', 'generations'], 'readwrite', (t, answer) => {
-      this.#now(t, entry.machine, '', mark.address, (now, held) => {
-        if (!unchanged(mark, { ...now, drop: mark.drop, scope: mark.scope })) return;
+      this.#now(t, entry.machine, threadId, mark.address, (now, held) => {
+        if (!unchanged(mark, now)) return;
         if (held) { answer(held); return; }
         // add, never put: should another window's key be there by now, nothing is replaced and the stored one is the answer.
         const adding = t.objectStore('machines').add(entry);
@@ -351,23 +354,15 @@ export class IndexedSnapshotDb implements SnapshotDb {
       });
     }, undefined);
   }
-  noteUrl(machine: string, url: string) {
-    return this.#write<void>(['machines'], 'readwrite', t => {
-      const store = t.objectStore('machines');
-      const reading = store.get(machine) as IDBRequest<SnapshotMachine | undefined>;
-      reading.onsuccess = () => {
-        const entry = reading.result;
-        if (entry && !entry.urls.includes(url)) store.put({ ...entry, urls: [...entry.urls, url] });
-      };
-    }, undefined);
-  }
   metas() { return this.#read<SnapshotMeta[]>('meta', store => store.getAll()); }
   data(machine: string, threadId: string) { return this.#read<SnapshotData | undefined>('data', store => store.get([machine, threadId])); }
   put(meta: SnapshotMeta, data: SnapshotData, mark: SnapshotMark, keyId: string) {
     // One transaction over the generations, the key and the record: no other window's purge, drop or new key comes between the check and the write.
     return this.#write<boolean>(STORES, 'readwrite', (t, answer) => {
       this.#now(t, meta.machine, meta.threadId, mark.address, (now, entry) => {
-        if (!unchanged(mark, now) || entry?.id !== keyId) return;
+        if (!unchanged(mark, now) || !entry || entry.id !== keyId) return;
+        const aliased = withAddress(entry, mark.address);
+        if (aliased) t.objectStore('machines').put(aliased);
         t.objectStore('meta').put(meta);
         t.objectStore('data').put(data, [meta.machine, meta.threadId]);
         answer(true);
@@ -448,8 +443,8 @@ export interface SnapshotOptions {
 /** What a purge tells the other windows. */
 export interface PurgeNotice { machines: string[]; urls: string[]; all: boolean; scope?: string }
 
-/** A key this page holds, and the addresses it knows the machine's entry has. */
-interface HeldKey { id: string; key: CryptoKey; urls: Set<string> }
+/** A key this page holds. */
+interface HeldKey { id: string; key: CryptoKey }
 
 const CHANNEL = 'boite-thread-snapshots-v1';
 
@@ -503,8 +498,16 @@ export class ThreadSnapshots {
     for (const listener of [...this.#listeners]) listener(notice);
   }
 
-  #told(notice: PurgeNotice): void {
+  /**
+   * This window hears of a purge at once, before the deletion: what it shows goes now. The other windows hear once
+   * `deletion` committed, so one still working out what it reads finds the records gone or hears after it read them.
+   */
+  #told(notice: PurgeNotice, deletion: () => Promise<unknown>): Promise<void> {
     this.#purged(notice);
+    return this.#serial(deletion).then(() => this.#announce(notice)).catch(() => undefined);
+  }
+
+  #announce(notice: PurgeNotice): void {
     try { this.#channel?.postMessage(notice); } catch { /* A closed channel: the generations still hold. */ }
   }
 
@@ -566,11 +569,11 @@ export class ThreadSnapshots {
   /**
    * The machine's key: the one `mark` names, or for a write whose machine had
    * none, the one stored since or one made now, non-extractable, unless a
-   * purge came since. Without a
+   * purge, or a revocation or drop of the record the mark was read for, came since. Without a
    * mark (a read), whichever is held, or with `stored` the one read from the
-   * database again. `url` is where this device reaches it.
+   * database again. The address a write reaches it at is recorded by the write itself (`put`).
    */
-  async #key(machine: string, url: string | null, mark: SnapshotMark | null, stored = false): Promise<HeldKey | undefined> {
+  async #key(machine: string, threadId: string, mark: SnapshotMark | null, stored = false): Promise<HeldKey | undefined> {
     const cached = stored ? undefined : await this.#keys.get(machine)?.catch(() => undefined);
     let held = cached && (!mark || cached.id === mark.keyId) ? cached : undefined;
     if (!held) {
@@ -580,16 +583,15 @@ export class ThreadSnapshots {
       if (!entry && mark?.keyId === null) {
         const key = await this.#subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
         // Another window may make this machine's first key at the same time: the one stored first is everyone's.
-        // Made for the mark's address: a purge of that address since keeps it out, before any key maps the address to the machine.
-        const made = { machine, id: crypto.randomUUID(), key, urls: mark.address === null ? [] : [mark.address] };
+        // With no address yet: the mark's goes on with the first record put (`put`), so a write that never lands maps none.
+        const made = { machine, id: crypto.randomUUID(), key, urls: [] };
         // Should the add fail, another window's key being stored first, the stored one is read back: the commit still checks the mark.
-        kept = await this.#db.addMachine(made, mark).catch(() => this.#db.machine(machine));
+        kept = await this.#db.addMachine(made, mark, threadId).catch(() => this.#db.machine(machine));
       }
       if (!kept) return undefined;
-      held = { id: kept.id, key: kept.key, urls: new Set(kept.urls) };
+      held = { id: kept.id, key: kept.key };
       this.#keys.set(machine, Promise.resolve(held));
     }
-    if (url !== null && !held.urls.has(url)) { await this.#db.noteUrl(machine, url); held.urls.add(url); }
     return held;
   }
 
@@ -602,30 +604,30 @@ export class ThreadSnapshots {
    * thread since, or another key, keeps it out.
    */
   write(machine: string, url: string | null, thread: Thread, after: MessageId | null, mark: Promise<SnapshotMark> = this.mark(machine, thread.id, url)): Promise<boolean> {
-    return this.#write(machine, url, thread.id, mark, () => snapshotAllowed(thread) ? bytes(JSON.stringify({ thread, after })) : null, () => true);
+    return this.#write(machine, thread.id, mark, () => snapshotAllowed(thread) ? bytes(JSON.stringify({ thread, after })) : null, () => true);
   }
 
-  /** A page prepared in idle slices uses the same encrypted record and generation checks. */
-  writePrepared(machine: string, url: string | null, threadId: string, mark: Promise<SnapshotMark>, plain: Uint8Array<ArrayBuffer> | null, current: () => boolean): Promise<boolean> {
-    return this.#write(machine, url, threadId, mark, () => plain, current);
+  /** A page prepared in idle slices uses the same encrypted record and generation checks. The mark carries the address. */
+  writePrepared(machine: string, threadId: string, mark: Promise<SnapshotMark>, plain: Uint8Array<ArrayBuffer> | null, current: () => boolean): Promise<boolean> {
+    return this.#write(machine, threadId, mark, () => plain, current);
   }
 
   markList(machine: string, scope: string, url: string): Promise<SnapshotMark> {
     return this.mark(machine, listKey(scope), url);
   }
 
-  writeList(machine: string, scope: string, url: string, mark: Promise<SnapshotMark>, list: StartupList, current: () => boolean): Promise<boolean> {
-    return this.#write(machine, url, listKey(scope), mark, () => bytes(JSON.stringify(list)), current, STARTUP_LIST_BYTES);
+  writeList(machine: string, scope: string, mark: Promise<SnapshotMark>, list: StartupList, current: () => boolean): Promise<boolean> {
+    return this.#write(machine, listKey(scope), mark, () => bytes(JSON.stringify(list)), current, STARTUP_LIST_BYTES);
   }
 
-  #write(machine: string, url: string | null, threadId: string, mark: Promise<SnapshotMark>, prepare: () => Uint8Array<ArrayBuffer> | null, current: () => boolean, maxBytes = SNAPSHOT_BYTES): Promise<boolean> {
+  #write(machine: string, threadId: string, mark: Promise<SnapshotMark>, prepare: () => Uint8Array<ArrayBuffer> | null, current: () => boolean, maxBytes = SNAPSHOT_BYTES): Promise<boolean> {
     return this.#serial(async () => {
       try {
         const marked = await mark;
         if (!current()) return false;
         const plain = prepare();
         if (!plain || plain.byteLength > maxBytes) { await this.#drop(machine, threadId, marked); return false; }
-        const held = await this.#key(machine, url, marked);
+        const held = await this.#key(machine, threadId, marked);
         if (!held || !current()) return false;
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const data = await this.#subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(recordKey(machine, threadId)) }, held.key, plain);
@@ -711,12 +713,12 @@ export class ThreadSnapshots {
           return undefined;
         }
       };
-      const held = await this.#key(machine, null, null);
+      const held = await this.#key(machine, threadId, null);
       let parsed = held && await open(held.key);
       if (!parsed) {
         // The key held here may be stale: another window may have purged the machine and written under a new one.
         this.#keys.delete(machine);
-        const stored = await this.#key(machine, null, null, true);
+        const stored = await this.#key(machine, threadId, null, true);
         if (stored && stored.id !== held?.id) parsed = await open(stored.key);
       }
       const now = await this.#db.mark(machine, threadId, null);
@@ -739,28 +741,26 @@ export class ThreadSnapshots {
 
   /** Forgets a machine: its key and every record of it. */
   purgeMachine(machine: string): Promise<void> {
-    this.#told({ machines: [machine], urls: [], all: false });
-    return this.#serial(() => this.#db.deleteMachine(machine)).catch(() => undefined);
+    return this.#told({ machines: [machine], urls: [], all: false }, () => this.#db.deleteMachine(machine));
   }
 
-  /** Forgets every machine this device reached at `url`. */
+  /** Forgets every machine this device reached at `url`: which ones, this window learns with the others, once they are gone. */
   purgeUrl(url: string): Promise<void> {
-    return this.#serial(async () => {
-      const machines = await this.#db.deleteUrl(url);
-      this.#told({ machines, urls: [url], all: false });
-    }).catch(() => undefined);
+    const notice: PurgeNotice = { machines: [], urls: [url], all: false };
+    return this.#told(notice, async () => {
+      notice.machines = await this.#db.deleteUrl(url);
+      if (notice.machines.length) this.#purged({ ...notice, urls: [] });
+    });
   }
 
   /** A rejected credential cannot evict other credentials of the same machine. */
   purgeScope(scope: string): Promise<void> {
-    this.#told({ machines: [], urls: [], all: false, scope });
-    return this.#serial(() => this.#db.deleteScope(scope)).catch(() => undefined);
+    return this.#told({ machines: [], urls: [], all: false, scope }, () => this.#db.deleteScope(scope));
   }
 
   /** Forgets everything on this device. */
   purgeAll(): Promise<void> {
-    this.#told({ machines: [], urls: [], all: true });
-    return this.#serial(() => this.#db.clear()).catch(() => undefined);
+    return this.#told({ machines: [], urls: [], all: true }, () => this.#db.clear());
   }
 }
 

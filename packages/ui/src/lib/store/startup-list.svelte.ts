@@ -1,9 +1,9 @@
 import { withoutTrailingSlashes, type ThreadSummary } from '@boite/contracts';
 import type { Client } from '../client';
-import { heldDeviceKey, loadSigner, type DeviceKey } from '../device-key';
+import { heldDeviceKey, loadSigner } from '../device-key';
 import type { Endpoint } from '../endpoint-storage';
 import { whenIdle } from '../idle';
-import { projectThreadView } from '../project-thread-view.svelte';
+import { projectThreadView, type ProjectGroupLayout } from '../project-thread-view.svelte';
 import { projectKey } from '../project-view.svelte';
 import { deviceScope, SNAPSHOT_READ_WAIT_MS, STARTUP_LIST_BYTES, threadSnapshots, type StartupList } from '../thread-snapshots';
 import { summaryOf } from '../thread-rows';
@@ -11,20 +11,33 @@ import type { StoreContext } from './context';
 
 const encoder = new TextEncoder();
 
-/** Match only the credential already held by this installation. Pairing grants and tickets are not identities. */
-async function endpointScope(endpoint: Endpoint, held: DeviceKey | null = null): Promise<string | undefined> {
-  if (endpoint.grant || endpoint.ticket) return undefined;
-  const url = endpoint.local ? 'local' : withoutTrailingSlashes(endpoint.url);
-  if (endpoint.signs) {
-    if (!held) await loadSigner();
-    const key = held ?? heldDeviceKey();
-    if (!key) return undefined;
-    return deviceScope(url, endpoint.signs, key.id);
-  }
-  if (!endpoint.token) return undefined;
-  const hash = await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify([url, endpoint.token])));
+const scopeUrl = (endpoint: Endpoint) => endpoint.local ? 'local' : withoutTrailingSlashes(endpoint.url);
+
+async function tokenScope(url: string, token: string): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify([url, token])));
   return 'token:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
+
+/** Match only the credential already held by this installation. Pairing grants and tickets are not identities. */
+async function endpointScope(endpoint: Endpoint): Promise<string | undefined> {
+  if (endpoint.grant || endpoint.ticket) return undefined;
+  const url = scopeUrl(endpoint);
+  if (endpoint.signs) {
+    await loadSigner();
+    const key = heldDeviceKey();
+    return key ? deviceScope(url, endpoint.signs, key.id) : undefined;
+  }
+  return endpoint.token ? tokenScope(url, endpoint.token) : undefined;
+}
+
+type LayoutState = { groups: string[][]; folds: string };
+const layoutNow = (): LayoutState => {
+  const view = projectThreadView;
+  return { groups: [view.working, view.done, view.archived, view.quiet].map(group => [...group]), folds: JSON.stringify([view.folds, view.recent]) };
+};
+/** Whether the folds, or the groups of `keys`, changed between two states. */
+const moved = (was: LayoutState, now: LayoutState, keys: ReadonlySet<string>): boolean => was.folds !== now.folds ||
+  now.groups.some((group, i) => JSON.stringify(group.filter(key => keys.has(key))) !== JSON.stringify(was.groups[i]!.filter(key => keys.has(key))));
 
 function visibleRows(rows: readonly ThreadSummary[], open: string | null, budget: number): ThreadSummary[] {
   const byId = new Map(rows.filter(row => !row.incognito && !row.incognitoParent).map(row => [row.id, row]));
@@ -65,11 +78,28 @@ export class StartupListState {
   history = $state.raw<ThreadSummary[]>([]);
   scope: string | undefined;
   #endpoint: Endpoint | null = null;
-  #credentialEndpoint: Endpoint | null = null;
+  /**
+   * What the current client's hello presents (ws-client `#helloParams`), for a refusal to purge that credential and no other:
+   * a grant or a ticket until traded, then its device key for the machine it signs for, or its token.
+   */
+  #hello: { client: Client; trading: boolean; signs: string | null; token: string } | null = null;
   #credentialRevision = 0;
+  /**
+   * The current client said hello and the Store took its identity: from then on, a copy read late, even across a
+   * dropped socket, never paints as provisional rows again. Its folds and open land only while that socket is live,
+   * in the initial window: until the boot stops waiting for it (`finishRestore`), or else until the first live lists
+   * plus `SNAPSHOT_READ_WAIT_MS`.
+   */
+  #verified = false;
+  #deadline = Infinity;
+  /** The live archived history arrived: a late copy does not replace it. */
+  #liveHistory = false;
+  /** The thread the copy showed before hello, at the open generation it did. */
+  #shownOpen: { id: string; generation: number } | null = null;
   #preview: { machine: string; principal: StartupList['principal']; keys: Set<string>; folds: boolean } | null = null;
   #projectsLoaded = false;
   #threadsLoaded = false;
+  #listed: (() => void)[] = [];
   #restoring: Promise<void> | null = null;
   #cancel: (() => void) | undefined;
   #unlisten: (() => void) | undefined;
@@ -93,7 +123,7 @@ export class StartupListState {
 
   previewLocal(endpoint: Endpoint, requested: string | null): void {
     this.#watch(endpoint);
-    const current = () => !this.#blocked && this.ctx.client?.state !== 'ready' &&
+    const current = () => !this.#blocked && !this.#verified && this.ctx.client?.state !== 'ready' &&
       (this.#endpoint === endpoint || (this.painted && this.#endpoint?.local === true && this.#endpoint.token === endpoint.token));
     const navigation = this.ctx.threads.openGeneration;
     void endpointScope(endpoint).then(scope => {
@@ -110,7 +140,7 @@ export class StartupListState {
   /** Another remembered machine, not connected yet: its copy paints with no client. Whether it painted. */
   async preview(endpoint: Endpoint): Promise<boolean> {
     this.#watch(endpoint);
-    const current = () => !this.#blocked && !this.ctx.client && this.#endpoint === endpoint;
+    const current = () => !this.#blocked && !this.#verified && !this.ctx.client && this.#endpoint === endpoint;
     const navigation = this.ctx.threads.openGeneration;
     try {
       const scope = await endpointScope(endpoint);
@@ -128,9 +158,16 @@ export class StartupListState {
       endpoint.url === shown.url && endpoint.token === shown.token && endpoint.signs === shown.signs;
   }
 
-  attach(endpoint: Endpoint, client: Client, restore: boolean, requested: string | null): void {
+  /** `signs`: the machine a grant's device key already signs for, remembered from an earlier pairing. */
+  attach(endpoint: Endpoint, client: Client, restore: boolean, requested: string | null, signs: string | null = null): void {
     this.#watch(endpoint);
     if (!this.#endpoint) return;
+    this.#hello = { client, trading: endpoint.grant !== undefined || endpoint.ticket !== undefined, signs: endpoint.signs ?? signs, token: endpoint.token };
+    this.#verified = false;
+    this.#deadline = Infinity;
+    this.#liveHistory = false;
+    // Rows painted before the client (`previewLocal`) stay with it, and so does the thread they showed.
+    if (!this.painted) this.#shownOpen = null;
     const generation = this.ctx.clientGeneration;
     const navigation = this.ctx.threads.openGeneration;
     const revision = ++this.#credentialRevision;
@@ -149,26 +186,33 @@ export class StartupListState {
   /** Give a fast hello's local read a chance to settle before opening the default draft. */
   async finishRestore(): Promise<void> {
     if (!this.#restoring || this.ctx.client?.state !== 'ready') return;
+    this.#deadline = Infinity;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<void>(resolve => { timer = setTimeout(resolve, SNAPSHOT_READ_WAIT_MS); });
     await Promise.race([this.#restoring, late]).finally(() => clearTimeout(timer));
+    // The boot lands now: a read later than that is too late for it.
+    this.#deadline = Date.now();
   }
 
   async #restore(endpoint: Endpoint, scope: string, requested: string | null, navigation: number, current: () => boolean): Promise<void> {
     const snapshots = threadSnapshots();
+    const live = () => this.#verified || this.ctx.client?.state === 'ready';
+    const layout = layoutNow();
     // The Store holds the identity hello validated; before it, the endpoint's word for its machine.
-    const answered = this.ctx.client?.state === 'ready' ? this.ctx.store.core?.coreId : undefined;
+    const answered = live() ? this.ctx.store.core?.coreId : undefined;
     const cached = await snapshots?.readList(scope, answered ?? endpoint.signs ?? endpoint.coreId);
     if (!snapshots || !cached || !current()) return;
     const { store, threads } = this.ctx;
     const { machine, list } = cached;
-    const ready = this.ctx.client?.state === 'ready';
-    if (ready && (store.core?.coreId !== machine || store.principal !== list.principal)) return;
+    const ready = live();
+    // After hello, what the copy adds (folds, the open thread) lands only in the window the boot waits for it.
+    if (ready && (this.ctx.client?.state !== 'ready' || Date.now() >= this.#deadline || store.core?.coreId !== machine || store.principal !== list.principal)) return;
     if (!this.painted) {
       if (!ready) this.projectIdentity = list.projectIdentity;
       const keys = this.#projectKeys(endpoint, list.projects);
-      projectThreadView.restore(keys, list.layout, store.visible);
-      this.history = list.history ?? [];
+      if (!ready) projectThreadView.restore(keys, list.layout, store.visible);
+      else this.#lateLayout(endpoint, keys, list.layout, layout);
+      if (!this.#liveHistory) this.history = list.history ?? [];
       if (!ready) {
         this.#preview = { machine, principal: list.principal, keys, folds: store.visible && list.layout?.folds !== undefined };
         store.projects = list.projects;
@@ -181,23 +225,69 @@ export class StartupListState {
     if (id === null || threads.openGeneration !== navigation || !store.visible || store.page !== 'chat') return;
     if (ready) {
       if (store.openThread?.id === id) return;
-      const opening = store.open(id, false);
-      // This open moves the boot's own guard: a cached thread deleted since lands as the boot would, unless a click came first.
-      const own = threads.openGeneration;
-      await opening;
-      if (threads.openGeneration === own && !store.openThread && !store.draft && current()) await store.automatic(() => store.openLanding());
+      // Only the copy's own open goes quietly: a thread a link names that is gone says so.
+      await this.#landGone(store.open(id, false, { restored: requested === null }), current);
       return;
     }
     if (store.openThread?.id !== id && !threads.restoreStartup(id)) return;
+    if (requested === null) this.#shownOpen = { id, generation: threads.openGeneration };
     const page = await snapshots.read(machine, id, scope);
-    if (page && current() && this.ctx.client?.state !== 'ready' && store.visible && store.page === 'chat' &&
+    if (page && current() && !live() && store.visible && store.page === 'chat' &&
       store.openThread?.id === id) threads.restoreStartup(id, page.thread);
   }
 
-  /** A grant or ticket was traded for a stable credential. Keep the current Store, with its new scope. */
-  credential(endpoint: Endpoint, client: Client): void {
+  /**
+   * After hello, the copy's groups only for projects the machine still lists, and nothing at all if the user, or anything,
+   * moved the layout of those projects or the folds since the read began.
+   */
+  #lateLayout(endpoint: Endpoint, keys: Set<string>, layout: ProjectGroupLayout | undefined, was: LayoutState): void {
+    if (moved(was, layoutNow(), keys)) return;
+    if (this.#projectsLoaded) {
+      const listed = this.#projectKeys(endpoint, this.ctx.store.projects);
+      for (const key of keys) if (!listed.has(key)) keys.delete(key);
+    }
+    const groups = layout && Object.fromEntries(Object.entries(layout.groups).map(([kind, group]) => [kind, group.filter(key => keys.has(key))]));
+    projectThreadView.restore(keys, layout && { ...layout, groups: groups as ProjectGroupLayout['groups'] }, this.ctx.store.visible);
+  }
+
+  /**
+   * This open moves the boot's own guard: a cached thread deleted since lands as the boot would, unless a click came first.
+   * Only once the live lists are in: the copy's rows could still pick the deleted project.
+   */
+  async #landGone(opening: Promise<void>, current: () => boolean): Promise<void> {
+    const { store, threads } = this.ctx, own = threads.openGeneration;
+    const gone = () => threads.openGeneration === own && !store.openThread && !store.draft && current();
+    await opening;
+    if (!gone()) return;
+    if (!this.#projectsLoaded || !this.#threadsLoaded) await new Promise<void>(resolve => this.#listed.push(resolve));
+    if (gone()) await store.automatic(() => store.openLanding());
+  }
+
+  #flushListed(): void {
+    if (!this.#projectsLoaded || !this.#threadsLoaded) return;
+    if (this.#verified && this.#deadline === Infinity) this.#deadline = Date.now() + SNAPSHOT_READ_WAIT_MS;
+    for (const resolve of this.#listed.splice(0)) resolve();
+  }
+
+  /** The hello's reopen of the open thread. The one the copy showed, no open since, leaves quietly if the machine no longer has it. */
+  reopen(threadId: string): Promise<void> {
+    const shown = this.#shownOpen?.id === threadId && this.#shownOpen.generation === this.ctx.threads.openGeneration;
+    this.#shownOpen = null;
+    const opening = this.ctx.store.open(threadId, false, { requests: false, listed: true, restored: shown });
+    const client = this.ctx.client, generation = this.ctx.clientGeneration;
+    // The landing waits for the lists; the reopen, which the hello's other reads wait for, does not.
+    if (shown && client) void this.#landGone(opening, () => this.ctx.currentClient(client, generation) && !this.#blocked).catch(() => undefined);
+    return opening;
+  }
+
+  /**
+   * A grant or ticket was traded for a stable credential (`traded`, what the socket presents from now on), or a key enrolled
+   * for the next connection. Keep the current Store, with its new scope.
+   */
+  credential(endpoint: Endpoint, client: Client, traded = false): void {
     if (!this.#endpoint) return;
-    this.#credentialEndpoint = endpoint;
+    const hello = this.#hello;
+    if (traded && hello?.client === client) Object.assign(hello, { trading: false }, endpoint.signs === undefined ? { token: endpoint.token } : { signs: endpoint.signs });
     const generation = this.ctx.clientGeneration;
     const revision = ++this.#credentialRevision;
     void endpointScope(endpoint).then(scope => {
@@ -213,6 +303,7 @@ export class StartupListState {
   }
 
   verify(client: Client): void {
+    this.#verified = true;
     if (this.#preview && (this.ctx.store.core?.coreId !== this.#preview.machine || client.principal !== this.#preview.principal)) {
       this.#clearPreview();
       this.history = [];
@@ -225,12 +316,13 @@ export class StartupListState {
     return new Set(projects.map(project => projectKey({ machine, project })));
   }
 
-  projectsLoaded(): void { this.#projectsLoaded = true; this.changed(); }
-  threadsLoaded(): void { this.#threadsLoaded = true; this.changed(); }
+  projectsLoaded(): void { this.#projectsLoaded = true; this.#flushListed(); this.changed(); }
+  threadsLoaded(): void { this.#threadsLoaded = true; this.#flushListed(); this.changed(); }
 
   rememberHistory(projects: readonly string[], rows: ThreadSummary[]): void {
     if (!this.#endpoint || this.#blocked) return;
     const ids = new Set(projects);
+    this.#liveHistory = true;
     this.history = this.history.filter(row => row.projectId !== null && !ids.has(row.projectId)).concat(rows);
     this.changed();
   }
@@ -274,7 +366,7 @@ export class StartupListState {
           historyBudget -= bytes;
           history.push(summary);
         }
-        void snapshots.writeList(machine, scope, url, mark, held, current);
+        void snapshots.writeList(machine, scope, mark, held, current);
       }, { timeout: 1000, fallback: 20 });
     }, 350);
     this.#cancel = () => clearTimeout(timer);
@@ -291,6 +383,7 @@ export class StartupListState {
     threads.clearStartup();
     this.projectIdentity = undefined;
     this.painted = false;
+    this.#shownOpen = null;
   }
 
   discard(): void {
@@ -303,27 +396,36 @@ export class StartupListState {
     this.#preview = null;
   }
 
+  /**
+   * The machine refused the socket's credential: its copies go, and only those. That is what the socket presented
+   * (`#hello`), not the scope this Store writes under, which a handover or another window's new key may have moved on.
+   * A grant or a ticket still being traded presented no stable credential, so nothing is purged for it.
+   */
   rejectCredential(): void {
-    const endpoint = this.#credentialEndpoint ?? this.#endpoint;
+    const endpoint = this.#endpoint, hello = this.#hello, device = hello && 'deviceId' in hello.client ? hello.client.deviceId as string | null : null;
     if (this.#blocked || !endpoint) return;
-    const scope = this.#credentialEndpoint ? undefined : this.scope;
-    // The key that was refused, read now: a revocation drops it next, and the key read after may be another window's new one.
-    const held = endpoint.signs ? heldDeviceKey() : null;
     this.discard();
-    void (scope === undefined ? endpointScope(endpoint, held) : Promise.resolve(scope)).then(rejected => {
-      if (rejected !== undefined) return threadSnapshots()?.purgeScope(rejected);
-    }).catch(() => undefined);
+    if (!hello || hello.trading || (device === null || hello.signs === null) && !hello.token) return;
+    const url = scopeUrl(endpoint);
+    void (device !== null && hello.signs !== null ? Promise.resolve(deviceScope(url, hello.signs, device)) : tokenScope(url, hello.token))
+      .then(refused => threadSnapshots()?.purgeScope(refused)).catch(() => undefined);
   }
 
   stop(): void {
     this.discard();
     this.#endpoint = null;
-    this.#credentialEndpoint = null;
+    this.#hello = null;
+    this.#verified = false;
+    this.#deadline = Infinity;
+    this.#liveHistory = false;
+    this.#shownOpen = null;
     this.#restoring = null;
     this.#unlisten?.();
     this.#unlisten = undefined;
     this.#projectsLoaded = false;
     this.#threadsLoaded = false;
+    // Whatever waited for the lists learns it is no longer current.
+    for (const resolve of this.#listed.splice(0)) resolve();
     this.projectIdentity = undefined;
     this.painted = false;
     this.#blocked = false;

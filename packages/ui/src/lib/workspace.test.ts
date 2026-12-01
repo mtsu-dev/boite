@@ -527,7 +527,7 @@ test('a remembered machine with a copy here is listed with the window\'s before 
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(['https://server.test', 'server-key'])));
   const scope = 'token:' + Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
   const list = { principal: 'owner' as const, projects: [], threads: rows, collapsed: [], open: null };
-  await snapshots.writeList('core-server', scope, 'https://server.test', snapshots.markList('core-server', scope, 'https://server.test'), list, () => true);
+  await snapshots.writeList('core-server', scope, snapshots.markList('core-server', scope, 'https://server.test'), list, () => true);
   // Another computer: its own name, so it is not taken for an alias of the laptop.
   const backend = new FakeClient({ delayMs: 0, coreName: 'Server' });
   await backend.connect();
@@ -566,6 +566,10 @@ test('a remembered machine with a copy here is listed with the window\'s before 
     expect(drawn.client).toBeNull();
     await w.select(drawn, rows[0]!.id);
     expect(opened).toEqual([]);
+    // Picked there, the server is what the window shows: the list still has the laptop, and the server under its own name.
+    expect(w.active).toBe(drawn);
+    expect(w.machinesOr(drawn).map((machine) => [machine.id, machine.store])).toEqual([['https://laptop.test', a], ['https://server.test', drawn]]);
+    expect(w.machinesOr(drawn)[1]!.label).toBe('Server');
     answer();
     await booting;
     expect(opened).toEqual([expect.objectContaining({ rows: rows.length })]);

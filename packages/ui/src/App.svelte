@@ -117,7 +117,7 @@
   let desktopViewsSettled = $state(!desktopStartup);
   let appRoot = $state<HTMLDivElement | undefined>(undefined);
   let mobileScreen = $state<'chat' | 'threads' | 'activity'>('chat'), mobileTabs = $state(false);
-  const skipStartupList = placeStartupList(() => !inShell && narrow.current && store.startupListPainted, () => { mobileScreen = 'threads'; });
+  const skipStartupList = placeStartupList(() => ({ phone: !inShell && narrow.current, primary: store === workspace.primary, booted: store.booted, painted: store.startupListPainted, navigated: store.userNavigation > 0 }), () => { mobileScreen = 'threads'; });
   const browserActivity = agentBrowserActivity(() => store, () => {
     if (!inShell && narrow.current) mobileScreen = 'chat';
   });

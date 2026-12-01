@@ -6,7 +6,7 @@ import { DeviceSnapshots, readingPage } from './device-snapshots';
 import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
 import { DeferredParts } from './deferred-parts';
 import { askPage, resumedPage, ThreadPreloads } from './thread-preload';
-import { markThreadOpened, openThreadRequests, paintWhileFetching, retireThreadOpen, showThreadTrace, type PreviewOrigin } from './thread-open';
+import { markThreadOpened, openThreadRequests, paintWhileFetching, retireThreadOpen, showThreadTrace, threadGone, type PreviewOrigin } from './thread-open';
 import { publishSearchJump, lightPage, NewerPages, setMessagesAfter, type ReadingPosition } from './reading-pages.svelte';
 import { LiveWeights } from './live-weights.svelte';
 export type { ReadingPosition } from './reading-pages.svelte';
@@ -325,7 +325,7 @@ export class Threads {
    * The newest visit owns the screen and subscribes before leaving the previous
    * thread. A `listed` open shares its summary with the startup list read.
    */
-  async open(threadId: ThreadId, navigate = true, options: { requests?: boolean; liveCreation?: boolean; listed?: boolean; match?: { messageId: MessageId; query: string } } = {}): Promise<void> {
+  async open(threadId: ThreadId, navigate = true, options: { requests?: boolean; liveCreation?: boolean; listed?: boolean; restored?: boolean; match?: { messageId: MessageId; query: string } } = {}): Promise<void> {
     const s = this.ctx.store;
     if (options.match && this.openThread?.id === threadId && this.openThread.messages.some(message => message.id === options.match!.messageId)) {
       if (navigate) s.page = this.pageOf(this.openThread);
@@ -432,21 +432,21 @@ export class Threads {
       });
     } catch (error) {
       if (newest()) {
-        if (!loaded && error instanceof RpcFailure && (error.code === RpcErrorCode.NotFound || error.code === RpcErrorCode.Refused)) {
+        if (!loaded && threadGone(error)) {
           if (previousThread && previousThread.id !== threadId && summaryRead.changes.get(previousThread.id) !== null) {
             this.#show(previousThread, preview ? false : navigate);
             if (preview) s.page = preview.page;
           } else {
             this.openThread = null;
-            if (previousThread) s.startDraft(previousThread.projectId, { refresh: false });
+            if (previousThread && !options.restored) s.startDraft(previousThread.projectId, { refresh: false });
             else if (preview) { s.draft = preview.draft; s.page = preview.page; }
           }
           // Rollback can remember the rejected target: discard it afterwards.
           this.readingThreads.forget(threadId);
           this.readingPositions.delete(threadId);
         }
-        // The machine went while the thread opened: it shows offline, and the reconnect opens it again.
-        if (!((wasDropped(error) || wasClosed(error)) && s.connection !== 'ready')) this.ctx.fail(error);
+        // A thread a copy here showed before hello (`restored`), gone on the machine, leaves quietly. The machine went while the thread opened: it shows offline, and the reconnect opens it again.
+        if (!(options.restored && !loaded && threadGone(error)) && !((wasDropped(error) || wasClosed(error)) && s.connection !== 'ready')) this.ctx.fail(error);
       }
       await retire();
     } finally {

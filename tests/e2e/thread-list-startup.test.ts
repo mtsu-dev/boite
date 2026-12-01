@@ -8,6 +8,9 @@ import { ensureProductionUi } from './lib/prod-ui.ts';
 
 const message = '[data-testid="timeline"] [data-testid="message"]';
 const ready = "performance.getEntriesByName('boite:ready').length > 0";
+/** Each list row on screen, by thread: its height. */
+const rowHeights = (phone: boolean) => `Object.fromEntries([...document.querySelectorAll('${phone ? '[data-testid^="mobile-thread-"]' : '[data-testid="thread-row"]'}[data-preload-thread]')]
+  .filter(row => row.checkVisibility()).map(row => [row.dataset.preloadThread, row.getBoundingClientRect().height]))`;
 
 test.each([false, true])('a returning window draws its list and conversation before hello (phone=%s)', async (phone) => {
   ensureProductionUi();
@@ -67,10 +70,13 @@ test.each([false, true])('a returning window draws its list and conversation bef
     if (phone) await page.click(active);
     await page.waitFor(`document.querySelector('${message}')`, 3000);
     expect(await page.evaluate(ready)).not.toBe(true);
+    // While the app first connects, a row takes no line it would lose at hello.
+    if (!phone) await page.evaluate(`window.heldHeights = ${rowHeights(false)}`);
 
     if (phone) {
       await toMobileList(page);
       await page.waitFor(screensSettled);
+      await page.evaluate(`window.heldHeights = ${rowHeights(true)}`);
       await page.click(`${archived} [data-testid="done-thread-open"]`);
       await page.waitFor(`document.querySelector('[data-testid="thread-title"]')?.textContent.includes('A short one')`);
       await toMobileList(page);
@@ -85,6 +91,11 @@ test.each([false, true])('a returning window draws its list and conversation bef
     if (phone) await toMobileList(page);
     await page.waitFor(`${row}?.textContent.includes('Updated conversation')`);
     expect(await page.evaluate(`window.cachedRow === ${row}`)).toBe(true);
+    // The seed's other thread is archived: its one active row may be all there is to measure.
+    const [before, after] = await page.evaluate(`[window.heldHeights, ${rowHeights(phone)}]`) as Record<string, number>[];
+    const shared = Object.keys(before!).filter(id => id in after!);
+    expect(shared.length).toBeGreaterThan(0);
+    expect(Object.fromEntries(shared.map(id => [id, after![id]]))).toEqual(Object.fromEntries(shared.map(id => [id, before![id]])));
 
     if (!phone) {
       await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: hello.identifier });

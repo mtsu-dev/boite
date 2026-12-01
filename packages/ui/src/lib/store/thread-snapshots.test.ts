@@ -1,12 +1,15 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import type { Thread } from '@boite/contracts';
+import { RpcErrorCode, type Thread, type ThreadSummary } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
-import { deviceScope, IndexedSnapshotDb, MemorySnapshotDb, SNAPSHOT_WRITE_DELAY_MS, ThreadSnapshots, setThreadSnapshots } from '../thread-snapshots';
+import { deviceScope, IndexedSnapshotDb, MemorySnapshotDb, SNAPSHOT_READ_WAIT_MS, SNAPSHOT_WRITE_DELAY_MS, ThreadSnapshots, setThreadSnapshots } from '../thread-snapshots';
 import { deviceKey, dropDeviceKey } from '../device-key';
 import { removeEnvironment, upsertEnvironment } from '../endpoint-env';
+import { storeEndpoint } from '../endpoint-storage';
 import type { StoreContext } from './context';
 import { DeviceSnapshots } from './device-snapshots';
+import { projectThreadView } from '../project-thread-view.svelte';
+import { WORK_STORAGE_KEY, work } from '../work-prefs.svelte';
 import { StartupListState } from './startup-list.svelte';
 
 type Params = { threadId?: string; after?: string };
@@ -19,6 +22,7 @@ afterEach(() => {
   stores = []; clients = [];
   setThreadSnapshots(undefined);
   localStorage.clear();
+  work.load();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -276,7 +280,7 @@ test('a cached open thread deleted since lands the boot as usual after hello, an
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([endpoint.url, endpoint.token])));
   const scope = 'token:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
   const list = { principal: 'owner' as const, projects: [], threads: [], collapsed: [], open: 'gone' };
-  expect(await snapshots.writeList('core-a', scope, endpoint.url, snapshots.markList('core-a', scope, endpoint.url), list, () => true)).toBe(true);
+  expect(await snapshots.writeList('core-a', scope, snapshots.markList('core-a', scope, endpoint.url), list, () => true)).toBe(true);
   for (const click of [false, true]) {
     const threads = { openGeneration: 0, clearStartup() {} };
     const client = { state: 'ready', core: { coreId: 'core-a' } };
@@ -290,7 +294,12 @@ test('a cached open thread deleted since lands the boot as usual after hello, an
     const startup = new StartupListState(ctx);
     startup.attach(endpoint, client as never, true, null);
     await startup.finishRestore();
-    await vi.waitFor(() => expect(store.open).toHaveBeenCalledWith('gone', false));
+    await vi.waitFor(() => expect(store.open).toHaveBeenCalledWith('gone', false, { restored: true }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    // Not on the copy's rows: the landing waits for the live lists.
+    expect(store.openLanding).not.toHaveBeenCalled();
+    startup.projectsLoaded();
+    startup.threadsLoaded();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(store.openLanding).toHaveBeenCalledTimes(click ? 0 : 1);
     startup.stop();
@@ -304,7 +313,7 @@ test('a machine drawn from its copy before any client loses it to a revocation, 
   const endpoint = { url, token: '', signs: core };
   const list = { principal: 'owner' as const, projects: [], threads: [], collapsed: [], open: null };
   const write = async (scope: string) => {
-    expect(await snapshots.writeList(core, scope, url, snapshots.markList(core, scope, url), list, () => true)).toBe(true);
+    expect(await snapshots.writeList(core, scope, snapshots.markList(core, scope, url), list, () => true)).toBe(true);
   };
   const drawn = async () => {
     const ctx = {
@@ -346,4 +355,263 @@ test('a machine drawn from its copy before any client loses it to a revocation, 
   await replaced.connect();
   expect([replaced.startup.scope, replaced.startup.painted]).toEqual([deviceScope(url, core, next.id), false]);
   for (const each of [revoked, same, replaced]) each.startup.stop();
+});
+
+async function tokenScope(url: string, token: string): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([url, token])));
+  return 'token:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** A Store's surface the startup list reads, with a client the test moves through its states. */
+function startupHarness(core: string) {
+  const client = { state: 'connecting', principal: 'owner', deviceId: null as string | null };
+  const threads = { openGeneration: 0, clearStartup() {}, restoreStartup: vi.fn(() => true) };
+  const store = {
+    visible: true, page: 'chat', openThread: null, draft: null, principal: 'owner', core: null as { coreId: string } | null,
+    projects: [] as unknown[], threads: [] as unknown[], collapsedProjects: [] as string[],
+    open: vi.fn(async () => undefined), openLanding: vi.fn(async () => undefined), automatic: <T>(move: () => T) => move(),
+  };
+  const ctx = { clientGeneration: 1, client, store, threads, currentClient: (held: unknown) => held === client } as unknown as StoreContext;
+  const hello = () => { client.state = 'ready'; store.core = { coreId: core }; };
+  return { client, threads, store, startup: new StartupListState(ctx), hello };
+}
+
+test.each([false, true])('a copy read before hello that lands after live data, past the restore window, paints nothing: no rows, folds, open or history (dropped=%s)', async (dropped) => {
+  let release!: () => void, started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const reading = new Promise<void>(resolve => { started = resolve; });
+  class Held extends MemorySnapshotDb {
+    hold = false;
+    override async metas() { if (this.hold) { started(); await gate; } return super.metas(); }
+  }
+  const db = new Held();
+  const snapshots = new ThreadSnapshots({ db, subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const endpoint = { url: 'https://a.example', token: 'key-a' };
+  const scope = await tokenScope(endpoint.url, endpoint.token);
+  const cachedRow = { id: 'cached', projectId: 'p', title: 'Cached', archived: false, updatedAt: 1 };
+  const list = { principal: 'owner' as const, projects: [{ id: 'p', name: 'Cached project' }], threads: [cachedRow], history: [{ ...cachedRow, id: 'old', archived: true }], collapsed: [], open: 'cached' };
+  expect(await snapshots.writeList('core-a', scope, snapshots.markList('core-a', scope, endpoint.url), list as never, () => true)).toBe(true);
+  db.hold = true;
+  const { client, store, threads, startup, hello } = startupHarness('core-a');
+  startup.attach(endpoint, client as never, true, null);
+  await reading;
+  // Hello and the live lists come first, then maybe the socket drops and reconnects.
+  hello();
+  const live = [{ id: 'p', name: 'Live project' }];
+  store.projects = live;
+  startup.verify(client as never);
+  startup.projectsLoaded();
+  startup.threadsLoaded();
+  const liveHistory = [{ ...cachedRow, id: 'live-old', archived: true }];
+  startup.rememberHistory(['p'], liveHistory as never);
+  if (dropped) client.state = 'connecting';
+  await new Promise(resolve => setTimeout(resolve, SNAPSHOT_READ_WAIT_MS + 50));
+  release();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(store.projects).toBe(live);
+  expect(startup.painted).toBe(false);
+  expect(startup.history).toEqual(liveHistory);
+  expect(store.open).not.toHaveBeenCalled();
+  expect(threads.restoreStartup).not.toHaveBeenCalled();
+  startup.stop();
+});
+
+test('a refused credential purges what the live socket presented: the token a handover replaced, the key another window rotated', async () => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const core = 'a'.repeat(64), url = 'https://phone.example';
+  const list = { principal: 'session' as const, projects: [], threads: [], collapsed: [], open: null };
+  const write = async (scope: string) => {
+    expect(await snapshots.writeList(core, scope, snapshots.markList(core, scope, url), list, () => true)).toBe(true);
+  };
+  const kept = async (scope: string) => (await snapshots.readList(scope, core)) !== undefined;
+
+  // Handover: the device key is enrolled and the cache moves to it, while the socket still says the old token.
+  const old = await deviceKey();
+  const byToken = await tokenScope(url, 'old-token'), byKey = deviceScope(url, core, old.id);
+  for (const scope of [byToken, byKey]) await write(scope);
+  const handover = startupHarness(core);
+  handover.hello();
+  handover.client.deviceId = old.id;
+  handover.startup.attach({ url, token: 'old-token' }, handover.client as never, false, null);
+  handover.startup.credential({ url, token: '', paired: true, signs: core }, handover.client as never);
+  await vi.waitFor(() => expect(handover.startup.scope).toBe(byKey));
+  handover.startup.rejectCredential();
+  await vi.waitFor(async () => expect(await kept(byToken)).toBe(false), { timeout: 1000 });
+  expect(await kept(byKey)).toBe(true);
+  handover.startup.stop();
+
+  // Rotation: another window replaced the key this socket signed with before this window worked out its scope.
+  dropDeviceKey(old.id);
+  const next = await deviceKey();
+  const byNext = deviceScope(url, core, next.id);
+  await write(byNext);
+  const rotated = startupHarness(core);
+  rotated.client.deviceId = old.id;
+  rotated.startup.attach({ url, token: '', signs: core }, rotated.client as never, false, null);
+  await vi.waitFor(() => expect(rotated.startup.scope).toBe(byNext));
+  rotated.startup.rejectCredential();
+  await vi.waitFor(async () => expect(await kept(byKey)).toBe(false), { timeout: 1000 });
+  expect(await kept(byNext)).toBe(true);
+  rotated.startup.stop();
+
+  // A grant still being traded presented nothing stable: its refusal purges nothing. Traded for a token, that token goes.
+  const byGranted = await tokenScope(url, 'granted');
+  await write(byGranted);
+  const granted = startupHarness(core);
+  granted.client.deviceId = next.id;
+  granted.startup.attach({ url, token: '', grant: 'grant-secret' } as never, granted.client as never, false, null, core);
+  granted.startup.rejectCredential();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(await kept(byNext)).toBe(true);
+  granted.startup.stop();
+  granted.startup.attach({ url, token: '', grant: 'grant-secret' } as never, granted.client as never, false, null);
+  granted.startup.credential({ url, token: 'granted', paired: true }, granted.client as never, true);
+  granted.startup.rejectCredential();
+  await vi.waitFor(async () => expect(await kept(byGranted)).toBe(false), { timeout: 1000 });
+  expect(await kept(byNext)).toBe(true);
+  granted.startup.stop();
+});
+
+test.each(['cache', 'hello', 'lists'] as const)('a cached open thread the machine no longer has lands the boot on its usual draft, quietly, never in its gone project (%s first)', async (first) => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const backend = new FakeClient({ delayMs: 0, coreId: 'core-fixture' });
+  await backend.connect();
+  clients.push(backend);
+  const [project] = await backend.call('projects.list', {});
+  const listed = await backend.call('threads.list', {});
+  const [row] = Array.isArray(listed) ? listed : (listed as { threads: ThreadSummary[] }).threads;
+  // The copy's open thread, and its project, were deleted on the machine since.
+  const gone = { ...row!, id: 'gone-thread', projectId: 'gone-project', parentThreadId: null, agentSessionId: undefined, archived: false };
+  const endpoint = { url: 'https://boot.example', token: 'boot-key', paired: true };
+  const scope = await tokenScope(endpoint.url, endpoint.token);
+  const list = { principal: 'owner' as const, projects: [{ ...project!, id: 'gone-project' }], threads: [gone], collapsed: [], open: gone.id };
+  expect(await snapshots.writeList('core-fixture', scope, snapshots.markList('core-fixture', scope, endpoint.url), list as never, () => true)).toBe(true);
+  storeEndpoint(endpoint);
+  // This device opens on its last project, which the copy says is the gone one.
+  localStorage.setItem(WORK_STORAGE_KEY, JSON.stringify({ profile: 'developer', startIn: 'project' }));
+  work.load();
+  const store = new Store();
+  localStorage.setItem('boite.lastProject.v1:' + JSON.stringify([endpoint.url, backend.core!.dataDir]), 'gone-project');
+  stores.push(store);
+  let answered = false, refused = false;
+  if (first === 'hello') {
+    const read = snapshots.readList.bind(snapshots);
+    vi.spyOn(snapshots, 'readList').mockImplementation(async (...args) => {
+      await vi.waitFor(() => expect(answered).toBe(true));
+      return read(...args);
+    });
+  }
+  class BootSocket {
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: ((event: { code: number }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor() { queueMicrotask(() => this.onopen?.()); }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as { id: number; method: never; params: never };
+      const reply = () => void backend.call(frame.method, frame.params).then((result) => {
+        const answer = frame.method === 'hello' ? { core: backend.core, principal: 'owner' } : result;
+        if (frame.method === 'hello') answered = true;
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: answer }) });
+      }, (error: { code?: number; message?: string }) => {
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: error.code ?? RpcErrorCode.Internal, message: String(error.message) } }) });
+        refused ||= String(error.message).includes(gone.id);
+      });
+      // Cache first: the machine answers once the copy is on screen, its open thread shown from it.
+      // Lists late: they answer only once the machine refused the copy's open thread, its rows still the copy's.
+      const held = () => first !== 'hello' && frame.method === 'hello' && store.openThread?.id !== gone.id ||
+        first === 'lists' && (frame.method === 'projects.list' || String(frame.method).startsWith('threads.list')) && !refused;
+      const go = () => held() ? setTimeout(go, 5) : reply();
+      go();
+    }
+    close() { this.onclose?.({ code: 1000 }); }
+  }
+  vi.stubGlobal('WebSocket', BootSocket);
+  await store.boot();
+  expect(store.connection).toBe('ready');
+  expect(store.openThread).toBeNull();
+  expect(store.error).toBeNull();
+  expect(store.draft).not.toBeNull();
+  expect(store.draft?.projectId).not.toBe('gone-project');
+});
+
+test.each(['untouched', 'moved'] as const)('a copy read in the window after hello brings back the groups of projects still listed, unless the layout moved meanwhile (%s)', async (user) => {
+  let release!: () => void, started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const reading = new Promise<void>(resolve => { started = resolve; });
+  class Held extends MemorySnapshotDb {
+    hold = false;
+    override async metas() { if (this.hold) { started(); await gate; } return super.metas(); }
+  }
+  const db = new Held();
+  const snapshots = new ThreadSnapshots({ db, subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const endpoint = { url: 'https://a.example', token: 'key-a' };
+  const scope = await tokenScope(endpoint.url, endpoint.token);
+  const key = (id: string) => JSON.stringify([endpoint.url, id]);
+  const folds = { working: false, paused: false, idle: true, archived: true };
+  const layout = { groups: { working: [key('p'), key('gone')], done: [], archived: [], quiet: [] }, folds, recent: { working: true, archived: false } };
+  const list = { principal: 'owner' as const, projects: [{ id: 'p', name: 'P' }, { id: 'gone', name: 'Gone' }], threads: [], collapsed: [], open: null, layout };
+  expect(await snapshots.writeList('core-a', scope, snapshots.markList('core-a', scope, endpoint.url), list as never, () => true)).toBe(true);
+  projectThreadView.restore(new Set([key('p'), key('gone')]));
+  projectThreadView.resetFolds();
+  db.hold = true;
+  const { client, store, startup, hello } = startupHarness('core-a');
+  startup.attach(endpoint, client as never, true, null);
+  await reading;
+  // Hello and the live projects come first: the project the copy calls gone is no longer listed.
+  hello();
+  store.projects = [{ id: 'p', name: 'P' }];
+  startup.projectsLoaded();
+  startup.verify(client as never);
+  if (user === 'moved') projectThreadView.toggleFold('idle');
+  const now = { folds: { ...projectThreadView.folds }, recent: { ...projectThreadView.recent } };
+  release();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(projectThreadView.working).toEqual(user === 'untouched' ? [key('p')] : []);
+  expect({ folds: { ...projectThreadView.folds }, recent: { ...projectThreadView.recent } }).toEqual(user === 'untouched' ? { folds, recent: layout.recent } : now);
+  startup.stop();
+  projectThreadView.resetFolds();
+});
+
+test('a copy painted before the client keeps its open thread through attach: the hello reopen of it goes quietly', async () => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const endpoint = { url: 'http://127.0.0.1:4100', token: 'local-key', local: true };
+  const scope = await tokenScope('local', endpoint.token);
+  const row = { id: 'cached', projectId: 'p', title: 'Cached', archived: false, updatedAt: 1 };
+  const list = { principal: 'owner' as const, projects: [{ id: 'p', name: 'P' }], threads: [row], collapsed: [], open: 'cached' };
+  expect(await snapshots.writeList('core-a', scope, snapshots.markList('core-a', scope, 'local'), list as never, () => true)).toBe(true);
+  const { client, store, threads, startup } = startupHarness('core-a');
+  startup.previewLocal(endpoint, null);
+  await vi.waitFor(() => expect(threads.restoreStartup).toHaveBeenCalledWith('cached'));
+  startup.attach(endpoint, client as never, true, null);
+  await startup.reopen('cached');
+  expect(store.open).toHaveBeenCalledWith('cached', false, { requests: false, listed: true, restored: true });
+  startup.stop();
+});
+
+test.each([false, true])('a thread a link names is never opened as the copy\'s own: gone, it says so (ready=%s)', async (ready) => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const endpoint = { url: 'https://a.example', token: 'key-a' };
+  const scope = await tokenScope(endpoint.url, endpoint.token);
+  const row = { id: 'linked', projectId: 'p', title: 'Linked', archived: false, updatedAt: 1 };
+  const list = { principal: 'owner' as const, projects: [{ id: 'p', name: 'P' }], threads: [row], collapsed: [], open: null };
+  expect(await snapshots.writeList('core-a', scope, snapshots.markList('core-a', scope, endpoint.url), list as never, () => true)).toBe(true);
+  const { client, store, threads, startup, hello } = startupHarness('core-a');
+  if (ready) hello();
+  startup.attach(endpoint, client as never, true, 'linked');
+  if (ready) {
+    await vi.waitFor(() => expect(store.open).toHaveBeenCalledWith('linked', false, { restored: false }));
+  } else {
+    await vi.waitFor(() => expect(threads.restoreStartup).toHaveBeenCalledWith('linked'));
+    hello();
+    await startup.reopen('linked');
+    expect(store.open).toHaveBeenCalledWith('linked', false, { requests: false, listed: true, restored: false });
+  }
+  startup.stop();
 });

@@ -12,6 +12,11 @@ export interface PreviewOrigin {
   draft: StoreContext['store']['draft'];
 }
 
+/** The machine has no such thread for this connection, or will not show it: deleted, or not this principal's. */
+export function threadGone(error: unknown): boolean {
+  return error instanceof RpcFailure && (error.code === RpcErrorCode.NotFound || error.code === RpcErrorCode.Refused);
+}
+
 /** A superseded open hands its subscription back unless the newer visit uses it. */
 export async function retireThreadOpen(ctx: StoreContext, client: Client, threadId: ThreadId, newest: () => boolean): Promise<void> {
   const { threads, delegation } = ctx;

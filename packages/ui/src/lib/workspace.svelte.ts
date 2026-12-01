@@ -145,10 +145,11 @@ export class Workspace {
 
   /**
    * The connected machines or, before the first connection, the one store the
-   * app runs on, under the id `local` that only the caller's own keys read.
+   * app runs on, under the id `local` that only the caller's own keys read; a machine drawn from its copy, picked, is not it.
    */
   machinesOr(store: Store): Machine[] {
-    const listed = this.machines.length ? this.machines : [{ id: store.endpointUrl ?? 'local', label: strings.machines.local, store }];
+    const home = this.previews.some((m) => m.store === store) ? this.primary : store;
+    const listed = this.machines.length ? this.machines : [{ id: home.endpointUrl ?? 'local', label: strings.machines.local, store: home }];
     return this.previews.length ? [...listed, ...this.previews.filter((m) => !listed.some((l) => l.id === m.id))] : listed;
   }
 

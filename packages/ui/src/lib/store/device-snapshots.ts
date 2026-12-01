@@ -126,7 +126,7 @@ export class DeviceSnapshots {
       const messages = thread.messages, count = messages.length, turns = thread.turns, turnCount = turns.length;
       const current = () => active() && this.#versions.get(thread) === version && thread.messages === messages && messages.length === count && thread.turns === turns && turns.length === turnCount;
       const plain = await snapshotPayload(thread, transport, async () => await idle() && current());
-      if (plain !== undefined && current()) await target.snapshots.writePrepared(target.machine, target.url, key, mark, plain, current);
+      if (plain !== undefined && current()) await target.snapshots.writePrepared(target.machine, key, mark, plain, current);
       if (active() && !current()) this.schedule(threadId);
     };
     const timer = setTimeout(() => {

@@ -353,7 +353,7 @@ export class Connection {
       } } : {}),
       onDevice: (_device, coreId) => {
         if (this.ctx.client !== client) return;
-        this.startup.credential({ url, token: '', paired: true, signs: coreId }, client);
+        this.startup.credential({ url, token: '', paired: true, signs: coreId }, client, true);
         this.environments = rememberDevice(url, coreId);
         if (rememberActive) storeEndpoint({ url, token: '', paired: true, signs: coreId });
         return true;
@@ -372,7 +372,7 @@ export class Connection {
         if (this.ctx.client !== client) return;
         // The group dropped this machine while its ticket was being exchanged: the key is refused, and the connection ends there.
         if (endpoint.grant === undefined && droppedSince(url, began, endpoint)) return false;
-        this.startup.credential({ url, token: session.token, paired: true }, client);
+        this.startup.credential({ url, token: session.token, paired: true }, client, true);
         // A ticket leaves the machine the group's; a grant makes it the owner's.
         if (rememberActive) storeEndpoint({ url, token: session.token, paired: true, ...(endpoint.grant === undefined ? { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch } : {}) });
         this.environments = rememberSession(endpoint, session.token);
@@ -419,7 +419,7 @@ export class Connection {
       device: deviceLabel
     });
     this.ctx.store.attach(client, this.startup.keepsPreview(endpoint));
-    this.startup.attach(endpoint, client, startupThread !== undefined && !repairing, startupThread ?? null);
+    this.startup.attach(endpoint, client, startupThread !== undefined && !repairing, startupThread ?? null, knownCore);
   }
 
   /** Drops the last client's data, then connects to the next core. */
@@ -827,7 +827,7 @@ export class Connection {
     // Take the list lease first so it cannot make the page republish provisional
     // metadata. Send the open first so catch-up gets the first network slot.
     const listLease = this.#threadRead?.epoch === epoch ? undefined : this.ctx.threadReads.begin();
-    const reopened = reopening ? s.open(reopening, false, { requests: false, listed: true }).catch((error: unknown) => { if (current()) this.ctx.fail(error); }) : null;
+    const reopened = reopening ? this.startup.reopen(reopening).catch((error: unknown) => { if (current()) this.ctx.fail(error); }) : null;
     const secretRead = requests.secretRead(client, 'all', async () => {
       await reopened;
       const visible = requests.secretParts(s.openThread);
