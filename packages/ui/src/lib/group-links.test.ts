@@ -9,6 +9,14 @@ import { DROPPED_STORAGE_KEY, isDropped, isMemberDropped, keepDropped, readEnvir
 import { GroupLinks, usableAddresses } from './group-links.svelte';
 import type { Machine, Workspace } from './workspace.svelte';
 
+const shellFocusListeners = vi.hoisted(() => new Map<string, (event: { payload: boolean }) => void>());
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: async (name: string, handler: (event: { payload: boolean }) => void) => {
+    shellFocusListeners.set(name, handler);
+    return () => shellFocusListeners.delete(name);
+  },
+}));
+
 const core = (coreId: string, addresses: string[], epoch = 1): GroupCore => ({ coreId, name: coreId.toUpperCase(), addresses, epoch });
 const group = (self: string, cores: GroupCore[], id = 'grp'): Group => ({ id, name: 'Home', self, cores, devices: [] });
 
@@ -47,7 +55,8 @@ function workspace(machines: Machine[]) {
       removed.push(id);
       stub.machines = stub.machines.filter((entry) => entry.id !== id);
     }),
-    dropPrimary: vi.fn(async (_id: string, _dropped?: boolean) => undefined)
+    dropPrimary: vi.fn(async (_id: string, _dropped?: boolean) => undefined),
+    resumeMachines: vi.fn()
   };
   return { stub, added, removed, workspace: stub as unknown as Workspace };
 }
@@ -194,6 +203,10 @@ describe('group links', () => {
     for (let minute = 0; minute <= 45; minute++) await pass(minute);
     expect(tried).toEqual([0, 1, 3, 7, 15, 30, 45]);
     expect(links.states).toEqual({ b: 'unreachable' });
+    storeOf(a).group = group('a', [members[0]!, { ...members[1]!, lastSeenAt: now }]);
+    links.memberSeen('b');
+    await pass(46);
+    expect(tried.at(-1)).toBe(45);
     // Back with another address: tried a minute after the last attempt, not fifteen.
     storeOf(a).group = group('a', [members[0]!, core('b', ['http://100.64.0.9:1'])]);
     await pass(46);
@@ -231,6 +244,15 @@ describe('group links', () => {
       document.dispatchEvent(new Event('visibilitychange'));
       await vi.advanceTimersByTimeAsync(0);
       expect(attempts()).toBe(4);
+
+      // A desktop window can return to the foreground without a visibility change.
+      await vi.advanceTimersByTimeAsync(8 * 60 * 60_000 + 1);
+      const beforeFocus = attempts();
+      window.dispatchEvent(new Event('focus'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(attempts()).toBe(beforeFocus + 1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(attempts()).toBe(beforeFocus + 2);
     } finally {
       stop();
       vi.useRealTimers();
@@ -269,7 +291,118 @@ describe('group links', () => {
     }
   });
 
-  it('an attempt still running when the network comes back is tried again as soon as it fails', async () => {
+  it('retries once when the desktop shell comes forward despite unchanged webview focus', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('__TAURI_INTERNALS__', {});
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws } = workspace([a]);
+    const reach = vi.fn(async (_addresses: string[]) => null);
+    const rounds = () => reach.mock.calls.filter(([addresses]) => addresses[0] === 'http://100.64.0.2:1').length;
+    const links = new GroupLinks(ws, { reach, secure: () => false });
+    const stop = links.start();
+    try {
+      await vi.dynamicImportSettled();
+      await vi.advanceTimersByTimeAsync(8 * 60 * 60_000 + 1);
+      const before = rounds();
+      const focus = shellFocusListeners.get('window://focus')!;
+      focus({ payload: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toBe(before);
+      focus({ payload: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toBe(before + 1);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(rounds()).toBe(before + 2);
+    } finally {
+      stop();
+      hidden.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+    expect(shellFocusListeners.size).toBe(0);
+  });
+
+  it('probes an offline member less often over 24 hours', async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws } = workspace([a]);
+    const start = Date.now();
+    const rounds: number[] = [];
+    const links = new GroupLinks(ws, {
+      secure: () => false,
+      reach: async (addresses) => {
+        if (addresses[0] === 'http://100.64.0.2:1') rounds.push((Date.now() - start) / 60_000);
+        return null;
+      }
+    });
+    const stop = links.start();
+    try {
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000 - 1);
+      expect(links.states.b).toBe('unreachable');
+      expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+      expect(rounds.length).toBe(315);
+      expect(rounds.slice(19, 22)).toEqual([9.5, 10, 12]);
+      expect(rounds.slice(194, 197)).toEqual([358, 360, 365]);
+      expect(rounds.slice(218, 221)).toEqual([475, 480, 490]);
+    } finally {
+      stop();
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('restarts fast probes for the requested or newly heard member only', async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const c = core('c', ['http://10.0.0.3:1']);
+    const all = [...members, c];
+    const a = machine('http://10.0.0.1:1', { group: group('a', all) });
+    const { workspace: ws } = workspace([a]);
+    const reach = vi.fn(async (_addresses: string[]) => null);
+    const rounds = () => ['http://100.64.0.2:1', c.addresses[0]].map(address =>
+      reach.mock.calls.filter(([addresses]) => addresses[0] === address).length);
+    const links = new GroupLinks(ws, { secure: () => false, reach });
+    const stop = links.start();
+    try {
+      await vi.advanceTimersByTimeAsync(8 * 60 * 60_000 + 1);
+      const [bBefore, cBefore] = rounds() as [number, number];
+      links.retry('c');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toEqual([bBefore, cBefore + 1]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(rounds()).toEqual([bBefore, cBefore + 2]);
+
+      storeOf(a).group = group('a', [members[0]!, { ...members[1]!, lastSeenAt: Date.now() }, c]);
+      await links.reconcile();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toEqual([bBefore + 1, cBefore + 2]);
+      await links.reconcile();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rounds()).toEqual([bBefore + 1, cBefore + 2]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(rounds()).toEqual([bBefore + 2, cBefore + 3]);
+
+      // The same store now speaks for a different witness, with its own clock.
+      const d = core('d', ['https://d.test']);
+      storeOf(a).group = group('d', [d, { ...members[1]!, lastSeenAt: 1 }, c]);
+      await links.reconcile();
+      expect(rounds()).toEqual([bBefore + 2, cBefore + 3]);
+      storeOf(a).group = group('d', [d, { ...members[1]!, lastSeenAt: 2 }, c]);
+      await links.reconcile();
+      expect(rounds()).toEqual([bBefore + 3, cBefore + 3]);
+    } finally {
+      stop();
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['the network comes back', 'the roster changes'])('a pending attempt retries as soon as it fails when %s', async (signal) => {
     vi.useFakeTimers();
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
@@ -278,19 +411,24 @@ describe('group links', () => {
     const first = new Promise<string | null>((resolve) => { release = () => resolve(null); });
     const reach = vi.fn(async (_addresses: string[]): Promise<string | null> => (reach.mock.calls.length === 1 ? first : null));
     const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
-    const attempts = () => reach.mock.calls.filter(([addresses]) => addresses[0] === 'http://100.64.0.2:1').length;
+    const oldAddress = 'http://100.64.0.2:1';
+    const newAddress = 'https://b.example';
+    const attempts = () => reach.mock.calls.map(([addresses]) => addresses[0]).filter(address => address === oldAddress || address === newAddress);
     const stop = links.start();
     try {
       await vi.advanceTimersByTimeAsync(0);
-      expect(attempts()).toBe(1);
-      // Back online while that attempt still waits: the pass leaves the running attempt alone.
-      window.dispatchEvent(new Event('online'));
+      expect(attempts()).toEqual([oldAddress]);
+      if (signal === 'the network comes back') window.dispatchEvent(new Event('online'));
+      else {
+        storeOf(a).group = group('a', [members[0]!, core('b', [newAddress])]);
+        await links.reconcile();
+      }
       await vi.advanceTimersByTimeAsync(0);
-      expect(attempts()).toBe(1);
+      expect(attempts()).toEqual([oldAddress]);
       // It fails: the machine is tried again now, not at the minute's pass.
       release();
       await vi.advanceTimersByTimeAsync(0);
-      expect(attempts()).toBe(2);
+      expect(attempts()).toEqual([oldAddress, signal === 'the network comes back' ? oldAddress : newAddress]);
     } finally {
       stop();
       vi.useRealTimers();
@@ -353,6 +491,47 @@ describe('group links', () => {
     expect(removed).toEqual([]);
     expect(byHand.coreId).toBeUndefined();
     expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+  });
+
+  it('wakes a saved route on request only while the current roster allows it', async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const b = machine('http://100.64.0.2:1', { connection: 'connecting' }, { coreId: 'b' });
+    const client = new WsClient({ url: b.id, token: '' });
+    const wake = vi.spyOn(client, 'wake').mockResolvedValue();
+    Object.assign(b.store, { client });
+    const { workspace: ws, removed } = workspace([a, b]);
+    const reach = vi.fn(async (_addresses: string[]) => null);
+    const links = new GroupLinks(ws, { reach, secure: () => false });
+    links.retry('b');
+    await settle();
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(reach).not.toHaveBeenCalled();
+
+    storeOf(a).group = group('a', [members[0]!, core('b', ['https://b.example'])]);
+    links.retry('b');
+    await settle();
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(removed).toEqual([b.id]);
+    expect(reach).toHaveBeenNthCalledWith(1, ['https://b.example']);
+  });
+
+  it('reconnects through a valid saved relay after the direct upgrade failed', async () => {
+    const member = { ...members[1]!, coreId: 'b'.repeat(64) };
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, member]) });
+    const b = machine(groupRelayUrl(a.id, member.coreId), {}, { coreId: member.coreId });
+    const client = new WsClient({ url: b.id, token: '' });
+    const wake = vi.spyOn(client, 'wake').mockResolvedValue();
+    Object.assign(b.store, { client });
+    const { workspace: ws } = workspace([a, b]);
+    const links = new GroupLinks(ws, { reach: async () => null, secure: () => false });
+    await links.reconcile();
+    await settle();
+    expect(wake).not.toHaveBeenCalled();
+
+    storeOf(b).connection = 'connecting';
+    expect(links.reconnectProbing(b.store)).toBe(true);
+    await settle();
+    expect(wake).toHaveBeenCalledTimes(1);
   });
 
   it('drops a machine the group brought once a hand-paired member no longer lists it, whatever it and its friends say', async () => {
@@ -907,7 +1086,8 @@ describe('a member the group lists, saved at a dead end', () => {
     ['retrying an address this page may not open, which sends nothing at all', 'connecting', 'http://100.64.0.9:7337']
   ] as const)('%s, a machine the device key opens is looked for where the roster says, and the old way goes only once that answers', async (_name, connection, route) => {
     keep(byHand(PAGE), signed(route, ids.member));
-    const { workspace: ws, added, removed } = workspace([page(), machine(route, { connection, groupKnown: false })]);
+    const saved = machine(route, { connection, groupKnown: false });
+    const { workspace: ws, added, removed, stub } = workspace([page(), saved]);
     let now = 1_000_000;
     let answers = false;
     const reach = vi.fn(async (addresses: string[]) => (answers ? addresses[0]! : null));
@@ -919,11 +1099,12 @@ describe('a member the group lists, saved at a dead end', () => {
     expect(links.states).toEqual({ [ids.member]: 'unreachable' });
     expect(removed).toEqual([]);
     answers = true;
-    now += 60_000;
-    await links.reconcile();
+    now += 1_000;
+    expect(links.reconnectProbing(saved.store)).toBe(true);
     await settle();
     expect(added.map((entry) => entry.endpoint)).toEqual([signedIn]);
     expect(removed).toEqual([route]);
+    expect(stub.resumeMachines).not.toHaveBeenCalled();
     expect(links.states).toEqual({});
   });
 

@@ -6,16 +6,21 @@ import { deviceKey } from './device-key';
 import { clearMemberDropped, DROPPED_HOLD_MS, DROPPED_STORAGE_KEY, droppedAt, isDropped, isMemberDropped, keepDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
 import { onNetworkChange } from './network-change';
+import { watchShellFocus } from './attention';
+import { desktopShell } from './shell-platform';
 import type { Machine, Workspace } from './workspace.svelte';
 
 /** A machine that answered and then failed is asked again no sooner than this; each failure in a row doubles it, up to `RETRY_MAX_MS`. */
 const RETRY_MS = 60_000;
 const RETRY_MAX_MS = 15 * 60_000;
-/**
- * A machine none of whose routes answered, Tailscale off or another Wi-Fi, is probed again this soon, every time:
- * the probe spends no ticket and opens one socket per address, and the machine is back the moment the network is.
- */
-const UNREACHED_MS = 30_000;
+/** Time between probe rounds, based on how long no route has answered. */
+function offlineProbeDelay(offlineFor: number): number {
+  const minute = 60_000;
+  if (offlineFor < 10 * minute) return 30_000;
+  if (offlineFor < 6 * 60 * minute) return 2 * minute;
+  if (offlineFor < 8 * 60 * minute) return 5 * minute;
+  return 10 * minute;
+}
 /** Network signals come in bursts (every core, the browser): one retry at once, at most one more when the burst ends. */
 const NETWORK_SETTLE_MS = 1000;
 const PROBE_MS = 4000;
@@ -107,6 +112,11 @@ interface Wanted {
   relays: string[];
 }
 
+interface MemberRetry {
+  coreId: string;
+  reconnect?: Machine['store'];
+}
+
 /** A key the group brought for a plain HTTP address: at start it waits for a hand-paired machine to have its say. */
 export function holdsBack(entry: StoredEnvironment): boolean {
   return entry.coreId !== undefined && entry.url.startsWith('http://');
@@ -166,8 +176,10 @@ export class GroupLinks {
   #attempts = new Map<string, number>();
   /** Per core id, attempts in a row that reached the member and then failed: they space the next one out (`#due`). */
   #failures = new Map<string, number>();
-  /** Cores whose last attempt found none of their routes answering: tried again `UNREACHED_MS` after it. */
-  #unreached = new Set<string>();
+  /** Per core id, when its current streak of attempts that found no route began. */
+  #unreached = new Map<string, number>();
+  /** Each witness's newest observations, compared using that machine's own clock. */
+  #observations = new WeakMap<Machine['store'], { groupId: string; self: string; members: Map<string, number> }>();
   /** Per core id, the pass that tries an unreached member again, while `start` runs. */
   #wakes = new Map<string, ReturnType<typeof setTimeout>>();
   #started = 0;
@@ -175,7 +187,7 @@ export class GroupLinks {
   #routes = new Map<string, string>();
   #movedAt = new Map<string, number>();
   #running = new Set<string>();
-  /** Cores whose attempt was under way when the page came back or the network did: a failure tries again at once. */
+  /** Cores whose attempt was under way when a retry was requested: a failure tries again at once. */
   #again = new Set<string>();
   #reach: (addresses: string[]) => Promise<string | null>;
   #secure: () => boolean;
@@ -223,15 +235,39 @@ export class GroupLinks {
   }
 
   /**
-   * Out of reach until now, every member is tried at once: the page came back, the network did, or a
-   * machine of this window reconnected by itself. An attempt under way tries again as soon as it ends.
+   * Retry a requested member, or all members when the page or network comes back.
+   * An attempt under way tries again as soon as it ends if it failed.
    */
-  retry(): void {
-    this.#failures.clear();
-    this.#unreached.clear();
-    this.#attempts.clear();
-    for (const coreId of this.#running) this.#again.add(coreId);
-    void this.reconcile();
+  retry(coreId?: string): void {
+    if (coreId === undefined) {
+      for (const id of this.#attempts.keys()) this.#reset(id);
+    } else {
+      this.#reset(coreId);
+    }
+    void this.reconcile(coreId === undefined ? undefined : { coreId });
+  }
+
+  /** A relayed notice is evidence of life for an offline member. */
+  memberSeen(coreId: string): void {
+    if (this.#unreached.has(coreId) && this.states[coreId] !== undefined) this.retry(coreId);
+  }
+
+  /** Let discovery reconnect a member whose saved route it is already replacing. */
+  reconnectProbing(store: Machine['store']): boolean {
+    const machine = this.workspace.machines.find((entry) => entry.store === store);
+    const coreId = machine === undefined ? undefined : GroupLinks.coreOf(machine);
+    if (coreId === undefined || !this.#unreached.has(coreId) && !this.#running.has(coreId)) return false;
+    this.#reset(coreId);
+    void this.reconcile({ coreId, reconnect: store });
+    return true;
+  }
+
+  #reset(coreId: string): void {
+    this.#failures.delete(coreId);
+    this.#unreached.delete(coreId);
+    this.#cancelWake(coreId);
+    if (this.#running.has(coreId)) this.#again.add(coreId);
+    else this.#attempts.delete(coreId);
   }
 
   /**
@@ -241,9 +277,22 @@ export class GroupLinks {
   start(): () => void {
     this.#started++;
     const timer = setInterval(() => { if (!document.hidden) void this.reconcile(); }, RETRY_MS);
+    let shownAt = -Infinity;
     const shown = (): void => {
-      if (!document.hidden) this.retry();
+      if (document.hidden) { shownAt = -Infinity; return; }
+      const now = this.#now();
+      // Restoring a window can report both focus and visibility.
+      if (now - shownAt < NETWORK_SETTLE_MS) return;
+      shownAt = now;
+      this.retry();
     };
+    // A desktop window can regain focus without ever becoming hidden.
+    const focused = (): void => {
+      if (this.#unreached.size > 0) shown();
+    };
+    const blurred = (): void => { shownAt = -Infinity; };
+    const nativeFocus = desktopShell();
+    const stopFocus = nativeFocus ? watchShellFocus((active) => { if (active) focused(); else blurred(); }) : undefined;
     // The network changed: whatever was out of reach is tried now, without the wait. `resume`: every
     // machine of this window not connected tries again too. The browser's own 'online' already does
     // that in App.svelte, so that one only retries the group.
@@ -301,6 +350,10 @@ export class GroupLinks {
     keepDropped();
     window.addEventListener('storage', heard);
     window.addEventListener('online', online);
+    if (!nativeFocus) {
+      window.addEventListener('focus', focused);
+      window.addEventListener('blur', blurred);
+    }
     connection?.addEventListener('change', moved);
     document.addEventListener('visibilitychange', shown);
     return () => {
@@ -308,6 +361,9 @@ export class GroupLinks {
       if (settling !== null) clearTimeout(settling);
       window.removeEventListener('storage', heard);
       window.removeEventListener('online', online);
+      window.removeEventListener('focus', focused);
+      window.removeEventListener('blur', blurred);
+      stopFocus?.();
       connection?.removeEventListener('change', moved);
       document.removeEventListener('visibilitychange', shown);
       stopNetwork();
@@ -342,7 +398,7 @@ export class GroupLinks {
     return lastSeen;
   }
 
-  async reconcile(): Promise<void> {
+  async reconcile(request?: MemberRetry): Promise<void> {
     // Told by another window that the group dropped a machine: it goes at once, whoever answers here and whatever this window still loads.
     // By its address or by what it is: the machine may be held here under another address than the one that was marked.
     for (const machine of [...this.workspace.machines]) {
@@ -400,12 +456,21 @@ export class GroupLinks {
 
     const starting: (Wanted & { upgrade?: Machine })[] = [];
     for (const coreId of Object.keys(this.states)) if (!wanted.has(coreId) && !this.#running.has(coreId)) delete this.states[coreId];
-    for (const coreId of this.#routes.keys()) if (!wanted.has(coreId)) this.#routes.delete(coreId);
+    for (const coreId of this.#routes.keys()) {
+      if (wanted.has(coreId)) continue;
+      this.#routes.delete(coreId);
+      this.#unreached.delete(coreId);
+      this.#cancelWake(coreId);
+    }
+    this.#hearMembers(informed, wanted);
     for (const [coreId, want] of wanted) {
       const { addresses, relays } = want;
-      // A member back with other addresses, or another route to it, is tried within the minute again, not after the longer wait.
+      // Recheck unanswered routes now and defer a retry if a probe is still running.
       const routes = JSON.stringify([want.core.epoch, want.core.addresses, addresses, relays]);
-      if (this.#routes.has(coreId) && this.#routes.get(coreId) !== routes) this.#failures.delete(coreId);
+      if (this.#routes.has(coreId) && this.#routes.get(coreId) !== routes) {
+        this.#failures.delete(coreId);
+        if (this.#unreached.has(coreId) || this.#running.has(coreId)) this.#reset(coreId);
+      }
       this.#routes.set(coreId, routes);
       const held = this.workspace.machines.filter((machine) => GroupLinks.coreOf(machine) === coreId);
       let existing = held.find((machine) => machine.store.connection === 'ready') ?? held[0];
@@ -429,9 +494,16 @@ export class GroupLinks {
         continue;
       }
       if (existing !== undefined && (existing.store.connection !== 'closed' || this.#holdsKey(existing))) {
+        if (request?.coreId === coreId && existing.store.connection !== 'ready' && open.includes(existing.id)) {
+          this.#resumeSavedRoute(existing, want, request.reconnect === existing.store);
+        }
         if (!this.#running.has(coreId)) delete this.states[coreId];
         // Reached on its own, by a key it kept: should it need a ticket again, it starts from a minute's wait.
-        if (existing.store.connection === 'ready' && !relays.includes(existing.id)) this.#failures.delete(coreId);
+        if (existing.store.connection === 'ready' && !relays.includes(existing.id)) {
+          this.#failures.delete(coreId);
+          this.#unreached.delete(coreId);
+          this.#cancelWake(coreId);
+        }
         // Carried by a member while the machine gives an address this client may use: tried directly
         // a minute after the last try, longer after each that failed, and the member's route given up the moment one answers.
         if (relays.includes(existing.id) && addresses.length > 0 && !this.#running.has(coreId) && this.#due(coreId)) {
@@ -446,6 +518,39 @@ export class GroupLinks {
       // Reconciliation can yield while it drops other routes. Another pass may have tried this member since.
       if (!this.#running.has(want.core.coreId) && this.#due(want.core.coreId)) void this.#connect(want);
     }
+  }
+
+  #resumeSavedRoute(machine: Machine, { core, via }: Wanted, reconnect: boolean): void {
+    const groupId = via.store.group?.id;
+    if (groupId === undefined || !this.workspace.machines.includes(machine) || machine.id !== machine.store.endpointUrl
+      || isDropped(machine.id, core.epoch) || isMemberDropped(groupId, core.coreId, core.epoch)) return;
+    // Reconciliation can yield before getting here. Recheck the current rosters before sending credentials.
+    const routes = parseGroupRelayUrl(machine.id) === null ? this.#allowed(core.coreId, groupId)
+      : this.#relays(core.coreId, groupId, this.#anchors(groupId));
+    if (!routes.includes(machine.id)) return;
+    const { client, connection } = machine.store;
+    if (reconnect && (connection === 'closed' || !(client instanceof WsClient))) void machine.store.connect().catch(() => undefined);
+    else if (client instanceof WsClient) void client.wake().catch(() => undefined);
+  }
+
+  /** Advance only the members that a connected witness heard since its previous roster. */
+  #hearMembers(informed: Machine[], wanted: ReadonlyMap<string, Wanted>): void {
+    const heard = new Set<string>();
+    for (const { store } of informed) {
+      const group = store.group;
+      if (group === null) continue;
+      const previous = this.#observations.get(store);
+      const known = previous?.groupId === group.id && previous.self === group.self;
+      const members = known ? previous.members : new Map<string, number>();
+      for (const { coreId, lastSeenAt } of group.cores) {
+        if (lastSeenAt === undefined || lastSeenAt <= (members.get(coreId) ?? -Infinity)) continue;
+        members.set(coreId, lastSeenAt);
+        if (known && this.#unreached.has(coreId) && this.states[coreId] !== undefined
+          && wanted.get(coreId)?.via.store.group?.id === group.id) heard.add(coreId);
+      }
+      this.#observations.set(store, { groupId: group.id, self: group.self, members });
+    }
+    for (const coreId of heard) this.#reset(coreId);
   }
 
   /** Whether a mark made `at` has stood its hold. */
@@ -476,13 +581,14 @@ export class GroupLinks {
   }
 
   /**
-   * Whether a member may be tried now: `UNREACHED_MS` after an attempt that reached nothing; else a minute
+   * Whether a member may be tried now: on the offline schedule if no route answered; else a minute
    * after its last attempt, doubled by each failure in a row, 15 minutes at most.
    */
   #due(coreId: string): boolean {
     const at = this.#attempts.get(coreId);
     if (at === undefined) return true;
-    if (this.#unreached.has(coreId)) return this.#now() - at >= UNREACHED_MS;
+    const since = this.#unreached.get(coreId);
+    if (since !== undefined) return this.#now() - at >= offlineProbeDelay(at - since);
     const failures = this.#failures.get(coreId) ?? 0;
     return this.#now() - at >= Math.min(RETRY_MS * 2 ** Math.max(0, failures - 1), RETRY_MAX_MS);
   }
@@ -610,27 +716,32 @@ export class GroupLinks {
     return this.#agreed(coreId, groupId, anchors);
   }
 
-  /** The pass that tries an unreached member again `UNREACHED_MS` after its attempt began, without waiting for the minute's. */
-  #wake(coreId: string): void {
-    if (this.#started === 0) return;
+  #cancelWake(coreId: string): void {
     clearTimeout(this.#wakes.get(coreId));
-    const at = this.#attempts.get(coreId) ?? this.#now();
+    this.#wakes.delete(coreId);
+  }
+
+  /** Try again at the offline deadline, without waiting for the periodic pass. */
+  #wake(coreId: string, at: number, since: number): void {
+    if (this.#started === 0) return;
+    this.#cancelWake(coreId);
     this.#wakes.set(coreId, setTimeout(() => {
       this.#wakes.delete(coreId);
       if (!document.hidden) void this.reconcile();
-    }, Math.max(0, at + UNREACHED_MS - this.#now())));
+    }, Math.max(0, at + offlineProbeDelay(at - since) - this.#now())));
   }
 
   async #connect({ core, via: anchor, addresses, relays, upgrade }: Wanted & { upgrade?: Machine }): Promise<void> {
     const coreId = core.coreId;
     this.#running.add(coreId);
-    this.#attempts.set(coreId, this.#now());
+    const at = this.#now();
+    this.#attempts.set(coreId, at);
     // A machine a member carries is reached, whatever a better route does. One that strayed is not.
     const carried = upgrade?.store.connection === 'ready';
     if (!carried) this.states[coreId] = 'connecting';
     let state: GroupLinkState | null = carried ? null : 'unreachable';
     let moved = false;
-    // No route answered: nothing was spent, and the member is probed again soon rather than after a longer wait each time.
+    // No route answered: the next round follows the offline schedule without spending a ticket.
     let unreached = false;
     // Whether the member is now reached, or is another machine's to reach: the next attempt then waits only the minute.
     let settled = false;
@@ -707,22 +818,28 @@ export class GroupLinks {
       // The machine that vouches went away, or the member refused: the next pass asks again.
     } finally {
       this.#running.delete(coreId);
-      if (unreached) this.#unreached.add(coreId);
-      else this.#unreached.delete(coreId);
+      const again = this.#again.delete(coreId) && !settled;
+      if (unreached && !again) {
+        // A direct probe for a machine still reached through a relay keeps its usual cadence.
+        const since = carried ? at : this.#unreached.get(coreId) ?? at;
+        this.#unreached.set(coreId, since);
+        this.#wake(coreId, at, since);
+      } else {
+        this.#unreached.delete(coreId);
+        this.#cancelWake(coreId);
+      }
       if (settled) this.#failures.delete(coreId);
       else if (!moved && !unreached) this.#failures.set(coreId, Math.min((this.#failures.get(coreId) ?? 0) + 1, 16));
-      if (unreached) this.#wake(coreId);
       if (state === null) delete this.states[coreId];
       else this.states[coreId] = state;
       // The addresses changed under the attempt: the member is reached where they stand now, without
       // the minute's wait. Once a minute at most, or rosters made to flip would have tickets asked for without end.
-      const again = this.#again.delete(coreId) && !settled;
       if (moved && this.#now() - (this.#movedAt.get(coreId) ?? -RETRY_MS) >= RETRY_MS) {
         this.#movedAt.set(coreId, this.#now());
         this.#attempts.delete(coreId);
         void this.reconcile();
-      } else if (again) {
-        // The page came back or the network did while this ran: the reconcile then passed this machine by.
+      } else if (again && !moved) {
+        // A retry was requested while this ran: the reconcile then passed this machine by.
         this.#failures.delete(coreId);
         this.#attempts.delete(coreId);
         void this.reconcile();

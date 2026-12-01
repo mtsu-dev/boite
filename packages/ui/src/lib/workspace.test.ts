@@ -1043,8 +1043,15 @@ test('a notification another machine sent opens its thread there once connected,
   const remote = w.machines.find((machine) => machine.store === b)!;
   const pc = 'c'.repeat(64);
   await w.select(a, 't-scheduler');
+  const memberSeen = vi.spyOn(w.groups, 'memberSeen');
+  const retry = vi.spyOn(w.groups, 'retry');
+  expect(w.workerMessage({ type: 'boite.member-seen', core: pc })).toBe(false);
+  expect(memberSeen).toHaveBeenCalledWith(pc);
+  expect(w.active).toBe(a);
+  retry.mockClear();
   // The machine is not connected as that member yet: the tap waits for it.
   const waiting = w.openMemberThread(pc, 't-descriptors', 3000);
+  expect(retry).toHaveBeenCalledWith(pc);
   await new Promise((resolve) => setTimeout(resolve, 300));
   remote.coreId = pc;
   expect(await waiting).toBe(true);

@@ -16,6 +16,14 @@ export const PRESENCE_POLL_MS = 5_000;
 /** What the desktop shell emits when its window gains or loses the focus. */
 export const WINDOW_FOCUS_EVENT = 'window://focus';
 
+export function watchShellFocus(focus: (focused: boolean) => void): () => void {
+  let unlisten: (() => void) | undefined, stopped = false;
+  void import('@tauri-apps/api/event').then(({ listen }) => listen<boolean>(WINDOW_FOCUS_EVENT, ({ payload }) => {
+    if (!stopped) focus(payload);
+  })).then((stop) => { if (stopped) stop(); else unlisten = stop; }, () => undefined);
+  return () => { stopped = true; unlisten?.(); };
+}
+
 export function shellPresence(): PresenceSource | null {
   if (typeof window === 'undefined' || !desktopShell()) return null;
   return async () => {
@@ -46,7 +54,7 @@ export function watchAttention(
   idleMs: number = ATTENTION_IDLE_MS,
 ): () => void {
   let usedAt = Date.now(), timer: ReturnType<typeof setTimeout> | undefined, current: boolean | null = null;
-  let settle: ReturnType<typeof setTimeout> | undefined, unlisten: (() => void) | null = null;
+  let settle: ReturnType<typeof setTimeout> | undefined;
   let native: Presence | null = null, source = presence, stopped = false;
   const set = (attentive: boolean) => {
     if (attentive !== current) { current = attentive; report(attentive); }
@@ -93,11 +101,7 @@ export function watchAttention(
   };
   // The system may still name this window in front while the switch runs.
   const deactivated = () => { shown(); clearTimeout(settle); if (source) settle = setTimeout(ask, 400); };
-  if (source) {
-    void import('@tauri-apps/api/event').then(({ listen }) => listen<boolean>(WINDOW_FOCUS_EVENT, (event) => {
-      if (event.payload) activated(); else deactivated();
-    })).then((stop) => { if (stopped) stop(); else unlisten = stop; }, () => undefined);
-  }
+  const stopFocus = source ? watchShellFocus((focused) => { if (focused) activated(); else deactivated(); }) : undefined;
   document.addEventListener('visibilitychange', shown);
   document.addEventListener('resume', check);
   document.addEventListener('freeze', leaving);
@@ -113,7 +117,7 @@ export function watchAttention(
     clearTimeout(timer);
     clearTimeout(settle);
     clearInterval(poll);
-    unlisten?.();
+    stopFocus?.();
     document.removeEventListener('visibilitychange', shown);
     document.removeEventListener('resume', check);
     document.removeEventListener('freeze', leaving);

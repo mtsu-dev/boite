@@ -3,6 +3,7 @@
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
   import { WsClient } from '../lib/ws-client';
+  import { workspace } from '../lib/workspace.svelte';
   import Spinner from './Spinner.svelte';
 
   /**
@@ -21,6 +22,7 @@
   async function reconnect(): Promise<void> {
     busy = true;
     try {
+      if (workspace.groups.reconnectProbing(store)) return;
       const client = store.client;
       if (store.connection === 'closed' || !(client instanceof WsClient)) await store.connect();
       else await client.wake();

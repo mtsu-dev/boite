@@ -552,9 +552,13 @@ listed in the roster as a device.
 The UI does the client's part by itself (`lib/group-links.svelte.ts`). Each
 connected machine says which group it is in; for every member this client
 holds no key for, it finds an address that answers and connects. A member
-none of whose addresses or relays answers is probed again every 30 seconds:
-that probe spends no ticket, and the member comes back as soon as the network
-lets it through. An attempt that reached the member and then failed is tried
+none of whose addresses or relays answers is probed again every 30 seconds
+for 10 minutes, every 2 minutes until 6 hours, every 5 minutes until 8 hours,
+and every 10 minutes after that. Those rounds spend no tickets. A network
+change or a return to the foreground resets the schedule and probes now.
+Opening a member or one of its threads, an advancing last-seen timestamp from
+another member, a changed route or a relayed notification does the same for
+that member. An attempt that reached the member and then failed is tried
 again a minute later, then after 2, 4, 8 and at most 15 minutes. That wait goes
 back to a minute when the roster gives the member other addresses, and the
 next try comes at once when the network changes or the hidden page is shown;

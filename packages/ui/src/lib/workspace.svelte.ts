@@ -1,6 +1,6 @@
 import { Store, store } from './store.svelte';
 import { showDeviceNotices, type AgentPane } from './store/layout.svelte';
-import { INITIAL_PAGE_BYTES, RpcErrorCode, threadActive, withoutTrailingSlashes, type AgentAddress, type GroupCore } from '@boite/contracts';
+import { threadActive, withoutTrailingSlashes, type AgentAddress, type GroupCore } from '@boite/contracts';
 import { WsClient } from './client';
 import {
   forgetGroupOf,
@@ -22,7 +22,7 @@ import {
 } from './endpoint';
 import { fill, strings } from './strings';
 import { threadAddress } from './chat-links';
-import { RpcFailure } from './rpc-error';
+import { openThreadLink } from './workspace-thread-links';
 import { onReveal, reveal } from './reveal';
 import { AutoSettingsSync } from './auto-settings-sync.svelte';
 import { GroupLinks } from './group-links.svelte';
@@ -547,6 +547,11 @@ export class Workspace {
    * the owner chose a machine for that (`main`).
    */
   #moveTo(target: Store): void {
+    if (target.connection !== 'ready') {
+      const machine = this.machines.find((entry) => entry.store === target);
+      const coreId = machine === undefined ? undefined : GroupLinks.coreOf(machine);
+      if (coreId !== undefined) this.groups.retry(coreId);
+    }
     const previous = this.active;
     if (previous === target) return;
     void previous.suspend();
@@ -606,7 +611,7 @@ export class Workspace {
     await this.select(local, undefined, local.draft?.projectId ?? undefined);
   }
 
-  /** The network changed, or a machine is back (`GroupLinks.start`): every machine waiting to retry tries now; one whose handshake is under way keeps it (`WsClient.wake`). */
+  /** Wake the saved connections. A handshake already under way keeps its socket. */
   resumeMachines(): void {
     for (const machine of this.machines) {
       const client = machine.store.client;
@@ -661,7 +666,6 @@ export class Workspace {
    * connecting. False when it is not connected within `patience`.
    */
   async openMemberThread(coreId: string, threadId: string, patience = 90_000): Promise<boolean> {
-    // Longer than the group's own wait between two attempts at a machine (a minute), so one retry fits.
     const target = await this.#memberStore(coreId, patience);
     if (typeof target === 'string') return false;
     await this.select(target, threadId);
@@ -679,6 +683,7 @@ export class Workspace {
     const active = this.active;
     const navigation = active.navigationGeneration;
     const deadline = Date.now() + patience;
+    if (this.machineOf(coreId)?.store.connection !== 'ready') this.groups.retry(coreId);
     for (;;) {
       if (tap !== this.#memberTap || !this.#current(lifecycle) || this.active !== active || active.navigationGeneration !== navigation) return 'superseded';
       const machine = this.machines.find((entry) => GroupLinks.coreOf(entry) === coreId && entry.store.connection === 'ready');
@@ -694,6 +699,10 @@ export class Workspace {
    */
   workerMessage(data: unknown): boolean {
     const message = (data ?? {}) as { type?: unknown; threadId?: unknown; key?: unknown; core?: unknown };
+    if (message.type === 'boite.member-seen' && typeof message.core === 'string' && /^[0-9a-f]{64}$/.test(message.core)) {
+      this.groups.memberSeen(message.core);
+      return false;
+    }
     if (message.type === 'boite.open-limits') { void this.openLimits(message.core); return false; }
     if (message.type !== 'boite.open-thread' || typeof message.threadId !== 'string') return false;
     if (typeof message.key === 'string' && message.core === undefined) void this.openNotification(message.key);
@@ -788,53 +797,7 @@ export class Workspace {
     const current = () => generation === this.#generation && lifecycle === this.#lifecycle && this.active === active
       && active.navigationGeneration === navigation && owner.client === client
       && owner.navigationGeneration === ownerNavigation;
-    const core = where !== null && /^[0-9a-f]{64}$/.test(where) ? where : null;
-    const slug = (name: string) => name.trim().replace(/\s+/g, '-').toLowerCase();
-    const names = (name: string) => where === null || where === 'here' || slug(name) === where.toLowerCase()
-      || (/^[0-9a-f]{6,}$/.test(where) && name.startsWith(where));
-    const connected = this.machines.filter(machine => machine.store.connection === 'ready');
-    const named = connected.filter(machine => core !== null ? machine.store.core?.coreId === core
-      : names(machine.label) || names(machine.store.core?.coreId ?? ''));
-    const target = where === null || where === 'here' ? owner : named.length === 1 ? named[0]!.store : undefined;
-    if (!current()) return;
-    if (where !== null && where !== 'here' && named.length > 1) { owner.error = strings.agentMessages.threadMissing; return; }
-    if (target?.client && target.connection === 'ready') {
-      const targetClient = target.client, targetNavigation = target.navigationGeneration;
-      const targetCurrent = () => current() && target.client === targetClient && target.connection === 'ready'
-        && target.navigationGeneration === targetNavigation;
-      try {
-        // The active list excludes archives. Probe only the contextual owner, without navigating or subscribing.
-        if (!target.threads.some(thread => thread.id === threadId))
-          await targetClient.call('threads.get', { threadId, limit: 1, maxBytes: INITIAL_PAGE_BYTES,
-            compactTools: true, compactFiles: true, compactImages: true, compactToolParts: true });
-        if (targetCurrent()) await this.select(target, threadId);
-        return;
-      } catch (error) {
-        if (!targetCurrent()) return;
-        if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.NotFound) {
-          owner.error = error instanceof Error ? error.message : String(error);
-          return;
-        }
-        // A resolved explicit owner stays authoritative even if a directory repeats its name elsewhere.
-        if (where !== null) { owner.error = strings.agentMessages.threadMissing; return; }
-      }
-    }
-    // An offline source can open an explicit ready target, but cannot resolve another address.
-    if (owner.connection !== 'ready') return;
-    // An unqualified address can still name the sole known remote holder after local NotFound.
-    const holders = this.machines.filter(machine => machine.store.connection === 'ready'
-      && machine.store.threads.some(thread => thread.id === threadId));
-    if (where === null && holders.length === 1) { await this.select(holders[0]!.store, threadId); return; }
-    if (client && from) {
-      try {
-        const [{ self }, { agents }] = await Promise.all([client.call('collaboration.get', { threadId: from }), client.call('collaboration.directory', { threadId: from })]);
-        if (!current() || owner.connection !== 'ready') return;
-        const found = agents.filter(agent => agent.threadId === threadId && (core !== null ? agent.coreId === core
-          : where === 'here' ? agent.coreId === self.coreId : names(agent.machine) || names(agent.coreId)));
-        if (found.length === 1) { await this.openAgentThread(owner, self, found[0]!); return; }
-      } catch { /* Coordination off on this thread: no contact names the core. */ }
-    }
-    if (current() && owner.connection === 'ready') owner.error = strings.agentMessages.threadMissing;
+    await openThreadLink(this, owner, from, where, threadId, current);
   }
 
   /** A click on a thread link `renderMarkdown` drew opens that thread; true when it was one. */
@@ -867,7 +830,11 @@ export class Workspace {
       if (generation !== this.#generation || lifecycle !== this.#lifecycle || navigation !== active.navigationGeneration) return;
       target = identities.find(identity => identity?.coreId === address.coreId)?.store;
     }
-    if (!target) { owner.error = strings.coordination.machineNotConnected; return; }
+    if (!target) {
+      this.groups.retry(address.coreId);
+      owner.error = strings.coordination.machineNotConnected;
+      return;
+    }
     await this.select(target, address.threadId);
   }
 
