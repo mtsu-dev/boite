@@ -586,7 +586,8 @@ conversation it mentions, is dropped. The composer writes `@thr_x` only for a
 thread of its own machine, so `@thr_x` names that core's thread without the
 directory: one finished or past the directory's cap included, never another
 machine's thread of the same id. `threads read` reads a finished thread under
-the same project and settings rules as a live one; a message to it is still
+the same project and settings rules as a live one, on this machine or on
+another that lets this one read its conversations; a message to it is still
 refused.
 
 `answer` accepts option IDs or labels alone, free text alone, or options

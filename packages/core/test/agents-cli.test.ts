@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { COORDINATION_RECENT_COMPLETION_MS, type AgentContact } from '@boite/contracts';
-import { askArgs, contactLine, resolveAgent, threadArgument } from '../src/agents-cli.ts';
+import { agentsCommand, askArgs, contactLine, resolveAgent, threadArgument } from '../src/agents-cli.ts';
+import type { CoreClient } from '../src/client.ts';
 import { parse } from '../src/cli-args.ts';
 
 const now = 1_800_000_000_000;
@@ -76,4 +77,20 @@ test('a thread address written as the composer mentions it, with its @, names th
   expect(resolveAgent(`@${core}/thr_0123456789ab`, [], 'other')).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
   expect(threadArgument('@thr_0123456789ab')).toBe('thr_0123456789ab');
   expect(threadArgument('thr_0123456789ab')).toBe('thr_0123456789ab');
+});
+
+test('threads read of an @ address left out of the directory asks the core for this machine\'s thread, and its next page keeps the @', async () => {
+  const core = 'a'.repeat(64);
+  const asked: unknown[] = [];
+  const client = { call: async (method: string, params: { target?: unknown }) => {
+    if (method === 'collaboration.get') return { self: { coreId: core, threadId: 'thr_reader' }, messages: [] };
+    if (method === 'collaboration.directory') return { agents: [] };
+    asked.push(params.target);
+    return { contact: { ...contact, coreId: core, threadId: 'thr_0123456789ab' }, more: false,
+      entries: [{ id: 'e1', at: now, role: 'assistant', tools: [], text: 'half', offset: 0, length: 8, next: 4 }] };
+  } } as unknown as CoreClient;
+  const printed: string[] = [];
+  await agentsCommand(client, 'thr_reader', ['read', '@thr_0123456789ab'], { wait: false }, lines => printed.push(...lines));
+  expect(asked).toEqual([{ coreId: core, threadId: 'thr_0123456789ab' }]);
+  expect(printed.join('\n')).toContain('boite threads read @thr_0123456789ab --entry e1 --offset 4');
 });

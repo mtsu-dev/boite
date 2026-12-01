@@ -834,6 +834,10 @@ test('two linked cores search and read each other\'s agents through signed reque
   const read = await one.h.core.coordination.read(one.a, { coreId: cardB.coreId, threadId: two.b });
   expect(read.contact.threadId).toBe(two.b);
   expect(read.entries.map(e => e.text)).toEqual(['the nightly backup to the NAS failed again']);
+  // Finished, it leaves the directory but still reads by its address, as a mention of it names it.
+  two.h.core.threads.archive(two.b, true);
+  expect((await one.h.core.coordination.read(one.a, { coreId: cardB.coreId, threadId: two.b })).entries).toHaveLength(1);
+  two.h.core.threads.archive(two.b, false);
   two.h.core.coordination.configure(two.b, { ...brief, remote: false });
   expect(await thrown(one.h.core.coordination.read(one.a, { coreId: cardB.coreId, threadId: two.b }))).toThrow('not a thread open to other machines');
 }, 25000);

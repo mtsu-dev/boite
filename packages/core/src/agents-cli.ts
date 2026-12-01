@@ -209,9 +209,10 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
     if (lines.length === 0) lines.push(`no reachable thread matches ${JSON.stringify(query)}`);
     print([...lines, ...(result.matches.some(match => inactiveContact(match, now)) ? [INACTIVE_CONTACT_WARNING] : []), ...result.unavailable.map(name => `unavailable: ${name}`)], result);
   } else if (action === 'read') {
-    const typed = threadArgument(want(1, 'a thread from boite threads'));
+    // As typed: a leading @ names this machine's thread (`resolveAgent`), and the next page's command keeps it.
+    const typed = want(1, 'a thread from boite threads');
     // Its own id needs no directory: the history a fresh session carries points at its own tool output.
-    const { to, self } = typed === threadId ? await view().then(({ self }) => ({ to: self, self })) : await resolve(typed);
+    const { to, self } = threadArgument(typed) === threadId ? await view().then(({ self }) => ({ to: self, self })) : await resolve(typed);
     if (options.offset !== undefined && options.entry === undefined) throw new AgentsUsage('threads read --offset goes with --entry <id>');
     if (options.tool !== undefined && options.entry === undefined) throw new AgentsUsage('threads read --tool goes with --entry <id>, the message that made the call');
     const result = await client.call('collaboration.read', { threadId, target: to, ...(options.last === undefined ? {} : { limit: options.last }), ...(options.before === undefined ? {} : { before: options.before }),

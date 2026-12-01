@@ -82,7 +82,9 @@ export class Coordination {
     });
     this.desk = new PeerDesk(core, {
       closed: () => this.#closed, selfId: () => this.#self('').coreId, trusted: () => this.trusted(), peers: () => this.peers(), signature: input => this.signature(input),
-      directory: () => this.localDirectory(), contactDirectory: coreId => this.contactDirectory(coreId), receive: (letter, peer) => this.mailboxes.receive(letter, peer) ?? this.#receive(letter, peer), received: id => this.#find(id, 'in') ?? this.mailboxes.received(id),
+      directory: () => this.localDirectory(), contactDirectory: coreId => this.contactDirectory(coreId),
+      // The directory's own rule (on, open to other machines, no team or council), finished threads included.
+      readable: id => { const t = this.#core.journal.getThread(id); return t && !t.teamId && !t.councilId && this.config(id).mode !== 'off' && this.config(id).remote ? this.#contact(id, false, true) : undefined; }, receive: (letter, peer) => this.mailboxes.receive(letter, peer) ?? this.#receive(letter, peer), received: id => this.#find(id, 'in') ?? this.mailboxes.received(id),
     });
     if (!threadJsonChecked) core.journal.validateVisibleThreadJson();
     pauseInterruptedCoordination(core.journal, threadId => this.pause(threadId, 'restart'));
