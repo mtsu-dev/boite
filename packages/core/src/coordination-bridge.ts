@@ -3,7 +3,7 @@ import type { CoordinationBridgeResponse, RpcEvents } from '@boite/contracts';
 import type { Connection } from './router.ts';
 import { invalidParams, refused, RpcFailure, unavailable } from './errors.ts';
 import { RpcErrorCode } from '@boite/contracts';
-import { MAX_ANSWER } from './coordination-wire.ts';
+import { MAX_ANSWER, REQUEST_MS } from './coordination-wire.ts';
 
 /**
  * Where a relayed request goes: an owner app's connection, or a contact's
@@ -39,14 +39,15 @@ export class CoordinationBridge {
 
   available(coreId: string): boolean { return (this.routes.get(coreId)?.size ?? 0) > 0; }
 
-  request(coreId: string, envelope: Omit<RpcEvents['collaboration.bridge.request'], 'requestId'>): Promise<CoordinationBridgeResponse> {
+  /** `ms`: how long the app has to bring the answer back (`deadlineOf` in `coordination-wire.ts`). */
+  request(coreId: string, envelope: Omit<RpcEvents['collaboration.bridge.request'], 'requestId'>, ms = REQUEST_MS): Promise<CoordinationBridgeResponse> {
     const connections = [...(this.routes.get(coreId)?.values() ?? [])];
     const connection = connections.at(-1);
     if (!connection) throw unavailable('open the owner app connected to both machines to read this client');
     if (this.pending.size >= 32) throw unavailable('too many agent requests are waiting for the owner app');
     const requestId = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => finish(unavailable('owner app did not relay the request within 5 seconds')), 5000);
+      const timer = setTimeout(() => finish(unavailable(`owner app did not relay the request within ${ms / 1000} seconds`)), ms);
       const finish = (response: CoordinationBridgeResponse | Error) => {
         if (!this.pending.delete(requestId)) return;
         clearTimeout(timer);

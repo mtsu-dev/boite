@@ -15,6 +15,11 @@ export const MAX_WORKSPACE_BYTES = 8 * 1024 * 1024;
 export const MOVE_CHUNK_BYTES = 128 * 1024;
 const FILES = ['commits.bundle', 'staged.patch', 'unstaged.patch', 'untracked.patch'] as const;
 const GIT_TIMEOUT = 30_000;
+// The latest commits of the checkout, then every power of two back to this
+// depth: one find request names a base the destination may already have.
+const CANDIDATE_RECENT = 32;
+const CANDIDATE_DEPTH = 4096;
+const MAX_CANDIDATES = 64;
 
 export type MoveProjectIdentity = { kind: 'folder'; name: string } | { kind: 'git'; remote: string | null; roots: string[] };
 type GitProject = { identity: Extract<MoveProjectIdentity, { kind: 'git' }>; head: string };
@@ -57,6 +62,27 @@ export function checkMoveGit(raw: unknown): MoveGit | null {
     branch: raw.branch === null ? null : text(raw.branch, 'workspace.branch', 1024),
     subdirectory, sizes,
   };
+}
+
+export function checkMoveCandidates(raw: unknown): string[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_CANDIDATES) throw refused(`candidates: expected up to ${MAX_CANDIDATES} Git commits`);
+  return raw.map(commit => checkMoveCommit(commit, 'candidates'));
+}
+
+/** Commits of the checkout's first-parent history, newest first, that a destination may share. */
+export async function moveCandidates(core: Core, threadId: string, cwd: string): Promise<string[]> {
+  const listed = (await gitFor(core, threadId, cwd)(['rev-list', '--first-parent', `--max-count=${CANDIDATE_DEPTH}`, 'HEAD'])).split(/\s+/).filter(Boolean);
+  return listed.filter((_, index) => index < CANDIDATE_RECENT || (index & (index - 1)) === 0 || index === listed.length - 1);
+}
+
+/** The first candidate this repository holds as a commit: the base a bundle for it may exclude. */
+export async function knownMoveCommit(core: Core, threadId: string, path: string, candidates: string[]): Promise<string | null> {
+  if (!candidates.length) return null;
+  const found = await core.worktrees.git(threadId, path, ['cat-file', '--batch-check=%(objecttype)'], GIT_TIMEOUT, `${candidates.join('\n')}\n`);
+  if (found.code !== 0) return null;
+  const types = found.stdout.split('\n');
+  return candidates.find((_, index) => types[index] === 'commit') ?? null;
 }
 
 export function matchesMoveProject(source: MoveProjectIdentity, candidate: MoveProjectIdentity): boolean {
@@ -145,6 +171,16 @@ export async function packMoveWorkspace(core: Core, threadId: string, project: P
   });
 }
 
+/**
+ * Whether `refs/heads/<branch>` can be created: no branch has that name, none
+ * is a folder of it (`feat` for `feat/login`), and none lies under it.
+ */
+async function branchFree(git: (args: string[]) => Promise<string>, branch: string): Promise<boolean> {
+  const wanted = `refs/heads/${branch}`;
+  const refs = (await git(['for-each-ref', '--format=%(refname)', `refs/heads/${branch.split('/')[0]}`])).split('\n').filter(Boolean);
+  return !refs.some(ref => ref === wanted || ref.startsWith(`${wanted}/`) || wanted.startsWith(`${ref}/`));
+}
+
 export async function placeMoveWorkspace(
   core: Core, threadId: string, project: Project, workspace: MoveGit, data: Buffer,
   preparation: {
@@ -177,7 +213,7 @@ export async function placeMoveWorkspace(
     const branch = wanted && /^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,62}$/.test(wanted)
       && !existsSync(core.worktrees.pathFor(project, wanted))
       && (await core.worktrees.git(threadId, project.path, ['check-ref-format', `refs/heads/${wanted}`], GIT_TIMEOUT)).code === 0
-      && (await core.worktrees.git(threadId, project.path, ['show-ref', '--verify', '--quiet', `refs/heads/${wanted}`], GIT_TIMEOUT)).code === 1 ? wanted : fallback;
+      && await branchFree(git, wanted) ? wanted : fallback;
     const placed = await core.worktrees.add(threadId, project, branch, undefined, {
       assertActive, beforeMutation: placed => {
         const abandon = reserve(placed, directory);

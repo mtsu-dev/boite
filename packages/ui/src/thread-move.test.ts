@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
 import App from './App.svelte';
 import { store } from './lib/store.svelte';
@@ -8,6 +8,8 @@ import { closeTour } from './lib/onboarding.svelte';
 import { work } from './lib/work-prefs.svelte';
 import { moveThread, openMovePicker } from './lib/thread-move.svelte';
 import { projectThreadView } from './lib/project-threads.svelte';
+import type { FakeClient } from './lib/fake-client';
+import { mockPhoneViewport } from './test/phone-width';
 
 /*
  * Moving a thread to another project from the whole app over the in-memory
@@ -365,7 +367,9 @@ test('a move back to where the thread was takes the pending notice away', async 
   expect(store.openThread?.moveNote ?? null).toBeNull();
 });
 
-test('a move to Builder leaves the source read-only and opens the new conversation on Builder', async () => {
+test('a move to Builder leaves the source read-only and opens the new conversation on Builder; a paired phone moves one too', async () => {
+  const viewport = mockPhoneViewport();
+  onTestFinished(viewport.restore);
   await mountOnFake('/?fake=1&machines=1&open=recent');
   await waitFor(() => workspace.machines.some(machine => machine.label === 'Builder' && !!machine.store.group));
   const builder = workspace.machines.find(machine => machine.label === 'Builder')!.store;
@@ -393,4 +397,35 @@ test('a move to Builder leaves the source read-only and opens the new conversati
   query<HTMLButtonElement>(`${receipt} button`).click();
   await waitFor(() => workspace.active === builder && builder.openThread?.id === move.thread.threadId);
   expect(builder.openThread?.title).toBe('Finish the trace tab');
+
+  // The owner's paired phone calls the three move methods (`DEVICE_METHODS`): the agent's card offers its
+  // actions there, and the phone's own header menu moves the conversation.
+  const client = store.client as FakeClient;
+  client.becomes('agent', 't-descriptors');
+  await client.call('agent.proposeMachineMove', { threadId: 't-descriptors', reason: 'The tests need Builder' });
+  client.becomes('session');
+  store.detach();
+  store.attach(client);
+  await store.connect();
+  expect(store.owner).toBe(false);
+  viewport.resize(true);
+  await workspace.select(store, 't-descriptors');
+  const proposal = '[data-testid=thread-machine-move][data-status=proposed]';
+  await waitFor(() => document.querySelector(proposal) !== null);
+  expect(Array.from(document.querySelectorAll(`${proposal} button`), button => button.textContent?.trim())).toEqual(['Choose a machine', 'Dismiss']);
+  query<HTMLButtonElement>(`${proposal} button.ghost`).click();
+  await waitFor(() => document.querySelector('[data-testid=thread-machine-move]') === null);
+
+  query<HTMLButtonElement>('[data-testid=thread-menu-trigger]').click();
+  await waitFor(() => document.querySelector(moveItem) !== null);
+  // The phone's sheet, titled with the conversation.
+  expect(query('[data-testid=thread-menu-trigger-menu] .sheet-title').textContent?.trim()).toBe(store.openThread?.title);
+  query<HTMLButtonElement>(moveItem).click();
+  await waitFor(() => document.querySelector(target) !== null);
+  query<HTMLButtonElement>(target).click();
+  await waitFor(() => document.querySelector('[data-testid=confirm-ok]') !== null);
+  query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+  await waitFor(() => document.querySelector(receipt) !== null);
+  expect(store.error).toBeNull();
+  expect(builder.threads.filter(thread => thread.title === store.openThread?.title)).toHaveLength(2);
 });

@@ -92,13 +92,36 @@ export function applyFakeMachineMove(ctx: FakeContext, thread: Thread): void {
   }
 }
 
-export function fakeMachineMoveMethods(ctx: FakeContext) {
+type Managed = Pick<FakeMethods, 'threads.archive' | 'threads.remove' | 'threads.pin'>;
+
+/**
+ * As the core's `assertManageable`: archive, pin and delete wait only for a
+ * transfer in flight. A moved source is managed like any thread and keeps its link.
+ */
+function manageable(ctx: FakeContext, methods: Managed): Managed {
+  const fence = (threadId: string) => {
+    const status = ctx.thread(threadId).machineMove?.status;
+    if (status === 'moving' || status === 'confirming') throw refusal('This thread is moving to another machine');
+  };
   return {
+    'threads.archive': async params => { fence(params.threadId); return methods['threads.archive'](params); },
+    'threads.remove': async params => { fence(params.threadId); return methods['threads.remove'](params); },
+    'threads.pin': async params => { fence(params.threadId); return methods['threads.pin'](params); },
+  };
+}
+
+export function fakeMachineMoveMethods(ctx: FakeContext, threads: Managed) {
+  return {
+    ...manageable(ctx, threads),
     'threads.moveMachines': async ({ threadId }) => targets(ctx, source(ctx, ctx.thread(threadId))),
     'threads.moveToMachine': async ({ threadId, coreId, projectId }) => {
       const thread = ctx.thread(threadId);
       const target = targets(ctx, source(ctx, thread)).find(entry => entry.coreId === coreId && entry.projectId === projectId);
       if (!target) throw refusal('The destination has no matching project');
+      // As the core: a queued message would stay paused on a source that can no longer send it.
+      if (ctx.composer.records.get(JSON.stringify(['inputs', thread.id]))?.value?.input.queued.length) {
+        throw refusal('Send or clear the queued messages before moving this thread');
+      }
       if (threadActive(thread.status) || ctx.inFlight.has(thread.id)) {
         thread.machineMove = { status: 'waiting', target };
         return ctx.touch(thread);
@@ -120,5 +143,5 @@ export function fakeMachineMoveMethods(ctx: FakeContext) {
       ctx.touch(thread);
       return { ok: true };
     },
-  } satisfies Pick<FakeMethods, 'threads.moveMachines' | 'threads.moveToMachine' | 'threads.moveMachineCancel' | 'agent.proposeMachineMove'>;
+  } satisfies Pick<FakeMethods, keyof Managed | 'threads.moveMachines' | 'threads.moveToMachine' | 'threads.moveMachineCancel' | 'agent.proposeMachineMove'>;
 }

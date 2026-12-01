@@ -10,8 +10,8 @@ import { DraftReservationLedger, type DraftOwnership } from './draft-reservation
 import { agentHere, GROUP_THREADS_OFF, type GroupStart } from './group-spawn.ts';
 import { checkMoveHistory, movedHistoryRows, type MoveHistory } from './move-history.ts';
 import {
-  checkMoveGit, checkMoveIdentity, inspectMoveProject, matchesMoveProject, MAX_WORKSPACE_BYTES, MOVE_CHUNK_BYTES,
-  placeMoveWorkspace, type MoveGit, type MoveProjectIdentity,
+  checkMoveCandidates, checkMoveGit, checkMoveIdentity, inspectMoveProject, knownMoveCommit, matchesMoveProject, MAX_WORKSPACE_BYTES,
+  MOVE_CHUNK_BYTES, placeMoveWorkspace, type MoveGit, type MoveProjectIdentity,
 } from './move-workspace.ts';
 import { MOVE_NOTE_PREFIX } from './records.ts';
 import { checkStoredSpeed } from './selection.ts';
@@ -21,7 +21,8 @@ const MAX_PENDING = 8;
 const RECEIPT = 'thread-machine-receipt:';
 const TARGET_SEARCH = 'thread-machine-move';
 
-export interface MoveMatch { projectId: string; project: string; head: string | null }
+/** `base`: the newest of the source's candidate commits this checkout's repository holds. */
+export interface MoveMatch { projectId: string; project: string; head: string | null; base: string | null }
 export interface MoveOffer {
   id: string;
   projectId: string;
@@ -83,7 +84,7 @@ export class ThreadMoveReceiver {
     const phase = oneOf(raw.phase, 'phase', ['find', 'chunk', 'prepare', 'activate', 'discard']);
     if (phase === 'find') {
       this.#authorized(peer);
-      return this.#find(peer, checkMoveIdentity(raw.identity));
+      return this.#find(peer, checkMoveIdentity(raw.identity), checkMoveCandidates(raw.candidates));
     }
     const id = text(raw.id, 'id', 128);
     if (!/^tm_[a-z0-9]+$/.test(id)) throw refused('id: expected a thread move ID');
@@ -114,7 +115,7 @@ export class ThreadMoveReceiver {
     if (this.core.settings.get().groupThreads !== true) throw refused(GROUP_THREADS_OFF);
   }
 
-  async #find(peer: CoordinationPeer, identity: MoveProjectIdentity): Promise<MoveMatch[]> {
+  async #find(peer: CoordinationPeer, identity: MoveProjectIdentity, candidates: string[]): Promise<MoveMatch[]> {
     const matches: MoveMatch[] = [];
     for (const project of this.core.journal.listProjects()) {
       if (project.kind === 'drafts' || this.core.projects.isRemoving(project.id)) continue;
@@ -122,7 +123,9 @@ export class ThreadMoveReceiver {
       if (identity.kind === 'git' && identity.remote && remote && identity.remote !== remote) continue;
       try {
         const found = await inspectMoveProject(this.core, project, TARGET_SEARCH);
-        if (matchesMoveProject(identity, found.identity)) matches.push({ projectId: project.id, project: project.name, head: found.head });
+        if (!matchesMoveProject(identity, found.identity)) continue;
+        const base = found.head === null ? null : await knownMoveCommit(this.core, TARGET_SEARCH, project.path, candidates);
+        matches.push({ projectId: project.id, project: project.name, head: found.head, base });
       } catch { /* A missing or unreadable checkout cannot take a thread. */ }
     }
     this.#authorized(peer);

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -118,12 +118,67 @@ test('a group thread carries its commits, staged and unstaged files, and recent 
   git(here, 'add', 'extra.txt');
   git(here, 'commit', '-qm', 'Advance the default branch');
   git(arrived.cwd, 'fetch', here, 'HEAD');
+  let bundled: number | undefined;
+  const sendBack = destination.core.coordination.request.bind(destination.core.coordination);
+  destination.core.coordination.request = (peer, operation, payload) => {
+    const offer = payload as { phase: string; workspace?: { sizes: number[] } };
+    if (operation === 'thread.move' && offer.phase === 'prepare') bundled = offer.workspace?.sizes[0];
+    return sendBack(peer, operation, payload);
+  };
   const returned = await remoteOwner.call('threads.moveToMachine', { threadId: arrived.id, coreId: source.core.coordination.card().coreId, projectId: project.id });
   if (returned.machineMove?.status !== 'moved') throw Error(JSON.stringify(returned.machineMove));
   const back = await owner.call('threads.get', { threadId: returned.machineMove.thread.threadId });
+  // It holds the commit already: no bundle.
+  expect(bundled).toBe(0);
   expect(back.branch).not.toBe(thread.branch);
   expect(git(back.cwd, 'rev-parse', 'HEAD').trim()).toBe(head);
   expect(git(back.cwd, 'status', '--short')).toBe(git(thread.cwd, 'status', '--short'));
+});
+
+test('a diverged clone with large shared history receives only the local commit, on its own branch beside a colliding one', async () => {
+  const { source, destination, owner, remoteOwner, coreId, account } = await group();
+  const here = join(source.dataDir, 'field-guide');
+  const there = join(destination.dataDir, 'guide-clone');
+  mkdirSync(here);
+  git(here, 'init', '-q');
+  // Incompressible and over the 8 MiB move limit: sending the shared commit fails the move.
+  writeFileSync(join(here, 'atlas.bin'), randomBytes(9 * 1024 * 1024));
+  git(here, 'add', '.');
+  git(here, 'commit', '-qm', 'Shared atlas');
+  git(destination.dataDir, 'clone', '-q', here, there);
+  git(here, 'remote', 'add', 'origin', 'https://example.invalid/fixture/guide.git');
+  git(there, 'remote', 'set-url', 'origin', 'https://example.invalid/fixture/guide.git');
+  // The destination advanced on its own; the source never fetched that commit.
+  writeFileSync(join(there, 'ahead.txt'), 'Destination only.\n');
+  git(there, 'add', '.');
+  git(there, 'commit', '-qm', 'Advance the destination');
+  // A destination branch named like a folder of the source branch: Git cannot hold both refs.
+  git(there, 'branch', 'feat');
+  const project = await owner.call('projects.add', { path: here, name: 'Field guide' });
+  const target = await remoteOwner.call('projects.add', { path: there, name: 'Guide clone' });
+  const thread = await owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Update the guide', worktree: {} });
+  writeFileSync(join(thread.cwd, 'note.txt'), 'Source only.\n');
+  git(thread.cwd, 'add', '.');
+  git(thread.cwd, 'commit', '-qm', 'Note the guide');
+  git(thread.cwd, 'branch', '-m', 'feat/login');
+  const head = git(thread.cwd, 'rev-parse', 'HEAD').trim();
+  let gitBytes = 0;
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  source.core.coordination.request = (peer, operation, payload) => {
+    const { phase, data } = payload as { phase: string; data?: string };
+    if (operation === 'thread.move' && phase === 'chunk' && data) gitBytes += Buffer.from(data, 'base64').length;
+    return request(peer, operation, payload);
+  };
+
+  const moved = await owner.call('threads.moveToMachine', { threadId: thread.id, coreId, projectId: target.id });
+  if (moved.machineMove?.status !== 'moved') throw Error(JSON.stringify(moved.machineMove));
+  const arrived = await remoteOwner.call('threads.get', { threadId: moved.machineMove.thread.threadId });
+  expect(git(arrived.cwd, 'rev-parse', 'HEAD').trim()).toBe(head);
+  expect(git(arrived.cwd, 'symbolic-ref', '--short', 'HEAD').trim()).toBe(`boite/moved-${arrived.id.slice(4)}`);
+  expect(readFileSync(join(arrived.cwd, 'note.txt'), 'utf8')).toBe('Source only.\n');
+  expect(git(arrived.cwd, 'status', '--short')).toBe('');
+  expect(gitBytes).toBeGreaterThan(0);
+  expect(gitBytes).toBeLessThan(64 * 1024);
 });
 
 async function folders() {
@@ -365,4 +420,150 @@ test('a checkout taken over after the cleanup starts keeps its new branch and fi
   await waitFor(() => checkedBranch && existsSync(preparedPath));
   expect(git(preparedPath, 'branch', '--show-current').trim()).toBe('local-save');
   expect(readFileSync(join(preparedPath, 'guide.txt'), 'utf8')).toBe('Keep the imported file on this branch.\n');
+});
+
+test('a destination that takes longer than an ordinary peer request to prepare still receives one usable thread', async () => {
+  const { destination, owner, remoteOwner, there, thread, move } = await repositories();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'committed\n');
+  git(thread.cwd, 'commit', '-qam', 'Local guide work');
+  const head = git(thread.cwd, 'rev-parse', 'HEAD').trim();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'unstaged\n');
+  const receiver = destination.core.threads.machineMoves.receiver;
+  const receive = receiver.receive.bind(receiver);
+  let prepares = 0;
+  receiver.receive = async (peer, raw) => {
+    // Checking out and applying a large change can outlast the 5 s ordinary peer deadline.
+    if ((raw as { phase?: string }).phase === 'prepare') { prepares++; await Bun.sleep(6_500); }
+    return receive(peer, raw);
+  };
+  const moved = await owner.call('threads.moveToMachine', move);
+  if (moved.machineMove?.status !== 'moved') throw Error(`missing destination link: ${JSON.stringify(moved.machineMove)}`);
+  expect(prepares).toBeGreaterThan(0);
+  const arrived = await remoteOwner.call('threads.get', { threadId: moved.machineMove.thread.threadId });
+  expect(git(arrived.cwd, 'rev-parse', 'HEAD').trim()).toBe(head);
+  expect(readFileSync(join(arrived.cwd, 'guide.txt'), 'utf8')).toBe('unstaged\n');
+  expect(destination.core.journal.listThreads().filter(entry => entry.title === thread.title)).toHaveLength(1);
+  expect(new DraftReservationLedger(destination.core).list()).toHaveLength(0);
+  expect(git(there, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(2);
+}, 30_000);
+
+test('a moved source is archived, pinned, deleted and its project removed like any thread, but never while the transfer confirms', async () => {
+  const { source, owner, remoteOwner, project, target, thread, move } = await folders();
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  let fail = true;
+  source.core.coordination.request = async (peer, operation, payload) => {
+    const answer = await request(peer, operation, payload);
+    if (fail && operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
+      fail = false;
+      throw new Error('test: activation reply lost');
+    }
+    return answer;
+  };
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'confirming' } });
+  // The destination may already be live: nothing here may let a second copy run.
+  expect(await thrown(owner.call('threads.archive', { threadId: thread.id }))).toThrow(/moving/);
+  expect(await thrown(owner.call('threads.pin', { threadId: thread.id }))).toThrow(/moving/);
+  expect(await thrown(owner.call('threads.remove', { threadId: thread.id }))).toThrow(/moving/);
+  expect(await thrown(owner.call('projects.remove', { projectId: project.id }))).toThrow(/moving/);
+  expect(await owner.call('threads.get', { threadId: thread.id })).toMatchObject({ archived: false, machineMove: { status: 'confirming' } });
+
+  const moved = await owner.call('threads.moveToMachine', move);
+  if (moved.machineMove?.status !== 'moved') throw Error(JSON.stringify(moved.machineMove));
+  const link = moved.machineMove;
+  expect(await owner.call('threads.pin', { threadId: thread.id })).toMatchObject({ pinned: true, machineMove: link });
+  expect(await owner.call('threads.archive', { threadId: thread.id })).toMatchObject({ archived: true, machineMove: link });
+  expect(await owner.call('threads.archive', { threadId: thread.id, archived: false })).toMatchObject({ archived: false, machineMove: link });
+  expect(await thrown(owner.call('turns.start', { threadId: thread.id, prompt: 'Restored, still read-only' }))).toThrow(/moved/);
+  await owner.call('threads.remove', { threadId: thread.id });
+  expect(await owner.call('threads.restore', { threadId: thread.id })).toMatchObject({ machineMove: link });
+  expect(await thrown(owner.call('turns.start', { threadId: thread.id, prompt: 'Undone, still read-only' }))).toThrow(/moved/);
+  await owner.call('projects.remove', { projectId: project.id });
+  await owner.call('projects.add', { path: project.path });
+  expect(await owner.call('threads.get', { threadId: thread.id })).toMatchObject({ archived: false, machineMove: link });
+  expect(await thrown(owner.call('turns.start', { threadId: thread.id, prompt: 'Reopened, still read-only' }))).toThrow(/moved/);
+  expect(await remoteOwner.call('threads.list', { projectId: target.id })).toHaveLength(1);
+  // Only the permanent purge takes the link with the conversation.
+  await owner.call('threads.remove', { threadId: thread.id });
+  source.core.journal.purgeDeletedThreads(Date.now() + 1);
+  expect(source.core.threads.machineMoves.state(thread.id)).toBeNull();
+});
+
+test('a move refuses while a message waits in the queue and leaves the queue to run here', async () => {
+  const { source, destination, owner, thread, target, move } = await folders();
+  await owner.call('threads.subscribe', { threadId: thread.id });
+  const requested = owner.next('permission.requested', card => card.threadId === thread.id);
+  await owner.call('turns.start', { threadId: thread.id, prompt: '[permission]' });
+  const held = await requested;
+  await owner.call('composer.enqueue', { threadId: thread.id, prompt: 'Queued before the move.', clientRequestId: 'queued-before-move' });
+  expect(await thrown(owner.call('threads.moveToMachine', move))).toThrow(/queued message/);
+  expect((await owner.call('threads.get', { threadId: thread.id })).machineMove).toBeNull();
+  await owner.call('permissions.answer', { requestId: held.id, decision: 'allow' });
+  await waitFor(() => source.core.journal.listTurns(thread.id).length === 2 && !source.core.threads.isBusy(thread.id) && !source.core.composer.hasQueuedInput(thread.id));
+  const sent = source.core.journal.listMessages(thread.id).filter(message => message.role === 'user' && message.parts.some(part => part.type === 'text' && part.text.includes('Queued before the move.')));
+  expect(sent).toHaveLength(1);
+  expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'moved' } });
+});
+
+test('a workspace upload waits out one signed quota refusal and finishes the same move', async () => {
+  const { source, destination, owner, remoteOwner, thread, move } = await repositories();
+  // Random bytes do not compress: the upload takes several chunks.
+  const sample = Buffer.concat(Array.from({ length: 12_000 }, (_, index) => createHash('sha256').update(`chunk ${index}`).digest()));
+  writeFileSync(join(thread.cwd, 'scan.bin'), sample);
+  const sourceId = source.core.coordination.card().coreId;
+  const rates = (destination.core.coordination as unknown as { desk: { rates: Map<string, { since: number; count: number }> } }).desk.rates;
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  let spent = false;
+  const phases: string[] = [];
+  source.core.coordination.request = (peer, operation, payload) => {
+    const { phase, index } = payload as { phase: string; index?: number };
+    if (operation === 'thread.move') phases.push(phase === 'chunk' ? `chunk ${index}` : phase);
+    // Other traffic used this minute's allowance just before the second chunk.
+    if (operation === 'thread.move' && phase === 'chunk' && index === 1 && !spent) {
+      spent = true;
+      rates.set(sourceId, { since: Date.now(), count: 120 });
+    }
+    return request(peer, operation, payload);
+  };
+  const waits: number[] = [];
+  // The test clock: the destination's minute passes during the wait instead of in real time.
+  (source.core.threads.machineMoves as unknown as { wait: (ms: number) => Promise<void> }).wait = async ms => {
+    waits.push(ms);
+    rates.get(sourceId)!.since -= 61_000;
+  };
+  const moved = await owner.call('threads.moveToMachine', move);
+  if (moved.machineMove?.status !== 'moved') throw Error(`missing destination link: ${JSON.stringify(moved.machineMove)}`);
+  expect(waits).toHaveLength(1);
+  expect(waits[0]).toBeGreaterThan(0);
+  expect(waits[0]).toBeLessThanOrEqual(61_000);
+  expect(phases.filter(phase => phase === 'chunk 1')).toHaveLength(2);
+  expect(phases.filter(phase => phase === 'prepare')).toHaveLength(1);
+  const arrived = await remoteOwner.call('threads.get', { threadId: moved.machineMove.thread.threadId });
+  expect(readFileSync(join(arrived.cwd, 'scan.bin'))).toEqual(sample);
+  expect(git(arrived.cwd, 'status', '--short')).toBe(git(thread.cwd, 'status', '--short'));
+});
+
+test('a core that drains during a quota wait stops waiting and keeps the move for its restart', async () => {
+  const { source, destination, owner, thread, move } = await repositories();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'Waiting for the next minute.\n');
+  const sourceId = source.core.coordination.card().coreId;
+  const rates = (destination.core.coordination as unknown as { desk: { rates: Map<string, { since: number; count: number }> } }).desk.rates;
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  source.core.coordination.request = (peer, operation, payload) => {
+    if (operation === 'thread.move' && (payload as { phase: string }).phase === 'chunk') rates.set(sourceId, { since: Date.now(), count: 120 });
+    return request(peer, operation, payload);
+  };
+  const moves = source.core.threads.machineMoves as unknown as { wait: (ms: number, signal: AbortSignal) => Promise<void> };
+  const wait = moves.wait;
+  let waiting = 0;
+  moves.wait = (ms, signal) => { waiting = ms; return wait(ms, signal); };
+  const moving = owner.call('threads.moveToMachine', move);
+  await waitFor(() => waiting > 0);
+  const started = performance.now();
+  await source.core.drain();
+  const left = await moving;
+  expect(performance.now() - started).toBeLessThan(5_000);
+  expect(waiting).toBeGreaterThan(5_000);
+  expect(left.machineMove).toMatchObject({ status: 'moving' });
+  expect(source.core.journal.getSetting(`thread-machine-out:${thread.id}`)).toMatchObject({ view: { status: 'moving' } });
 });

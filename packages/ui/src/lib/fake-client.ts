@@ -685,7 +685,7 @@ export class FakeClient implements ObservableClient {
       ...forkReturnMethods(ctx),
       ...journalInspectionMethods(ctx),
       ...threadMoveMethods(ctx),
-      ...fakeMachineMoveMethods(ctx),
+      ...fakeMachineMoveMethods(ctx, threads),
       ...spawnMethods(ctx, threads['threads.create'], projects['projects.add']),
       ...activityMethods(ctx),
       ...requestMethods(ctx),

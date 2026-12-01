@@ -95,10 +95,18 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
   const own = options.tools ?? [];
   const opening: MenuItem[] = options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }, separator('sep-open')];
   const canExport = Boolean(options.exportConversation && !thread.councilId);
-  if (machineMoveLocks(thread.machineMove)) return [
-    ...opening, ...own, ...(canExport ? [threadExportItem()] : []),
-    { id: 'copy-thread-id', label: strings.sidebar.copyThreadId, glyph: Copy },
-  ];
+  // While the transfer runs or confirms, nothing but reading. Once moved, the
+  // read-only source is pinned, archived and deleted like any thread.
+  if (machineMoveLocks(thread.machineMove)) {
+    const managed = kept && thread.machineMove?.status === 'moved';
+    return [
+      ...opening, ...own, ...(canExport ? [threadExportItem()] : []),
+      ...(managed ? [{ id: 'pin', label: thread.pinned ? strings.sidebar.unpin : strings.sidebar.pin, glyph: thread.pinned ? PinOff : Pin }] : []),
+      { id: 'copy-thread-id', label: strings.sidebar.copyThreadId, glyph: Copy },
+      ...(managed ? [separator('sep-archive'), { id: 'archive', label: strings.sidebar.archive, glyph: Archive }] : []),
+      ...(managed && canDeleteThread(thread) ? [separator('sep-delete'), { id: 'delete', label: strings.common.delete, glyph: Trash2, danger: true }] : []),
+    ];
+  }
   const group = threadToolItems(store, thread, options);
   const loose = group.length ? [] : manageParts(store, thread, options).rows;
   const retitling = store.retitling.includes(thread.id);

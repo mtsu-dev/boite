@@ -48,11 +48,39 @@ export const MAX_BODY = 262_144;
  */
 export const MAX_ANSWER = 4 * 1024 * 1024;
 export const ROUTE = '/agent-messages';
+/** How long a peer has to answer one request. */
+export const REQUEST_MS = 5000;
+/**
+ * A thread move's `find` inspects every project of the destination and its
+ * `prepare` checks out and patches a worktree: both may take more than
+ * `REQUEST_MS` on a large repository. They get longer, still bounded below
+ * the 60 s a core keeps an idle HTTP connection open (`server.ts`).
+ */
+export const THREAD_MOVE_WORK_MS = 50_000;
+
+/** The deadline of one request: `REQUEST_MS`, except for the move phases that do real work on the peer. */
+export function deadlineOf(operation: Operation, payload: unknown): number {
+  if (operation !== 'thread.move') return REQUEST_MS;
+  const phase = (payload as { phase?: unknown } | null)?.phase;
+  return phase === 'find' || phase === 'prepare' ? THREAD_MOVE_WORK_MS : REQUEST_MS;
+}
 
 /** The peer signed a refusal: asking again would get the same one. */
 export class PeerRefusal extends Error {}
 /** The peer answered, signed, that it removed this core from its group. */
 export class PeerGone extends Error {}
+/** What a peer signs when this core spent its requests for the minute (`coordination-peer.ts`). */
+export const RATE_ERROR = 'peer rate limit';
+/** The longest a peer's quota keeps a request waiting: its minute, and a moment. */
+export const RATE_WINDOW_MS = 61_000;
+/**
+ * The peer signed, for this very request, that this core spent its requests
+ * for the minute: nothing was done, and the same operation asked anew after
+ * `retryMs` is counted in the next minute.
+ */
+export class PeerBusy extends Error {
+  constructor(readonly retryMs: number) { super('peer request failed: this machine asked too much this minute'); }
+}
 
 /**
  * A reply whose signature held: an answer, a refusal the peer signed, or its
@@ -102,6 +130,10 @@ export function settle(url: string | null, publicKey: string, nonce: string, sta
   // was not sealed to this very request, which could be one made for another machine.
   if (sealing !== null && reply.gone === true) return { url, gone: true };
   if (reply.error && status === 400) return { url, refusal: reply.error };
+  if (status === 429 && reply.error === RATE_ERROR) {
+    const wait = (reply as { retryMs?: unknown }).retryMs;
+    throw new PeerBusy(typeof wait === 'number' && Number.isFinite(wait) ? Math.min(Math.max(Math.ceil(wait), 0), RATE_WINDOW_MS) : RATE_WINDOW_MS);
+  }
   if (status < 200 || status >= 300) throw new Error('peer request failed');
   return { url, result: reply.result };
 }
@@ -145,14 +177,15 @@ export async function firstAnswer<T>(routes: readonly string[], send: (url: stri
 /**
  * One signed request to one address of a peer, sealed when `sealing` says the body is. `funnel`: the address may be
  * a contact's Funnel name, asked of its zone when the system's resolver does not know it yet (`contacts/public-dns.ts`).
+ * `ms`: how long the peer has to answer (`deadlineOf`).
  */
-export async function post(url: string, from: string, publicKey: string, body: string, signature: string, nonce: string, sealing: Sealing | null = null, funnel = false): Promise<Answer> {
+export async function post(url: string, from: string, publicKey: string, body: string, signature: string, nonce: string, sealing: Sealing | null = null, funnel = false, ms = REQUEST_MS): Promise<Answer> {
   const send = funnel ? funnelFetch : (target: string, init: RequestInit, ms: number) => fetch(target, { ...init, signal: AbortSignal.timeout(ms) });
   const response = await send(`${url}${ROUTE}`, {
     method: 'POST',
     redirect: 'error',
     headers: { 'content-type': 'application/json', 'x-boite-peer': from, 'x-boite-signature': signature },
     body,
-  }, 5000);
+  }, ms);
   return settle(url, publicKey, nonce, response.status, await boundedBody(response.body, MAX_ANSWER), response.headers.get('x-boite-signature') ?? '', sealing);
 }

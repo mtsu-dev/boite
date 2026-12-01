@@ -403,7 +403,7 @@ export class ThreadStore {
   }
 
   archive(threadId: ThreadId, archived: boolean, onlyIfIdle = false, plugin?: { pluginId: string; pluginName: string }): ThreadSummary {
-    this.machineMoves.assertWritable(threadId);
+    this.machineMoves.assertManageable(threadId);
     const thread = this.require(threadId);
     if (archived && onlyIfIdle) assertIdleFamily(this.#core, threadId, plugin ? 'automatic' : 'explicit');
     if (!archived && (this.#removing.has(threadId) || this.#core.projects.isRemoving(thread.projectId))) {
@@ -489,7 +489,7 @@ export class ThreadStore {
   }
 
   async remove(threadId: ThreadId): Promise<void> {
-    this.machineMoves.assertWritable(threadId);
+    this.machineMoves.assertManageable(threadId);
     const root = this.require(threadId);
     if (root.agentSessionId || root.parentThreadId) {
       throw refused('threadId: delete a conversation from its parent; a mochi\'s thread goes when the mochi is archived', { threadId, field: 'threadId', expected: 'a top-level conversation without agentSessionId' });
@@ -538,7 +538,7 @@ export class ThreadStore {
   purgeDeleted(): void { purgeExpiredThreads(this.#core); }
 
   pin(threadId: ThreadId, pinned: boolean): ThreadSummary {
-    this.machineMoves.assertWritable(threadId);
+    this.machineMoves.assertManageable(threadId);
     const thread = this.require(threadId);
     // Pinning twice is not a change: no journal row, no event, the same summary back.
     if (thread.pinned === pinned) return this.#withLoad(thread);

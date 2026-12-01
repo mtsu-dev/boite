@@ -12,7 +12,7 @@ import { dropGroupRead, policedRoutes, policyAllowsLetter } from './coordination
 import { address, coordinationGuide, coordinationUrl, LETTER_TTL_MS, RESIDENT_LETTER_TTL_MS, same, text, SWEEP_PROBES } from './coordination-letter.ts';
 import { withProjects, withRelations } from './coordination-relation.ts';
 import { pauseInterruptedCoordination, replaceAutoPause, wakesAfterRestart, wakesOnNewLetter, type AutoPauseReason } from './coordination-recovery.ts';
-import { firstAnswer, PeerGone, PeerRefusal, post, settle, type Answer, type Envelope, type Operation } from './coordination-wire.ts';
+import { deadlineOf, firstAnswer, PeerBusy, PeerGone, PeerRefusal, post, settle, type Answer, type Envelope, type Operation } from './coordination-wire.ts';
 import { checkTailnetName } from './contacts/invite.ts';
 import { outgoingContact, incomingContact } from './contacts/human-letters.ts';
 import {contactMailGate, protectLetters} from './contacts/letter-scopes.ts';
@@ -827,6 +827,7 @@ export class Coordination {
     // A contact this core hosts is reached only down the link its core keeps open.
     const contact = routes === null && this.#core.contacts.has(peer.coreId);
     if (contact && !this.#core.contacts.linked(peer.coreId)) throw unavailable(`${peer.name} is not linked right now; its core dials this one again by itself`);
+    const ms = deadlineOf(operation, payload);
     const once = async (url: string | null): Promise<Answer> => {
       policedRoutes(this.#core, peer, operation);
       const nonce = randomUUID();
@@ -843,9 +844,9 @@ export class Coordination {
         // A contact's name is checked again at each request: its DNS answer may have left the tailnet since the join.
         if (contact) await checkTailnetName(url, 'contact.url');
         policedRoutes(this.#core, peer, operation);
-        return post(url, this.#coreId, peer.publicKey, wire, signature, nonce, sealing, contact);
+        return post(url, this.#coreId, peer.publicKey, wire, signature, nonce, sealing, contact, ms);
       }
-      const response = await this.bridge.request(peer.coreId, { fromCoreId: this.#coreId, toCoreId: peer.coreId, body: wire, signature });
+      const response = await this.bridge.request(peer.coreId, { fromCoreId: this.#coreId, toCoreId: peer.coreId, body: wire, signature }, ms);
       return settle(null, peer.publicKey, nonce, response.status, response.body, response.signature, sealing);
     };
     const attempt = (url: string | null): Promise<Answer> => datedByPeer(this.clocks, peer, message => this.#core.log('warn', `coordination: ${message}`, { source: 'coordination' }), () => once(url));
@@ -854,11 +855,16 @@ export class Coordination {
     else {
       try { answer = await firstAnswer(routes, attempt); }
       catch (error) {
-        const direct = error instanceof AggregateError ? error.errors[0] ?? new Error('peer unreachable') : error;
-        if (!this.bridge.available(peer.coreId)) throw direct;
+        // A thread move waits out a signed quota refusal (`threads/move-machine.ts`): whichever address heard it, its hint is kept.
+        const moving = operation === 'thread.move';
+        const errors = error instanceof AggregateError ? error.errors : [error];
+        const direct = (moving ? errors.find(reason => reason instanceof PeerBusy) : undefined) ?? errors[0] ?? new Error('peer unreachable');
+        // The quota is the peer's, whatever the route: asked through the owner app, a move would only spend more of it.
+        if (!this.bridge.available(peer.coreId) || (moving && direct instanceof PeerBusy)) throw direct;
         // The relay is a last try: when it fails too, why the addresses did comes first, or the relay's word hides it.
         try { answer = await attempt(null); }
         catch (relayed) {
+          if (moving && relayed instanceof PeerBusy) throw relayed;
           const both = `${messageOf(direct)}; through the owner app: ${messageOf(relayed)}`;
           throw relayed instanceof RpcFailure ? new RpcFailure(relayed.code, both, relayed.data) : new Error(both, { cause: relayed });
         }

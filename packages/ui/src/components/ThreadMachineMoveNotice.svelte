@@ -3,7 +3,7 @@
   import { machineMoveLocks, type ThreadId, type ThreadMachineMove } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { machineMovePicker } from '../lib/thread-machine-move.svelte';
+  import { machineMovePicker, mayMoveMachine } from '../lib/thread-machine-move.svelte';
   import { workspace } from '../lib/workspace.svelte';
 
   let { store, threadId, move }: { store: Store; threadId: ThreadId; move: ThreadMachineMove } = $props();
@@ -25,8 +25,8 @@
     {#if move.status === 'moved'}
       {@const { target, thread } = move}
       <button type="button" class="small primary" onclick={() => void workspace.openThreadLink(store, threadId, target.coreId, thread.threadId)}>{labels.open}</button>
-    {:else if store.owner && !transferring}
-      {#if move.status === 'proposed' || move.status === 'failed'}
+    {:else if mayMoveMachine(store, 'threads.moveMachineCancel') && !transferring}
+      {#if (move.status === 'proposed' || move.status === 'failed') && mayMoveMachine(store, 'threads.moveMachines')}
         <button type="button" class="small primary" onclick={() => void machineMovePicker.open(store, threadId)}>{labels.choose}</button>
       {/if}
       <button type="button" class="small ghost" onclick={() => void store.cancelMachineMove(threadId)}>{move.status === 'waiting' ? strings.threadMove.cancelMove : labels.dismiss}</button>

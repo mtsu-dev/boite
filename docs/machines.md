@@ -93,9 +93,13 @@ current commit, staged and unstaged changes, and untracked files. Git transfers
 can carry up to 8 MiB. Ignored files stay in the original checkout.
 
 A move requested during a turn waits for it to finish. Sending a message in
-the meantime cancels the request. When the move succeeds, the original
-conversation stays readable and links to the new one. An agent can propose a
-move in chat. You choose the machine.
+the meantime cancels the request. While messages wait in the queue, the move
+is refused: send or clear them first. If the destination stops answering
+while it confirms the move, the original conversation stays locked and the
+move resumes once that machine reconnects. When the move succeeds, the
+original conversation stays readable and links to the new one. You can still
+pin, archive or delete it, and it stays read-only when restored. An agent can
+propose a move in chat. You choose the machine.
 
 ## When a machine is off
 

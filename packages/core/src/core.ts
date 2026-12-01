@@ -641,6 +641,7 @@ export class Core {
     this.workflows.beginClose();
     this.council.beginClose();
     this.coordination.beginClose();
+    this.threads.machineMoves.close();
     this.teams.close();
     void this.mergedPrAsk.close();
     void this.worktreeCleanup.close();
