@@ -1,7 +1,6 @@
 package dev.mtsu.boite
 
 import android.os.Bundle
-import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +17,7 @@ class MainActivity : TauriActivity() {
     // the Play vitals report as time to full display.
     webView.addJavascriptInterface(PageSignals(), "BoiteAndroid")
     AppUpdates(this, webView).attach()
+    KeepScreen(this, webView).attach()
   }
 
   private inner class PageSignals {
@@ -32,18 +32,6 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun leave() {
       runOnUiThread { moveTaskToBack(true) }
-    }
-
-    // The page keeps the screen lit while the open conversation works, when its
-    // switch is on (lib/keep-screen-on.svelte.ts): the WebView grants no screen
-    // wake lock, so the window's flag does it. Android applies the flag only
-    // while this window is in front, and the page lets it go when it hides.
-    @JavascriptInterface
-    fun keepScreenOn(on: Boolean) {
-      runOnUiThread {
-        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-      }
     }
   }
 }

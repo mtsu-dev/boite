@@ -2,15 +2,15 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { mergeWorkingChildren, workingChildren, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import {
-  androidScreenLock, conversationWorks, openConversationWorks, KEEP_SCREEN_ON_STORAGE_KEY, KeepScreenOn, readKeepScreenOn, webScreenLock, type ScreenLock
+  androidScreenLock, conversationWorks, openConversationWorks, KEEP_SCREEN_ON_STORAGE_KEY, KeepScreenOn, readKeepScreenOn, webScreenLock, type ScreenLock, type ScreenLoss
 } from './keep-screen-on.svelte';
 
 afterEach(() => localStorage.clear());
 
 /** A lock that answers each request by hand: `grant` or `refuse` the oldest one waiting. */
 function manualLock() {
-  const waiting: { resolve: (release: () => void) => void; reject: (error: unknown) => void; lost: () => void }[] = [];
-  const calls = { acquired: 0, released: 0, lost: [] as (() => void)[] };
+  const waiting: { resolve: (release: () => void) => void; reject: (error: unknown) => void; lost: (why: ScreenLoss) => void }[] = [];
+  const calls = { acquired: 0, released: 0, lost: [] as ((why: ScreenLoss) => void)[] };
   const lock: ScreenLock = {
     acquire: (lost) => new Promise((resolve, reject) => { waiting.push({ resolve, reject, lost }); })
   };
@@ -18,7 +18,7 @@ function manualLock() {
     lock, calls,
     pending: () => waiting.length,
     /** The device lets the oldest waiting request go before its grant is heard. */
-    letGoBeforeGrant: () => waiting[0]!.lost(),
+    letGoBeforeGrant: () => waiting[0]!.lost('hidden'),
     async grant() {
       const next = waiting.shift()!;
       calls.acquired++;
@@ -107,8 +107,8 @@ test('a refusal of a request made before the app hid does not block the hold ask
   expect(device.calls.released).toBe(2);
   expect(device.pending()).toBe(1);
   await device.grant();
-  device.calls.lost[0]!();
-  device.calls.lost[1]!();
+  device.calls.lost[0]!('hidden');
+  device.calls.lost[1]!('hidden');
   expect(keep.state).toBe('held');
   // A hold the device let go before its grant was heard, from that earlier start, is asked again too.
   const early = manualLock();
@@ -144,7 +144,7 @@ test('the device letting go (the app in the background) is followed by a new hol
   const keep = new KeepScreenOn(device.lock, true);
   keep.want(true);
   await device.grant();
-  device.calls.lost[0]!();
+  device.calls.lost[0]!('hidden');
   expect(keep.state).toBe('off');
   expect(device.pending()).toBe(0);
   // The page hid then came back with the work still running.
@@ -154,19 +154,24 @@ test('the device letting go (the app in the background) is followed by a new hol
   expect(device.pending()).toBe(1);
   await device.grant();
   expect(keep.state).toBe('held');
+  // Battery saver turned on with the page in sight: the device takes the hold back, the switch says so, nothing asks in a loop.
+  device.calls.lost[1]!('taken');
+  expect(keep.state).toBe('refused');
+  for (let i = 0; i < 20; i++) keep.want(true);
+  expect(device.pending()).toBe(0);
 });
 
 test('a hold the device let go before its grant was heard is not counted as held, and is asked again on the next start', async () => {
-  let lost: () => void = () => {};
+  let lost: (why: ScreenLoss) => void = () => {};
   let released = 0;
-  const lock: ScreenLock = { acquire: async (onLost) => { lost = onLost; onLost(); return () => { released++; }; } };
+  const lock: ScreenLock = { acquire: async (onLost) => { lost = onLost; onLost('hidden'); return () => { released++; }; } };
   const keep = new KeepScreenOn(lock, true);
   keep.want(true);
   await Promise.resolve(); await Promise.resolve();
   expect(keep.state).toBe('off');
   expect(released).toBe(1);
   // A late duplicate from that hold changes nothing.
-  lost();
+  lost('hidden');
   keep.want(false);
   keep.want(true);
   await Promise.resolve(); await Promise.resolve();
@@ -211,12 +216,12 @@ test('the open conversation works while its turn runs or queues, its wake is due
   expect(openConversationWorks({ openThread: null, subagents })).toBe(false);
 });
 
-test('the Android app holds the window flag through its bridge, and lets it go', async () => {
-  const keepScreenOn = vi.fn();
-  const release = await androidScreenLock({ keepScreenOn }).acquire(() => {});
-  expect(keepScreenOn).toHaveBeenLastCalledWith(true);
+test('the Android app holds the window flag through its main-frame port, and lets it go', async () => {
+  const postMessage = vi.fn();
+  const release = await androidScreenLock({ postMessage }).acquire(() => {});
+  expect(postMessage).toHaveBeenLastCalledWith('on');
   release();
-  expect(keepScreenOn).toHaveBeenLastCalledWith(false);
+  expect(postMessage).toHaveBeenLastCalledWith('off');
 });
 
 test('a web lock reports the browser letting it go, but not its own release', async () => {
@@ -237,8 +242,15 @@ test('a web lock reports the browser letting it go, but not its own release', as
   expect(lost).not.toHaveBeenCalled();
   await lock.acquire(lost);
   // The page went hidden: the browser let go by itself.
+  const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
   sentinels[1]!.dispatchEvent(new Event('release'));
-  expect(lost).toHaveBeenCalledTimes(1);
+  hidden.mockRestore();
+  expect(lost).toHaveBeenLastCalledWith('hidden');
+  // The system took it back from a page in sight.
+  await lock.acquire(lost);
+  sentinels[2]!.dispatchEvent(new Event('release'));
+  expect(lost).toHaveBeenLastCalledWith('taken');
+  expect(lost).toHaveBeenCalledTimes(2);
   // A refusal reaches the caller as a rejection.
   wakeLock.request.mockRejectedValueOnce(new DOMException('battery saver', 'NotAllowedError'));
   await expect(lock.acquire(lost)).rejects.toThrow('battery saver');

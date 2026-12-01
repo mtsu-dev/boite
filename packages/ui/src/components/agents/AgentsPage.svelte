@@ -242,7 +242,7 @@
 
   // The screen's hold follows the conversation this page has on screen (lib/keep-screen-on.svelte.ts).
   $effect(() => {
-    agentsChat.shown = !focus && !pane && !!(thread || teamThread) && !(narrow.current && listShown);
+    agentsChat.shown = !focus && !pane && !creatingTeam && !teamToEdit && !!(thread || teamThread) && !(narrow.current && listShown);
     return () => { agentsChat.shown = false; };
   });
 

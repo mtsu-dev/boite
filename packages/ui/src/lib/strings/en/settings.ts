@@ -297,7 +297,7 @@ export const strings = {
     reapOrphansHint: 'Ten seconds after a turn, a process whose parent has exited is stopped. Windows only.',
     keepAwake: 'Keep this machine awake while agents work',
     keepAwakeUnavailable: 'This machine has no sleep inhibitor Boite can hold, so it may still sleep.',
-    keepAwakeHint: 'Applies to the machine that runs the agents, even with the app closed. A conversation waiting for your answer does not keep it awake. The screen may still turn off: on a phone, Keep the screen on (In the conversation) keeps it lit.',
+    keepAwakeHint: 'Applies to the machine that runs the agents, even with the app closed. A conversation waiting for your answer does not keep it awake. The screen may still turn off: on a phone or in a browser, Keep the screen on (In the conversation) keeps it lit.',
     asyncQuestions: 'Let agents ask without stopping',
     shortAnswers: 'Short answers',
     shortAnswersHint: 'Asks every agent, on every message, to work silently and write only when done or when it needs you: the result first in a few plain sentences, without preamble or recap. Facts, numbers and commands stay. Also turns off Claude\'s own progress reminder when a Claude process starts.',

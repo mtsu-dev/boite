@@ -10,35 +10,44 @@
  * The hold is taken on the first true and given back on the first false, so a
  * burst of status events asks nothing more.
  *
- * Two locks: the Android app sets its window's keep-screen-on flag through its
- * bridge (`MainActivity.kt`, `BoiteAndroid.keepScreenOn`), since Android's
- * WebView grants no screen wake lock; a browser or an installed web app on a
- * secure page uses the Screen Wake Lock API. The desktop app holds nothing:
- * its own machine already has the hold above.
+ * Two locks: the Android app sets its window's keep-screen-on flag through a
+ * port only its main frame gets (`KeepScreen.kt`, `window.BoiteScreen`), since
+ * Android's WebView grants no screen wake lock; a browser or an installed web
+ * app on a secure page uses the Screen Wake Lock API. The desktop app holds
+ * nothing: its own machine already has the hold above.
  *
  * A device may refuse (battery saver, a low battery, a policy): the switch
  * then says so, and nothing asks again until the app wants the hold anew, when
  * work starts or the app comes back in front. A browser lets the lock go by
- * itself when the page hides; it is taken again on the page's return.
+ * itself when the page hides; it is taken again on the page's return. One
+ * that takes it back from a visible page (battery saver turned on meanwhile)
+ * reads as a refusal.
+ *
+ * A delegated agent stopped on a card is the user's turn. A machine whose core
+ * predates `WorkingChildren.blocked` reports its children without it: they
+ * then count as working, and the screen stays lit while they wait.
  */
 import type { ThreadId, ThreadSummary, WorkingChildren } from '@boite/contracts';
 import { desktopShell, mobileApp } from './shell-platform';
 
 export const KEEP_SCREEN_ON_STORAGE_KEY = 'boite.keepScreenOn';
 
+/** Why the device let a hold go: the page hid, or it took the hold back from a visible page. */
+export type ScreenLoss = 'hidden' | 'taken';
+
 /** One way to hold the screen lit: `acquire` resolves with what gives it back, rejects when the device refuses, and calls `lost` when the device lets it go by itself. */
 export interface ScreenLock {
-  acquire(lost: () => void): Promise<() => void>;
+  acquire(lost: (why: ScreenLoss) => void): Promise<() => void>;
 }
 
-/** What `MainActivity.kt` serves as `window.BoiteAndroid`, of which this needs one call. */
-type AndroidBridge = { keepScreenOn?(on: boolean): void };
+/** What `KeepScreen.kt` serves as `window.BoiteScreen`: a port the app's main frame alone gets, which takes `on` and `off`. */
+export type AndroidScreenPort = { postMessage(message: string): void };
 
-export function androidScreenLock(bridge: Required<Pick<AndroidBridge, 'keepScreenOn'>>): ScreenLock {
+export function androidScreenLock(port: AndroidScreenPort): ScreenLock {
   return {
     async acquire() {
-      bridge.keepScreenOn(true);
-      return () => bridge.keepScreenOn(false);
+      port.postMessage('on');
+      return () => port.postMessage('off');
     }
   };
 }
@@ -51,7 +60,7 @@ export function webScreenLock(wakeLock: WakeLock): ScreenLock {
       sentinel.addEventListener('release', () => {
         if (!ours) return;
         ours = false;
-        lost();
+        lost(document.visibilityState === 'hidden' ? 'hidden' : 'taken');
       }, { once: true });
       return () => {
         if (!ours) return;
@@ -62,12 +71,12 @@ export function webScreenLock(wakeLock: WakeLock): ScreenLock {
   };
 }
 
-/** The lock this device has, or null: the desktop app, an Android app without the bridge, a plain `http:` page or a browser without the API. */
+/** The lock this device has, or null: the desktop app, an Android app without the port (an older APK or WebView), a plain `http:` page or a browser without the API. */
 export function deviceScreenLock(): ScreenLock | null {
   if (typeof window === 'undefined' || desktopShell()) return null;
   if (mobileApp()) {
-    const bridge = (window as { BoiteAndroid?: AndroidBridge }).BoiteAndroid;
-    return typeof bridge?.keepScreenOn === 'function' ? androidScreenLock(bridge as Required<AndroidBridge>) : null;
+    const port = (window as { BoiteScreen?: AndroidScreenPort }).BoiteScreen;
+    return typeof port?.postMessage === 'function' ? androidScreenLock(port) : null;
   }
   const wakeLock = window.isSecureContext ? navigator.wakeLock : undefined;
   return typeof wakeLock?.request === 'function' ? webScreenLock(wakeLock) : null;
@@ -168,18 +177,18 @@ export class KeepScreenOn {
     if (this.#release !== null || this.#asking || this.#blocked) return;
     this.#asking = true;
     // This request's own hold: the device may let it go before the grant is heard, or after a newer one replaced it.
-    const attempt: { release: (() => void) | null; lost: boolean; period: number } = { release: null, lost: false, period: this.#period };
-    this.#lock!.acquire(() => {
-      attempt.lost = true;
+    const attempt: { release: (() => void) | null; lost: ScreenLoss | null; period: number } = { release: null, lost: null, period: this.#period };
+    this.#lock!.acquire((why) => {
+      attempt.lost = why;
       if (attempt.release === null || this.#release !== attempt.release) return;
-      this.#lost();
+      this.#lost(why);
     }).then((release) => {
       this.#asking = false;
       // A grant to an earlier start of wanting is given back and asked anew: the page hid since, and its lock may go any moment.
-      if (!this.#desired() || attempt.lost || attempt.period !== this.#period) {
+      if (!this.#desired() || attempt.lost !== null || attempt.period !== this.#period) {
         release();
         // Let go before its grant was heard: lost for this start of wanting.
-        if (attempt.lost && this.#desired() && attempt.period === this.#period) this.#lost();
+        if (attempt.lost !== null && this.#desired() && attempt.period === this.#period) this.#lost(attempt.lost);
         else this.#apply();
         return;
       }
@@ -198,11 +207,11 @@ export class KeepScreenOn {
     });
   }
 
-  /** The device let go: the page hid, or the system took it back. The next start of wanting asks again, never this one in a loop. */
-  #lost(): void {
+  /** The device let go: the page hid, or the system took it back from a visible page, which Settings shows as a refusal. The next start of wanting asks again, never this one in a loop. */
+  #lost(why: ScreenLoss): void {
     this.#release = null;
     this.#blocked = true;
-    this.state = 'off';
+    this.state = why === 'taken' ? 'refused' : 'off';
   }
 
   #giveBack(): void {

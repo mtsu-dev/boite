@@ -283,7 +283,7 @@ export const fr: Translation = {
     reapOrphansHint: 'Dix secondes après un tour, un processus dont le parent est sorti est arrêté. Windows uniquement.',
     keepAwake: 'Garder cette machine éveillée pendant que les agents travaillent',
     keepAwakeUnavailable: 'Cette machine n\'a aucun inhibiteur de veille que Boite puisse tenir : elle peut encore se mettre en veille.',
-    keepAwakeHint: 'S\'applique à la machine qui exécute les agents, même application fermée. Une conversation qui attend votre réponse ne la garde pas éveillée. L\'écran peut quand même s\'éteindre : sur un téléphone, l\'option Garder l\'écran allumé (Dans le fil) le garde allumé.',
+    keepAwakeHint: 'S\'applique à la machine qui exécute les agents, même application fermée. Une conversation qui attend votre réponse ne la garde pas éveillée. L\'écran peut quand même s\'éteindre : sur un téléphone ou dans un navigateur, l\'option Garder l\'écran allumé (Dans le fil) le garde allumé.',
     asyncQuestions: 'Laisser les agents poser des questions sans s’arrêter',
     shortAnswers: 'Réponses courtes',
     shortAnswersHint: 'Demande à chaque agent, à chaque message, de travailler en silence et d\'écrire seulement à la fin ou quand il a besoin de vous : le résultat d\'abord en quelques phrases simples, sans préambule ni récapitulatif. Les faits, les chiffres et les commandes restent. Coupe aussi le rappel de progression de Claude au démarrage d\'un processus Claude.',

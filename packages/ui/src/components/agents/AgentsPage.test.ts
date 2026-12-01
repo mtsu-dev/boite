@@ -5,7 +5,8 @@ import { test } from '../../test/fake-client';
 import { AgentsView, agentOfThread, agentRows, openAgent } from '../../lib/agents.svelte';
 import { rightPanel } from '../../lib/right-panel.svelte';
 import { strings } from '../../lib/strings';
-import { newBot } from '../../lib/agents-view.svelte';
+import { newBot, newTeam } from '../../lib/agents-view.svelte';
+import { setExperiment } from '../../lib/experiments';
 import { mochiLayout } from '../../lib/mochi-layout.svelte';
 import AgentsPage from './AgentsPage.svelte';
 import TitleBar from '../TitleBar.svelte';
@@ -170,6 +171,14 @@ test("a desktop's column is the open mochi's: who it is, its conversation, its t
     await view.refresh();
     await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=bot-handling]')).not.toBeNull(); });
     expect(agentsChat.shown).toBe(true);
+    // The New team form over the conversation: not on screen for the screen's hold until it closes.
+    setExperiment('teams', true);
+    newTeam(store);
+    await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=team-dialog]')).not.toBeNull(); });
+    expect(agentsChat.shown).toBe(false);
+    document.querySelector<HTMLButtonElement>('[data-testid=team-dialog-close]')!.click();
+    await vi.waitFor(() => { flushSync(); expect(agentsChat.shown).toBe(true); });
+    setExperiment('teams', false);
 
     // Its head names it and says what it does; no list of bots, no search, no Teams or Bots heading.
     const head = document.querySelector('[data-testid=bot-column-head]')!;
