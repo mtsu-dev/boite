@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { AUTO_CONTINUE } from '../src/threads/auto-continue.ts';
+import { SessionTasks } from '../src/drivers/claude/tasks.ts';
+import type { SessionContext } from '../src/drivers/types.ts';
 import { waitFor } from './harness.ts';
 import {
   answerEach,
@@ -500,4 +502,17 @@ describe('claude driver: questions and background work', () => {
     expect(harness.core.journal.listTurns(threadId)).toHaveLength(2);
     if (process.env.BOITE_MEASURE_LOST_WORK === '1') console.log(`CLI exit to completed wake: ${elapsed.toFixed(1)} ms`);
   });
+});
+
+test('a resumed task run is current by identity, whatever its ID sorts as', () => {
+  const tasks = new SessionTasks();
+  const ctx = {} as SessionContext;
+  const system = (frame: Record<string, unknown>) => tasks.noted({ type: 'system', session_id: 's', ...frame } as unknown as Extract<SDKMessage, { type: 'system' }>, ctx);
+  system({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'review', run_id: 'run-b', task_type: 'local_agent', description: 'review test patch' }] });
+  system({ subtype: 'task_started', task_id: 'review', run_id: 'run-a', description: 'review test patch', task_type: 'local_agent', is_backgrounded: true });
+  system({ subtype: 'task_notification', task_id: 'review', run_id: 'run-a', status: 'completed', summary: 'done' });
+  expect(tasks.lost()).toEqual([]);
+  // The superseded run's late snapshot does not bring it back.
+  system({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'review', run_id: 'run-b', task_type: 'local_agent', description: 'review test patch' }] });
+  expect(tasks.lost()).toEqual([]);
 });

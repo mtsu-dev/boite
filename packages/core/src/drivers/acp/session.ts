@@ -12,7 +12,7 @@ import { messageOf, refused } from '../../errors.ts';
 import type { SpawnedChild } from '../../procs.ts';
 import { profileFor } from '../../providers/resolve.ts';
 import { stderrLines } from '../lines.ts';
-import { exitSentence, exitWithin } from '../exit.ts';
+import { exitSentence, exitWithin, settleWithin } from '../exit.ts';
 import { IdleTimer } from '../idle-timer.ts';
 import { SessionTurns } from '../session-turns.ts';
 import type { LiveTurnSettings, ProbeContext, ProbeFilter, SessionContext } from '../types.ts';
@@ -115,6 +115,8 @@ export class AcpSession {
   #exited: Promise<number | null> | null = null;
   /** The process ended before Boite closed it: its exit, not the error that closed it, says why. */
   #diedAlone = false;
+  /** Set when the process died on its own: settles once `#drain` reported its loss and dropped the session. */
+  #drained: Promise<void> | null = null;
   readonly #idle = new IdleTimer(() => this.#drop());
   readonly #retention = new SessionRetention();
   /** The turn receiving updates, including Antigravity's reply after the prompt. */
@@ -235,7 +237,7 @@ export class AcpSession {
    * the warm window: a new process would end that command.
    */
   usable(key: string, warmMs: number): boolean {
-    return !this.#ended && !this.#closing && this.key === key && (this.#retention.reusable(warmMs, this.#warmMs) || this.#commands.outlived());
+    return !this.#ended && !this.#closing && !this.#diedAlone && this.key === key && (this.#retention.reusable(warmMs, this.#warmMs) || this.#commands.outlived());
   }
 
   setViewed(viewed: boolean): void {
@@ -617,7 +619,7 @@ export class AcpSession {
     this.#hasDetachedWork ||= turn.mayHaveDetachedChildren();
     // A command the prompt left running keeps the process: closing it would
     // end the command, which Stop on the idle thread does when asked.
-    const outlived = !drop && !this.#closing && this.#commands.promote(turn.ctx);
+    const outlived = !drop && !this.#closing && this.#commands.promote(turn.ctx, turn.antigravity);
     const dropping = drop || this.#closing || (!outlived && this.#retention.idleMs(this.#warmMs) <= 0);
     turn.settle();
     this.#turns.end();
@@ -725,23 +727,40 @@ export class AcpSession {
       if (GLOG_INFO.test(text)) return;
       ctx.log('warn', `acp agent: ${this.#lastStderr}`, { kind: 'provider-output', event: 'provider.output' });
     });
+    const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
     this.#exited = new Promise<number | null>((resolve) => {
       child.once('exit', (code) => {
         this.#diedAlone = !this.#closing;
-        resolve(code);
-        // A process that dies on its own leaves nothing reusable behind: the
-        // next turn of the thread starts a fresh one.
-        if (!this.#closing) {
-          const work = this.#connection instanceof OpenCodeConnection ? this.#connection.lostWork() : this.#commands.lost();
-          this.#ctx?.backgroundLost?.([...work, ...this.#detached]);
-          this.#drop(this.#exitSentence(code), this.#exitSentence(code, true));
+        // Nothing reusable is left, and nothing but the drain drops it: the next turn starts a fresh one.
+        if (this.#diedAlone) {
+          this.#idle.clear();
+          this.#drained = this.#drain(code, closed);
         }
+        resolve(code);
       });
       child.once('error', () => {
         resolve(null);
         if (!this.#closing) this.#drop();
       });
     });
+  }
+
+  /**
+   * Its last notifications, in the stdio pipe or OpenCode 2's event stream, can end work it would
+   * report lost: the loss is read once that reader ended or `EXIT_GRACE_MS` passed, then the session drops.
+   */
+  async #drain(code: number | null, closed: Promise<void>): Promise<void> {
+    const detached = this.#detached; // the turn holding for detached children stops polling now
+    const connection = this.#connection;
+    await settleWithin(EXIT_GRACE_MS, connection instanceof OpenCodeConnection ? connection.ended : closed);
+    await new Promise(resolve => setTimeout(resolve, 0)); // what the reader's last tick handed over
+    if (this.#ended) return;
+    // A Stop or a close asked for before or during the wait ended it on purpose.
+    if (!this.#closing && this.#active?.isStopped !== true) {
+      const work = connection instanceof OpenCodeConnection ? connection.lostWork() : this.#commands.lost();
+      this.#ctx?.backgroundLost?.([...work, ...detached]);
+    }
+    this.#drop(this.#exitSentence(code), this.#exitSentence(code, true));
   }
 
   /**
@@ -752,7 +771,9 @@ export class AcpSession {
    */
   async #fail(turn: AcpTurn, error: unknown): Promise<void> {
     const code = await exitWithin(this.#exited, EXIT_GRACE_MS);
-    if (code === undefined || !this.#diedAlone) turn.fail(failureText(error), logMessageOf(error));
+    if (code === undefined || !this.#diedAlone) { turn.fail(failureText(error), logMessageOf(error)); return; }
+    await this.#drained; // the loss is counted before the turn's end drops the session
+    if (turn.isStopped) turn.stopNow();
     else turn.fail(this.#exitSentence(code), this.#exitSentence(code, true));
   }
 
@@ -793,6 +814,7 @@ export class AcpSession {
 
   #armIdle(): void {
     this.#idle.clear();
+    if (this.#diedAlone) return;
     // The window starts once the last command that outlived its turn ended.
     if (this.#commands.outlived()) return;
     this.#idle.arm(this.#retention.idleMs(this.#warmMs));
@@ -837,7 +859,7 @@ export class AcpSession {
     }
     // This session's own: a `session/load` replays its history before the id is set.
     if (this.#sessionId !== null && params.sessionId === this.#sessionId
-      && this.#commands.note(update) && !this.busy()) {
+      && this.#commands.note(update) && !this.busy() && !this.#diedAlone) {
       // The last command a finished turn left running ended: the warm rule applies from now.
       if (this.#retention.idleMs(this.#warmMs) <= 0) this.#drop();
       else if (!this.#retention.viewed) this.#armIdle();

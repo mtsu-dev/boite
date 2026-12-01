@@ -298,8 +298,8 @@ export interface TurnContext {
   openLateUsage?<T>(): LateUsageReports<T>;
   /** The running turn can now accept native user input. Does not report model progress. */
   inputReady?(): void;
-  /** Clear the background loss notice carried by a completed prompt. */
-  acknowledgeBackgroundLoss?(): void;
+  /** The background loss notices this attempt's prompt carries, cleared when the turn settles done. */
+  backgroundLossSent?(): readonly string[];
   /** Native output or acknowledgement proves the first prompt belongs to this resumable session. */
   sessionAccepted?(sessionId: string): void;
   /** A native authentication refusal invalidates the account's passive status. */

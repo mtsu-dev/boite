@@ -70,11 +70,14 @@ export class OpenCommands {
     return false;
   }
 
-  /** The prompt ended: what it left running is the thread's background work. True when there is some. */
-  promote(owner: Owner): boolean {
+  /**
+   * The prompt ended: what it left running is the thread's background work. True when there is some.
+   * Antigravity's shell commands outlive their prompt; another agent's only when it asked for background.
+   */
+  promote(owner: Owner, legacy: boolean): boolean {
     let promoted = false;
     for (const [id, command] of this.open) {
-      if ((!command.shell && !command.background) || command.startedAt === null) {
+      if ((legacy ? !command.shell && !command.background : !command.background) || command.startedAt === null) {
         this.open.delete(id);
         continue;
       }

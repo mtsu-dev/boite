@@ -461,6 +461,8 @@ export class RestartHandoff {
     const thread: ThreadSummary | null = this.#core.journal.getThread(threadId);
     if (turn === null || thread === null || thread.archived) return null;
     if (was === 'running' && this.#core.journal.getSetting(userStopKey(turnId)) === true) return null;
+    // A background work recovery is one try; its notice waits for the next prompt.
+    if (turn.execution?.backgroundRecovery) return null;
     const operation = turn.execution?.operation;
     if (thread.parentThreadId) {
       if (operation !== undefined) return null;
@@ -483,7 +485,7 @@ export class RestartHandoff {
   }
 
   #turnStarted(turn: Turn): void {
-    if (this.#inherited === null || this.#entries !== null || turn.execution?.operation === 'keepalive') return;
+    if (this.#inherited === null || this.#entries !== null || turn.execution?.operation === 'keepalive' || turn.execution?.backgroundRecovery) return;
     for (const entry of this.#inherited.turns) {
       if (entry.threadId !== turn.threadId) continue;
       const admitted = this.#admitted(entry);

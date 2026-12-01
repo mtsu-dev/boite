@@ -17,7 +17,7 @@ const WAKE_TOOL = 'ScheduleWakeup';
 /** The conversation's label for the turn a wake opens. */
 const WAKE_LABEL = 'Scheduled wake';
 /** A CLI's own fire and the core's record are the same wake within this much (the CLI rounds up to the minute). */
-const SAME_WAKE_MS = 90_000;
+export const SAME_WAKE_MS = 90_000;
 /** The journal setting holding every thread's wake. */
 const KEY = 'scheduled-wakes';
 /** The runtime clamps `delaySeconds` to this range (CLI 2.1.318). */
@@ -32,6 +32,8 @@ interface Entry {
   /** The last ScheduleWakeup call seen, so a part published again plans nothing twice. */
   toolId: string;
   wake?: ThreadWake;
+  /** The wake Boite cancelled: a live CLI can still hold it as a one-shot job of its own. */
+  cancelled?: ThreadWake;
 }
 
 type Record_ = Record<ThreadId, Entry>;
@@ -94,13 +96,19 @@ export class ScheduledWakes {
     return wake ? { ...wake } : null;
   }
 
+  /** The wakes Boite mirrors from the agent's own ScheduleWakeup: the pending one and the one it cancelled since. */
+  mirrored(threadId: ThreadId): ThreadWake[] {
+    const entry = this.#load()[threadId];
+    return [entry?.wake, entry?.cancelled].filter((wake): wake is ThreadWake => wake !== undefined).map(wake => ({ ...wake }));
+  }
+
   /** Drops the thread's pending wake. False when it had none. */
   cancel(threadId: ThreadId, reason: string): boolean {
     const record = this.#load();
     const entry = record[threadId];
     if (!entry?.wake) return false;
     this.#disarm(threadId);
-    record[threadId] = { toolId: entry.toolId };
+    record[threadId] = { toolId: entry.toolId, cancelled: entry.wake };
     this.#save(record);
     this.#log('info', threadId, `The scheduled wake of turn ${entry.wake.turnId} is cancelled: ${reason}`, 'cancelled', entry.wake);
     this.#announce(threadId);

@@ -699,7 +699,7 @@ export class PiSession {
   }
 
   #watch(child: SpawnedChild, ctx: SessionContext, peer: PiPeer): void {
-    afterProcessExit(child, () => { if (this.#child === child) this.#background.processExited(this.#current?.ctx ?? ctx); });
+    afterProcessExit(child, () => { if (this.#child === child) this.#background.processExited(this.#current?.ctx ?? ctx, this.#current?.isStopped === true); });
     // Refuse warm reuse immediately, without interrupting stdout drainage.
     child.stdin.once('close', () => { if (this.#child === child) this.#closing = true; });
     let closed = (): void => undefined;
@@ -743,8 +743,8 @@ export class PiSession {
     this.#closing = true;
     this.#protection?.close(this.#exited ?? this.#processClosed);
     const code = await exitWithin(this.#exited, EXIT_GRACE_MS, this.#processClosed);
-    if (this.#child === child) this.#background.processExited(this.#current?.ctx ?? ctx);
     if (this.#child !== child) return;
+    this.#background.processExited(this.#current?.ctx ?? ctx, this.#current?.isStopped === true);
     this.#failCurrent(code === undefined ? reason : this.#exitSentence(code), code === undefined ? reason : this.#exitSentence(code, true));
     this.#drop();
   }

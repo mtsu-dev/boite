@@ -51,9 +51,10 @@ export class PiBackground {
     this.#agents.clear();
   }
 
-  processExited(ctx: SessionContext): void {
+  /** A Stop of the running turn ended its work on purpose; one of an earlier turn did not. */
+  processExited(ctx: SessionContext, stopped: boolean): void {
     const names = [...this.#agents.values(), ...Array.from(this.#calls.values()).filter(call => call.detached).map(call => call.label)];
     this.clear();
-    if (names.length > 0) ctx.backgroundLost?.(names);
+    if (names.length > 0 && !stopped) ctx.backgroundLost?.(names);
   }
 }

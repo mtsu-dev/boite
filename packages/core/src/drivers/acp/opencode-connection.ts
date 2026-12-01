@@ -54,6 +54,7 @@ export class OpenCodeConnection {
   readonly #jobs = new Map<string, { label: string; child: string }>();
   readonly #inbox = new Set<string>();
   #deferredTerminal: Terminal | null = null;
+  readonly #readerEnded = Promise.withResolvers<void>();
 
   readonly #url: string;
   readonly #authorization: string;
@@ -91,7 +92,11 @@ export class OpenCodeConnection {
     return bridge;
   }
 
+  /** Settles once the event stream ended or the connection closed: no event of this server is read after it. */
+  get ended(): Promise<void> { return this.#readerEnded.promise; }
+
   close(): void {
+    this.#readerEnded.resolve();
     this.#commitInput?.();
     this.#abort.abort();
     for (const ticket of this.#permissions.values()) ticket.withdraw();
@@ -271,7 +276,7 @@ export class OpenCodeConnection {
     void consume().catch(error => {
       clearTimeout(timer); failed(error);
       this.#pending?.reject(error); this.close();
-    });
+    }).finally(() => this.#readerEnded.resolve());
     try { await ready; } finally { clearTimeout(timer); }
   }
 
@@ -334,8 +339,10 @@ export class OpenCodeConnection {
       const label = text(info['description']) || text(info['command']) || text(info['title']) || id;
       this.#jobs.set(id, { label, child });
     } else {
+      // A terminal update can omit the child the running one named.
+      const known = child || this.#jobs.get(id)?.child;
       this.#jobs.delete(id);
-      if (child) this.#runningChildren.delete(child);
+      if (known) this.#runningChildren.delete(known);
     }
   }
 

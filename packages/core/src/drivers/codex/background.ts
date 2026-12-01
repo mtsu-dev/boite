@@ -22,7 +22,7 @@ export class CodexBackground {
       const handle = this.#handles.get(item.id);
       if (!handle) return;
       if (completed) this.#handles.delete(item.id);
-      if (completed && (item.exitCode != null || item.status === 'failed' || item.status === 'declined')) this.#commands.delete(handle);
+      if (completed && (item.exitCode != null || item.status === 'failed' || item.status === 'declined' || item.status === 'interrupted')) this.#commands.delete(handle);
       else if (item.source === 'unifiedExecStartup' && item.command) this.#commands.set(handle, item.command);
     }
   }

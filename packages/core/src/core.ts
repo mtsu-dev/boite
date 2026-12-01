@@ -684,6 +684,8 @@ export class Core {
 
   async close(): Promise<void> {
     this.#closing = true;
+    // Before any await: a recovery timer must not start a turn during teardown.
+    this.threads.backgroundLosses.close();
     this.composer.stop();
     const closingAt = performance.now();
     await this.browser.close();

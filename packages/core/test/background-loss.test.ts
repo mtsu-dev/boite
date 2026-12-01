@@ -1,0 +1,196 @@
+import { afterEach, expect, test } from 'bun:test';
+import { setDriver } from '../src/drivers/index.ts';
+import type { TurnContext, TurnHandle, TurnResult } from '../src/drivers/types.ts';
+import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
+import { userStopKey } from '../src/threads/turn-settlement.ts';
+import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+
+let h: TestCore;
+let restore: (() => void) | undefined;
+afterEach(async () => { await h?.stop(); restore?.(); restore = undefined; });
+
+const LINE = 'Background work did not finish before the agent process exited: "watch CI".';
+type Step = (ctx: TurnContext, done: { resolve(result: TurnResult): void }) => void;
+
+/** An echo thread whose turns follow `steps` in order, then answer done. A null step holds a regular turn until Stop. */
+async function open(steps: (Step | null | undefined)[] = []) {
+  h = await startTestCore();
+  const prompts: string[] = [];
+  const contexts: TurnContext[] = [];
+  restore = setDriver('echo', { protocol: 'echo', startTurn(ctx): TurnHandle {
+    prompts.push(ctx.prompt);
+    contexts.push(ctx);
+    const done = Promise.withResolvers<TurnResult>();
+    const step = steps.shift();
+    if (step) step(ctx, done);
+    else if (step === undefined || ctx.turn.execution?.operation) done.resolve({ status: 'done', sessionId: 'native-1', usage: null });
+    return { done: done.promise, stop() { done.resolve({ status: 'stopped', sessionId: 'native-1', usage: null }); } };
+  } });
+  const client = await h.connect();
+  await client.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
+  const { threadId } = await echoThread(h, client);
+  await client.call('threads.subscribe', { threadId });
+  const run = async (prompt: string) => {
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 5000);
+    await client.call('turns.start', { threadId, prompt });
+    return finished;
+  };
+  const lose = (work = ['watch CI']) => h.core.threads.backgroundLosses.report(threadId, { providerId: 'echo', sessionGeneration: 0, parentTurnId: null }, work);
+  const owed = () => h.core.threads.backgroundLosses.owed(threadId);
+  const recovered = () => client.next('turn.finished', turn => turn.threadId === threadId && turn.execution?.backgroundRecovery === true, 3000);
+  return { client, threadId, prompts, contexts, run, lose, owed, recovered };
+}
+
+test('a Stop that lands after the agent answered keeps the notice for the next prompt', async () => {
+  const t = await open([undefined, (ctx, done) => {
+    h.core.journal.setSetting(userStopKey(ctx.turn.id), true);
+    done.resolve({ status: 'done', sessionId: 'native-1', usage: null });
+  }]);
+  expect((await t.run('first')).status).toBe('done');
+  t.lose();
+  expect((await t.run('second')).status).toBe('stopped');
+  expect(t.prompts[1]).toContain(LINE);
+  expect(t.owed()).toBe(true);
+  expect((await t.run('third')).status).toBe('done');
+  expect(t.prompts[2]).toContain(LINE);
+  expect(t.owed()).toBe(false);
+});
+
+test('a result whose turn another execution took over leaves the notice owed', async () => {
+  const t = await open([undefined, (ctx, done) => {
+    h.core.journal.putTurn({ ...h.core.journal.getTurn(ctx.turn.id)!, startedAt: 1 });
+    done.resolve({ status: 'done', sessionId: 'native-1', usage: null });
+  }]);
+  expect((await t.run('first')).status).toBe('done');
+  t.lose();
+  await t.client.call('turns.start', { threadId: t.threadId, prompt: 'second' });
+  const abandoned = async () => (await h.core.logs.query({ source: 'turns', threadId: t.threadId })).some(entry => entry.event === 'turn.settlement.abandoned');
+  for (let tries = 0; !(await abandoned()) && tries < 100; tries++) await Bun.sleep(20);
+  expect(await abandoned()).toBe(true);
+  expect(t.prompts[1]).toContain(LINE);
+  expect(t.owed()).toBe(true);
+});
+
+test('a capacity retry that continues the same session acknowledges what the first attempt sent', async () => {
+  const delays = CAPACITY_RETRY.delaysMs;
+  CAPACITY_RETRY.delaysMs = [5];
+  try {
+    const t = await open([undefined, (ctx, done) => {
+      const message = ctx.emit.startMessage('assistant');
+      ctx.emit.part(message, 0, { type: 'text', text: 'checking the lost job' });
+      done.resolve({ status: 'error', sessionId: 'native-1', usage: null, error: 'overloaded', refusal: { kind: 'capacity' } });
+    }]);
+    expect((await t.run('first')).status).toBe('done');
+    t.lose();
+    expect((await t.run('second')).status).toBe('done');
+    expect(t.prompts[1]).toContain(LINE);
+    expect(t.prompts[2]).not.toContain(LINE);
+    expect(t.owed()).toBe(false);
+  } finally { CAPACITY_RETRY.delaysMs = delays; }
+});
+
+test('the automatic recovery gets one attempt and keeps the notice when it fails', async () => {
+  const delays = CAPACITY_RETRY.delaysMs;
+  CAPACITY_RETRY.delaysMs = [5];
+  try {
+    const t = await open([undefined, (_ctx, done) => {
+      done.resolve({ status: 'error', sessionId: 'native-1', usage: null, error: 'overloaded', refusal: { kind: 'capacity' } });
+    }]);
+    expect((await t.run('first')).status).toBe('done');
+    const recovered = t.recovered();
+    t.lose();
+    expect((await recovered).status).toBe('error');
+    await Bun.sleep(400);
+    expect(t.prompts).toHaveLength(2);
+    expect(t.prompts[1]).toContain(LINE);
+    expect(t.owed()).toBe(true);
+    // Its own failure is no new loss: the recovery does not start itself again.
+    t.lose();
+    await Bun.sleep(400);
+    expect(t.prompts).toHaveLength(2);
+  } finally { CAPACITY_RETRY.delaysMs = delays; }
+});
+
+test('a scheduled wake does not consume the notice; the next regular prompt carries it', async () => {
+  const t = await open();
+  expect((await t.run('first')).status).toBe('done');
+  t.lose();
+  const finished = t.client.next('turn.finished', turn => turn.threadId === t.threadId, 5000);
+  h.core.threads.startTurn(t.threadId, { prompt: 'wake up and check', display: 'Wake' }, { kind: 'resume', reason: 'wake' });
+  expect((await finished).status).toBe('done');
+  expect(t.prompts[1]).not.toContain(LINE);
+  expect(t.owed()).toBe(true);
+  expect((await t.run('regular')).status).toBe('done');
+  expect(t.prompts[2]).toContain(LINE);
+  expect(t.owed()).toBe(false);
+});
+
+test('a crash after an explicit Stop still reports work that survived it, and a successful recovery allows the next one', async () => {
+  const t = await open([undefined, () => undefined]);
+  expect((await t.run('first')).status).toBe('done');
+  const stopping = t.client.next('turn.finished', turn => turn.threadId === t.threadId, 5000);
+  await t.client.call('turns.start', { threadId: t.threadId, prompt: 'long work' });
+  await waitFor(() => t.prompts.length === 2);
+  await t.client.call('turns.stop', { threadId: t.threadId });
+  expect((await stopping).status).toBe('stopped');
+  t.lose();
+  expect(t.owed()).toBe(true);
+  // The Stop holds the thread for its user: no recovery starts by itself, the next prompt carries the line.
+  await Bun.sleep(400);
+  expect(t.prompts).toHaveLength(2);
+  expect((await t.run('regular')).status).toBe('done');
+  expect(t.prompts[2]).toContain(LINE);
+  expect(t.owed()).toBe(false);
+  const first = t.recovered();
+  t.lose();
+  expect((await first).status).toBe('done');
+  expect(t.owed()).toBe(false);
+  const second = t.recovered();
+  t.lose(['nightly build']);
+  expect((await second).status).toBe('done');
+  expect(t.prompts.at(-1)).toContain('"nightly build"');
+});
+
+test('an exit while Stop is pending or the core drains is not reported', async () => {
+  const t = await open([undefined, () => undefined]);
+  expect((await t.run('first')).status).toBe('done');
+  await t.client.call('turns.start', { threadId: t.threadId, prompt: 'long work' });
+  await waitFor(() => t.prompts.length === 2);
+  const running = h.core.journal.lastTurn(t.threadId)!;
+  h.core.journal.setSetting(userStopKey(running.id), true);
+  t.lose();
+  expect(t.owed()).toBe(false);
+  h.core.journal.deleteSetting(userStopKey(running.id));
+  void h.core.drain(1000);
+  t.lose();
+  expect(t.owed()).toBe(false);
+});
+
+test('a keepalive ping does not take the line, and a delegated child gets no automatic recovery', async () => {
+  const t = await open();
+  expect((await t.run('first')).status).toBe('done');
+  const conversation = h.core.journal.lastTurn(t.threadId)!;
+  const ping = t.client.next('turn.finished', turn => turn.threadId === t.threadId, 5000);
+  h.core.threads.startTurn(t.threadId, { prompt: 'ok', display: 'ping' }, { kind: 'keepalive' });
+  expect((await ping).execution?.operation).toBe('keepalive');
+  const thread = h.core.journal.getThread(t.threadId)!;
+  h.core.journal.putThread({ ...thread, parentThreadId: 'thr_parent' });
+  t.lose();
+  const { messages } = await t.client.call('threads.get', { threadId: t.threadId });
+  expect(messages.find(message => message.role === 'system' && message.parts.some(part => part.type === 'text' && part.text === LINE))?.turnId).toBe(conversation.id);
+  await Bun.sleep(400);
+  expect(t.prompts).toHaveLength(2);
+  expect(t.owed()).toBe(true);
+});
+
+test('a raw prompt standing in for a task name is cut, and every name stays', async () => {
+  const t = await open();
+  expect((await t.run('first')).status).toBe('done');
+  t.lose(['watch CI', `rerun ${'the flaky suite '.repeat(200)}`]);
+  const { messages } = await t.client.call('threads.get', { threadId: t.threadId });
+  const line = messages.flatMap(message => message.parts).find(part => part.type === 'text' && part.text.startsWith('Background work did not finish'));
+  const text = line?.type === 'text' ? line.text : '';
+  expect(text).toContain('"watch CI"');
+  expect(text).toContain('more characters)');
+  expect(text.length).toBeLessThan(1400);
+});

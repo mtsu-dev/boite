@@ -27,6 +27,8 @@ export interface TurnAttemptState {
   finishing: boolean;
   thread: ThreadSummary;
   running: Turn;
+  /** Background loss notices the live native session received, acknowledged by a done settlement. */
+  backgroundLossSent?: Set<string>;
 }
 
 /** Resolved once from the admitted execution target, before native preparation yields. */
@@ -404,6 +406,8 @@ export class TurnAttempts {
         this.steering.end(threadId);
       }
       totals = result.agentTotals ?? totals;
+      // The session that answers holds every notice an earlier attempt in it received.
+      for (const id of context.backgroundLossSent?.() ?? []) (state.backgroundLossSent ??= new Set()).add(id);
       logAttemptEnd(this.#core, threadId, turnId, attempt, result, performance.now() - attemptAt);
       permissions.detach();
       settings?.detach();
@@ -432,12 +436,15 @@ export class TurnAttempts {
       }
       // The composer owns the follow-up. Settle the interrupted input before any retry can send it.
       if (result.queuedInputCancelled || result.queuedInputInterrupted) break;
-      if (result.status === 'done') context.acknowledgeBackgroundLoss?.();
+      // A background work recovery is one try: a later prompt carries its notice again.
+      if (queued.execution?.backgroundRecovery) break;
       // A keepalive on a fresh session would write the whole history to warm nothing: it fails, and the wait ends.
       if (fresh !== null && result.status === 'error' && queued.execution?.operation !== 'keepalive') {
         // A refused ACP load never sent this note. The new session also needs this turn's recorded work.
         if (provider.protocol === 'acp' && !attemptDispatched) retryContinuation = resume;
         state.thread = fresh;
+        // The new session never received what the lost one did.
+        state.backgroundLossSent = undefined;
         retriedLostSession = true;
         totals = undefined;
         state.running = { ...state.running, ...(state.running.execution ? { execution: { ...state.running.execution, sessionId: null, sessionGeneration: fresh.sessionGeneration ?? 0 } } : {}) };

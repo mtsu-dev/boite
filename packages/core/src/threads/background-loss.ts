@@ -1,27 +1,52 @@
 import type { ThreadId, ThreadWake } from '@boite/contracts';
+import { SAME_WAKE_MS } from './scheduled-wakes.ts';
 import type { Core } from '../core.ts';
 import type { NativeScheduledJob } from '../drivers/types.ts';
 import { messageOf } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
 import type { BackgroundOwner } from './background-history.ts';
 import { newId } from '../ids.ts';
+import { userStopKey } from './turn-settlement.ts';
 
 const KEY = 'background-loss:';
 const WAKE_DELAY_MS = 250;
+/** A raw prompt can stand in for a task's name: masked whole first, then cut. */
+const NAME_MAX = 1200;
 
-/** Claude stores ScheduleWakeup as a one-shot cron in the CLI's local time. */
-function mirroredCron(crons: readonly NativeScheduledJob[], wake: ThreadWake | null): number {
-  if (!wake) return -1;
-  // The tool reports the remaining seconds rounded, while its target is exactly on the minute.
-  const at = new Date(Math.round(wake.at / 60_000) * 60_000);
-  const schedule = `${at.getMinutes()} ${at.getHours()} * * *`;
-  return crons.findIndex(cron => {
-    if (cron.recurring || cron.schedule !== schedule) return false;
-    if (cron.prompt === wake.prompt) return true;
-    const clipped = /\u2026 \[\+(\d+) chars\]$/.exec(cron.prompt);
-    return clipped !== null && clipped.index + Number(clipped[1]) === wake.prompt.length
-      && wake.prompt.startsWith(cron.prompt.slice(0, clipped.index));
-  });
+function shortName(name: string): string {
+  const chars = Array.from(name);
+  return chars.length <= NAME_MAX ? name : `${chars.slice(0, NAME_MAX).join('')}... (${chars.length - NAME_MAX} more characters)`;
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Claude stores ScheduleWakeup as a one-shot cron in the CLI's local time, on the minute.
+ * Each wake Boite mirrors, pending or cancelled since, claims the closest such job with its prompt.
+ */
+function mirroredCrons(crons: readonly NativeScheduledJob[], wakes: readonly ThreadWake[]): Set<number> {
+  const claimed = new Set<number>();
+  for (const wake of wakes) {
+    const at = new Date(wake.at);
+    const wakeMinute = (at.getHours() * 60 + at.getMinutes()) * 60_000 + at.getSeconds() * 1000 + at.getMilliseconds();
+    let best = -1;
+    let bestGap = Infinity;
+    crons.forEach((cron, index) => {
+      const time = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(cron.schedule);
+      if (claimed.has(index) || cron.recurring || time === null || !samePrompt(cron.prompt, wake.prompt)) return;
+      const minute = (Number(time[2]) * 60 + Number(time[1])) * 60_000;
+      const gap = Math.min(Math.abs(minute - wakeMinute), DAY_MS - Math.abs(minute - wakeMinute));
+      if (gap <= SAME_WAKE_MS && gap < bestGap) [best, bestGap] = [index, gap];
+    });
+    if (best >= 0) claimed.add(best);
+  }
+  return claimed;
+}
+
+function samePrompt(job: string, wake: string): boolean {
+  if (job === wake) return true;
+  const clipped = /\u2026 \[\+(\d+) chars\]$/.exec(job);
+  return clipped !== null && clipped.index + Number(clipped[1]) === wake.length && wake.startsWith(job.slice(0, clipped.index));
 }
 
 interface LostBatch {
@@ -31,7 +56,8 @@ interface LostBatch {
 
 export interface BackgroundLossNotice {
   text: string;
-  acknowledge(): void;
+  /** The batches the text carries, cleared once a turn that received them settles done. */
+  ids: readonly string[];
 }
 
 /** One transcript line per exit, carried into the next prompt across restarts. */
@@ -42,14 +68,18 @@ export class BackgroundLosses {
 
   report(threadId: ThreadId, owner: BackgroundOwner, work: readonly string[], crons: readonly NativeScheduledJob[] = []): void {
     const { core, threads } = this;
-    if (core.stopping || core.journal.isClosed()) return;
+    // A shutdown or a restart handoff ends the agent on purpose.
+    if (core.stopping || core.draining || core.journal.isClosed() || threads.handoff.active) return;
     const thread = core.journal.getThread(threadId);
     if (!thread || thread.archived || thread.providerId !== owner.providerId || (thread.sessionGeneration ?? 0) !== owner.sessionGeneration) return;
-    const turn = core.journal.lastTurn(threadId);
-    if (!turn || turn.status === 'stopped') return;
-    const mirrored = crons.length ? mirroredCron(crons, core.wakes.of(threadId)) : -1;
-    const names = [...work, ...crons.filter((_, index) => index !== mirrored).map(cron => `scheduled job: ${cron.prompt}`)]
-      .map(name => core.secrets.mask(threadId, name).replace(/\s+/g, ' ').trim())
+    // A cache ping is no turn of the conversation: the line and the recovery belong to the one before it.
+    const turn = core.journal.lastTurn(threadId, true);
+    if (!turn) return;
+    // An explicit Stop on its way ends the process on purpose. A later exit can still lose work that outlived a Stop.
+    if (turn.status === 'running' && core.journal.getSetting(userStopKey(turn.id)) === true) return;
+    const mirrored = crons.length ? mirroredCrons(crons, core.wakes.mirrored(threadId)) : new Set<number>();
+    const names = [...work, ...crons.filter((_, index) => !mirrored.has(index)).map(cron => `scheduled job: ${cron.prompt}`)]
+      .map(name => shortName(core.secrets.mask(threadId, name).replace(/\s+/g, ' ').trim()))
       .filter(Boolean);
     if (names.length === 0) return;
     const line = `Background work did not finish before the agent process exited: ${names.map(name => JSON.stringify(name)).join(', ')}.`;
@@ -57,12 +87,15 @@ export class BackgroundLosses {
       core.journal.setSetting(KEY + threadId, [...this.#pending(threadId), { id: newId('msg_'), line }]);
       threads.noteSystem(threadId, turn.id, line, line, 'thread.background.lost');
     })());
-    if (turn.execution?.backgroundRecovery || this.#wakes.has(threadId)) return;
+    // A recovery that failed or crashed does not start itself again; one that answered leaves later losses their own.
+    if ((turn.execution?.backgroundRecovery && turn.status !== 'done') || this.#wakes.has(threadId)) return;
+    // A delegated agent's recovery would submit a result to its parent: its next prompt carries the line.
+    if (thread.parentThreadId || core.delegation.remote.parentOf(threadId) !== undefined) return;
     const wasBusy = threads.isBusy(threadId);
     const timer = setTimeout(() => {
       this.#wakes.delete(threadId);
-      if (core.stopping || core.journal.isClosed() || threads.isBusy(threadId) || core.coordination.heldByUser(threadId)
-        || !this.owed(threadId)) return;
+      if (core.stopping || core.draining || core.journal.isClosed() || threads.handoff.active || threads.isBusy(threadId)
+        || core.coordination.heldByUser(threadId) || !this.owed(threadId)) return;
       // The process can exit between the final result and the core settling it.
       // Interrupted turns already have their own recovery rules.
       if (wasBusy && core.journal.getTurn(turn.id)?.status !== 'done') return;
@@ -95,13 +128,16 @@ export class BackgroundLosses {
     this.cancelWake(threadId);
     return {
       text: `[Boite: ${batches.map(batch => batch.line).join('\n')} Check the work before rerunning it.]\n\n`,
-      acknowledge: () => {
-        const ids = new Set(batches.map(batch => batch.id));
-        const left = this.#pending(threadId).filter(batch => !ids.has(batch.id));
-        if (left.length > 0) this.core.journal.setSetting(KEY + threadId, left);
-        else this.core.journal.deleteSetting(KEY + threadId);
-      },
+      ids: batches.map(batch => batch.id),
     };
+  }
+
+  /** Inside the transaction that settles the turn which received them as done. */
+  acknowledge(threadId: ThreadId, ids: ReadonlySet<string>): void {
+    if (ids.size === 0) return;
+    const left = this.#pending(threadId).filter(batch => !ids.has(batch.id));
+    if (left.length > 0) this.core.journal.setSetting(KEY + threadId, left);
+    else this.core.journal.deleteSetting(KEY + threadId);
   }
 
   cancelWake(threadId: ThreadId): boolean {

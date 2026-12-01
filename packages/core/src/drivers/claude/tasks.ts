@@ -22,6 +22,8 @@ export class SessionTasks {
   readonly #started = new Map<string, string>();
   readonly #finished = new Set<string>();
   readonly #runs = new Map<string, string>();
+  /** Runs a newer one replaced, by task. Run IDs are opaque: only identity says which is current. */
+  readonly #superseded = new Map<string, Set<string>>();
 
   /** The CLI runs something in the background. */
   get running(): boolean {
@@ -86,10 +88,13 @@ export class SessionTasks {
   #trackRun(id: string, run: string | undefined): boolean {
     if (run === undefined) return true;
     const previous = this.#runs.get(id);
-    if (previous !== undefined && run < previous) return false;
     if (previous === run) return true;
+    if (this.#superseded.get(id)?.has(run)) return false;
     this.#runs.set(id, run);
     if (previous !== undefined) {
+      const superseded = this.#superseded.get(id) ?? new Set<string>();
+      superseded.add(previous);
+      this.#superseded.set(id, superseded);
       this.#launched.delete(id);
       this.#started.delete(id);
       this.#finished.delete(id);
@@ -113,6 +118,7 @@ export class SessionTasks {
     this.#started.clear();
     this.#finished.clear();
     this.#runs.clear();
+    this.#superseded.clear();
     const had = this.#list.length > 0;
     this.#list = [];
     return had;

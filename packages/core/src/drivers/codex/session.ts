@@ -471,7 +471,7 @@ export class CodexSession {
 
   #watch(child: SpawnedChild, ctx: SessionContext, rpc: CodexRpc): void {
     afterProcessExit(child, () => {
-      if (this.#child === child && !this.#initializing) (this.#current?.ctx ?? ctx).backgroundLost?.(this.#background.take());
+      if (this.#child === child && !this.#initializing) this.#reportLoss(ctx);
     });
     // Refuse warm reuse without interrupting drainage; initialize owns SQLite retries.
     child.stdin.once('close', () => { if (this.#child === child && !this.#initializing) this.#closing = true; });
@@ -524,9 +524,20 @@ export class CodexSession {
     this.#closing = true;
     const code = await exitWithin(this.#exited, EXIT_GRACE_MS, this.#processClosed);
     if (this.#child !== child) return;
-    (this.#current?.ctx ?? this.#opener)?.backgroundLost?.(this.#background.take());
+    this.#reportLoss(this.#opener);
     this.#failCurrent(code === undefined ? reason : this.#exitSentence(code), code === undefined ? reason : this.#exitSentence(code, true));
     this.#drop();
+  }
+
+  /**
+   * The process is gone with the work it ran. A release that drains usage and
+   * a Stop of the running turn end it on purpose; a Stop of an earlier turn
+   * leaves later work reported.
+   */
+  #reportLoss(ctx: SessionContext | null): void {
+    const work = this.#background.take();
+    if (this.#drainingUsage || this.#current?.isStopped === true) return;
+    (this.#current?.ctx ?? ctx)?.backgroundLost?.(work);
   }
 
   #failCurrent(reason: string, diagnostic: string): void {

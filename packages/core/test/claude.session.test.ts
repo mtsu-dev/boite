@@ -625,7 +625,7 @@ describe('claude driver', () => {
   const cron = { id: 'cron-1', schedule: '*/5 * * * *', recurring: true, prompt: 'check the build' };
   const ended = (index: number): boolean => (queries[index] as unknown as { ended: boolean }).ended;
 
-  test('a crash reports recurring jobs while a persisted scheduled wake keeps its deadline', async () => {
+  test.each([false, true])('a crash reports recurring jobs while a persisted scheduled wake keeps its deadline (wake cancelled: %p)', async cancelled => {
     const { client, threadId } = await openClaudeThread();
     const sessionId = 'sess-cron-crash';
     const prompt = 'Check the test job at its deadline. '.repeat(30);
@@ -653,6 +653,8 @@ describe('claude driver', () => {
     expect(await runTurn(client, threadId, 'schedule both jobs')).toBe('done');
     const scheduled = harness.core.wakes.of(threadId);
     expect(scheduled?.prompt).toBe(prompt);
+    // A wake Boite cancelled can still sit in the CLI as its one-shot job: it is Boite's, not lost work.
+    if (cancelled) harness.core.wakes.cancel(threadId, 'the test cancelled it');
     const woke = client.next('turn.finished', turn => turn.threadId === threadId && turn.execution?.backgroundRecovery === true, 2500);
     queries[0]!.exitError = 'Claude Code process exited with code 137';
     queries[0]!.end();
@@ -662,7 +664,7 @@ describe('claude driver', () => {
     expect(notice).toContain(otherPrompt);
     expect(notice).toContain(prompt.trim());
     expect(notice).not.toContain('[+');
-    expect(harness.core.wakes.of(threadId)).toEqual(scheduled);
+    expect(harness.core.wakes.of(threadId)).toEqual(cancelled ? null : scheduled);
   });
 
   test('a session cron the CLI reports at Stop keeps it past the idle window, until a Stop reports none', async () => {

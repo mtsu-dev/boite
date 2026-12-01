@@ -206,7 +206,7 @@ export class TurnRunner {
     const child = !!thread.parentThreadId || (remoteParent !== undefined && !remoteWorkflow(remoteParent));
     const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit'
       ? await this.threads.limitResumes.prepareChild(thread, finished, result.refusal.resetsAt, state.stop.signal) : undefined;
-    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild };
+    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, backgroundLossSent: state.backgroundLossSent };
     const completion = await settleTurn(this.#core, settlement).finally(() => {
       if (handoffOutcome) this.threads.handoff.releaseQueuedInputOutcome(turnId);
       this.#attempts.close(threadId);

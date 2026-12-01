@@ -486,8 +486,9 @@ export class TurnContexts {
       // Skills the harness already names to its model stay out of the brain's catalog.
       const listedSkills = nativeSkillFiles(provider.protocol, env, { cwd: thread.cwd, skillTool: !mode?.tools || mode.tools.includes('Skill') });
       const compose = (body: string, sessionId: string | null, requestBody = preparedPrompt): string => {
-        backgroundLoss = bare || operation === 'background' || nativeCommandPrompt(body)
-          ? undefined : this.#threads.backgroundLosses.notice(threadId);
+        // The recovery and the next prompt the agent works on carry it. Boite's own wakes, resumes and pings do not.
+        const quietOperation = bare || operation === 'background' || (operation === 'resume' && !turn.execution?.backgroundRecovery);
+        backgroundLoss = quietOperation || nativeCommandPrompt(body) ? undefined : this.#threads.backgroundLosses.notice(threadId);
         const inject = !((operation && sessionId !== null) || nativeCommandPrompt(body));
         // Echo treats "question" as a test directive, including in injected help.
         const guideEnabled = !noGuides && this.#core.brain.config().boiteGuide !== false;
@@ -519,7 +520,8 @@ export class TurnContexts {
         // include old briefs, so only skip the role when the current input has it.
         const role = delegationGuide.trim();
         const roleInBody = role && input.prompt.startsWith(role) && body.includes(role);
-        return prefix + (prefix ? 'User request:\n' : '') + said + (backgroundLoss?.text ?? '') + deferred + body + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
+        // Boite's notice, not the user's words: it stays above the delimiter.
+        return prefix + (backgroundLoss?.text ?? '') + (prefix ? 'User request:\n' : '') + said + deferred + body + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
       };
       let prompt = livePrompt ? undefined : compose(preparedPrompt, thread.sessionId);
       let received: TurnId | undefined;
@@ -548,7 +550,7 @@ export class TurnContexts {
           if (backgroundLoss && !value.includes(backgroundLoss.text)) backgroundLoss = undefined;
           prompt = value;
         },
-        acknowledgeBackgroundLoss: () => backgroundLoss?.acknowledge(),
+        backgroundLossSent: () => backgroundLoss?.ids ?? [],
         prepareSessionPrompt,
         systemGuide,
         continuation: freshStart(this.#core.dataDir, carry, compose, provider),

@@ -1410,6 +1410,35 @@ test('a crashed ACP process reports commands that outlived their prompt', async 
   await expectBackgroundRecovery(client, threadId, ['Watch the build', 'Review the async parser']);
 });
 
+test('an ACP process dying during its prompt reports the background work its last notifications left running', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await client.call('threads.subscribe', { threadId });
+  const lost = (text: string) => text.startsWith('Background work did not finish');
+  const notice = client.next('message.started', message => message.threadId === threadId && message.role === 'system'
+    && message.parts.some(part => part.type === 'text' && lost(part.text)), 4_000);
+  // The grandchild ends the background child after the exit: that completion is in the pipe, not lost.
+  const failed = await (await startTurn(client, threadId, '[background-work][late-completion][crash]', 20_000)).finished;
+  expect(failed.status).toBe('error');
+  expect(failed.error).toContain('exited with code 3');
+  expect((await notice).parts).toEqual([expect.objectContaining({
+    type: 'text', text: 'Background work did not finish before the agent process exited: "Watch the build".',
+  })]);
+  // A turn that failed starts no recovery: the next prompt carries the loss.
+  // The short-answer rule puts Boite's text before a `User request:` delimiter.
+  await client.call('settings.set', { shortAnswers: true });
+  harness!.core.journal.setSetting('brain', { path: null, enabled: false, boiteGuide: true });
+  const next = await (await startTurn(client, threadId, 'carry on', 20_000)).finished;
+  expect(next.status).toBe('done');
+  const { messages } = await client.call('threads.get', { threadId });
+  expect(messages.filter(message => message.role === 'system' && message.parts.some(part => part.type === 'text' && lost(part.text)))).toHaveLength(1);
+  const reply = JSON.stringify(messages.filter(message => message.turnId === next.id && message.role === 'assistant'));
+  expect(reply).not.toContain('Review the async parser');
+  // Boite's notice sits above the user's request, not inside it.
+  const carried = reply.indexOf('Watch the build');
+  expect(carried).toBeGreaterThan(-1);
+  expect(reply.indexOf('User request:')).toBeGreaterThan(carried);
+});
+
 /** Everything the core logged on this connection, as `<level> <message>` lines. */
 function collectLogs(client: CoreClient): string[] {
   const lines: string[] = [];
