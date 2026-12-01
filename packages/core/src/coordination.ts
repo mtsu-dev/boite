@@ -78,7 +78,7 @@ export class Coordination {
       kick: threadId => this.#kick(threadId), changed: threadId => this.#changed(threadId), handToWaiter: threadId => this.#handToWaiter(threadId, null), self: threadId => this.#self(threadId) });
     this.#lookups = new CoordinationLookups(core, {
       selfId: () => this.#self('').coreId, config: threadId => this.scope(threadId), own: threadId => this.config(threadId), trusted: () => this.trusted(), localReach: threadId => this.#localReach(threadId), readable: (threadId, targetId) => this.#readable(threadId, targetId),
-      contact: (threadId, resident) => this.#contact(threadId, resident), checkLookupAccess: (threadId, remote) => this.checkLookupAccess(threadId, remote), mailboxes: this.mailboxes,
+      contact: (threadId, resident, finished) => this.#contact(threadId, resident, finished), checkLookupAccess: (threadId, remote) => this.checkLookupAccess(threadId, remote), mailboxes: this.mailboxes,
     });
     this.desk = new PeerDesk(core, {
       closed: () => this.#closed, selfId: () => this.#self('').coreId, trusted: () => this.trusted(), peers: () => this.peers(), signature: input => this.signature(input),
