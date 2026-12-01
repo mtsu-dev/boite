@@ -53,7 +53,9 @@ async function main() {
     walk(join(root, 'node_modules'), 0);
     wanted['BOITE_TEST_PI_CLI'] = join(root, 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js');
     wanted['BOITE_TEST_MUSE_CLI'] = await prepareWindowsMuse(root);
-    if (process.env['GITHUB_ENV']) appendFileSync(process.env['GITHUB_ENV'], `npm_config_prefix=${root}\n`);
+    // OpenCode 1.19.3 waits on @opencode-ai/plugin installation in each fresh config directory.
+    // The local fixture plugin loads without that download.
+    if (process.env['GITHUB_ENV']) appendFileSync(process.env['GITHUB_ENV'], `npm_config_prefix=${root}\nnpm_config_offline=true\n`);
     for (const name of ['CLAUDE', 'CODEX', 'OPENCODE', 'PI', 'MUSE']) {
       const key = `BOITE_TEST_${name}_CLI`, value = wanted[key];
       if (!value) throw new Error(`native fixture: no installed ${name} executable`);
