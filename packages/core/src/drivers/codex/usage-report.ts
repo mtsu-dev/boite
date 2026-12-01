@@ -30,8 +30,12 @@ function sameCounts(a: CodexTokenCounts | null, b: CodexTokenCounts): boolean {
 export class CodexUsageReports {
   #finished: LateUsageReports<Tally> | undefined;
   #drainUntil = 0;
-  /** The last context size Codex reported, a compaction divider's "before"; null once a cut left it unknown. */
-  #lastReading: number | null = null;
+  /**
+   * The last context size Codex reported, a compaction divider's "before":
+   * undefined before any reading (the thread's last count stands in), null
+   * once a cut left it unknown.
+   */
+  #lastReading: number | null | undefined = undefined;
   /** When the turn of the last compaction started: a turn begun before it measured the old conversation. */
   #cutAt: number | null = null;
 
@@ -54,17 +58,21 @@ export class CodexUsageReports {
 
   /** A `contextCompaction` item began: the size before it is the last reading. */
   compactionStarted(turn: CodexTurn): void {
-    turn.compaction ??= { reading: null, before: this.#lastReading ?? contextTokens(turn.ctx.thread.context) };
+    turn.compaction ??= { reading: null, before: this.#before(turn) };
   }
 
   /** The item completed: its sizes, after the cut null when Codex counted nothing, so the meter shows pending. */
   compactionEnded(turn: CodexTurn): { preTokens: number | null; postTokens: number | null } {
-    const before = turn.compaction ? turn.compaction.before : this.#lastReading ?? contextTokens(turn.ctx.thread.context);
+    const before = turn.compaction ? turn.compaction.before : this.#before(turn);
     const sizes = { preTokens: before, postTokens: turn.compaction?.reading ?? null };
     turn.compaction = null;
     this.#lastReading = sizes.postTokens;
     this.#cutAt = turn.ctx.turn.startedAt;
     return sizes;
+  }
+
+  #before(turn: CodexTurn): number | null {
+    return this.#lastReading === undefined ? contextTokens(turn.ctx.thread.context) : this.#lastReading;
   }
 
   /**

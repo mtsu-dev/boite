@@ -437,9 +437,19 @@ export class ClaudeTurn extends TurnParts {
     this.ctx.context({ tokens: 0, window: this.#window ?? this.ctx.thread.context?.window ?? null });
   }
 
+  /** The first request after a compaction that named no size: the pending meter takes its reading at once. */
+  #firstReading(carried: number | null): void {
+    if (carried === null || !this.#awaitingReading || this.#swap !== null) return;
+    this.#awaitingReading = false;
+    this.#contextTokens = carried;
+    this.#window = this.#window ?? this.ctx.thread.context?.window ?? null;
+    this.ctx.context({ tokens: carried, window: this.#window });
+  }
+
   #handleStream(event: StreamEvent): void {
     switch (event.type) {
       case 'message_start':
+        this.#firstReading(requestTokens((event.message as { usage?: unknown } | undefined)?.usage));
         // Give each request its own parts so a retry can replace just its failed attempt.
         this.textIndex = null;
         this.thinkingIndex = null;
@@ -585,11 +595,7 @@ export class ClaudeTurn extends TurnParts {
       this.#measuredFor = apiId;
       this.#addedChars = 0;
     }
-    if (carried !== null && this.#awaitingReading && this.#swap === null) {
-      this.#awaitingReading = false;
-      this.#window = this.#window ?? this.ctx.thread.context?.window ?? null;
-      this.ctx.context({ tokens: carried, window: this.#window });
-    }
+    this.#firstReading(carried);
     this.#addedChars += JSON.stringify(body?.content ?? '').length;
     this.#cacheLife = cacheLifeOf(body?.usage) ?? this.#cacheLife;
     for (const block of contentBlocks(body?.content)) {

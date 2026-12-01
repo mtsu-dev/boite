@@ -912,7 +912,8 @@ describe('claude driver', () => {
       fake.emit(init('sess-uncounted'));
       if (prompt.includes('fill')) fake.emit(reading('sess-uncounted', 95_000));
       if (prompt.includes('/compact')) fake.emit(boundary(prompt.includes('again') ? 'second' : 'first'));
-      if (prompt.includes('go on')) fake.emit(reading('sess-uncounted', 40_000));
+      // The stream's `message_start` carries the request's usage before the message is written.
+      if (prompt.includes('go on')) fake.emit(streamEvent('sess-uncounted', { type: 'message_start', message: { id: 'msg_streamed', model: 'claude-opus-5', usage: { input_tokens: 40_000 } } }));
       if (prompt.includes('again')) fake.emit(reading('sess-uncounted', 30_000));
       const result = success('sess-uncounted') as SDKMessage & { modelUsage: Record<string, unknown> };
       result.modelUsage = { 'claude-opus-5-20260401': { contextWindow: 200_000 } };

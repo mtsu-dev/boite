@@ -70,7 +70,7 @@ copy swapped in without a size also leaves the meter pending.
 
 | Agent | Right after a compaction | Then |
 |---|---|---|
-| Claude | `post_tokens` of `compact_boundary`, else pending; the result does not bring the old count back | the next request's `usage`, written at once |
+| Claude | `post_tokens` of `compact_boundary`, else pending; the result does not bring the old count back | the next request's `usage`, written at once, from the stream's `message_start` or the `assistant` message, whichever comes first |
 | Codex | the recount Codex sends inside the `contextCompaction` item (`recompute_token_usage`: every component of `last` is 0, only `totalTokens` holds the estimate); pending when none came, since a request's usage there is the summary request, the old context | the next `thread/tokenUsage/updated` of a turn begun after the compaction; a late one from an earlier turn bills that turn only |
 | Muse Code | `tokensAfter` of the completed item, else pending | the next `session/contextUsage` |
 | pi | `estimatedTokensAfter` of `compaction_end` or the `compact` response; pending for a copy Boite's extension swapped in, which carries no estimate | the first assistant answer's usage after it (input, output and both cache counts), in that turn or the next, then `get_session_stats` at the turn's end |

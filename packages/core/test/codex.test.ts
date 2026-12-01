@@ -11,6 +11,9 @@ import { readCodexQuota } from '../src/drivers/codex.ts';
 import { codexQuotaDetails } from '../src/quota-details.ts';
 import { consumeCodexReset } from '../src/drivers/codex/models.ts';
 import { CodexRateLimits } from '../src/drivers/codex/rate-limits.ts';
+import { CodexTurn } from '../src/drivers/codex/turn.ts';
+import { CodexUsageReports } from '../src/drivers/codex/usage-report.ts';
+import type { TurnContext } from '../src/drivers/types.ts';
 import { readOnlyEnv } from '../src/drivers/codex/protocol.ts';
 import type { CodexRpc } from '../src/drivers/codex/rpc.ts';
 import { nativeScopeOf } from '../src/platform/scoped.ts';
@@ -1033,6 +1036,16 @@ describe('codex driver', () => {
     expect(dividers).toMatchObject([{ preTokens: 95000, postTokens: null }, { preTokens: null, postTokens: null }]);
     expect(thread.context).toMatchObject({ tokens: 0, window: 200000, pending: true });
     client.close();
+  });
+
+  test('two uncounted compactions in one turn: the second names no size from before the first', () => {
+    const context = { tokens: 95000, window: 200000, at: 1 };
+    const turn = new CodexTurn({ thread: { context }, turn: { id: 't', startedAt: 1 } } as unknown as TurnContext);
+    const reports = new CodexUsageReports();
+    reports.compactionStarted(turn);
+    expect(reports.compactionEnded(turn)).toEqual({ preTokens: 95000, postTokens: null });
+    reports.compactionStarted(turn);
+    expect(reports.compactionEnded(turn)).toEqual({ preTokens: null, postTokens: null });
   });
 
   test('a late reading from a turn begun before an uncounted compaction bills that turn but leaves the gauge pending', async () => {
