@@ -74,6 +74,7 @@ export class Projects {
 
   #fold(ids: string[]): void {
     this.collapsedProjects = ids;
+    this.ctx.connection.startup.changed();
     try {
       if (ids.length === 0) localStorage.removeItem(this.#foldsKey());
       else localStorage.setItem(this.#foldsKey(), JSON.stringify(ids));
@@ -488,6 +489,7 @@ export class Projects {
     const index = this.projects.findIndex((p) => p.id === project.id);
     if (index >= 0) this.projects[index] = project;
     else this.projects = [...this.projects, project];
+    this.ctx.connection.startup.changed();
   }
 
   /** Whether a thread's project is put away, so the landing never picks it. */
@@ -504,6 +506,7 @@ export class Projects {
     this.projects = this.projects.filter((p) => p.id !== projectId);
     this.unfold(projectId);
     s.threads = s.threads.filter((t) => t.projectId !== projectId);
+    this.ctx.connection.startup.changed();
     if (s.openThread?.projectId === projectId || this.draft?.projectId === projectId) {
       this.ctx.threads.invalidateNavigation();
       void this.ctx.threads.unsubscribe();
@@ -550,6 +553,7 @@ export class Projects {
     if (options.refresh !== false) void this.#refreshDraftProject(target);
     s.page = 'chat';
     s.sidebarOpen = false;
+    this.ctx.connection.startup.changed();
   }
 
   /**

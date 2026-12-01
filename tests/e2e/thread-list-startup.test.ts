@@ -1,0 +1,111 @@
+import { expect, test } from 'bun:test';
+import { connect } from '../../packages/core/src/client.ts';
+import { BrowserPage } from './lib/cdp.ts';
+import { mintPairing, pairingUrlOf } from './lib/core.ts';
+import { startCoreWithLongThread } from './lib/long-thread.ts';
+import { screensSettled, toMobileList } from './lib/mobile.ts';
+import { ensureProductionUi } from './lib/prod-ui.ts';
+
+const message = '[data-testid="timeline"] [data-testid="message"]';
+const ready = "performance.getEntriesByName('boite:ready').length > 0";
+
+test.each([false, true])('a returning window draws its list and conversation before hello (phone=%s)', async (phone) => {
+  ensureProductionUi();
+  const { core, long, short } = await startCoreWithLongThread();
+  const page = await BrowserPage.launch({ url: 'about:blank', windowSize: { width: 1280, height: 900 } });
+  const active = phone ? `[data-testid="mobile-thread-${long}"]` : `[data-testid="thread-row"][data-thread-id="${long}"]`;
+  const row = `document.querySelector('${active}')`;
+  const archived = `[data-testid="done-thread"][data-thread-id="${short}"]`;
+  const rpc = await connect(core.url, core.token, { client: { name: 'fixture', version: '0' } });
+  try {
+    await rpc.call('threads.pin', { threadId: long, pinned: true });
+    await rpc.call('threads.archive', { threadId: short, archived: true });
+    if (phone) await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await page.navigate(phone ? await mintPairing(core) : pairingUrlOf(core));
+    if (phone) await toMobileList(page);
+    await page.waitFor(row);
+    await page.click('[data-testid="project-archived-toggle"]');
+    await page.waitFor(`document.querySelector('${archived}')`);
+    await page.click(active);
+    await page.waitFor(`document.querySelector('${message}')`);
+    await page.waitFor(`new Promise(resolve => {
+      const request = indexedDB.open('boite-thread-snapshots-v1');
+      request.onerror = () => resolve(false);
+      request.onsuccess = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('meta')) { db.close(); resolve(false); return; }
+        const keys = db.transaction('meta').objectStore('meta').getAllKeys();
+        keys.onerror = () => { db.close(); resolve(false); };
+        keys.onsuccess = () => {
+          db.close();
+          resolve(keys.result.some(([, key]) => key.startsWith('transcript:') && key.endsWith(':${long}')));
+        };
+      };
+    })`, 10_000);
+    await page.navigate('about:blank');
+    await rpc.call('threads.update', { threadId: long, title: 'Updated conversation' });
+
+    const hello = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const Socket = WebSocket;
+      const helloGate = Promise.withResolvers();
+      window.releaseHello = helloGate.resolve;
+      window.helloHeld = false;
+      window.WebSocket = class extends Socket {
+        set onmessage(receive) {
+          super.onmessage = receive && (event => {
+            window.helloHeld = true;
+            void helloGate.promise.then(() => receive(event));
+          });
+        }
+      };
+    ` }) as { identifier: string };
+    await page.navigate(core.url);
+    await page.waitFor('window.helloHeld', 5000);
+    await page.waitFor(`${row}?.textContent.includes('A long conversation') && ${row}.checkVisibility({ visibilityProperty: true })`, 3000);
+    await page.waitFor(`document.querySelector('${archived}')?.checkVisibility({ visibilityProperty: true })`, 3000);
+    await page.evaluate(`window.cachedRow = ${row}`);
+    if (phone) await page.click(active);
+    await page.waitFor(`document.querySelector('${message}')`, 3000);
+    expect(await page.evaluate(ready)).not.toBe(true);
+
+    if (phone) {
+      await toMobileList(page);
+      await page.waitFor(screensSettled);
+      await page.click(`${archived} [data-testid="done-thread-open"]`);
+      await page.waitFor(`document.querySelector('[data-testid="thread-title"]')?.textContent.includes('A short one')`);
+      await toMobileList(page);
+      await page.waitFor(screensSettled);
+      await page.click(active);
+      await page.waitFor(`document.querySelector('${message}')`);
+    }
+
+    await page.evaluate('window.releaseHello()');
+    await page.waitFor(ready);
+    await page.waitFor(`document.querySelector('[data-testid="thread-title"]')?.textContent.includes('Updated conversation')`);
+    if (phone) await toMobileList(page);
+    await page.waitFor(`${row}?.textContent.includes('Updated conversation')`);
+    expect(await page.evaluate(`window.cachedRow === ${row}`)).toBe(true);
+
+    if (!phone) {
+      await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: hello.identifier });
+      await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+        const decrypt = SubtleCrypto.prototype.decrypt;
+        const cacheGate = Promise.withResolvers();
+        window.releaseCache = cacheGate.resolve;
+        SubtleCrypto.prototype.decrypt = async function (...args) {
+          await cacheGate.promise;
+          return decrypt.apply(this, args);
+        };
+      ` });
+      await page.navigate(core.url);
+      await page.waitFor(ready);
+      await page.evaluate('window.releaseCache()');
+      await page.waitFor(`document.querySelector('[data-testid="thread-title"]')?.textContent.includes('Updated conversation')`);
+      await page.waitFor(`document.querySelector('${archived}')?.checkVisibility({ visibilityProperty: true })`);
+    }
+  } finally {
+    rpc.close();
+    await page.close();
+    await core.stop();
+  }
+}, 60_000);

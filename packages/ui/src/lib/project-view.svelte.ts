@@ -9,7 +9,7 @@ export function projectActivity(entry: ProjectEntry): number {
   return threads.reduce((latest, thread) => Math.max(latest, lastActivity(thread)), 0);
 }
 export function projectKey(entry: ProjectEntry): string {
-  const core = entry.machine.store.core;
+  const core = entry.machine.store.core ?? entry.machine.store.startupProjectIdentity;
   // A local core gets a new port on restart. Its data directory keeps the same projects.
   const machine = core?.hostname ? [core.hostname, core.dataDir, core.channel] : entry.machine.id;
   return JSON.stringify([machine, entry.project.id]);

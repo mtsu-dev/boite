@@ -10,7 +10,7 @@ import { insideTauri } from './endpoint-main';
 import { readStoredEndpoint, brought, signsOf, isEndpoint, type Endpoint } from './endpoint-storage';
 
 export { DROPPED_HOLD_MS, DROPPED_STORAGE_KEY, clearMemberDropped, keepDropped, isDropped, droppedAt, droppedSince, isMemberDropped, memberDroppedAt, setDropped } from './endpoint-dropped';
-export { readEnvironments, refreshLocalEnvironment, upsertEnvironment, forgetGroupOf, rememberSession, rememberDevice, removeEnvironment, removeBrought, type StoredEnvironment } from './endpoint-env';
+export { readEnvironments, refreshLocalEnvironment, upsertEnvironment, forgetGroupOf, rememberSession, rememberDevice, revokeDeviceKey, removeEnvironment, revokeEnvironment, removeBrought, type StoredEnvironment } from './endpoint-env';
 export { readMainMachine, storeMainMachine, openOnMainMachine, insideTauri, servesThisPage, type MainMachine } from './endpoint-main';
 export { readStoredEndpoint, storeEndpoint, clearStoredEndpoint, opens, type Endpoint } from './endpoint-storage';
 
@@ -174,6 +174,17 @@ export async function fromTauri(reconnecting = false): Promise<Endpoint | null> 
   }
 }
 
+/** Read the local identity without waiting for the native core to start. */
+export async function recordedShellEndpoint(): Promise<Endpoint | null> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const result: unknown = await invoke('core_endpoint', { recorded: true });
+    return isEndpoint(result) ? { url: withoutTrailingSlashes(result.url), token: result.token, local: true } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What the local core does before it serves, as the shell reads it from `core.starting.json`. */
 export interface ShellStarting { phase: string; startedAt: number; bytes: number }
 
@@ -267,7 +278,8 @@ async function followLink(endpoint: Endpoint, approve?: (url: string) => Promise
  */
 export async function resolveEndpoint(
   preferLocal = false,
-  approve?: (url: string) => Promise<boolean>
+  approve?: (url: string) => Promise<boolean>,
+  local: () => Promise<Endpoint | null> = fromTauri
 ): Promise<Endpoint | null> {
   const linked = takeFromQuery();
   if (linked && (await followLink(linked, approve))) return linked;
@@ -275,7 +287,7 @@ export async function resolveEndpoint(
   if (insideTauri()) {
     const stored = readStoredEndpoint();
     if (stored?.paired && !preferLocal) return stored;
-    return await fromTauri();
+    return await local();
   }
 
   const stored = readStoredEndpoint();

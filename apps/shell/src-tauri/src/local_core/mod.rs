@@ -251,10 +251,15 @@ impl CoreState {
 /// The core token rides in this answer, so the caller is checked like every
 /// other: a page a browser surface loaded asks and is told no.
 #[tauri::command]
-pub(crate) async fn core_endpoint(app: AppHandle, webview: Webview, reconnecting: Option<bool>) -> Result<CoreEndpoint, EndpointError> {
+pub(crate) async fn core_endpoint(app: AppHandle, webview: Webview, reconnecting: Option<bool>, recorded: Option<bool>) -> Result<CoreEndpoint, EndpointError> {
     quota_window::only_ui(&webview)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.try_state::<CoreState>().ok_or_else(|| "the shell has not set up its core yet".to_string())?;
+        if recorded.unwrap_or_default() {
+            return health::read_core_file(&state.launch.directory.join("core.json"))?
+                .map(|file| health::endpoint_of(&file))
+                .ok_or_else(|| "the local core has no recorded endpoint".to_string().into());
+        }
         current_endpoint(&state, reconnecting.unwrap_or_default())
     })
     .await

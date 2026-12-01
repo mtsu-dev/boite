@@ -497,8 +497,13 @@ turn before delivering them as a new turn. Delivery receipts
 prevent a stale cache from replaying consumed entries. A refused or ambiguous
 submission pauses the queue with its reason; unconfirmed delivery is never
 retried automatically. Taking an entry back into the box and sending it again
-creates a new request. A machine offline since the app started has no cards to
-open: the client keeps no copy of the thread list.
+creates a new request.
+
+The last thread list is encrypted on the device alongside the recent pages.
+It holds projects, thread summaries, expanded groups and the open thread, and
+uses up to 2 MiB per list and 4 MiB across lists. The saved credential selects
+the list before hello. The core's identity and principal are checked when it
+answers, and live rows replace the cached data in place.
 
 The client does keep the last page of each machine's 8 most recently opened
 threads (`lib/thread-snapshots.ts`), so that one opened after a reload paints

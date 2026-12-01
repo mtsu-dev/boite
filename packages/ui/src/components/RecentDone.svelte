@@ -64,7 +64,7 @@
     const now = current.get(placeOf(entry.machine.id, entry.project.id));
     if (!now) return [];
     const thread = live.get(now.machine.store)?.get(entry.thread.id) ?? entry.thread;
-    return [{ ...now, thread }];
+    return thread.archived && archiveKindOf(thread) === kind ? [{ ...now, thread }] : [];
   }).filter(({ thread, project, machine }) => !query || [thread.title, projectName(project), thread.branch, machine.label].some(value => value?.toLocaleLowerCase().includes(query))));
   /** A machine icon on a row only once two machines are connected (lib/machine-host.ts): with one, it tells nothing apart. */
   const multi = $derived(severalConnected([...new Map(entries.map(entry => [entry.machine.id, entry.machine])).values()]));
@@ -106,29 +106,36 @@
     failed = false;
     const scope = JSON.stringify(sources.map(entry => placeOf(entry.machine.id, entry.project.id)));
     if (scope !== loadedScope) { loaded = []; loadedScope = scope; }
-    const machines = [...new Map(sources.map(entry => [entry.machine.store, entry])).values()];
-    const row = DoneThread ? Promise.resolve(true) : import('./DoneThread.svelte').then(module => { DoneThread = module.default; return true; }, () => false);
-    const results = await Promise.allSettled(machines.map(async source => {
-      if (!source.client || source.connection !== 'ready') throw new Error('machine unavailable');
-      const ownProjects = sources.filter(entry => entry.machine.store === source.machine.store);
-      const threads = await archivedThreads(source.machine.store, ownProjects.length === 1 ? source.project.id : undefined);
-      if (source.client !== source.machine.store.client || source.generation !== source.machine.store.clientGeneration) return [];
-      const projects = new Map(sources.filter(entry => entry.machine.store === source.machine.store).map(entry => [entry.project.id, entry.project]));
-      return threads.filter(thread => archiveKindOf(thread) === kind).flatMap(thread => {
+    const machines = [...new Map(sources.map(entry => [entry.machine.store, entry])).values()].map(source => {
+      const owner = source.machine.store;
+      const projects = new Map(sources.filter(entry => entry.machine.store === owner).map(entry => [entry.project.id, entry.project]));
+      const entriesFor = (threads: ThreadSummary[]): Entry[] => threads.filter(thread => archiveKindOf(thread) === kind).flatMap(thread => {
         const project = thread.projectId === null ? undefined : projects.get(thread.projectId);
         return project ? [{ machine: source.machine, project, thread }] : [];
       });
+      return { source, owner, projects, entriesFor, cached: entriesFor(owner.startupHistory) };
+    });
+    const row = DoneThread ? Promise.resolve(true) : import('./DoneThread.svelte').then(module => { DoneThread = module.default; return true; }, () => false);
+    const cached = machines.flatMap(machine => machine.cached);
+    if (!loaded.length && cached.length) loaded = cached.sort((a, b) => archivedTime(b.thread) - archivedTime(a.thread));
+    const results = await Promise.allSettled(machines.map(async ({ source, owner, projects, entriesFor, cached }) => {
+      if (!source.client || source.connection !== 'ready') return cached;
+      const threads = await archivedThreads(owner, projects.size === 1 ? source.project.id : undefined);
+      if (source.client !== owner.client || source.generation !== owner.clientGeneration) return [];
+      owner.rememberStartupHistory([...projects.keys()], threads.filter(thread => thread.projectId !== null && projects.has(thread.projectId)));
+      return entriesFor(threads);
     }));
     const drawn = await row;
     if (revision !== current) return;
-    loaded = results.flatMap(result => result.status === 'fulfilled' ? result.value : []).sort((a, b) => archivedTime(b.thread) - archivedTime(a.thread));
+    loaded = results.flatMap((result, index) => result.status === 'fulfilled' ? result.value : machines[index]!.cached)
+      .sort((a, b) => archivedTime(b.thread) - archivedTime(a.thread));
     failed = !drawn || results.some(result => result.status === 'rejected');
     loading = false;
   }
 </script>
 
 {#snippet completedRows()}
-    {#if loading}<p class="hint" role="status"><span class="ui-label">{strings.app.loading}</span></p>{/if}
+    {#if loading && !rows.length}<p class="hint" role="status"><span class="ui-label">{strings.app.loading}</span></p>{/if}
     {#if failed}<div class="hint" role="status"><span class="ui-label">{kind === 'archived' ? strings.sidebar.archivedLoadFailed : strings.sidebar.doneLoadFailed}</span><button type="button" class="ghost small" data-testid="recent-done-retry" onclick={() => retry++}><span class="ui-label">{strings.common.retry}</span></button></div>{/if}
     <WindowList items={rows} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} scrollRoot={cap ? box : scrollRoot} estimate={44} {measurements}>
       {#snippet row(entry)}{#if DoneThread}<DoneThread owner={entry.machine.store} thread={entry.thread} {now} machine={multi ? entry.machine : undefined} project={spans ? entry.project : undefined} {onopen} />{/if}{/snippet}

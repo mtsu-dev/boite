@@ -10,6 +10,7 @@ import * as endpoints from './endpoint';
 import * as shellPlatform from './shell-platform';
 import * as draftJournal from './draft-journal';
 import { PROTOCOL_VERSION, RpcErrorCode, type RpcMethodName } from '@boite/contracts';
+import { MemorySnapshotDb, setThreadSnapshots, ThreadSnapshots } from './thread-snapshots';
 
 let workspace: Workspace | undefined;
 afterEach(() => {
@@ -510,6 +511,77 @@ async function phoneOfTwo() {
   }));
   return { w, a, b, add, server: (connected = true) => answer(connected) };
 }
+
+test('a remembered machine with a copy here is listed with the window\'s before any hello, keeps a pick made there, and still connects after', async () => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const { w, a, b } = await setup();
+  const rows = JSON.parse(JSON.stringify(b.threads.slice(0, 2))) as typeof b.threads;
+  b.client?.close(); b.detach();
+  w.machines = [];
+  a.localCore = false;
+  a.endpointUrl = 'https://laptop.test';
+  upsertEnvironment({ url: 'https://laptop.test', token: 'laptop-key', paired: true, label: 'Laptop', named: true });
+  upsertEnvironment({ url: 'https://server.test', token: 'server-key', paired: true, label: 'Server', named: true });
+  endpoints.storeEndpoint({ url: 'https://laptop.test', token: 'laptop-key', paired: true });
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(['https://server.test', 'server-key'])));
+  const scope = 'token:' + Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const list = { principal: 'owner' as const, projects: [], threads: rows, collapsed: [], open: null };
+  await snapshots.writeList('core-server', scope, 'https://server.test', snapshots.markList('core-server', scope, 'https://server.test'), list, () => true);
+  // Another computer: its own name, so it is not taken for an alias of the laptop.
+  const backend = new FakeClient({ delayMs: 0, coreName: 'Server' });
+  await backend.connect();
+  // What the server's list holds when its socket opens: the copy stays on screen through the handshake.
+  let drawn: Store | undefined;
+  const opened: { url: string; rows: number }[] = [];
+  class ServerSocket {
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: ((event: { code: number }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(url: string) {
+      opened.push({ url, rows: drawn?.threads.length ?? 0 });
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as { id: number; method: RpcMethodName; params: never };
+      void backend.call(frame.method, frame.params).then((result) => {
+        const answer = frame.method === 'hello' ? { core: { ...backend.core, coreId: 'core-server' }, principal: 'owner' } : result;
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: answer }) });
+      }, (error) => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id,
+        error: { code: RpcErrorCode.Internal, message: String(error) } }) }));
+    }
+    close() { this.onclose?.({ code: 1000 }); }
+  }
+  vi.stubGlobal('WebSocket', ServerSocket);
+  let answer!: () => void;
+  vi.spyOn(a, 'boot').mockReturnValue(new Promise<void>((resolve) => { answer = resolve; }));
+  try {
+    const booting = w.boot();
+    await waitFor(() => w.previews.length === 1);
+    drawn = w.previews[0]!.store;
+    // Both machines are listed while the laptop has not answered, the server from its copy, with no socket.
+    expect(w.machinesOr(a).map((machine) => machine.id)).toEqual(['https://laptop.test', 'https://server.test']);
+    expect(drawn.threads.map((row) => row.id)).toEqual(rows.map((row) => row.id));
+    expect(drawn.client).toBeNull();
+    await w.select(drawn, rows[0]!.id);
+    expect(opened).toEqual([]);
+    answer();
+    await booting;
+    expect(opened).toEqual([expect.objectContaining({ rows: rows.length })]);
+    expect(opened[0]!.url).toContain('server.test');
+    // The store drawn from the copy is the one connected, and the window stays on the thread picked there.
+    expect(w.machines.map((machine) => machine.store)).toEqual([a, drawn]);
+    expect(w.previews).toEqual([]);
+    expect(drawn.connection).toBe('ready');
+    expect(w.active).toBe(drawn);
+    expect(drawn.openThread?.id).toBe(rows[0]!.id);
+  } finally {
+    w.close(); backend.close();
+    setThreadSnapshots(undefined);
+    vi.unstubAllGlobals();
+  }
+});
 
 test('a remembered machine that never finishes connecting does not keep the group links from looking for good', async () => {
   vi.useFakeTimers();
@@ -1068,6 +1140,27 @@ test('a notification another machine sent opens its thread there once connected,
   expect(await older).toBe(false);
   expect(await newer).toBe(true);
   expect(w.active).toBe(b);
+});
+
+test('a notification tapped at launch outlasts the landing the boot picks, and gives way to Settings opened meanwhile', async () => {
+  const { w, a } = await setup();
+  const pc = 'e'.repeat(64);
+  const member = vi.spyOn(w, 'openMemberThread').mockResolvedValue(true);
+  window.history.replaceState(null, '', '/?fake=1');
+  const boot = vi.spyOn(w, 'boot').mockImplementation(() => a.boot());
+  await w.bootAt({ thread: 't-descriptors', member: pc });
+  // The boot landed on a draft by itself: the tap still opens.
+  expect(a.draft).not.toBeNull();
+  expect(member).toHaveBeenCalledExactlyOnceWith(pc, 't-descriptors');
+  member.mockClear();
+  let booted!: () => void;
+  boot.mockReturnValue(new Promise<void>((resolve) => { booted = resolve; }));
+  const tapped = w.bootAt({ thread: 't-descriptors', member: pc });
+  a.showSettings('machines');
+  booted();
+  await tapped;
+  expect(member).not.toHaveBeenCalled();
+  expect(a.page).toBe('settings');
 });
 
 test('a tapped limit alert opens Limits on the machine it names, unless the user moved on while it connects', async () => {

@@ -7,7 +7,7 @@
 
 import { forTransport, withoutTrailingSlashes, type Thread, type ThreadId, type TransportOptions } from '@boite/contracts';
 import { whenIdle } from '../idle';
-import { SNAPSHOT_READ_WAIT_MS, SNAPSHOT_WRITE_DELAY_MS, threadSnapshots, type ThreadSnapshots } from '../thread-snapshots';
+import { SNAPSHOT_READ_WAIT_MS, SNAPSHOT_WRITE_DELAY_MS, threadSnapshots, transcriptKey, type ThreadSnapshots } from '../thread-snapshots';
 import type { StoreContext } from './context';
 import { lightPage, type ReadingPosition } from './reading-pages.svelte';
 import { readingAround } from './thread-preload';
@@ -60,7 +60,7 @@ export class DeviceSnapshots {
   mayHold(threadId: ThreadId): boolean {
     if (readingAround(this.ctx, this.pages, threadId) !== undefined) return false;
     const target = this.#target();
-    return target !== null && target.snapshots.mayHold(target.machine, threadId);
+    return target !== null && target.snapshots.mayHold(target.machine, transcriptKey(threadId, target.scope));
   }
 
   /**
@@ -68,23 +68,26 @@ export class DeviceSnapshots {
    * IndexedDB or WebCrypto, a core that gives no id, or a connection that is
    * not the owner's own or a paired device's.
    */
-  #target(): { snapshots: ThreadSnapshots; machine: string; url: string | null } | null {
+  #target(): { snapshots: ThreadSnapshots; machine: string; url: string | null; scope?: string } | null {
     const snapshots = threadSnapshots();
     const s = this.ctx.store;
     const machine = s.core?.coreId;
     if (!snapshots || !machine || (s.principal !== 'owner' && s.principal !== 'session')) return null;
+    const startup = this.ctx.connection.startup;
+    const scope = startup.scope;
+    if (startup.authenticatedEndpoint && scope === undefined) return null;
     const url = this.ctx.connection.endpointUrl;
-    return { snapshots, machine, url: url === null ? null : withoutTrailingSlashes(url) };
+    return { snapshots, machine, scope, url: url === null ? null : withoutTrailingSlashes(url) };
   }
 
   /** The snapshot of `threadId`, when one is read and decrypted within `SNAPSHOT_READ_WAIT_MS`. */
   async read(threadId: ThreadId): Promise<Thread | undefined> {
     const target = this.#target();
-    if (!target?.snapshots.mayHold(target.machine, threadId)) return undefined;
+    if (!target?.snapshots.mayHold(target.machine, transcriptKey(threadId, target.scope))) return undefined;
     let late: ReturnType<typeof setTimeout> | undefined;
     const waited = new Promise<undefined>(resolve => { late = setTimeout(() => resolve(undefined), SNAPSHOT_READ_WAIT_MS); });
     // A read that fails (the database blocked by another tab) is no snapshot: the open goes to the machine.
-    const read = await Promise.race([target.snapshots.read(target.machine, threadId).catch(() => undefined), waited]).finally(() => clearTimeout(late));
+    const read = await Promise.race([target.snapshots.read(target.machine, threadId, target.scope).catch(() => undefined), waited]).finally(() => clearTimeout(late));
     return read?.thread;
   }
 
@@ -100,11 +103,12 @@ export class DeviceSnapshots {
     this.#writes.get(threadId)?.();
     this.#listen(target.snapshots);
     // A purge of the machine or a drop of the thread after this point, in any window, keeps the write out.
-    const mark = target.snapshots.mark(target.machine, threadId, target.url);
+    const key = transcriptKey(threadId, target.scope);
+    const mark = target.snapshots.mark(target.machine, key, target.url);
     const generation = this.#generation;
     let live = true;
     let cancelIdle: (() => void) | null = null;
-    const active = () => live && this.#generation === generation && this.ctx.store.core?.coreId === target.machine;
+    const active = () => live && this.#generation === generation && this.ctx.store.core?.coreId === target.machine && this.ctx.connection.startup.scope === target.scope;
     const idle = () => new Promise<boolean>(resolve => {
       if (!active()) { resolve(false); return; }
       const cancel = whenIdle(() => { cancelIdle = null; resolve(active()); }, { fallback: 20 });
@@ -122,7 +126,7 @@ export class DeviceSnapshots {
       const messages = thread.messages, count = messages.length, turns = thread.turns, turnCount = turns.length;
       const current = () => active() && this.#versions.get(thread) === version && thread.messages === messages && messages.length === count && thread.turns === turns && turns.length === turnCount;
       const plain = await snapshotPayload(thread, transport, async () => await idle() && current());
-      if (plain !== undefined && current()) await target.snapshots.writePrepared(target.machine, target.url, threadId, mark, plain, current);
+      if (plain !== undefined && current()) await target.snapshots.writePrepared(target.machine, target.url, key, mark, plain, current);
       if (active() && !current()) this.schedule(threadId);
     };
     const timer = setTimeout(() => {
@@ -136,10 +140,11 @@ export class DeviceSnapshots {
 
   /** A purge here or in another window that concerns this machine lets the waiting writes go. */
   #listen(snapshots: ThreadSnapshots): void {
-    this.#unlisten ??= snapshots.onPurge(({ machines, urls, all }) => {
+    this.#unlisten ??= snapshots.onPurge(({ machines, urls, all, scope }) => {
       const machine = this.ctx.store.core?.coreId;
       const url = this.ctx.connection.endpointUrl;
-      if (all || (machine && machines.includes(machine)) || (url !== null && urls.includes(withoutTrailingSlashes(url)))) this.#cancelAll();
+      if (all || (machine && machines.includes(machine)) || (url !== null && urls.includes(withoutTrailingSlashes(url))) ||
+        (scope !== undefined && scope === this.ctx.connection.startup.scope)) this.#cancelAll();
     });
   }
 
@@ -159,6 +164,6 @@ export class DeviceSnapshots {
   drop(threadId: ThreadId): void {
     this.#writes.get(threadId)?.();
     const target = this.#target();
-    if (target) void target.snapshots.drop(target.machine, threadId);
+    if (target) void target.snapshots.drop(target.machine, transcriptKey(threadId, target.scope));
   }
 }

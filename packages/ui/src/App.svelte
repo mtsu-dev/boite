@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { watchProjectThreadView } from './lib/project-thread-view.svelte';
   import { desktopShell, MOBILE_BUILD } from './lib/shell-platform';
   import { errorText } from './lib/errors';
   import { watchZoomWheel } from './lib/zoom';
@@ -63,6 +64,7 @@
   import { appViews } from './lib/app-views';
   import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout } from './lib/navigation-views';
   import { mobileNavigation } from './lib/mobile-navigation';
+  import { placeStartupList } from './lib/mobile-chrome.svelte';
   import { voice } from './lib/voice-prefs.svelte';
   import { startTheme } from './lib/theme';
   import { appName, appUpdater } from './lib/app-update.svelte';
@@ -115,11 +117,12 @@
   let desktopViewsSettled = $state(!desktopStartup);
   let appRoot = $state<HTMLDivElement | undefined>(undefined);
   let mobileScreen = $state<'chat' | 'threads' | 'activity'>('chat'), mobileTabs = $state(false);
+  const skipStartupList = placeStartupList(() => !inShell && narrow.current && store.startupListPainted, () => { mobileScreen = 'threads'; });
   const browserActivity = agentBrowserActivity(() => store, () => {
     if (!inShell && narrow.current) mobileScreen = 'chat';
   });
   let waitForMobileNavigation = $state(!inShell && narrow.current);
-  const mobileRecovery = $derived(!inShell && (store.pairingRequired || (!store.core && store.connection !== 'ready'))
+  const mobileRecovery = $derived(!inShell && (store.pairingRequired || (!store.startupListPainted && !store.core && store.connection !== 'ready'))
     && !workspace.machines.some(machine => machine.store.connection === 'ready'));
   // A fresh phone uses the pairing controls before fetching the conversations navigation.
   // An already paired page or one opened from a link can fetch navigation while it connects.
@@ -128,6 +131,9 @@
   // The machine the window opened on may still give way to one that answers.
   const booted = $derived(store.booted && desktopViewsSettled && !(workspace.waiting && store === workspace.primary)
     && (!waitForMobileNavigation || !narrow.current || earlyPairing || mobileNavigation.current !== undefined || mobileNavigation.failed));
+  const frameReady = $derived(booted || (store.startupListPainted && desktopViewsSettled
+    && (!narrow.current || inShell || mobileNavigation.current !== undefined || mobileNavigation.failed)));
+  watchProjectThreadView(() => workspace.machinesOr(store));
   // A resize can load the phone's header without tearing down the already open page.
   $effect(() => {
     if (!narrow.current && booted) waitForMobileNavigation = false;
@@ -429,6 +435,7 @@
     // A notification tapped with no window open: taken off the address at
     // once, so a reload during the boot does not jump there again.
     const tapped = takeNotificationTarget();
+    if (tapped.thread !== null || tapped.limits) skipStartupList();
     const stopSettingsSync = workspace.settingsSync.start();
     const stopGroupLinks = workspace.groups.start();
     void workspace.bootAt(tapped);
@@ -515,7 +522,7 @@
    * then the list column (threads, bots, or the Settings pages, which never fold).
    * Both reach the window's top, so the main column's bar starts right of them.
    */
-  let desktopReady = $derived(booted && !wideRecovery);
+  let desktopReady = $derived(frameReady && !wideRecovery);
   // A phone-width window never mounts the rail: CSS hides it there, but it would still load teams and contacts.
   let railShown = $derived(desktopReady && mochiLayout.on && !narrow.current);
   let noRailDesktop = $derived(desktopReady && !railShown && !narrow.current);
@@ -539,7 +546,7 @@
   let listFolded = $derived((store.sidebarCollapsed || listGone) && store.page !== 'settings');
   let barLeft = $derived(!desktopReady ? '0px' : listFolded ? 'var(--frame-gap)'
     : `calc(${visibleSidebarWidth({ sidebarWidth: store.sidebarWidth, agentsSidebarWidth: store.agentsSidebarWidth, page: agentsRailShown ? 'agents' : 'chat' })}px + var(--frame-gap))`);
-  let sidebarFolded = $derived(listFolded && store.booted);
+  let sidebarFolded = $derived(listFolded && frameReady);
   // A machine with no AI shows its one action first: the tour waits for something to show.
   let tour = $derived(store.booted && store.connection === 'ready' && (tourRequested() || (!tourSeen() && !needsAnAI(store))));
 
@@ -571,11 +578,11 @@
   <ThreadPreparation {store} visible={documentVisible && (inShell || mobileScreen === 'chat')} />
 {/if}
 
-<div class="app" class:shell={inShell} class:ready={booted} class:phone-chat={!inShell && !mobileRecovery && store.page === 'chat' && mobileScreen === 'chat'} class:off-chat={!inShell && store.page !== 'chat'} class:tabbed={!inShell && mobileTabs} class:railed={railShown} class:mac-edge={macEdge} class:quitting style:--bar-left={barLeft} bind:this={appRoot}>
+<div class="app" class:shell={inShell} class:ready={frameReady} class:phone-chat={!inShell && !mobileRecovery && store.page === 'chat' && mobileScreen === 'chat'} class:off-chat={!inShell && store.page !== 'chat'} class:tabbed={!inShell && mobileTabs} class:railed={railShown} class:mac-edge={macEdge} class:quitting style:--bar-left={barLeft} bind:this={appRoot}>
   {#if railShown}<AppRail {store} />{/if}
   {#if desktopReady && !railShown && !footShown}<div class="visually-hidden"><MachineStatus {store} /></div>{/if}
   {#if noRailDesktop && contactsAnywhere && ContactRequestNotice}<ContactRequestNotice {store} />{/if}
-  {#if !inShell && booted}
+  {#if !inShell && frameReady}
     {#if earlyPairing}
       <MobilePairing {store} screen={mobileScreen} navigate={(screen) => { mobileScreen = screen; }} onpaired={() => { mobileScreen = 'threads'; }} />
     {:else if mobileNavigation.current}
@@ -591,7 +598,7 @@
   <TitleBar {store} edge={!desktopReady || (!railShown && listFolded)} listless={listGone} noRail={desktopReady && !railShown} />
 
   <div class="body" class:under-settings={phoneSettings} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded}>
-    {#if !booted}
+    {#if !frameReady}
       <p class="empty boot" class:long={compacting}>{compacting ? strings.app.compacting : strings.app.loading}</p>
     {:else if earlyPairing}
       <!-- Pairing uses the phone's header and list slots above. -->

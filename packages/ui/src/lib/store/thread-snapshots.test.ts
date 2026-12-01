@@ -2,10 +2,12 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { Thread } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
-import { IndexedSnapshotDb, MemorySnapshotDb, SNAPSHOT_WRITE_DELAY_MS, ThreadSnapshots, setThreadSnapshots } from '../thread-snapshots';
+import { deviceScope, IndexedSnapshotDb, MemorySnapshotDb, SNAPSHOT_WRITE_DELAY_MS, ThreadSnapshots, setThreadSnapshots } from '../thread-snapshots';
+import { deviceKey, dropDeviceKey } from '../device-key';
 import { removeEnvironment, upsertEnvironment } from '../endpoint-env';
 import type { StoreContext } from './context';
 import { DeviceSnapshots } from './device-snapshots';
+import { StartupListState } from './startup-list.svelte';
 
 type Params = { threadId?: string; after?: string };
 
@@ -160,7 +162,7 @@ test('a page left before a drop in another window is not written once this windo
   const page = (id: string, ids: string[]) => ({ id, projectId: 'p', title: id, status: 'idle', createdAt: 1, messages: ids.map(mid => ({ id: mid, threadId: id, turnId: `turn-${mid}`, role: 'assistant', createdAt: 1, parts: [{ type: 'text', text: mid }] })), turns: [], commands: [], messagesBefore: null }) as unknown as Thread;
   const left = page('t1', ['m1', 'removed-message']);
   const memory = new Map<string, Thread>([['t1', left]]);
-  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null } } as unknown as StoreContext;
+  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null, startup: {} } } as unknown as StoreContext;
   const device = new DeviceSnapshots(ctx, { openThread: null, readingThreads: { get: id => memory.get(id) }, readingPositions: new Map() }, new Set());
   // Another write holds this window's queue: the leave's generations are read behind it.
   const clog = one.write('core-a', null, page('t0', ['a']), null);
@@ -209,7 +211,7 @@ test('a slow snapshot mark cannot start history projection outside a new idle tu
     get parts() { read.add(index); return [{ type: 'text', text: 'History' }]; },
   }));
   const page = { id: 't1', messages, turns: [] } as unknown as Thread;
-  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null } } as unknown as StoreContext;
+  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null, startup: {} } } as unknown as StoreContext;
   const device = new DeviceSnapshots(ctx, { openThread: page, readingThreads: new Map(), readingPositions: new Map() }, new Set());
   const runIdle = () => {
     for (const [id, callback] of [...idle]) {
@@ -265,4 +267,83 @@ test('a database that never opens leaves thread opening as without snapshots: th
   await opening;
   expect(store.openThread!.messages.length).toBeGreaterThan(0);
   expect(store.loadingThreadId).toBeNull();
+});
+
+test('a cached open thread deleted since lands the boot as usual after hello, and a click in between keeps its place', async () => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const endpoint = { url: 'https://a.example', token: 'key-a' };
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([endpoint.url, endpoint.token])));
+  const scope = 'token:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  const list = { principal: 'owner' as const, projects: [], threads: [], collapsed: [], open: 'gone' };
+  expect(await snapshots.writeList('core-a', scope, endpoint.url, snapshots.markList('core-a', scope, endpoint.url), list, () => true)).toBe(true);
+  for (const click of [false, true]) {
+    const threads = { openGeneration: 0, clearStartup() {} };
+    const client = { state: 'ready', core: { coreId: 'core-a' } };
+    const store = {
+      visible: true, page: 'chat', openThread: null, draft: null, principal: 'owner', core: { coreId: 'core-a' }, projects: [], threads: [],
+      // The core answers NotFound: nothing opens. A click meanwhile is a newer open.
+      open: vi.fn(async () => { threads.openGeneration++; await Promise.resolve(); if (click) threads.openGeneration++; }),
+      openLanding: vi.fn(async () => undefined), automatic: <T>(move: () => T) => move()
+    };
+    const ctx = { clientGeneration: 1, client, store, threads, currentClient: (held: unknown) => held === client } as unknown as StoreContext;
+    const startup = new StartupListState(ctx);
+    startup.attach(endpoint, client as never, true, null);
+    await startup.finishRestore();
+    await vi.waitFor(() => expect(store.open).toHaveBeenCalledWith('gone', false));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(store.openLanding).toHaveBeenCalledTimes(click ? 0 : 1);
+    startup.stop();
+  }
+});
+
+test('a machine drawn from its copy before any client loses it to a revocation, and keeps it into the connection only under the same key', async () => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const core = 'a'.repeat(64), url = 'https://member.example';
+  const endpoint = { url, token: '', signs: core };
+  const list = { principal: 'owner' as const, projects: [], threads: [], collapsed: [], open: null };
+  const write = async (scope: string) => {
+    expect(await snapshots.writeList(core, scope, url, snapshots.markList(core, scope, url), list, () => true)).toBe(true);
+  };
+  const drawn = async () => {
+    const ctx = {
+      clientGeneration: 1, client: null as unknown, threads: { openGeneration: 0, clearStartup() {} },
+      store: { visible: false, page: 'chat', core: null, projects: [], threads: [], collapsedProjects: [] },
+      currentClient: (held: unknown) => held === ctx.client
+    };
+    const startup = new StartupListState(ctx as unknown as StoreContext);
+    expect(await startup.preview(endpoint)).toBe(true);
+    // The connection comes with the same address and credential, so the store keeps these rows (`keepsPreview`).
+    const connect = async () => {
+      const client = { state: 'connecting' };
+      ctx.client = client;
+      startup.attach(endpoint, client as never, true, null);
+      client.state = 'ready';
+      await startup.finishRestore();
+    };
+    return { startup, connect };
+  };
+  const key = await deviceKey();
+  const scope = deviceScope(url, core, key.id);
+  await write(scope);
+
+  // Another window revokes the key while the copy is drawn: it goes off screen.
+  const revoked = await drawn();
+  await snapshots.purgeScope(scope);
+  expect(revoked.startup.painted).toBe(false);
+
+  await write(scope);
+  const same = await drawn();
+  expect(same.startup.keepsPreview(endpoint)).toBe(true);
+  await same.connect();
+  expect([same.startup.scope, same.startup.painted]).toEqual([scope, true]);
+
+  // A new key made before the connection: the rows read under the old one are not shown under it.
+  const replaced = await drawn();
+  dropDeviceKey(key.id);
+  const next = await deviceKey();
+  await replaced.connect();
+  expect([replaced.startup.scope, replaced.startup.painted]).toEqual([deviceScope(url, core, next.id), false]);
+  for (const each of [revoked, same, replaced]) each.startup.stop();
 });

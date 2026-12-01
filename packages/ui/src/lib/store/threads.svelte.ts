@@ -332,11 +332,11 @@ export class Threads {
       publishSearchJump(s, this.openThread, options.match); return;
     }
     const { delegation, client } = this.ctx;
-    if (!client) return;
+    if (!client && !s.startupListPainted) return;
     const preview = this.#preview && this.#preview.generation === this.openGeneration && this.openThread?.id === this.#preview.threadId ? this.#preview : null;
     const generation = this.invalidateNavigation(navigate);
     this.#openTarget = threadId;
-    if (s.connection !== 'ready') { this.loadingThreadId = null; this.#openOffline(threadId, navigate); return; }
+    if (!client || s.connection !== 'ready') { this.loadingThreadId = null; this.#openOffline(threadId, navigate); return; }
     const newest = (): boolean => this.ctx.currentNavigation(client, generation);
     const retire = () => retireThreadOpen(this.ctx, client, threadId, newest);
     const previousThread = preview ? preview.previous : this.openThread;
@@ -359,10 +359,7 @@ export class Threads {
       this.#unloaded.delete(threadId);
       this.#show(preview, navigate);
     } else if (held) held = this.#showHeld(held, navigate, row);
-    else if (row) {
-      this.#unloaded.add(threadId);
-      this.#show({ ...row, messages: [], turns: [], commands: [], messagesBefore: null }, navigate);
-    }
+    else if (row) this.#showSummary(row, navigate);
     const local = !options.match && !ready && !held ? (preloaded?.snapshot?.read ?? (this.snapshots.mayHold(threadId) ? this.snapshots.read(threadId) : undefined)) : undefined;
     this.loadingThreadId = ready || held || local ? null : threadId;
     this.loadingBytes = this.loadingThreadId ? preloaded?.progress ?? null : null;
@@ -431,6 +428,7 @@ export class Threads {
       if (options.requests !== false) this.ctx.requests.readChildren(client, threadId);
       await markThreadOpened(client, thread, newest, () => {
         this.threads = this.threads.map(t => t.id === threadId ? { ...t, unread: false } : t);
+        this.ctx.connection.startup.changed();
       });
     } catch (error) {
       if (newest()) {
@@ -504,6 +502,26 @@ export class Threads {
       if (s.page === 'chat') this.lastChatThreadId = thread.id;
     }
     showThreadTrace(this.ctx, thread.id, refreshTrace);
+    this.ctx.connection.startup.changed();
+  }
+
+  #showSummary(row: ThreadSummary, navigate: boolean): void {
+    this.#unloaded.add(row.id);
+    this.#show({ ...row, messages: [], turns: [], commands: [], messagesBefore: null }, navigate);
+  }
+  restoreStartup(threadId: ThreadId, page?: Thread): boolean {
+    const row = this.rowOf(threadId);
+    if (!row || row.incognito || row.incognitoParent || this.pageOf(row) !== 'chat') return false;
+    if (page) {
+      this.#unloaded.delete(threadId);
+      this.#showHeld(page, false, row);
+    } else this.#showSummary(row, false);
+    return true;
+  }
+  clearStartup(): void {
+    if (this.openThread) this.#unloaded.delete(this.openThread.id);
+    this.openThread = null;
+    this.readingThreads.clear();
   }
 
   /** What the thread on screen leaves behind when `next` replaces it, online or not. */
@@ -533,7 +551,7 @@ export class Threads {
    */
   #openOffline(threadId: ThreadId, navigate: boolean): void {
     const s = this.ctx.store;
-    const row = this.threads.find((t) => t.id === threadId);
+    const row = this.rowOf(threadId) ?? s.startupHistory.find(t => t.id === threadId);
     if (this.openThread?.id !== threadId) {
       const held = this.readingThreads.get(threadId);
       if (!row && !held) return;
@@ -789,6 +807,7 @@ export class Threads {
     const s = this.ctx.store;
     const openingOther = this.loadingThreadId !== null && this.loadingThreadId !== threadId;
     this.threads = this.threads.filter(t => t.id !== threadId);
+    this.ctx.connection.startup.changed();
     forgetArchivedThread(s, threadId);
     this.ctx.requests.dropRequestsOf(threadId);
     if (this.#openTarget === threadId) { this.openGeneration++; this.#openTarget = null; }
@@ -827,6 +846,7 @@ export class Threads {
     const row = this.rowOf(summary.id);
     if (row) patchRow(row, keepArchived(row, summary));
     else this.#rowIndex.push(this.threads, summary);
+    this.ctx.connection.startup.changed();
   }
 
   /** Drops reading state. An archived conversation keeps its draft for restoration. */
