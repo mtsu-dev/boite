@@ -79,12 +79,12 @@ test('a thread address written as the composer mentions it, with its @, names th
   expect(threadArgument('thr_0123456789ab')).toBe('thr_0123456789ab');
 });
 
-test('threads read of an @ address left out of the directory asks the core for this machine\'s thread, and its next page keeps the @', async () => {
+test('threads read of an @ address asks the core for this machine\'s thread without the directory, and its next page keeps the @', async () => {
   const core = 'a'.repeat(64);
   const asked: unknown[] = [];
   const client = { call: async (method: string, params: { target?: unknown }) => {
     if (method === 'collaboration.get') return { self: { coreId: core, threadId: 'thr_reader' }, messages: [] };
-    if (method === 'collaboration.directory') return { agents: [] };
+    if (method === 'collaboration.directory') throw new Error('read @thr_x asked the directory');
     asked.push(params.target);
     return { contact: { ...contact, coreId: core, threadId: 'thr_0123456789ab' }, more: false,
       entries: [{ id: 'e1', at: now, role: 'assistant', tools: [], text: 'half', offset: 0, length: 8, next: 4 }] };

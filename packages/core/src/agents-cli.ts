@@ -180,8 +180,11 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
   const action = want(0, 'find, read, send, reply, log, wait, inbox, contacts or ask');
   const view = (): Promise<CoordinationView> => client.call('collaboration.get', { threadId });
   const directory = () => client.call('collaboration.directory', { threadId });
-  const resolve = async (target: string): Promise<{ to: AgentAddress; self: AgentAddress; contact?: AgentContact }> => {
-    const [{ self }, { agents }] = await Promise.all([view(), /^[0-9a-f]{64}\//.test(threadArgument(target)) ? Promise.resolve({ agents: [] as AgentContact[] }) : directory()]);
+  // The directory is asked only when the address needs it, or for the contact line a send prints: a full core id or, for a read, a leading @ names the thread alone.
+  const resolve = async (target: string, contact = true): Promise<{ to: AgentAddress; self: AgentAddress; contact?: AgentContact }> => {
+    const bare = threadArgument(target);
+    const named = /^[0-9a-f]{64}\//.test(bare) || (!contact && bare !== target && !bare.includes('/'));
+    const [{ self }, { agents }] = await Promise.all([view(), named ? Promise.resolve({ agents: [] as AgentContact[] }) : directory()]);
     const to = resolveAgent(target, agents, self.coreId);
     return { to, self, contact: agents.find(agent => sameAddress(agent, to)) };
   };
@@ -212,7 +215,7 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
     // As typed: a leading @ names this machine's thread (`resolveAgent`), and the next page's command keeps it.
     const typed = want(1, 'a thread from boite threads');
     // Its own id needs no directory: the history a fresh session carries points at its own tool output.
-    const { to, self } = threadArgument(typed) === threadId ? await view().then(({ self }) => ({ to: self, self })) : await resolve(typed);
+    const { to, self } = threadArgument(typed) === threadId ? await view().then(({ self }) => ({ to: self, self })) : await resolve(typed, false);
     if (options.offset !== undefined && options.entry === undefined) throw new AgentsUsage('threads read --offset goes with --entry <id>');
     if (options.tool !== undefined && options.entry === undefined) throw new AgentsUsage('threads read --tool goes with --entry <id>, the message that made the call');
     const result = await client.call('collaboration.read', { threadId, target: to, ...(options.last === undefined ? {} : { limit: options.last }), ...(options.before === undefined ? {} : { before: options.before }),
