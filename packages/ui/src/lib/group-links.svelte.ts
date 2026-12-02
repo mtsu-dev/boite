@@ -764,10 +764,13 @@ export class GroupLinks {
         if (client === null || groupId === undefined) return false;
         // The rosters may have changed while the address was tried: it must still be one every hand-paired machine allows.
         // Another window may also have heard the group drop the member, or this address of it, as `reconcile` reads it.
+        // Through a member, the admission is the one that member lists: its ticket is for that one, and the entry keeps it.
+        const listed = (): number | undefined => (relay === null ? core.epoch : via.store.group?.cores.find((entry) => entry.coreId === coreId)?.epoch);
+        const epoch = listed() ?? core.epoch;
         const gone = (): boolean => (relay === null
           ? !this.#allowed(coreId, groupId).includes(url)
-          : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url) || this.#stale(via, coreId))
-          || (isMemberDropped(groupId, coreId, core.epoch) && !this.#outlived(memberDroppedAt(groupId, coreId)))
+          : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url) || this.#stale(via, coreId) || listed() !== epoch)
+          || (isMemberDropped(groupId, coreId, epoch) && !this.#outlived(memberDroppedAt(groupId, coreId)))
           || (relay === null && !this.#open(url, core.epoch));
         if (gone()) {
           moved = true;
@@ -815,7 +818,7 @@ export class GroupLinks {
           moved = true;
           return true;
         }
-        if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true)) {
+        if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch }, core.name, true)) {
           state = null;
           settled = true;
           // A direct route found for a machine a member carried: the carried one goes once the direct one is in, never before.

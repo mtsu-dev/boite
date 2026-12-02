@@ -640,9 +640,12 @@ asks as for a core nobody knows. No ticket is asked for it on the word of a
 member that still lists the admission that was dropped, and such a member
 carries the client to it no more, since a carrier picks the address it dials. A
 mark at one of the machine's addresses also lets go of an entry kept for that
-admission through a member, in a window that is open and at start, while one a
-later admission let in stays; with no route left, the machine shows nothing, as
-a dropped one does. It ends when a new key
+admission through a member, while one a later admission let in stays: at start
+before its key is sent when that key is held back over plain HTTP, otherwise at
+the first pass once the window has a roster. An entry made through a member
+keeps the admission that member lists, and a ticket asked under an admission
+that member no longer lists when it comes back is not sent. With no route
+left, the machine shows nothing, as a dropped one does. It ends when a new key
 is issued for the address: a pairing made by hand, a link the owner said yes
 to, or the machine admitted again, which a member lists under a later
 admission. A mark also ends ten minutes after it was made (`DROPPED_HOLD_MS`)

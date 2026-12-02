@@ -1058,6 +1058,35 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(added).toEqual([]);
   }));
 
+  it('keeps with a carried key the admission its carrier lists, and sends no ticket asked under one that changed before it came', () => race(async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    // a lists the admission dropped and comes first; c, the only member that answers, lists the return.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', [DIRECT], 2), core('c', ['http://10.0.0.7:1'])]) });
+    const { workspace: ws, added } = workspace([a, c]);
+    const fresh = racing({ direct: [null, null], relay: [50, through] });
+    await new GroupLinks(ws, { reach: fresh.reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(added.map((entry) => [entry.endpoint.url, entry.endpoint.epoch])).toEqual([[through, 2]]);
+
+    // Asked under admission 1, that admission is dropped and the carrier lists 2 before the ticket comes back: it is not sent.
+    localStorage.clear();
+    const d = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const { workspace: other, added: none } = workspace([d]);
+    let deliver!: (answer: { ticket: string }) => void;
+    storeOf(d).client!.call.mockImplementationOnce(() => new Promise((resolve) => { deliver = resolve; }));
+    const pending = racing({ direct: [null, null], relay: [50, RELAY] });
+    await new GroupLinks(other, { reach: pending.reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(storeOf(d).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    storeOf(d).group = group('a', [members[0]!, core('b', [DIRECT], 2)]);
+    deliver({ ticket: 'for-admission-1' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(none).toEqual([]);
+  }));
+
   it('at start, forgets a key a member carried for an admission dropped at one of its own addresses', async () => {
     localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
     // A real core id: a relay address names the machine by its 64-character fingerprint.
