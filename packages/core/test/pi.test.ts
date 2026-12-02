@@ -22,7 +22,7 @@ import { forgetSavedCatalog, readSavedCatalog } from '../src/providers/saved-cat
 import { BACKGROUND_COMPACT } from '../src/threads/background-compact.ts';
 import * as selection from '../src/threads/selection.ts';
 import { USER_ORIGIN } from '../src/threads/turn-origin.ts';
-import { startTestCore, startTurn, waitFor } from './harness.ts';
+import { startTestCore, startTurn, waitFor, recordReadings } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
 import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
@@ -622,7 +622,7 @@ test('a text-only pi model refuses images on start and steer and still accepts f
   expect(probes()).toBe(read + 1);
 });
 
-test('a pi probe discards its list when models.json changes before it answers', async () => {
+test('a pi probe whose models.json changes before it answers drops that list and reads pi once more', async () => {
   const client = await startCore();
   const { accountId } = await piAccount(client);
   const providerId = 'pi-fake';
@@ -633,13 +633,13 @@ test('a pi probe discards its list when models.json changes before it answers', 
   await client.call('providers.probe', { providerId, accountId });
   // The fake process removes the file on its first RPC, after it took its model list at startup.
   process.env['PI_FAKE_STATE_REMOVES'] = modelsFile;
-  const refresh = await rejection(client.call('providers.probe', { providerId, accountId, refresh: true }));
-  expect(refresh.reason).toMatchObject({ rpc: { message: expect.stringContaining('models.json changed') } });
-  expect(readSavedCatalog(core, providerId, accountId)).toBeNull();
-  expect(selection.piCatalogOf(core, core.providers.require(providerId), accountId)).toBeNull();
-  delete process.env['PI_FAKE_STATE_REMOVES'];
-  const answer = await client.call('providers.probe', { providerId, accountId });
+  const published: number[] = [];
+  client.on('providers.probed', event => { if (event.accountId === accountId) published.push(event.probedAt); });
+  const answer = await client.call('providers.probe', { providerId, accountId, refresh: true });
+  // The list read before the removal is neither sent nor saved: the one read after it is.
+  expect(published).toEqual([answer.probedAt]);
   expect(readSavedCatalog(core, providerId, accountId)?.probedAt).toBe(answer.probedAt);
+  delete process.env['PI_FAKE_STATE_REMOVES'];
 });
 
 test('a failed pi refresh keeps the list only while its models.json still matches', async () => {
@@ -663,8 +663,77 @@ test('a failed pi refresh keeps the list only while its models.json still matche
   writeFileSync(modelsFile, '{}');
   expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
   process.env['PI_FAKE_NO_TEAM'] = '1';
+  // The look answers the last list at once, which model checks no longer accept; the read behind it brings the new one.
+  const read = client.next('providers.probed', event => event.accountId === accountId, 5000);
+  expect(await list()).toEqual(original);
+  expect((await read).models.find(row => row.id === 'fake-a/team/base')?.name).toBe('Fake-a / Fake Team Base');
   expect((await list()).models.find(row => row.id === 'fake-a/team/base')?.name).toBe('Fake-a / Fake Team Base');
   rmSync(modelsFile);
+  expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
+});
+
+test('a pi refresh whose models.json changes mid-read and whose second read fails leaves model checks no list', async () => {
+  process.env['PI_FAKE_LITERAL'] = '1';
+  const client = await startCore();
+  const { accountId } = await piAccount(client);
+  const providerId = 'pi-fake';
+  const modelsFile = join(process.env['PI_CODING_AGENT_DIR']!, 'models.json');
+  mkdirSync(dirname(modelsFile), { recursive: true });
+  writeFileSync(modelsFile, '{}');
+  await client.call('providers.probe', { providerId, accountId });
+  // The fake process removes the file on its first RPC: the read is dropped and pi is read once more, which fails.
+  process.env['PI_FAKE_STATE_REMOVES'] = modelsFile;
+  const driver = getDriver('pi');
+  const real = driver.probe!.bind(driver);
+  let reads = 0;
+  const failure = spyOn(driver, 'probe').mockImplementation(ctx => reads++ === 0 ? real(ctx) : Promise.reject(unavailable('pi did not list its models')));
+  try {
+    await rejection(client.call('providers.probe', { providerId, accountId, refresh: true }));
+  } finally {
+    failure.mockRestore();
+    delete process.env['PI_FAKE_STATE_REMOVES'];
+  }
+  expect(reads).toBe(2);
+  // The list read before the edit no longer answers for the models.json pi reads now.
+  expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
+});
+
+test('a pi model read after a change holds the last list only while its models.json stays, through a failed second read', async () => {
+  process.env['PI_FAKE_LITERAL'] = '1';
+  const client = await startCore();
+  const { accountId } = await piAccount(client);
+  const providerId = 'pi-fake';
+  // A second model source beside models.json: its edit moves the stamp while pi keeps its list.
+  const descriptorFile = join(harness!.dataDir, 'providers', 'pi-fake.json');
+  const extraHome = join(harness!.dataDir, 'extra-home');
+  mkdirSync(extraHome);
+  const descriptor = JSON.parse(readFileSync(descriptorFile, 'utf8')) as { profiles: Record<string, { env?: Record<string, string>; isolation?: Record<string, string> }> };
+  for (const profile of Object.values(descriptor.profiles)) {
+    profile.env = { ...profile.env, PI_FAKE_EXTRA: extraHome };
+    profile.isolation = { ...profile.isolation, PI_FAKE_EXTRA: '{isolationDir}' };
+  }
+  writeFileSync(descriptorFile, JSON.stringify({ ...descriptor, modelSources: [{ variable: 'PI_FAKE_EXTRA', path: 'extra.json' }] }));
+  expect((await client.call('providers.reload', {})).rejected).toEqual([]);
+  const modelsFile = join(process.env['PI_CODING_AGENT_DIR']!, 'models.json');
+  const extra = join(extraHome, 'extra.json');
+  mkdirSync(dirname(modelsFile), { recursive: true });
+  writeFileSync(modelsFile, '{}');
+  await client.call('providers.probe', { providerId, accountId });
+  expect(probedModelsOf('pi', providerId, accountId)).not.toBeNull();
+  // The source changes; the read of one model behind it sees models.json removed mid-read, and its second read fails.
+  writeFileSync(extra, '{}');
+  process.env['PI_FAKE_STATE_REMOVES'] = modelsFile;
+  const driver = getDriver('pi');
+  const real = driver.probe!.bind(driver);
+  let reads = 0;
+  const failure = spyOn(driver, 'probe').mockImplementation(ctx => reads++ === 0 ? real(ctx) : Promise.reject(unavailable('pi did not list its models')));
+  try {
+    await rejection(client.call('providers.probe', { providerId, accountId, model: 'fake-a/team/base' }));
+  } finally {
+    failure.mockRestore();
+    delete process.env['PI_FAKE_STATE_REMOVES'];
+  }
+  expect(reads).toBe(2);
   expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
 });
 
@@ -716,7 +785,7 @@ test('a stale held model list does not block a valid replacement', () => {
   }
 });
 
-test('a rejected Pi probe does not cache a list read after the catalog provenance changed', async () => {
+test('a Pi probe whose catalog provenance changed while it ran caches only the list read after the change', async () => {
   const client = await startCore();
   const {accountId} = await piAccount(client);
   const providerId = 'pi-fake';
@@ -730,11 +799,11 @@ test('a rejected Pi probe does not cache a list read after the catalog provenanc
     return getEnv(...args);
   });
   try {
-    const refused = await rejection(client.call('providers.probe', {providerId, accountId}));
-    expect(refused.reason).toMatchObject({rpc: {message: expect.stringContaining('models.json changed')}});
-    expect(changed).toHaveBeenCalledTimes(1);
-    expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
-    expect(readSavedCatalog(core, providerId, accountId)).toBeNull();
+    // The list read under the initial file is dropped and pi is read once more under the replacement.
+    const answer = await client.call('providers.probe', {providerId, accountId});
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(probedModelsOf('pi', providerId, accountId)?.map(model => model.id)).toEqual(answer.models.map(model => model.id));
+    expect(readSavedCatalog(core, providerId, accountId)?.probedAt).toBe(answer.probedAt);
   } finally {
     changed.mockRestore();
   }
@@ -2042,14 +2111,17 @@ describe('pi driver', () => {
 
   test('an automatic compaction draws its divider and the turn reports the context pi counts', async () => {
     const { client, threadId } = await startThread();
+    const readings = recordReadings(client, threadId);
     const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
     const progress = client.next('thread.updated', thread => thread.id === threadId && thread.progress?.phase === 'compacting');
-    await client.call('turns.start', { threadId, prompt: '[compacted] go on' });
+    await client.call('turns.start', { threadId, prompt: '[compacted] [usage] go on' });
     expect((await finished).status).toBe('done');
     expect((await progress).progress?.phase).toBe('compacting');
     const thread = await client.call('threads.get', { threadId });
     const parts = thread.messages.flatMap((message) => message.parts);
     expect(parts).toContainEqual({ type: 'compaction', trigger: 'auto', preTokens: 180000, postTokens: 30000 });
+    // pi's estimate at once, then the first answer measured on the compacted context, then pi's own count at the end.
+    expect(readings).toEqual([30000, 15, 4321]);
     expect(thread.context?.tokens).toBe(4321);
     expect(thread.context?.window).toBe(200000);
   });
@@ -2083,12 +2155,25 @@ describe('pi driver', () => {
 
   test('the copy Boite\'s extension hands pi draws a background divider, at a turn end or at pi\'s threshold', async () => {
     const { client, threadId } = await startThread();
-    await runTurn(client, threadId, '[swapped] [taken] go on');
+    const readings = recordReadings(client, threadId);
+    await runTurn(client, threadId, '[swapped] [taken] [usage] go on');
+    // The copy pi swapped in names no size: the gauge waits for one instead of keeping the old count.
+    expect(readings).toEqual(['pending', 40000, 15, 4321]);
     const parts = (await client.call('threads.get', { threadId })).messages.flatMap((message) => message.parts).filter(part => part.type === 'compaction');
     expect(parts).toEqual([
       { type: 'compaction', trigger: 'auto', preTokens: 100000, postTokens: null, background: true },
       { type: 'compaction', trigger: 'auto', preTokens: 170000, postTokens: 40000, background: true },
     ]);
+  });
+
+  test('a gauge a compaction left pending takes the next turn\'s first answer at once', async () => {
+    const { client, threadId } = await startThread();
+    await runTurn(client, threadId, '[swapped] go on');
+    expect((await client.call('threads.get', { threadId })).context?.pending).toBe(true);
+    const readings = recordReadings(client, threadId);
+    await runTurn(client, threadId, '[usage] next');
+    // 15 is the first answer's usage, written as it ends; 4321 is pi's count when the run settles.
+    expect(readings).toEqual(['pending', 15, 4321]);
   });
 
   test('a warm process takes a new effort and a new model over RPC instead of restarting', async () => {

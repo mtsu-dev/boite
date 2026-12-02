@@ -52,6 +52,9 @@
   "login": { "command": ["hermes", "model"], "terminal": true },
   "quirks": ["hermes"],
   "shared": [{ "variable": "HERMES_HOME", "paths": ["skills", "SOUL.md"] }],
+  "modelSources": [
+    {"variable": "HERMES_HOME", "path": "config.yaml"}
+  ],
   "models": [{ "id": "default", "name": "Hermes default", "default": true }],
   "capabilities": {
     "approvals": true,

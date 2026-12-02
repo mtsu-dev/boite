@@ -50,12 +50,14 @@ export const strings = {
     /** A mochi Boite ships: its badge, its locked fields and its Reset. */
     builtin: {
       badge: 'Built-in',
-      badgeTip: 'Boite\'s own mochi. It is never archived, only reset.',
+      badgeTip: 'Boite\'s own mochi. The group keeps one, which is reset, never archived; a copy the group does not use can be archived.',
       locked: 'Boite\'s; reset to restore',
       reset: 'Reset',
       resetHint: 'Back to how Boite ships it: a new conversation, memory and routines cleared, name, robot, model, effort and settings back to defaults.',
       resetTitle: 'Reset "{name}"?',
       resetBody: 'It starts a new conversation and the old one is archived. Its memory and routines are cleared, and its name, robot, model, effort and settings (daily budget, auto memory, subagents) go back to their defaults.',
+      /** Archiving a copy the group does not use: what happens to what it serves. */
+      spareBody: 'This copy is not the group\'s Contacts mochi. Its contacts and the requests waiting for it go to the group\'s own first; it stays if one cannot move yet. Type its current name exactly to confirm.',
       /** The name each built-in mochi gets, in this language. */
       name: { contacts: 'Operator' },
       /** The group's Mochis machine holds the built-in mochi and this window does not reach it. */

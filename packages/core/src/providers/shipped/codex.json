@@ -69,6 +69,9 @@
   "hookSources": [
     { "variable": "CODEX_HOME", "path": "hooks.json", "format": "events" }
   ],
+  "modelSources": [
+    {"variable": "CODEX_HOME", "path": "config.toml"}
+  ],
   "models": [{ "id": "default", "name": "Codex default", "default": true }],
   "capabilities": {
     "approvals": true,

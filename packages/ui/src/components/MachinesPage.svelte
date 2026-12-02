@@ -148,8 +148,8 @@
     const settings = machine.store.settings;
     const locked = lockedBy(machine.store.policy, 'network.groups') !== null;
     const items: MenuItem[] = shared ? [
-      { id: 'threads', label: strings.machines.groupThreads, hint: strings.machines.groupThreadsHint, checked: settings?.groupThreads === true, disabled: locked, testid: 'machine-group-threads-switch' },
-      { id: 'bots', label: strings.machines.groupBots, hint: strings.machines.groupBotsHint, checked: settings?.groupBots === true, disabled: locked, testid: 'machine-group-bots-switch' }
+      { id: 'threads', label: strings.machines.groupThreads, hint: strings.machines.groupThreadsBrief, checked: settings?.groupThreads === true, disabled: locked, testid: 'machine-group-threads-switch' },
+      { id: 'bots', label: strings.machines.groupBots, hint: strings.machines.groupBotsBrief, checked: settings?.groupBots === true, disabled: locked, testid: 'machine-group-bots-switch' }
     ] : [];
     if (machine.store !== primary) items.push(...(items.length ? [separator()] : []), { id: 'remove', label: strings.machines.remove, glyph: Trash2, danger: true, testid: 'machine-remove' });
     return items;
@@ -264,7 +264,8 @@
               <div class="row-end">
                 {#if shared}<PolicyLock store={machine.store} keys={['network.groups']} />{/if}
                 {#if options.length > 0}
-                  <Menu items={options} onpick={(id) => pickOption(machine, owner, id)} label={fill(strings.machines.options, { machine: machineName(machine) })} heading={machineName(machine)} placement="bottom" align="end" variant="ghost" switches={shared && !gone} testid="machine-menu">
+                  <!-- Its own cap: the default, 45 % of a short window, hid Remove under a scroll with room left above. -->
+                  <Menu items={options} onpick={(id) => pickOption(machine, owner, id)} label={fill(strings.machines.options, { machine: machineName(machine) })} heading={machineName(machine)} placement="bottom" align="end" variant="ghost" switches={shared && !gone} cap={320} testid="machine-menu">
                     <Ellipsis size={16} />
                   </Menu>
                 {/if}

@@ -27,3 +27,55 @@ test('streamed revisions retain prose nodes, hide split drawings and reset after
   appendText(source, 'PLETE]\n'); flushSync();
   expect(document.body.textContent?.trim()).toBe('Done');
 });
+
+test('a numbered list keeps one sequence across blank lines while streaming and after completion', () => {
+  const source = $state({ text: 'Checklist\n\n1. **Prepare the release**\n   - Review the notes\n\n', live: true });
+  mounted = mount(Prose, { target: document.body, props: {
+    get text() { return source.text; }, get revision() { return textRevision(source); }, get live() { return source.live; },
+  } });
+  flushSync();
+  const intro = document.querySelector('[data-testid=paragraph] > p');
+  const items = () => [...document.querySelectorAll('ol > li')].map(item => item.firstElementChild?.textContent);
+  expect(items()).toEqual(['Prepare the release']);
+
+  appendText(source, '1. **Run the checks**\n\n   - Use a test account\n\n'); flushSync();
+  expect(document.querySelector('[data-testid=paragraph] > p')).toBe(intro);
+  expect(document.querySelectorAll('ol')).toHaveLength(1);
+  expect(items()).toEqual(['Prepare the release', 'Run the checks']);
+  expect(document.querySelector('ol > li:nth-child(2) > ul > li')?.textContent).toBe('Use a test account');
+
+  appendText(source, '1. **Publish the notes**');
+  source.live = false;
+  flushSync();
+  expect(document.querySelectorAll('ol')).toHaveLength(1);
+  expect(items()).toEqual(['Prepare the release', 'Run the checks', 'Publish the notes']);
+});
+
+test('a view immediately above a streamed numbered list stays mounted', () => {
+  const source = $state({ text: '~~~view\n<p>Preview</p>\n~~~\n1. First\n\n' });
+  mounted = mount(Prose, { target: document.body, props: {
+    get text() { return source.text; }, get revision() { return textRevision(source); }, live: true,
+  } });
+  flushSync();
+  const view = document.querySelector('.md-view');
+  expect(view).not.toBeNull();
+  appendText(source, '1. Second\n\n');
+  flushSync();
+  expect(document.querySelector('.md-view')).toBe(view);
+  expect(document.querySelectorAll('ol > li')).toHaveLength(2);
+});
+
+test('prose and a table above a streamed numbered list stay mounted', () => {
+  const source = $state({ text: '# Plan\nRead the notes.\nKey | Value\n--- | ---\nLeft | Right\n1. First\n\n' });
+  mounted = mount(Prose, { target: document.body, props: {
+    get text() { return source.text; }, get revision() { return textRevision(source); }, live: true,
+  } });
+  flushSync();
+  const prefix = () => [...document.querySelectorAll('[data-testid=paragraph] > :is(h3, p, table)')];
+  const before = prefix();
+  expect(before.map(element => element.tagName)).toEqual(['H3', 'P', 'TABLE']);
+  appendText(source, '1. Second\n\n');
+  flushSync();
+  prefix().forEach((element, index) => expect(element).toBe(before[index]));
+  expect(document.querySelectorAll('ol > li')).toHaveLength(2);
+});
