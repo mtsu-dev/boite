@@ -1,4 +1,4 @@
-import { gatewayPoolHasRoom, limitQuotaRoute, limitWindowsHaveRoom, matchGatewayProvider, type GatewayQuotaProvider, type LimitQuotaRoute, type ProviderDescriptor, type QuotaWindow, type Settings, type ThreadSummary, type Turn } from '@boite/contracts';
+import { gatewayPoolHasRoom, limitQuotaRoute, limitWindowsHaveRoom, matchGatewayProvider, type GatewayQuotaProvider, type LimitQuotaRoute, type ProviderDescriptor, type QuotaWindow, type Settings, type SubscriptionProxyQuotas, type ThreadSummary, type Turn } from '@boite/contracts';
 import { abortable } from '../abortable.ts';
 import type { Core } from '../core.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
@@ -86,24 +86,27 @@ export class LimitResumes {
     const model = thread.model ?? defaultModel(provider);
     // A gateway refresh can start or stop serving Muse natively: the room counts only for the route still in force after the read.
     for (let attempt = 0; attempt < ROUTE_READS; attempt++) {
+      const proxy = this.core.settings.get().subscriptionProxy;
+      // Muse's own reading stands only while a Douane in use still does not serve it natively: that refresh comes first,
+      // so the account is read once the route is known, under the login it has then.
+      const refreshed = provider.protocol === 'muse' && proxy?.enabled && proxy.kind === 'douane'
+        ? await this.core.quotas.gateway.read(true).catch(() => null) : undefined;
       const served = activeSubscriptionProxy(this.core, provider)?.kind ?? null;
-      const room = await this.#routeHasRoom(thread, provider, model);
+      const room = await this.#routeHasRoom(thread, provider, model, refreshed);
       if ((activeSubscriptionProxy(this.core, provider)?.kind ?? null) === served) return room;
     }
     return false;
   }
 
-  async #routeHasRoom(thread: ThreadSummary, provider: ProviderDescriptor, model: string | null): Promise<boolean> {
+  /** `refreshed`: the gateway read this check just made, or null when it failed. */
+  async #routeHasRoom(thread: ThreadSummary, provider: ProviderDescriptor, model: string | null, refreshed?: SubscriptionProxyQuotas | null): Promise<boolean> {
     const route = this.#route(provider, model);
     if (route?.kind === 'gateway') {
-      const gateway = await this.core.quotas.gateway.read(true);
-      return gatewayPoolHasRoom(gateway.status === 'ready' ? matchGatewayProvider(gateway.providers, provider, model) : null, route);
+      const gateway = refreshed === undefined ? await this.core.quotas.gateway.read(true) : refreshed;
+      return gatewayPoolHasRoom(gateway?.status === 'ready' ? matchGatewayProvider(gateway.providers, provider, model) : null, route);
     }
     if (!route) return false;
-    const proxy = this.core.settings.get().subscriptionProxy;
-    // Muse's own reading stands only while a Douane in use still does not serve it natively.
-    const refresh = provider.protocol === 'muse' && proxy?.enabled && proxy.kind === 'douane' ? this.core.quotas.gateway.read(true).catch(() => null) : null;
-    const [quota] = await Promise.all([this.core.quotas.readCurrent(thread.accountId), refresh]);
+    const quota = await this.core.quotas.readCurrent(thread.accountId);
     return quota?.status === 'ready' && limitWindowsHaveRoom(route.windows(quota));
   }
 

@@ -89,6 +89,26 @@ test.each(['resume', 'stop', 'off'] as const)('a limit with no reset time resume
   } finally { history.replaceState(null, '', url); }
 });
 
+test.each(['stop', 'cancel'] as const)('a limit no resume is planned for ends its eligibility, and only Cancel reports it (%s)', async ending => {
+  const url = location.href;
+  try {
+    history.replaceState(null, '', '?retry=usage-unknown');
+    const client = await fake();
+    const threadId = 't-trace';
+    const read = () => client.call('threads.get', { threadId });
+    const original = await read();
+    expect([original.retry, original.recovery?.kind]).toEqual([null, 'usage-limit']);
+    // As `ThreadStore.stopThreadWork`: no turn ran and no resume was planned, so nothing stopped.
+    if (ending === 'stop') expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: false });
+    else expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
+    expect((await read()).recovery?.detail).toBe(ending === 'stop' ? 'the user stopped the thread' : 'the user cancelled automatic resume');
+    const switched = await client.call('threads.update', { threadId, model: 'claude-opus-5-5' });
+    expect(switched.retry).toBeNull();
+    await client.settled();
+    expect((await read()).turns).toHaveLength(original.turns.length);
+  } finally { history.replaceState(null, '', url); }
+});
+
 async function code(call: Promise<unknown>): Promise<number | 'answered'> {
   try {
     await call;

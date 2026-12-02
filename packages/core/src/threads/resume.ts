@@ -1,6 +1,7 @@
-import { imageAttachmentBlocker, LIMIT_SWITCH_NO_QUOTA, resumeModelSelection, resumeReceiptConflict, type PluginActor, type ResumeSelectionReceipt, type RpcEvents, type RpcParams, type ThreadId, type ThreadRecovery, type ThreadRetry, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
+import { imageAttachmentBlocker, LIMIT_SWITCH_NO_QUOTA, type Attachment, resumeModelSelection, resumeReceiptConflict, type PluginActor, type ResumeSelectionReceipt, type RpcEvents, type RpcParams, type ThreadId, type ThreadRecovery, type ThreadRetry, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { historyHasImages } from '../continuation.ts';
+import { plannedFileReference } from '../attachments.ts';
+import { historyHasImages, switchBackImages } from '../continuation.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { confirmQuotaResume } from '../delegation/quota-resume.ts';
 import type { ParentLink } from '../delegation/remote-wire.ts';
@@ -395,7 +396,7 @@ export class ResumePlanner {
       const limit = plan.reason === 'limit';
       const source = this.#core.journal.getTurn(plan.turnId);
       const input = source ? this.threads.handoff.continuation(source, plan.prompt, { includeSystemOpening: limit }) : { prompt: plan.prompt };
-      if (limit) this.#historyImagesFit(thread);
+      if (limit) this.#historyImagesFit(thread, input.attachments ?? []);
       const label = plan.afterSwitch ? RESUME_TEXT.limitSwitch.label : RESUME_TEXT[plan.reason].label;
       const turn = this.threads.startTurn(threadId, { ...input, display: label },
         { kind: 'resume', reason: limit ? 'limit' : 'carry-on', requestId: requestId(plan.turnId, limit) });
@@ -418,16 +419,26 @@ export class ResumePlanner {
   }
 
   /**
-   * A fresh session reads the interrupted request and its images from the
-   * conversation's history, which admission does not see: a selection that
-   * cannot take them refuses here, before the resume's receipt, as the history
-   * would once the turn ran, so a later switch to one that can still resumes.
+   * The history a resume carries besides its input, which admission does not
+   * see: a fresh session reads the conversation, a saved session the thread
+   * switched back to the exchanges it missed (`switchBackInput`). A selection
+   * that cannot take their images refuses here, before the resume's receipt,
+   * as the turn would once it ran, so a later switch to one that can still
+   * resumes.
    */
-  #historyImagesFit(thread: ThreadSummary): void {
-    if (thread.sessionId !== null) return;
+  #historyImagesFit(thread: ThreadSummary, attachments: Attachment[]): void {
     const provider = this.#core.providers.require(thread.providerId);
     const blocker = imageAttachmentBlocker(provider, imageInputModel(this.#core, provider, thread));
-    if (blocker === null || !historyHasImages(this.#core.journal, thread.id)) return;
+    if (blocker === null) return;
+    if (thread.sessionId === null) {
+      if (!historyHasImages(this.#core.journal, thread.id)) return;
+    } else {
+      const missed = this.threads.accountSessions.gap(thread);
+      if (missed === null) return;
+      const images = switchBackImages(this.#core.journal, thread.id, missed, provider, attachments, file => plannedFileReference(this.#core.dataDir, file));
+      // As the turn would: a provider without images refuses any, a model without them the ones that would travel to it.
+      if ((provider.capabilities.images ? images.carried : images.count) === 0) return;
+    }
     throw refused(`${blocker.name} cannot continue this conversation with its historical images; choose an image-capable model`, {
       threadId: thread.id, field: 'images', providerId: provider.id, ...(blocker.modelId === undefined ? {} : { model: blocker.modelId }),
     });

@@ -476,6 +476,21 @@ export function switchGapFits(
 }
 
 /**
+ * The images of the exchanges `switchBackInput` would carry after `after`,
+ * read within its bounds before the turn back exists: `count` those the kept
+ * exchanges hold, `carried` those that would travel within what `attachments`
+ * leave of one turn when the provider takes images.
+ */
+export function switchBackImages(
+  journal: Journal, threadId: string, after: TailAnchor, provider: ProviderDescriptor, attachments: Attachment[],
+  fileReference: (file: Extract<MessagePart, { type: 'file' }>, place: PartPlace) => string,
+): { count: number; carried: number } {
+  if (!anchored(journal, threadId, after)) return { count: 0, carried: 0 };
+  const tail = collectTail(journal, threadId, after, null, fileReference, { images: tailImageBudget(provider, attachments) });
+  return tail.entries.length === 0 ? { count: 0, carried: 0 } : { count: tail.imageCount, carried: tail.images.length };
+}
+
+/**
  * The first prompt a native session gets when the thread comes back to the
  * account it ran on (`threads/account-sessions.ts`): the session holds the
  * conversation through `after`, and the exchanges since then, made on other

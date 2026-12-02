@@ -859,8 +859,8 @@ export function threadMethods(ctx: FakeContext) {
         ctx.emit('delegation.changed', { threadId: root });
       }
       if (!thread.parentThreadId) ctx.workflows.stopRoot(thread.id, 'Stopped with its thread');
-      const plannedRetry = cancelLimitRetry(thread, 'the user stopped the thread') || thread.retry != null;
-      if (plannedRetry) { thread.retry = null; ctx.touch(thread); }
+      const plannedRetry = thread.retry != null;
+      if (cancelLimitRetry(thread, 'the user stopped the thread') || plannedRetry) { thread.retry = null; ctx.touch(thread); }
       const unwatched = thread.pullRequestWatches?.length ?? 0;
       if (unwatched > 0) { thread.pullRequestWatches = []; ctx.emit('thread.updated', structuredClone(toSummary(thread))); }
       const stopped = await (targetedStop ?? ctx.stopTurn(params.threadId)) || childrenStopped > 0 || plannedRetry || unwatched > 0;

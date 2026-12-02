@@ -549,6 +549,55 @@ test('a Muse check reads the route a Douane refresh starts serving natively, wit
   } finally { gateway.stop(true); await h.stop(); }
 });
 
+test('a Muse check that stays on its own route reads the quota of a reconnect made during a slow Douane refresh', async () => {
+  let hold: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+  const refreshing = Promise.withResolvers<void>();
+  const reset = new Date(Date.now() + 60_000).toISOString();
+  const gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/muse-code/models') return new Response(null, { status: 404 });
+    if (path !== '/v1/quotas') return new Response(null, { status: 404 });
+    if (hold) { refreshing.resolve(); await hold.promise; }
+    return Response.json({ providers: [{ provider: 'meta', display: 'accounts', entries: [{
+      id: 'seat', label: 'Seat', accounts: 1, status: 'ready', windows: [{ id: 'five-hour', used_percent: 0, reset_at: reset }],
+    }] }] });
+  } });
+  const h = await startTestCore();
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const baseUrl = `http://127.0.0.1:${gateway.port}`;
+    await client.call('subscriptionProxy.configure', {
+      subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: `${baseUrl}/v1`, dashboardUrl: `${baseUrl}/admin/#quotas` },
+      key: 'quota-fixture-key',
+    });
+    await h.core.quotas.gateway.read(true);
+    const account = h.core.accounts.add({ providerId: 'muse', label: 'Muse' });
+    const signedIn = { ...h.core.accounts.require(account.id), identity: 'muse@example.com' };
+    h.core.journal.putAccount(signedIn);
+    // The old credentials have room, the reconnected ones none.
+    let used = 20;
+    const reads = spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => {
+      const row = availableQuota(id, Date.now() + 60_000, 'muse');
+      row.windows = [{ id: 'five-hour', label: '5 hours', usedPercent: used, resetsAt: Date.now() + 60_000 }];
+      return row;
+    });
+    hold = Promise.withResolvers<void>();
+    const thread = { ...h.core.threads.require(threadId), providerId: 'muse', accountId: account.id, model: 'muse-spark-1.3' };
+    const checked = h.core.threads.limitResumes.hasQuota(thread);
+    await refreshing.promise;
+    await Bun.sleep(20);
+    // A reconnect under the same login while Douane is still answering, and Muse stays on its own route.
+    used = 100;
+    h.core.journal.putAccount(signedIn);
+    h.core.bus.emit('accounts.updated', signedIn);
+    hold.resolve();
+    expect(await checked).toBe(false);
+    expect(h.core.quotas.gateway.state().nativeMuse).not.toBe(true);
+    expect(reads.mock.calls.length).toBeGreaterThan(0);
+  } finally { hold?.resolve(); gateway.stop(true); await h.stop(); }
+});
+
 test('a separate model route needs its own quota reading', async () => {
   const h = await startTestCore();
   try {
@@ -655,7 +704,7 @@ test.each(['stop', 'cancel', 'answer', 'archive', 'pause', 'approval', 'switch a
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
 /** The echo driver fails the first turn whose prompt has `marker` on a usage limit, and answers every other. */
-function limitedOnce(resetsAt: number, marker = ''): { contexts: TurnContext[]; restore: () => void } {
+function limitedOnce(resetsAt: number | null, marker = ''): { contexts: TurnContext[]; restore: () => void } {
   const contexts: TurnContext[] = [];
   let limited = false;
   const restore = setDriver('echo', {
@@ -671,6 +720,67 @@ function limitedOnce(resetsAt: number, marker = ''): { contexts: TurnContext[]; 
   });
   return { contexts, restore };
 }
+
+for (const moment of ['idle', 'reset read'] as const) {
+  test(`Stop on a limited thread with no resume planned (${moment}) stops no turn and still ends its eligibility`, async () => {
+    const h = await startTestCore();
+    const { contexts, restore } = limitedOnce(null);
+    try {
+      const client = await h.connect();
+      const { threadId } = await echoThread(h, client);
+      const other = h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+      const entered = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<AccountQuota | null>();
+      spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => {
+        if (id !== other.id) { entered.resolve(); return moment === 'idle' ? null : held.promise; }
+        return availableQuota(id, Date.now() + 60_000);
+      });
+      const first = await client.call('turns.start', { threadId, prompt: 'Finish the report' });
+      if (moment === 'idle') await waitFor(() => h.core.threads.resumes.entry(threadId)?.recovery?.detail === 'the quota reset time is unknown');
+      else await entered.promise;
+      expect(h.core.threads.resumes.entry(threadId)?.plan).toBeUndefined();
+      expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: false });
+      // A reset read only after the Stop plans nothing.
+      held.resolve({ ...availableQuota(h.core.threads.require(threadId).accountId, Date.now() + 60_000), windows: [{ id: 'five-hour', label: '5 hours', usedPercent: 100, resetsAt: Date.now() + 60_000 }] });
+      await Bun.sleep(20);
+      expect(retryOf(h, threadId)).toBeNull();
+      await client.call('threads.update', { threadId, accountId: other.id });
+      await Bun.sleep(50);
+      expect(retryOf(h, threadId)).toBeNull();
+      expect(h.core.journal.listTurns(threadId).map(turn => turn.id)).toEqual([first.id]);
+      expect(contexts).toHaveLength(1);
+    } finally { restore(); await h.stop(); }
+  });
+}
+
+test('a switch while the first reset is read owns the resume, which the late reading does not replace', async () => {
+  const h = await startTestCore();
+  const { contexts, restore } = limitedOnce(null);
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const other = h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+    const entered = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<AccountQuota | null>();
+    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => {
+      if (id !== other.id) { entered.resolve(); return held.promise; }
+      return availableQuota(id, Date.now() + 60_000);
+    });
+    const first = await client.call('turns.start', { threadId, prompt: 'Finish the report' });
+    const accountId = h.core.threads.require(threadId).accountId;
+    await entered.promise;
+    await client.call('threads.update', { threadId, accountId: other.id });
+    await waitFor(() => contexts.length === 2, 1_000);
+    held.resolve({ ...availableQuota(accountId, Date.now() + 60_000), windows: [{ id: 'five-hour', label: '5 hours', usedPercent: 100, resetsAt: Date.now() + 60_000 }] });
+    const resumed = h.core.journal.listTurns(threadId)[1]!;
+    await waitFor(() => h.core.journal.getTurn(resumed.id)?.status === 'done');
+    await Bun.sleep(20);
+    expect(resumed.execution).toMatchObject({ operation: 'resume', accountId: other.id });
+    expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)?.turn_id).toBe(resumed.id);
+    expect(retryOf(h, threadId)).toBeNull();
+    expect(h.core.journal.listTurns(threadId)).toHaveLength(2);
+  } finally { restore(); await h.stop(); }
+});
 
 test('a quota read that a sign-in as someone else overtook is read again before it confirms room', async () => {
   const h = await startTestCore();
@@ -779,15 +889,7 @@ for (const target of ['model', 'provider'] as const) {
       if (target === 'model') await client.call('threads.update', { threadId, model: 'text-only' });
       else {
         // Another provider starts a fresh session: the chart reaches it only through the conversation's history.
-        scriptedClaude(h);
-        const claude = h.core.providers.require('claude');
-        claude.capabilities = { ...claude.capabilities, images: false };
-        const seat = h.core.accounts.add({ providerId: 'claude', label: 'Text-only seat' });
-        const dir = h.core.accounts.accountEnv(seat, claude)['CLAUDE_CONFIG_DIR']!;
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-token' } }));
-        h.core.accounts.check(seat.id);
-        const moved = await client.call('threads.update', { threadId, accountId: seat.id });
+        const moved = await client.call('threads.update', { threadId, accountId: textOnlyClaude(h) });
         expect([moved.providerId, moved.sessionId]).toEqual(['claude', null]);
       }
       await waitFor(() => retryOf(h, threadId) === null && /takes no images|historical images/.test(h.core.threads.resumes.entry(threadId)?.recovery?.detail ?? ''));
@@ -801,6 +903,55 @@ for (const target of ['model', 'provider'] as const) {
     } finally { restoreClaude(); restore(); await h.stop(); }
   });
 }
+
+/** A Claude seat that takes no images, signed in with a fixture token. */
+function textOnlyClaude(h: TestCore): string {
+  scriptedClaude(h);
+  const claude = h.core.providers.require('claude');
+  claude.capabilities = { ...claude.capabilities, images: false };
+  const seat = h.core.accounts.add({ providerId: 'claude', label: 'Text-only seat' });
+  const dir = h.core.accounts.accountEnv(seat, claude)['CLAUDE_CONFIG_DIR']!;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-token' } }));
+  h.core.accounts.check(seat.id);
+  return seat.id;
+}
+
+test('a switch back to a saved session that takes no images refuses the missed image before the resume\'s receipt', async () => {
+  const h = await startTestCore();
+  const { contexts, restore } = limitedOnce(Date.now() + 60_000);
+  const claudeContexts: TurnContext[] = [];
+  const restoreClaude = setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
+    claudeContexts.push(ctx);
+    return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'claude-native', usage: null }) };
+  } });
+  try {
+    const client = await h.connect();
+    const { threadId, accountId } = await echoThread(h, client);
+    h.core.providers.require('echo').models.push({ id: 'alternate-sonnet', name: 'Alternate' });
+    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000, h.core.accounts.require(id).providerId));
+    // The text-only seat keeps a session of its own, then the thread goes on elsewhere with a chart.
+    const seat = textOnlyClaude(h);
+    await client.call('threads.update', { threadId, accountId: seat });
+    const outline = await client.call('turns.start', { threadId, prompt: 'Outline the report' });
+    await waitFor(() => h.core.journal.getTurn(outline.id)?.status === 'done');
+    await client.call('threads.update', { threadId, accountId });
+    const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
+    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+    const back = await client.call('threads.update', { threadId, accountId: seat });
+    expect([back.providerId, back.sessionId]).toEqual(['claude', 'claude-native']);
+    await waitFor(() => retryOf(h, threadId) === null && /historical images/.test(h.core.threads.resumes.entry(threadId)?.recovery?.detail ?? ''));
+    expect(h.core.journal.listTurns(threadId)).toHaveLength(2);
+    expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)).toBeNull();
+    expect(claudeContexts).toHaveLength(1);
+    await client.call('threads.update', { threadId, accountId, model: 'alternate-sonnet' });
+    await waitFor(() => contexts.length === 2, 1_000);
+    expect(contexts[1]!.provider.id).toBe('echo');
+    expect(contexts[1]!.prompt).toContain('Describe the chart');
+    expect(contexts[1]!.attachments.map(attachment => attachment.name)).toEqual(['chart.png']);
+    expect(h.core.journal.listTurns(threadId)).toHaveLength(3);
+  } finally { restoreClaude(); restore(); await h.stop(); }
+});
 
 test('a switch planned before a restart checks quota once and sends the request and its image', async () => {
   const h = await startTestCore();
