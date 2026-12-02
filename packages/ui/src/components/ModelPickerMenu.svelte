@@ -195,6 +195,21 @@
     untrack(() => void store.probeModels(id, accountId, false, { look: true }));
   });
 
+  // The favorites span several agents: each one the core already listed is
+  // checked the same way, once per opening of the view.
+  $effect(() => {
+    if (!popover.open || !favoritesOpen) return;
+    untrack(() => {
+      const seen = new Set<string>();
+      for (const entry of favorites) {
+        const key = entry.providerId + '::' + entry.accountId;
+        if (seen.has(key) || !agentListed(store.providerOf(entry.providerId)?.protocol)) continue;
+        seen.add(key);
+        store.lookModels(entry.providerId, entry.accountId);
+      }
+    });
+  });
+
   // Keep the shown provider visible in the vertical rail or phone strip.
   $effect(() => {
     const current = favoritesOpen ? 'favorites' : shown?.id;

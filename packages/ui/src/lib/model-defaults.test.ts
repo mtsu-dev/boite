@@ -28,6 +28,35 @@ test('a paired device discovers every available provider and the selected ACP mo
   } finally { vi.restoreAllMocks(); }
 });
 
+test("an agent's new list that drops a model's effort scale asks for that scale again", async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  try {
+    const model: ModelInfo = { id: 'vendor/native-model', name: 'Native model' };
+    const original = client.call.bind(client);
+    const asked: unknown[] = [];
+    vi.spyOn(client, 'call').mockImplementation((method, params) => {
+      if (method !== 'providers.probe') return original(method, params);
+      // OpenCode lists no scale until a session is on the model.
+      if ((params as { model?: string }).model === undefined) return Promise.resolve({ models: [model], probedAt: Date.now() }) as never;
+      asked.push(params);
+      return Promise.resolve({ models: [{ ...model, effort: { levels, default: 'high' } }], probedAt: Date.now() }) as never;
+    });
+    const scale = () => store.modelsOf('opencode', 'a-opencode').find(row => row.id === model.id)?.effort?.default;
+    await store.probeModels('opencode', 'a-opencode', true);
+    await store.probeModelEffort('opencode', 'a-opencode', model.id);
+    expect(scale()).toBe('high');
+    // Asked once per model while the list keeps its scale.
+    await store.probeModelEffort('opencode', 'a-opencode', model.id);
+    expect(asked).toHaveLength(1);
+    // The agent was updated outside Boite: its new list names no scale for that model yet.
+    await store.probeModels('opencode', 'a-opencode', true);
+    expect(scale()).toBeUndefined();
+    await store.probeModelEffort('opencode', 'a-opencode', model.id);
+    expect(asked).toHaveLength(2);
+    expect(scale()).toBe('high');
+  } finally { vi.restoreAllMocks(); }
+});
+
 test('Claude never offers descriptor placeholders before discovery or after a failed read', async ({ ready }) => {
   const { store, client } = await ready({ delayMs: 0 });
   const provider = store.providerOf('claude')!;

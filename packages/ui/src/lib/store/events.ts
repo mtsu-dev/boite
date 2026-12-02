@@ -425,7 +425,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     models.saveModels();
   });
   on('providers.probed', ({ providerId, accountId, models: probed }) => {
-    s.probedModels = { ...s.probedModels, [probeKey(providerId, accountId)]: probed };
+    models.takeProbed(probeKey(providerId, accountId), probed);
     models.probeAttempts.add(probeKey(providerId, accountId));
     models.confirmed.add(probeKey(providerId, accountId));
     models.probeTimes.set(probeKey(providerId, accountId), Date.now());

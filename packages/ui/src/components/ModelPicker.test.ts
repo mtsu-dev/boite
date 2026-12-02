@@ -215,6 +215,30 @@ test('reopening the picker within five minutes asks the core without forcing a r
   expect(calls).toEqual([{ providerId: 'claude', accountId: 'a-claude-main' }]);
 });
 
+test('opening the picker on the favorites asks the core about each of their agents it already listed', async () => {
+  await mountAt('landing');
+  await store.probeModels('claude', 'a-claude-main');
+  const model = store.modelsOf('claude', 'a-claude-main')[0]!;
+  vi.spyOn(store, 'favorites', 'get').mockReturnValue([
+    { providerId: 'claude', accountId: 'a-claude-main', model, items: [] },
+    { providerId: 'claude', accountId: 'a-claude-main', model, effort: model.effort?.levels[0]?.id, items: [] },
+    // Never listed here: the look would start the agent.
+    { providerId: 'codex', accountId: 'a-codex', model: { id: 'gpt-demo', name: 'GPT demo' }, items: [] },
+  ]);
+  const calls: unknown[] = [];
+  const original = FakeClient.prototype.call;
+  vi.spyOn(FakeClient.prototype, 'call').mockImplementation(async function (this: FakeClient, method, params) {
+    if (method === 'providers.probe') calls.push(params);
+    return original.call(this, method, params) as never;
+  });
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelectorAll('[data-testid=favorite-model]').length >= 2);
+  await waitFor(() => calls.length > 0);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The core answers from its cache and reads behind the answer only when the agent changed outside Boite.
+  expect(calls).toEqual([{ providerId: 'claude', accountId: 'a-claude-main' }]);
+});
+
 test('reopening the picker after a read that failed asks the core nothing until five minutes pass', async () => {
   // Every read fails from the start, so no list ever answered here.
   const calls: unknown[] = [];

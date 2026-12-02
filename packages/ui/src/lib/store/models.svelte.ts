@@ -90,6 +90,20 @@ export class Models {
   #probed = $state<Record<string, ModelInfo[]>>({});
   get probedModels(): Record<string, ModelInfo[]> { return this.#probed; }
   set probedModels(value: Record<string, ModelInfo[]>) { this.#probed = value; remember(value); }
+
+  /**
+   * A list the core answered for a provider and account. When it no longer
+   * carries a scale the previous one had (an agent updated outside Boite that
+   * names scales per session, as OpenCode does), the efforts already asked for
+   * on that account may be asked again.
+   */
+  takeProbed(key: string, models: ModelInfo[]): void {
+    const before = this.probedModels[key] ?? [];
+    if (before.some(model => model.effort !== undefined && models.find(row => row.id === model.id)?.effort === undefined)) {
+      for (const attempt of [...this.effortAttempts]) if (attempt.startsWith(`${key}::`)) this.effortAttempts.delete(attempt);
+    }
+    this.probedModels = { ...this.probedModels, [key]: models };
+  }
   probeAttempts = new Set<string>();
   /**
    * The keys whose list came from the connected core itself, by a probe answer
@@ -293,7 +307,7 @@ export class Models {
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, model: listed.id });
         if (client !== this.ctx.client || epoch !== this.probeEpoch) return;
-        this.probedModels = { ...this.probedModels, [probeKey(providerId, accountId)]: models };
+        this.takeProbed(probeKey(providerId, accountId), models);
         this.confirmed.add(probeKey(providerId, accountId));
         this.saveModels();
       } catch (error) {
@@ -353,8 +367,7 @@ export class Models {
     const stale = attempted && Date.now() - (this.probeTimes.get(key) ?? 0) >= MODEL_CATALOG_MAX_AGE_MS;
     if (!client) return Promise.resolve();
     if (!refresh && attempted && !stale && !(options.validate && !this.confirmed.has(key))) {
-      // Only once a read answered here: without a list, the look would start the agent at every opening.
-      if (options.look && this.confirmed.has(key)) void client.call('providers.probe', { providerId, accountId }).catch(() => undefined);
+      if (options.look) this.lookModels(providerId, accountId);
       return Promise.resolve();
     }
     const account = this.ctx.store.accountOf(accountId);
@@ -369,7 +382,7 @@ export class Models {
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, ...(force ? { refresh: true } : {}), ...(options.model ? { model: options.model } : {}) });
         if (client !== this.ctx.client || epoch !== this.probeEpoch) return;
-        this.probedModels = { ...this.probedModels, [key]: models };
+        this.takeProbed(key, models);
         this.confirmed.add(key);
         this.saveModels();
       } catch (error) {
@@ -392,6 +405,20 @@ export class Models {
     })();
     this.probeRequests.set(key, pending);
     return options.validate ? pending.request.then(() => { if (pending.error !== undefined) throw pending.error; }) : pending.request;
+  }
+
+  /**
+   * The user looked at a list the core already answered here: the core answers
+   * from its cache and reads again behind the answer only when the agent was
+   * updated or reconfigured outside Boite; the new list then arrives as
+   * `providers.probed`. Without such a list the look would start the agent at
+   * every opening, so nothing is asked, nor while a read runs.
+   */
+  lookModels(providerId: ProviderId, accountId: string): void {
+    const client = this.ctx.client;
+    const key = probeKey(providerId, accountId);
+    if (!client || !this.confirmed.has(key) || this.probeRequests.has(key)) return;
+    void client.call('providers.probe', { providerId, accountId }).catch(() => undefined);
   }
 
   defaultModelOf(provider: ProviderSummary, accountId?: string): string | null {
