@@ -120,3 +120,30 @@ test('a thread on an account whose models were never read here keeps its model n
   builder.probedModels = { 'claude::acc-builder': [{ id: 'claude-opus-5-5', name: 'Opus 5.5' }] };
   expect(builder.modelOf(choice)).toBeNull();
 });
+
+test('a list that drops a model keeps the effort attempts of the account; one that loses a scale clears them', () => {
+  const scale = { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'low' };
+  const cache = models();
+  const key = 'claude::acc-1';
+  cache.takeProbed(key, [{ id: 'kept', name: 'Kept', effort: scale }, { id: 'gone', name: 'Gone', effort: scale }]);
+  cache.effortAttempts.add(`${key}::kept`);
+  // A model removed or renamed is no lost scale: the scales already asked for stand.
+  cache.takeProbed(key, [{ id: 'kept', name: 'Kept', effort: scale }]);
+  expect(cache.effortAttempts.has(`${key}::kept`)).toBe(true);
+  cache.takeProbed(key, [{ id: 'kept', name: 'Kept' }]);
+  expect(cache.effortAttempts.has(`${key}::kept`)).toBe(false);
+});
+
+test('a look asks nothing for an account that is signed out or failing', () => {
+  const account = { ...accounts[0]!, status: 'ok' };
+  const call = vi.fn(() => Promise.resolve({ models: [], probedAt: 1 }));
+  const cache = new Models({ client: { call }, store: { providers, accounts: [account], accountOf: () => account } } as unknown as StoreContext);
+  cache.confirmed.add('claude::acc-1');
+  cache.lookModels('claude', 'acc-1');
+  expect(call).toHaveBeenCalledTimes(1);
+  for (const status of ['unauthenticated', 'error']) {
+    account.status = status;
+    cache.lookModels('claude', 'acc-1');
+  }
+  expect(call).toHaveBeenCalledTimes(1);
+});

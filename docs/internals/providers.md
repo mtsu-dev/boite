@@ -610,7 +610,10 @@ reads no commands from Muse's session protocol.
   program is never asked; turning it on asks it. A launcher script that
   stays the same while the program behind it changes is covered by one check
   per run of the core, at the first resolution half a minute or more after the
-  reading is first used, and by another after an agent update. A program
+  reading is first used, and by another after an agent update. A wrapper first
+  on PATH is asked again as soon as any install of its name further down PATH
+  changes, past the first program that is no wrapper too, since it may run any
+  of them. A program
   stopped at its 20 second deadline has given no answer: it is passed over and
   asked again, never recorded as having no version. An `npm` candidate takes no `major`: it
   already names its package (`packages/core/src/providers/versions.ts`).
@@ -1307,8 +1310,8 @@ changes neither the descriptor, the path nor the account.
 spawned, an npm candidate's bin script, every copy of the program a wrapper
 first on PATH may run behind it, the installs past the first program that is
 no wrapper included (`wrapperChain` with `every`; without it, its last entry is
-`programBehindWrappers`) and, for Codex, the native binary
-npm's launcher starts behind that wrapper, for a Windows `.cmd`, `.bat` or
+`programBehindWrappers`) and, for Codex, the native binary each npm
+launcher among those copies starts, for a Windows `.cmd`, `.bat` or
 `.ps1` launcher its folder, for Muse the `.muse-version` record and the binary
 it names, plus each `modelSources` file the account's agent reads (and the
 user's own copy of one `shared` copies into an isolated account). A stamp is
@@ -1327,7 +1330,8 @@ minutes. A read is checked again before it is published: when the stamp moved
 while the agent answered, or the agent failed after it moved (pi refusing a
 `models.json` edited under it), the list is dropped from the driver's cache,
 never saved or sent, and the agent is read once more; the list it replaces
-answers model checks meanwhile and after a failed second read. When that second read
+answers model checks meanwhile and after a failed second read, a pi list only
+while pi's `models.json` is still the one it was read under. When that second read
 moves too it is dropped as well and fails like any read, recorded under the
 stamp found when it ends, so an agent that rewrites its own configuration
 costs one extra read, not a loop; such an agent keeps the last list it gave

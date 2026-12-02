@@ -212,7 +212,7 @@ test("an edit to the user's copy of a shared configuration reads an isolated acc
     await settle();
     expect(reads.get(account.id)).toBe(2);
   } finally {
-    process.env.BOITE_HOST_AGENTS = hostAgents;
+    if (hostAgents === undefined) delete process.env.BOITE_HOST_AGENTS; else process.env.BOITE_HOST_AGENTS = hostAgents;
   }
 }));
 
@@ -560,26 +560,39 @@ test.skipIf(windows || !['x64', 'arm64'].includes(process.arch))("behind a wrapp
   const path = process.env.PATH;
   try {
     const shims = join(dir, 'shims');
-    const npmBin = join(dir, 'npm', 'bin');
-    const codexPackage = join(dir, 'npm', 'lib', 'node_modules', '@openai', 'codex');
     const [pkg, triple] = process.platform === 'darwin'
       ? [`codex-darwin-${process.arch}`, process.arch === 'x64' ? 'x86_64-apple-darwin' : 'aarch64-apple-darwin']
       : [`codex-linux-${process.arch}`, process.arch === 'x64' ? 'x86_64-unknown-linux-musl' : 'aarch64-unknown-linux-musl'];
-    const nativeDir = join(codexPackage, 'node_modules', '@openai', pkg, 'vendor', triple, 'bin');
-    const native = join(nativeDir, 'codex');
-    for (const folder of [shims, npmBin, join(codexPackage, 'bin'), nativeDir]) mkdirSync(folder, { recursive: true });
-    writeFileSync(native, '#!/bin/sh\necho 1.0.0\n', { mode: 0o755 });
-    writeFileSync(join(codexPackage, 'bin', 'codex.js'), `#!/bin/sh\nexec "${native}" "$@"\n`, { mode: 0o755 });
-    symlinkSync(join(codexPackage, 'bin', 'codex.js'), join(npmBin, 'codex'));
+    // One npm install of Codex under a prefix: its bin link, its launcher and the native binary that launcher starts.
+    const install = (prefix: string) => {
+      const npmBin = join(dir, prefix, 'bin');
+      const codexPackage = join(dir, prefix, 'lib', 'node_modules', '@openai', 'codex');
+      const nativeDir = join(codexPackage, 'node_modules', '@openai', pkg, 'vendor', triple, 'bin');
+      const native = join(nativeDir, 'codex');
+      for (const folder of [npmBin, join(codexPackage, 'bin'), nativeDir]) mkdirSync(folder, { recursive: true });
+      writeFileSync(native, '#!/bin/sh\necho 1.0.0\n', { mode: 0o755 });
+      writeFileSync(join(codexPackage, 'bin', 'codex.js'), `#!/bin/sh\nexec "${native}" "$@"\n`, { mode: 0o755 });
+      symlinkSync(join(codexPackage, 'bin', 'codex.js'), join(npmBin, 'codex'));
+      return { npmBin, native };
+    };
+    mkdirSync(shims);
+    const first = install('npm');
+    // A second install further down PATH, which the wrapper may pick instead.
+    const second = install('npm-other');
     writeFileSync(join(shims, 'codex'), '#!/bin/sh\nexec next-on-path "$@"\n', { mode: 0o755 });
-    process.env.PATH = [shims, npmBin, path].join(':');
+    process.env.PATH = [shims, first.npmBin, second.npmBin, path].join(':');
     const profile = { detect: {}, executable: [{ kind: 'path', value: 'codex' }], env: {} };
     const provider = { id: 'codex', protocol: 'codex-appserver', profiles: { linux: profile, macos: profile, windows: profile } } as unknown as ProviderDescriptor;
     const before = catalogIdentity(provider, {}, false);
     // An update that replaces only the native binary.
-    writeFileSync(native, '#!/bin/sh\necho 2.0.0 # updated\n');
-    touchLater(native);
-    expect(catalogIdentity(provider, {}, false)).not.toBe(before);
+    writeFileSync(first.native, '#!/bin/sh\necho 2.0.0 # updated\n');
+    touchLater(first.native);
+    const updated = catalogIdentity(provider, {}, false);
+    expect(updated).not.toBe(before);
+    // The same for the second install's native binary.
+    writeFileSync(second.native, '#!/bin/sh\necho 2.0.0 # the other install updated\n');
+    touchLater(second.native);
+    expect(catalogIdentity(provider, {}, false)).not.toBe(updated);
   } finally {
     process.env.PATH = path;
     await removeDir(dir);

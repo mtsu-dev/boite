@@ -672,6 +672,32 @@ test('a failed pi refresh keeps the list only while its models.json still matche
   expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
 });
 
+test('a pi refresh whose models.json changes mid-read and whose second read fails leaves model checks no list', async () => {
+  process.env['PI_FAKE_LITERAL'] = '1';
+  const client = await startCore();
+  const { accountId } = await piAccount(client);
+  const providerId = 'pi-fake';
+  const modelsFile = join(process.env['PI_CODING_AGENT_DIR']!, 'models.json');
+  mkdirSync(dirname(modelsFile), { recursive: true });
+  writeFileSync(modelsFile, '{}');
+  await client.call('providers.probe', { providerId, accountId });
+  // The fake process removes the file on its first RPC: the read is dropped and pi is read once more, which fails.
+  process.env['PI_FAKE_STATE_REMOVES'] = modelsFile;
+  const driver = getDriver('pi');
+  const real = driver.probe!.bind(driver);
+  let reads = 0;
+  const failure = spyOn(driver, 'probe').mockImplementation(ctx => reads++ === 0 ? real(ctx) : Promise.reject(unavailable('pi did not list its models')));
+  try {
+    await rejection(client.call('providers.probe', { providerId, accountId, refresh: true }));
+  } finally {
+    failure.mockRestore();
+    delete process.env['PI_FAKE_STATE_REMOVES'];
+  }
+  expect(reads).toBe(2);
+  // The list read before the edit no longer answers for the models.json pi reads now.
+  expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
+});
+
 test.each([undefined, 'fake-a/team/base'])('a full pi probe without refresh (model %s) retires a list held after a failed refresh on restart', async model => {
   const dataDir = mkdtempSync(join(tmpdir(), 'boite-pi-restart-'));
   process.env['PI_FAKE_LITERAL'] = '1';

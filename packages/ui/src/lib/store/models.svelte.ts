@@ -99,7 +99,8 @@ export class Models {
    */
   takeProbed(key: string, models: ModelInfo[]): void {
     const before = this.probedModels[key] ?? [];
-    if (before.some(model => model.effort !== undefined && models.find(row => row.id === model.id)?.effort === undefined)) {
+    // A model the list no longer has is no lost scale: only one still listed without its scale counts.
+    if (before.some(model => model.effort !== undefined && models.some(row => row.id === model.id && row.effort === undefined))) {
       for (const attempt of [...this.effortAttempts]) if (attempt.startsWith(`${key}::`)) this.effortAttempts.delete(attempt);
     }
     this.probedModels = { ...this.probedModels, [key]: models };
@@ -418,6 +419,9 @@ export class Models {
     const client = this.ctx.client;
     const key = probeKey(providerId, accountId);
     if (!client || !this.confirmed.has(key) || this.probeRequests.has(key)) return;
+    // As for a probe, an account signed out or failing starts no agent.
+    const status = this.ctx.store.accountOf(accountId)?.status;
+    if (status === 'unauthenticated' || status === 'error') return;
     void client.call('providers.probe', { providerId, accountId }).catch(() => undefined);
   }
 

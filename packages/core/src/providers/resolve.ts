@@ -260,7 +260,8 @@ function resolveCommandOrRead(profile: OsProfile, ask: boolean, launcher: boolea
  */
 function atMajor(candidate: ExecutableCandidate, path: string, profile: OsProfile, ask: boolean): boolean | undefined {
   if (candidate.major === undefined) return true;
-  const major = majorAt(path, profile.update?.versionArgs ?? ['--version'], ask, wrapperChain(path));
+  // A wrapper may run any install of its name further down PATH: an update of any of them asks again.
+  const major = majorAt(path, profile.update?.versionArgs ?? ['--version'], ask, wrapperChain(path, true));
   return major === undefined ? undefined : major === candidate.major;
 }
 

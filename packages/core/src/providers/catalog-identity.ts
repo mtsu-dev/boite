@@ -107,17 +107,20 @@ export function modelSourceFiles(provider: ProviderDescriptor, accountEnv: Recor
 /**
  * Every file the agent's next start depends on: its launch files, every copy a
  * wrapper first on PATH (a launcher that caps or sandboxes agents) may run
- * behind it, installs past the first program included, for Codex the native binary npm's launcher starts behind such a wrapper,
+ * behind it, installs past the first program included, for Codex the native binary each npm launcher among them starts,
  * and for Muse the release record and binary its own launcher picks.
  */
 function programFiles(provider: ProviderDescriptor, command: ResolvedCommand): string[] {
-  const chain = wrapperChain(command.shown);
-  const behind = chain.at(-1) ?? command.shown;
-  const files = [...launchFiles(command), ...wrapperChain(command.shown, true)];
-  if (provider.protocol === 'muse') files.push(...museLaunchFiles(command.executable), ...museLaunchFiles(behind));
-  // The wrapper reaches npm's Codex launcher, which starts its native binary: an update may replace only that.
-  const native = provider.protocol === 'codex-appserver' && behind !== command.executable ? codexBehindLauncher(behind) : null;
-  if (native !== null) files.push(native);
+  const copies = wrapperChain(command.shown, true);
+  const files = [...launchFiles(command), ...copies];
+  if (provider.protocol === 'muse') files.push(...museLaunchFiles(command.executable), ...copies.flatMap(copy => museLaunchFiles(copy)));
+  // The wrapper may reach any of npm's Codex launchers, each of which starts its own native binary: an update may replace only that.
+  if (provider.protocol === 'codex-appserver') {
+    for (const copy of copies) {
+      const native = codexBehindLauncher(copy);
+      if (native !== null) files.push(native);
+    }
+  }
   return [...new Set(files)];
 }
 

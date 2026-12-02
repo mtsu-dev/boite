@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import type { OsProfile } from '@boite/contracts';
 import { openCode2Key } from '../src/providers/opencode.ts';
@@ -179,8 +179,10 @@ test.skipIf(process.platform === 'win32')('a wrapper first on PATH is asked agai
   const other = join(dir, 'other');
   mkdirSync(other);
   writeFileSync(join(other, 'agent'), 'not a script', { mode: 0o755 });
+  // A third one past that native build, which the wrapper may pick as well.
+  const third = program('third', 'agent 2.0.0');
   const path = process.env['PATH'];
-  process.env['PATH'] = [wrappers, join(dir, 'installed'), other, path].join(':');
+  process.env['PATH'] = [wrappers, join(dir, 'installed'), other, dirname(third), path].join(':');
   try {
     const state = host();
     const gated = profile({ kind: 'path', value: 'agent', major: 2 });
@@ -194,6 +196,11 @@ test.skipIf(process.platform === 'win32')('a wrapper first on PATH is asked agai
     expect(resolveCommand(gated)?.executable).toBe(wrapper);
     // Still asked through the wrapper, which is what runs.
     expect(state.runs).toEqual([wrapper, wrapper]);
+    // The wrapper may run the install past the native build instead: its update asks again too.
+    writeFileSync(third, '#!/bin/sh\necho "agent 3.0.0"\n');
+    expect(resolveCommand(gated)).toBeNull();
+    await versionsSettled();
+    expect(state.runs).toEqual([wrapper, wrapper, wrapper]);
   } finally {
     process.env['PATH'] = path;
   }

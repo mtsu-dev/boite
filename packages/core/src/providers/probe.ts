@@ -381,7 +381,10 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // refresh the change calls for. pi reads only part of its list then.
       let wholeList = heldForModel !== undefined && protocol !== 'pi';
       // The list this read replaces answers model checks while a read the agent moved under is read again, and after it fails.
+      // A pi list answers them only while pi's models.json is still the one it was read under.
+      const lastContext = protocol === 'pi' ? savedCatalogContext(core, providerId, accountId)?.key : undefined;
       const lastList = heldForModel ?? probedModelsOf(protocol, providerId, accountId);
+      const lastValid = protocol === 'pi' ? () => lastContext !== undefined && lastContext === savedCatalogContext(core, providerId, accountId)?.key : undefined;
       let heldOnMove = false;
       // A read whose program or configuration moved while the agent answered
       // is dropped and read once more, from a new process. A second move drops
@@ -411,7 +414,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
           // A read the account or the descriptors outdated meanwhile touches neither what replaced it nor the agent again.
           if (outdated()) throw refused('the provider or account changed during discovery; refresh models');
           discardProbes(protocol, providerId, accountId);
-          if (lastList !== null) { holdModels(providerId, accountId, lastList); heldOnMove = true; }
+          if (lastList !== null) { holdModels(providerId, accountId, lastList, lastValid); heldOnMove = true; }
           if (model !== undefined && protocol !== 'pi') wholeList = true;
           if (retry) {
             identity = identityOf(providerId, accountId);
