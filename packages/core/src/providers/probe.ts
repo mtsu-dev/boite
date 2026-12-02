@@ -219,11 +219,21 @@ export function registerProbeMethods(core: Core): ProviderProbe {
   const shown = new Map<string, RpcResult<'providers.probe'>['models']>();
   /** Accounts whose last read failed: their last list still answers until a read succeeds. */
   const failed = new Set<string>();
-  const forgetAnswered = (accountId?: AccountId): void => {
+  const forgetAnswered = (accountId?: AccountId, providerId?: ProviderId): void => {
     for (const map of [answered, nextReadAt, natives, readUnder, shown, failed]) {
-      for (const lane of map.keys()) if (accountId === undefined || (JSON.parse(lane) as string[])[1] === accountId) map.delete(lane);
+      for (const lane of map.keys()) {
+        const [laneProvider, laneAccount] = JSON.parse(lane) as string[];
+        if ((accountId === undefined || laneAccount === accountId) && (providerId === undefined || laneProvider === providerId)) map.delete(lane);
+      }
     }
   };
+  /** What a providers list announces about one provider that its lists depend on: its descriptor, its switch and the policy on it. */
+  const setupOf = (providerId: ProviderId): readonly unknown[] =>
+    [core.providers.get(providerId), core.providers.enabled(providerId), JSON.stringify(core.providers.policyBlock(providerId) ?? null)];
+  /** Each provider's setup at the last list announced. */
+  let announcedSetups = new Map<ProviderId, readonly unknown[]>();
+  const setupsNow = (ids: Iterable<ProviderId>): Map<ProviderId, readonly unknown[]> => new Map([...ids].map(id => [id, setupOf(id)]));
+  announcedSetups = setupsNow(core.providers.list().loaded.map(provider => provider.id));
   /** What the account's list would be read from now; null when the provider or the account is gone. */
   const identityOf = (providerId: ProviderId, accountId: AccountId): string | null => {
     const provider = core.providers.get(providerId);
@@ -485,12 +495,21 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       forgetAnswered();
       return;
     }
-    // The descriptors were re-read, so what an agent listed under the old ones
-    // says nothing about the new ones.
+    // Descriptors re-read, a switch or the policy changed: what an agent listed
+    // before says nothing now. A list announced for another provider, or only
+    // because a version read found something, leaves the others' lists: a
+    // change of an agent's own program or configuration shows in its identity.
     if (name === 'providers.updated') {
       revision++;
-      forgetProbes();
-      forgetAnswered();
+      const next = setupsNow((payload as RpcEvents['providers.updated']).loaded.map(provider => provider.id));
+      for (const id of new Set([...announcedSetups.keys(), ...next.keys()])) {
+        const before = announcedSetups.get(id);
+        const now = next.get(id) ?? [];
+        if (before !== undefined && before.length === now.length && before.every((part, index) => part === now[index])) continue;
+        forgetProbes({ providerId: id });
+        forgetAnswered(undefined, id);
+      }
+      announcedSetups = next;
       return;
     }
     // An account whose login or isolation changed may list other models.

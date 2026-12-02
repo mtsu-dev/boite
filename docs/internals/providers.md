@@ -1343,6 +1343,9 @@ a provider switch or a proxy change outdated is neither retried nor allowed to
 drop what replaced it; a providers list announced only because a version read
 found something, for this agent or another one updated meanwhile, leaves the
 read and its retry standing, since this agent's own change shows in its stamp.
+Such a list drops the cached lists only of a provider whose descriptor, switch
+or policy block changed; another agent's lists, and what a read published
+meanwhile, stay with their drivers.
 A list a
 sign-in left with the driver has no stamp: it answers the first look, and one
 refresh runs behind it. A thread's warm Codex or ACP host answers discovery

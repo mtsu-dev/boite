@@ -718,7 +718,7 @@ test('a read the account outdated while it ran is not read again over what repla
   expect(reads.get(account.id)).toBe(2);
 }));
 
-test("another agent's list announced while this one answers leaves its read published", () => withAgent(async ({ harness, client, reads, ask, hold }) => {
+test("another agent's list announced while this one answers, or after, leaves its read published and kept", () => withAgent(async ({ harness, client, program, reads, ask, hold, fail }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Read beside an update' });
   const published: ModelInfo[][] = [];
   client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models); });
@@ -733,6 +733,19 @@ test("another agent's list announced while this one answers leaves its read publ
   expect(await ask(account.id)).toEqual(first);
   await settle();
   expect(reads.get(account.id)).toBe(1);
+  // Announced after the read, it leaves what the driver kept: model checks accept the list just published.
+  const announce = () => harness.core.bus.emit('providers.updated', harness.core.providers.list());
+  announce();
+  expect(probedModelsOf('echo', 'echo', account.id)).toEqual(first);
+  expect(await ask(account.id)).toEqual(first);
+  // This agent updated: its version read announces the providers, the read behind the look fails, and the last list stays without another read.
+  fail(true);
+  writeFileSync(program, '#!/bin/sh\necho 2.0.0 # a broken release\n');
+  touchLater(program);
+  announce();
+  for (let i = 0; i < 3; i++) expect(await ask(account.id)).toEqual(first);
+  await settle();
+  expect(reads.get(account.id)).toBe(2);
 }));
 
 test.skipIf(windows)("pi's model sources are where pi reads them: its home shorthand, a file URL, the core's own variable and its default folder", async () => {
