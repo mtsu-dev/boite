@@ -6,7 +6,8 @@ import type { AgentLetter } from './coordination';
 import type { AccountId, MessageId, ProjectId, ProviderId, ThreadId, Timestamp, TurnId } from './ids';
 import type { AgentShape } from './imports';
 import type { JournalInspection, JournalInspectionCursor } from './journal-inspection';
-import type { Attachment, Message, MoveNotice, PendingMove, PreviewReference } from './messages';
+import type { Attachment, Message, MoveNotice, PendingMove } from './messages';
+import type { ThreadRewind } from './rewind';
 import type { ThreadMessageMatch } from './message-search';
 import type { OwnerThreadRequest } from './owner-thread';
 import type { PermissionRequest } from './permissions';
@@ -531,30 +532,6 @@ export interface Thread extends ThreadSummary {
 /** An opt-in opening reads requests and changes this socket's subscription in the same RPC. */
 export interface ThreadSnapshot extends Thread {
   opened?: { permissions?: PermissionRequest[]; questions?: QuestionRequest[] };
-}
-
-/** What `threads.rewind` answers: the thread after the cut and the removed message, ready for the composer. */
-export interface ThreadRewind {
-  /** As `threads.get` would answer now: the last page of what is left. */
-  thread: Thread;
-  /** What the user typed, without the page context a preview reference added to it. */
-  prompt: string;
-  /** The images and files the removed message carried, as `turns.start` takes them. */
-  attachments: Attachment[];
-  /** The page elements the removed message referred to, empty when none. */
-  previewReferences: PreviewReference[];
-  /**
-   * How the agent forgets the removed part. `native`: the driver resumes its
-   * own transcript at the cut. `seeded`: the next turn starts a fresh session
-   * carrying the kept history, as a change of account does.
-   */
-  session: 'native' | 'seeded';
-  /**
-   * File changes restored before the cut. Missing on older cores. `busy`:
-   * another turn was working in the same folder, so the files were left as
-   * they are and only the messages were rewound.
-   */
-  files?: { status: 'restored' | 'unchanged' | 'unavailable'; count: number; reason?: string; busy?: true };
 }
 
 /**
