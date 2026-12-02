@@ -456,8 +456,8 @@ export class AcpSession {
     } else judged = this.#costBaseline(turn);
     if (this.#stopBeforePrompt(turn)) return;
     this.#current = turn;
-    // A compaction that ended while this turn was being prepared: its first reading fills the meter at once.
-    if (this.#between?.pending === true) turn.awaitReading(this.#between.window);
+    // What the meter learned since the last turn: a window read there, or a compaction this turn's first reading answers.
+    if (this.#between !== null) turn.followBetween(this.#between);
     this.#last = turn;
     this.#between = null;
     let response: PromptResponse;

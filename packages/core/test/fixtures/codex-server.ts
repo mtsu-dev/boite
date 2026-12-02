@@ -849,22 +849,27 @@ function handle(method: string, raw: unknown): unknown {
       // `CODEX_FAKE_COMPACT=silent` sends no reading inside the item; `summary`
       // sends only the summary request's own reading; `cold` sends that one
       // alone, with no reading before it; `billed-zero` sends a reading shaped
-      // like the recount whose cumulative total grew.
+      // like the recount whose cumulative total grew; `billed-zero-twice` sends
+      // that notification again; `billed-zero-new-turn` sends the reading before
+      // it under an earlier turn.
       const mode = process.env['CODEX_FAKE_COMPACT'];
       setTimeout(() => {
         const item = { id: 'compact-item', type: 'contextCompaction' };
         const before = { inputTokens: 90000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 95000 };
         notify('turn/started', { threadId, turn: turnRecord(compactId, 'inProgress') });
-        if (mode !== 'cold') notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: before } });
+        const beforeTurn = mode === 'billed-zero-new-turn' ? 'codex-fake-earlier' : compactId;
+        if (mode !== 'cold') notify('thread/tokenUsage/updated', { threadId, turnId: beforeTurn, tokenUsage: { modelContextWindow: 200000, total: before, last: before } });
         notify('item/started', { threadId, turnId: compactId, item });
         if (mode === 'summary' || mode === 'cold') {
           const summary = { inputTokens: 95000, cachedInputTokens: 0, outputTokens: 3000, totalTokens: 98000 };
           const total = { inputTokens: 185000, cachedInputTokens: 0, outputTokens: 8000, totalTokens: 193000 };
           notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total, last: summary } });
-        } else if (mode === 'billed-zero') {
+        } else if (mode?.startsWith('billed-zero')) {
           // Shaped like the recount, but the thread's total grew: a request was billed, so it is no recount.
           const total = { ...before, inputTokens: 122000, totalTokens: 127000 };
-          notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } } });
+          const billed = { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } } };
+          notify('thread/tokenUsage/updated', billed);
+          if (mode === 'billed-zero-twice') notify('thread/tokenUsage/updated', billed);
         } else if (mode !== 'silent') {
           notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } } });
         }

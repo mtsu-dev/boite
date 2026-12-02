@@ -1751,6 +1751,15 @@ describe('acp driver', () => {
     expect(context()).toMatchObject({ tokens: 0, window: 400 });
   });
 
+  test('a window read between turns is the one a compaction keeps before the next turn reads', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[usage] [idle-window]');
+    writeFileSync(`${logFile}.later`, 'ready');
+    await waitFor(() => fakeLog().includes('window-noted'));
+    await runTurn(client, threadId, '[compact-first]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, window: 400, pending: true });
+  });
+
   test("the session's running cost is split into what each turn added", async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
     const costs: number[] = [];

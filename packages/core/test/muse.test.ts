@@ -631,10 +631,13 @@ describe('muse driver', () => {
   });
 
   test('a completed compaction item sent again as a later revision draws no second divider and keeps the measure', async () => {
-    const { client, threadId } = await startThread();
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
     const readings = recordReadings(client, threadId);
     expect((await runTurn(client, threadId, 'go [compact-revised]')).status).toBe('done');
     expect(readings).toEqual(['pending', 32000]);
+    // The same item again, while the next turn of the warm host runs.
+    expect((await runTurn(client, threadId, 'go [revise-earlier]')).status).toBe('done');
+    expect(readings.lastIndexOf('pending')).toBe(0);
     const thread = await client.call('threads.get', { threadId });
     expect(thread.context).toMatchObject({ tokens: 32000, window: 200000 });
     expect(thread.messages.flatMap((message) => message.parts).filter((part) => part.type === 'compaction')).toHaveLength(1);

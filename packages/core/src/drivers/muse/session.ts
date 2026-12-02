@@ -656,6 +656,8 @@ export class MuseSession {
     const terminal = item.status !== undefined && item.status !== 'inProgress';
 
     if (item.kind === 'compaction') {
+      // An earlier turn's item (the map is cleared at each turn's end) was drawn there; a manual compaction carries no turn.
+      if (item.turnId !== undefined && item.turnId !== null && turn.turnId !== null && item.turnId !== turn.turnId) return;
       // A completed item sent again (a later revision) is the same compaction: one divider, and the meter measured since stays.
       if (seen?.ended === true) return;
       this.#items.set(item.itemId, { kind: item.kind, revision, ended: terminal });

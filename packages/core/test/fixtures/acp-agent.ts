@@ -79,7 +79,7 @@ import type {
   Usage,
 } from '@agentclientprotocol/sdk/unstable';
 
-const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|usage-held|late-usage|idle-compact|idle-window|fail-compact|child-usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
+const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|compact-first|usage-held|late-usage|idle-compact|idle-window|fail-compact|child-usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
 /** `[mode-switch <id>]`: the agent changes mode on its own before it answers. */
 const MODE_SWITCH = /\[mode-switch ([\w-]+)\]/g;
 const CHUNKS = 3;
@@ -96,6 +96,7 @@ type Directive =
   | 'usage'
   | 'compact-usage'
   | 'compact-quiet'
+  | 'compact-first'
   | 'usage-held'
   | 'late-usage'
   | 'idle-compact'
@@ -637,6 +638,10 @@ const app = agent({ name: 'acp-fake' })
           await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
           await send({ sessionUpdate: 'compaction_update', compactionId: 'quiet-compaction', status: 'in_progress' });
           await send({ sessionUpdate: 'compaction_update', compactionId: 'quiet-compaction', status: 'completed' });
+          break;
+        case 'compact-first':
+          // A compaction before the turn's first reading, and none after it.
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'first-compaction', status: 'completed' });
           break;
         case 'late-usage':
         case 'idle-compact': {

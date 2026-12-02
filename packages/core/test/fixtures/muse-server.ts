@@ -19,13 +19,14 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { instructionsOf } from './history.ts';
 
 const DIRECTIVE =
-  /\[(agents|command|approve|edit|edit-out|edit-link|thought|foreign|usage|quota|tasks|slow|steer|crash|input|auth|server-request|close-idle|compact-revised)\]/g;
+  /\[(agents|command|approve|edit|edit-out|edit-link|thought|foreign|usage|quota|tasks|slow|steer|crash|input|auth|server-request|close-idle|compact-revised|revise-earlier)\]/g;
 const CHUNKS = 3;
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Directive =
   | 'agents'
   | 'compact-revised'
+  | 'revise-earlier'
   | 'command'
   | 'approve'
   | 'edit'
@@ -51,6 +52,8 @@ let sessionId = '';
 let modelId = 'muse-spark-1.3';
 let approvalMode = 'promptUnmatched';
 let itemCounter = 0;
+/** The last completed compaction item, which `revise-earlier` sends again in a later turn. */
+let lastCompaction: Record<string, unknown> | null = null;
 let turnsRun = 0;
 let nextServerId = 1;
 /** Set by `[close-idle]`: the session is unloaded, `turn/start` is refused until `session/resume`. */
@@ -252,8 +255,13 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         notify('item/completed', { item: done });
         notify('session/contextUsage', { usedTokens: 32000, windowTokens: 200000 });
         notify('item/updated', { item: { ...done, revision: 3 } });
+        lastCompaction = done;
         break;
       }
+      case 'revise-earlier':
+        // The previous turn's compaction item, sent again as a later revision while this turn runs.
+        if (lastCompaction) notify('item/updated', { item: { ...lastCompaction, revision: 4 } });
+        break;
       case 'command': {
         const itemId = nextItemId();
         notify('item/started', { item: toolItem(itemId, turnId, 1, 'inProgress') });

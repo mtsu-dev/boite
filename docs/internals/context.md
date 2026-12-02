@@ -67,7 +67,8 @@ turn end. ACP agents draw no divider: a completed `compaction_update` marks the
 meter pending once per `compactionId` in the session, so a later patch of the
 same compaction (its summary) leaves a newer reading in place. Between turns, a
 completed compaction and the reading after it move the meter the same way, a
-reading there sets the window a later compaction keeps, and a subagent
+reading there sets the window a later compaction keeps (between turns or in
+the next turn before its first reading), and a subagent
 session's `usage_update` never does. A compaction that ends after a failed
 prompt but before its turn settles empties that turn's reading, so the settle
 does not write the old count back; one that ends while the next turn is being
@@ -78,8 +79,8 @@ middle of a turn, and only a reading taken after the copy's cut can size it.
 | Agent | Right after a compaction | Then |
 |---|---|---|
 | Claude | `post_tokens` of `compact_boundary`, else pending; the result does not bring the old count back | the next request's `usage`, written at once, from the stream's `message_start` or the `assistant` message, whichever comes first |
-| Codex | the recount Codex sends inside the `contextCompaction` item (`recompute_token_usage`: every component of `last` is 0, only `totalTokens` holds the estimate, and the thread's cumulative `total` did not grow); pending when none came, since a request's usage there is the summary request, the old context | the next `thread/tokenUsage/updated` of a turn begun after the compaction; a late one from an earlier turn, or the summary request's inside the compaction, is billed only |
-| Muse Code | `tokensAfter` of the completed item, else pending; the same item sent again as a later revision draws nothing and moves nothing | the next `session/contextUsage` |
+| Codex | the recount Codex sends inside the `contextCompaction` item (`recompute_token_usage`: every component of `last` is 0, only `totalTokens` holds the estimate, and the thread's cumulative `total` equals the last notification's, which was not itself shaped like a recount, so the same billed notification sent again is still no recount); pending when none came, since a request's usage there is the summary request, the old context | the next `thread/tokenUsage/updated` of a turn begun after the compaction; a late one from an earlier turn, or the summary request's inside the compaction, is billed only |
+| Muse Code | `tokensAfter` of the completed item, else pending; the same item sent again as a later revision, or an earlier turn's item, draws nothing and moves nothing | the next `session/contextUsage` |
 | pi | `estimatedTokensAfter` of `compaction_end` or the `compact` response; pending for a copy Boite's extension swapped in, which carries no estimate | the first assistant answer's usage after an automatic compaction (input, output and both cache counts), or after any cut that left the meter pending, in that turn or the next; then `get_session_stats` at the turn's end, which also replaces a manual compact's estimate |
 | OpenCode 2 | pending at `session.compaction.ended`, in a run or between runs | the next `session.step.ended` tokens, written at once |
 | ACP (Antigravity, Grok, other agents) | pending at a completed `compaction_update` | the next `usage_update`, written at once |

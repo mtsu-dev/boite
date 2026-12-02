@@ -144,6 +144,8 @@ export class AcpTurn extends TurnParts {
    * earlier one, until the next reading: the window the meter keeps.
    */
   #compactedWindow: number | null | undefined = undefined;
+  /** The window the meter knew between turns, which the thread's last write may not hold yet. */
+  #knownWindow: number | null = null;
   /** Compactions this session already ended, shared by its turns: a later patch of one ends nothing. */
   endedCompactions = new Set<string>();
   /**
@@ -253,20 +255,26 @@ export class AcpTurn extends TurnParts {
    */
   noteContext(used: number, size: number): void {
     if (!Number.isFinite(used) || used < 0) return;
-    this.contextUse = { tokens: used, window: Number.isFinite(size) && size > 0 ? size : this.#compactedWindow ?? null };
+    this.contextUse = { tokens: used, window: Number.isFinite(size) && size > 0 ? size : this.#compactedWindow ?? this.#knownWindow ?? null };
     if (this.#compactedWindow === undefined) return;
     this.#compactedWindow = undefined;
     this.ctx.context(this.contextUse);
   }
 
-  /** The meter went pending before this turn's prompt: its first reading is written at once. */
-  awaitReading(window: number | null): void {
-    if (this.contextUse === null) this.#compactedWindow ??= window;
+  /**
+   * What the meter learned between the previous turn and this prompt: the
+   * window a reading there named, and, when a compaction left it pending,
+   * that this turn's first reading is written at once.
+   */
+  followBetween(between: Pick<BetweenTurns, 'window' | 'pending'>): void {
+    if (this.contextUse !== null) return;
+    this.#knownWindow = between.window;
+    if (between.pending) this.#compactedWindow ??= between.window;
   }
 
   /** The meter as this turn left it, for a compaction or a reading the agent sends once no turn runs. */
   betweenTurns(): BetweenTurns {
-    const window = this.contextUse?.window ?? this.#compactedWindow ?? this.ctx.thread.context?.window ?? null;
+    const window = this.contextUse?.window ?? this.#compactedWindow ?? this.#knownWindow ?? this.ctx.thread.context?.window ?? null;
     return { write: this.ctx.context, window, pending: this.contextUse === null && this.#compactedWindow !== undefined };
   }
 
@@ -276,7 +284,7 @@ export class AcpTurn extends TurnParts {
    * next reading, written as soon as it comes.
    */
   compacted(): void {
-    this.#compactedWindow = this.contextUse?.window ?? this.ctx.thread.context?.window ?? null;
+    this.#compactedWindow = this.contextUse?.window ?? this.#knownWindow ?? this.ctx.thread.context?.window ?? null;
     this.contextUse = null;
     this.ctx.context({ tokens: 0, window: this.#compactedWindow, pending: true });
   }
