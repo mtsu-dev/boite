@@ -884,9 +884,34 @@ describe('group links', () => {
     expect(tickets).toHaveBeenCalledTimes(2);
   });
 
-  it.each([['a refused ticket', 1], ['a probe nothing answered', 2]] as const)('keeps the wait after %s of a member whose group nobody answering speaks for a while', async (miss, tries) => {
-    let now = 1_000_000;
+  it.each(['while it answers', 'once it answers again after a while'] as const)('tries at once a member whose admission the group dropped, let in again before a member stopped listing the old one %s', async (seen) => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const tickets = vi.fn(async () => { throw new Error('refused'); });
+    storeOf(a).client!.call = tickets;
+    const { workspace: ws } = workspace([a, elsewhere()]);
+    const links = new GroupLinks(ws, { reach: async (addresses) => addresses[0] ?? null, secure: () => false });
+    await links.reconcile();
+    await settle();
+    expect(tickets).toHaveBeenCalledTimes(1);
+    // The drop of that admission is heard; the member answering lists the next one at once.
+    removeBrought('http://100.64.0.2:1', { coreId: 'b', groupId: 'grp' }, 1);
+    const again = group('a', [members[0]!, { ...members[1]!, epoch: 2 }]);
+    if (seen === 'while it answers') storeOf(a).group = again;
+    else await quietThenBack(links, a, again);
+    await links.reconcile();
+    await settle();
+    expect(tickets).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['a refused ticket', 1, 1], ['a probe nothing answered', 2, 1],
+    // A mark of an earlier admission speaks for that one only: the one let in since keeps its offline age.
+    ['a probe nothing answered, its admission before this one dropped', 2, 2],
+  ] as const)('keeps the wait after %s of a member whose group nobody answering speaks for a while', async (miss, tries, epoch) => {
+    let now = 1_000_000;
+    const roster = [members[0]!, { ...members[1]!, epoch }];
+    if (epoch === 2) removeBrought('http://100.64.0.2:1', { coreId: 'b', groupId: 'grp' }, 1);
+    const a = machine('http://10.0.0.1:1', { group: group('a', roster) });
     const tickets = vi.fn(async () => { throw new Error('refused'); });
     storeOf(a).client!.call = tickets;
     const { workspace: ws } = workspace([a, elsewhere()]);
@@ -897,7 +922,7 @@ describe('group links', () => {
     const attempts = () => (miss === 'a refused ticket' ? tickets.mock.calls.length : reach.mock.calls.filter(([addresses]) => addresses.includes('http://100.64.0.2:1')).length);
     expect(attempts()).toBe(1);
     // 30 seconds on, with the same roster again: a probe that missed is due, a refused ticket waits its minute.
-    await quietThenBack(links, a, group('a', members));
+    await quietThenBack(links, a, group('a', roster));
     now += 30_000;
     await links.reconcile();
     await settle();
@@ -907,6 +932,8 @@ describe('group links', () => {
   it.each([
     ['while it answers', 'answers'], ['while it answers', 'answers nothing'],
     ['once it answers again after a while', 'answers'], ['once it answers again after a while', 'answers nothing'],
+    // Dropped by the group, though the member that answers lists the next admission before it stopped listing that one.
+    ['by its drop', 'answers'], ['by its drop', 'answers nothing'],
   ] as const)('a probe of an admission that left the roster %s, which then %s once the member is let in again, keeps nothing of it and tries the new one at once', async (seen, answer) => {
     const url = 'http://100.64.0.2:1';
     const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [url])]) });
@@ -916,7 +943,8 @@ describe('group links', () => {
     const links = new GroupLinks(ws, { reach, secure: () => false });
     void links.reconcile();
     await settle();
-    if (seen === 'while it answers') {
+    if (seen === 'by its drop') removeBrought(url, { coreId: 'b', groupId: 'grp' }, 1);
+    else if (seen === 'while it answers') {
       storeOf(a).group = group('a', [members[0]!]);
       await links.reconcile();
     } else await quietThenBack(links, a, group('a', [members[0]!]));

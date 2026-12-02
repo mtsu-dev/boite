@@ -75,7 +75,7 @@ export class GroupLinks {
   #wakes = new Map<string, ReturnType<typeof setTimeout>>();
   #started = 0;
   /** Per core id, the routes the last pass saw it at: a change brings the wait back to a minute. */
-  #routes = new Map<string, { key: string; groupId: string }>();
+  #routes = new Map<string, { key: string; groupId: string; epoch?: number }>();
   #movedAt = new Map<string, number>();
   #running = new Set<string>();
   /**
@@ -448,17 +448,17 @@ export class GroupLinks {
 
     const starting: (Wanted & { upgrade?: Machine })[] = [];
     for (const coreId of Object.keys(this.states)) if (!wanted.has(coreId) && !this.#running.has(coreId)) delete this.states[coreId];
-    for (const [coreId, { groupId }] of this.#routes) {
+    for (const [coreId, { groupId, epoch }] of this.#routes) {
       const witnesses = anchors.filter((anchor) => anchor.store.group?.id === groupId);
-      if (wanted.has(coreId)) continue;
+      // The group dropped the admission tracked here and its mark stands: that one left, whoever lists it or a later one.
+      const dropped = isMemberDropped(groupId, coreId, epoch) && !this.#outlived(memberDroppedAt(groupId, coreId));
+      if (wanted.has(coreId) && !dropped) continue;
       // Nobody of its group answers: out of sight, not gone. Its group and its waits stand, asleep, until one speaks for it.
-      if (witnesses.length === 0 && !isMemberDropped(groupId, coreId)) { this.#cancelWake(coreId); continue; }
-      this.#routes.delete(coreId);
-      this.#unreached.delete(coreId);
-      this.#directMiss.delete(coreId);
+      if (witnesses.length === 0 && !dropped) { this.#cancelWake(coreId); continue; }
+      for (const state of [this.#routes, this.#unreached, this.#directMiss]) state.delete(coreId);
       this.#cancelWake(coreId);
       // A machine of its group that answers no longer lists it: it left, and its waits go with it.
-      if (witnesses.some((anchor) => !anchor.store.group!.cores.some((listed) => listed.coreId === coreId))) this.#forget(coreId);
+      if (dropped || witnesses.some((anchor) => !anchor.store.group!.cores.some((listed) => listed.coreId === coreId))) this.#forget(coreId);
     }
     const heard = this.#hearMembers(informed, wanted);
     for (const [coreId, want] of wanted) {
@@ -470,7 +470,7 @@ export class GroupLinks {
         this.#failures.delete(coreId);
         this.#wakeOffline(coreId, 'follow');
       }
-      this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id });
+      this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id, epoch: want.core.epoch });
       // Back in sight before its turn: the wake put to sleep while nobody spoke for it is set again, from the same attempt.
       const at = this.#attempts.get(coreId), since = this.#unreached.get(coreId);
       if (at !== undefined && (since !== undefined || this.#directMiss.has(coreId)) && !this.#wakes.has(coreId) && !this.#running.has(coreId) && !this.#due(coreId)) this.#wake(coreId, at, since ?? at);
