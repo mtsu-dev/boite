@@ -365,3 +365,31 @@ test('a rewind of a failed prompt keeps a loss whose line stays in the kept hist
   expect(t.prompts.at(-1)).not.toContain('"nightly build"');
   expect(t.owed()).toBe(false);
 });
+
+test('retrying the latest prompt that crashed carries its lost work into the retry', async () => {
+  const t = await open([undefined, (ctx, done) => {
+    ctx.backgroundLost?.(['watch CI']);
+    done.resolve({ status: 'error', sessionId: 'native-1', usage: null, error: 'process exited' });
+  }]);
+  expect((await t.run('start the build monitor')).status).toBe('done');
+  const failed = await t.run('check test results');
+  expect(failed.status).toBe('error');
+  const prompt = h.core.journal.listMessages(t.threadId).find(message => message.turnId === failed.id && message.role === 'user')!;
+  const truncated = t.client.next('message.truncated', event => event.messageId === prompt.id, 2500);
+  const observed: string[] = [];
+  t.client.on('message.truncated', event => { if (event.messageId === prompt.id) observed.push('cut'); });
+  t.client.on('message.started', message => {
+    if (message.role === 'system' && message.parts.some(part => part.type === 'text' && part.text === LINE)) observed.push('notice');
+  });
+  await t.client.call('threads.rewind', { threadId: t.threadId, messageId: prompt.id });
+  await truncated;
+  expect(t.owed()).toBe(true);
+  expect(observed).toEqual(['cut', 'notice']);
+  const history = h.core.journal.listMessages(t.threadId).filter(message =>
+    message.role === 'system' && message.parts.some(part => part.type === 'text' && part.text === LINE));
+  expect(history).toHaveLength(1);
+  expect(history[0]?.turnId).not.toBe(failed.id);
+  expect((await t.run('check test results')).status).toBe('done');
+  expect(t.prompts.at(-1)).toContain(LINE);
+  expect(t.owed()).toBe(false);
+});

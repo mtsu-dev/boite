@@ -23,6 +23,7 @@
  */
 import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import { EXIT_GRACE_MS, settleWithin } from '../exit.ts';
 
 const NATIVE_ID = /^[A-Za-z0-9-]{1,64}$/;
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -176,6 +177,16 @@ export async function readDetachedWork(home: string, session: string, launches: 
     atWork.push(text(record['name']) ? `${record['name']} (${child})` : child);
   }
   return { launched, atWork };
+}
+
+/** Recheck the inbox for results written after the last poll, within the same grace as the stdio drain. */
+export async function refreshDetachedOnExit(home: string, session: string, launches: ReadonlySet<string>, lastKnown: string[]): Promise<string[]> {
+  let atWork = lastKnown;
+  await settleWithin(EXIT_GRACE_MS, readDetachedWork(home, session, launches).then(work => {
+    // An unreadable or missing snapshot cannot disprove the last successful read.
+    if (work.launched > 0) atWork = work.atWork;
+  }, () => undefined));
+  return atWork;
 }
 
 /**

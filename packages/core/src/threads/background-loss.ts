@@ -1,4 +1,4 @@
-import type { ThreadId } from '@boite/contracts';
+import type { ThreadId, TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { NativeScheduledJob } from '../drivers/types.ts';
 import { messageOf } from '../errors.ts';
@@ -20,6 +20,7 @@ function shortName(name: string): string {
 interface LostBatch {
   id: string;
   line: string;
+  interruptedTurnId?: TurnId;
 }
 
 export interface BackgroundLossNotice {
@@ -63,8 +64,9 @@ export class BackgroundLosses {
     const line = `Background work did not finish before the agent process exited: ${names.map(name => JSON.stringify(name)).join(', ')}.`;
     // The batch shares its transcript line's id: a rewind that cuts the line drops the batch with it.
     const id = newId('msg_');
+    const batch: LostBatch = { id, line, ...(turn.status === 'running' ? { interruptedTurnId: turn.id } : {}) };
     core.bus.afterCommit(() => core.journal.db.transaction(() => {
-      core.journal.setSetting(KEY + threadId, [...this.#pending(threadId), { id, line }]);
+      core.journal.setSetting(KEY + threadId, [...this.#pending(threadId), batch]);
       threads.noteSystem(threadId, turn.id, line, line, 'thread.background.lost', id);
     })());
     // One recovery per ordinary prompt: a loss after it, its own included, waits for the next prompt, so a crash loop cannot feed itself.
@@ -145,11 +147,18 @@ export class BackgroundLosses {
    * Inside a rewind's transaction, once the cut messages are gone: a batch
    * whose line went with them goes too, and one still shown stays owed. A
    * batch recorded before it shared its line's id cannot be placed, so it goes.
+   * Retrying the latest failed prompt keeps notices from its process crash
+   * and moves their lines to the preceding turn that remains in the thread.
    * The user took the thread back: the next prompt carries what stays, and the
    * wake goes once the rewind commits.
    */
-  forgetCut(threadId: ThreadId): void {
-    this.#keep(threadId, batch => this.core.journal.getMessage(batch.id)?.threadId === threadId);
+  forgetCut(threadId: ThreadId, retry?: { failed: TurnId; previous: TurnId }): void {
+    this.#keep(threadId, batch => {
+      if (this.core.journal.getMessage(batch.id)?.threadId === threadId) return true;
+      if (retry === undefined || batch.interruptedTurnId !== retry.failed) return false;
+      this.threads.noteSystem(threadId, retry.previous, batch.line, batch.line, 'thread.background.lost', batch.id);
+      return true;
+    });
     this.core.bus.whenCommitted(() => this.cancelWake(threadId));
   }
 

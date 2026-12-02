@@ -3,6 +3,7 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { AUTO_CONTINUE } from '../src/threads/auto-continue.ts';
 import { SessionTasks } from '../src/drivers/claude/tasks.ts';
 import type { SessionContext } from '../src/drivers/types.ts';
+import type { SpawnedChild } from '../src/procs.ts';
 import { waitFor } from './harness.ts';
 import {
   answerEach,
@@ -28,6 +29,60 @@ afterEach(() => {
 });
 
 describe('claude driver: questions and background work', () => {
+  test('a prompt sent during Claude CLI exit drainage uses a fresh process and carries its lost work', async () => {
+    const client = await harness.connect();
+    const threadId = await claudeThread(client);
+    const sessionId = 'sess-draining-crash';
+    const exited = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    let child: SpawnedChild | undefined;
+    scripted((fake, options) => {
+      if (queries.length > 1) return;
+      const spawned = options.spawnClaudeCodeProcess!({
+        command: process.execPath,
+        args: ['-e', "process.stdin.once('data', () => process.exit(3)); process.stdin.resume()"],
+        env: { ...process.env },
+        signal: new AbortController().signal,
+      }) as SpawnedChild;
+      child = spawned;
+      const emit = spawned.emit.bind(spawned);
+      spawned.emit = ((event: string | symbol, ...args: unknown[]) => {
+        if (event !== 'close') return emit(event, ...args);
+        void closed.promise.then(() => emit(event, ...args));
+        return true;
+      }) as SpawnedChild['emit'];
+      spawned.once('exit', () => {
+        fake.exitError = 'Claude Code process exited with code 3';
+        fake.end();
+        exited.resolve();
+      });
+    }, (fake, prompt, index) => {
+      if (prompt.endsWith('start work')) {
+        fake.emit(init(sessionId));
+        fake.emit(sdk({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId,
+          tasks: [{ task_id: 'monitor', task_type: 'monitor', description: 'Watch the test build' }] }));
+        fake.emit(success(sessionId));
+      } else answerEach(sessionId)(fake, prompt, index);
+    });
+
+    expect(await runTurn(client, threadId, 'start work')).toBe('done');
+    child!.stdin.write('exit');
+    await exited.promise;
+    const started = client.next('turn.started', turn => turn.threadId === threadId, 2500);
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 2500);
+    try {
+      await client.call('turns.start', { threadId, prompt: 'continue manually' });
+      await started;
+      // The SDK received exit before this turn started. Its stderr still has
+      // time to drain while the core arrives at prompt composition.
+      await Bun.sleep(100);
+    } finally { closed.resolve(); }
+    expect((await finished).status).toBe('done');
+    expect(calls.map(call => call.prompts.length)).toEqual([1, 1]);
+    expect(calls[1]?.prompts[0]).toContain('Background work did not finish before the agent process exited: "Watch the test build".');
+    expect(harness.core.threads.backgroundLosses.owed(threadId)).toBe(false);
+  });
+
   test.each(['wake crashes', 'Stop cancels the wake'])('%s leaves the notice for the next successful prompt', async (scenario) => {
     const client = await harness.connect();
     const threadId = await claudeThread(client);

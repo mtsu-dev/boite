@@ -586,7 +586,6 @@ export class PiSession {
   #endTurn(turn: PiTurn, drop: boolean): void {
     turn.settle();
     this.#turns.end();
-    // A process that exited on its own reports the work it lost before it is let go; a Stop still ends it at once.
     const exiting = turn.isStopped ? null : this.exiting();
     if (exiting !== null) { this.#closing = true; afterReport(exiting, () => this.#drop()); return; }
     if (drop || this.#closing || this.#retention.idleMs(this.warmMs) <= 0) {
@@ -707,7 +706,6 @@ export class PiSession {
 
   #watch(child: SpawnedChild, ctx: SessionContext, peer: PiPeer): void {
     this.#exitReport = afterProcessExit(child, () => { if (this.#child === child) this.#background.processExited(this.#current?.ctx ?? ctx, this.#current?.isStopped === true); });
-    // Refuse warm reuse immediately, without interrupting stdout drainage.
     child.stdin.once('close', () => { if (this.#child === child) this.#closing = true; });
     let closed = (): void => undefined;
     this.#processClosed = new Promise<void>(resolve => { closed = resolve; });

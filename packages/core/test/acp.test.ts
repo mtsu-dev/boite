@@ -1438,8 +1438,14 @@ const LATE_FRAME_MS = 100;
  * Hold the next agent process's stdout open past its exit and inject the `async-child` completion.
  * A grandchild inheriting the pipe delivered that frame on Linux, but the Windows runner never saw it.
  * `afterExit` runs once the exit is seen and the real pipe ended, while the driver still waits for the held one.
+ * `late` replaces the injected frames, given the session and the last `session/prompt` request's id.
  */
-function completeAfterExit(h: TestCore, threadId: string, afterExit: () => Promise<unknown> = async () => undefined): void {
+function completeAfterExit(
+  h: TestCore,
+  threadId: string,
+  afterExit: () => Promise<unknown> = async () => undefined,
+  late?: (sessionId: string | null, promptId: unknown) => object[],
+): void {
   const procs = h.core.procs;
   const launch = procs.spawnChild;
   procs.spawnChild = (scope, cmd, args, opts) => {
@@ -1454,11 +1460,20 @@ function completeAfterExit(h: TestCore, threadId: string, afterExit: () => Promi
       sessionId ??= /"sessionId":"([^"]+)"/.exec(chunk.toString())?.[1] ?? null;
     });
     real.pipe(held, { end: false });
+    let promptId: unknown = null;
+    const write = child.stdin.write.bind(child.stdin) as (chunk: unknown, ...rest: unknown[]) => boolean;
+    child.stdin.write = ((chunk: unknown, ...rest: unknown[]) => {
+      for (const line of String(chunk instanceof Uint8Array ? Buffer.from(chunk) : chunk).split('\n')) {
+        if (line.includes('"session/prompt"')) promptId = (JSON.parse(line) as { id: unknown }).id;
+      }
+      return write(chunk, ...rest);
+    }) as typeof child.stdin.write;
     const exited = new Promise(resolve => child.once('exit', resolve));
     const drained = new Promise(resolve => real.once('end', resolve));
     void Promise.all([exited, drained]).then(afterExit).then(() => setTimeout(() => {
-      const frame = { jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'async-child', status: 'completed' } } };
-      held.end(`${JSON.stringify(frame)}\n`);
+      const frames = late?.(sessionId, promptId)
+        ?? [{ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'async-child', status: 'completed' } } }];
+      held.end(frames.map(frame => `${JSON.stringify(frame)}\n`).join(''));
     }, LATE_FRAME_MS));
     // A child closes once all its stdio closed, the held stdout included.
     const emit = child.emit.bind(child);
@@ -1534,6 +1549,27 @@ test('an ACP process dying during its prompt reports the background work its las
   const carried = reply.indexOf('Watch the build');
   expect(carried).toBeGreaterThan(-1);
   expect(reply.indexOf('User request:')).toBeGreaterThan(carried);
+});
+
+test('a cold ACP prompt answered after its process exited keeps draining for a tool that starts after the answer', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await client.call('threads.subscribe', { threadId });
+  const lost = (text: string) => text.startsWith('Background work did not finish');
+  const notices: string[] = [];
+  client.on('message.started', (message) => {
+    if (message.threadId !== threadId || message.role !== 'system') return;
+    for (const part of message.parts) if (part.type === 'text' && lost(part.text)) notices.push(part.text);
+  });
+  // Both tools are pending at the exit; the answer, then one tool's start, come from the still open stdout.
+  completeAfterExit(harness!, threadId, undefined, (sessionId, promptId) => [
+    { jsonrpc: '2.0', id: promptId, result: { stopReason: 'end_turn' } },
+    { jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'late-child', status: 'in_progress' } } },
+  ]);
+  const done = await (await startTurn(client, threadId, '[pending-work][crash]', 20_000)).finished;
+  expect(done.status).toBe('done');
+  await waitFor(() => notices.length > 0, 4_000);
+  await Bun.sleep(200);
+  expect(notices).toEqual(['Background work did not finish before the agent process exited: "Start after the answer".']);
 });
 
 /** Everything the core logged on this connection, as `<level> <message>` lines. */

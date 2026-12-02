@@ -536,7 +536,6 @@ export class CodexSession {
     this.#drop();
   }
 
-  /** Usage drain and a Stop of the active turn end the process on purpose. */
   #reportLoss(ctx: SessionContext | null): void {
     const work = this.#background.take();
     if (this.#drainingUsage || this.#current?.isStopped === true) return;

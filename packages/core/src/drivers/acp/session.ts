@@ -10,14 +10,13 @@ import type { Attachment, PermissionMode, ProviderId, ModelInfo, TurnId } from '
 import { nativeImage } from '../../attachments.ts';
 import { messageOf, refused } from '../../errors.ts';
 import type { SpawnedChild } from '../../procs.ts';
-import { profileFor } from '../../providers/resolve.ts';
 import { stderrLines } from '../lines.ts';
 import { exitSentence, exitWithin, settleWithin } from '../exit.ts';
 import { IdleTimer } from '../idle-timer.ts';
 import { SessionTurns } from '../session-turns.ts';
 import type { LiveTurnSettings, ProbeContext, ProbeFilter, SessionContext } from '../types.ts';
 import { OpenCommands } from './commands.ts';
-import { readDetachedWork, readPendingReply } from './detached.ts';
+import { readDetachedWork, readPendingReply, refreshDetachedOnExit } from './detached.ts';
 import { ModelRefused, SessionControls } from './controls.ts';
 import { failureText, loadRefusal, LoadRefused, rpcReason, rpcRefusal } from './load.ts';
 import { AGENT_OWN_MODEL, agentModelsOf } from './models.ts';
@@ -41,11 +40,6 @@ import { isAntigravity } from '../antigravity.ts';
 const GLOG_INFO = /^I\d{4} \d{2}:\d{2}:\d{2}\.\d+\s/;
 /** How long an agent gets to answer `session/cancel` before its process is closed. */
 const STOP_GRACE_MS = 3_000;
-/**
- * A turn held for Antigravity's detached children reads the agent's records
- * this often, and ends once they all reported, no reply is owed and the
- * session said nothing for `DETACHED_QUIET_MS`.
- */
 const DETACHED_POLL_MS = 1_000;
 const DETACHED_QUIET_MS = 3_000;
 
@@ -632,7 +626,8 @@ export class AcpSession {
     // A command the prompt left running keeps the process: closing it would
     // end the command, which Stop on the idle thread does when asked.
     const outlived = !drop && !this.#closing && this.#commands.promote(turn.ctx, turn.antigravity);
-    const dropping = drop || this.#closing || (!outlived && this.#retention.idleMs(this.#warmMs) <= 0);
+    // Let an unexpected exit drain its last frames before idle expiry closes the session.
+    const dropping = drop || this.#closing || (!outlived && !this.#diedAlone && this.#retention.idleMs(this.#warmMs) <= 0);
     turn.settle();
     this.#turns.end();
     if (dropping) {
@@ -762,15 +757,18 @@ export class AcpSession {
    * report lost: the loss is read once that reader ended or `EXIT_GRACE_MS` passed, then the session drops.
    */
   async #drain(code: number | null, closed: Promise<void>): Promise<void> {
-    const detached = this.#detached; // the turn holding for detached children stops polling now
+    const detached = this.#geminiHome !== null && this.#sessionId !== null && this.#holding !== null
+      ? refreshDetachedOnExit(this.#geminiHome, this.#sessionId, this.#holding.toolCallIds(), this.#detached)
+      : this.#detached;
     const connection = this.#connection;
     await settleWithin(EXIT_GRACE_MS, connection instanceof OpenCodeConnection ? connection.ended : closed);
     await new Promise(resolve => setTimeout(resolve, 0)); // what the reader's last tick handed over
+    const workers = await detached;
     if (this.#ended) return;
     // A Stop or a close asked for before or during the wait ended it on purpose.
     if (!this.#closing && this.#active?.isStopped !== true) {
       const work = connection instanceof OpenCodeConnection ? connection.lostWork() : this.#commands.lost();
-      this.#ctx?.backgroundLost?.([...work, ...detached]);
+      this.#ctx?.backgroundLost?.([...work, ...workers]);
     }
     this.#drop(this.#exitSentence(code), this.#exitSentence(code, true));
   }
@@ -894,27 +892,4 @@ export class AcpSession {
     }
     drawUpdate(turn, update, params.sessionId);
   }
-}
-
-/**
- * What a session was started with and cannot be told to change. A turn that
- * differs on any of it needs its own. The model and the effort are deliberately
- * not in here: ACP changes them in place with `session/set_config_option`, and
- * Grok with `session/set_model`, so a warm session follows the thread. Neither
- * is the permission mode for an agent that takes it as a `session/set_mode`; it
- * is in here for Grok alone, whose mode is a command line option, so a change
- * there drops the process the way it does for Codex.
- */
-export function sessionKey(ctx: SessionContext): string {
-  return JSON.stringify({
-    mcp: ctx.thread.contextMode?.mcp === false ? false : ctx.mcpRevision,
-    protection: ctx.protectedExecution?.fingerprint ?? null,
-    permissionMode: isGrok(ctx.provider) ? ctx.thread.permissionMode : null,
-    cwd: ctx.thread.cwd,
-    contextMode: ctx.thread.contextMode,
-    launch: profileFor(ctx.provider),
-    accountId: ctx.account.id,
-    providerId: ctx.provider.id,
-    env: ctx.accountEnv,
-  });
 }

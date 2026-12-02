@@ -1,7 +1,7 @@
 import type { SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import { acpSteeringKind, type AccountId, type ModelInfo, type ProviderDescriptor, type ProviderId, type ThreadId } from '@boite/contracts';
 import { agentModelsOf, modelsFrom, plainObject } from './acp/models.ts';
-import { AcpSession, sessionKey, type AcpMemory } from './acp/session.ts';
+import { AcpSession, type AcpMemory } from './acp/session.ts';
 import { forgetCompaction, forgetFolder, forgetThreadResolution, type CompactionPlace } from './acp/opencode-compaction.ts';
 import { readModels, withModelEffort, type ProbeEntry } from './acp/probe.ts';
 import { isGrok, MINUTE_MS, type AcpDeps } from './acp/protocol.ts';
@@ -9,6 +9,7 @@ import { AcpTurn } from './acp/turn.ts';
 import type { Driver, LiveTurnSettings, ProbeContext, ProbeFilter, ProbeResult, SessionContext, TurnContext, TurnHandle } from './types.ts';
 import { noteWarmSession } from './driver-log.ts';
 import { ThreadSessions } from './thread-sessions.ts';
+import { sessionKey } from './acp/transport.ts';
 
 /**
  * One ACP agent process per thread, kept between turns the way the Claude one is.

@@ -48,6 +48,7 @@
  * - `[internal]` in a prompt: `session/prompt` fails the way the SDK maps any
  *   agent failure, -32603 "Internal error" with the reason in `data.details`.
  * - `[crash]` in a prompt: exit 3 mid-prompt.
+ * - `[pending-work]`: two explicit background tools announced `pending`, `late-child` and `unstarted-child`.
  * - `[late-start]` after `[background-work]`: once `<ACP_FAKE_LOG>.late-start` exists, the prompt having
  *   answered, `unstarted-child` reports `in_progress` with its id alone, then `late start sent` is logged.
  *
@@ -82,7 +83,7 @@ import type {
   Usage,
 } from '@agentclientprotocol/sdk/unstable';
 
-const DIRECTIVE = /\[(agents|background-work|late-start|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|compact-first|usage-held|usage-nosize|late-usage|idle-compact|idle-window|fail-compact|child-usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
+const DIRECTIVE = /\[(agents|background-work|pending-work|late-start|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|compact-first|usage-held|usage-nosize|late-usage|idle-compact|idle-window|fail-compact|child-usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
 /** `[mode-switch <id>]`: the agent changes mode on its own before it answers. */
 const MODE_SWITCH = /\[mode-switch ([\w-]+)\]/g;
 const CHUNKS = 3;
@@ -90,6 +91,7 @@ const CHUNKS = 3;
 type Directive =
   | 'agents'
   | 'background-work'
+  | 'pending-work'
   | 'late-start'
   | 'tool'
   | 'documents'
@@ -633,6 +635,10 @@ const app = agent({ name: 'acp-fake' })
           await send({ sessionUpdate: 'tool_call', toolCallId: 'unstarted-child', title: 'Never started', kind: 'other', status: 'pending', rawInput: { background: true } });
           break;
         }
+        case 'pending-work':
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'late-child', title: 'Start after the answer', kind: 'other', status: 'pending', rawInput: { background: true } });
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'unstarted-child', title: 'Never started', kind: 'other', status: 'pending', rawInput: { background: true } });
+          break;
         case 'late-start': {
           const gate = `${process.env['ACP_FAKE_LOG']}.late-start`;
           void (async () => {
