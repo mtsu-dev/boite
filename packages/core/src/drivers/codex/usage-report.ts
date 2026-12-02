@@ -6,6 +6,8 @@ import type { CodexTurn } from './turn.ts';
 
 /** A terminal turn update does not mark the end of its usage notifications. */
 const USAGE_DRAIN_MS = 250;
+/** Totals kept to recognise token info sent again: a few turns' worth of notifications. */
+const SEEN_TOTALS = 32;
 
 interface Tally {
   usageCounts: CodexTokenCounts | null;
@@ -20,6 +22,11 @@ interface Tally {
  */
 function recountShape(last: CodexTokenUsage): boolean {
   return (last.totalTokens ?? 0) > 0 && !last.inputTokens && !last.cachedInputTokens && !last.outputTokens && !last.cacheWriteInputTokens;
+}
+
+/** One number for a cumulative total: every request billed moves it. */
+function billedOf(counts: CodexTokenCounts): number {
+  return counts.input + counts.cached + counts.cacheWrite + counts.output;
 }
 
 function sameCounts(a: CodexTokenCounts | null, b: CodexTokenCounts): boolean {
@@ -40,6 +47,11 @@ export class CodexUsageReports {
   #cutAt: number | null = null;
   /** The size before the last cut Codex did not count: until a reading is taken, Codex sending that reading again is no measure. */
   #cutBefore: number | null = null;
+  /**
+   * The last cumulative totals seen (`billedOf`), newest last: token info whose total is one of them billed no
+   * request since, so Codex sent an old reading again.
+   */
+  #seenTotals: number[] = [];
   /** The thread's cumulative total at the last notification that carried one, whatever its turn. */
   #previousTotal: CodexTokenCounts | null = null;
   /** The last notification shaped like a recount that billed a request: sent again, it is still no recount. */
@@ -68,7 +80,7 @@ export class CodexUsageReports {
   }
 
   /** The item completed: its sizes, after the cut null when Codex counted nothing, so the meter shows pending. */
-  compactionEnded(turn: CodexTurn): { preTokens: number | null; postTokens: number | null } {
+  compactionEnded(turn: CodexTurn, report?: ((use: Omit<ContextUse, 'at'>) => void) | null): { preTokens: number | null; postTokens: number | null } {
     const before = turn.compaction ? turn.compaction.before : this.#before(turn);
     const sizes = { preTokens: before, postTokens: turn.compaction?.reading ?? null };
     turn.compaction = null;
@@ -76,6 +88,9 @@ export class CodexUsageReports {
     // Two cuts with no reading between: the old reading is still the one Codex may send again.
     this.#cutBefore = sizes.postTokens === null ? sizes.preTokens ?? this.#cutBefore : null;
     this.#cutAt = turn.ctx.turn.startedAt;
+    // The pending meter keeps the total Codex had billed, so a new process tells an old reading sent again from a new one.
+    const billed = sizes.postTokens === null ? this.#seenTotals.at(-1) : undefined;
+    if (billed !== undefined) report?.({ tokens: 0, window: null, pending: true, billed });
     return sizes;
   }
 
@@ -98,21 +113,28 @@ export class CodexUsageReports {
    * still bills that turn, but measured the old conversation: the meter skips it.
    */
   update(params: Record<string, unknown>, current: CodexTurn | null): Omit<ContextUse, 'at'> | null {
-    const { use, startedAt, recount, repeated } = this.#read(params, current);
+    // A new process on a thread still pending: the total Codex had billed when the cut ended is the reference.
+    const pending = current?.ctx.thread.context;
+    if (this.#seenTotals.length === 0 && this.#lastReading === undefined && pending?.pending === true && pending.billed !== undefined) this.#seenTotals.push(pending.billed);
+    const { use, startedAt, recount, newTotal } = this.#read(params, current);
     if (!use) return null;
     if (startedAt !== null && this.#cutAt !== null && startedAt < this.#cutAt) return null;
-    // Token info sent again billed no request: after a cut Codex did not count, its `last` is the old conversation's.
-    if (repeated && !recount && this.#lastReading === null) return null;
-    // So is the reading from before that cut sent again, also once a new process resumed the thread still pending.
-    // A request billed after the cut measures the compacted context, whatever its size.
-    if (!recount && use.tokens === this.#uncountedBefore(current)) return null;
+    const before = this.#uncountedBefore(current);
+    if (!recount && (this.#lastReading === null || before !== null)) {
+      // Until Codex measures a cut it did not count, token info whose total billed nothing since is an old reading sent again.
+      // A request billed after the cut measures the compacted context, whatever its size.
+      if (newTotal === false) return null;
+      // With no total to compare, an old reading is one not below the count before the cut; without any total, that count itself.
+      if (newTotal === null && before !== null && (use.hasTotal ? use.tokens >= before : use.tokens === before)) return null;
+    }
     if (current?.compaction) {
       // The summary request is billed above but measured the old context: the meter skips it.
       if (!recount) return null;
       current.compaction.reading = use.tokens;
     }
     this.#lastReading = use.tokens;
-    return use;
+    const { hasTotal: _, ...reading } = use;
+    return reading;
   }
 
   /**
@@ -122,9 +144,9 @@ export class CodexUsageReports {
    * request. A zero-shaped notification that billed one, sent again with
    * the same total and estimate, is still not a recount.
    */
-  #read(params: Record<string, unknown>, current: CodexTurn | null): { use: Omit<ContextUse, 'at'> | null; startedAt: number | null; recount: boolean; repeated: boolean } {
+  #read(params: Record<string, unknown>, current: CodexTurn | null): { use: (Omit<ContextUse, 'at'> & { hasTotal: boolean }) | null; startedAt: number | null; recount: boolean; newTotal: boolean | null } {
     const usage = params['tokenUsage'] as { total?: CodexTokenUsage; last?: CodexTokenUsage; modelContextWindow?: number } | undefined;
-    if (!usage?.last) return { use: null, startedAt: null, recount: false, repeated: false };
+    if (!usage?.last) return { use: null, startedAt: null, recount: false, newTotal: null };
     const { last, total } = usage;
     const turnId = typeof params['turnId'] === 'string' ? params['turnId'] : null;
     const turn = turnId !== null && turnId === current?.turnId ? current : null;
@@ -133,7 +155,10 @@ export class CodexUsageReports {
     const cumulative = total ? countsOf(total) : null;
     // A total that moved since the last notification billed a request; with nothing to compare, the shape alone tells.
     const billed = cumulative !== null && this.#previousTotal !== null && !sameCounts(this.#previousTotal, cumulative);
-    const unchanged = cumulative !== null && this.#previousTotal !== null && !billed;
+    const newTotal = cumulative === null || this.#seenTotals.length === 0 ? null : !this.#seenTotals.includes(billedOf(cumulative));
+    if (cumulative) {
+      this.#seenTotals = [...this.#seenTotals.filter(seen => seen !== billedOf(cumulative)), billedOf(cumulative)].slice(-SEEN_TOTALS);
+    }
     const estimate = last.totalTokens ?? 0;
     if (recountShape(last) && billed && cumulative) this.#billedZero = { total: cumulative, estimate };
     const repeated = cumulative !== null && this.#billedZero !== null && this.#billedZero.estimate === estimate && sameCounts(this.#billedZero.total, cumulative);
@@ -158,6 +183,6 @@ export class CodexUsageReports {
       ? { input: last.inputTokens - cache, cache, output: last.outputTokens } : undefined;
     const tokens = last.totalTokens ?? (breakdown ? breakdown.input + cache + breakdown.output : null);
     const startedAt = finished?.startedAt ?? null;
-    return { use: tokens === null ? null : { tokens, window: usage.modelContextWindow ?? null, ...(breakdown ? { breakdown } : {}) }, startedAt, recount, repeated: unchanged };
+    return { use: tokens === null ? null : { tokens, window: usage.modelContextWindow ?? null, ...(breakdown ? { breakdown } : {}), hasTotal: cumulative !== null }, startedAt, recount, newTotal };
   }
 }

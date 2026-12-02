@@ -1022,7 +1022,7 @@ describe('codex driver', () => {
     client.close();
   });
 
-  test.each([['warm', 5, 'silent'], ['resumed in a new process', 0, 'silent'], ['after a late reading of an earlier turn', 5, 'silent-late']] as const)('token info Codex sends again after an uncounted compaction does not bring the old count back (%s)', async (_, warmProcessMinutes, mode) => {
+  test.each([['warm', 5, 'silent'], ['resumed in a new process', 0, 'silent'], ['after a late reading of an earlier turn', 5, 'silent-late'], ['resumed after a billed summary', 0, 'summary']] as const)('token info Codex sends again after an uncounted compaction does not bring the old count back (%s)', async (_, warmProcessMinutes, mode) => {
     process.env['CODEX_FAKE_COMPACT'] = mode;
     const { client, threadId } = await startThread({ warmProcessMinutes });
     expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
@@ -1036,16 +1036,21 @@ describe('codex driver', () => {
     client.close();
   });
 
-  test.each([['warm', 5], ['resumed in a new process', 0]] as const)('a request billed after an uncounted compaction is measured even above the count before it (%s)', async (_, warmProcessMinutes) => {
+  test.each([
+    ['above that count, warm', 5, 'usage-big', 110000],
+    ['above that count, resumed in a new process', 0, 'usage-big', 110000],
+    ['equal to that count and naming no window, warm', 5, 'usage-same', 95000],
+    ['equal to that count and naming no window, resumed in a new process', 0, 'usage-same', 95000],
+  ] as const)('a request billed after an uncounted compaction is measured whatever the count before it (%s)', async (_, warmProcessMinutes, directive, tokens) => {
     process.env['CODEX_FAKE_COMPACT'] = 'silent';
     const { client, threadId } = await startThread({ warmProcessMinutes });
     expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
     const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
     await client.call('threads.compact', { threadId });
     expect((await compacted).status).toBe('done');
-    expect((await (await startTurn(client, threadId, '[usage-big]')).finished).status).toBe('done');
+    expect((await (await startTurn(client, threadId, `[${directive}]`)).finished).status).toBe('done');
     const context = (await client.call('threads.get', { threadId })).context;
-    expect(context).toMatchObject({ tokens: 110000 });
+    expect(context).toMatchObject({ tokens, window: 200000 });
     expect(context?.pending).toBeUndefined();
     client.close();
   });

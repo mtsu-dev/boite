@@ -180,13 +180,17 @@ export class AgentState {
       // A second cut with no reading between keeps the count from before the first.
       const before = use.before !== undefined && Number.isFinite(use.before) && use.before >= 0 ? Math.round(use.before)
         : thread.context?.pending === true ? thread.context.before : undefined;
-      if (thread.context?.pending === true && thread.context.window === window && thread.context.before === before) return;
-      saveThread(this.core, { ...thread, context: { tokens: 0, window, pending: true, ...(before !== undefined ? { before } : {}), at: Date.now() } }, 'thread.context');
+      const billed = use.billed !== undefined && Number.isFinite(use.billed) && use.billed >= 0 ? Math.round(use.billed)
+        : thread.context?.pending === true ? thread.context.billed : undefined;
+      if (thread.context?.pending === true && thread.context.window === window && thread.context.before === before && thread.context.billed === billed) return;
+      saveThread(this.core, { ...thread, context: { tokens: 0, window, pending: true, ...(before !== undefined ? { before } : {}), ...(billed !== undefined ? { billed } : {}), at: Date.now() } }, 'thread.context');
       return;
     }
     const tokens = Number.isFinite(use.tokens) && use.tokens >= 0 ? Math.round(use.tokens) : null;
     if (tokens === null) return;
-    const window = use.window !== null && Number.isFinite(use.window) && use.window > 0 ? Math.round(use.window) : null;
+    // The first reading after a cut keeps the window the pending meter had when the agent names none.
+    const window = use.window !== null && Number.isFinite(use.window) && use.window > 0 ? Math.round(use.window)
+      : thread.context?.pending === true ? thread.context.window : null;
     const breakdown = use.breakdown && Object.values(use.breakdown).every(n => Number.isFinite(n) && n >= 0)
       && Math.abs(use.breakdown.input + use.breakdown.cache + use.breakdown.output - tokens) <= 1 ? use.breakdown : undefined;
     saveThread(this.core, { ...thread, context: { tokens, window, ...(breakdown ? {breakdown} : {}), at: Date.now() } }, 'thread.context');

@@ -25,6 +25,12 @@ export interface ContextUse {
    * new process may send again before measuring the compacted one.
    */
   before?: number;
+  /**
+   * While pending, the agent's cumulative billed count when the cut ended, in
+   * the driver's own unit: a reading whose cumulative count is not above it
+   * billed no request since, so it is an old reading sent again.
+   */
+  billed?: number;
 }
 
 /** What the context holds as last measured, or null when nothing measured it (no reading, or one pending after a compaction). */

@@ -37,11 +37,11 @@ import { codexReplay, replayPause } from './replay.ts';
 
 /** The last token info a compaction sent, which `replay-last` sends again. */
 let lastTokenUsage: Record<string, unknown> | null = null;
-const DIRECTIVE = /\[(agents|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut|replay-last|usage-big)\]/g;
+const DIRECTIVE = /\[(agents|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut|replay-last|usage-big|usage-same)\]/g;
 const CHUNKS = 3;
 
 type Directive =
-  | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'replay-last' | 'usage-big' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
+  | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'replay-last' | 'usage-big' | 'usage-same' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
   | 'elicit' | 'elicit-url' | 'permissions' | 'time' | 'hook-block' | 'agents' | 'limits' | 'flood' | 'cut';
 
 let threadCounter = 0;
@@ -592,10 +592,15 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         notify('item/completed', { item: commandItem(itemId, 'completed', 'flood done'), threadId, turnId, completedAtMs: Date.now() });
         break;
       }
-      case 'usage-big': {
-        // One request billed after a cut whose reading is above the count before it (a large attachment).
-        const last = { inputTokens: 105000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 110000 };
-        notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { modelContextWindow: 200000, total: { inputTokens: 400000, cachedInputTokens: 0, outputTokens: 20000, totalTokens: 420000 }, last } });
+      case 'usage-big':
+      case 'usage-same': {
+        // One request billed after a cut whose reading is above the count before it (a large attachment), or
+        // exactly that count and naming no window.
+        const last = directive === 'usage-big'
+          ? { inputTokens: 105000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 110000 }
+          : { inputTokens: 90000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 95000 };
+        const total = { inputTokens: 400000, cachedInputTokens: 0, outputTokens: 20000, totalTokens: 420000 };
+        notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { modelContextWindow: directive === 'usage-big' ? 200000 : null, total, last } });
         break;
       }
       case 'replay-last':
@@ -880,7 +885,10 @@ function handle(method: string, raw: unknown): unknown {
         if (mode === 'summary' || mode === 'cold') {
           const summary = { inputTokens: 95000, cachedInputTokens: 0, outputTokens: 3000, totalTokens: 98000 };
           const total = { inputTokens: 185000, cachedInputTokens: 0, outputTokens: 8000, totalTokens: 193000 };
-          notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total, last: summary } });
+          // The summary request's reading is the last token info Codex keeps, and sends again.
+          lastTokenUsage = { modelContextWindow: 200000, total, last: summary };
+          if (process.env['CODEX_FAKE_LOG']) writeFileSync(`${process.env['CODEX_FAKE_LOG']}.last-usage`, JSON.stringify(lastTokenUsage));
+          notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: lastTokenUsage });
         } else if (mode?.startsWith('billed-zero')) {
           // Shaped like the recount, but the thread's total grew: a request was billed, so it is no recount.
           const total = { ...before, inputTokens: 122000, totalTokens: 127000 };

@@ -664,7 +664,7 @@ export class CodexSession {
         turn.ctx.reportProgress?.('thinking');
         return;
       case 'contextCompaction':
-        if (completed) turn.part(turn.takeIndex(), { type: 'compaction', trigger: turn.ctx.turn.execution?.operation === 'compact' ? 'manual' : 'auto', ...this.#usage.compactionEnded(turn) });
+        if (completed) turn.part(turn.takeIndex(), { type: 'compaction', trigger: turn.ctx.turn.execution?.operation === 'compact' ? 'manual' : 'auto', ...this.#usage.compactionEnded(turn, this.#contextSink) });
         else { this.#usage.compactionStarted(turn); turn.ctx.reportProgress?.('compacting'); }
         return;
       case 'agentMessage':
