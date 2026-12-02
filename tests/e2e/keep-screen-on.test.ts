@@ -201,10 +201,12 @@ test('a page of the chat opened full screen hides the conversation: the hold is 
 
     await owner.call('turns.start', { threadId: thread.id, prompt: 'Now the period [sleep:60000]' });
     await page.waitFor('window.__wake.held === 1');
+    await page.screenshot(join(ARTIFACTS, 'keep-screen-on-phone-working.png'));
     // The page takes the whole screen: the conversation is out of sight, the screen may sleep.
     await page.evaluate(`document.querySelector('${id('inline-view-expand')}').click()`);
     await page.waitFor(`document.querySelector('${id('inline-view-stage')}').matches(':popover-open')`);
     await page.waitFor('window.__wake.held === 0');
+    await page.screenshot(join(ARTIFACTS, 'keep-screen-on-phone-full-view.png'));
     // Closed with the turn still running: the conversation is back in sight, held again.
     await page.evaluate(`document.querySelector('${id('inline-view-collapse')}').click()`);
     await page.waitFor(`!document.querySelector('${id('inline-view-stage')}').matches(':popover-open')`);
