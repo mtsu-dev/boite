@@ -458,8 +458,8 @@ export class Workspace {
    * names: a failure writes no error under the add form, and a machine that
    * was only tried is not left in the list.
    */
-  /** `acceptTicketSession`: for a ticket, asked before its hello and as the hello hands the key, whether what it was issued for still stands (`Connection.attachEndpoint`). */
-  async add(endpoint: Endpoint, label?: string, quiet = false, acceptTicketSession?: () => boolean): Promise<boolean> {
+  /** `acceptTicketSession`: for a ticket, asked before its hello and as the hello hands the key (`spent`), whether what it was issued for still stands (`Connection.attachEndpoint`). */
+  async add(endpoint: Endpoint, label?: string, quiet = false, acceptTicketSession?: (spent: boolean) => boolean): Promise<boolean> {
     const lifecycle = this.#lifecycle;
     const identity = endpointIdentity(endpoint);
     const fail = (message: string): false => {
@@ -527,6 +527,9 @@ export class Workspace {
       delete existing.groupId;
       delete existing.epoch;
       forgetGroupOf(existing.id);
+    } else if (existing && endpoint.ticket !== undefined && endpoint.epoch !== undefined) {
+      // The key of another admission over the entry it reached: the entry says which, as the group reads it.
+      Object.assign(existing, { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch });
     }
     this.#rememberConnected(machine, endpoint, label, host);
     if (!quiet) this.error = null;
@@ -621,7 +624,9 @@ export class Workspace {
     for (const machine of this.machines) {
       const client = machine.store.client;
       if (!(client instanceof WsClient) || back?.remoteOnly === true && !client.remote || !this.groups.mayWake(machine)) continue;
-      void (back === undefined ? client.wake() : client.resume(back.away)).catch(() => undefined);
+      // Asked again before the hello, should the socket open late: the rosters may have moved meanwhile.
+      const admit = (): boolean => this.groups.mayWake(machine);
+      void (back === undefined ? client.wake(admit) : client.resume(back.away, admit)).catch(() => undefined);
     }
   }
 

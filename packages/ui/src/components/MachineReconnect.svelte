@@ -23,9 +23,11 @@
     busy = true;
     try {
       if (workspace.groups.reconnectProbing(store)) return;
-      const client = store.client;
-      if (store.connection === 'closed' || !(client instanceof WsClient)) await store.connect();
-      else await client.wake();
+      const client = store.client, machine = workspace.machines.find((entry) => entry.store === store);
+      // Asked again just before the hello, should the socket open late: a mark or a roster heard meanwhile refuses it as the press would have.
+      const admit = (): boolean => machine === undefined || workspace.groups.mayWake(machine);
+      if (store.connection === 'closed' || !(client instanceof WsClient)) await store.connect(admit);
+      else await client.wake(admit);
     } catch { /* The card keeps its state; the client retries on its own. */ }
     finally { busy = false; }
   }

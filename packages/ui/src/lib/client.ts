@@ -34,7 +34,8 @@ export interface FrameSocket {
 export interface Client {
   /** Opens the path `browser.remoteStream` answered, on the core this client talks to. Absent on a client that carries no such socket. */
   frames?(path: string): FrameSocket;
-  connect(): Promise<CoreInfo>;
+  /** `admit`: asked again just before the hello of the socket this opens, as `WsClient.resume` says; a client with no socket of its own may ignore it. */
+  connect(admit?: () => boolean): Promise<CoreInfo>;
   call<M extends RpcMethodName>(method: M, params: RpcParams<M>, options?: CallOptions): Promise<RpcResult<M>>;
   on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void;
   readonly state: ClientState;

@@ -535,6 +535,32 @@ describe('group links', () => {
   });
 
   it.each([
+    ['waking it', 'a drop mark of its admission'], ['waking it', 'a roster giving it another address'],
+    ['reconnecting it, closed', 'a drop mark of its admission'], ['reconnecting it, closed', 'a roster giving it another address'],
+  ] as const)('asks again just before the hello of a saved route it resumes, %s: %s heard while the socket opened refuses it', async (how, change) => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const b = machine('http://100.64.0.2:1', { connection: how === 'waking it' ? 'connecting' : 'closed' }, { coreId: 'b' });
+    // Closed, it still holds its key: Reconnect opens it again.
+    localStorage.setItem(ENVIRONMENTS_STORAGE_KEY, JSON.stringify([{ url: b.id, label: 'B', token: 'key', paired: true, coreId: 'b', groupId: 'grp' }]));
+    const client = new WsClient({ url: b.id, token: '' });
+    const wake = vi.spyOn(client, 'wake').mockResolvedValue();
+    const connect = vi.fn(async (_admit?: () => boolean) => undefined);
+    Object.assign(b.store, { client, connect });
+    const { workspace: ws } = workspace([a, b]);
+    const links = new GroupLinks(ws, { reach: async () => null, secure: () => false });
+    if (how === 'waking it') links.retry('b');
+    else await links.reconcile({ coreId: 'b', reconnect: b.store });
+    await settle();
+    const opened = how === 'waking it' ? wake : connect;
+    expect([wake.mock.calls.length, connect.mock.calls.length]).toEqual(how === 'waking it' ? [1, 0] : [0, 1]);
+    const admit = opened.mock.calls[0]![0]!;
+    expect(admit()).toBe(true);
+    if (change === 'a drop mark of its admission') setDropped(b.id, 1);
+    else storeOf(a).group = group('a', [members[0]!, core('b', ['https://b.example'])]);
+    expect(admit()).toBe(false);
+  });
+
+  it.each([
     ['its address', 'admission 1'], ['the member', 'admission 1'],
     ['its address', 'no admission written'], ['the member', 'no admission written'],
   ] as const)('wakes no saved route whose own admission another window drops, %s, during the pass, saved with %s, and reaches the member at its newer one', async (dropped, saved) => {
@@ -929,25 +955,36 @@ describe('group links', () => {
     expect(added.map((entry) => entry.endpoint.epoch)).toEqual([2]);
   });
 
-  it.each([
-    ['every member answering lists the next admission', [['http://100.64.0.2:1', 2]]],
+  const url2 = 'http://100.64.0.2:1';
+  it.each((['before the hello', 'as its key comes back'] as const).flatMap((when) => ([
+    ['every member answering lists the next admission', [[url2, 2]]],
     ['the next admission was heard, then every member went quiet', []],
-    ['the member gave that address up for another', [['http://100.64.0.3:1', 1]]]
-  ] as const)('refuses the ticket, and the key it brings, once %s before the hello, and reaches the member as it stands now', async (change, expected) => {
-    const url = 'http://100.64.0.2:1';
+    ['the member gave that address up for another', [['http://100.64.0.3:1', 1]]],
+    // What a pass heard last still holds once nobody answers: the key sent for the route given up stays refused.
+    ['the member gave that address up for another, heard, then every member went quiet', []],
+    ['the group dropped it', []],
+    // Nothing said against it: before the hello the ticket waits for a witness; once it was sent, the key it brought stands.
+    ['every member went quiet, nothing heard', when === 'before the hello' ? [] : [[url2, 1]]]
+  ] as const).map(([change, expected]) => [change, when, expected] as const)))('once %s %s, takes the key of a ticket only as the group then stands, and reaches the member as it stands now', async (change, when, expected) => {
+    const url = url2;
     const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [url])]) });
     const { stub, workspace: ws, added } = workspace([a]);
     const links = new GroupLinks(ws, { reach: async (addresses) => addresses[0] ?? null, secure: () => false });
-    // The ticket is here; the change comes before the machine's hello is sent or answered, and nothing passes in between.
-    stub.add.mockImplementation(async (endpoint: Endpoint, label?: string, quiet = false, accept?: () => boolean) => {
-      if (endpoint.epoch === 1 && endpoint.url === url) {
-        storeOf(a).group = group('a', [members[0]!, change.endsWith('another') ? core('b', ['http://100.64.0.3:1']) : core('b', [url], 2)]);
-        if (change.includes('quiet')) {
-          await links.reconcile();
-          storeOf(a).connection = 'closed';
-        }
-      }
-      if (accept?.() === false) return false;
+    let changed = false;
+    const happen = async (): Promise<void> => {
+      changed = true;
+      if (change === 'the group dropped it') { removeBrought(url, { coreId: 'b', groupId: 'grp' }, 1); return; }
+      if (change !== 'every member went quiet, nothing heard') storeOf(a).group = group('a', [members[0]!, change.includes('another') ? core('b', ['http://100.64.0.3:1']) : core('b', [url], 2)]);
+      if (change.includes('heard')) await links.reconcile();
+      if (change.includes('quiet')) storeOf(a).connection = 'closed';
+    };
+    // The ticket is here; the change comes before its hello is sent, or before its answer is taken, and nothing passes in between.
+    stub.add.mockImplementation(async (endpoint: Endpoint, label?: string, quiet = false, accept?: (spent: boolean) => boolean) => {
+      const first = !changed && endpoint.url === url && endpoint.epoch === 1;
+      if (first && when === 'before the hello') await happen();
+      if (accept?.(false) === false) return false;
+      if (first && when === 'as its key comes back') await happen();
+      if (accept?.(true) === false) return false;
       added.push({ endpoint, label, quiet });
       return true;
     });

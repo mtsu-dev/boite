@@ -169,7 +169,9 @@ timer stops while the page is hidden.
 On an app-triggered wake or resume, the workspace skips a saved group key
 when a drop mark or the current witness rosters refuse its route or admission.
 A page return can open a fresh socket even if the old one still appears ready,
-so the same check applies in that state.
+so the same check applies in that state. Explicit reconnects check the key
+again before sending the first hello, including on retries before a socket
+has become ready.
 
 A prompt whose socket went while it was being sent is not reported as an
 error at once. The failure carries `data.transport: 'dropped'`, the store waits

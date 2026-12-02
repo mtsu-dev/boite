@@ -526,9 +526,10 @@ more for the difference between two clocks. From then on
 the client holds one key per machine, as with pairing links, and the ticket is
 spent. The client checks that current rosters and removal marks still allow
 the ticket's admission and route before sending it and again before keeping
-the returned key. The desktop app of a member is vouched for as the machine itself and
-gets the owner role; a paired client keeps the role of its pairing and is
-listed in the roster as a device.
+the returned key. If the witnesses go quiet after the ticket is sent, the
+last routes that reconciliation saw still apply. The desktop app of a member
+is vouched for as the machine itself and gets the owner role. A paired client
+keeps the role of its pairing and is listed in the roster as a device.
 
 **What follows from the roster.**
 

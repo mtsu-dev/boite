@@ -145,7 +145,7 @@ export class Connection {
     await this.ctx.threads.unsubscribe();
   }
 
-  async connectEndpoint(endpoint: Endpoint, rememberActive = false, acceptTicketSession?: () => boolean): Promise<void> {
+  async connectEndpoint(endpoint: Endpoint, rememberActive = false, acceptTicketSession?: (spent: boolean) => boolean): Promise<void> {
     const s = this.ctx.store;
     s.closeDeviceInvite();
     this.attachEndpoint(endpoint, rememberActive, acceptTicketSession);
@@ -308,7 +308,7 @@ export class Connection {
   }
 
   /** `acceptTicketSession`: a ticket is sent, and its key kept, only while the admission and route it was issued for stand (`Workspace.add`). */
-  attachEndpoint(endpoint: Endpoint, rememberActive = true, acceptTicketSession?: () => boolean): void {
+  attachEndpoint(endpoint: Endpoint, rememberActive = true, acceptTicketSession?: (spent: boolean) => boolean): void {
     const url = endpoint.url;
     const repairing = this.pairingRequired && this.endpointUrl === url;
     this.ctx.store.machineId = endpoint.local ? 'local' : url;
@@ -347,7 +347,7 @@ export class Connection {
         return true;
       },
       ...(endpoint.grant === undefined ? {} : { grant: endpoint.grant }),
-      ...(endpoint.ticket === undefined ? {} : { ticket: endpoint.ticket, ...(acceptTicketSession === undefined ? {} : { acceptTicket: acceptTicketSession }) }),
+      ...(endpoint.ticket === undefined ? {} : { ticket: endpoint.ticket, ...(acceptTicketSession === undefined ? {} : { acceptTicket: () => acceptTicketSession(false) }) }),
       // Reached through another member: the key for that member, as it stands at each connection.
       ...(parseGroupRelayUrl(url) === null ? {} : { relay: () => relayKeyFor(url) }),
       paired,
@@ -359,7 +359,7 @@ export class Connection {
         key = session.token;
         if (this.ctx.client !== client) return;
         // The group dropped this machine, or let it in again, while its ticket was being exchanged: the key is refused, and the connection ends there.
-        if (endpoint.grant === undefined && (droppedSince(url, began, endpoint) || (endpoint.ticket !== undefined && acceptTicketSession?.() === false))) return false;
+        if (endpoint.grant === undefined && (droppedSince(url, began, endpoint) || (endpoint.ticket !== undefined && acceptTicketSession?.(true) === false))) return false;
         // A ticket leaves the machine the group's; a grant makes it the owner's.
         if (rememberActive) storeEndpoint({ url, token: session.token, paired: true, ...(endpoint.grant === undefined ? { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch } : {}) });
         this.environments = rememberSession(endpoint, session.token);
@@ -560,7 +560,8 @@ export class Connection {
     await this.#switchTo(local, true);
   }
 
-  async connect(): Promise<void> {
+  /** `admit`: asked again just before the hello of the socket this opens (`WsClient.resume`). */
+  async connect(admit?: () => boolean): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;
     if (!client) return;
@@ -570,7 +571,7 @@ export class Connection {
     if (client.state === 'closed' && await this.#followLocalCore(client) !== 'same') return;
     try {
       s.error = null;
-      const core = await client.connect();
+      const core = await client.connect(admit);
       if (!this.ctx.currentClient(client, generation)) return;
       this.core = core;
       // The primary machine's build decides which experiments exist; a client that reports no state says it here.

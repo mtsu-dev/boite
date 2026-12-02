@@ -307,6 +307,15 @@ test('a machine whose first hello fails gets its folds back once its transport c
   expect(store.isCollapsed('p-notes')).toBe(false);
 });
 
+test('Reconnect hands the question its caller asks before the hello on to the client it opens', async ({ createStore }) => {
+  const { store, client } = createStore();
+  store.attach(client);
+  const connect = vi.spyOn(client, 'connect');
+  const admit = () => true;
+  await store.connect(admit);
+  expect(connect).toHaveBeenCalledWith(admit);
+});
+
 test('changing a Store endpoint drops the previous machine updates, todos, resources, trace and folds', async ({ store, client }) => {
   const saved = Object.entries(localStorage);
   const replacement = new FakeClient({ delayMs: 0 });

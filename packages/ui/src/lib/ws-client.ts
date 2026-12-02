@@ -185,23 +185,22 @@ export class WsClient implements ObservableClient {
     };
   }
 
-  connect(): Promise<CoreInfo> {
+  connect(admit?: () => boolean): Promise<CoreInfo> {
     if (this.#state === 'ready' && this.#core) return Promise.resolve(this.#core);
     if (this.#opening) return this.#opening;
     this.#manuallyClosed = false;
-    return this.#startOpen();
+    return this.#startOpen(admit);
   }
 
   /**
-   * Back from hidden, back online, out of the back/forward cache or out of a
-   * system sleep; `away` is how long the page was gone, in ms. A mobile browser
-   * can keep a dead socket after sleep without firing close, but most of the
-   * time the socket is fine: it is probed first, and only a socket that stays
-   * silent is replaced, rejecting the calls it carried. Away `RACE_AFTER_HIDDEN_MS`
-   * or more, a remote socket is not waited on: a new one opens beside the probe
-   * and whichever answers first is kept (`#raceFor`).
+   * Back from hidden, back online, out of the back/forward cache or out of a system sleep; `away` is how long the page
+   * was gone, in ms. A mobile browser can keep a dead socket after sleep without firing close, but most of the time the
+   * socket is fine: it is probed first, and only a socket that stays silent is replaced, rejecting the calls it
+   * carried. Away `RACE_AFTER_HIDDEN_MS` or more, a remote socket is not waited on: a new one opens beside the probe
+   * and whichever answers first is kept (`#raceFor`). `admit` (here, `wake` and `connect`): asked again just before the
+   * hello of each socket until one is ready. A refusal closes that socket without a hello or a retry.
    */
-  async resume(away = 0): Promise<void> {
+  async resume(away = 0, admit?: () => boolean): Promise<void> {
     if (this.#manuallyClosed || this.#state === 'idle') return;
     // A one-time grant must finish its exchange before any connection replaces it.
     if ((this.#grant !== null || this.#ticket !== null) && this.#opening) { await this.#opening; return; }
@@ -210,7 +209,7 @@ export class WsClient implements ObservableClient {
     const socket = this.#socket;
     if (this.#state === 'ready' && socket !== null) {
       const race = this.#remote && away >= RACE_AFTER_HIDDEN_MS && this.#grant === null && this.#ticket === null;
-      if (race ? await this.#raceFor(socket) : await this.#probeSocket(socket, RESUME_PROBE_MS)) return;
+      if (race ? await this.#raceFor(socket, admit) : await this.#probeSocket(socket, RESUME_PROBE_MS)) return;
       // Closed meanwhile, or already replaced by a socket of its own.
       if (this.#manuallyClosed || (this.#socket !== null && this.#socket !== socket)) return;
     }
@@ -220,16 +219,16 @@ export class WsClient implements ObservableClient {
     // The failures before the page went away say nothing of the network it came back to:
     // the new socket gets the first deadline and backoff, not the 30 s and 10 s they climbed to.
     this.#attempt = 0;
-    await this.#startOpen();
+    await this.#startOpen(admit);
   }
 
   /**
    * The network changed: a client waiting out its backoff, or held back while
    * the browser was offline, tries now from the first deadline. One already
    * opening is left to finish on its socket, and a wake during it joins that
-   * attempt, so signals in a row never restart a slow handshake.
+   * attempt, so signals in a row never restart a slow handshake. `admit` as for `resume()`.
    */
-  async wake(): Promise<void> {
+  async wake(admit?: () => boolean): Promise<void> {
     if (this.#manuallyClosed || this.#state === 'idle' || this.#state === 'ready') return;
     if (this.#race !== null) { await this.#race.done; return; }
     if (this.#opening !== null) {
@@ -239,7 +238,7 @@ export class WsClient implements ObservableClient {
     if (this.#retryTimer !== null) clearTimeout(this.#retryTimer);
     this.#retryTimer = null;
     this.#attempt = 0;
-    await this.#startOpen();
+    await this.#startOpen(admit);
   }
 
   /**
@@ -263,7 +262,7 @@ export class WsClient implements ObservableClient {
    * that failed. The probe failed first: `old` goes now and the new socket,
    * still on its way, is the reconnect. True once the client needs nothing more.
    */
-  #raceFor(old: SocketLike): Promise<boolean> {
+  #raceFor(old: SocketLike, admit?: () => boolean): Promise<boolean> {
     // Frames on `old` since the race began: any of them proves it alive, at the very moment it lands.
     const heard = this.#framesReceived;
     let decided = false;
@@ -277,7 +276,7 @@ export class WsClient implements ObservableClient {
       },
       cancel: () => undefined
     };
-    const opening = this.#open(candidate);
+    const opening = this.#open(candidate, admit);
     const won = opening.then(() => true, () => false);
     const probe = this.#probeSocket(old, RESUME_PROBE_MS);
     const keepOld = (): boolean => {
@@ -311,8 +310,8 @@ export class WsClient implements ObservableClient {
     return done;
   }
 
-  #startOpen(): Promise<CoreInfo> {
-    const opening = this.#open();
+  #startOpen(admit?: () => boolean): Promise<CoreInfo> {
+    const opening = this.#open(null, admit);
     this.#opening = opening;
     void opening.finally(() => {
       if (this.#opening === opening) this.#opening = null;
@@ -440,7 +439,7 @@ export class WsClient implements ObservableClient {
    * only once its hello answered and `candidate.claim()` agrees (`#promote`).
    * Until then nothing it does reaches the client: a failure closes it quietly.
    */
-  #open(candidate: Candidate | null = null): Promise<CoreInfo> {
+  #open(candidate: Candidate | null = null, admit?: () => boolean): Promise<CoreInfo> {
     if (candidate === null) {
       this.#setState('connecting');
       this.#sentSinceFrame = 0;
@@ -453,7 +452,7 @@ export class WsClient implements ObservableClient {
     // A candidate opens on a network the page just came back to: the first deadline, as `resume()` gives.
     const deadline = this.#options.openDeadline(candidate === null ? this.#attempt : 0);
     return new Promise<CoreInfo>((resolve, reject) => {
-      let settled = false;
+      let settled = false, held = false;
       const timeout = setTimeout(() => {
         fail(`connection did not answer within ${deadline / 1000} seconds`);
         socket.close();
@@ -490,12 +489,12 @@ export class WsClient implements ObservableClient {
         this.#stopLiveness();
         this.#socket = null;
         fail(incompatible ? `core protocol version must be ${PROTOCOL_VERSION}` : reason);
-        if (this.#manuallyClosed || !this.#options.reconnect) {
+        if (this.#manuallyClosed || !this.#options.reconnect || held) {
           this.#setState('closed');
           return;
         }
         this.#setState('connecting');
-        this.#scheduleRetry(wasReady ? 'lost' : null);
+        this.#scheduleRetry(wasReady ? 'lost' : null, wasReady ? undefined : admit);
       };
       socket.onopen = () => {
         // The device key loads beside the socket: the hello waits for it, once.
@@ -517,10 +516,14 @@ export class WsClient implements ObservableClient {
         // No key left for the machine that carried it, or a ticket of an admission that ended, or for a route given up, since it was asked for.
         const refused = this.#relay !== null && relay === null ? 'this device is no longer paired with the machine that carried it there'
           : this.#ticket !== null && this.#acceptTicket?.() === false ? 'the machine left its group while it was being reached' : null;
-        if (refused !== null) {
-          if (aside()) { dropAside(refused); return; }
-          this.#manuallyClosed = true;
-          fail(refused);
+        // An explicit open whose route was given up while this socket opened (`admit`): it goes unheard, and schedules nothing.
+        const unwanted = refused === null && admit?.() === false;
+        if (refused !== null || unwanted) {
+          const reason = refused ?? 'the machine is no longer reached this way';
+          if (aside()) { dropAside(reason); return; }
+          held = unwanted;
+          this.#manuallyClosed ||= !unwanted;
+          fail(reason);
           socket.close();
           return;
         }
@@ -751,13 +754,11 @@ export class WsClient implements ObservableClient {
   }
 
   /**
-   * A probe's hello measures the clocks again, for a device that corrected
-   * its own on a live socket, back from sleep. Less than a second apart is
-   * round-trip noise, which would only make a counter skip. The middle of a
-   * trip is off by at most half of it: a sample no more precise than the
-   * offset it would replace counts only when the two ranges cannot meet, so
-   * slow hellos held behind an upload never swap one guess for another, while
-   * a clock set right still shows.
+   * A probe's hello measures the clocks again, for a device that corrected its own on a live socket, back from sleep.
+   * Less than a second apart is round-trip noise, which would only make a counter skip. The middle of a trip is off by
+   * at most half of it: a sample no more precise than the offset it would replace counts only when the two ranges
+   * cannot meet, so slow hellos held behind an upload never swap one guess for another, while a clock set right still
+   * shows.
    */
   #retime(now: number | undefined, sentAt: number): void {
     if (typeof now !== 'number') return;
@@ -836,21 +837,19 @@ export class WsClient implements ObservableClient {
   }
 
   /**
-   * `lost`: a socket that was ready closed; `probe`: one stopped answering.
-   * Either way the first retry goes almost at once: with no wait at all after
-   * a probe, which already waited its deadline, and `quickRetry` after a close,
-   * unless the socket closed within `STEADY_MS` of its hello: a host dropping
-   * in a loop waits the backoff, longer at each drop in a row. The attempt
-   * counts all the same, so a retry that fails waits `backoff(1)`. Offline too, the retries go on with their backoff: a browser
-   * that says offline is often wrong, and the 'online' event still calls
-   * `resume()` at once.
+   * `lost`: a socket that was ready closed; `probe`: one stopped answering. Either way the first retry goes almost at
+   * once: with no wait at all after a probe, which already waited its deadline, and `quickRetry` after a close, unless
+   * the socket closed within `STEADY_MS` of its hello: a host dropping in a loop waits the backoff, longer at each drop
+   * in a row. The attempt counts all the same, so a retry that fails waits `backoff(1)`. Offline too, the retries go on
+   * with their backoff: a browser that says offline is often wrong, and the 'online' event still calls `resume()` at
+   * once.
    */
-  #scheduleRetry(after: 'lost' | 'probe' | null = null): void {
+  #scheduleRetry(after: 'lost' | 'probe' | null = null, admit?: () => boolean): void {
     // A race's candidate is on its way: it is the retry, and the race opens another if it fails.
     if (this.#retryTimer !== null || this.#race !== null) return;
     if (after === 'probe') {
       this.#attempt += 1;
-      void this.#startOpen().catch(() => undefined);
+      void this.#startOpen(admit).catch(() => undefined);
       return;
     }
     let delay = this.#options.backoff(this.#attempt);
@@ -862,7 +861,7 @@ export class WsClient implements ObservableClient {
     this.#retryTimer = setTimeout(() => {
       this.#retryTimer = null;
       if (this.#manuallyClosed) return;
-      void this.#startOpen().catch(() => undefined);
+      void this.#startOpen(admit).catch(() => undefined);
     }, delay);
   }
 

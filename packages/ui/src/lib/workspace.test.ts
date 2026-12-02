@@ -173,9 +173,10 @@ test.each(['primary', 'secondary'] as const)('a %s pairing persists its reload e
   }
 });
 
-test.each(['stands', 'ends before the hello', 'ends as the hello answers'] as const)('a machine reached by a ticket keeps the key its hello hands only while what it was issued for stands: %s', async (when) => {
+test.each(['stands', 'stands, over the entry of the admission before', 'ends before the hello', 'ends as the hello answers'] as const)('a machine reached by a ticket keeps the key its hello hands only while what it was issued for stands: %s', async (when) => {
   const { w } = await setup();
-  const stands = when === 'stands';
+  const stands = when.startsWith('stands'), over = when.endsWith('before');
+  const member = { coreId: 'b'.repeat(64), groupId: 'grp' };
   const tickets: unknown[] = [];
   const url = 'https://member.test';
   const backend = new FakeClient({ delayMs: 0, coreName: 'Member' });
@@ -198,10 +199,13 @@ test.each(['stands', 'ends before the hello', 'ends as the hello answers'] as co
     close() { this.onclose?.({ code: 1000 }); }
   }
   vi.stubGlobal('WebSocket', TicketSocket);
+  // The machine was saved here under the admission before; the next one's key reaches the same entry.
+  const entry = { id: url, label: 'Member', store: new Store(), ...member, epoch: 1 };
+  if (over) w.machines = [...w.machines, entry];
   // Asked before the hello, then as it answers, after the ticket was spent: the admission or the route may have ended at either.
   const check = vi.fn(() => stands || when === 'ends as the hello answers' && check.mock.calls.length === 1);
   try {
-    const added = await w.add({ url, token: '', ticket: 'fixture-ticket', coreId: 'b'.repeat(64), groupId: 'grp', epoch: 1 }, 'Member', true, check);
+    const added = await w.add({ url, token: '', ticket: 'fixture-ticket', ...member, epoch: over ? 2 : 1 }, 'Member', true, check);
     // Refused, the key is written nowhere: neither the remembered machines nor the one the page opens on.
     if (!stands) expect(JSON.stringify({ ...localStorage })).not.toContain('fixture-key');
     expect(added).toBe(stands);
@@ -209,6 +213,8 @@ test.each(['stands', 'ends before the hello', 'ends as the hello answers'] as co
     expect(check).toHaveBeenCalled();
     // Ended before the hello, the ticket goes nowhere.
     expect(tickets).toEqual(when === 'ends before the hello' ? [] : ['fixture-ticket']);
+    // The entry says the admission its key is now of, as the group reads it.
+    if (over) expect(w.machines.find((machine) => machine.id === url)).toMatchObject({ ...member, epoch: 2 });
   } finally {
     w.close(); backend.close();
     vi.unstubAllGlobals();
@@ -1279,7 +1285,12 @@ test.each([
   const woken = (spies: ReturnType<typeof opened>) => (back === undefined ? spies.wake : spies.resume).mock.calls.length;
   expect([moved, dropped, byHand, unwitnessed, readmitted].map(woken)).toEqual([0, 0, 1, 1, 0]);
   // Away: a live socket is checked as after that long gone (`WsClient.resume`), no plain wake.
-  if (back !== undefined) expect(byHand.resume).toHaveBeenCalledWith(60_000);
+  if (back !== undefined) expect(byHand.resume).toHaveBeenCalledWith(60_000, expect.any(Function));
+  // Asked again as the socket it opens says hello, which may be late: a mark written meanwhile refuses it then.
+  const admit = (back === undefined ? unwitnessed.wake : unwitnessed.resume).mock.calls[0]?.find((arg) => typeof arg === 'function') as (() => boolean) | undefined;
+  expect(admit?.()).toBe(true);
+  endpoints.setDropped('http://100.64.0.6:1', 1);
+  expect(admit?.()).toBe(false);
   for (const { client } of [moved, dropped, byHand, unwitnessed, readmitted]) client.close();
 });
 

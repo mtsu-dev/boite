@@ -1106,6 +1106,62 @@ describe('WsClient', () => {
     expect(sockets).toHaveLength(1);
   });
 
+  test.each(['wake', 'resume', 'connect'] as const)('an explicit %s asks again just before its hello: refused by then, that socket goes unheard and nothing of its making sends another', async (how) => {
+    const sockets: FakeSocket[] = [];
+    let wait = 60_000;
+    const client = new WsClient({ url: 'http://192.0.2.1:8777', token: 'key', socketFactory: collect(sockets), backoff: () => wait });
+    // Waiting out its backoff, or closed: a Reconnect press opens it through `connect`.
+    if (how !== 'connect') {
+      void client.connect().catch(() => undefined);
+      take(sockets, 0).close(1006);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    let allowed = true;
+    const admit = vi.fn(() => allowed);
+    const opening = how === 'wake' ? client.wake(admit) : how === 'resume' ? client.resume(0, admit) : client.connect(admit);
+    // The group's rosters moved while the socket opened; a retry, were one scheduled, would go at once.
+    allowed = false;
+    wait = 0;
+    const late = take(sockets, sockets.length - 1), opened = sockets.length;
+    late.open();
+    await expect(opening).rejects.toThrow('no longer reached this way');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([late.sent, late.closed, client.state, sockets.length - opened, admit.mock.calls.length]).toEqual([[], true, 'closed', 0, 1]);
+    // A later open asks what its own caller asks: nothing here.
+    void client.connect().catch(() => undefined);
+    const next = take(sockets, opened);
+    next.open();
+    expect([next.frame(0).method, admit.mock.calls.length]).toEqual(['hello', 1]);
+    client.close();
+  });
+
+  test('the client\'s own retry, from a socket it lost by itself, still asks nothing and comes as it did', async () => {
+    const sockets: FakeSocket[] = [];
+    const client = new WsClient({ url: 'http://192.0.2.1:8777', token: 'key', socketFactory: collect(sockets), backoff: () => 0 });
+    void client.connect().catch(() => undefined);
+    take(sockets, 0).close(1006);
+    await vi.waitFor(() => expect(sockets).toHaveLength(2));
+    expect(client.state).toBe('connecting');
+    client.close();
+  });
+
+  test('a retry of an explicit open that failed before its hello still checks the route', async () => {
+    const { client, sockets } = withSockets('http://192.0.2.1:8777', 'key', 0);
+    let allowed = true;
+    try {
+      const opening = client.connect(() => allowed);
+      take(sockets, 0).close(1006);
+      await expect(opening).rejects.toThrow('connection closed');
+      allowed = false;
+      await vi.waitFor(() => expect(sockets).toHaveLength(2));
+      const retry = take(sockets, 1);
+      retry.open();
+      expect([retry.sent, retry.closed, client.state]).toEqual([[], true, 'closed']);
+    } finally {
+      client.close();
+    }
+  });
+
   test('a grant hello whose answer is lost is retried with the same grant and nonce', async () => {
     const sockets: FakeSocket[] = [];
     const stored: { id: string; token: string }[] = [];

@@ -6,6 +6,7 @@ import { workspace, type Machine } from '../lib/workspace.svelte';
 import { fill, strings } from '../lib/strings';
 import { closedFailure } from '../lib/rpc-error';
 import { confirm } from '../lib/confirm.svelte';
+import { setDropped } from '../lib/endpoint';
 import MachinesPage from './MachinesPage.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -24,14 +25,15 @@ afterEach(async () => {
   localStorage.clear();
 });
 
-async function setup(separate = false) {
+/** `routed`: each machine saved at the address its group's roster gives, as a real pairing is, rather than at its bare name. */
+async function setup(separate = false, routed = false) {
   const machines: Machine[] = [];
   for (const id of ['source', 'target']) {
     const store = new Store();
     store.attach(new FakeClient({ delayMs: 0, coreId: id, coreName: id, publicUrl: `https://${id}.test` }));
     await store.connect();
     stores.push(store);
-    machines.push({ id, label: id, store });
+    machines.push({ id: routed ? `https://${id}.test` : id, label: id, store });
   }
   workspace.machines = machines;
   workspace.active = machines[0]!.store;
@@ -184,12 +186,13 @@ test('each row says where its updates stand and one button checks every machine'
 });
 
 test('a machine that does not answer is grey and offers only its name, its icon and its removal', async () => {
-  const { target } = await setup();
-  const card = () => query('[data-machine-id="target"]');
+  const { target } = await setup(false, true);
+  const address = target.id;
+  const card = () => query(`[data-machine-id="${address}"]`);
   const has = (id: string) => card().querySelector(`[data-testid="${id}"]`) !== null;
   expect([has('machine-open'), has('machine-menu'), card().dataset.away]).toEqual([true, true, undefined]);
   // Online, its menu holds the group's two switches before its removal.
-  option('target', 'machine-remove');
+  option(address, 'machine-remove');
   expect([has('machine-group-threads-switch'), has('machine-group-bots-switch')]).toEqual([true, true]);
   // The screenshot's case: the first attempt timed out and the client keeps retrying behind the card.
   target.store.threads = target.store.threads.map(thread => ({ ...thread, status: 'idle' }));
@@ -199,16 +202,16 @@ test('a machine that does not answer is grey and offers only its name, its icon 
   flushSync();
   expect(card().dataset.away).toBe('offline');
   // The words a project card's head says, beside the same Reconnect.
-  expect(query('[data-machine-id="target"] [data-testid="machine-card-status"]').textContent).toBe(fill(strings.machines.offlineLine, { machine: query<HTMLInputElement>('[data-machine-id="target"] [data-testid="machine-rename"]').value }));
+  expect(query(`[data-machine-id="${address}"] [data-testid="machine-card-status"]`).textContent).toBe(fill(strings.machines.offlineLine, { machine: query<HTMLInputElement>(`[data-machine-id="${address}"] [data-testid="machine-rename"]`).value }));
   // Away, the menu keeps only the removal: the switches need the machine.
   expect([has('machine-open'), has('machine-rename'), has('machine-customize'), has('machine-remove'), has('machine-group-threads-switch')]).toEqual([false, true, true, true, false]);
   expect(card().querySelector('.error')).toBeNull();
   // The remedy sits beside the state, in words: one press tries now instead of at the next deadline.
-  expect([has('machine-reconnect'), query('[data-machine-id="target"] [data-testid="machine-reconnect"]').textContent]).toEqual([true, strings.connection.reconnect]);
+  expect([has('machine-reconnect'), query(`[data-machine-id="${address}"] [data-testid="machine-reconnect"]`).textContent]).toEqual([true, strings.connection.reconnect]);
   const retry = vi.spyOn(target.store, 'connect').mockResolvedValue();
-  query<HTMLButtonElement>('[data-machine-id="target"] [data-testid="machine-reconnect"]').click();
+  query<HTMLButtonElement>(`[data-machine-id="${address}"] [data-testid="machine-reconnect"]`).click();
   await vi.waitFor(() => expect(retry).toHaveBeenCalled());
-  option('target', 'machine-remove').click();
+  option(address, 'machine-remove').click();
   await vi.waitFor(() => expect(confirm.current?.title).toContain(target.label));
   confirm.answer(false);
   // A machine with a turn still running when it went away stays a warning, with its error.
@@ -224,6 +227,40 @@ test('a machine that does not answer is grey and offers only its name, its icon 
   target.store.connection = 'ready';
   flushSync();
   expect([has('machine-open'), has('machine-menu'), card().dataset.away, has('machine-reconnect')]).toEqual([true, true, undefined, false]);
+});
+
+test('Reconnect on a machine joined to the group at an address its roster does not give leaves it to the group, as a page return does', async () => {
+  // Saved at its bare name, the roster giving https://target.test: the migration's key is for an address nobody gives.
+  const { target } = await setup();
+  expect(workspace.machines.find((machine) => machine.id === 'target')).toMatchObject({ coreId: 'target' });
+  target.store.connection = 'connecting';
+  target.store.booted = true;
+  flushSync();
+  const connect = vi.spyOn(target.store, 'connect').mockResolvedValue(), retry = vi.spyOn(workspace.groups, 'retry');
+  query<HTMLButtonElement>('[data-machine-id="target"] [data-testid="machine-reconnect"]').click();
+  await vi.waitFor(() => expect(retry).toHaveBeenCalledWith('target'));
+  expect(connect).not.toHaveBeenCalled();
+});
+
+test.each([false, true])('Reconnect on a key the group brought, with no witness of its group here, keeps to the group\'s drop mark (marked: %s)', async (marked) => {
+  const { target } = await setup(true);
+  const entry = workspace.machines.find((machine) => machine.id === target.id)!;
+  Object.assign(entry, { coreId: 'far-member', groupId: 'far', epoch: 1 });
+  if (marked) setDropped(target.id, 1);
+  target.store.connection = 'connecting';
+  target.store.booted = true;
+  flushSync();
+  const connect = vi.spyOn(target.store, 'connect').mockResolvedValue(), retry = vi.spyOn(workspace.groups, 'retry');
+  query<HTMLButtonElement>('[data-machine-id="target"] [data-testid="machine-reconnect"]').click();
+  // Marked, the key is not woken: the group's pass lets it go. Unmarked and unwitnessed, the press tries it now.
+  await vi.waitFor(() => expect(marked ? retry : connect).toHaveBeenCalled());
+  expect((marked ? connect : retry).mock.calls).toEqual([]);
+  if (marked) return;
+  // Its socket may open late: the mark, written meanwhile, is read again just before the hello.
+  const admit = connect.mock.calls[0]![0]!;
+  expect(admit()).toBe(true);
+  setDropped(target.id, 1);
+  expect(admit()).toBe(false);
 });
 
 test('a thread that failed on a machine reads as that thread, and its button opens it', async () => {

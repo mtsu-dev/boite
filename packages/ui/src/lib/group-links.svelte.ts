@@ -70,8 +70,8 @@ export class GroupLinks {
   /** Per core id, the pass that tries an unreached member again, while `start` runs. */
   #wakes = new Map<string, ReturnType<typeof setTimeout>>();
   #started = 0;
-  /** Per core id, the routes the last pass saw it at: a change brings the wait back to a minute. */
-  #routes = new Map<string, { key: string; groupId: string }>();
+  /** Per core id, the routes the last pass saw it at (`urls`, kept while nobody answers): a change brings the wait back to a minute. */
+  #routes = new Map<string, { key: string; groupId: string; urls: string[] }>();
   /** The admission each member's last attempt was for: its waits are that one's, and end with its drop, or once every machine of its group answering lists a later one (`GroupCore.epoch`). */
   #admitted = new Map<string, { groupId: string; epoch: number }>();
   #movedAt = new Map<string, number>();
@@ -151,12 +151,12 @@ export class GroupLinks {
   /**
    * Reconnect on a member being looked for, or whose key another route that answered is fetching: true once handled here. Discovery reconnects one
    * looked for when it can run, the remembered machines added and a hand-paired machine of its group answering. Otherwise the saved client reconnects
-   * as usual (false), unless a drop mark or a roster known now refuses that route (one paired by hand, only while it is looked for): nothing then.
+   * as usual (false), unless a drop mark or a roster known now refuses that route: one the group brought is left to the pass, one paired by hand gets nothing while looked for.
    */
   reconnectProbing(store: Machine['store']): boolean {
     const machine = this.workspace.machines.find((entry) => entry.store === store);
-    // A saved key of an admission that ended: never woken, the pass lets it go and reaches the member's next admission.
-    if (machine !== undefined && this.#superseded(machine)) { this.retry(machine.coreId!); return true; }
+    // A key the group brought whose admission ended, or whose route a mark or a roster refuses: never woken, the pass reaches the member as it stands.
+    if (machine?.coreId !== undefined && !this.mayWake(machine)) { this.retry(machine.coreId); return true; }
     const coreId = machine === undefined ? undefined : GroupLinks.coreOf(machine);
     const looking = coreId !== undefined && (this.#unreached.has(coreId) || this.#probing.has(coreId));
     if (machine === undefined || coreId === undefined || !looking && !this.#running.has(coreId)) return false;
@@ -475,7 +475,7 @@ export class GroupLinks {
         this.#failures.delete(coreId);
         this.#wakeOffline(coreId, 'follow');
       }
-      this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id });
+      this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id, urls: [...addresses, ...relays] });
       // Back in sight before its turn: the wake put to sleep while nobody spoke for it is set again, from the same attempt.
       const at = this.#attempts.get(coreId), since = this.#unreached.get(coreId);
       if (at !== undefined && (since !== undefined || this.#directMiss.has(coreId)) && !this.#wakes.has(coreId) && !this.#running.has(coreId) && !this.#due(coreId)) this.#wake(coreId, at, since ?? at);
@@ -538,19 +538,18 @@ export class GroupLinks {
   }
 
   #resumeSavedRoute(machine: Machine, { core, via }: Wanted, reconnect: boolean): void {
-    const groupId = via.store.group?.id;
-    // Under a mark of the admission the roster gives, or of the one the group handed its key for, which may be older:
-    // unwritten, any mark (as `reconcile` reads a saved machine). A machine paired by hand has only the roster's.
-    const marked = (epoch?: number): boolean => isDropped(machine.id, epoch) || isMemberDropped(groupId, core.coreId, epoch);
-    if (groupId === undefined || !this.workspace.machines.includes(machine) || machine.id !== machine.store.endpointUrl
-      || marked(core.epoch) || machine.coreId !== undefined && marked(machine.epoch) || this.#superseded(machine)) return;
-    // Reconciliation can yield before getting here. Recheck the current rosters before sending credentials.
-    const routes = parseGroupRelayUrl(machine.id) === null ? this.#allowed(core.coreId, groupId)
-      : this.#relays(core.coreId, groupId, this.#anchors(groupId));
-    if (!routes.includes(machine.id)) return;
+    const admit = (): boolean => {
+      const groupId = via.store.group?.id;
+      // Check both the roster's admission and the saved key's admission before sending. A group key with no epoch is refused by any mark.
+      const marked = (epoch?: number): boolean => isDropped(machine.id, epoch) || isMemberDropped(groupId, core.coreId, epoch);
+      if (groupId === undefined || !this.workspace.machines.includes(machine) || machine.id !== machine.store.endpointUrl
+        || marked(core.epoch) || machine.coreId !== undefined && marked(machine.epoch) || this.#superseded(machine)) return false;
+      return (parseGroupRelayUrl(machine.id) === null ? this.#allowed(core.coreId, groupId) : this.#relays(core.coreId, groupId, this.#anchors(groupId))).includes(machine.id);
+    };
+    if (!admit()) return;
     const { client, connection } = machine.store;
-    if (reconnect && (connection === 'closed' || !(client instanceof WsClient))) void machine.store.connect().catch(() => undefined);
-    else if (client instanceof WsClient) void client.wake().catch(() => undefined);
+    if (reconnect && (connection === 'closed' || !(client instanceof WsClient))) void machine.store.connect(admit).catch(() => undefined);
+    else if (client instanceof WsClient) void client.wake(admit).catch(() => undefined);
   }
 
   /** Wake the members `#waking` holds for that a connected witness heard from since its previous roster. */
@@ -725,11 +724,12 @@ export class GroupLinks {
     return this.#agreed(coreId, groupId, anchors);
   }
 
-  /** Whether an attempt may still use `url`: its admission stands, the rosters allow it now, and no mark of this admission or a later one, still in its hold, refuses the address. */
-  #stillOpen(url: string, relayed: boolean, { coreId, epoch }: GroupCore, groupId: string): boolean {
+  /** Whether an attempt may still use `url`: its admission stands, the rosters allow it now, and no mark of this admission or a later one, still in its hold, refuses the address. `spent`: its ticket already sent, members merely gone quiet since say nothing against its key; one heard to refuse the route still does, before or since (`#routes`). */
+  #stillOpen(url: string, relayed: boolean, { coreId, epoch }: GroupCore, groupId: string, spent = false): boolean {
     this.#forgetIfAdmissionEnded(coreId);
     if (this.#gone.has(coreId)) return false;
-    const routes = relayed ? this.#relays(coreId, groupId, this.#anchors(groupId)) : this.#allowed(coreId, groupId);
+    const anchors = this.#anchors(groupId), last = this.#routes.get(coreId);
+    const routes = spent && anchors.length === 0 && last?.groupId === groupId ? last.urls : relayed ? this.#relays(coreId, groupId, anchors) : this.#allowed(coreId, groupId);
     if (!routes.includes(url)) return false;
     if (isDropped(url, epoch) && !this.#outlived(droppedAt(url))) return false;
     return !isMemberDropped(groupId, coreId, epoch) || this.#outlived(memberDroppedAt(groupId, coreId));
@@ -845,7 +845,7 @@ export class GroupLinks {
       // Asked again now that the ticket is here, then just before its hello and as the key comes back (`open`): refused there, it is reached where it stands now.
       if (!this.#stillOpen(url, relay !== null, core, groupId)) { moved = true; return; }
       let open = true;
-      if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true, () => (open = this.#stillOpen(url, relay !== null, core, groupId)))) {
+      if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true, (spent) => (open = this.#stillOpen(url, relay !== null, core, groupId, spent)))) {
         state = null;
         settled = true;
         // A direct route found for a machine a member carried: the carried one goes once the direct one is in, never before.
