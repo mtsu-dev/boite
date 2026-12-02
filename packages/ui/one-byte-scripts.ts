@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { Plugin } from 'vite';
 
@@ -24,13 +24,22 @@ function wideCharacter(text: string): { char: string; code: string; near: string
   return { char, code: char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0'), near: chars.slice(Math.max(0, at - 40), at + 40).join('') };
 }
 
+/** The `.js` files under `dir`, walked the way Vite's build copies `public/`: through links, to files and into folders. */
+function copiedScripts(dir: string): string[] {
+  return readdirSync(dir).flatMap(name => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return copiedScripts(path);
+    return name.endsWith('.js') ? [path] : [];
+  });
+}
+
 export function oneByteScripts(): Plugin {
   let publicDir = '';
   return {
     name: 'boite-one-byte-scripts',
     apply: 'build',
     configResolved(config) {
-      publicDir = config.publicDir;
+      publicDir = config.build.copyPublicDir ? config.publicDir : '';
     },
     outputOptions(options) {
       return { ...options, charset: 'ascii' };
@@ -53,9 +62,7 @@ export function oneByteScripts(): Plugin {
           `which keeps its value; another tag needs whatever escape it reads`);
       }
       // Files under public/ are copied into the build as they are.
-      for (const entry of existsSync(publicDir) ? readdirSync(publicDir, { recursive: true, withFileTypes: true }) : []) {
-        if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
-        const path = join(entry.parentPath, entry.name);
+      for (const path of publicDir && existsSync(publicDir) ? copiedScripts(publicDir) : []) {
         const found = wideCharacter(readFileSync(path, 'utf8'));
         if (found) refuse(`public/${relative(publicDir, path).replaceAll('\\', '/')}`, found, `the file is copied as written, so ${escape(found.char, found.code)}`);
       }
