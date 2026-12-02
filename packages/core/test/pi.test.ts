@@ -22,7 +22,7 @@ import { forgetSavedCatalog, readSavedCatalog } from '../src/providers/saved-cat
 import { BACKGROUND_COMPACT } from '../src/threads/background-compact.ts';
 import * as selection from '../src/threads/selection.ts';
 import { USER_ORIGIN } from '../src/threads/turn-origin.ts';
-import { startTestCore, startTurn, waitFor } from './harness.ts';
+import { startTestCore, startTurn, waitFor, recordReadings } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
 import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
@@ -2111,14 +2111,17 @@ describe('pi driver', () => {
 
   test('an automatic compaction draws its divider and the turn reports the context pi counts', async () => {
     const { client, threadId } = await startThread();
+    const readings = recordReadings(client, threadId);
     const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
     const progress = client.next('thread.updated', thread => thread.id === threadId && thread.progress?.phase === 'compacting');
-    await client.call('turns.start', { threadId, prompt: '[compacted] go on' });
+    await client.call('turns.start', { threadId, prompt: '[compacted] [usage] go on' });
     expect((await finished).status).toBe('done');
     expect((await progress).progress?.phase).toBe('compacting');
     const thread = await client.call('threads.get', { threadId });
     const parts = thread.messages.flatMap((message) => message.parts);
     expect(parts).toContainEqual({ type: 'compaction', trigger: 'auto', preTokens: 180000, postTokens: 30000 });
+    // pi's estimate at once, then the first answer measured on the compacted context, then pi's own count at the end.
+    expect(readings).toEqual([30000, 15, 4321]);
     expect(thread.context?.tokens).toBe(4321);
     expect(thread.context?.window).toBe(200000);
   });
@@ -2152,12 +2155,25 @@ describe('pi driver', () => {
 
   test('the copy Boite\'s extension hands pi draws a background divider, at a turn end or at pi\'s threshold', async () => {
     const { client, threadId } = await startThread();
-    await runTurn(client, threadId, '[swapped] [taken] go on');
+    const readings = recordReadings(client, threadId);
+    await runTurn(client, threadId, '[swapped] [taken] [usage] go on');
+    // The copy pi swapped in names no size: the gauge waits for one instead of keeping the old count.
+    expect(readings).toEqual(['pending', 40000, 15, 4321]);
     const parts = (await client.call('threads.get', { threadId })).messages.flatMap((message) => message.parts).filter(part => part.type === 'compaction');
     expect(parts).toEqual([
       { type: 'compaction', trigger: 'auto', preTokens: 100000, postTokens: null, background: true },
       { type: 'compaction', trigger: 'auto', preTokens: 170000, postTokens: 40000, background: true },
     ]);
+  });
+
+  test('a gauge a compaction left pending takes the next turn\'s first answer at once', async () => {
+    const { client, threadId } = await startThread();
+    await runTurn(client, threadId, '[swapped] go on');
+    expect((await client.call('threads.get', { threadId })).context?.pending).toBe(true);
+    const readings = recordReadings(client, threadId);
+    await runTurn(client, threadId, '[usage] next');
+    // 15 is the first answer's usage, written as it ends; 4321 is pi's count when the run settles.
+    expect(readings).toEqual(['pending', 15, 4321]);
   });
 
   test('a warm process takes a new effort and a new model over RPC instead of restarting', async () => {

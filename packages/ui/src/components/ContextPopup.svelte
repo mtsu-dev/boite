@@ -93,9 +93,11 @@
 <div class="popup" class:closing={popup.closing} role="dialog" aria-label={strings.thread.contextDetails} tabindex="-1" data-testid="context-popup" use:popup.attach onanimationend={popup.end}
   use:floating={{ anchor: target, placement: 'top', align: 'end', cap: Infinity, dismiss: () => popup.hide() }}>
   <div class="heading"><span class="title">{strings.thread.contextDetails}
-    {#if context}<button type="button" class="reading-info ghost icon" data-testid="context-info" aria-label={fill(strings.common.moreInfo, { topic: strings.thread.contextDetails })} aria-expanded={readingExpanded} aria-controls={readingId} onclick={() => { readingExpanded = !readingExpanded; }}><Info size={14} /></button>{/if}
+    {#if context && !context.pending}<button type="button" class="reading-info ghost icon" data-testid="context-info" aria-label={fill(strings.common.moreInfo, { topic: strings.thread.contextDetails })} aria-expanded={readingExpanded} aria-controls={readingId} onclick={() => { readingExpanded = !readingExpanded; }}><Info size={14} /></button>{/if}
   </span>{#if percent !== null}<span class="num">{percent}%</span>{/if}</div>
-  {#if context}
+  {#if context?.pending}
+    <p class="note" data-testid="context-pending">{strings.thread.contextPending}</p>
+  {:else if context}
     <p class="total"><span class="num">{exact(context.tokens)}{#if limit !== null}{' / '}{exact(limit)}{/if}</span> <span class="unit">{strings.thread.contextTokens}</span></p>
     <div class="bar" aria-hidden="true">
       {#each segments as segment (segment.kind)}<span class={segment.kind} style:width={`${Math.min(100, segment.count / Math.max(1, limit ?? context.tokens) * 100)}%`}></span>{/each}

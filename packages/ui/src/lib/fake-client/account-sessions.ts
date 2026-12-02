@@ -5,6 +5,8 @@ interface SavedSession {
   providerId: string;
   cwd: string;
   context: Thread['context'];
+  /** The model the context's window belongs to. */
+  model: string | null;
   after: string;
 }
 
@@ -36,5 +38,5 @@ export function rememberAccountSession(thread: Thread): void {
   if (!thread.sessionId) { sessions?.delete(thread.accountId); return; }
   if (!after) return;
   if (!sessions) { sessions = new Map(); saved.set(thread, sessions); }
-  sessions.set(thread.accountId, { sessionId: thread.sessionId, providerId: thread.providerId, cwd: thread.cwd, context: thread.context, after: after.id });
+  sessions.set(thread.accountId, { sessionId: thread.sessionId, providerId: thread.providerId, cwd: thread.cwd, context: thread.context, model: thread.model, after: after.id });
 }

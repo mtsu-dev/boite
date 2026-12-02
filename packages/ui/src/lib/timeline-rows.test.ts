@@ -251,6 +251,11 @@ test('a long answer is cut into rows at its top-level blocks, ids kept through i
   expect(done.map(row => row.text?.start ?? 0)).toEqual(rows.map(row => seen.get(row.id)));
 });
 
+test('a long numbered list with one leading space stays in one row', () => {
+  const words = 'words '.repeat(Math.ceil(SPLIT_FROM / 12));
+  expect(textCuts(` 4. First ${words}\n\n 1. Second ${words}\n\n`)).toEqual([]);
+});
+
 test('the bench answers of 20 to 40 KB are cut into rows of about ROW_CHARS', () => {
   let seed = 3;
   const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };

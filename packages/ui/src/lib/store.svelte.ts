@@ -238,6 +238,7 @@ export class Store {
   get threadListIssue() { return this.#ctx.connection.threadListIssue; }
   set connection(value) { this.#ctx.connection.connection = value; }
   get returns() { return this.#ctx.connection.returns; }
+  get caughtUp() { return this.#ctx.connection.caughtUp; }
   get core() { return this.#ctx.connection.core; }
   set core(value) { this.#ctx.connection.core = value; }
   get clockOffset() { return this.#ctx.connection.clockOffset; }
