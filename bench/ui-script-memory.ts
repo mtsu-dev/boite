@@ -260,10 +260,12 @@ async function parkableStrings(devtools: Devtools, pid: number): Promise<number 
  */
 async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample; open?: Sample }> {
   const core = await startCore({ env: { BOITE_UI_DIR: BUNDLE } });
-  const owner = await connect(core.url, core.token);
-  const launched = ANDROID === undefined ? await desktopBrowser() : await androidBrowser(core.port);
+  let owner: Awaited<ReturnType<typeof connect>> | undefined;
+  let launched: Browser | undefined;
   let devtools: Devtools | null = null;
   try {
+    owner = await connect(core.url, core.token);
+    const browserHere = launched = ANDROID === undefined ? await desktopBrowser() : await androidBrowser(core.port);
     await owner.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
     const cwd = join(core.dataDir, 'project');
     mkdirSync(cwd);
@@ -276,7 +278,7 @@ async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample;
 
     let version: { webSocketDebuggerUrl: string } | undefined;
     for (let attempt = 0; attempt < 100 && !version; attempt++) {
-      try { version = await (await fetch(`${launched.devtools}/json/version`)).json() as { webSocketDebuggerUrl: string }; } catch { /* not up yet */ }
+      try { version = await (await fetch(`${browserHere.devtools}/json/version`)).json() as { webSocketDebuggerUrl: string }; } catch { /* not up yet */ }
       if (!version) await Bun.sleep(100);
     }
     if (!version) throw new Error('Chrome did not answer');
@@ -334,7 +336,7 @@ async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample;
       await browser.send('HeapProfiler.collectGarbage', {}, page);
       await browser.send('HeapProfiler.collectGarbage', {}, page);
       const { usedSize } = await browser.send('Runtime.getHeapUsage', {}, page) as { usedSize: number };
-      const renderer = await rendererPrivate(browser, launched);
+      const renderer = await rendererPrivate(browser, browserHere);
       const chunks = [...requested].sort().flatMap((path) => { const text = chunkText(path); return text ? [{ path, ...text }] : []; });
       return {
         chunks,
@@ -352,7 +354,7 @@ async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample;
       await Bun.sleep(ANDROID_WAIT);
       const measured = await sample();
       // What the page showed, since nothing can be asked of it: `--shots <dir>`.
-      if (SHOTS && launched.screenshot) writeFileSync(join(SHOTS, `${mode}-${Date.now()}.png`), launched.screenshot());
+      if (SHOTS && browserHere.screenshot) writeFileSync(join(SHOTS, `${mode}-${Date.now()}.png`), browserHere.screenshot());
       return { [mode]: measured };
     }
     await browser.send('Page.navigate', { url: pairingUrlOf(core) }, page);
@@ -366,9 +368,9 @@ async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample;
     return { cold, open };
   } finally {
     devtools?.close();
-    owner.close();
-    await launched.close();
-    await core.stop();
+    owner?.close();
+    // The core stops even when the browser refused or failed to close.
+    try { await launched?.close(); } finally { await core.stop(); }
   }
 }
 
