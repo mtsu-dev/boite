@@ -71,7 +71,7 @@ export function compactPageEvent(method: string, params: Record<string, unknown>
     if (!call && !script) return { requestId: params.requestId, request: { url: request?.url } };
     calls.add(params.requestId);
     if (calls.size > OPEN_CALLS_MAX) calls.delete(calls.values().next().value);
-    if (script) return { requestId: params.requestId, ...document, request: { url: request?.url } };
+    if (script) return { requestId: params.requestId, ...document, documentURL: params.documentURL, request: { url: request?.url } };
     const redirect = params.redirectResponse as { status?: unknown; headers?: unknown; mimeType?: unknown } | undefined;
     return {
       requestId: params.requestId, type: params.type, documentURL: params.documentURL,

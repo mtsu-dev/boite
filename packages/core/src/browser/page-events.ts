@@ -35,6 +35,27 @@ export function freshCalls(loading: Map<string, number>, now = Date.now()): numb
   return count;
 }
 
+/**
+ * The site a host belongs to: its last two labels, three under a country's
+ * `co`, `com`, `org`... (`shop.example.co.uk`), the whole host for an address.
+ */
+export function siteOf(host: string): string {
+  const name = host.toLowerCase().replace(/\.$/, '');
+  if (!name.includes('.') || /^[\d.]+$/.test(name) || name.includes(':')) return name;
+  const labels = name.split('.');
+  const keep = labels.length > 2 && labels.at(-1)!.length === 2 && /^(co|com|org|net|gov|edu|ac|or|ne|go)$/.test(labels.at(-2)!) ? 3 : 2;
+  return labels.slice(-keep).join('.');
+}
+
+/**
+ * Whether a script belongs to the page's own site. A third party's script that
+ * fails (a tracker an ad-blocking DNS or extension refuses, a dead tag link)
+ * leaves the page working, as in any browser: only the site's own count.
+ */
+export function ownScript(documentUrl: unknown, scriptUrl: string): boolean {
+  try { return siteOf(new URL(String(documentUrl)).hostname) === siteOf(new URL(scriptUrl).hostname); } catch { return false; }
+}
+
 /** Credentials, query and fragment never enter diagnostics: they can carry tokens. */
 export function bareUrl(raw: string): string {
   try { const url = new URL(raw); return `${url.protocol}//${url.host}${url.pathname}`.slice(0, 2000); } catch { return raw.slice(0, 200); }
@@ -123,14 +144,14 @@ export function watchPage(
   });
   // The desktop app relays only these fields of the network events (`HOST_PAGE_EVENTS` in packages/ui/src/lib/browser-host.ts): read another, compact it there too.
   on('Network.requestWillBeSent', params => {
-    if (params.type === 'Script') {
+    const url = String((params.request as { url: string }).url);
+    if (params.type === 'Script' && ownScript(params.documentURL, url)) {
       const state = healthForDocument(params.loaderId, params.frameId);
       if (state) {
         if (scripts.size >= 500) scripts.delete(scripts.keys().next().value);
         scripts.set(params.requestId, state);
       }
     }
-    const url = String((params.request as { url: string }).url);
     // An inline `data:` or `blob:` address can weigh megabytes, and a failure there names no server.
     if (url.startsWith('data:') || url.startsWith('blob:')) return;
     tab.requests.set(String(params.requestId), bareUrl(url));
@@ -148,11 +169,17 @@ export function watchPage(
     const { status, statusText, url } = params.response as { status: number; statusText?: string; url: string };
     if (status >= 400) note({ kind: 'network', level: 'error', text: `HTTP ${status} ${statusText ?? ''}`.trim(), url: bareUrl(url) });
     if (typeof status !== 'number' || status < 400) return;
-    const state = healthForDocument(params.loaderId, params.frameId);
+    let state: DocumentHealth | undefined;
+    if (params.type === 'Document') {
+      state = healthForDocument(params.loaderId, params.frameId);
+      if (state) state.httpError = status;
+    } else if (params.type === 'Script') {
+      // Only the site's own scripts were kept when they were requested.
+      state = scripts.get(params.requestId);
+      scripts.delete(params.requestId);
+      if (state) state.failedScripts++;
+    }
     if (!state) return;
-    if (params.type === 'Document') state.httpError = status;
-    else if (params.type === 'Script') { state.failedScripts++; scripts.delete(params.requestId); }
-    else return;
     if (state === health) changed();
   });
   on('Network.loadingFailed', params => {
