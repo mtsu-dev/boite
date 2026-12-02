@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { LIMIT_SWITCH_NO_QUOTA, mergeWorkingChildren, RpcErrorCode, threadState, workingChildren, type DelegatedAgent, type ModelInfo, type RpcParams, type ThreadSummary } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import { connect, type CoreClient } from '../src/client.ts';
+import { Delegation } from '../src/delegation.ts';
 import { Outbox } from '../src/delegation/outbox.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -433,6 +434,105 @@ test('a targeted Stop of a remote child while its handoff continuation waits for
     expect(received()).toHaveLength(1);
     expect(received()[0]!.text).toContain('stopped');
   } finally { confirmation.resolve(); LIMIT_RESUME.marginMs = marginMs; }
+});
+
+// Before, the child machine's own Stop cleared the handoff first, so the stopped cut owed its parent nothing; with that clearing failing, nothing committed at all.
+test.each(['cleared', 'its handoff clearing fails'] as const)('a Stop on the child\'s own machine of a remote child whose cut the handoff carries commits its result first (%s)', async outcome => {
+  const { held, prompts } = answering();
+  const { desk, pc, threadId, spawn } = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  const confirmation = Promise.withResolvers<void>();
+  LIMIT_RESUME.marginMs = 0;
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const agentId = child.thread.id;
+    await waitFor(() => held.has(agentId));
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
+    const cut = pc.core.journal.listTurns(agentId)[1]!;
+    await pc.core.threads.handoff.begin(0);
+    const peer = desk.core.delegation.remote.peer.bind(desk.core.delegation.remote);
+    const confirmations = spyOn(desk.core.delegation.remote, 'peer').mockImplementation(async (member, operation, payload) => {
+      if (operation === 'delegation.resume') await confirmation.promise;
+      return peer(member, operation, payload);
+    });
+    await pc.server.stop();
+    await pc.core.close();
+    let next = await startTestCore({ dataDir: pc.dataDir, port: Number(new URL(pc.url).port) });
+    cores.unshift(next);
+    await waitFor(() => confirmations.mock.calls.some(([, operation]) => operation === 'delegation.resume'), 5_000);
+    const journal = next.core.journal;
+    const clear = journal.deleteSetting.bind(journal);
+    if (outcome === 'its handoff clearing fails') journal.deleteSetting = ((key: string) => {
+      if (key === 'restart-handoff') throw new Error('injected handoff clearing failure');
+      return clear(key);
+    }) as typeof journal.deleteSetting;
+    const childOwner = await next.connect();
+    const letter = spyOn(next.core.delegation.remote, 'letter');
+    const stopped = await childOwner.call('turns.stop', { threadId: agentId }).catch(() => 'failed');
+    const committed = { marker: journal.getSetting(userStopKey(cut.id)) === true, owedOrSent: journal.getSetting(`delegation-composer-result:${cut.id}`) !== undefined || letter.mock.calls.some(([, sent]) => sent.origin === 'result') };
+    journal.deleteSetting = clear;
+    if (outcome === 'its handoff clearing fails') {
+      await next.server.stop();
+      await next.core.close();
+      next = await startTestCore({ dataDir: pc.dataDir, port: Number(new URL(pc.url).port) });
+      cores.unshift(next);
+    }
+    confirmation.resolve();
+    const received = () => desk.core.delegation.get(threadId).messages.filter(letter => letter.from.threadId === agentId && letter.origin === 'result');
+    await waitFor(() => received().length > 0, 5_000).catch(() => undefined);
+    await Bun.sleep(300);
+    expect({ stopped, committed, receipt: next.core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, dispatched: prompts.get(agentId)!.length - 2, received: received().length })
+      .toEqual({ stopped: outcome === 'cleared' ? { stopped: true } : 'failed', committed: { marker: true, owedOrSent: true }, receipt: false, dispatched: 0, received: 1 });
+  } finally { confirmation.resolve(); LIMIT_RESUME.marginMs = marginMs; }
+});
+
+// Before, a Stop that committed on a queued continuation but failed to clear the handoff left that turn in the scheduler, which then ran it.
+test('a committed Stop of a queued remote continuation keeps it from running after its handoff clearing failed', async () => {
+  const { held, prompts } = answering();
+  const { desk, pc, threadId, spawn } = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  let block = true;
+  let blocked: ReturnType<typeof spyOn> | undefined;
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const agentId = child.thread.id;
+    await waitFor(() => held.has(agentId));
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
+    const cut = pc.core.journal.listTurns(agentId)[1]!;
+    await pc.core.threads.handoff.begin(0);
+    const canRun = Delegation.prototype.canRun;
+    blocked = spyOn(Delegation.prototype, 'canRun').mockImplementation(function (this: Delegation, id, ...rest) {
+      return (id !== agentId || !block) && canRun.call(this, id, ...rest);
+    });
+    await pc.server.stop();
+    await pc.core.close();
+    const next = await startTestCore({ dataDir: pc.dataDir, port: Number(new URL(pc.url).port) });
+    cores.unshift(next);
+    await waitFor(() => next.core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null);
+    const id = next.core.journal.turnRequest(agentId, `restart_${cut.id}`)!.turn_id;
+    expect(next.core.scheduler.stopTarget(agentId)).toBe(id);
+    const journal = next.core.journal;
+    const clear = journal.deleteSetting.bind(journal);
+    journal.deleteSetting = ((key: string) => {
+      if (key === 'restart-handoff') throw new Error('injected handoff clearing failure');
+      return clear(key);
+    }) as typeof journal.deleteSetting;
+    let failure: string | undefined;
+    try { next.core.delegation.stop(agentId); } catch (error) { failure = (error as Error).message; }
+    const marker = journal.getSetting(userStopKey(id)) === true;
+    journal.deleteSetting = clear;
+    block = false;
+    next.core.scheduler.retry();
+    const received = () => desk.core.delegation.get(threadId).messages.filter(letter => letter.from.threadId === agentId && letter.origin === 'result');
+    await waitFor(() => journal.getTurn(id)?.status !== 'queued', 5_000).catch(() => undefined);
+    await waitFor(() => received().length > 0, 3_000).catch(() => undefined);
+    await Bun.sleep(200);
+    expect({ failure, marker, status: journal.getTurn(id)?.status, dispatched: prompts.get(agentId)!.length - 2, received: received().length })
+      .toEqual({ failure: 'injected handoff clearing failure', marker: true, status: 'stopped', dispatched: 0, received: 1 });
+  } finally { blocked?.mockRestore(); LIMIT_RESUME.marginMs = marginMs; }
 });
 
 test('remote child questions update the parent question summary and clear after another client answers', async () => {

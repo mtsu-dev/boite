@@ -4,7 +4,7 @@ import { assertDriverRunnable, getDriver, releaseThread } from '../drivers/index
 import type { TurnHandle, TurnResult } from '../drivers/types.ts';
 import { messageOf, refused, RpcFailure } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
-import { reportSettlementError, settleTurn } from './turn-settlement.ts';
+import { reportSettlementError, settleTurn, userStopKey } from './turn-settlement.ts';
 import type { ThreadStore } from '../threads.ts';
 import { withLoad } from './records.ts';
 import { markRunning } from './lifecycle.ts';
@@ -101,7 +101,8 @@ export class TurnRunner {
     const queued = this.#core.journal.getTurn(turnId);
     const selected = this.#core.journal.getThread(threadId);
     if (queued === null || selected === null) return;
-    if (!this.#core.delegation.prepareTurn(queued)) {
+    // A Stop committed while it waited holds even when its cleanup failed before the scheduler let the turn go; first, as preparing updates letters.
+    if (this.#core.journal.getSetting(userStopKey(turnId)) === true || !this.#core.delegation.prepareTurn(queued)) {
       this.threads.markQueuedStopped(turnId);
       return;
     }

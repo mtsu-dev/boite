@@ -19,6 +19,7 @@ import { archiveForPlugin } from './plugin-archive.ts';
 import { pluginActor, recordCreator } from '../plugins/actor.ts';
 import { trustLetters } from '../contacts/letter-scopes.ts';
 import { searchJournalMessages } from '../journal-reads.ts';
+import { stopTarget } from '../delegation/composer-results.ts';
 import type { Connection } from '../router.ts';
 
 /**
@@ -315,7 +316,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
   core.router.register('turns.stop', async (params, ctx) => {
     if (params.expectedTurnId !== undefined) {
       core.threads.require(params.threadId);
-      if (core.scheduler.stopTarget(params.threadId) !== params.expectedTurnId) return { stopped: false };
+      if (stopTarget(core, params.threadId) !== params.expectedTurnId) return { stopped: false };
     }
     const by = ctx.connection.identity.principal === 'agent' ? `agent of ${ctx.connection.identity.threadId}` : `${ctx.connection.identity.principal} from ${ctx.connection.sentFrom?.client ?? 'a client'}`;
     core.activity.pauseAll(params.threadId);

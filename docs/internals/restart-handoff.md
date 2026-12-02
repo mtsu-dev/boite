@@ -27,9 +27,9 @@ then lets the next core continue that work. The journal owns the record;
 3. Exit after draining. Eligible queued turns remain queued in the journal.
 
 RPC stays open during the grace so tool calls to `boite` and permission answers
-can complete. An explicit user Stop removes that thread's pending handoff;
-it cannot be resumed automatically afterward. A turn that finishes or fails
-during the grace needs no continuation.
+can complete. An explicit user Stop cancels that thread's pending handoff. A
+recorded Stop still blocks recovery and dispatch if clearing the handoff fails.
+A turn that finishes or fails during the grace needs no continuation.
 
 ## What the next core does
 
@@ -56,7 +56,8 @@ server listens, each eligible entry is handled separately:
   machines. The Stop is recorded with the result policy before clearing the
   handoff. If the admitted turn is still queued at another restart, it goes
   back in line with its existing ID, even if the previous core failed to put
-  it in the scheduler. A Stop can end that queued turn by its receipt.
+  it in the scheduler. A Stop can end that queued turn by its receipt, including
+  when the composer names the exact turn it intends to stop.
 - If an ACP attempt ended after a queued-input cancellation was requested, the
   handoff keeps the outcome when the terminal write misses the deadline.
   Recovery records the reported usage and restores the session if the thread

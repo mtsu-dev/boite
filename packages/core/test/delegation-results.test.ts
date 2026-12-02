@@ -703,3 +703,88 @@ test.each(['the child', 'the team'] as const)('a committed Stop of %s keeps the 
     await s.stop();
   }
 });
+
+// Before, `turns.stop` with the continuation's ID found it in no scheduler queue and stopped nothing; a stale ID must still stop nothing.
+test('a Stop of the thread naming a restart continuation whose dispatch failed settles that exact turn and refuses a stale ID', async () => {
+  const s = await setup();
+  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  let failing: ReturnType<typeof spyOn> | undefined;
+  let middle: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  try {
+    const { agentId, cut } = await cutChildResume(s);
+    await closeSetup(s);
+    const enqueue = Scheduler.prototype.enqueue;
+    let thrownOnce = false;
+    failing = spyOn(Scheduler.prototype, 'enqueue').mockImplementation(function (this: Scheduler, turn, ...rest) {
+      if (!thrownOnce && turn.threadId === agentId && turn.execution?.operation === 'resume') { thrownOnce = true; throw new Error('injected dispatch failure'); }
+      return enqueue.call(this, turn, ...rest);
+    });
+    middle = await startTestCore({ dataDir: s.h.dataDir });
+    const core = middle.core;
+    await waitFor(() => thrownOnce && core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, 5_000);
+    failing.mockRestore();
+    const admitted = core.journal.turnRequest(agentId, `restart_${cut.id}`)!.turn_id;
+    const client = await middle.connect();
+    const finished: string[] = [];
+    core.bus.onAny((name, payload) => { if (name === 'turn.finished' && (payload as RpcEvents['turn.finished']).threadId === agentId) finished.push((payload as RpcEvents['turn.finished']).id); });
+    const stale = await client.call('turns.stop', { threadId: agentId, expectedTurnId: cut.id });
+    const staleStatus = core.journal.getTurn(admitted)?.status;
+    const stopped = await client.call('turns.stop', { threadId: agentId, expectedTurnId: admitted });
+    await Bun.sleep(200);
+    await core.threads.handoff.begin(0);
+    expect({ stale, staleStatus, stopped, status: core.journal.getTurn(admitted)?.status, finished, letters: core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length, carried: core.threads.handoff.carries(admitted) })
+      .toEqual({ stale: { stopped: false }, staleStatus: 'queued', stopped: { stopped: true }, status: 'stopped', finished: [admitted], letters: 1, carried: false });
+  } finally {
+    LIMIT_RESUME.marginMs = marginMs;
+    LIMIT_RESUME.startDelayMs = startDelayMs;
+    failing?.mockRestore();
+    await middle?.stop();
+    await s.stop();
+  }
+});
+
+// Before, the quota read's wake threw on the same failing clearing: an unhandled rejection, and the stopped turn's result never sent.
+test('a Stop and the quota wake both failing to clear a cut leak no rejection and keep the Stop and its result', async () => {
+  const s = await setup();
+  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  const quota = Promise.withResolvers<AccountQuota>();
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+  process.on('unhandledRejection', onUnhandled);
+  let reads: ReturnType<typeof spyOn> | undefined;
+  let recovered: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  try {
+    const { agentId, cut } = await cutChildResume(s);
+    const seat = s.h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+    await s.client.call('threads.update', { threadId: agentId, accountId: seat.id });
+    await closeSetup(s);
+    reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(() => quota.promise);
+    recovered = await startTestCore({ dataDir: s.h.dataDir });
+    const core = recovered.core;
+    await waitFor(() => reads!.mock.calls.length > 0, 5_000);
+    const clear = core.journal.deleteSetting.bind(core.journal);
+    let failures = 0;
+    core.journal.deleteSetting = ((key: string) => {
+      if (failures < 2 && key === 'delegation-restart-cut') { failures++; throw new Error('injected cut clearing failure'); }
+      return clear(key);
+    }) as typeof core.journal.deleteSetting;
+    const client = await recovered.connect();
+    await client.call('delegation.stop', { threadId: s.threadId, agentId }).catch(() => undefined);
+    quota.resolve(roomOn(seat.id));
+    await waitFor(() => failures === 2, 5_000).catch(() => undefined);
+    await Bun.sleep(300);
+    const waited = await client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 0 });
+    expect({ failures, unhandled: unhandled.length, marker: core.journal.getSetting(`turn-user-stop:${cut.id}`), receipt: core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, turns: core.journal.listTurns(agentId).length, owed: hasComposerResult(core, cut.id), letters: core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length, state: waited.state })
+      .toEqual({ failures: 2, unhandled: 0, marker: true, receipt: false, turns: 2, owed: false, letters: 1, state: 'result_available' });
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    LIMIT_RESUME.marginMs = marginMs;
+    LIMIT_RESUME.startDelayMs = startDelayMs;
+    quota.resolve(roomOn('none'));
+    reads?.mockRestore();
+    await recovered?.stop();
+    await s.stop();
+  }
+});

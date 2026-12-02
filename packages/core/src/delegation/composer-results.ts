@@ -9,8 +9,8 @@ const PREFIX = 'delegation-composer-result:';
 
 /** Record the Stop and its result policy before its caller ends any live work. */
 export function stageChildStop(core: Core, threadId: string, reportResult: boolean, coreOwned: boolean): Turn | null {
-  const target = core.scheduler.stopTarget(threadId);
-  const turn = core.journal.runningTurn(threadId) ?? (target ? core.journal.getTurn(target) : unscheduledRestartTurn(core, threadId));
+  const target = stopTarget(core, threadId);
+  const turn = core.journal.runningTurn(threadId) ?? (target ? core.journal.getTurn(target) : null);
   if (turn?.status === 'running' || turn?.status === 'queued') {
     core.threads.handoff.recordUserStop(turn.id);
     if (!maintenanceTurn(turn) && (!coreOwned || sentBack(core, threadId, turn))) stageComposerResult(core, turn, reportResult);
@@ -33,6 +33,11 @@ export function stageChildStop(core: Core, threadId: string, reportResult: boole
   return last;
 }
 
+/** The turn a Stop of the thread ends: the scheduler's, else a restart continuation it never took (`turns.stop` `expectedTurnId` names the same one). */
+export function stopTarget(core: Core, threadId: string): string | undefined {
+  return core.scheduler.stopTarget(threadId) ?? unscheduledRestartTurn(core, threadId)?.id;
+}
+
 /** A continuation a restart admitted whose dispatch failed (`resumeRestartCuts`): queued, its receipt committed, in no scheduler queue. */
 function unscheduledRestartTurn(core: Core, threadId: string): Turn | null {
   if (core.scheduler.stopTarget(threadId) !== undefined) return null;
@@ -41,6 +46,12 @@ function unscheduledRestartTurn(core: Core, threadId: string): Turn | null {
     AND instr(r.request_id, ?) = 1 ORDER BY t.rowid DESC LIMIT 1`)
     .get(threadId, RESTART_REQUEST) as { id: string } | null;
   return row ? core.journal.getTurn(row.id) : null;
+}
+
+/** A Stop of a conversation commits on that continuation before any cleanup, as on a running turn; a subagent's commits through `stageChildStop`. */
+export function recordUnscheduledStop(core: Core, threadId: string): void {
+  const turn = unscheduledRestartTurn(core, threadId);
+  if (turn) core.threads.handoff.recordUserStop(turn.id);
 }
 
 /** Settles that continuation once its Stop committed: no queue holds it, so no scheduler stop does. Its `turn.finished` delivers the result once. */

@@ -92,9 +92,13 @@ export function resumeRestartCuts(core: Core): number {
   // Cuts recorded meanwhile stay, beside those still waiting.
   const now = restartCuts(core);
   const kept = [...now.filter(entry => !cut.some(done => done.childId === entry.childId && done.turnId === entry.turnId)), ...waiting];
-  if (kept.length) core.journal.setSetting(RESTART_CUT, kept);
-  else core.journal.deleteSetting(RESTART_CUT);
-  for (const turn of ended) core.delegation.quotaResumeEnded(turn);
+  try {
+    if (kept.length) core.journal.setSetting(RESTART_CUT, kept);
+    else core.journal.deleteSetting(RESTART_CUT);
+  } finally {
+    // Their results go even if clearing failed: a cut kept by mistake is refused again, and a result is sent once.
+    for (const turn of ended) core.delegation.quotaResumeEnded(turn);
+  }
   if (resumed > 0) core.log('info', `restart handoff: resumed ${resumed} subagents`);
   return resumed;
 }
@@ -102,6 +106,7 @@ export function resumeRestartCuts(core: Core): number {
 /** A cut whose continuation waited, for a quota read or a start of the user's: the cuts go on again, and a parent elsewhere hears what became of them. */
 function wake(core: Core): void {
   if (core.stopping || core.journal.isClosed()) return;
-  resumeRestartCuts(core);
+  // Called from a read that resolved: a failure is logged, and the cut it could not clear waits for the next wake or core.
+  try { resumeRestartCuts(core); } catch (error) { core.log('warn', `restart handoff: subagent cuts were not settled: ${messageOf(error)}`); }
   core.delegation.remote.restate();
 }

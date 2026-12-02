@@ -56,6 +56,7 @@ import { checkEffort, checkModel, checkSpeed, defaultModel, selectionFor } from 
 import { TurnContexts } from './threads/turn-context.ts';
 import { TurnRunner } from './threads/turn-runner.ts';
 import { markQueuedStopped } from './threads/turn-settlement.ts';
+import { recordUnscheduledStop, stopUnscheduled } from './delegation/composer-results.ts';
 import { ThreadFocus } from './threads/focus.ts';
 import { ThreadListLog } from './threads/list-changes.ts';
 import { ProgressState } from './threads/progress.ts';
@@ -750,20 +751,25 @@ export class ThreadStore {
   }
 
   stopThreadWork(threadId: ThreadId): { stopped: boolean; childrenStopped: number } {
-    this.require(threadId);
+    const thread = this.require(threadId);
     const running = this.#core.journal.runningTurn(threadId);
+    // A subagent commits its Stop and the result its cut owes through delegation before its handoff entry goes, so a failed clearing loses neither.
+    const subagent = Boolean(thread.parentThreadId || this.#core.delegation.remote.parentOf(threadId));
     if (running) this.handoff.recordUserStop(running.id);
-    const handoffCancelled = this.handoff.forget(threadId);
+    else if (!subagent) recordUnscheduledStop(this.#core, threadId);
+    const forgotten = !subagent && this.handoff.forget(threadId);
     this.cacheKeepalive.forget(threadId);
     // Stop on a thread waiting for a usage limit to reset, or for the wake its agent scheduled, means: do not resume it.
     // A limited thread with no resume planned still loses its chance of one after a switch, but no planned work stopped.
     const resumePlanned = this.resumes.entry(threadId)?.plan !== undefined;
     const resumeCancelled = this.resumes.cancel(threadId, 'the thread was stopped') && resumePlanned;
-    const planned = [handoffCancelled, resumeCancelled, this.#core.wakes.cancel(threadId, 'the thread was stopped')].includes(true);
+    const wakeCancelled = this.#core.wakes.cancel(threadId, 'the thread was stopped');
     this.#core.coordination.pause(threadId);
     // Runs first: once they are stopped, a team with no child has nothing left to pause.
     const childrenStopped = this.#core.workflows.stopRoot(threadId, 'Stopped with its thread') + this.#core.delegation.stop(threadId);
-    const stopped = this.#core.scheduler.stop(threadId);
+    const handoffCancelled = subagent ? this.handoff.forget(threadId) : forgotten;
+    const planned = [handoffCancelled, resumeCancelled, wakeCancelled].includes(true);
+    const stopped = this.#core.scheduler.stop(threadId) || stopUnscheduled(this.#core, threadId);
     if (stopped || childrenStopped > 0) return { stopped: stopped || planned, childrenStopped };
     // No turn left, but the agent still runs work in the background: Stop ends
     // the agent process, and that work with it.
