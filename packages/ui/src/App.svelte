@@ -13,6 +13,8 @@
   import FileLinkToast from './components/FileLinkToast.svelte';
   import RewindToast from './components/RewindToast.svelte';
   import { closeThreadExport, threadExport } from './lib/thread-export-request.svelte';
+  import { coordinationRequest } from './lib/coordination-request.svelte';
+  import { movePicker } from './lib/thread-move.svelte';
   import ErrorToast from './components/ErrorToast.svelte';
   import Notice from './components/Notice.svelte';
   import { CircleAlert } from '@lucide/svelte';
@@ -88,6 +90,7 @@
   import { contactsShownAnywhere } from './lib/contacts-anywhere';
   import { contactsParts } from './lib/contacts-entry';
   import { isMac } from './lib/keybindings';
+  import { agentsChat, chatCovers, coverOnFullscreen, keepScreenOn, openConversationWorks } from './lib/keep-screen-on.svelte';
 
   let store = $derived(workspace.active);
   const inShell = desktopShell();
@@ -278,7 +281,7 @@
   $effect(() => { appUpdater.autoInstall = workspace.machines.find((machine) => machine.store.localCore)?.store.settings?.autoInstallUpdates === true; });
 
   onMount(() => {
-    const stopViewport = startViewport();
+    const stopViewport = startViewport(), stopFullscreen = coverOnFullscreen();
     const stopRest = watchRest();
     const stopLoopPhase = watchLoopPhase();
     const stopInstall = listenForInstall();
@@ -307,7 +310,7 @@
     const notification = (event: MessageEvent) => { if (workspace.workerMessage(event.data)) mobileScreen = 'chat'; };
     navigator.serviceWorker?.addEventListener('message', notification);
     return () => {
-      stopViewport();
+      stopViewport(); stopFullscreen();
       stopRest();
       stopLoopPhase();
       stopAutoLink();
@@ -390,6 +393,10 @@
   $effect(() => {
     if (panelSlot.open) return mobileOverlay(() => store.panel.hide());
   });
+  // This device's screen stays lit while the conversation in sight works, the app in front and connected (`lib/keep-screen-on.svelte.ts`).
+  // A dialog over it (`modal`: export, linked threads, a confirmation, a project picker) or the search palette waits on the user, who has the turn.
+  const panelCovers = $derived(narrow.current ? panelSlot.open : rightPanel.maximized && !rightPanel.floating && store.panelOpen);
+  $effect(() => keepScreenOn.want(documentVisible && store.connection === 'ready' && store.caughtUp && !modal && !store.paletteOpen && !panelCovers && chatCovers.open === 0 && (store.page === 'chat' ? !chatCovered : store.page === 'agents' && agentsChat.shown) && openConversationWorks(store)));
 
   // The native tray menu, in the UI's language at start and after each change (lib/tray-labels.ts).
   $effect(() => { if (inShell) sendTrayLabels(); });
@@ -549,7 +556,7 @@
    * it. The tour counts once it is drawn: offline with a cold cache it never is,
    * and the keyboard must not stay held for it.
    */
-  let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || store.projectPickerOpen || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
+  let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || coordinationRequest.threadId !== null || store.projectPickerOpen || movePicker.popover.open || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
 
   /**
    * Every app chord goes through the keyboard table (`lib/keybindings.ts`,

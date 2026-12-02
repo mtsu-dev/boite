@@ -116,10 +116,14 @@ with `experimentRefusal` and still accepts a clear.
 
 ## The words
 
-`storeWork` counts on every connected machine what the rail's Threads
-button counts there (`threadsWorkingIn` and `subagentsWorkingIn` in
-`work-counts.ts`): conversations at work, then their subagents, so the two
-numbers always match the badge. It then leaves out private work. A thread below an incognito conversation is stored
+`storeWork` counts on every connected machine what the rail counts there
+(`work-counts.ts`): the agents are the conversations the Threads button
+counts (`threadsWorkingIn`) plus each mochi at work that the rail's mochi
+badge counts (`agentsWorkingIn`), one thread once, so a thread entrusted to a
+mochi is one agent; the sub agents are the Threads button's second number
+(`subagentsWorkingIn`). A mochi waiting on the user is left out, as a
+conversation asking is. The publisher keeps every machine's agents snapshot
+loaded while it shows (`followAgentDirectories`). It then leaves out private work. A thread below an incognito conversation is stored
 like any thread, here or on the machine that runs it; the core marks every
 one at any depth `incognitoParent` (`HIDDEN_THREADS` in `thread-rows.ts`:
 parent rows, workflow steps, and the `incognito` a remote parent sent in

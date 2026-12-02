@@ -9,6 +9,7 @@
   import type { Store } from '../lib/store.svelte';
   import { Closing } from '../lib/closing.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
+  import { coverChat } from '../lib/keep-screen-on.svelte';
   import { focusedElement, restoreFocus } from '../lib/focus';
   import { count, time } from '../lib/format';
   import { fill, strings } from '../lib/strings';
@@ -28,6 +29,8 @@
     return { destroy: () => node.remove() };
   }
 
+  // Over the chat: the screen hold lets go under it (`lib/keep-screen-on.svelte.ts`).
+  onMount(coverChat);
   onMount(() => {
     previous = focusedElement();
     overlay.show();

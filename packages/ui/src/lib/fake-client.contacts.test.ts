@@ -235,6 +235,10 @@ test('rename, trust, read grant and revoke answer the contact and send contacts.
   // Two contacts never share a name, whatever its case.
   const dana = await client.call('contacts.join', { link: FAKE_CONTACT_INVITE });
   expect(await refusal(client.call('contacts.update', { coreId: dana.coreId, name: 'C'.repeat(100) }))).toEqual({ code: RpcErrorCode.InvalidParams, field: 'name' });
+  // Only a contact this core dials takes a new origin, checked like an invitation's.
+  expect(await refusal(client.call('contacts.update', { coreId: chris!.coreId, url: 'http://pc.tail1234.ts.net:3773' }))).toEqual({ code: RpcErrorCode.Refused, field: 'url' });
+  expect(await refusal(client.call('contacts.update', { coreId: dana.coreId, url: 'ftp://pc.tail1234.ts.net' }))).toEqual({ code: RpcErrorCode.InvalidParams, field: 'url' });
+  expect((await client.call('contacts.update', { coreId: dana.coreId, url: 'http://dana-desk.tail9c1e.ts.net:8777/' })).url).toBe('http://dana-desk.tail9c1e.ts.net:8777');
   expect(await refusal(client.call('contacts.grant', { coreId: chris!.coreId, projectId: 'nope' }))).toEqual({ code: RpcErrorCode.InvalidParams, field: 'projectId' });
   expect(await refusal(client.call('contacts.update', { coreId: 'core-nobody', trusted: true }))).toEqual({ code: RpcErrorCode.InvalidParams, field: 'coreId' });
 });
