@@ -224,6 +224,15 @@ test('the Android app holds the window flag through its main-frame port, and let
   expect(postMessage).toHaveBeenLastCalledWith('off');
 });
 
+test('a reloaded page clears the flag the page before it left on, since the window outlives it', async () => {
+  const postMessage = vi.fn();
+  const lock = androidScreenLock({ postMessage });
+  // Once, before this page asks for anything: the flag is the window's, not the page's.
+  expect(postMessage.mock.calls).toEqual([['off']]);
+  await lock.acquire(() => {});
+  expect(postMessage.mock.calls).toEqual([['off'], ['on']]);
+});
+
 test('a web lock reports the browser letting it go, but not its own release', async () => {
   const sentinels: EventTarget[] = [];
   const wakeLock = {

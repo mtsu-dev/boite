@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CoreClient } from '../../packages/core/src/client.ts';
+import { VIEW_EXAMPLE } from '../../packages/core/src/view-example.ts';
 import { startTestCore, waitFor, type TestCore } from '../../packages/core/test/harness.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { mintPairing } from './lib/core.ts';
@@ -58,15 +59,16 @@ let harness: TestCore;
 let owner: CoreClient;
 let accountId = '';
 let projectId = '';
+let projectPath = '';
 
 beforeAll(async () => {
   ensureProductionUi();
   harness = await startTestCore();
   owner = await harness.connect();
   accountId = (await owner.call('accounts.list', {})).find(account => account.providerId === 'echo')!.id;
-  const path = join(harness.dataDir, 'release-notes');
-  mkdirSync(path, { recursive: true });
-  projectId = (await owner.call('projects.add', { path })).id;
+  projectPath = join(harness.dataDir, 'release-notes');
+  mkdirSync(projectPath, { recursive: true });
+  projectId = (await owner.call('projects.add', { path: projectPath })).id;
 }, 120_000);
 
 afterAll(async () => {
@@ -168,6 +170,48 @@ test('a phone keeps its screen on while the open conversation works, and lets it
     expect((await wake(page)).requests).toBe(off.requests);
     await owner.call('turns.stop', { threadId: thread.id });
     await waitFor(() => !turnRuns(thread.id), 15_000);
+  } finally {
+    await page.close();
+  }
+}, 120_000);
+
+test('a page of the chat opened full screen hides the conversation: the hold is given back until it closes', async () => {
+  const thread = await owner.call('threads.create', { projectId, providerId: 'echo', accountId, permissionMode: 'default', title: 'How a pendulum swings' });
+  mkdirSync(join(projectPath, '.boite', 'views'), { recursive: true });
+  writeFileSync(join(projectPath, '.boite', 'views', 'pendulum.html'), VIEW_EXAMPLE);
+  const page = await BrowserPage.launch({ url: 'about:blank', windowSize: { width: 1280, height: 900 } });
+  try {
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: DEVICE });
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await page.navigate(await mintPairing(harness));
+    await page.waitFor(`document.querySelector('${id('status-connection')}')?.dataset.state === 'ready'`, 30_000);
+    await mobileAction(page, 'mobile-conversations');
+    await page.waitFor(screensSettled);
+    await page.click(id(`mobile-thread-${thread.id}`));
+    await page.waitFor(screensSettled);
+
+    // An earlier answer published a page, drawn in the chat once that turn ended.
+    await owner.call('turns.start', { threadId: thread.id, prompt: 'A pendulum trades height for speed.\n\n[permission]Drag the sliders.' });
+    await page.waitFor(`document.querySelector('${id('permission-card')}')`);
+    await owner.call('artifacts.view', { threadId: thread.id, path: '.boite/views/pendulum.html' });
+    const [permission] = await owner.call('permissions.list', { threadId: thread.id });
+    await owner.call('permissions.answer', { requestId: permission!.id, decision: 'allow' });
+    await waitFor(() => !turnRuns(thread.id), 15_000);
+    await page.waitFor(`document.querySelector('${id('inline-view')}')?.dataset.ready === 'true'`, 30_000);
+
+    await owner.call('turns.start', { threadId: thread.id, prompt: 'Now the period [sleep:60000]' });
+    await page.waitFor('window.__wake.held === 1');
+    // The page takes the whole screen: the conversation is out of sight, the screen may sleep.
+    await page.evaluate(`document.querySelector('${id('inline-view-expand')}').click()`);
+    await page.waitFor(`document.querySelector('${id('inline-view-stage')}').matches(':popover-open')`);
+    await page.waitFor('window.__wake.held === 0');
+    // Closed with the turn still running: the conversation is back in sight, held again.
+    await page.evaluate(`document.querySelector('${id('inline-view-collapse')}').click()`);
+    await page.waitFor(`!document.querySelector('${id('inline-view-stage')}').matches(':popover-open')`);
+    await page.waitFor('window.__wake.held === 1');
+    await owner.call('turns.stop', { threadId: thread.id });
+    await waitFor(() => !turnRuns(thread.id), 15_000);
+    await page.waitFor('window.__wake.held === 0');
   } finally {
     await page.close();
   }

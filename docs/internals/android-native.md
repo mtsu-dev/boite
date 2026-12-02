@@ -64,7 +64,9 @@ What the app does not do yet, or what nobody has checked on a phone:
   (`lib/keep-screen-on.svelte.ts`) holds the screen through it. Like
   `BoiteUpdater`, it is a web message listener on the app's origin that heeds
   only the main frame, so an HTML view framed in the chat cannot reach it.
-  Android applies the flag only while the app is in front.
+  Android applies the flag only while the app is in front. The flag belongs to
+  the window and outlives a reload, so each new page sends `off` once when it
+  finds the port.
 - The page answers the Back button itself ([Back](#back)).
 
 ## Back
