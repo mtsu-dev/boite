@@ -393,6 +393,48 @@ test.each(['stopped', 'approved'] as const)('a restart continues a remote child\
   } finally { confirmation.resolve(); LIMIT_RESUME.marginMs = marginMs; }
 });
 
+// Before, a targeted Stop of a remote child whose cut the general handoff carried ended that wait but never sent its parent the stopped turn.
+test('a targeted Stop of a remote child while its handoff continuation waits for the parent sends the stopped result once', async () => {
+  const { held, prompts } = answering();
+  const { desk, pc, owner, threadId, spawn, pcId } = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  const confirmation = Promise.withResolvers<void>();
+  LIMIT_RESUME.marginMs = 0;
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const agentId = child.thread.id;
+    await waitFor(() => held.has(agentId));
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
+    const cut = pc.core.journal.listTurns(agentId)[1]!;
+    await pc.core.threads.handoff.begin(0);
+    expect(pc.core.journal.getTurn(cut.id)?.status).toBe('stopped');
+    const peer = desk.core.delegation.remote.peer.bind(desk.core.delegation.remote);
+    const confirmations = spyOn(desk.core.delegation.remote, 'peer').mockImplementation(async (member, operation, payload) => {
+      if (operation === 'delegation.resume') await confirmation.promise;
+      return peer(member, operation, payload);
+    });
+    await pc.server.stop();
+    await pc.core.close();
+    const next = await startTestCore({ dataDir: pc.dataDir, port: Number(new URL(pc.url).port) });
+    cores.unshift(next);
+    const letter = spyOn(next.core.delegation.remote, 'letter');
+    const sentResults = () => letter.mock.calls.filter(([, sent]) => sent.origin === 'result').length;
+    await waitFor(() => confirmations.mock.calls.some(([, operation]) => operation === 'delegation.resume'), 5_000);
+    const carried = { general: next.core.threads.handoff.inheritedTurns().get(cut.id) ?? null, cuts: next.core.journal.getSetting('delegation-restart-cut') ?? null };
+    const stopped = await owner.call('delegation.stop', { threadId, agentId });
+    await waitFor(() => desk.core.delegation.remote.waiting(pcId).stops === 0);
+    confirmation.resolve();
+    await Bun.sleep(500);
+    expect({ carried, stopped, receipt: next.core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, dispatched: prompts.get(agentId)!.length - 2, sentResults: sentResults() })
+      .toEqual({ carried: { general: 'running', cuts: null }, stopped: { stopped: 1 }, receipt: false, dispatched: 0, sentResults: 1 });
+    const received = () => desk.core.delegation.get(threadId).messages.filter(letter => letter.from.threadId === agentId && letter.origin === 'result');
+    await waitFor(() => received().length > 0);
+    expect(received()).toHaveLength(1);
+    expect(received()[0]!.text).toContain('stopped');
+  } finally { confirmation.resolve(); LIMIT_RESUME.marginMs = marginMs; }
+});
+
 test('remote child questions update the parent question summary and clear after another client answers', async () => {
   answering();
   const { desk, pc, owner, pcOwner, threadId, pcId, spawn } = await setup();

@@ -52,9 +52,11 @@ server listens, each eligible entry is handled separately:
   requires a new selection. A remote subagent also waits for its parent's
   confirmation, which checks for pending Stops. While the continuation is
   being decided, the cut turn remains pending for the parent. A targeted Stop
-  ends that wait and reports the stopped turn to the parent. If the admitted
-  turn is still queued at another restart, it goes back in line with its
-  existing ID, even if the previous core failed to put it in the scheduler.
+  ends that wait and reports the stopped turn to the parent, including across
+  machines. The Stop is recorded with the result policy before clearing the
+  handoff. If the admitted turn is still queued at another restart, it goes
+  back in line with its existing ID, even if the previous core failed to put
+  it in the scheduler. A Stop can end that queued turn by its receipt.
 - If an ACP attempt ended after a queued-input cancellation was requested, the
   handoff keeps the outcome when the terminal write misses the deadline.
   Recovery records the reported usage and restores the session if the thread

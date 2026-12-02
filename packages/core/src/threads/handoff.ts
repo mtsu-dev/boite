@@ -6,7 +6,8 @@ import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { waitForVersion } from '../providers/versions.ts';
 import type { ThreadStore } from '../threads.ts';
-import { HandoffAdmission, RESTART_REQUEST } from './handoff-admission.ts';
+import { RESTART_REQUEST } from '../delegation/restart-cut.ts';
+import { HandoffAdmission } from './handoff-admission.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { composerOwnsFollowUp } from './stopped-input.ts';
 import type { TurnInput } from './turn-origin.ts';
@@ -266,7 +267,7 @@ export class RestartHandoff {
     // A continuation a restart admitted (`resumeRestartCuts` for a subagent) whose dispatch then failed waits in no queue: it goes on as the same turn too.
     const scheduled = new Set([...state.running, ...state.queued].map(entry => entry.turnId));
     for (const turn of this.#core.journal.unfinishedTurns()) {
-      if (turn.status !== 'queued' || turn.queueHold || scheduled.has(turn.id) || this.#entries.has(turn.id)
+      if (turn.status !== 'queued' || turn.queueHold || scheduled.has(turn.id) || this.#entries.has(turn.id) || this.#core.journal.getSetting(userStopKey(turn.id)) === true
         || this.#core.journal.db.query('SELECT 1 FROM turn_requests WHERE thread_id = ? AND turn_id = ? AND instr(request_id, ?) = 1').get(turn.threadId, turn.id, RESTART_REQUEST) === null) continue;
       if (this.#handoffMode(turn.id, turn.threadId, 'queued') === 'resume') this.#entries.set(turn.id, { turnId: turn.id, threadId: turn.threadId, was: 'queued' });
     }

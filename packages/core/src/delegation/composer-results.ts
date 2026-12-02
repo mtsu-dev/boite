@@ -1,7 +1,8 @@
 import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { followUpEndKey, maintenanceTurn, pendingComposerFollowUp, pendingQuotaResume, taskTurn } from './completion.ts';
-import { awaitingRestart } from './restart-cut.ts';
+import { userStopKey } from '../threads/turn-settlement.ts';
+import { RESTART_REQUEST, restartContinues } from './restart-cut.ts';
 import { sentBack } from '../workflows/follow-up.ts';
 
 const PREFIX = 'delegation-composer-result:';
@@ -9,14 +10,16 @@ const PREFIX = 'delegation-composer-result:';
 /** Record the Stop and its result policy before its caller ends any live work. */
 export function stageChildStop(core: Core, threadId: string, reportResult: boolean, coreOwned: boolean): Turn | null {
   const target = core.scheduler.stopTarget(threadId);
-  const turn = core.journal.runningTurn(threadId) ?? (target ? core.journal.getTurn(target) : null);
+  const turn = core.journal.runningTurn(threadId) ?? (target ? core.journal.getTurn(target) : unscheduledRestartTurn(core, threadId));
   if (turn?.status === 'running' || turn?.status === 'queued') {
     core.threads.handoff.recordUserStop(turn.id);
     if (!maintenanceTurn(turn) && (!coreOwned || sentBack(core, threadId, turn))) stageComposerResult(core, turn, reportResult);
   }
   const last = taskTurn(core, threadId);
-  // A targeted Stop owes the result of a cut that was still waiting to resume.
-  if (last && awaitingRestart(core, last)) {
+  // A targeted Stop owes the result of a cut that was still waiting to resume, from its own cut or the general handoff.
+  // Its marker commits with the result policy, so no admission continues the cut even if clearing it fails after this.
+  if (last?.status === 'stopped' && restartContinues(core, last)) {
+    core.threads.handoff.recordUserStop(last.id);
     stageComposerResult(core, last, reportResult);
     return last;
   }
@@ -28,6 +31,24 @@ export function stageChildStop(core: Core, threadId: string, reportResult: boole
   if (!last || !pendingComposerFollowUp(core, last)) return null;
   stageComposerResult(core, last, reportResult);
   return last;
+}
+
+/** A continuation a restart admitted whose dispatch failed (`resumeRestartCuts`): queued, its receipt committed, in no scheduler queue. */
+function unscheduledRestartTurn(core: Core, threadId: string): Turn | null {
+  if (core.scheduler.stopTarget(threadId) !== undefined) return null;
+  const row = core.journal.db.query(`SELECT t.id FROM turns t JOIN turn_requests r ON r.thread_id = t.thread_id AND r.turn_id = t.id
+    WHERE t.thread_id = ? AND t.status = 'queued' AND json_extract(t.execution, '$.operation') = 'resume'
+    AND instr(r.request_id, ?) = 1 ORDER BY t.rowid DESC LIMIT 1`)
+    .get(threadId, RESTART_REQUEST) as { id: string } | null;
+  return row ? core.journal.getTurn(row.id) : null;
+}
+
+/** Settles that continuation once its Stop committed: no queue holds it, so no scheduler stop does. Its `turn.finished` delivers the result once. */
+export function stopUnscheduled(core: Core, threadId: string): boolean {
+  const turn = unscheduledRestartTurn(core, threadId);
+  if (turn === null || core.journal.getSetting(userStopKey(turn.id)) !== true) return false;
+  core.threads.markQueuedStopped(turn.id);
+  return true;
 }
 
 /** Mark the wait ended and keep the result deliverable across worktree cleanup and shutdown. */

@@ -2,9 +2,8 @@
 import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
-import { RESTART_REQUEST } from '../threads/handoff-admission.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
-import { RESTART_CUT, restartCuts, type RestartCut } from './restart-cut.ts';
+import { RESTART_CUT, RESTART_REQUEST, restartCuts, type RestartCut } from './restart-cut.ts';
 
 /** A stopped child has more work after the handoff, so its parent receives no final result. */
 export function carryChildTurn(core: Core, turn: Turn): boolean {
@@ -26,14 +25,6 @@ export function endRestart(core: Core, childId: string): void {
   if (rest.length === cut.length) return;
   if (rest.length) core.journal.setSetting(RESTART_CUT, rest);
   else core.journal.deleteSetting(RESTART_CUT);
-}
-
-/** Whether a restart continues this cut turn: this core hands it on, or the next one has yet to continue it. */
-export function restartContinues(core: Core, turn: Turn): boolean {
-  if (composerOwnsFollowUp(turn)) return false;
-  const handoff = core.threads.handoff;
-  if (handoff.carries(turn.id) || handoff.inheritedTurns().has(turn.id)) return true;
-  return restartCuts(core).some(cut => cut.childId === turn.threadId && cut.turnId === turn.id);
 }
 
 /**

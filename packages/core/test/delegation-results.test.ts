@@ -3,6 +3,7 @@ import { connect } from '../src/client.ts';
 import { ServerConnection } from '../src/server.ts';
 import { runCli } from '../src/cli.ts';
 import { refused } from '../src/errors.ts';
+import { hasComposerResult } from '../src/delegation/composer-results.ts';
 import { childBusy } from '../src/delegation/members.ts';
 import { Delegation } from '../src/delegation.ts';
 import { CONVERSATION_PROFILE_ID, DEFAULT_DELEGATION_CONFIG, type AccountQuota, type DelegationResultPage, type DelegationWaitResult, type RpcEvents } from '@boite/contracts';
@@ -598,6 +599,101 @@ test.each(['the child', 'the team'] as const)('a Stop of %s while a restart read
     expect({ stopped, receipt: core.journal.turnRequest(agentId, `restart_${cut.id}`), turns: core.journal.listTurns(agentId).length, busy: childBusy(core, core.threads.require(agentId)), letters: letters.length, finalizations: ended.mock.calls.length, paused: core.delegation.config(s.threadId).paused })
       .toEqual({ stopped: { stopped: 1 }, receipt: null, turns: 2, busy: false, letters: target === 'the child' ? 1 : 0, finalizations: 0, paused: target === 'the team' });
     if (target === 'the child') expect(waited).toMatchObject({ state: 'result_available' });
+  } finally {
+    LIMIT_RESUME.marginMs = marginMs;
+    LIMIT_RESUME.startDelayMs = startDelayMs;
+    quota.resolve(roomOn('none'));
+    reads?.mockRestore();
+    await recovered?.stop();
+    await s.stop();
+  }
+});
+
+// Before, the Stop found no turn in the scheduler and counted nothing; the next handoff carried the continuation and the core after it ran it.
+test('a targeted Stop of a restart continuation whose dispatch failed settles that turn once and no later restart runs it', async () => {
+  const s = await setup();
+  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  let failing: ReturnType<typeof spyOn> | undefined;
+  let middle: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  let last: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  try {
+    const { agentId, cut } = await cutChildResume(s);
+    await closeSetup(s);
+    const enqueue = Scheduler.prototype.enqueue;
+    let thrownOnce = false;
+    failing = spyOn(Scheduler.prototype, 'enqueue').mockImplementation(function (this: Scheduler, turn, ...rest) {
+      if (!thrownOnce && turn.threadId === agentId && turn.execution?.operation === 'resume') { thrownOnce = true; throw new Error('injected dispatch failure'); }
+      return enqueue.call(this, turn, ...rest);
+    });
+    middle = await startTestCore({ dataDir: s.h.dataDir });
+    const core = middle.core;
+    await waitFor(() => thrownOnce && core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, 5_000);
+    failing.mockRestore();
+    const admitted = core.journal.turnRequest(agentId, `restart_${cut.id}`)!.turn_id;
+    const client = await middle.connect();
+    const finished: string[] = [];
+    core.bus.onAny((name, payload) => { if (name === 'turn.finished' && (payload as RpcEvents['turn.finished']).threadId === agentId) finished.push((payload as RpcEvents['turn.finished']).id); });
+    const stopped = await client.call('delegation.stop', { threadId: s.threadId, agentId });
+    await Bun.sleep(200);
+    const letters = (of: typeof core) => of.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length;
+    const settled = { stopped, status: core.journal.getTurn(admitted)?.status, finished: [...finished], letters: letters(core) };
+    await core.threads.handoff.begin(0);
+    const carried = core.threads.handoff.carries(admitted);
+    client.close();
+    await middle.server.stop();
+    await core.close();
+
+    last = await startTestCore({ dataDir: s.h.dataDir });
+    const next = last.core;
+    await waitFor(() => s.pending.get(agentId)?.ctx.turn.id === admitted || next.journal.getTurn(admitted)?.status !== 'queued', 5_000);
+    await Bun.sleep(300);
+    expect({ settled, carried, after: { status: next.journal.getTurn(admitted)?.status, ran: s.pending.get(agentId)?.ctx.turn.id === admitted, turns: next.journal.listTurns(agentId).length, letters: letters(next) } })
+      .toEqual({ settled: { stopped: { stopped: 1 }, status: 'stopped', finished: [admitted], letters: 1 }, carried: false, after: { status: 'stopped', ran: false, turns: 3, letters: 1 } });
+  } finally {
+    LIMIT_RESUME.marginMs = marginMs;
+    LIMIT_RESUME.startDelayMs = startDelayMs;
+    failing?.mockRestore();
+    await last?.stop();
+    if (!last) await middle?.stop();
+    await s.stop();
+  }
+});
+
+// Before, a Stop whose staged result committed but whose cut clearing then threw left the cut to the quota read, which admitted it anyway.
+test.each(['the child', 'the team'] as const)('a committed Stop of %s keeps the delayed quota read of a cut from admitting it even when clearing the cut failed', async target => {
+  const s = await setup();
+  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  const quota = Promise.withResolvers<AccountQuota>();
+  let reads: ReturnType<typeof spyOn> | undefined;
+  let recovered: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  try {
+    const { agentId, cut } = await cutChildResume(s);
+    const seat = s.h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+    await s.client.call('threads.update', { threadId: agentId, accountId: seat.id });
+    await closeSetup(s);
+    reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(() => quota.promise);
+    recovered = await startTestCore({ dataDir: s.h.dataDir });
+    const core = recovered.core;
+    await waitFor(() => reads!.mock.calls.length > 0, 5_000);
+    // Clearing the cut fails once, after the Stop and its result policy committed.
+    const clear = core.journal.deleteSetting.bind(core.journal);
+    let failed = false;
+    core.journal.deleteSetting = ((key: string) => {
+      if (!failed && key === 'delegation-restart-cut') { failed = true; throw new Error('injected cut clearing failure'); }
+      return clear(key);
+    }) as typeof core.journal.deleteSetting;
+    const client = await recovered.connect();
+    await client.call('delegation.stop', { threadId: s.threadId, ...(target === 'the child' ? { agentId } : {}) }).catch(() => undefined);
+    const cutPending = core.journal.getSetting('delegation-restart-cut') !== undefined;
+    const owed = hasComposerResult(core, cut.id);
+    quota.resolve(roomOn(seat.id));
+    await waitFor(() => core.journal.getSetting('delegation-restart-cut') === undefined || core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, 5_000);
+    await Bun.sleep(200);
+    const letters = core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length;
+    expect({ failed, cutPending, owedBefore: owed, receipt: core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, turns: core.journal.listTurns(agentId).length, owedAfter: hasComposerResult(core, cut.id), letters, cutAfter: core.journal.getSetting('delegation-restart-cut') ?? null })
+      .toEqual({ failed: true, cutPending: true, owedBefore: target === 'the child', receipt: false, turns: 2, owedAfter: false, letters: target === 'the child' ? 1 : 0, cutAfter: null });
   } finally {
     LIMIT_RESUME.marginMs = marginMs;
     LIMIT_RESUME.startDelayMs = startDelayMs;

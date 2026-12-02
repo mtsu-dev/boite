@@ -1,15 +1,14 @@
 import { LIMIT_SWITCH_NO_QUOTA, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { confirmQuotaResume, PARENT_REFUSED_RESUME } from '../delegation/quota-resume.ts';
+import { RESTART_REQUEST } from '../delegation/restart-cut.ts';
 import { appliedStop, type ParentLink } from '../delegation/remote-wire.ts';
 import { messageOf } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
 import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
 import { LIMIT_RESUME_REQUEST, RESUME_TIMING, userPausedTeam } from './resume.ts';
 import type { StartTurnOptions, TurnInput } from './turn-origin.ts';
-
-/** What the request id of a restart's continuation starts with, the turn the restart cut after it. */
-export const RESTART_REQUEST = 'restart_';
+import { userStopKey } from './turn-settlement.ts';
 
 /** How many restarts back an older continuation is followed to the quota resume it continues. */
 const ORIGIN_DEPTH = 16;
@@ -54,6 +53,8 @@ export class HandoffAdmission {
 
   /** `build`: the continuation's input, built only when it may start. `wake`: runs the caller again once a wait ended. */
   decide(cut: Turn, thread: ThreadSummary, build: () => TurnInput, wake: () => void): HandoffDecision {
+    // A Stop committed with its result policy (`stageChildStop`) decides, even when clearing the cut failed after it.
+    if (this.#core.journal.getSetting(userStopKey(cut.id)) === true) return this.#refuse(cut, 'the subagent was stopped');
     if (!this.quotaOrigin(cut)) return { kind: 'start', input: build(), options: {} };
     const paused = userPausedTeam(this.#core, thread.id);
     if (paused !== null) return this.#refuse(cut, paused);

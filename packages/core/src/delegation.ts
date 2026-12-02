@@ -27,7 +27,7 @@ import { sentBack } from './workflows/follow-up.ts';
 import type { Connection } from './router.ts';
 import { delegationLetters, INCOMPLETE_PROVIDER_DELIVERY, pendingMail, stoppedQueuedLetter } from './delegation/pending-mail.ts';
 import { composerOwnsFollowUp } from './threads/stopped-input.ts';
-import { stageComposerResult, clearComposerResult, composerResultSuppressed, stageChildStop } from './delegation/composer-results.ts';
+import { stageComposerResult, clearComposerResult, composerResultSuppressed, stageChildStop, stopUnscheduled } from './delegation/composer-results.ts';
 
 interface AgentRow { thread_id: string; root_id: string; request_id: string; fingerprint: string; profile_id: string; task: string }
 interface LetterRow { data: string; fingerprint: string }
@@ -765,7 +765,7 @@ export class Delegation {
     this.#core.activity.pauseAll(id);
     this.#core.coordination.pause(id);
     const retry = this.#core.threads.resumes.cancel(id, 'the subagent was stopped');
-    const turn = this.#core.scheduler.stop(id), busy = turn || retry || waiting || followUp !== null;
+    const turn = this.#core.scheduler.stop(id) || stopUnscheduled(this.#core, id), busy = turn || retry || waiting || followUp !== null;
     closeQuestions(this.#core, id, 'the core, since the subagent was stopped');
     this.#core.threads.releaseAgent(id);
     // Turn completion and workflows settle their own worktrees.
