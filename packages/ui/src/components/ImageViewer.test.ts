@@ -7,6 +7,7 @@ import ChatFile from './ChatFile.svelte';
 import UserMessage from './UserMessage.svelte';
 import type { MediaItem } from '../lib/media-gallery';
 import type { Store } from '../lib/store.svelte';
+import { fullScreenViews } from '../lib/keep-screen-on.svelte';
 
 const mounted: Record<string, unknown>[] = [];
 const createObjectURL = URL.createObjectURL;
@@ -276,4 +277,12 @@ test('a cancelled deferred file download neither saves empty bytes nor reports a
     expect(download).not.toHaveBeenCalled();
     expect(reportError).not.toHaveBeenCalled();
   } finally { download.mockRestore(); }
+});
+
+test('the viewer hides the conversation while it is open, so the screen it kept lit may sleep', () => {
+  expect(fullScreenViews.open).toBe(0);
+  open([item('capture.png')]);
+  expect(fullScreenViews.open).toBe(1);
+  unmount(mounted.pop()!, { outro: false });
+  expect(fullScreenViews.open).toBe(0);
 });

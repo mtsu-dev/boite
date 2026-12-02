@@ -14,6 +14,7 @@
   import { onMount } from 'svelte';
   import { ChevronLeft, ChevronRight, Download, Maximize2, Minus, Plus, Share, X, Info } from '@lucide/svelte';
   import { focusedElement, restoreFocus } from '../lib/focus';
+  import { fullScreenViews } from '../lib/keep-screen-on.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
   import { canShareFiles, mediaFile, saveMedia, type MediaItem } from '../lib/media-gallery';
   import { fill, strings } from '../lib/strings';
@@ -278,6 +279,8 @@
     const previous = focusedElement();
     close?.focus({ preventScroll: true });
     const leave = mobileOverlay(onclose);
+    // Over the whole window it hides the conversation, so the screen it kept lit may sleep (`lib/keep-screen-on.svelte.ts`).
+    fullScreenViews.open++;
     const measure = () => viewport = { width: stage.clientWidth, height: stage.clientHeight };
     measure();
     const observer = new ResizeObserver(measure); observer.observe(stage);
@@ -289,6 +292,7 @@
       window.removeEventListener('pointerup', pointerup);
       window.removeEventListener('pointercancel', pointerup);
       leave();
+      fullScreenViews.open--;
       restoreFocus(previous);
     };
   });

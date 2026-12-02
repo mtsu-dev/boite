@@ -224,7 +224,7 @@ export const fr: Translation = {
     expandDiffs: 'Ouvrir les aperçus des changements par défaut',
     typingCorrection: "Vérifier l'orthographe et corriger pendant la frappe",
     keepScreenOn: 'Garder l\'écran allumé pendant que la conversation ouverte travaille',
-    keepScreenOnHint: 'Sur cet appareil seulement, quand Boite est au premier plan, connecté et affiche la conversation. Une conversation qui attend votre réponse laisse l\'écran s\'éteindre. Consomme plus de batterie.',
+    keepScreenOnHint: 'Sur cet appareil seulement, quand Boite est au premier plan, connecté et affiche la conversation. Un tour arrêté sur votre réponse laisse l\'écran s\'éteindre. Consomme plus de batterie.',
     keepScreenOnRefused: 'Cet appareil a refusé de garder l\'écran allumé, souvent à cause de l\'économiseur de batterie. Boite redemande quand le travail reprend ou que l\'app revient au premier plan.',
     chatWidthComfortable: 'Confortable',
     chatWidthWide: 'Large',

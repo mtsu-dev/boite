@@ -399,7 +399,12 @@ export class Threads {
       }
       const { opened: _opened, ...thread } = await fetched;
       if (!newest()) { await retire(); return; }
-      const metadata = summaryRead.apply([summaryOf(thread)], this.threads).find(row => row.id === threadId);
+      // What events said of the thread while it was read, newer than this answer.
+      const heard = { ...summaryRead.changes.get(threadId), ...summaryRead.patches.get(threadId) };
+      const listed = summaryRead.apply([summaryOf(thread)], this.threads).find(row => row.id === threadId);
+      // A newer read owns the row (a reconnect's list): the held row may predate the gap, as a turn
+      // that ended offline still running, so this answer stands with only what was heard since.
+      const metadata = summaryRead.deferred ? heard : listed;
       if (metadata) Object.assign(thread, metadata);
       this.upsertThread(summaryOf(thread));
       this.subscribedThreadId = threadId;

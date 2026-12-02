@@ -82,9 +82,11 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 - Settings, General, In the conversation, Keep the screen on keeps the phone's
   screen lit while the conversation you look at, or one of its agents, works.
   It is off by default and set on each phone. The screen may turn off again
-  when the work ends, when the conversation waits for your answer, when a page
-  of the chat opened full screen hides it, when Boite goes to the background or
-  loses its machine; it comes back on when you return to work still running. The Android app holds it itself; the web app needs
+  when the work ends, when its turn stops on your answer (a permission or a
+  plan), when something covers the conversation (the thread list, Settings,
+  the panel, a page or picture of the chat opened full screen), when Boite goes
+  to the background or loses its machine; it comes back on when you return to
+  work still running. The Android app holds it itself; the web app needs
   HTTPS and a browser with the Screen Wake Lock API (Safari 18.4 for a Home
   Screen app). If the phone refuses, often under battery saver, the switch says
   so and Boite asks again at the next start of work.

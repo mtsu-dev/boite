@@ -235,7 +235,7 @@ export const strings = {
     expandDiffs: 'Expand change previews by default',
     typingCorrection: 'Check spelling and correct as I type',
     keepScreenOn: 'Keep the screen on while the open conversation works',
-    keepScreenOnHint: 'Only on this device, while Boite is in front, connected and showing the conversation. A conversation waiting for your answer lets the screen turn off. Uses more battery.',
+    keepScreenOnHint: 'Only on this device, while Boite is in front, connected and showing the conversation. A turn stopped on your answer lets the screen turn off. Uses more battery.',
     keepScreenOnRefused: 'This device refused to keep the screen on, often because battery saver is on. Boite asks again when work starts or the app comes back.',
     chatWidthComfortable: 'Comfortable',
     chatWidthWide: 'Wide',

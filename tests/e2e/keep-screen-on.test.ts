@@ -51,7 +51,8 @@ const DEVICE = `(() => {
   };
   const Native = WebSocket;
   window.__sockets = [];
-  window.WebSocket = class extends Native { constructor(...args) { super(...args); window.__sockets.push(this); } };
+  // Offline, a new socket reaches nothing, as with the phone's network down.
+  window.WebSocket = class extends Native { constructor(url, ...rest) { super(window.__offline ? 'ws://127.0.0.1:9/' : url, ...rest); window.__sockets.push(this); } };
   try { localStorage.setItem('boite.keepScreenOn', 'on'); } catch {}
 })()`;
 
@@ -214,6 +215,38 @@ test('a page of the chat opened full screen hides the conversation: the hold is 
     await owner.call('turns.stop', { threadId: thread.id });
     await waitFor(() => !turnRuns(thread.id), 15_000);
     await page.waitFor('window.__wake.held === 0');
+  } finally {
+    await page.close();
+  }
+}, 120_000);
+
+test('a turn that ends while the phone is offline asks for nothing once it is back, on the status it last heard', async () => {
+  const thread = await owner.call('threads.create', { projectId, providerId: 'echo', accountId, title: 'Check the changelog' });
+  const page = await BrowserPage.launch({ url: 'about:blank', windowSize: { width: 1280, height: 900 } });
+  try {
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: DEVICE });
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await page.navigate(await mintPairing(harness));
+    await page.waitFor(`document.querySelector('${id('status-connection')}')?.dataset.state === 'ready'`, 30_000);
+    await mobileAction(page, 'mobile-conversations');
+    await page.waitFor(screensSettled);
+    await page.click(id(`mobile-thread-${thread.id}`));
+    await page.waitFor(screensSettled);
+    await owner.call('turns.start', { threadId: thread.id, prompt: 'Read it through [sleep:60000]' });
+    await page.waitFor('window.__wake.held === 1');
+
+    // The network goes, and the turn ends meanwhile: the phone last heard it running.
+    await page.evaluate('window.__offline = true; window.__sockets.forEach(socket => socket.close())');
+    await page.waitFor('window.__wake.held === 0');
+    const offline = await wake(page);
+    await owner.call('turns.stop', { threadId: thread.id });
+    await waitFor(() => !turnRuns(thread.id), 15_000);
+    await page.evaluate('window.__offline = false');
+    await page.waitFor(`document.querySelector('${id('status-connection')}')?.dataset.state === 'ready'`, 30_000);
+    // Caught up: the open conversation shows the turn over, its Stop gone.
+    await page.waitFor(`!document.querySelector('${id('composer-stop')}')`, 15_000);
+    await Bun.sleep(300);
+    expect(await wake(page)).toMatchObject({ requests: offline.requests, held: 0 });
   } finally {
     await page.close();
   }

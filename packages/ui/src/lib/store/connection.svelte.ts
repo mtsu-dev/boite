@@ -63,6 +63,8 @@ export class Connection {
   connection = $state<ClientState>('idle');
   /** Times this client was ready again after it had been ready: the link came back. */
   returns = $state(0);
+  /** The lists and the open thread were read again since the link last came up: until then what the app shows may predate a gap. */
+  caughtUp = $state(false);
   core = $state<CoreInfo | null>(null);
   /** How far the core's clock runs ahead of this device's (`Client.clockOffset`). */
   clockOffset = $state(0);
@@ -712,6 +714,7 @@ export class Connection {
   /** Retire leases when a connection ends, including a reconnect on the same client. */
   invalidateReads(): void {
     this.#readEpoch++;
+    this.caughtUp = false;
     this.ctx.shared?.disconnected();
     this.reloading?.release();
     this.ctx.requests.cancelReads();
@@ -845,6 +848,7 @@ export class Connection {
     const essential = Promise.all(primary).then(() => {
       ready();
       if (!current()) return;
+      this.caughtUp = true;
       try {
         if (typeof performance !== 'undefined' && performance.getEntriesByName?.('boite:ready')?.length === 0) performance.mark?.('boite:ready');
       } catch { /* Diagnostic timing cannot hold a working connection in its loading state. */ }

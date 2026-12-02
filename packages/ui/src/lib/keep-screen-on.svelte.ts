@@ -106,7 +106,7 @@ export function openConversationWorks(store: { readonly openThread: (Pick<Thread
 /** Whether the Agents page has a conversation on screen: no form or sheet over it, no phone list in its place (`AgentsPage.svelte`). */
 export const agentsChat = $state({ shown: false });
 
-/** How many pages of the chat are open full screen (`InlineView.svelte`): each hides the conversation under it. */
+/** How many pages or pictures of the chat cover the whole window (`InlineView.svelte`, `ImageViewer.svelte`): each hides the conversation under it. */
 export const fullScreenViews = $state({ open: 0 });
 
 /** The stored switch: off when nothing is stored or storage is refused. */
