@@ -1,4 +1,5 @@
 import { inspectJournal } from '../src/journal/integrity.ts';
+import { accountLoginRevision } from '../src/account-login-revision.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +33,7 @@ import { thrown } from './settle.ts';
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
-const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL', 'CODEX_FAKE_BUCKET_RESETS', 'CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_COMPACT', 'CODEX_FAKE_RESUMED_MODEL'];
+const FAKE_SWITCHES = ['CODEX_FAKE_LOGIN_EMAIL', 'CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL', 'CODEX_FAKE_BUCKET_RESETS', 'CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_COMPACT', 'CODEX_FAKE_RESUMED_MODEL'];
 
 test('native collaboration is journalled and appears in Team without using Boite delegation', async () => {
   const { client, threadId } = await startThread();
@@ -1202,6 +1203,47 @@ describe('codex driver', () => {
       expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
     } finally { CAPACITY_RETRY.delaysMs = delays; }
   });
+
+  // A reset belongs to the login that reported it: another login signed in to the same account slot must show room, while a routine check of the same login keeps the reset.
+  for (const relogin of ['another login', 'the same login'] as const) test(`a usage limit reset is resumed on ${relogin} in the same account slot only as it allows`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true, warmProcessMinutes: 0 });
+    const { projectId, accountId, dataDir } = await codexAccount(client);
+    const core = harness!.core;
+    writeFileSync(join(dataDir, 'fake-login.json'), '{}');
+    process.env['CODEX_FAKE_LOGIN_EMAIL'] = 'first@example.test';
+    const first = await client.call('accounts.check', { accountId, refresh: true });
+    expect(first).toMatchObject({ status: 'ok', identity: 'first@example.test' });
+    const { id } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'same slot', model: 'fake-codex' });
+    await keepTitle(client, id);
+    await client.call('threads.subscribe', { threadId: id });
+    expect((await (await startTurn(client, id, 'Draft the plan')).finished).status).toBe('done');
+    const reset = Math.floor(Date.now() / 1000) + 4;
+    process.env['CODEX_FAKE_BUCKET_RESETS'] = JSON.stringify({ spark: reset, codex: reset });
+    const { marginMs } = LIMIT_RESUME;
+    LIMIT_RESUME.marginMs = 0;
+    try {
+      const failed = await (await startTurn(client, id, 'Carry on [usage-limited-buckets]')).finished;
+      expect(failed.status).toBe('error');
+      await waitFor(() => core.threads.resumes.planned(id));
+      const login = relogin === 'another login' ? 'second@example.test' : 'first@example.test';
+      process.env['CODEX_FAKE_LOGIN_EMAIL'] = login;
+      expect(await client.call('accounts.check', { accountId, refresh: true })).toMatchObject({ status: 'ok', identity: login, id: first.id });
+      // The new login's general window is spent for an hour.
+      const read = spyOn(core.quotas, 'readCurrent').mockResolvedValue({
+        accountId, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true, status: 'ready', checkedAt: Date.now(), error: null,
+        windows: [{ id: 'five-hour', label: 'General', usedPercent: 100, resetsAt: Date.now() + 3_600_000 }],
+      });
+      await waitFor(() => !core.threads.resumes.planned(id), 8_000);
+      const receipt = core.journal.turnRequest(id, `limit-resume_${failed.id}`);
+      if (receipt) await waitFor(() => core.journal.getTurn(receipt.turn_id)?.finishedAt != null);
+      const lines = fakeLog().split('\n');
+      const actual = { checks: read.mock.calls.length, launches: lines.filter(line => line.startsWith('turn/start ')).length - 2,
+        onNewLogin: lines.filter(line => line === 'turn/login second@example.test').length, basis: receipt ? core.journal.getTurn(receipt.turn_id)?.execution?.quotaBasis ?? null : null };
+      read.mockRestore();
+      if (relogin === 'another login') expect(actual).toEqual({ checks: 1, launches: 0, onNewLogin: 0, basis: null });
+      else expect(actual).toEqual({ checks: 0, launches: 1, onNewLogin: 0, basis: 'reset' });
+    } finally { LIMIT_RESUME.marginMs = marginMs; }
+  }, 15_000);
 
   // A saved session on Codex's own model resumes Spark while config/read names the general model: the limit, its plan and its resume all go by Spark's bucket.
   for (const spent of ['general only', 'Spark only'] as const) test(`a usage limit on the model a resumed Codex session served is resumed by that model's bucket when ${spent} is spent`, async () => {
@@ -2792,6 +2834,23 @@ test('connection checks refresh Codex auth and never mistake models for a login'
   expect(fakeLog()).not.toContain('model/list');
 });
 
+test('a verification after Codex sign-in waits for the previous check to release the account process', async () => {
+  const client = await startCore();
+  const { accountId, dataDir } = await codexAccount(client);
+  const core = harness!.core;
+  writeFileSync(join(dataDir, 'fake-login.json'), '{}');
+  const open = spyOn(core.accounts.operations, 'open');
+  const before = core.accounts.verify(accountId);
+  const signedIn = core.accounts.verify(accountId, true);
+  const overlapping = open.mock.calls.filter(call => call[2] === `check:${accountId}`).length;
+  try {
+    const checks = await Promise.allSettled([before, signedIn]);
+    expect(checks.map(check => check.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(overlapping).toBe(1);
+    expect(open.mock.calls.filter(call => call[2] === `check:${accountId}`)).toHaveLength(2);
+  } finally { open.mockRestore(); }
+});
+
 test('Codex device login keeps its code, checks the completed login and returns the email', async () => {
   const client = await startCore();
   await codexAccount(client);
@@ -2807,6 +2866,14 @@ test('Codex device login keeps its code, checks the completed login and returns 
   expect(fakeLog()).toContain('account/login/start chatgptDeviceCode');
   expect(fakeLog()).toContain('account/read refresh=true');
   expect(harness!.core.providers.installs.leaseCount('codex-fake')).toBe(0);
+  const core = harness!.core;
+  const revision = accountLoginRevision(core, accountId);
+  const quotaGeneration = core.quotas.generation(accountId);
+  const signedInAgain = client.next('account.login', event => event.accountId === accountId && event.state !== 'running');
+  await client.call('accounts.login', { accountId });
+  expect((await signedInAgain).state).toBe('done');
+  expect(accountLoginRevision(core, accountId)).not.toBe(revision);
+  expect(core.quotas.generation(accountId)).not.toBe(quotaGeneration);
 });
 
 test('cancelling a Codex device login closes its process and releases the install', async () => {

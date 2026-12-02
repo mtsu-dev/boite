@@ -95,7 +95,7 @@ export class HandoffAdmission {
     catch (error) { return this.#refuse(cut, messageOf(error)); }
     this.#forget(cut);
     // Checked or read on the route it goes by now: that one is recorded with it.
-    const quotaRoute = this.#threads.limitResumes.routeOf(thread.providerId, room.model ?? thread.model);
+    const quotaRoute = this.#threads.limitResumes.routeOf(thread.providerId, thread.accountId, room.model ?? thread.model);
     return { kind: 'start', input, options: { ...room, quotaResume: true, quotaRoute } };
   }
 
@@ -174,7 +174,7 @@ export class HandoffAdmission {
     const execution = cut.execution!;
     const same = execution.providerId === thread.providerId && execution.accountId === thread.accountId && execution.model === thread.model;
     // On another route, or one an older core did not record and a gateway may have changed, the room is read.
-    if (!this.#stale.has(cut.id) && same && limits.sameRoute(execution.providerId, execution.effectiveModel ?? execution.model, execution.quotaRoute)) {
+    if (!this.#stale.has(cut.id) && same && limits.sameRoute(execution.providerId, execution.accountId, execution.effectiveModel ?? execution.model, execution.quotaRoute)) {
       // Unread, the room is the cut's: a reset basis goes on with it.
       const room: Room = { ...(execution.effectiveModel === undefined ? {} : { model: execution.effectiveModel }), ...(limits.resetBasis(cut) ? { quotaBasis: 'reset' as const } : {}) };
       this.#checks.set(cut.id, { snapshot, room });

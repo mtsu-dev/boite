@@ -11,6 +11,7 @@ import { isOpenCode } from '../providers/opencode.ts';
 import { AGENT_OWN_MODEL } from '../drivers/codex/protocol.ts';
 import { codexOwnModel } from '../quotas.ts';
 import { activeSubscriptionProxy, proxyKeyRevision, proxyRouteOf } from '../subscription-proxy.ts';
+import { accountLoginRevision } from '../account-login-revision.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { RESUME_TIMING, userPausedTeam, type ResumePlanner } from './resume.ts';
 import { defaultModel } from './selection.ts';
@@ -268,37 +269,41 @@ export class LimitResumes {
    * (`proxyRouteOf`, the path included, credentials left out) and the
    * revision of the client key it gets (`proxyKeyRevision`), once one
    * changed. A gateway that does not serve the provider, or an OpenCode
-   * model of its own providers, leaves it native.
+   * model of its own providers, leaves it native: on the login signed in to
+   * the account (`accountLoginRevision`), once another one was.
    */
-  routeOf(providerId: string, model: string | null): string {
+  routeOf(providerId: string, accountId: string, model: string | null): string {
     const provider = this.core.providers.get(providerId);
     const proxy = provider ? activeSubscriptionProxy(this.core, provider) : null;
-    if (!provider || !proxy || (isOpenCode(provider.id) && !model?.startsWith(`${proxy.kind}/`))) return 'native';
+    if (!provider || !proxy || (isOpenCode(provider.id) && !model?.startsWith(`${proxy.kind}/`))) {
+      const login = accountLoginRevision(this.core, accountId);
+      return login === null ? 'native' : `native login:${login}`;
+    }
     const revision = proxyKeyRevision(this.core);
     return `${proxy.kind}:${proxyRouteOf(proxy)}${revision === null ? '' : ` key:${revision}`}`;
   }
 
   /**
    * At the launch boundary, in the step that builds the driver's environment:
-   * the route `turn` goes by (`launchRoute`). A provider no gateway can serve
-   * is native for good (`sameRoute`), so its turns keep their execution as
-   * frozen.
+   * the route `turn` goes by (`launchRoute`). A provider no gateway can serve,
+   * on an account no other login signed in to, is native for good
+   * (`sameRoute`), so its turns keep their execution as frozen.
    */
   noteLaunch(turn: Turn): void {
     const execution = turn.execution;
     const model = execution ? execution.effectiveModel ?? execution.model : null;
-    if (execution && !this.sameRoute(execution.providerId, model, undefined)) turn.execution = { ...execution, launchRoute: this.routeOf(execution.providerId, model) };
+    if (execution && !this.sameRoute(execution.providerId, execution.accountId, model, undefined)) turn.execution = { ...execution, launchRoute: this.routeOf(execution.providerId, execution.accountId, model) };
   }
 
   /**
    * Whether `recorded` (`routeOf`) is still the route the selection goes by.
-   * An older core recorded none: only a provider no gateway can serve rules
-   * out a change.
+   * An older core recorded none: only a provider no gateway can serve, on an
+   * account the journal saw no other login sign in to, rules out a change.
    */
-  sameRoute(providerId: string, model: string | null, recorded: string | undefined): boolean {
-    if (recorded !== undefined) return recorded === this.routeOf(providerId, model);
+  sameRoute(providerId: string, accountId: string, model: string | null, recorded: string | undefined): boolean {
+    if (recorded !== undefined) return recorded === this.routeOf(providerId, accountId, model);
     const provider = this.core.providers.get(providerId);
-    return !!provider && provider.id !== 'muse' && !isOpenCode(provider.id) && !subscriptionProxyServes(provider);
+    return !!provider && provider.id !== 'muse' && !isOpenCode(provider.id) && !subscriptionProxyServes(provider) && accountLoginRevision(this.core, accountId) === null;
   }
 
   /**
@@ -314,8 +319,8 @@ export class LimitResumes {
     const reset = execution.quotaBasis === 'reset' || (execution.quotaBasis === undefined && execution.quotaResume !== true && this.#legacyReset(turn));
     const model = execution.effectiveModel ?? execution.model;
     // A continuation of a cut resume launched once: that launch's route must be the one still in force too.
-    return reset && this.sameRoute(execution.providerId, model, execution.quotaRoute)
-      && (execution.launchRoute === undefined || execution.launchRoute === this.routeOf(execution.providerId, model));
+    return reset && this.sameRoute(execution.providerId, execution.accountId, model, execution.quotaRoute)
+      && (execution.launchRoute === undefined || execution.launchRoute === this.routeOf(execution.providerId, execution.accountId, model));
   }
 
   #legacyReset(turn: Turn): boolean {
@@ -387,7 +392,8 @@ export class LimitResumes {
    * for: the thread's selection, the generation of its account's readings
    * (`QuotaStore.generation`, which a reconnect as the same login changes)
    * and the route its provider is served by, including the proxy generation
-   * when it uses one. Taken before the read and
+   * when it uses one, else the login revision of the account
+   * (`accountLoginRevision`). Taken before the read and
    * compared after it and after that answer (`HandoffAdmission`,
    * `ResumePlanner`): another one means a fresh read and a fresh answer. Ids
    * and counters only, no credential.
@@ -395,7 +401,7 @@ export class LimitResumes {
   snapshot(thread: ThreadSummary): string {
     const provider = this.core.providers.get(thread.providerId);
     const proxy = provider ? activeSubscriptionProxy(this.core, provider) : null;
-    const route = proxy ? [proxy.kind, proxyRouteOf(proxy), proxyKeyRevision(this.core), this.core.quotas.gateway.generation()] : null;
+    const route = proxy ? [proxy.kind, proxyRouteOf(proxy), proxyKeyRevision(this.core), this.core.quotas.gateway.generation()] : accountLoginRevision(this.core, thread.accountId);
     return JSON.stringify([thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0, this.core.quotas.generation(thread.accountId), route]);
   }
 
@@ -481,9 +487,9 @@ export class LimitResumes {
     const accountId = turn.execution?.accountId ?? thread.accountId;
     // The bucket of the model the turn ran: the one its agent served it, else the one a resume on Codex's own model was pinned to.
     const model = ranModel(thread, turn, limit.model);
-    const before = this.routeOf(providerId, model);
+    const before = this.routeOf(providerId, accountId, model);
     const at = await this.spentWindowReset(providerId, accountId, model, failedAt) ?? reported;
-    const same = launched === undefined || (before === launched && this.routeOf(providerId, model) === launched);
+    const same = launched === undefined || (before === launched && this.routeOf(providerId, accountId, model) === launched);
     return { at, route: same ? launched : UNPROVEN_ROUTE };
   }
 

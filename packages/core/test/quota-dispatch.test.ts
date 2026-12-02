@@ -927,6 +927,68 @@ test.each(['during turn', 'during reset read', 'same origin different path', 'sa
 }, 15_000);
 
 // A quota resume's later attempt goes by the proof that launched it: on the same route it goes on unread, on another it confirms room first.
+// The admitted turn's own launch route: another login signed in to its native account since it launched must show room again.
+test.each(['login unchanged', 'login changed'] as const)('a native capacity retry of a quota resume after its launch: %s', async mode => {
+  const { held } = answering();
+  const pc = await startTestCore();
+  cores.push(pc);
+  const owner = await pc.connect();
+  const project = await owner.call('projects.add', { path: pc.dataDir, name: 'Native retry fixture' });
+  const provider = pc.core.providers.require('claude');
+  const model = 'claude-sonnet-5';
+  provider.models = [{ id: model, name: 'Scripted Claude', default: true }];
+  const summary = pc.core.providers.summary.bind(pc.core.providers);
+  spyOn(pc.core.providers, 'summary').mockImplementation(id => {
+    const row = summary(id);
+    return id === 'claude' && row ? { ...row, enabled: true, available: true } : row;
+  });
+  const account = pc.core.accounts.add({ providerId: 'claude', label: 'Fixture' });
+  const loggedIn = { ...account, status: 'ok' as const, identity: 'first@example.test' };
+  pc.core.journal.putAccount(loggedIn);
+  pc.core.bus.emit('accounts.updated', loggedIn);
+  const { getDriver } = await import('../src/drivers/index.ts');
+  const { CAPACITY_RETRY } = await import('../src/threads/turn-attempts.ts');
+  const { noteLogin } = await import('../src/account-login-revision.ts');
+  const echo = getDriver('echo');
+  let launches = 0;
+  const attempt = Promise.withResolvers<void>();
+  const finishAttempt = Promise.withResolvers<TurnResult>();
+  restores.push(setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
+    launches += 1;
+    if (launches === 2) {
+      attempt.resolve();
+      return { done: finishAttempt.promise, stop() { finishAttempt.resolve({ status: 'stopped', sessionId: null, usage: null }); } };
+    }
+    return echo.startTurn(ctx);
+  } }));
+  const read = spyOn(pc.core.quotas, 'readCurrent').mockResolvedValue({
+    accountId: account.id, providerId: 'claude', providerName: 'Claude', label: 'Fixture', enabled: true, status: 'ready', checkedAt: Date.now(), error: null,
+    windows: [{ id: 'five-hour', label: '5 hours', usedPercent: 100, resetsAt: Date.now() + 3_600_000 }],
+  });
+  restores.push(() => read.mockRestore());
+  const { id } = await owner.call('threads.create', { projectId: project.id, providerId: 'claude', accountId: account.id, model });
+  await owner.call('turns.start', { threadId: id, prompt: 'HOLD-ON' });
+  await waitFor(() => held.has(id));
+  const failed = pc.core.journal.lastTurn(id)!;
+  const { marginMs } = LIMIT_RESUME;
+  const { delaysMs } = CAPACITY_RETRY;
+  LIMIT_RESUME.marginMs = 0;
+  CAPACITY_RETRY.delaysMs = [20];
+  restores.push(() => { LIMIT_RESUME.marginMs = marginMs; CAPACITY_RETRY.delaysMs = delaysMs; });
+  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 1500 } });
+  await waitFor(() => pc.core.threads.resumes.planned(id));
+  await attempt.promise;
+  const admitted = pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`)!.turn_id;
+  const readsBefore = read.mock.calls.length;
+  // As an account check that finds another login saves it.
+  if (mode === 'login changed') noteLogin(pc.core, loggedIn, { ...loggedIn, identity: 'second@example.test' });
+  finishAttempt.resolve({ status: 'error', sessionId: null, usage: null, error: 'capacity', refusal: { kind: 'capacity' } });
+  await waitFor(() => settled(pc, admitted), 5_000);
+  const actual = { launches, status: pc.core.journal.getTurn(admitted)?.status, basis: pc.core.journal.getTurn(admitted)?.execution?.quotaBasis, reads: read.mock.calls.length - readsBefore };
+  if (mode === 'login unchanged') expect(actual).toEqual({ launches: 3, status: 'done', basis: 'reset', reads: 0 });
+  else expect(actual).toEqual({ launches: 2, status: 'error', basis: 'reset', reads: 1 });
+}, 15_000);
+
 test.each(['route unchanged', 'route changed'] as const)('a capacity retry of a quota resume after its launch: %s', async mode => {
   const { held } = answering();
   const reads: string[] = [];

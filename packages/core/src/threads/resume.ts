@@ -452,7 +452,7 @@ export class ResumePlanner {
     if (check !== undefined && check.snapshot !== snapshot) check = { snapshot, read: true };
     // A reset proves room only on the route that reported it.
     const selection = plan.selection;
-    const moved = selection !== undefined && !this.threads.limitResumes.sameRoute(selection.providerId, selection.effectiveModel ?? selection.model, selection.route);
+    const moved = selection !== undefined && !this.threads.limitResumes.sameRoute(selection.providerId, selection.accountId, selection.effectiveModel ?? selection.model, selection.route);
     check ??= { snapshot, read: plan.afterSwitch === true || moved || this.#stale.get(threadId) === plan };
     // No room on the new selection, once nothing holds the plan back: a later switch may still resume it.
     if (check.read && check.room === null) { this.#refuse(threadId, LIMIT_SWITCH_NO_QUOTA, true); return; }
@@ -495,7 +495,7 @@ export class ResumePlanner {
       // The request id makes the resume one turn whatever happens: a second call returns the first.
       const label = plan.afterSwitch ? RESUME_TEXT.limitSwitch.label : RESUME_TEXT[plan.reason].label;
       // Admitted on the reset its provider reported, on the selection that hit the limit, with no read: its launch guard keeps that basis.
-      const basis = limit ? { quotaRoute: this.threads.limitResumes.routeOf(thread.providerId, model ?? thread.model), ...(check.read ? {} : { quotaBasis: 'reset' as const }) } : {};
+      const basis = limit ? { quotaRoute: this.threads.limitResumes.routeOf(thread.providerId, thread.accountId, model ?? thread.model), ...(check.read ? {} : { quotaBasis: 'reset' as const }) } : {};
       const turn = this.threads.startTurn(threadId, { ...input, display: label },
         { kind: 'resume', reason: limit ? 'limit' : 'carry-on', requestId: requestId(plan.turnId, limit) },
         model === undefined ? basis : { model, ...basis });

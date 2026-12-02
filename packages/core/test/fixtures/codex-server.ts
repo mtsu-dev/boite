@@ -804,7 +804,8 @@ function handle(method: string, raw: unknown): unknown {
       };
     case 'account/read':
       log(`account/read refresh=${params['refreshToken'] === true}`);
-      return { account: existsSync(join(process.cwd(), 'fake-login.json')) ? { type: 'chatgpt', email: 'work@example.com', planType: 'plus' } : null, requiresOpenaiAuth: true };
+      // `CODEX_FAKE_LOGIN_EMAIL`: another login signed in to the same account folder.
+      return { account: existsSync(join(process.cwd(), 'fake-login.json')) ? { type: 'chatgpt', email: process.env['CODEX_FAKE_LOGIN_EMAIL'] ?? 'work@example.com', planType: 'plus' } : null, requiresOpenaiAuth: true };
     case 'account/login/start':
       log('account/login/start ' + params['type']);
       if (process.env['CODEX_FAKE_LOGIN_WAIT'] !== '1') setTimeout(() => {
@@ -957,6 +958,8 @@ function handle(method: string, raw: unknown): unknown {
       const turnId = `codex-fake-turn-${turnCounter}`;
       activeTurns.add(turnId);
       log(`turn/start model=${textOf(params['model'])} effort=${textOf(params['effort'])}`);
+      // The login the turn spends, when a test signs another one in (`CODEX_FAKE_LOGIN_EMAIL`).
+      if (process.env['CODEX_FAKE_LOGIN_EMAIL']) log(`turn/login ${process.env['CODEX_FAKE_LOGIN_EMAIL']}`);
       log(JSON.stringify({ serviceTier: params['serviceTier'] }));
       for (const url of imageUrlsOf(params)) log(`image ${url}`);
       for (const skill of Array.isArray(params['input']) ? params['input'] : []) if (skill['type'] === 'skill') log(`skill ${skill['name']} ${skill['path']} text=${promptOf(params)}`);

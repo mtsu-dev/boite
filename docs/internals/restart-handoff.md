@@ -103,18 +103,21 @@ server listens, each eligible entry is handled separately:
   is asked again after `startDelayMs`, up to three times, what this machine
   allows and the room checked again first; a refusal ends it at once. A
   resume admitted with no read, on the reset its provider reported for the
-  selection that hit the limit, records that basis on the turn
-  (`quotaBasis: reset`) with the route it was hit on (`quotaRoute`: native,
-  or a gateway's kind and API address as the drivers use it, path included,
-  and, once the client key in use has changed, an opaque revision of that
-  key, saved with it and kept across restarts; never a credential or a
-  hash of one). That route is the one the failed turn launched on,
-  recorded at the launch boundary (`launchRoute`, for a provider a gateway
-  can serve) and kept with its
-  reset through the reset read, the plan and a cut; a reset read while the
-  route changed proves none. A path change alone, or a new client key on the
-  same address, is another route and stales any proof taken before it. A restart's continuation of it on that same selection and
-  route keeps it: its room is never read again, since a provider may have
+  selection that hit the limit, records `quotaBasis: reset` and the
+  `quotaRoute` on the turn. A native route includes the account's opaque
+  login revision when recorded. A gateway route includes its kind, API
+  address with path and opaque client key revision when recorded. Revisions
+  persist across restarts and contain only a random identifier. Removing an
+  account removes its login revision.
+
+  The source turn records `launchRoute` for providers a gateway can serve
+  and for accounts with a login revision. The reset read, resume plan and
+  restart cut carry that route. A gateway address, path or client key change
+  invalidates the old route. A verified identity change, successful guided
+  sign-in or usable check after the login terminal closes invalidates the
+  old native route. An unchanged routine account check preserves the login
+  revision. A restart continuation on the same selection and route can
+  keep its reset basis, since a provider may have
   no quota reader, across a queue wait or a restart. On another route (a
   gateway now serving the provider, another gateway address) the basis
   proves nothing: the plan, the continuation and the guard read the room on
@@ -122,7 +125,8 @@ server listens, each eligible entry is handled separately:
   serve the provider changes no route. A turn from an older core recorded
   no basis: its own `limit-resume_` receipt, an opening that names the
   reset rather than a switch, and the failed turn's own selection prove one,
-  only for a provider no gateway can serve; otherwise its room is read. A
+  only for a provider no gateway can serve, on an account the journal saw
+  no other login sign in to; otherwise its room is read. A
   limit on Codex's own model resumes on the model the agent served the
   failed turn, which its usage limit carries (a resumed session can keep
   another than its configuration names): its reset, its room and the
