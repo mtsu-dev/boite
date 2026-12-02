@@ -184,6 +184,8 @@ export interface ProcessPlatform {
     command: string; args: string[]; env: Record<string, string | undefined>;
     /** Interpret the launcher's private report on fd 3, which the recipient cannot inherit. */
     versionRefusal?: (reportFd: number, exitCode: number, stderr: string) => 'os' | 'osd' | null;
+    /** A refusal from this component left the value undelivered and the next route avoids it: run the use again once. */
+    retryOn?: 'os' | 'osd';
   };
   serverUpdates?: ServerUpdatePlatform;
   /** Mounts of other processes still on the data directory moved aside or deleted; Linux only (`linux-mounts.ts`). */

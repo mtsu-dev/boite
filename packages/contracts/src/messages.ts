@@ -7,7 +7,7 @@ import type { PluginActor } from './plugins';
 import type { MessageId, ProjectId, RequestId, ThreadId, Timestamp, TurnId } from './ids';
 import type { RpcMethods } from './index';
 import type { QuestionAnswer, QuestionOption } from './questions';
-import type { SecretRequestStatus } from './secrets';
+import type { SecretLifetime, SecretRequestStatus } from './secrets';
 import type { AppLanguage, SettingCardAsk } from './setting-requests.ts';
 import type { ActivityTurn } from './threads';
 import type { TeamAsk, TeamPostRef } from './teams';
@@ -252,6 +252,8 @@ export type MessagePart =
       /** The user kept it for the project. */
       kept?: boolean;
       expiresAt?: Timestamp;
+      /** How long the user let the agent reuse it, once saved. Absent on cards saved before lifetimes: `once`. */
+      lifetime?: SecretLifetime;
     }
   /**
    * The agent compacted its context mid-turn: what it held before, what is

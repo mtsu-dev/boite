@@ -5,11 +5,12 @@
  * an error. See docs/internals/secrets.md for what is and is not promised.
  */
 import {
-  parseSecretRef, SECRET_ASK_MAX_TIMEOUT_MINUTES, SECRET_ASK_TIMEOUT_MINUTES, SECRET_MAX_BYTES, SECRET_NAME_PATTERN,
-  SECRET_TRANSIT_TTL_MS,
+  parseSecretRef, SECRET_ASK_MAX_TIMEOUT_MINUTES, SECRET_ASK_TIMEOUT_MINUTES, SECRET_HOUR_TTL_MS, SECRET_LIFETIMES, SECRET_MAX_BYTES,
+  SECRET_NAME_PATTERN, SECRET_TRANSIT_TTL_MS,
 } from '@boite/contracts';
 import type {
-  Message, MessagePart, ProjectId, RpcEvents, RpcMethods, SecretAskOutcome, SecretKeyInfo, SecretRequest, SecretUseResult, ThreadId, TurnId,
+  Message, MessagePart, ProjectId, RequestId, RpcEvents, RpcMethods, SecretAskOutcome, SecretHeld, SecretKeyInfo, SecretLifetime, SecretRequest,
+  SecretUseResult, ThreadId, TurnId,
 } from '@boite/contracts';
 import { join } from 'node:path';
 import type { Core } from '../core.ts';
@@ -20,7 +21,7 @@ import type { Connection } from '../router.ts';
 import { markRunning } from '../threads/lifecycle.ts';
 import { SecretIndex, type TransitEntry } from './index-file.ts';
 import { maskDeep, SecretMasks } from './mask.ts';
-import { checkSecretRecipient, execSecret, prepareSecretExec, SecretLauncherVersionRefusal, writeSecret } from './use.ts';
+import { checkSecretRecipient, execSecret, prepareSecretExec, SecretLauncherVersionRefusal, writeSecret, type SecretDelivery } from './use.ts';
 import { assertContactTool } from '../contacts/letter-scopes.ts';
 
 type AskParams = RpcMethods['secrets.ask']['params'];
@@ -47,7 +48,31 @@ const SWEEP_EVERY_MS = 60_000;
 const encoder = new TextEncoder();
 
 const threadScope = (threadId: string): string => `thread:${threadId}`;
-interface Transit extends TransitEntry { turnId: TurnId; value: Uint8Array; inUse?: boolean; recipient?: string }
+/**
+ * A value in memory and what the user allowed for it. `expiresAt` is Infinity
+ * for `turn` and `conversation`, which end with their turn or conversation.
+ * `inUse` counts the uses under way: the buffer is wiped after the last one.
+ */
+interface Transit extends TransitEntry {
+  turnId: TurnId;
+  requestId: RequestId;
+  lifetime: SecretLifetime;
+  uses: number;
+  lastUsedAt: number | null;
+  value: Uint8Array;
+  inUse: number;
+  /** A once ref refused by an old launcher retries only the same recipient. */
+  recipient?: string;
+}
+
+/** Ends with the turn that asked: the single-use ref, and the one kept for that turn. */
+const turnBound = (entry: Transit): boolean => entry.lifetime === 'once' || entry.lifetime === 'turn';
+
+function deadline(lifetime: SecretLifetime, from: number): number {
+  if (lifetime === 'once') return from + SECRET_TRANSIT_TTL_MS;
+  if (lifetime === 'hour') return from + SECRET_HOUR_TTL_MS;
+  return Infinity;
+}
 
 export class SecretStore {
   readonly masks = new SecretMasks();
@@ -90,7 +115,7 @@ export class SecretStore {
     this.#stopBus = null;
     if (this.#sweeper !== null) clearTimeout(this.#sweeper);
     this.#sweeper = null;
-    for (const entry of this.#transit.values()) entry.value.fill(0);
+    for (const entry of this.#transit.values()) if (entry.inUse === 0) entry.value.fill(0);
     this.#transit.clear();
     if (this.core.journal.isClosed()) return;
     for (const pending of [...this.#pending.values()]) this.#settle(pending, 'cancelled', null, false);
@@ -102,8 +127,9 @@ export class SecretStore {
     this.#sweeper = null;
     if (this.#stopBus === null) return;
     const legacy = this.index.exists() && this.index.data.version === 1;
-    if (this.#transit.size === 0 && !legacy) return;
-    const next = Math.min(...[...this.#transit.values()].map(entry => entry.expiresAt), this.now() + SWEEP_EVERY_MS);
+    const deadlines = [...this.#transit.values()].map(entry => entry.expiresAt).filter(Number.isFinite);
+    if (deadlines.length === 0 && !legacy) return;
+    const next = Math.min(...deadlines, this.now() + SWEEP_EVERY_MS);
     this.#sweeper = setTimeout(() => {
       this.#sweeper = null;
       void this.sweep(false).catch(error => this.#warn('sweep failed', error)).finally(() => this.#arm());
@@ -218,25 +244,28 @@ export class SecretStore {
   }
 
   /** Writes the card's outcome where it is drawn, tells every client and wakes the waiting `ask`. */
-  #settle(pending: Pending, status: SecretAskOutcome, ref: string | null, touchStatus = true): void {
+  #settle(pending: Pending, status: SecretAskOutcome, ref: string | null, touchStatus = true, kept?: { lifetime: SecretLifetime; expiresAt: number }): void {
     const { request } = pending;
     if (this.#pending.get(request.id) !== pending) return;
     this.#pending.delete(request.id);
     clearTimeout(pending.timer);
     const threadId = request.threadId;
-    const part: SecretPart = { ...pending.part, status, ref };
+    const part: SecretPart = { ...pending.part, status, ref, ...(kept ? { lifetime: kept.lifetime } : {}) };
     this.core.journal.append(
       { type: 'message.part', threadId, version: 1, payload: { messageId: pending.messageId, partIndex: pending.partIndex, part } },
       () => this.core.journal.setMessagePart(pending.messageId, pending.partIndex, part),
     );
     this.core.bus.emit('message.part', { threadId, messageId: pending.messageId, partIndex: pending.partIndex, part });
     this.index.update(data => { data.cards = data.cards.filter(card => card.requestId !== request.id); });
-    this.core.bus.emit('secret.resolved', { requestId: request.id, threadId, status, ref });
+    this.core.bus.emit('secret.resolved', { requestId: request.id, threadId, status, ref, ...(kept ? { lifetime: kept.lifetime } : {}) });
     this.core.logs.info(`Secret ${request.name} card closed: ${status}`, { source: 'secrets', event: 'secret.resolved', threadId, turnId: request.turnId, requestId: request.id, data: { name: request.name, status } });
     if (touchStatus && this.core.journal.runningTurn(threadId)?.id === request.turnId) {
       markRunning(this.core, threadId);
     }
-    const result: AskResult = { requestId: request.id, outcome: status, ref, storage: 'memory' };
+    const result: AskResult = {
+      requestId: request.id, outcome: status, ref, storage: 'memory',
+      ...(kept ? { lifetime: kept.lifetime, expiresAt: Number.isFinite(kept.expiresAt) ? kept.expiresAt : null } : {}),
+    };
     this.#settled.set(request.id, { threadId, result });
     if (this.#settled.size > SETTLED_KEPT) this.#settled.delete(this.#settled.keys().next().value!);
     pending.resolve(result);
@@ -263,6 +292,9 @@ export class SecretStore {
       throw refused('the turn that asked for this secret has ended', { requestId: request.id });
     }
     if ('keep' in params && params.keep !== undefined && params.keep !== false) throw refused('keep: Secret Drop is temporary and cannot keep project secrets', { field: 'keep', expected: false });
+    // A client older than lifetimes promised one use on its card.
+    const lifetime = ('lifetime' in params ? params.lifetime : undefined) ?? 'once';
+    if (!SECRET_LIFETIMES.includes(lifetime)) throw refused(`lifetime: expected ${SECRET_LIFETIMES.join(', ')}`, { field: 'lifetime', expected: SECRET_LIFETIMES.join(' | ') });
     if (request.expiresAt <= this.now()) {
       this.#settle(pending, 'timed_out', null);
       throw refused('requestId: this secret card expired', { field: 'requestId', expected: 'an open card' });
@@ -275,11 +307,15 @@ export class SecretStore {
       if (value.length === 0 || value.length > SECRET_MAX_BYTES) throw refused(`value: expected 1 to ${SECRET_MAX_BYTES} bytes`, { field: 'value', expected: `1..${SECRET_MAX_BYTES} bytes` });
       const thread = this.core.threads.require(request.threadId);
       const createdAt = this.now();
-      const entry: Transit = { id: newId('sec_'), threadId: thread.id, turnId: request.turnId, projectId: thread.projectId, name: request.name, createdAt, expiresAt: createdAt + SECRET_TRANSIT_TTL_MS, value: value.slice() };
+      const entry: Transit = {
+        id: newId('sec_'), threadId: thread.id, turnId: request.turnId, requestId: request.id, projectId: thread.projectId, name: request.name,
+        lifetime, createdAt, expiresAt: deadline(lifetime, createdAt), uses: 0, lastUsedAt: null, inUse: 0, value: value.slice(),
+      };
       this.#transit.set(entry.id, entry);
       this.masks.add(threadScope(thread.id), `transit:${entry.id}`, entry.name, value);
       this.#arm();
-      this.#settle(pending, 'saved', `secret:${entry.id}`);
+      this.#settle(pending, 'saved', `secret:${entry.id}`, true, { lifetime, expiresAt: entry.expiresAt });
+      this.#emitHeld(thread.id);
       return { ok: true };
     } finally {
       value.fill(0);
@@ -303,19 +339,21 @@ export class SecretStore {
     const entry = this.#transit.get(parsed.id);
     if (entry === undefined) throw refused('ref: this secret was erased or never existed; ask for it again', { field: 'ref', expected: 'a live ref' });
     if (entry.threadId !== thread.id || entry.projectId !== thread.projectId) throw refused('ref: this secret belongs to another conversation', { field: 'ref', expected: 'a ref this conversation received' });
-    if (entry.inUse) throw refused('ref: this secret is already in use', { field: 'ref', expected: 'an unused ref' });
+    const once = entry.lifetime === 'once';
+    if (once && entry.inUse > 0) throw refused('ref: this single-use secret is already in use', { field: 'ref', expected: 'an unused ref' });
     this.#assertLiveUse(entry);
     const execution = params.use.action === 'write' ? null : prepareSecretExec(thread.cwd, params.use);
     const recipient = execution === null ? undefined : JSON.stringify([execution.action, execution.command, execution.args, execution.cwd]);
-    if (entry.recipient !== undefined && entry.recipient !== recipient) {
+    if (once && entry.recipient !== undefined && entry.recipient !== recipient) {
       throw refused('ref: retry the same recipient after a launcher version refusal, or ask for a new ref', { field: 'use', expected: 'the original action, command, args and cwd' });
     }
     const mask = (text: string): string => this.mask(thread.id, text);
     signal?.throwIfAborted();
-    // Reserve synchronously. Lifecycle events can still retire a reserved ref.
-    entry.inUse = true;
+    // Reserve synchronously: a second use of a once ref is refused above. Lifecycle events can still retire a reserved ref.
+    entry.inUse += 1;
     const value = entry.value;
-    let consumed = false;
+    // Only a use that hands the value over counts, and spends a once ref (use.ts sets it).
+    const delivery: SecretDelivery = { delivered: false };
     try {
       if (execution?.checkArgs !== undefined) {
         await checkSecretRecipient(this.core, thread.id, execution, mask, connection);
@@ -323,20 +361,22 @@ export class SecretStore {
         signal?.throwIfAborted();
         this.#assertLiveUse(entry);
       }
-      consumed = true;
-      if (params.use.action === 'write') return await writeSecret(this.core, thread.id, thread.cwd, params.use, value);
-      return await execSecret(this.core, thread.id, execution!, value, mask, connection);
+      if (params.use.action === 'write') return await writeSecret(this.core, thread.id, thread.cwd, params.use, value, delivery);
+      return await execSecret(this.core, thread.id, execution!, value, mask, connection, delivery);
     } catch (error) {
-      if (error instanceof SecretLauncherVersionRefusal) {
-        consumed = false;
-        entry.recipient ??= recipient;
-      }
+      if (error instanceof SecretLauncherVersionRefusal && once) entry.recipient ??= recipient;
       throw error;
     } finally {
-      entry.inUse = false;
-      if (consumed || this.#transit.get(entry.id) !== entry) this.#eraseTransit(entry);
+      entry.inUse -= 1;
+      const live = this.#transit.get(entry.id) === entry;
+      if (delivery.delivered) {
+        entry.uses += 1;
+        entry.lastUsedAt = this.now();
+        this.core.logs.info(`Secret ${entry.name} used: ${action}`, { source: 'secrets', event: 'secret.used', threadId: thread.id, data: { name: entry.name, action, kind: 'transit', lifetime: entry.lifetime } });
+      }
+      if (!live || (once && delivery.delivered)) this.#eraseTransit(entry);
+      else if (delivery.delivered) this.#emitHeld(thread.id);
       this.#arm();
-      if (consumed) this.core.logs.info(`Secret ${entry.name} used: ${action}`, { source: 'secrets', event: 'secret.used', threadId: thread.id, data: { name: entry.name, action, kind: 'transit' } });
     }
   }
 
@@ -344,12 +384,45 @@ export class SecretStore {
     if (this.#transit.get(entry.id) !== entry) throw refused('ref: this secret was erased or never existed; ask for it again', { field: 'ref', expected: 'a live ref' });
     if (entry.expiresAt <= this.now()) {
       this.#eraseTransit(entry);
-      throw refused('ref: this secret expired after ten minutes and was erased; ask for it again', { field: 'ref', expected: 'a live ref' });
+      const after = entry.lifetime === 'hour' ? 'an hour' : 'ten minutes';
+      throw refused(`ref: this secret expired after ${after} and was erased; ask for it again`, { field: 'ref', expected: 'a live ref' });
     }
-    if (this.core.journal.runningTurn(entry.threadId)?.id !== entry.turnId) {
+    if (turnBound(entry) && this.core.journal.runningTurn(entry.threadId)?.id !== entry.turnId) {
       this.#eraseTransit(entry);
       throw refused('ref: this secret was erased when its turn ended; ask for it again', { field: 'ref', expected: 'a ref of the running turn' });
     }
+  }
+
+  /** What conversations hold now, one's or all, never a value. An expired entry the sweeper has not reached yet is left out. */
+  held(threadId?: ThreadId): SecretHeld[] {
+    const now = this.now();
+    const held: SecretHeld[] = [];
+    for (const entry of this.#transit.values()) {
+      if ((threadId !== undefined && entry.threadId !== threadId) || entry.expiresAt <= now) continue;
+      held.push({
+        ref: `secret:${entry.id}`, requestId: entry.requestId, threadId: entry.threadId, name: entry.name, lifetime: entry.lifetime,
+        createdAt: entry.createdAt, expiresAt: Number.isFinite(entry.expiresAt) ? entry.expiresAt : null, uses: entry.uses, lastUsedAt: entry.lastUsedAt,
+      });
+    }
+    return held.sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /** Erase one held key now. A ref of another conversation reads as already gone. */
+  revoke(threadId: ThreadId, ref: string): { revoked: boolean } {
+    this.core.threads.require(threadId);
+    const parsed = typeof ref === 'string' ? parseSecretRef(ref) : null;
+    if (parsed === null) throw refused('ref: expected secret:<id>', { field: 'ref', expected: 'secret:<id>' });
+    const entry = this.#transit.get(parsed.id);
+    if (entry === undefined || entry.threadId !== threadId) return { revoked: false };
+    this.#eraseTransit(entry);
+    this.#arm();
+    this.core.logs.info(`Secret ${entry.name} revoked`, { source: 'secrets', event: 'secret.revoked', threadId, data: { name: entry.name, lifetime: entry.lifetime, uses: entry.uses } });
+    return { revoked: true };
+  }
+
+  #emitHeld(threadId: ThreadId): void {
+    if (this.core.journal.isClosed()) return;
+    this.core.bus.emit('secret.held', { threadId, held: this.held(threadId) });
   }
 
   /** Compatibility metadata only; project secrets cannot be saved or reused. */
@@ -357,10 +430,12 @@ export class SecretStore {
     return { secrets: [], storage: 'memory' };
   }
 
+  /** Forget the entry now; its buffer is wiped once no use holds it. Tells clients when it was still held. */
   #eraseTransit(entry: Transit): void {
-    if (!entry.inUse) entry.value.fill(0);
-    this.#transit.delete(entry.id);
+    if (entry.inUse === 0) entry.value.fill(0);
+    const held = this.#transit.delete(entry.id);
     // Keep hashes (never the value) for late output and diagnostic masking until shutdown.
+    if (held) this.#emitHeld(entry.threadId);
   }
 
   #forgetThread(threadId: ThreadId): void {
@@ -373,7 +448,7 @@ export class SecretStore {
     if (name === 'turn.finished') {
       const turn = payload as RpcEvents['turn.finished'];
       this.#closeCards(request => request.turnId === turn.id, false);
-      for (const entry of this.#transit.values()) if (entry.turnId === turn.id) this.#eraseTransit(entry);
+      for (const entry of this.#transit.values()) if (entry.turnId === turn.id && turnBound(entry)) this.#eraseTransit(entry);
       this.#arm();
     } else if (name === 'thread.updated') {
       const thread = payload as RpcEvents['thread.updated'];
@@ -391,7 +466,8 @@ export class SecretStore {
   async sweep(startup: boolean): Promise<void> {
     for (const entry of this.#transit.values()) {
       const thread = this.core.journal.getThread(entry.threadId);
-      if (entry.expiresAt <= this.now() || !thread || thread.archived || thread.projectId !== entry.projectId || this.core.journal.runningTurn(entry.threadId)?.id !== entry.turnId) this.#eraseTransit(entry);
+      const turnEnded = turnBound(entry) && this.core.journal.runningTurn(entry.threadId)?.id !== entry.turnId;
+      if (entry.expiresAt <= this.now() || !thread || thread.archived || thread.projectId !== entry.projectId || turnEnded) this.#eraseTransit(entry);
     }
     if (!this.index.exists()) return;
     if (startup) {

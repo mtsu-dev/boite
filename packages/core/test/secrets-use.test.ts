@@ -6,6 +6,7 @@ import { parse } from '../src/cli-args.ts';
 import { runCli } from '../src/cli.ts';
 import type { CoreClient } from '../src/client.ts';
 import { secretCommand } from '../src/secret-cli.ts';
+import { forgetSecretPipeLauncher } from '../src/platform/linux-secret-pipe.ts';
 import { encryptedLink } from '../src/server.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { holdTurn, leaks, saveSecret, secretValue } from './secret-fixture.ts';
@@ -42,37 +43,83 @@ async function repoThread(): Promise<{ owner: Awaited<ReturnType<TestCore['conne
 
 const bun = process.execPath;
 
-test.skipIf(process.platform !== 'linux').each(['os', 'osd'] as const)('a BoiteOS %s version refusal preserves the ref with or without a recipient check', async component => {
+/** Runs `fn` as the core under BoiteOS: its agents socket set, outside a thread sandbox. */
+async function underBoiteOs(fn: () => Promise<void>): Promise<void> {
+  const socket = process.env.BOITEOS_AGENTS_SOCKET;
+  const sandbox = process.env.BOITEOS_THREAD;
+  process.env.BOITEOS_AGENTS_SOCKET = '/fixture/agents.sock';
+  delete process.env.BOITEOS_THREAD;
+  forgetSecretPipeLauncher();
+  try { await fn(); } finally {
+    forgetSecretPipeLauncher();
+    for (const [name, value] of Object.entries({ BOITEOS_AGENTS_SOCKET: socket, BOITEOS_THREAD: sandbox })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
+test.skipIf(process.platform !== 'linux')('a BoiteOS os without the report flag still pipes: the value goes through its plain exec route, from the thread folder', async () => {
+  h = await startTestCore();
+  const { owner, root, threadId } = await repoThread();
+  // An os that knows only `os agent exec -- <program> <args...>`, as BoiteOS ships it: it refuses the report
+  // flag the way agentcmd.rs does, and otherwise runs the program in its own cwd, where osd would.
+  const launcher = join(h.dataDir, 'old-os.js');
+  writeFileSync(launcher, `
+    const args = process.argv.slice(2);
+    require('node:fs').appendFileSync(${JSON.stringify(join(h.dataDir, 'launches'))}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');
+    if (args[0] !== 'agent' || args[1] !== 'exec' || args[2] !== '--') {
+      console.error('error: os agent exec: usage: os agent exec -- <program> <args...>; next: os agent exec -- <program> <args...>');
+      process.exit(125);
+    }
+    const run = require('node:child_process').spawnSync(args[3], args.slice(4), { stdio: 'inherit' });
+    process.exit(run.status ?? 1);
+  `);
+  const realRoute = h.core.procs.platform.secretPipeRecipient!;
+  h.core.procs.platform.secretPipeRecipient = (command, args, env, cwd) => {
+    const route = realRoute(command, args, env, cwd);
+    expect(route.command).toBe('/usr/bin/os');
+    return { ...route, command: bun, args: [launcher, ...route.args] };
+  };
+  await underBoiteOs(async () => {
+    mkdirSync(join(root, 'sub'));
+    const recipient = ['-e', `require('node:fs').writeFileSync('received', String((await Bun.stdin.text()).length))`];
+    const value = secretValue();
+    const ref = await saveSecret(h, owner, threadId, 'API_KEY', value, 'hour');
+    expect(await owner.call('secrets.use', { threadId, ref, use: { action: 'pipe', command: bun, args: recipient, cwd: 'sub' } })).toMatchObject({ exitCode: 0 });
+    expect(Number(readFileSync(join(root, 'sub', 'received'), 'utf8'))).toBe(value.length);
+    // Once refused, the core goes straight to the plain route.
+    expect(await owner.call('secrets.use', { threadId, ref, use: { action: 'pipe', command: bun, args: recipient, cwd: root } })).toMatchObject({ exitCode: 0 });
+    const launches = readFileSync(join(h.dataDir, 'launches'), 'utf8').trim().split('\n').map(line => JSON.parse(line) as { args: string[]; cwd: string });
+    expect(launches.map(launch => launch.args.includes('--secret-pipe-report'))).toEqual([true, false, false]);
+    expect(launches.slice(1).map(launch => launch.cwd)).toEqual([join(realpathSync(root), 'sub'), realpathSync(root)]);
+  });
+});
+
+test.skipIf(process.platform !== 'linux')('a BoiteOS osd version refusal preserves the ref with or without a recipient check', async () => {
   h = await startTestCore();
   const { owner, root, threadId } = await repoThread();
   const realRoute = h.core.procs.platform.secretPipeRecipient;
   let compatible = false;
   let routed = 0;
-  const legacyUsage = 'error: os agent exec: usage: os agent exec -- <program> <args...>; next: os agent exec -- <program> <args...>';
   const legacyDaemon = 'error: agent exec: bad request: unknown field `secretCheckout`; next: os agent exec -- <program> <args...>';
   const recipient = ['-e', `require('node:fs').writeFileSync('recipient-ran', String((await Bun.stdin.text()).length))`];
   h.core.procs.platform.secretPipeRecipient = (command, args, env, cwd) => {
     routed++;
     const route = realRoute!(command, args, env, cwd);
     if (compatible) return { command, args, env };
-    const signal = component === 'osd' ? `require('node:fs').writeSync(3, 'OD');` : '';
-    const stderr = component === 'osd' ? legacyDaemon : legacyUsage;
-    return { ...route, command: bun, args: ['-e', `${signal} console.error(${JSON.stringify(stderr)}); process.exit(125)`] };
+    return { ...route, command: bun, args: ['-e', `require('node:fs').writeSync(3, 'OD'); console.error(${JSON.stringify(legacyDaemon)}); process.exit(125)`] };
   };
-  const socket = process.env.BOITEOS_AGENTS_SOCKET;
-  const sandbox = process.env.BOITEOS_THREAD;
-  process.env.BOITEOS_AGENTS_SOCKET = '/fixture/agents.sock';
-  delete process.env.BOITEOS_THREAD;
-  try {
+  await underBoiteOs(async () => {
     const since = h.core.secrets.now();
     h.core.secrets.now = () => since;
     const ref = await saveSecret(h, owner, threadId, 'API_KEY', secretValue());
     const use = { action: 'pipe' as const, command: bun, args: recipient, cwd: root };
-    for (const check of [component === 'os', component !== 'os']) {
+    for (const check of [false, true]) {
       const replay = { ...use, cwd: check ? root : '.', checkArgs: check ? [] : undefined };
       const error = await thrown(owner.call('secrets.use', { threadId, ref, use: replay }));
-      expect(error).toThrow(`BoiteOS version mismatch: update ${component} `);
-      expect(error).toThrow(component === 'osd' ? 'unknown field `secretCheckout`' : 'usage: os agent exec');
+      expect(error).toThrow('BoiteOS version mismatch: update osd ');
+      expect(error).toThrow('unknown field `secretCheckout`');
       expect(existsSync(join(root, 'recipient-ran'))).toBe(false);
     }
     mkdirSync(join(root, 'other'));
@@ -99,12 +146,7 @@ test.skipIf(process.platform !== 'linux').each(['os', 'osd'] as const)('a BoiteO
     expect(await owner.call('secrets.use', { threadId, ref, use })).toMatchObject({ exitCode: 0 });
     expect(Number(readFileSync(join(root, 'recipient-ran'), 'utf8'))).toBeGreaterThan(0);
     expect(await thrown(owner.call('secrets.use', { threadId, ref, use }))).toThrow('erased or never existed');
-  } finally {
-    for (const [name, value] of Object.entries({ BOITEOS_AGENTS_SOCKET: socket, BOITEOS_THREAD: sandbox })) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
+  });
 });
 
 test('a pipe recipient checks its configuration in the same cwd and environment before the ref is used', async () => {
@@ -260,7 +302,7 @@ test('boite secret: an agent asks, lists and runs by ref from the command line, 
     await Bun.sleep(5);
     return { code, out, err };
   };
-  expect((await cli(['secret', 'list'])).out).toContain('stores no project keys');
+  expect((await cli(['secret', 'list'])).out).toContain('no keys held');
 
   const asked = cli(['secret', 'ask', 'API_KEY', '--why', 'to call the API']);
   let requestId = '';
@@ -270,18 +312,22 @@ test('boite secret: an agent asks, lists and runs by ref from the command line, 
     return requestId !== '';
   });
   const value = secretValue();
-  await owner.call('secrets.answer', { threadId, requestId, value });
+  await owner.call('secrets.answer', { threadId, requestId, value, lifetime: 'hour' });
   const answer = await asked;
   expect(answer).toMatchObject({ code: 0 });
+  expect(answer.out).toContain('note: any number of uses for an hour');
   const ref = /saved (secret:sec_[a-z0-9]+)/.exec(answer.out)?.[1];
   expect(ref).toBeString();
-  expect((await cli(['secret', 'list'])).out).toContain('stores no project keys');
+  expect((await cli(['secret', 'list'])).out).toStartWith(`${ref} API_KEY: any number of uses for an hour, until `);
 
   writeFileSync(join(root, 'echo-args.js'), 'console.log(process.argv.slice(2).join(" ") + " " + process.env.API_KEY); process.exit(4);\n');
   const ran = await cli(['secret', 'run', ref!, '--as', 'API_KEY', '--', bun, 'echo-args.js', '--json']);
   expect(ran.code).toBe(4);
   expect(ran.out).toBe(`--json ${secretMask('API_KEY')}\n`);
   expect(ran.out + ran.err).not.toContain(value);
+  expect((await cli(['secret', 'list'])).out).toContain('used 1x');
+  expect((await cli(['secret', 'revoke', ref!])).out).toBe(`revoked ${ref}\n`);
+  expect((await cli(['secret', 'list'])).out).toContain('no keys held');
   expect((await cli(['secret', 'delete'])).code).not.toBe(0);
   expect(await leaks(h, value)).toEqual([]);
 });

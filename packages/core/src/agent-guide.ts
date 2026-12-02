@@ -90,7 +90,7 @@ export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: r
     CHAT_VISUALS,
     VIEW_GUIDE_LINE,
     ...(asyncQuestions ? ['`boite ask` delivers replies asynchronously. Keep working on independent tasks; silence grants no approval. For sign-in, use `--open <url>`, name the site and why, offer "Signed in" and "Skip".'] : []),
-    'Open a requested Secret Drop first with `boite secret ask <NAME> --why <reason>`. Keep secrets out of chat. `boite secret write|run|pipe <ref>`: RAM, one use, 10m or turn end.',
+    'Open a requested Secret Drop first with `boite secret ask <NAME> --why <reason>`. Keep secrets out of chat. `boite secret write|run|pipe <ref>`: RAM, kept as long as the user picked; `boite secret list` finds it again.',
     '`boite state` reads the UI state. `boite settings [mochi]` reads settings or asks for changes with a card. `boite settings mochi create` creates a requested mochi.',
     bot
       ? 'Task tracking is optional. Use `boite task` when it helps.'

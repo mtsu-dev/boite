@@ -24,6 +24,13 @@ export class SecretLauncherVersionRefusal extends RpcFailure {
   }
 }
 
+/**
+ * Set by a use at the moment the value leaves the core: the write starts, the
+ * command is spawned with it, or stdin gets it. A refusal before then leaves a
+ * single-use ref unspent.
+ */
+export interface SecretDelivery { delivered: boolean }
+
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel !== '' && !isAbsolute(rel) && !rel.split(sep).includes('..');
@@ -73,7 +80,7 @@ function envValue(value: Uint8Array): Uint8Array {
  * Writes `KEY=<value>` into an env file the repository ignores, setting it on
  * every line that sets the key or adding one, every other line as it was.
  */
-export async function writeSecret(core: Core, threadId: ThreadId, cwd: string, use: SecretWriteUse, value: Uint8Array): Promise<SecretUseResult> {
+export async function writeSecret(core: Core, threadId: ThreadId, cwd: string, use: SecretWriteUse, value: Uint8Array, delivery?: SecretDelivery): Promise<SecretUseResult> {
   if (typeof use.key !== 'string' || !VARIABLE.test(use.key)) throw refused('key: expected an env variable name, letters, digits and _', { field: 'key', expected: VARIABLE.source });
   const { root, path } = containedPath(cwd, use.path);
   const rel = relative(root, path).split(sep).join('/');
@@ -115,6 +122,7 @@ export async function writeSecret(core: Core, threadId: ThreadId, cwd: string, u
     // The mode applies only to a new file: an existing one readable by others is narrowed too.
     if (process.platform !== 'win32') fchmodSync(fd, 0o600);
     ftruncateSync(fd, 0);
+    if (delivery) delivery.delivered = true;
     let offset = 0;
     for (const part of parts) {
       const bytes = part === null ? secret : encoder.encode(part);
@@ -166,7 +174,10 @@ export function prepareSecretExec(cwd: string, use: SecretExecUse): PreparedSecr
   try { root = realpathSync(cwd); } catch { throw refused(`cwd: the conversation's folder ${cwd} does not exist`, { field: 'cwd', expected: cwd }); }
   let real: string;
   try { real = realpathSync(workdir); } catch { throw refused(`cwd: ${use.cwd} does not exist`, { field: 'cwd', expected: `a folder inside ${root}` }); }
-  if (real !== root && !inside(root, real)) throw refused(`cwd: ${use.cwd} is outside the conversation's folder`, { field: 'cwd', expected: `a folder inside ${root}` });
+  if (real !== root && !inside(root, real)) {
+    // The usual cause is a shell left in a scratch folder: the command itself may stay there.
+    throw refused(`cwd: ${use.cwd} is outside the conversation's folder ${root}; run it from ${root} (cd there first), naming a program or script elsewhere by absolute path. The ref was not used`, { field: 'cwd', expected: `a folder inside ${root}` });
+  }
   const base = use.env !== undefined && typeof use.env === 'object' ? use.env : process.env;
   return { ...use, cwd: real, threadCwd: root, timeoutMs, env: { ...base } };
 }
@@ -179,8 +190,14 @@ export async function checkSecretRecipient(core: Core, threadId: ThreadId, use: 
   }
 }
 
-/** With no value, the same launcher checks the pipe recipient with empty stdin. */
-export async function execSecret(core: Core, threadId: ThreadId, use: PreparedSecretExec, value: Uint8Array | undefined, mask: (text: string) => string, connection: Connection | undefined): Promise<Extract<SecretUseResult, { action: 'run' | 'pipe' }>> {
+/**
+ * With no value, the same launcher checks the pipe recipient with empty stdin.
+ * A launcher refusal its route can avoid (`retryOn`) runs the use once more.
+ */
+export async function execSecret(
+  core: Core, threadId: ThreadId, use: PreparedSecretExec, value: Uint8Array | undefined, mask: (text: string) => string,
+  connection: Connection | undefined, delivery?: SecretDelivery, retried = false,
+): Promise<Extract<SecretUseResult, { action: 'run' | 'pipe' }>> {
   const recipient = use.action === 'pipe'
     ? core.procs.platform.secretPipeRecipient?.(use.command, use.args, use.env, use.threadCwd)
     : undefined;
@@ -189,18 +206,24 @@ export async function execSecret(core: Core, threadId: ThreadId, use: PreparedSe
   // Bun takes its own copy at spawn. Drop the transient JS string even if spawn throws.
   if (use.action === 'run' && value !== undefined) env[use.as!] = new TextDecoder().decode(value);
   let spawned;
-  try { spawned = core.procs.spawnPiped(threadId, command, args, { cwd: use.cwd, env, agentRoot: false, extraPipes: recipient?.versionRefusal ? 1 : 0 }); }
-  finally { if (use.action === 'run') delete env[use.as!]; }
+  try {
+    spawned = core.procs.spawnPiped(threadId, command, args, { cwd: use.cwd, env, agentRoot: false, extraPipes: recipient?.versionRefusal ? 1 : 0 });
+    if (use.action === 'run' && value !== undefined && delivery) delivery.delivered = true;
+  } finally { if (use.action === 'run') delete env[use.as!]; }
   let timedOut = false;
   const stop = (): void => { try { spawned.stop(); } catch { /* already gone */ } };
   const timer = setTimeout(() => { timedOut = true; stop(); }, use.timeoutMs);
   const detach = connection?.onClose?.(stop);
   const reportFd = recipient?.versionRefusal ? spawned.proc.stdio[3] : null;
+  let retry = false;
   try {
     const stdin = spawned.proc.stdin;
     let inputError: unknown;
     try {
-      if (use.action === 'pipe' && value !== undefined) stdin.write(value);
+      if (use.action === 'pipe' && value !== undefined) {
+        if (delivery) delivery.delivered = true;
+        stdin.write(value);
+      }
       await stdin.end();
     } catch (error) { inputError = error; }
     const [stdout, stderr, exitCode] = await Promise.all([capped(spawned.proc.stdout), capped(spawned.proc.stderr), spawned.exited]);
@@ -214,12 +237,19 @@ export async function execSecret(core: Core, threadId: ThreadId, use: PreparedSe
     stdout.bytes.fill(0);
     stderr.bytes.fill(0);
     const refusal = reportFd != null && recipient?.versionRefusal?.(reportFd, exitCode, rawStderr);
-    if (refusal) throw new SecretLauncherVersionRefusal(refusal, result.stderr);
-    if (inputError !== undefined) throw inputError;
-    return result;
+    if (refusal) {
+      // The launcher refused before the recipient started: the value went nowhere.
+      if (delivery) delivery.delivered = false;
+      if (retried || refusal !== recipient?.retryOn) throw new SecretLauncherVersionRefusal(refusal, result.stderr);
+      retry = true;
+    } else {
+      if (inputError !== undefined) throw inputError;
+      return result;
+    }
   } finally {
     if (reportFd != null) closeSync(reportFd);
     clearTimeout(timer);
     detach?.();
   }
+  return execSecret(core, threadId, use, value, mask, connection, delivery, retry);
 }
