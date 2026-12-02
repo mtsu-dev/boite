@@ -32,10 +32,17 @@ async function phone(on: boolean) {
   await page.send('Emulation.setTouchEmulationEnabled', { enabled: on, maxTouchPoints: 1 });
 }
 
-/** A finger resting on `selector` past the long press, then lifted. */
+/**
+ * A finger resting on `selector` past the long press, then lifted. The panel's
+ * sheet still sliding in would move the row from under a finger placed on its
+ * first position, so the press waits for it to settle and for the row to be
+ * what the point hits.
+ */
 async function holdFinger(selector: string) {
+  await page.settleAnimations();
   const at = await centre(selector);
-  await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+  await page.waitFor(`!!document.elementFromPoint(${at.x}, ${at.y})?.closest(${JSON.stringify(selector)})`);
+  await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...at, id: 1 }] });
   await page.waitFor(`document.querySelector('${id('context-menu')}')`);
   await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
