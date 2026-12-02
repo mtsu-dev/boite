@@ -1735,7 +1735,8 @@ describe('acp driver', () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-fast');
     await runTurn(client, threadId, '[usage]');
     const { finished } = await startTurn(client, threadId, '[compact-quiet] [child-usage]', 20000);
-    await waitFor(() => fakeLog().includes('child-measured'));
+    // The agent logs before the core has read what it sent: wait for the meter itself.
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending === true);
     expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ pending: true, window: 200 });
     const { accountId } = harness!.core.threads.require(threadId);
     harness!.core.journal.putAccount({ ...harness!.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
