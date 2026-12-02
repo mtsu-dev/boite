@@ -200,9 +200,11 @@ export function revokeDeviceKey(id: string): ReturnType<typeof heldDeviceKey> {
  * Forgets the core. Its key stays valid there until revoked; it just opens
  * nothing from here. With `token`, only the entry that still holds that key
  * goes: another window may have paired the machine anew since.
+ * The shell supplies its own purge because its address can change.
  */
-export function removeEnvironment(url: string, token?: string): StoredEnvironment[] {
+export function removeEnvironment(url: string, token?: string, { purgeSnapshots = true } = {}): StoredEnvironment[] {
   const { list, credential, keptActive } = dropEnvironment(url, token);
+  if (!purgeSnapshots) return list;
   const address = withoutTrailingSlashes(url);
   const snapshots = threadSnapshots();
   if (token === undefined && !keptActive) void snapshots?.purgeUrl(address);

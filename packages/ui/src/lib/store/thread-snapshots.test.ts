@@ -5,7 +5,7 @@ import { Store } from '../store.svelte';
 import { Workspace } from '../workspace.svelte';
 import { deviceScope, IndexedSnapshotDb, MemorySnapshotDb, SNAPSHOT_READ_WAIT_MS, SNAPSHOT_WRITE_DELAY_MS, ThreadSnapshots, setThreadSnapshots, transcriptKey } from '../thread-snapshots';
 import { deviceKey, dropDeviceKey } from '../device-key';
-import { removeEnvironment, upsertEnvironment } from '../endpoint-env';
+import { readEnvironments, removeEnvironment, upsertEnvironment } from '../endpoint-env';
 import { storeEndpoint } from '../endpoint-storage';
 import type { StoreContext } from './context';
 import { DeviceSnapshots } from './device-snapshots';
@@ -740,6 +740,8 @@ test.each(['said hello', 'before hello', 'transcript only', 'also open as anothe
   // The copies written at the old port: under this token, and under an older one of the same core.
   const scope = await tokenScope('local', endpoint.token), older = await tokenScope('local', 'older-key');
   const other = await tokenScope('https://other.example', 'other-key');
+  const lan = 'https://lan.example', lanScope = await tokenScope(lan, 'lan-key');
+  const sharedCore = moment === 'also open as another machine';
   for (const [machine, at, url] of [[core, scope, old], [core, older, old], ['core-other', other, 'https://other.example']] as const) {
     if (moment === 'transcript only' && at === scope) continue;
     expect(await snapshots.writeList(machine, at, snapshots.markList(machine, at, url), list, () => true)).toBe(true);
@@ -750,6 +752,11 @@ test.each(['said hello', 'before hello', 'transcript only', 'also open as anothe
   expect(await snapshots.writePrepared(core, key, snapshots.mark(core, key, old),
     new TextEncoder().encode(JSON.stringify({ thread, after: null })), () => true)).toBe(true);
   expect((await db.machine(core))?.urls).toEqual([old]);
+  if (sharedCore) {
+    expect(await snapshots.writeList(core, scope, snapshots.markList(core, scope, endpoint.url), list, () => true)).toBe(true);
+    expect(await snapshots.writeList(core, lanScope, snapshots.markList(core, lanScope, lan), list, () => true)).toBe(true);
+    expect((await db.machine(core))?.urls).toEqual([old, endpoint.url, lan]);
+  }
   let hello = moment !== 'before hello' && moment !== 'transcript only';
   stubSocket(backend, method => method === 'hello' && !hello);
   const connecting = store.connectEndpoint({ ...endpoint, local: true });
@@ -757,15 +764,18 @@ test.each(['said hello', 'before hello', 'transcript only', 'also open as anothe
     if (hello) await connecting;
     expect(store.core?.coreId).toBe(hello ? core : undefined);
     const workspace = new Workspace();
-    const shared = { id: 'https://lan.example', label: 'Same computer', store: { core: { coreId: core } } as unknown as Store };
-    workspace.machines = [{ id: endpoint.url, label: 'This computer', store }, ...(moment === 'also open as another machine' ? [shared] : [])];
+    const shared = { id: lan, label: 'Same computer', store: { core: { coreId: core } } as unknown as Store };
+    workspace.machines = [{ id: endpoint.url, label: 'This computer', store }, ...(sharedCore ? [shared] : [])];
+    upsertEnvironment(endpoint);
     await workspace.remove(endpoint.url);
-    expect(workspace.machines).toEqual(moment === 'also open as another machine' ? [shared] : []);
+    expect(workspace.machines).toEqual(sharedCore ? [shared] : []);
+    expect(readEnvironments().some(saved => saved.url === endpoint.url)).toBe(false);
     await vi.waitFor(async () => expect(await snapshots.readList(scope)).toBeUndefined());
     await vi.waitFor(async () => expect(await snapshots.read(core, threadId, scope)).toBeUndefined());
-    if (moment === 'also open as another machine') {
+    if (sharedCore) {
       // Another connection still opens that core: only this credential's copy goes.
       await snapshots.purgeMachine('none');
+      expect(await snapshots.readList(lanScope, core)).toBeDefined();
       expect(await snapshots.readList(older, core)).toBeDefined();
     } else {
       await vi.waitFor(async () => expect(await db.machine(core)).toBeUndefined());
