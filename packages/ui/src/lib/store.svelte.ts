@@ -743,6 +743,8 @@ export class Store {
   get pendingQuestions() { return this.#ctx.requests.pendingQuestions; }
   hasRequest(...args: Parameters<Requests['hasRequest']>) { return this.#ctx.requests.hasRequest(...args); }
   get pendingSecrets() { return this.#ctx.requests.pendingSecrets; }
+  get heldSecrets() { return this.#ctx.requests.heldSecrets; }
+  revokeSecret(...args: Parameters<Requests['revokeSecret']>) { return this.#ctx.requests.revokeSecret(...args); }
   set pendingQuestions(value) { this.#ctx.requests.pendingQuestions = value; }
   get questionRequests() { return this.#ctx.requests.questionRequests; }
   set questionRequests(value) { this.#ctx.requests.questionRequests = value; }

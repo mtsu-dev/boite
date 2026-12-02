@@ -5,17 +5,21 @@ import { FakeClient, type FakeClientOptions } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { replyTarget } from '../lib/question-reply.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
+import SecretsCard from './SecretsCard.svelte';
 import ThreadDecision from './ThreadDecision.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let dock: ReturnType<typeof mount> | undefined;
+let settings: ReturnType<typeof mount> | undefined;
 const closers: (() => void)[] = [];
 
 afterEach(async () => {
   if (mounted) await unmount(mounted);
   if (dock) await unmount(dock);
+  if (settings) await unmount(settings);
   mounted = undefined;
   dock = undefined;
+  settings = undefined;
   for (const close of closers.splice(0)) close();
   document.body.innerHTML = '';
 });
@@ -61,7 +65,12 @@ function type(value: string): HTMLInputElement {
   return field;
 }
 
-test('a temporary key is sent from Enter, the card folds to one line and nothing holds the value', async () => {
+function click(selector: string): void {
+  query<HTMLElement>(selector).click();
+  flushSync();
+}
+
+test('a temporary key is sent from Enter for an hour by default, the receipt revokes it and nothing holds the value', async () => {
   const { store, client, outcome, part } = await asked({}, { placeholder: 'sk-...' });
   const field = query<HTMLInputElement>('[data-testid=secret-field]');
   expect(query('[data-testid=secret-name]').textContent).toBe('OPENAI_API_KEY');
@@ -71,7 +80,8 @@ test('a temporary key is sent from Enter, the card folds to one line and nothing
   expect([field.autocomplete, field.getAttribute('data-lpignore'), field.getAttribute('data-form-type')]).toEqual(['off', 'true', 'other']);
   expect(field.hasAttribute('data-1p-ignore') && field.hasAttribute('data-bwignore')).toBe(true);
   expect(document.querySelector('[data-testid=secret-keep]')).toBeNull();
-  expect(query('[data-testid=secret-transit]').textContent).toContain('10 minutes');
+  expect(query('[data-testid=secret-lifetime-hour]').getAttribute('aria-pressed')).toBe('true');
+  expect(query('[data-testid=secret-transit]').textContent).toContain('one hour');
   expect(document.querySelector('[data-testid=secret-replaces]')).toBeNull();
 
   type(SECRET);
@@ -81,18 +91,51 @@ test('a temporary key is sent from Enter, the card folds to one line and nothing
   expect(field.value).toBe('');
   await settle();
 
-  expect(await outcome).toMatchObject({ outcome: 'saved', ref: expect.stringMatching(/^secret:sec_/), storage: 'memory' });
+  const result = await outcome;
+  expect(result).toMatchObject({ outcome: 'saved', ref: expect.stringMatching(/^secret:sec_/), storage: 'memory', lifetime: 'hour', expiresAt: expect.any(Number) });
   await settle();
   const card = query('[data-testid=secret-card]');
   expect([card.getAttribute('data-state'), card.getAttribute('data-kept')]).toEqual(['saved', null]);
-  expect(query('[data-testid=secret-outcome]').textContent).toBe('OPENAI_API_KEY sent for one use');
+  expect(query('[data-testid=secret-outcome]').textContent).toMatch(/^OPENAI_API_KEY kept until \d/);
   expect(document.querySelector('[data-testid=secret-field]')).toBeNull();
-  expect(part()).toMatchObject({ status: 'saved' });
+  expect(part()).toMatchObject({ status: 'saved', lifetime: 'hour' });
   expect(part()).not.toHaveProperty('kept');
+  expect(store.heldSecrets.map(row => row.ref)).toEqual([result.ref]);
+
+  click('[data-testid=secret-revoke]');
+  await settle();
+  expect(store.heldSecrets).toEqual([]);
+  expect(query('[data-testid=secret-outcome]').textContent).toBe('OPENAI_API_KEY sent, now erased');
+  expect(document.querySelector('[data-testid=secret-revoke]')).toBeNull();
 
   const listed = await client.call('secrets.list', { projectId: 'p-boite' });
   expect(listed).toEqual({ secrets: [], storage: 'memory', encrypted: true });
   for (const held of [listed, store.openThread, document.body.innerHTML]) expect(JSON.stringify(held)).not.toContain(SECRET);
+});
+
+test('a key sent once keeps the one-use receipt, and Settings lists only what a conversation still holds', async () => {
+  const { store, outcome } = await asked();
+  click('[data-testid=secret-lifetime-once]');
+  expect(query('[data-testid=secret-lifetime-once]').getAttribute('aria-pressed')).toBe('true');
+  expect(query('[data-testid=secret-transit]').textContent).toContain('10 minutes');
+  type(SECRET);
+  click('[data-testid=secret-save]');
+  expect(await outcome).toMatchObject({ outcome: 'saved', lifetime: 'once' });
+  await settle();
+  expect(query('[data-testid=secret-outcome]').textContent).toBe('OPENAI_API_KEY sent for one use');
+
+  settings = mount(SecretsCard, { target: document.body, props: { store } });
+  await settle();
+  const row = query('[data-testid=secrets-held-row]');
+  expect(row.textContent).toContain('OPENAI_API_KEY');
+  expect(row.textContent).toContain('one use');
+  expect(row.textContent).toContain('0 uses');
+  click('[data-testid=secrets-held-revoke]');
+  await settle();
+  expect(document.querySelector('[data-testid=secrets-held-row]')).toBeNull();
+  expect(query('[data-testid=secrets-held-empty]')).toBeTruthy();
+  expect(document.querySelector('[data-testid=secret-revoke]')).toBeNull();
+  expect(document.body.innerHTML).not.toContain(SECRET);
 });
 
 test('typing, pasting and Escape in the field reach no window or document listener', async () => {

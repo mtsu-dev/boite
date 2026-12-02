@@ -2,6 +2,8 @@ import {
   RpcErrorCode,
   SECRET_ASK_MAX_TIMEOUT_MINUTES,
   SECRET_ASK_TIMEOUT_MINUTES,
+  SECRET_HOUR_TTL_MS,
+  SECRET_LIFETIMES,
   SECRET_MAX_BYTES,
   SECRET_NAME_PATTERN,
   SECRET_TRANSIT_TTL_MS,
@@ -9,6 +11,8 @@ import {
   type MessagePart,
   type RpcResult,
   type SecretAskOutcome,
+  type SecretHeld,
+  type SecretLifetime,
   type SecretRequest,
   type Thread
 } from '@boite/contracts';
@@ -25,12 +29,17 @@ export interface FakeSecretCard {
   resolve: (result: RpcResult<'secrets.ask'>) => void;
 }
 
-/** A synthetic one-use copy: only metadata is retained, never a value. */
+/** A synthetic held key: only metadata is retained, never a value. `expiresAt` is Infinity for turn and conversation. */
 export interface FakeSecretTransit {
   threadId: string;
   turnId: string;
+  requestId: string;
+  name: string;
+  lifetime: SecretLifetime;
+  createdAt: number;
   expiresAt: number;
-  timer: ReturnType<typeof setTimeout>;
+  uses: number;
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 type SecretPart = Extract<MessagePart, { type: 'secret_request' }>;
@@ -47,10 +56,23 @@ function encrypted(ctx: FakeContext): boolean {
   return !ctx.plainLink;
 }
 
+const turnBound = (copy: FakeSecretTransit): boolean => copy.lifetime === 'once' || copy.lifetime === 'turn';
+
+function heldOf(ctx: FakeContext, threadId?: string): SecretHeld[] {
+  const now = Date.now();
+  return [...ctx.secretTransits].filter(([, copy]) => (threadId === undefined || copy.threadId === threadId) && copy.expiresAt > now).map(([ref, copy]) => ({
+    ref, requestId: copy.requestId, threadId: copy.threadId, name: copy.name, lifetime: copy.lifetime, createdAt: copy.createdAt,
+    expiresAt: Number.isFinite(copy.expiresAt) ? copy.expiresAt : null, uses: copy.uses, lastUsedAt: null
+  }));
+}
+
+/** As the core's `#eraseTransit`: gone from memory, and every client told what the conversation still holds. */
 function forget(ctx: FakeContext, ref: string): void {
   const copy = ctx.secretTransits.get(ref);
-  if (copy) clearTimeout(copy.timer);
+  if (!copy) return;
+  clearTimeout(copy.timer);
   ctx.secretTransits.delete(ref);
+  ctx.emit('secret.held', { threadId: copy.threadId, held: heldOf(ctx, copy.threadId) });
 }
 
 /** Closing the synthetic core clears pending cards and all transit metadata. */
@@ -61,27 +83,30 @@ export function closeSecrets(ctx: FakeContext): void {
 }
 
 /** Rewrites the card where it is drawn, tells every client and wakes the `ask`, as the core's `#settle`. */
-function settle(ctx: FakeContext, thread: Thread | undefined, card: FakeSecretCard, status: SecretAskOutcome, ref: string | null): void {
+function settle(ctx: FakeContext, thread: Thread | undefined, card: FakeSecretCard, status: SecretAskOutcome, ref: string | null, kept?: { lifetime: SecretLifetime; expiresAt: number }): void {
   if (ctx.pendingSecrets.get(card.request.id) !== card) return;
   ctx.pendingSecrets.delete(card.request.id);
   clearTimeout(card.timer);
   const drawn = card.message.parts[0] as SecretPart;
-  const part: SecretPart = { ...drawn, status, ref };
+  const part: SecretPart = { ...drawn, status, ref, ...(kept ? { lifetime: kept.lifetime } : {}) };
   card.message.parts[0] = part;
   const threadId = card.request.threadId;
   ctx.emitToThread(threadId, 'message.part', { threadId, messageId: card.message.id, partIndex: 0, part: structuredClone(part) });
-  ctx.emit('secret.resolved', { requestId: card.request.id, threadId, status, ref });
+  ctx.emit('secret.resolved', { requestId: card.request.id, threadId, status, ref, ...(kept ? { lifetime: kept.lifetime } : {}) });
   if (thread && !thread.archived && thread.turns.some((turn) => turn.id === card.request.turnId && turn.status === 'running')) {
     thread.status = 'running';
     ctx.touch(thread);
   }
-  card.resolve({ requestId: card.request.id, outcome: status, ref, storage: STORAGE });
+  card.resolve({
+    requestId: card.request.id, outcome: status, ref, storage: STORAGE,
+    ...(kept ? { lifetime: kept.lifetime, expiresAt: Number.isFinite(kept.expiresAt) ? kept.expiresAt : null } : {})
+  });
 }
 
 /** Lifecycle events close cards even when no client is subscribed to their history. */
 export function cancelSecretCards(ctx: FakeContext, threadId: string, turnId?: string): void {
   for (const [ref, copy] of ctx.secretTransits) {
-    if (copy.threadId === threadId && (turnId === undefined || copy.turnId === turnId)) forget(ctx, ref);
+    if (copy.threadId === threadId && (turnId === undefined || (copy.turnId === turnId && turnBound(copy)))) forget(ctx, ref);
   }
   for (const card of [...ctx.pendingSecrets.values()]) {
     if (card.request.threadId !== threadId || (turnId !== undefined && card.request.turnId !== turnId)) continue;
@@ -177,30 +202,45 @@ export function secretMethods(ctx: FakeContext) {
       const bytes = buffer.length;
       buffer.fill(0);
       if (bytes === 0 || bytes > SECRET_MAX_BYTES) throw refused(`value: expected 1 to ${SECRET_MAX_BYTES} bytes`, { field: 'value', expected: `1..${SECRET_MAX_BYTES} bytes` });
+      const lifetime = ('lifetime' in params ? params.lifetime : undefined) ?? 'once';
+      if (!SECRET_LIFETIMES.includes(lifetime)) throw refused(`lifetime: expected ${SECRET_LIFETIMES.join(', ')}`, { field: 'lifetime', expected: SECRET_LIFETIMES.join(' | ') });
       if (card.request.expiresAt <= Date.now()) {
         settle(ctx, thread, card, 'timed_out', null);
         throw new RpcFailure({ code: RpcErrorCode.NotFound, message: 'this secret card has expired', data: { field: 'requestId', expected: 'an open card' } });
       }
       const ref = `secret:sec_${String(++ctx.seq).padStart(8, '0')}`;
-      const timer = setTimeout(() => forget(ctx, ref), SECRET_TRANSIT_TTL_MS);
-      ctx.secretTransits.set(ref, { threadId: thread.id, turnId: card.request.turnId, expiresAt: Date.now() + SECRET_TRANSIT_TTL_MS, timer });
-      settle(ctx, thread, card, 'saved', ref);
+      const ttl = lifetime === 'once' ? SECRET_TRANSIT_TTL_MS : lifetime === 'hour' ? SECRET_HOUR_TTL_MS : Infinity;
+      const timer = Number.isFinite(ttl) ? setTimeout(() => forget(ctx, ref), ttl) : undefined;
+      const createdAt = Date.now();
+      ctx.secretTransits.set(ref, { threadId: thread.id, turnId: card.request.turnId, requestId: card.request.id, name: card.request.name, lifetime, createdAt, expiresAt: createdAt + ttl, uses: 0, timer });
+      settle(ctx, thread, card, 'saved', ref, { lifetime, expiresAt: createdAt + ttl });
+      ctx.emit('secret.held', { threadId: thread.id, held: heldOf(ctx, thread.id) });
       return { ok: true };
     },
     'secrets.use': async (params) => {
       const thread = ctx.thread(params.threadId);
       const copy = ctx.secretTransits.get(params.ref);
       if (!copy || copy.threadId !== thread.id) throw ctx.notFound('secret ref', params.ref);
-      if (copy.expiresAt <= Date.now() || thread.archived || thread.turns.at(-1)?.id !== copy.turnId) {
+      if (copy.expiresAt <= Date.now() || thread.archived || (turnBound(copy) && thread.turns.at(-1)?.id !== copy.turnId)) {
         forget(ctx, params.ref);
         throw ctx.notFound('secret ref', params.ref);
       }
       if (params.use && params.use.action !== 'write' && params.use.checkArgs !== undefined) {
         throw refused('the in-memory core cannot check a pipe recipient', { field: 'checkArgs', expected: 'a real core' });
       }
-      // An operation consumes the copy even when it fails. Never simulate a successful file write or command.
-      forget(ctx, params.ref);
+      // Never simulate a successful file write or command. The value went nowhere, so, as on the core, the ref stays.
       throw refused('the in-memory core runs no command and writes no file with a secret', { field: 'use', expected: 'a real core' });
+    },
+    'secrets.held': async (params) => {
+      if (params.threadId !== undefined) ctx.thread(params.threadId);
+      return { held: heldOf(ctx, params.threadId) };
+    },
+    'secrets.revoke': async (params) => {
+      ctx.thread(params.threadId);
+      const copy = ctx.secretTransits.get(params.ref);
+      if (!copy || copy.threadId !== params.threadId) return { revoked: false };
+      forget(ctx, params.ref);
+      return { revoked: true };
     },
     'secrets.list': async (params) => {
       if ('projectId' in params) {
@@ -209,4 +249,16 @@ export function secretMethods(ctx: FakeContext) {
       return { secrets: [], storage: STORAGE, encrypted: encrypted(ctx) };
     }
   } satisfies Partial<FakeMethods>;
+}
+
+/**
+ * `?fake=1&secret=1`: a card waiting on the trace thread, to look at the card,
+ * and a key the scheduler thread holds for its conversation, for Settings' list.
+ */
+export function seedSecretDemo(ctx: FakeContext): void {
+  const methods = secretMethods(ctx);
+  void methods['secrets.ask']({ threadId: 't-trace', name: 'OPENAI_API_KEY', reason: 'To call the embeddings API for the search index.', placeholder: 'sk-...' }).catch(() => undefined);
+  void methods['secrets.ask']({ threadId: 't-scheduler', name: 'DEPLOY_TOKEN', reason: 'To push the build.' }).catch(() => undefined);
+  const card = [...ctx.pendingSecrets.values()].find(entry => entry.request.name === 'DEPLOY_TOKEN');
+  if (card) void methods['secrets.answer']({ threadId: 't-scheduler', requestId: card.request.id, value: 'demo-value', lifetime: 'conversation' }).catch(() => undefined);
 }

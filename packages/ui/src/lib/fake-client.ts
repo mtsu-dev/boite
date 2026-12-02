@@ -68,7 +68,7 @@ import { providerInstallMethods } from './fake-client/provider-installs';
 import { RELEASES } from './fake-client/providers';
 import { clearRequestsOf, requestMethods } from './fake-client/requests';
 import { stateMethods } from './fake-client/state';
-import { closeSecrets, secretMethods } from './fake-client/secrets';
+import { closeSecrets, secretMethods, seedSecretDemo } from './fake-client/secrets';
 import { refuseTeamChats, teamMethods } from './fake-client/teams';
 import { councilMethods, seedCouncilDemo } from './fake-client/council';
 import { resourceMethods } from './fake-client/resources';
@@ -159,6 +159,7 @@ export class FakeClient implements ObservableClient {
     }
     if (options.windowsDemo) seedWindowsDemo(ctx);
     if (options.suggestDemo) seedSuggestion(ctx);
+    if (options.secretDemo) seedSecretDemo(ctx);
     if (options.councilDemo) seedCouncilDemo(ctx);
     if (options.pluginArchiveDemo) {
       const at = Date.now() - 3_600_000;
