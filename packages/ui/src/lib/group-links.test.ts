@@ -903,6 +903,59 @@ describe('group links', () => {
     expect(tickets).toHaveBeenCalledTimes(2);
   });
 
+  it('tries the admission let in since at once when the one a ticket out was for is dropped and the ticket refused', async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    let refuse!: (error: Error) => void;
+    const tickets = vi.fn(() => (tickets.mock.calls.length === 1 ? new Promise((_, no) => { refuse = no; }) : Promise.reject(new Error('refused'))));
+    storeOf(a).client!.call = tickets;
+    const { workspace: ws } = workspace([a]);
+    const links = new GroupLinks(ws, { reach: async (addresses) => addresses[0] ?? null, secure: () => false });
+    void links.reconcile();
+    await settle();
+    expect(tickets).toHaveBeenCalledTimes(1);
+    // The next admission is listed while the ticket is out, then the drop of the one it is for is heard, then the member refuses.
+    storeOf(a).group = group('a', [members[0]!, { ...members[1]!, epoch: 2 }]);
+    await links.reconcile();
+    removeBrought('http://100.64.0.2:1', { coreId: 'b', groupId: 'grp' }, 1);
+    refuse(new Error('refused'));
+    await settle();
+    await settle();
+    expect(tickets).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts a member over at 30 seconds once a drop heard while nobody of its group answered ran out, the same roster back', async () => {
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+      const { workspace: ws } = workspace([a]);
+      const reach = vi.fn(async (_addresses: string[]): Promise<string | null> => null);
+      const attempts = () => reach.mock.calls.filter(([addresses]) => addresses.includes('http://100.64.0.2:1')).length;
+      const links = new GroupLinks(ws, { reach, secure: () => false, now: () => now });
+      await links.reconcile();
+      await settle();
+      // Nothing answered for nine hours: on the ten minute pace by now.
+      now += 9 * 3_600_000;
+      await links.reconcile();
+      await settle();
+      expect(attempts()).toBe(2);
+      storeOf(a).connection = 'connecting';
+      removeBrought('http://100.64.0.2:1', { coreId: 'b', groupId: 'grp' }, 1);
+      await links.reconcile();
+      now += 10 * 60_000 + 1;
+      storeOf(a).connection = 'ready';
+      await links.reconcile();
+      await settle();
+      expect(attempts()).toBe(3);
+      now += 30_000;
+      await links.reconcile();
+      await settle();
+      expect(attempts()).toBe(4);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.each([
     ['a refused ticket', 1, 1], ['a probe nothing answered', 2, 1],
     // A mark of an earlier admission speaks for that one only: the one let in since keeps its offline age.

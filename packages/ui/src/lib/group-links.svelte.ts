@@ -75,7 +75,9 @@ export class GroupLinks {
   #wakes = new Map<string, ReturnType<typeof setTimeout>>();
   #started = 0;
   /** Per core id, the routes the last pass saw it at: a change brings the wait back to a minute. */
-  #routes = new Map<string, { key: string; groupId: string; epoch?: number }>();
+  #routes = new Map<string, { key: string; groupId: string }>();
+  /** The admission each member's last attempt was for: its waits are that one's, whoever lists another since, and go with its drop. */
+  #admitted = new Map<string, { groupId: string; epoch: number }>();
   #movedAt = new Map<string, number>();
   #running = new Set<string>();
   /**
@@ -391,6 +393,7 @@ export class GroupLinks {
   }
 
   async reconcile(request?: MemberRetry): Promise<void> {
+    for (const coreId of this.#admitted.keys()) this.#forgetIfDropped(coreId);
     // Told by another window that the group dropped a machine: it goes at once, whoever answers here and whatever this window still loads.
     // By its address or by what it is: the machine may be held here under another address than the one that was marked.
     for (const machine of [...this.workspace.machines]) {
@@ -448,17 +451,15 @@ export class GroupLinks {
 
     const starting: (Wanted & { upgrade?: Machine })[] = [];
     for (const coreId of Object.keys(this.states)) if (!wanted.has(coreId) && !this.#running.has(coreId)) delete this.states[coreId];
-    for (const [coreId, { groupId, epoch }] of this.#routes) {
+    for (const [coreId, { groupId }] of this.#routes) {
       const witnesses = anchors.filter((anchor) => anchor.store.group?.id === groupId);
-      // The group dropped the admission tracked here and its mark stands: that one left, whoever lists it or a later one.
-      const dropped = isMemberDropped(groupId, coreId, epoch) && !this.#outlived(memberDroppedAt(groupId, coreId));
-      if (wanted.has(coreId) && !dropped) continue;
+      if (wanted.has(coreId)) continue;
       // Nobody of its group answers: out of sight, not gone. Its group and its waits stand, asleep, until one speaks for it.
-      if (witnesses.length === 0 && !dropped) { this.#cancelWake(coreId); continue; }
+      if (witnesses.length === 0) { this.#cancelWake(coreId); continue; }
       for (const state of [this.#routes, this.#unreached, this.#directMiss]) state.delete(coreId);
       this.#cancelWake(coreId);
       // A machine of its group that answers no longer lists it: it left, and its waits go with it.
-      if (dropped || witnesses.some((anchor) => !anchor.store.group!.cores.some((listed) => listed.coreId === coreId))) this.#forget(coreId);
+      if (witnesses.some((anchor) => !anchor.store.group!.cores.some((listed) => listed.coreId === coreId))) this.#forget(coreId);
     }
     const heard = this.#hearMembers(informed, wanted);
     for (const [coreId, want] of wanted) {
@@ -470,7 +471,7 @@ export class GroupLinks {
         this.#failures.delete(coreId);
         this.#wakeOffline(coreId, 'follow');
       }
-      this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id, epoch: want.core.epoch });
+      this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id });
       // Back in sight before its turn: the wake put to sleep while nobody spoke for it is set again, from the same attempt.
       const at = this.#attempts.get(coreId), since = this.#unreached.get(coreId);
       if (at !== undefined && (since !== undefined || this.#directMiss.has(coreId)) && !this.#wakes.has(coreId) && !this.#running.has(coreId) && !this.#due(coreId)) this.#wake(coreId, at, since ?? at);
@@ -595,10 +596,7 @@ export class GroupLinks {
     return !routes.includes(existing.id) || (connection === 'closed' && !pairingRequired);
   }
 
-  /**
-   * Whether a member may be tried now: on the offline schedule if no route answered; else a minute
-   * after its last attempt, doubled by each failure in a row, 15 minutes at most.
-   */
+  /** Whether a member may be tried now: on the offline schedule if no route answered; else a minute after its last attempt, doubled by each failure in a row, 15 at most. */
   #due(coreId: string): boolean {
     const at = this.#attempts.get(coreId);
     if (at === undefined) return true;
@@ -610,10 +608,9 @@ export class GroupLinks {
   }
 
   /**
-   * Where a member that gives no address this client may use, or none that
-   * answers, is reached instead: through a machine this client was paired
-   * with by hand that lists it. They are tried all at once and the first that
-   * answers carries it. None once one of those machines no longer lists it.
+   * Where a member that gives no address this client may use, or none that answers, is reached instead: through a
+   * machine this client was paired with by hand that lists it. They are tried all at once and the first that answers
+   * carries it. None once one of those machines no longer lists it.
    */
   #relays(coreId: string, groupId: string, anchors: readonly Machine[]): string[] {
     const listing = anchors.filter((machine) => machine.store.group?.id === groupId);
@@ -630,12 +627,10 @@ export class GroupLinks {
   }
 
   /**
-   * Where a key for this member may be sent: the addresses every hand-paired
-   * machine of that group that lists it allows. One of them holding an older
-   * roster must not have a ticket sent to an address the member gave up; until
-   * they agree, the member waits. The member itself is the last word: a ticket
-   * names its address, and a machine refuses one made for an address it no
-   * longer gives.
+   * Where a key for this member may be sent: the addresses every hand-paired machine of that group that lists it
+   * allows. One of them holding an older roster must not have a ticket sent to an address the member gave up; until
+   * they agree, the member waits. The member itself is the last word: a ticket names its address, and a machine refuses
+   * one made for an address it no longer gives.
    */
   #agreed(coreId: string, groupId: string, anchors: readonly Machine[]): string[] {
     const lists = anchors.flatMap((machine) => {
@@ -647,11 +642,9 @@ export class GroupLinks {
   }
 
   /**
-   * Drops what the group brought and no longer lists. The voice that counts is
-   * a hand-paired machine of the group that brought it, and one is enough: the
-   * machine's own roster still lists it after its removal, another machine the
-   * group brought may be its accomplice, and a machine of another group knows
-   * nothing of this one.
+   * Drops what the group brought and no longer lists. The voice that counts is a hand-paired machine of the group that
+   * brought it, and one is enough: the machine's own roster still lists it after its removal, another machine the group
+   * brought may be its accomplice, and a machine of another group knows nothing of this one.
    */
   async #prune(informed: readonly Machine[], anchors: readonly Machine[]): Promise<void> {
     for (const machine of [...this.workspace.machines]) {
@@ -746,8 +739,14 @@ export class GroupLinks {
 
   /** A member that left its group: nothing of that admission is kept, and an attempt still out for it ends on nothing (`#gone`). */
   #forget(coreId: string): void {
-    for (const state of [this.#attempts, this.#failures, this.#movedAt, this.#follow, this.#again, this.#fresh]) state.delete(coreId);
+    for (const state of [this.#attempts, this.#failures, this.#movedAt, this.#follow, this.#again, this.#fresh, this.#unreached, this.#directMiss, this.#admitted]) state.delete(coreId);
+    this.#cancelWake(coreId);
     if (this.#running.has(coreId)) this.#gone.add(coreId);
+  }
+
+  #forgetIfDropped(coreId: string): void {
+    const admission = this.#admitted.get(coreId);
+    if (admission && isMemberDropped(admission.groupId, coreId, admission.epoch) && !this.#outlived(memberDroppedAt(admission.groupId, coreId))) this.#forget(coreId);
   }
 
   #cancelWake(coreId: string): void {
@@ -770,6 +769,7 @@ export class GroupLinks {
     this.#running.add(coreId);
     const at = this.#now();
     this.#attempts.set(coreId, at);
+    if (anchor.store.group) this.#admitted.set(coreId, { groupId: anchor.store.group.id, epoch: core.epoch });
     // A machine a member carries is reached, whatever a better route does. One that strayed is not.
     const carried = upgrade?.store.connection === 'ready';
     if (!carried) this.states[coreId] = 'connecting';
@@ -854,6 +854,7 @@ export class GroupLinks {
     } catch {
       // The machine that vouches went away, or the member refused: the next pass asks again.
     } finally {
+      this.#forgetIfDropped(coreId);
       this.#running.delete(coreId);
       this.#probing.delete(coreId);
       // The member left the rosters while this ran: what it found is of an admission gone. One let in since is tried now.
