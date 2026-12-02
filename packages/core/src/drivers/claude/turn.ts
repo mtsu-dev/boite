@@ -93,11 +93,20 @@ function writesProgressAsThinking(model: string | null): boolean {
 export class ClaudeTurn extends TurnParts {
   /**
    * The API message the stream reads, from its `message_start`: a key of this
-   * turn when that start names no ID, which its ID-less snapshots and delta
-   * share. Empty before any start, after a reset and once a user frame follows.
+   * turn when that start names no ID, which its delta and snapshots share.
+   * Empty before any start and after a reset.
    */
   #apiMessageId = '';
   #anonymousStarts = 0;
+  /** The ID that message has: its start's, else the first a snapshot gave while it was open or stopped. */
+  #streamId: string | null = null;
+  /**
+   * Where that message stands: `open` until its `message_stop`, a tool result
+   * it ran meanwhile included; `stopped` after, when a late snapshot without
+   * an ID is still its own; `passed` once a user frame follows the stop, when
+   * a snapshot without an ID is another message.
+   */
+  #stream: 'open' | 'stopped' | 'passed' = 'passed';
   /** Parts of the current API attempt, until a message_delta confirms its completion. */
   #attemptStart: number | null = null;
   readonly #tools = new Map<string, ToolEntry>();
@@ -424,7 +433,18 @@ export class ClaudeTurn extends TurnParts {
   /** No request measured the conversation as it is now: a compaction, a reset or a swap. */
   #forgetMeasure(tokens: number | null): void {
     this.#apiMessageId = '';
+    this.#streamId = null;
+    this.#stream = 'passed';
     this.#context.reset(tokens);
+  }
+
+  /** The key of the API message a snapshot names `id`, empty when nothing names it. */
+  #messageKey(id: string): string {
+    const joins = this.#stream !== 'passed' && this.#apiMessageId !== '';
+    if (id === '') return joins ? this.#apiMessageId : '';
+    // A start without an ID: the first ID one of its snapshots gives is that message's.
+    if (joins && this.#streamId === null) this.#streamId = id;
+    return id === this.#streamId ? this.#apiMessageId : id;
   }
 
   #handleStream(event: StreamEvent): void {
@@ -436,6 +456,8 @@ export class ClaudeTurn extends TurnParts {
         this.#attemptStart = this.nextIndex;
         this.#requestAt = Date.now();
         this.#apiMessageId = event.message?.id || `anonymous:${++this.#anonymousStarts}`;
+        this.#streamId = event.message?.id || null;
+        this.#stream = 'open';
         this.#streamedText = '';
         this.#streamedThinking = '';
         this.#streamedFor = this.#apiMessageId;
@@ -495,6 +517,9 @@ export class ClaudeTurn extends TurnParts {
         this.#context.noteDelta(this.#apiMessageId, event.usage);
         // The CLI also synthesizes message_stop when a stream is interrupted.
         if (event.delta?.stop_reason) this.#attemptStart = null;
+        break;
+      case 'message_stop':
+        if (this.#stream === 'open') this.#stream = 'stopped';
         break;
       default:
         break;
@@ -563,8 +588,7 @@ export class ClaudeTurn extends TurnParts {
       return;
     }
     const body = message.message as { id?: string; model?: string; content?: unknown; usage?: unknown } | undefined;
-    // A snapshot without an ID belongs to the message the stream started.
-    const apiId = body?.id || this.#apiMessageId;
+    const apiId = this.#messageKey(body?.id ?? '');
     // A streamed message logged its blocks as they opened; a snapshot alone logs them here.
     const logs = !this.#streamedIds.has(apiId);
     if (logs && apiId !== this.#blocksOf) {
@@ -603,8 +627,8 @@ export class ClaudeTurn extends TurnParts {
   }
 
   #handleUser(message: UserMessage): void {
-    // The chain moved past the streamed message: a later snapshot without an ID is another one.
-    this.#apiMessageId = '';
+    // After its stop the chain moved past the streamed message; before, the tool ran while it streamed.
+    if (this.#stream === 'stopped') this.#stream = 'passed';
     const body = message.message as { content?: unknown } | undefined;
     for (const block of contentBlocks(body?.content)) {
       if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') continue;

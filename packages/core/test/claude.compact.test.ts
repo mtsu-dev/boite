@@ -229,9 +229,15 @@ const STEP_LIMIT = 200_000;
  * copy's `/compact` (a resume cut at an entry) and the turn going on on the
  * copy answer too. `preCompact`: after the second batch, the CLI's own
  * threshold is crossed and it runs `PreCompact(auto)` before compacting.
+ * The second message streams when it has `secondFinalUsage`; `order` places
+ * its delta as the CLI can: before the first snapshot, or between the results
+ * of a batch of two reads, the first of which ran while the stream was open
+ * (as the SDK interleaves them against a local endpoint). A `bareSnapshot`
+ * carries no usage.
  */
 function stepTurn(plan: {
   first: number; second: number; secondFinalUsage?: object; finalInSnapshot?: boolean; secondContent?: unknown[]; firstOutput?: string; anonymous?: boolean;
+  secondOutput?: string; order?: 'result before delta' | 'delta before snapshot'; bareSnapshot?: boolean;
   preCompact?: boolean; copyResult?: object; resumedResult?: object;
 }) {
   const hooks: { event: string; output: unknown }[] = [];
@@ -264,18 +270,31 @@ function stepTurn(plan: {
       const finalUsage = index === 2 ? plan.secondFinalUsage : undefined;
       // Without partial messages, the snapshot itself carries the per-pass usage.
       const streams = finalUsage !== undefined && !plan.finalInSnapshot;
+      const order = index === 2 && streams ? plan.order : undefined;
       const call = { type: 'tool_use', id: `tool-${index}`, name: 'Bash', input: { command: `echo ${index}` } };
-      if (streams) fake.emit(streamEvent('sess-main', { type: 'message_start', message: { id, usage } }));
-      fake.emit(sdk({ type: 'assistant', session_id: 'sess-main', parent_tool_use_id: null, uuid: `call-${index}`,
-        message: { id, role: 'assistant', model: 'claude-opus-5', usage: streams ? usage : finalUsage ?? usage,
-          content: [...(index === 2 ? plan.secondContent ?? [] : []), call] } }));
-      if (streams) {
+      const late = { type: 'tool_use', id: `tool-${index}-late`, name: 'Bash', input: { command: 'echo late' } };
+      const calls = order === 'result before delta' ? [call, late] : [call];
+      const snapshotUsage = index === 2 && plan.bareSnapshot ? undefined : streams ? usage : finalUsage ?? usage;
+      const snapshot = (): void => fake.emit(sdk({ type: 'assistant', session_id: 'sess-main', parent_tool_use_id: null, uuid: `call-${index}`,
+        message: { id, role: 'assistant', model: 'claude-opus-5', usage: snapshotUsage,
+          content: [...(index === 2 ? plan.secondContent ?? [] : []), ...calls] } }));
+      const delta = (): void => {
         fake.emit(streamEvent('sess-main', { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: finalUsage }));
         fake.emit(streamEvent('sess-main', { type: 'message_stop' }));
+      };
+      const output = index === 1 ? plan.firstOutput ?? '1' : plan.secondOutput ?? `${index}`;
+      const result = (): void => fake.emit(sdk({ ...(toolResult('sess-main', `tool-${index}`, output) as object), uuid: `entry-${index}` }));
+      if (streams) fake.emit(streamEvent('sess-main', { type: 'message_start', message: { id, usage } }));
+      if (order === 'delta before snapshot') delta();
+      snapshot();
+      if (order === 'result before delta') result();
+      if (streams && order === undefined) delta();
+      if (order !== 'result before delta') result();
+      else {
+        delta();
+        fake.emit(sdk({ ...(toolResult('sess-main', late.id, 'late') as object), uuid: `entry-${index}-late` }));
       }
-      const output = index === 1 ? plan.firstOutput ?? '1' : `${index}`;
-      fake.emit(sdk({ ...(toolResult('sess-main', `tool-${index}`, output) as object), uuid: `entry-${index}` }));
-      return hook('PostToolBatch', { tool_calls: [{ tool_name: 'Bash', tool_input: { command: `echo ${index}` }, tool_use_id: `tool-${index}` }] });
+      return hook('PostToolBatch', { tool_calls: calls.map(entry => ({ tool_name: 'Bash', tool_input: entry.input, tool_use_id: entry.id })) });
     };
     void (async () => {
       expect(prompt).toBe('work');
@@ -340,7 +359,7 @@ test('a tool batch past the limit swaps in the copy forked at a tool result, and
   } finally { client.close(); }
 });
 
-test.each(['a delta', 'an anonymous snapshot'])('advisor usage from %s does not trigger a Claude step compaction below the limit', async (source) => {
+test.each(['a delta', 'a delta before its snapshot', 'an anonymous snapshot'])('advisor usage from %s does not trigger a Claude step compaction below the limit', async (source) => {
   const client = await harness.connect();
   try {
     const { threadId } = await stepThread(client);
@@ -348,6 +367,7 @@ test.each(['a delta', 'an anonymous snapshot'])('advisor usage from %s does not 
     const advice = 'Run the migration before the backfill, then check the index again. '.repeat(300);
     const hooks = stepTurn({
       first: 175_000, second: 190_000, finalInSnapshot: source === 'an anonymous snapshot', anonymous: source === 'an anonymous snapshot',
+      ...(source === 'a delta before its snapshot' ? { order: 'delta before snapshot' as const } : {}),
       secondContent: [
         { type: 'text', text: 'Checking the plan with the advisor.' },
         { type: 'server_tool_use', id: 'srvtoolu_1', name: 'advisor', input: {} },
@@ -369,6 +389,39 @@ test.each(['a delta', 'an anonymous snapshot'])('advisor usage from %s does not 
       { event: 'PostToolBatch', output: {} },
     ]);
     expect((await client.call('threads.get', { threadId })).sessionId).toBe('sess-main');
+  } finally { client.close(); }
+});
+
+test.each(['a result before its delta', 'unmeasured snapshots when the final pass omits its output'])('a Claude step past the limit counts %s', async (source) => {
+  const client = await harness.connect();
+  try {
+    const { threadId } = await stepThread(client);
+    const bare = source.startsWith('unmeasured');
+    // About 6 000 tokens of output, which the tool returned while the stream was still open; 3 000 beside
+    // the advice, so that without its snapshot the estimate stays below the limit.
+    const output = 'src/build/step.ts: compiled in 12 ms, no warnings\n'.repeat(bare ? 240 : 480);
+    const advice = 'Run the migration before the backfill, then check the index again. '.repeat(300);
+    const hooks = stepTurn({
+      first: 175_000, second: 190_000, secondOutput: output, order: 'result before delta', bareSnapshot: bare,
+      // The snapshot without usage carries the advice its delta does not measure the output of: about 5 000 tokens.
+      ...(bare ? { secondContent: [
+        { type: 'server_tool_use', id: 'srvtoolu_1', name: 'advisor', input: {} },
+        { type: 'advisor_tool_result', tool_use_id: 'srvtoolu_1', content: { type: 'advisor_result', text: advice, stop_reason: 'end_turn' } },
+      ] } : {}),
+      secondFinalUsage: {
+        input_tokens: 386_300, output_tokens: 5_450,
+        iterations: [
+          { type: 'message', input_tokens: 190_000, output_tokens: 300 },
+          bare ? { type: 'message', input_tokens: 196_300 } : { type: 'message', input_tokens: 196_300, output_tokens: 150 },
+        ],
+      },
+    });
+    expect(await runTurn(client, threadId, 'work')).toBe('done');
+    expect(hooks).toEqual([
+      { event: 'PostToolBatch', output: {} },
+      { event: 'PostToolBatch', output: { continue: false, stopReason: expect.any(String) } },
+    ]);
+    expect((await client.call('threads.get', { threadId })).sessionId).toBe('sess-copy');
   } finally { client.close(); }
 });
 

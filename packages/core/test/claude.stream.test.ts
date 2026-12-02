@@ -823,8 +823,9 @@ describe('claude driver', () => {
   });
 
   test.each([
-    ['assistant', 544_000], ['message_delta', 544_000], ['late snapshot', 544_000], ['anonymous late snapshot', 544_000],
-    ['anonymous snapshot after a tool result', 550_000],
+    ['assistant', 544_000], ['message_delta', 544_000], ['late snapshot', 544_000], ['late snapshot with first-pass iterations', 544_000],
+    ['unnamed start with named snapshots', 544_000], ['delta before its snapshot', 544_000],
+    ['anonymous late snapshot', 544_000], ['anonymous snapshot after a tool result', 550_000],
   ] as const)('the context meter uses the last main-model pass from %s', async (source, tokens) => {
     const { client, threadId } = await openClaudeThread();
     const first = { input_tokens: 3_000, cache_read_input_tokens: 530_000, cache_creation_input_tokens: 7_000, output_tokens: 100 };
@@ -842,20 +843,26 @@ describe('claude driver', () => {
       const sessionId = 'sess-multipass';
       // Without an ID, the stream's message_start is what ties the snapshots and the delta together.
       const id = source.startsWith('anonymous') ? undefined : 'msg_multipass';
+      // A start without an ID whose snapshots name the message.
+      const unnamedStart = source.startsWith('unnamed');
+      const deltaFirst = source === 'delta before its snapshot';
       const call = { type: 'tool_use', id: 'tool-after', name: 'Bash', input: { command: 'ls' } };
+      const snapshot = (text: string, snapshotUsage: object, extra: object[] = []): void => fake.emit(sdk({
+        ...assistant(sessionId, []), message: { id, content: [{ type: 'text', text }, ...extra], usage: snapshotUsage },
+      }));
       fake.emit(init(sessionId));
       const streams = source !== 'assistant';
-      if (streams) fake.emit(streamEvent(sessionId, { type: 'message_start', message: { id, usage: first } }));
-      fake.emit(sdk({
-        ...assistant(sessionId, []),
-        message: { id, content: [{ type: 'text', text: 'done' }, ...(source.endsWith('tool result') ? [call] : [])], usage: streams ? first : usage },
-      }));
+      if (streams) fake.emit(streamEvent(sessionId, { type: 'message_start', message: { id: unnamedStart ? undefined : id, usage: first } }));
+      if (!deltaFirst) snapshot('done', streams ? first : usage, source.endsWith('tool result') ? [call] : []);
       if (streams) {
         fake.emit(streamEvent(sessionId, { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage }));
         fake.emit(streamEvent(sessionId, { type: 'message_stop' }));
       }
-      // A snapshot of the same message after its delta still carries the first pass's usage.
-      if (source.endsWith('late snapshot')) fake.emit(sdk({ ...assistant(sessionId, []), message: { id, content: [{ type: 'text', text: ' here' }], usage: first } }));
+      if (deltaFirst) snapshot('done', first);
+      // A snapshot of the same message after its delta still carries the first pass's usage, its iterations included.
+      if (source.includes('late snapshot') || unnamedStart) {
+        snapshot(' here', source.endsWith('iterations') ? { ...first, iterations: [{ type: 'message', ...first }] } : first);
+      }
       if (source.endsWith('tool result')) {
         // A standalone snapshot without an ID after the tool result is the next request, not the streamed one.
         fake.emit(toolResult(sessionId, 'tool-after', 'a.ts'));

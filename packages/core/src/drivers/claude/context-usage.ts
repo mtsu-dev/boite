@@ -11,45 +11,52 @@ const CHARS_PER_TOKEN = 4;
 const IMAGE_CONTEXT_CHARS = 1600 * CHARS_PER_TOKEN;
 
 /**
+ * Who measured an API message, weakest first: a snapshot's top-level usage,
+ * which sums the passes of a server tool, a snapshot's per-pass usage, which
+ * can still be its first pass, and the final usage of its `message_delta`.
+ */
+const SNAPSHOT_TOTAL = 0;
+const SNAPSHOT_PASS = 1;
+const DELTA = 2;
+
+/**
  * The main loop's context as one turn reads it: the input of the last
- * measured API request, the context meter's reading, and what the CLI wrote
- * since, which a step boundary adds to estimate the next request. The caller
- * names each API message; an empty ID is never the same message.
+ * measured API request, the context meter's reading, and the estimate of the
+ * next request a step boundary hands over. The caller names each API message;
+ * an empty name is never the same message.
  */
 export class ContextUsage {
-  #tokens: number | null = null;
+  /** What the last measured request carried, input only: the meter's reading. */
+  #measured: number | null = null;
+  /** The API message the CLI writes now, null after a reset. */
+  #current: string | null = null;
   /**
-   * What the CLI wrote since the request `tokens` measured, in characters:
-   * tool results, and API messages no usage measured. The measured message's
-   * own content is `assistantChars`.
+   * What the current message's request carried: its measure, else the
+   * estimate when it began. Null with nothing measured.
    */
-  #addedChars = 0;
-  /** The content of the API message `tokens` was read from, in characters. */
-  #assistantChars = 0;
+  #base: number | null = null;
+  /** Who measured the current message, null when nothing did. */
+  #authority: number | null = null;
   /**
-   * The output of the final pass of that message, which replaces the estimate
-   * of its content: the blocks of earlier passes, server tools and their
-   * results, are already in that pass's input. Null when no per-pass usage said.
+   * The output of the current message's final pass, which replaces the
+   * estimate of its content: the blocks of earlier passes, server tools and
+   * their results, are already in that pass's input. Null when unknown.
    */
   #outputTokens: number | null = null;
-  /** The API message `tokens` was read from, null after a reset. */
-  #measuredFor: string | null = null;
-  /** A per-pass usage measured it: a snapshot's top-level usage of the same message does not overwrite it. */
-  #measuredExact = false;
+  /** The current message's own content, in characters. */
+  #ownChars = 0;
+  /** What the CLI wrote after the current message's request: its tool results, in characters. */
+  #addedChars = 0;
 
-  /** What the last measured API request carried, input only: the context meter's reading. */
-  get tokens(): number | null { return this.#tokens; }
+  get tokens(): number | null { return this.#measured; }
 
-  /**
-   * The context the next request carries: the last measured request plus
-   * what was written since. Null with nothing measured.
-   */
+  /** The context the next request carries. Null with nothing measured. */
   estimate(): number | null {
-    if (this.#tokens === null) return null;
+    if (this.#base === null) return null;
     const added = this.#outputTokens === null
-      ? Math.ceil((this.#assistantChars + this.#addedChars) / CHARS_PER_TOKEN)
+      ? Math.ceil((this.#ownChars + this.#addedChars) / CHARS_PER_TOKEN)
       : this.#outputTokens + Math.ceil(this.#addedChars / CHARS_PER_TOKEN);
-    return this.#tokens + added;
+    return this.#base + added;
   }
 
   /**
@@ -57,30 +64,25 @@ export class ContextUsage {
    * leaves `tokens`, a reset null.
    */
   reset(tokens: number | null): void {
-    this.#tokens = tokens;
-    this.#addedChars = 0;
-    this.#assistantChars = 0;
-    this.#outputTokens = null;
-    this.#measuredFor = null;
-    this.#measuredExact = false;
+    this.#measured = tokens;
+    this.#current = null;
+    this.#start(tokens);
   }
 
   /** The final usage a `message_delta` of API message `apiId` reports. */
   noteDelta(apiId: string, usage: unknown): void {
-    this.#note(apiId, lastMessagePass(usage), true);
+    this.#begin(apiId);
+    this.#measure(lastMessagePass(usage), DELTA);
   }
 
-  /** An assistant snapshot of API message `apiId`: its usage, and its content counted against its measure or after it. */
+  /** An assistant snapshot of API message `apiId`: its usage, which never overrides its delta, and its content. */
   noteSnapshot(apiId: string, usage: unknown, content: unknown): void {
+    this.#begin(apiId);
     const pass = lastMessagePass(usage);
     const input = pass === null ? inputTokensOf(usage) : null;
-    const measured = pass !== null
-      ? this.#note(apiId, pass, true)
-      : this.#note(apiId, input === null ? null : { input, output: null }, false);
-    // The measured message's own content is its output, or the estimate when that is unknown.
-    const chars = JSON.stringify(content ?? '').length;
-    if (measured) this.#assistantChars += chars;
-    else this.#addedChars += chars;
+    if (pass !== null) this.#measure(pass, SNAPSHOT_PASS);
+    else this.#measure(input === null ? null : { input, output: null }, SNAPSHOT_TOTAL);
+    this.#ownChars += JSON.stringify(content ?? '').length;
   }
 
   /** A tool result the next request carries. */
@@ -88,23 +90,28 @@ export class ContextUsage {
     this.#addedChars += output.length + images * IMAGE_CONTEXT_CHARS;
   }
 
-  /**
-   * A reading of API message `apiId`: its final pass from per-pass usage
-   * (`exact`), else the top-level input of a snapshot with a null output.
-   * True when `tokens` measures that message.
-   */
-  #note(apiId: string, pass: PassTokens | null, exact: boolean): boolean {
-    const same = apiId !== '' && apiId === this.#measuredFor;
-    // The CLI can yield a snapshot of the message after its delta, with the first pass's usage.
-    if (pass === null || (same && this.#measuredExact && !exact)) return same;
-    if (!same) {
-      this.#measuredFor = apiId;
-      this.#addedChars = 0;
-      this.#assistantChars = 0;
-    }
-    this.#tokens = pass.input;
+  /** A reading of the current message, unless a stronger one measured it. */
+  #measure(pass: PassTokens | null, authority: number): void {
+    if (pass === null) return;
+    if (this.#authority !== null && authority < this.#authority) return;
+    this.#measured = pass.input;
+    this.#base = pass.input;
     this.#outputTokens = pass.output;
-    this.#measuredExact = exact;
-    return true;
+    this.#authority = authority;
+  }
+
+  /** A request for API message `apiId`: what the CLI wrote before it is in its input. */
+  #begin(apiId: string): void {
+    if (apiId !== '' && apiId === this.#current) return;
+    this.#current = apiId;
+    this.#start(this.estimate());
+  }
+
+  #start(base: number | null): void {
+    this.#base = base;
+    this.#authority = null;
+    this.#outputTokens = null;
+    this.#ownChars = 0;
+    this.#addedChars = 0;
   }
 }
