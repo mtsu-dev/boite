@@ -85,7 +85,6 @@ export function holdsBack(entry: StoredEnvironment): boolean {
   return entry.coreId !== undefined && entry.url.startsWith('http://');
 }
 
-
 /**
  * The machines of a group, connected without a pairing link each.
  *
@@ -126,10 +125,12 @@ export class GroupLinks {
   #movedAt = new Map<string, number>();
   #running = new Set<string>();
   /**
-   * Cores whose attempt was under way when a retry was requested: a failure tries again at once. Asked while its
-   * probe waits, only a probe that answers nothing does: the answer is the retry, and a refused ticket keeps its wait.
+   * Cores whose attempt was under way when the network or the page came back: a failure tries again at once, its wait
+   * started over. Asked while its probe waits, only a probe that answers nothing does: the answer is the retry.
    */
   #again = new Set<string>();
+  /** The same for a probe waiting when the window was focused again or the routes changed, until it answers: refused tickets stay counted. */
+  #follow = new Set<string>();
   #reach: (addresses: string[]) => Promise<string | null>;
   #secure: () => boolean;
   #now: () => number;
@@ -195,15 +196,18 @@ export class GroupLinks {
   }
 
   /**
-   * Reconnect on a member being looked for: true once handled here. Discovery reconnects it when it can run, the
-   * remembered machines added and a hand-paired machine of its group answering. Otherwise the saved client
-   * reconnects as usual (false), unless a drop mark or a roster known now refuses that route: nothing then.
+   * Reconnect on a member being looked for, or whose key another route that answered is fetching: true once handled here.
+   * Discovery reconnects one looked for when it can run, the remembered machines added and a hand-paired machine of its group
+   * answering. Otherwise the saved client reconnects as usual (false), unless a drop mark or a roster known now refuses that
+   * route (one paired by hand, only while it is looked for): nothing then.
    */
   reconnectProbing(store: Machine['store']): boolean {
     const machine = this.workspace.machines.find((entry) => entry.store === store);
     const coreId = machine === undefined ? undefined : GroupLinks.coreOf(machine);
-    if (machine === undefined || coreId === undefined || !this.#unreached.has(coreId) && !this.#probing.has(coreId)) return false;
+    const looking = coreId !== undefined && (this.#unreached.has(coreId) || this.#probing.has(coreId));
+    if (machine === undefined || coreId === undefined || !looking && !this.#running.has(coreId)) return false;
     const { groups, refused } = this.#savedRoute(machine, coreId);
+    if (!looking) return refused && (machine.coreId !== undefined || signsFor(machine.id) === coreId);
     if (!this.workspace.settled || !groups.some((groupId) => this.#listedBy(coreId, groupId))) return refused;
     this.#wakeOffline(coreId, 'coalesce');
     void this.reconcile({ coreId, reconnect: store });
@@ -265,7 +269,7 @@ export class GroupLinks {
     if (woken?.has(coreId)) return;
     woken?.add(coreId);
     if (this.#probing.has(coreId)) {
-      if (pending === 'follow') this.#again.add(coreId);
+      if (pending === 'follow') this.#follow.add(coreId);
       else this.#fresh.add(coreId);
       return;
     }
@@ -527,8 +531,9 @@ export class GroupLinks {
           this.#directMiss.delete(coreId);
           this.#cancelWake(coreId);
         }
-        // Carried by a member while the machine gives an address this client may use: tried directly
-        // a minute after the last try, longer after each that failed, and the member's route given up the moment one answers.
+        // Saved behind a member while the machine gives an address this client may use: tried there too, 30 seconds after a
+        // look nothing answered while the member carries it (`#directMiss`), else on the offline schedule; a minute after one
+        // that answered and failed, doubled by each in a row, 15 at most. The member's route goes once the direct one is in.
         if (relays.includes(existing.id) && addresses.length > 0 && !this.#running.has(coreId) && this.#due(coreId)) {
           starting.push({ ...want, relays: [], upgrade: existing });
         }
@@ -740,6 +745,17 @@ export class GroupLinks {
     return this.#agreed(coreId, groupId, anchors);
   }
 
+  /**
+   * Whether an attempt may still use `url`: the rosters allow it now, and no mark of this admission or a later one, still
+   * in its hold, refuses the address or the member. One of an older admission does not: the machine was let in again since.
+   */
+  #stillOpen(url: string, relayed: boolean, { coreId, epoch }: GroupCore, groupId: string): boolean {
+    const routes = relayed ? this.#relays(coreId, groupId, this.#anchors(groupId)) : this.#allowed(coreId, groupId);
+    if (!routes.includes(url)) return false;
+    if (isDropped(url, epoch) && !this.#outlived(droppedAt(url))) return false;
+    return !isMemberDropped(groupId, coreId, epoch) || this.#outlived(memberDroppedAt(groupId, coreId));
+  }
+
   #cancelWake(coreId: string): void {
     clearTimeout(this.#wakes.get(coreId));
     this.#wakes.delete(coreId);
@@ -780,6 +796,7 @@ export class GroupLinks {
       // It answered: that was the retry asked for while it waited. What follows is a ticket, with its own wait.
       if (url !== null) {
         this.#again.delete(coreId);
+        this.#follow.delete(coreId);
         this.#fresh.delete(coreId);
       }
       if (url === null) {
@@ -793,11 +810,8 @@ export class GroupLinks {
       const client = via.store.client;
       const groupId = via.store.group?.id;
       if (client === null || groupId === undefined) return;
-      // The rosters may have changed while the address was tried: it must still be one every hand-paired machine allows.
-      if (relay === null ? !this.#allowed(coreId, groupId).includes(url) : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url)) {
-        moved = true;
-        return;
-      }
+      // The rosters may have changed while the address was tried, or another window heard the group drop this admission.
+      if (!this.#stillOpen(url, relay !== null, core, groupId)) { moved = true; return; }
       const sitting = this.workspace.machines.find((machine) => machine.id === withoutTrailingSlashes(url));
       // Once the machine is in at `url`, the way it was held by goes, unless that was this very address.
       const letGo = async (): Promise<void> => {
@@ -822,8 +836,9 @@ export class GroupLinks {
           await letGo();
           return;
         }
-        // Its key no longer opens the machine and the one that vouches was paired another way: that one can still ask for a ticket.
+        // Its key opens nothing now and the one that vouches was paired another way: it can still ask for a ticket, if still allowed.
         if (signedVia) return;
+        if (!this.#stillOpen(url, relay !== null, core, groupId)) { moved = true; return; }
       }
       // A machine paired by hand already sits at that address: it is that machine's to reach, with the key it has.
       if (sitting !== undefined && sitting.coreId !== coreId) {
@@ -831,15 +846,11 @@ export class GroupLinks {
         settled = true;
         return;
       }
-      // Asked for last: a ticket is good for a minute and for one socket.
-      // The ticket names this address: the member refuses one made for an address it no longer gives.
-      // Through a member, the ticket names an address of the machine that member reaches it at, which it chooses.
+      // Asked for last: a ticket is good for a minute and for one socket. It names this address, and the member refuses one
+      // made for an address it no longer gives. Through a member, it names an address the member chooses to reach the machine at.
       const { ticket } = await client.call('group.ticket', relay === null ? { coreId, url } : { coreId });
       // Asked again now that the ticket is here: the next line sends it.
-      if (relay === null ? !this.#allowed(coreId, groupId).includes(url) : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url)) {
-        moved = true;
-        return;
-      }
+      if (!this.#stillOpen(url, relay !== null, core, groupId)) { moved = true; return; }
       if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true)) {
         state = null;
         settled = true;
@@ -852,14 +863,15 @@ export class GroupLinks {
       this.#running.delete(coreId);
       this.#probing.delete(coreId);
       const again = this.#again.delete(coreId) && !settled;
+      const follow = this.#follow.delete(coreId), retry = again || follow;
       const fresh = this.#fresh.delete(coreId);
       this.#directMiss.delete(coreId);
-      if (unreached && !again && carried) {
+      if (unreached && !retry && carried) {
         // A direct look for a machine a relay carries keeps its own pace: the member is not offline.
         this.#unreached.delete(coreId);
         this.#directMiss.add(coreId);
         this.#wake(coreId, at, at);
-      } else if (unreached && !again) {
+      } else if (unreached && !retry) {
         const since = fresh ? at : this.#unreached.get(coreId) ?? at;
         this.#unreached.set(coreId, since);
         this.#wake(coreId, at, since);
@@ -877,9 +889,9 @@ export class GroupLinks {
         this.#movedAt.set(coreId, this.#now());
         this.#attempts.delete(coreId);
         void this.reconcile();
-      } else if (again && !moved) {
+      } else if (retry && !moved) {
         // A retry was requested while this ran: the reconcile then passed this machine by.
-        this.#failures.delete(coreId);
+        if (again) this.#failures.delete(coreId);
         this.#attempts.delete(coreId);
         void this.reconcile();
       }

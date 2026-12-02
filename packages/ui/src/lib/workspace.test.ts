@@ -1010,6 +1010,54 @@ test.each([
   expect(a.error).toBe('Connect to this machine in Settings to open its thread.');
 });
 
+test.each([
+  ['disconnects', false], ['reconnects with another client', false], ['leaves the list', false],
+  ['disconnects', true], ['reconnects with another client', true], ['leaves the list', true],
+] as const)('an agent link whose machine %s while another machine is still asked opens nothing there; the click woke that member already: %s', async (change, woke) => {
+  const { w, a, b } = await setup();
+  const id = a.threads[0]!.id;
+  await w.select(a, id);
+  const slow = new Store();
+  slow.attach(new FakeClient({ delayMs: 0, coreId: 'slow-core' }));
+  await slow.connect();
+  w.machines = [...w.machines, { id: 'slow', label: 'Slow', store: slow }];
+  const self = { coreId: (await a.coordinationIdentity()).coreId, threadId: id };
+  const remote = { coreId: (await b.coordinationIdentity()).coreId, threadId: id };
+  let release!: () => void, asked = false, answered = false;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const slowCall = slow.client!.call.bind(slow.client!);
+  vi.spyOn(slow.client!, 'call').mockImplementation(async (method, params) => {
+    if (method === 'collaboration.get') { asked = true; await gate; }
+    return slowCall(method, params as never);
+  });
+  const bCall = b.client!.call.bind(b.client!);
+  vi.spyOn(b.client!, 'call').mockImplementation(async (method, params) => {
+    const result = await bCall(method, params as never);
+    if (method === 'collaboration.get') answered = true;
+    return result;
+  });
+  const retry = vi.spyOn(w.groups, 'retry').mockImplementation(() => undefined);
+  const select = vi.spyOn(w, 'select');
+  // A coordinated link passes the member its click already woke: that one is not woken twice.
+  const opening = w.openAgentThread(a, self, remote, woke ? remote.coreId : undefined);
+  try {
+    await waitFor(() => asked && answered);
+    if (change === 'disconnects') b.connection = 'closed';
+    else if (change === 'leaves the list') w.machines = w.machines.filter((machine) => machine.store !== b);
+    else {
+      b.detach();
+      b.attach(new FakeClient({ delayMs: 0 }));
+      await b.connect();
+    }
+    release();
+    await opening;
+  } finally { release(); await opening; }
+  expect(select).not.toHaveBeenCalled();
+  expect(w.active).toBe(a);
+  expect(retry.mock.calls).toEqual(woke ? [] : [[remote.coreId]]);
+  expect(a.error).toBe('Connect to this machine in Settings to open its thread.');
+});
+
 test('an unconnected core never opens a coincident local thread id', async () => {
   const { w, a } = await setup();
   const id = a.threads[0]!.id;

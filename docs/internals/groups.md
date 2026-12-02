@@ -567,14 +567,18 @@ once. A member a relay already carries is looked for at its own addresses
 every 30 seconds, outside that schedule. Reconnect on a member being looked
 for leaves it to this search; while the search cannot run, the saved
 connection reconnects as usual unless a drop mark or a current roster refuses
-that route. An attempt that reached the member and then failed is tried again
-a minute later, then after 2, 4, 8 and at most 15 minutes. A new set of routes
-starts that wait over from a minute, and so do a network change and the hidden
-page shown, which also try at once. Window focus, opening the member, a sign
-of its life and a relayed notification leave the wait in force, even when they
-come while a probe runs and the member then answers. Nothing is tried by the
-clock while the page is hidden. A device signs
-its own way in there and is done: what a member lists is all it needs, and a
+that route. That refusal also holds once another route of the member answered
+and its key is on its way, for a machine the group brought or one this
+device's key opens; a machine paired by hand then reconnects as usual. An
+attempt that reached the member and then failed is tried again a minute later,
+then after 2, 4, 8 and at most 15 minutes. A new set of routes starts that
+wait over from a minute, and so do a network change and the hidden page shown,
+which also try at once. Window focus, opening the member, a sign of its life
+and a relayed notification leave the wait in force, even when they come while
+a probe runs and the member then answers, that probe or the one a window focus
+repeats. Nothing is tried by the clock while the page is hidden. A device
+signs its own way in there and is done: what a member lists is all it needs,
+and a
 machine its key opens that another one of the group no longer lists leaves its
 list. A machine out of every group says so, to `group.get` or on the hello it
 refuses the key with (`reason: 'ungrouped'`, `UngroupedData`). That refusal is
@@ -650,7 +654,12 @@ behind a removal has caught up by then, and an entry saved without an admission
 is dropped at the highest there is, which no later admission could outrank. A
 window that is open lets the machine go as soon as another window
 marks its address, whoever answers in that window, and a ticket exchange that
-began before the mark and ends after it is refused its key and closed. Only a
+began before the mark and ends after it is refused its key and closed. An
+attempt to reach a member checks the marks again once an address answers,
+before it asks for a ticket after its device key was refused, and once its
+ticket arrives: under a mark of that admission or a later one, still within
+its hold, no ticket is asked for that address and none is sent there. A mark
+of an older admission does not stop it. Only a
 machine the group dropped is marked, and only when something saved says the
 group brought it: one that moved to another address is not, nor an address a
 member gave that was tried and given up. A key the group handed

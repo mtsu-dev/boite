@@ -775,6 +775,48 @@ describe('group links', () => {
     expect(none).toEqual([]);
   });
 
+  it.each([
+    ['its address', 'probe'],
+    ['the member', 'probe'],
+    ['its address', 'ticket'],
+    ['the member', 'ticket'],
+  ] as const)('neither asks for nor uses a ticket at an address once another window drops %s while the %s is out', async (what, phase) => {
+    const url = 'http://100.64.0.2:1';
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    // Another window heard the group drop that admission of b: the mark is all this one sees.
+    const drop = () => (what === 'its address' ? setDropped(url, 1) : removeBrought(url, { coreId: 'b', groupId: 'grp' }, 1));
+    const call = vi.fn(async (_method: string, _params: unknown) => {
+      if (phase === 'ticket') drop();
+      return { ticket: 'ticket' };
+    });
+    storeOf(a).client!.call = call;
+    const { workspace: ws, added } = workspace([a]);
+    const reach = vi.fn(async (addresses: string[]) => {
+      if (phase === 'probe' && reach.mock.calls.length === 1) drop();
+      return addresses[0] ?? null;
+    });
+    await new GroupLinks(ws, { reach, secure: () => false }).reconcile();
+    for (let round = 0; round < 4; round++) await settle();
+    if (phase === 'probe') expect(call).not.toHaveBeenCalledWith('group.ticket', { coreId: 'b', url });
+    expect(added.map((entry) => entry.endpoint.url)).not.toContain(url);
+    // Only that address went: the member, admitted still, is reached at another one it gives.
+    expect(added.map((entry) => entry.endpoint.url)).toEqual(what === 'its address' ? ['http://192.168.1.20:1'] : []);
+  });
+
+  it('uses a ticket at an address whose older admission another window dropped meanwhile', async () => {
+    const url = 'http://100.64.0.2:1';
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, { ...members[1]!, epoch: 2 }]) });
+    storeOf(a).client!.call = vi.fn(async () => {
+      removeBrought(url, { coreId: 'b', groupId: 'grp' }, 1);
+      setDropped(url, 1);
+      return { ticket: 'ticket' };
+    });
+    const { workspace: ws, added } = workspace([a]);
+    await new GroupLinks(ws, { reach: async (addresses) => addresses[0] ?? null, secure: () => false }).reconcile();
+    await settle();
+    expect(added.map((entry) => [entry.endpoint.url, entry.endpoint.epoch])).toEqual([[url, 2]]);
+  });
+
   it('retries at once a member whose addresses moved under an attempt, and only once a minute', async () => {
     let now = 1_000_000;
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
@@ -1140,6 +1182,21 @@ describe('a member the group lists, saved at a dead end', () => {
     expect(removed).toEqual([stale]);
   });
 
+  it.each(['its roster drops the member', 'another window drops it'] as const)('its key opening nothing while %s, the machine that vouches asks for no ticket', async (change) => {
+    keep(byHand(PAGE), signed(stale, ids.member));
+    const vouching = page();
+    const { workspace: ws, added, stub } = workspace([vouching, machine(stale, silent)]);
+    stub.add.mockImplementationOnce(async () => {
+      if (change === 'its roster drops the member') storeOf(vouching).group = group(ids.page, [core(ids.page, [PAGE])]);
+      else removeBrought(MEMBER, { coreId: ids.member, groupId: 'grp' }, 2);
+      return false;
+    });
+    await new GroupLinks(ws, { reach: firstAddress, secure: () => true }).reconcile();
+    await settle();
+    expect(storeOf(vouching).client!.call).not.toHaveBeenCalledWith('group.ticket', expect.anything());
+    expect(added).toEqual([]);
+  });
+
   it.each([
     ['listed after', () => [page(), machine(MEMBER, {}), machine(stale, silent)]],
     ['listed before', () => [page(), machine(stale, silent), machine(MEMBER, {})]]
@@ -1428,6 +1485,41 @@ describe('waking a member that answered nothing', () => {
     });
   });
 
+  it.each([
+    ['focused again', 4],
+    ['shown again', 1],
+  ] as const)('a window %s while a probe waits repeats it once it answers nothing; the next refused ticket waits %i minutes', async (signal, minutes) => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const tickets = vi.fn(async () => { throw new Error('refused'); });
+    storeOf(a).client!.call = tickets;
+    const { workspace: ws } = workspace([a]);
+    let hold: ReturnType<typeof deferred<string | null>> | null = null;
+    const reach = vi.fn(async (addresses: string[]): Promise<string | null> => (!isB(addresses) ? null : hold !== null ? hold.promise : bAddress));
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await started(links, async (hasFocus) => {
+      // Refused at once, then a minute later: the next ticket waits 2 minutes.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tickets).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(tickets).toHaveBeenCalledTimes(2);
+      // That attempt's probe waits, and the window comes back meanwhile: a focus keeps the count, the page shown starts it over.
+      hold = deferred<string | null>();
+      await vi.advanceTimersByTimeAsync(120_000);
+      if (signal === 'focused again') await refocus(hasFocus, true);
+      else document.dispatchEvent(new Event('visibilitychange'));
+      const probe = hold;
+      hold = null;
+      probe.resolve(null);
+      await vi.advanceTimersByTimeAsync(0);
+      // Probed again at once: it answers and refuses a third ticket.
+      expect(tickets).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(minutes * 60_000 - 1_000);
+      expect(tickets).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(tickets).toHaveBeenCalledTimes(4);
+    });
+  });
+
   it('takes the same routes in another order for no change, and still dials them in the order given', async () => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     const { workspace: ws } = workspace([a]);
@@ -1592,5 +1684,36 @@ describe('waking a member that answered nothing', () => {
     await settle();
     expect(wake).not.toHaveBeenCalled();
     expect(connect).not.toHaveBeenCalled();
+  });
+
+  it.each(['a drop mark', 'the roster'] as const)('Reconnect on a relayed member whose direct address answered, its ticket still out, honors %s', async (refusal) => {
+    const member = { ...members[1]!, coreId: 'b'.repeat(64) };
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, member]) });
+    const b = machine(groupRelayUrl(a.id, member.coreId), { connection: 'connecting' }, { coreId: member.coreId });
+    const ticket = deferred<{ ticket: string }>();
+    storeOf(a).client!.call = vi.fn(() => ticket.promise);
+    const { workspace: ws } = workspace([a, b]);
+    const links = new GroupLinks(ws, { reach: async (addresses) => (isB(addresses) ? bAddress : null), secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await settle();
+    expect(storeOf(a).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: member.coreId, url: bAddress });
+    // Nothing refuses the saved route yet: Reconnect is the saved client's.
+    expect(links.reconnectProbing(b.store)).toBe(false);
+    if (refusal === 'a drop mark') setDropped(b.id, 1);
+    else storeOf(a).group = group('a', [members[0]!]);
+    expect(links.reconnectProbing(b.store)).toBe(true);
+    ticket.resolve({ ticket: 'late' });
+  });
+
+  it('leaves Reconnect on a machine paired by hand to its own client, whatever the rosters give', async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    // Paired by hand at a name the roster does not give, with its key saved.
+    const b = machine('https://b.example:1', { connection: 'closed', group: group('b', members) });
+    const { workspace: ws } = workspace([a, b]);
+    rememberSession({ url: b.id, token: '' }, 'key');
+    const links = new GroupLinks(ws, { reach: async () => null, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await settle();
+    expect(links.reconnectProbing(b.store)).toBe(false);
   });
 });
