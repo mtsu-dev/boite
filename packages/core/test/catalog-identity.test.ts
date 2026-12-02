@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
@@ -6,7 +6,7 @@ import type { ModelInfo, ProviderDescriptor } from '@boite/contracts';
 import { getDriver, probedModelsOf, setDriver } from '../src/drivers/index.ts';
 import { removeDir } from '../src/fs-retry.ts';
 import { catalogIdentity, launchFiles, modelSourceFiles } from '../src/providers/catalog-identity.ts';
-import { profileFor } from '../src/providers/resolve.ts';
+import { profileFor, resolveCommand } from '../src/providers/resolve.ts';
 import { versionsSettled } from '../src/providers/versions.ts';
 import type { CoreClient } from '../src/client.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -311,9 +311,13 @@ test('a request for one model after the agent changed reads the agent, not what 
   const answer = await client.call('providers.probe', { providerId: 'echo', accountId: account.id, model: first[0]!.id });
   expect(answer.models).toEqual(second);
   expect(reads.get(account.id)).toBe(2);
+  // That read named what the agent runs now: the next looks read nothing more.
+  for (let i = 0; i < 3; i++) expect(await ask(account.id)).toEqual(second);
+  await settle();
+  expect(reads.get(account.id)).toBe(2);
 }));
 
-test('the list read before a change answers model checks while, and after, a request for one model reads the agent', () => withAgent(async ({ client, program, ask, hold, fail }) => {
+test('the list read before a change answers model checks while, and after, a request for one model reads the agent', () => withAgent(async ({ client, program, reads, ask, hold, fail }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Checks during an effort read' });
   expect(await ask(account.id)).toEqual(first);
   writeFileSync(program, '#!/bin/sh\necho 2.0.0 # updated outside Boite\n');
@@ -327,6 +331,10 @@ test('the list read before a change answers model checks while, and after, a req
   await answer;
   // It failed: that list stays until a read succeeds.
   expect(probedModelsOf('echo', 'echo', account.id)).toEqual(first);
+  // It was the read this change starts: looks answer that list and read nothing until the retry delay.
+  for (let i = 0; i < 3; i++) expect(await ask(account.id)).toEqual(first);
+  await settle();
+  expect(reads.get(account.id)).toBe(2);
 }));
 
 test.skipIf(windows)('a read that waits on two versions in turn records the program that answers, and the next look reads nothing', () => withAgent(async ({ harness, client, dir, program, reads, ask }) => {
@@ -345,7 +353,67 @@ test.skipIf(windows)('a read that waits on two versions in turn records the prog
   expect(reads.get(account.id) ?? 0).toBe(before);
 }));
 
-test('a read that fails after a change is not tried again until something changes again', () => withAgent(async ({ client, program, reads, ask, fail }) => {
+test.skipIf(windows)('a read that waits on the versions of one candidate found in two npm roots records the program that answers', () => withAgent(async ({ harness, client, dir, reads, ask }) => {
+  // `{npmRoot}` stands for every global root: the first holds a release too old, the second the right one.
+  const roots = [join(dir, 'npm-prefix', 'lib', 'node_modules'), join(dir, 'pnpm', 'global', '5', 'node_modules')];
+  roots.forEach((root, at) => {
+    mkdirSync(join(root, 'agent-cli'), { recursive: true });
+    writeFileSync(join(root, 'agent-cli', 'agent'), `#!/bin/sh\necho ${at + 1}.0.0\n`, { mode: 0o755 });
+  });
+  const saved = { prefix: process.env['npm_config_prefix'], pnpm: process.env['PNPM_HOME'] };
+  process.env['npm_config_prefix'] = join(dir, 'npm-prefix');
+  process.env['PNPM_HOME'] = join(dir, 'pnpm');
+  try {
+    profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: '{npmRoot}/agent-cli/agent', major: 2 }];
+    const account = await client.call('accounts.add', { providerId: 'echo', label: 'Two roots' });
+    await client.call('providers.probe', { providerId: 'echo', accountId: account.id, refresh: true });
+    await versionsSettled();
+    await settle();
+    const before = reads.get(account.id) ?? 0;
+    await ask(account.id);
+    await settle();
+    expect(reads.get(account.id) ?? 0).toBe(before);
+  } finally {
+    for (const [name, value] of [['npm_config_prefix', saved.prefix], ['PNPM_HOME', saved.pnpm]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}));
+
+test.skipIf(windows || !['x64', 'arm64'].includes(process.arch))("codex linked to another install while the old one stays starts the new install's binary", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-relinked-codex-'));
+  const path = process.env.PATH;
+  try {
+    const npmBin = join(dir, 'bin');
+    const [pkg, triple] = process.platform === 'darwin'
+      ? [`codex-darwin-${process.arch}`, process.arch === 'x64' ? 'x86_64-apple-darwin' : 'aarch64-apple-darwin']
+      : [`codex-linux-${process.arch}`, process.arch === 'x64' ? 'x86_64-unknown-linux-musl' : 'aarch64-unknown-linux-musl'];
+    const install = (name: string) => {
+      const codexPackage = join(dir, name, 'lib', 'node_modules', '@openai', 'codex');
+      const nativeDir = join(codexPackage, 'node_modules', '@openai', pkg, 'vendor', triple, 'bin');
+      for (const folder of [join(codexPackage, 'bin'), nativeDir]) mkdirSync(folder, { recursive: true });
+      writeFileSync(join(nativeDir, 'codex'), `#!/bin/sh\necho ${name}\n`, { mode: 0o755 });
+      writeFileSync(join(codexPackage, 'bin', 'codex.js'), '#!/usr/bin/env node\n', { mode: 0o755 });
+      return { launcher: join(codexPackage, 'bin', 'codex.js'), native: realpathSync(join(nativeDir, 'codex')) };
+    };
+    const [old, next] = [install('old'), install('next')];
+    mkdirSync(npmBin);
+    symlinkSync(old.launcher, join(npmBin, 'codex'));
+    process.env.PATH = npmBin;
+    const profile = { detect: {}, executable: [{ kind: 'path' as const, value: 'codex' }], isolation: {} };
+    expect(resolveCommand(profile)?.executable).toBe(old.native);
+    // A version manager switches the link; the old install is still on disk.
+    unlinkSync(join(npmBin, 'codex'));
+    symlinkSync(next.launcher, join(npmBin, 'codex'));
+    expect(resolveCommand(profile)?.executable).toBe(next.native);
+  } finally {
+    process.env.PATH = path;
+    await removeDir(dir);
+  }
+});
+
+test('a read that fails after a change is not tried again until something changes again',() => withAgent(async ({ client, program, reads, ask, fail }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Broken update' });
   expect(await ask(account.id)).toEqual(first);
   fail(true);

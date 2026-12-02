@@ -631,7 +631,8 @@ reads no commands from Muse's session protocol.
 - On Linux and macOS, a `codex` that PATH resolves to npm's
   `@openai/codex/bin/codex.js` launcher is replaced by the executable vendor
   binary the launcher would start (the platform package beside it, or the
-  launcher's own `vendor/`). The updater still runs the launcher, which tells
+  launcher's own `vendor/`), found again when the link moves to another
+  install even while the old one stays. The updater still runs the launcher, which tells
   `codex update` which package manager owns the install. The launcher is a
   Node process that otherwise stays up beside each Codex process. A wrapper script in front of it, which may set limits of its
   own, is still what runs (`packages/core/src/providers/codex-launcher.ts`).
@@ -1343,7 +1344,12 @@ the last list answered still answers looks while the read behind it runs, and
 after that read fails until a read succeeds, but model checks do not
 accept it meanwhile. A request for one model (its effort scale) after a change
 drops what the driver kept and reads the agent; the list it had answers
-model checks until that read succeeds.
+model checks until that read succeeds. That read is the refresh the change
+called for: it records its stamp, succeeded or failed, so the next look starts
+nothing. The picker's Favorites view asks the same way, once per opening, for
+each provider and account it shows that the client already has a list for. A
+new list that drops a scale an earlier one carried (OpenCode updated outside
+Boite) lets the client ask for that account's model scales again.
 
 What a stamp misses or overcounts: a version manager's shim whose program
 is not on PATH (asdf's scripts, mise's link to its own binary, Scoop's

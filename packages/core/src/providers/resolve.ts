@@ -207,6 +207,15 @@ export function resolveCommand(profile: OsProfile, ask = true, launcher = false)
   return command instanceof Promise ? null : command;
 }
 
+/**
+ * How many programs the profile's candidates may stand for, so how many
+ * version reads a resolution can wait on in turn: a `{npmRoot}` file counts
+ * once per global root.
+ */
+export function candidatePrograms(profile: OsProfile): number {
+  return profile.executable.reduce((count, candidate) => count + (candidate.kind === 'file' ? filePaths(candidate.value, profile).length : 1), 0);
+}
+
 /** The first unresolved candidate blocks the command and every fallback after it. */
 export function pendingCommandVersion(profile: OsProfile): Promise<void> | undefined {
   const command = resolveCommandOrRead(profile, true, false);

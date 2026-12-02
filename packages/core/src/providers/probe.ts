@@ -8,7 +8,7 @@ import { mergeProxyModels, readSubscriptionProxyModels, savedRowOffered } from '
 import { invalidParams, refused } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
 import { catalogIdentity } from './catalog-identity.ts';
-import { pendingCommandVersion, profileFor } from './resolve.ts';
+import { candidatePrograms, pendingCommandVersion, profileFor } from './resolve.ts';
 import { forgetSavedCatalog, readLegacyNativeList, readNativeList, readSavedCatalog, saveCatalog, saveNativeList, savedCatalogContext } from './saved-catalogs.ts';
 
 /** The synthetic thread a probe process runs under, so the trace shows it like a login. */
@@ -277,8 +277,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const provider = core.providers.require(providerId);
     const profile = profileFor(provider);
     if (profile !== undefined && core.providers.enabled(providerId)) {
-      // A read can pass the profile on to a candidate not read yet: that one is waited for too, once per candidate at most.
-      for (let left = profile.executable.length, read = pendingCommandVersion(profile); read !== undefined && left > 0; left--, read = pendingCommandVersion(profile)) {
+      // A read can pass the profile on to a candidate not read yet: that one is waited for too, once per program at most.
+      for (let left = candidatePrograms(profile), read = pendingCommandVersion(profile); read !== undefined && left > 0; left--, read = pendingCommandVersion(profile)) {
         await read.catch(() => undefined);
       }
       const account = core.journal.getAccount(accountId);
@@ -395,8 +395,10 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       return attempt(false).then(({ result, partial }) => {
         if (!isCurrent()) return result;
         const completePiList = protocol === 'pi' && !partial;
-        if (refresh || completePiList || (heldForModel && readModelsOf(protocol, providerId, accountId) !== null)) settleRefresh(providerId, accountId);
-        if (model === undefined || completePiList) {
+        // A request for one model after a change read the agent's whole list: it stands for the read a look would start.
+        const readAfterChange = heldForModel !== undefined && readModelsOf(protocol, providerId, accountId) !== null;
+        if (refresh || completePiList || readAfterChange) settleRefresh(providerId, accountId);
+        if (model === undefined || completePiList || readAfterChange) {
           answered.set(lane, result.probedAt);
           shown.set(lane, result.models);
           failed.delete(lane);
@@ -407,7 +409,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         }
         return result;
       }, (error) => {
-        if (model === undefined && isCurrent()) {
+        if ((model === undefined || heldForModel !== undefined) && isCurrent()) {
           nextReadAt.set(lane, Date.now() + RETRY_CATALOG_MS);
           failed.add(lane);
           remember(lane, identity);
