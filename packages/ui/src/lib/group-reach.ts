@@ -1,8 +1,9 @@
-/** The sockets the group links open to learn who answers, and how often they ask (`group-links.svelte.ts`). */
-import { parseGroupRelayUrl, RPC_PATH, type Group } from '@boite/contracts';
+/** The sockets the group links open to learn who answers, how often they ask, and the routes they hold (`group-links.svelte.ts`). */
+import { parseGroupRelayUrl, RPC_PATH, type Group, type GroupCore } from '@boite/contracts';
 import { WsClient, type SocketFactory, type SocketLike } from './client';
 import { deviceKey } from './device-key';
-import { relayKeyFor, type Endpoint } from './endpoint';
+import { relayKeyFor, type Endpoint, type StoredEnvironment } from './endpoint';
+import type { Machine } from './workspace.svelte';
 
 /** A machine that answered and then failed is asked again no sooner than this; each failure in a row doubles it, up to `RETRY_MAX_MS`. */
 export const RETRY_MS = 60_000;
@@ -16,6 +17,39 @@ export function offlineProbeDelay(offlineFor: number): number {
   if (offlineFor < 6 * 60 * minute) return 2 * minute;
   if (offlineFor < 8 * 60 * minute) return 5 * minute;
   return 10 * minute;
+}
+
+/** A member of the group this client means to reach, the machine that told it so, and the routes it may take. */
+export interface Wanted {
+  core: GroupCore;
+  via: Machine;
+  /** Its own addresses this client may send a key to. */
+  addresses: string[];
+  /** Relay routes through hand-paired members that list it, tried all at once. */
+  relays: string[];
+}
+
+export interface MemberRetry {
+  coreId: string;
+  reconnect?: Machine['store'];
+}
+
+/**
+ * What an offline wake does to a probe still waiting for an answer: `follow` probes again as soon as it
+ * answers nothing (the network, the routes or the window changed under it); `coalesce` lets it stand for
+ * the request (opening the member, a sign of life), only restarting the fast pace if it answers nothing.
+ */
+export type Pending = 'follow' | 'coalesce';
+
+/** The routes of a member in any order: a roster that only reorders them changes nothing. */
+export function routeKey({ core, addresses, relays }: Wanted): string {
+  const sorted = (list: readonly string[]) => [...list].sort();
+  return JSON.stringify([core.epoch, sorted(core.addresses), sorted(addresses), sorted(relays)]);
+}
+
+/** A key the group brought for a plain HTTP address: at start it waits for a hand-paired machine to have its say. */
+export function holdsBack(entry: StoredEnvironment): boolean {
+  return entry.coreId !== undefined && entry.url.startsWith('http://');
 }
 
 /** How long one address is given to open a socket. */

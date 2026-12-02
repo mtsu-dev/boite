@@ -2,7 +2,7 @@ import { untrack } from 'svelte';
 import { groupRelayUrl, parseGroupRelayUrl, withoutTrailingSlashes, type Group, type GroupCore } from '@boite/contracts';
 import { WsClient, type SocketFactory } from './client';
 import { browserSocket } from './ws-client-utils';
-import { askGroup, FAST_PROBE_MS, firstReachable, offlineProbeDelay, RETRY_MAX_MS, RETRY_MS } from './group-reach';
+import { askGroup, FAST_PROBE_MS, firstReachable, holdsBack, offlineProbeDelay, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
 import { clearMemberDropped, DROPPED_HOLD_MS, DROPPED_STORAGE_KEY, droppedAt, isDropped, isMemberDropped, keepDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
 import { onNetworkChange } from './network-change';
@@ -37,40 +37,7 @@ export interface GroupLinkOptions {
   socket?: SocketFactory;
 }
 
-export { usableAddresses };
-
-/** A member of the group this client means to reach, the machine that told it so, and the routes it may take. */
-interface Wanted {
-  core: GroupCore;
-  via: Machine;
-  /** Its own addresses this client may send a key to. */
-  addresses: string[];
-  /** Relay routes through hand-paired members that list it, tried all at once. */
-  relays: string[];
-}
-
-interface MemberRetry {
-  coreId: string;
-  reconnect?: Machine['store'];
-}
-
-/**
- * What an offline wake does to a probe still waiting for an answer: `follow` probes again as soon as it
- * answers nothing (the network, the routes or the window changed under it); `coalesce` lets it stand for
- * the request (opening the member, a sign of life), only restarting the fast pace if it answers nothing.
- */
-type Pending = 'follow' | 'coalesce';
-
-/** The routes of a member in any order: a roster that only reorders them changes nothing. */
-function routeKey({ core, addresses, relays }: Wanted): string {
-  const sorted = (list: readonly string[]) => [...list].sort();
-  return JSON.stringify([core.epoch, sorted(core.addresses), sorted(addresses), sorted(relays)]);
-}
-
-/** A key the group brought for a plain HTTP address: at start it waits for a hand-paired machine to have its say. */
-export function holdsBack(entry: StoredEnvironment): boolean {
-  return entry.coreId !== undefined && entry.url.startsWith('http://');
-}
+export { holdsBack, usableAddresses };
 
 /**
  * The machines of a group, connected without a pairing link each.
@@ -108,7 +75,7 @@ export class GroupLinks {
   #wakes = new Map<string, ReturnType<typeof setTimeout>>();
   #started = 0;
   /** Per core id, the routes the last pass saw it at: a change brings the wait back to a minute. */
-  #routes = new Map<string, string>();
+  #routes = new Map<string, { key: string; groupId: string }>();
   #movedAt = new Map<string, number>();
   #running = new Set<string>();
   /**
@@ -116,8 +83,13 @@ export class GroupLinks {
    * started over. Asked while its probe waits, only a probe that answers nothing does: the answer is the retry.
    */
   #again = new Set<string>();
-  /** The same for a probe waiting when the window was focused again or the routes changed, until it answers: refused tickets stay counted. */
-  #follow = new Set<string>();
+  /**
+   * The same for a probe waiting when the window was focused again or the routes changed, until it answers: refused tickets
+   * stay counted. With the burst of the focus, which that probe repeated is counted in once it does.
+   */
+  #follow = new Map<string, Set<string> | undefined>();
+  /** Members that left the rosters while their attempt ran (`#forget`). */
+  #gone = new Set<string>();
   #reach: (addresses: string[]) => Promise<string | null>;
   #secure: () => boolean;
   #now: () => number;
@@ -255,13 +227,12 @@ export class GroupLinks {
   /**
    * A member none of whose routes answered is probed now, on a fresh fast pace. One that answered, refusing a
    * ticket say, or that a relay carries, keeps its wait. A probe still waiting follows the request as `pending` says.
-   * `woken` records only a wake that did something: one passed by leaves the page shown its own (`#wakeAll`).
+   * `woken` records only a wake that probes anew: a probe followed once it repeats, one passed by never (`#wakeAll`).
    */
   #wakeOffline(coreId: string, pending: Pending, woken?: Set<string>): void {
     if (woken?.has(coreId)) return;
     if (this.#probing.has(coreId)) {
-      woken?.add(coreId);
-      if (pending === 'follow') this.#follow.add(coreId);
+      if (pending === 'follow') this.#follow.set(coreId, woken);
       else this.#fresh.add(coreId);
       return;
     }
@@ -473,12 +444,14 @@ export class GroupLinks {
 
     const starting: (Wanted & { upgrade?: Machine })[] = [];
     for (const coreId of Object.keys(this.states)) if (!wanted.has(coreId) && !this.#running.has(coreId)) delete this.states[coreId];
-    for (const coreId of this.#routes.keys()) {
+    for (const [coreId, { groupId }] of this.#routes) {
       if (wanted.has(coreId)) continue;
       this.#routes.delete(coreId);
       this.#unreached.delete(coreId);
       this.#directMiss.delete(coreId);
       this.#cancelWake(coreId);
+      // A machine of its group that answers no longer lists it: it left, not just out of sight, and its waits go with it.
+      if (anchors.some((anchor) => anchor.store.group?.id === groupId && !anchor.store.group.cores.some((listed) => listed.coreId === coreId))) this.#forget(coreId);
     }
     const heard = this.#hearMembers(informed, wanted);
     for (const [coreId, want] of wanted) {
@@ -486,11 +459,11 @@ export class GroupLinks {
       // Other routes: a refused ticket waits a minute again, and routes that answered nothing are probed now,
       // or as soon as a probe still waiting answers nothing. A probe that answers is checked against them (`moved`).
       const routes = routeKey(want);
-      if (this.#routes.has(coreId) && this.#routes.get(coreId) !== routes) {
+      if (this.#routes.has(coreId) && this.#routes.get(coreId)!.key !== routes) {
         this.#failures.delete(coreId);
         this.#wakeOffline(coreId, 'follow');
       }
-      this.#routes.set(coreId, routes);
+      this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id });
       const held = this.workspace.machines.filter((machine) => GroupLinks.coreOf(machine) === coreId);
       let existing = held.find((machine) => machine.store.connection === 'ready') ?? held[0];
       const open = [...addresses, ...relays];
@@ -527,7 +500,15 @@ export class GroupLinks {
         // Saved behind a member while the machine gives an address this client may use: tried there too, 30 seconds after a
         // look nothing answered while the member carries it (`#directMiss`), else on the offline schedule; a minute after one
         // that answered and failed, doubled by each in a row, 15 at most. The member's route goes once the direct one is in.
-        if (relays.includes(existing.id) && addresses.length > 0 && !this.#running.has(coreId) && this.#due(coreId)) {
+        const relayed = relays.includes(existing.id);
+        if (relayed && existing.store.connection === 'ready' && this.#unreached.has(coreId) && !this.#running.has(coreId)) {
+          // Carried now, after a look that missed: the next one comes 30 seconds after it, however long nothing answered.
+          const at = this.#attempts.get(coreId) ?? this.#now();
+          this.#unreached.delete(coreId);
+          this.#directMiss.add(coreId);
+          this.#wake(coreId, at, at);
+        }
+        if (relayed && addresses.length > 0 && !this.#running.has(coreId) && this.#due(coreId)) {
           starting.push({ ...want, relays: [], upgrade: existing });
         }
         continue;
@@ -543,10 +524,11 @@ export class GroupLinks {
 
   #resumeSavedRoute(machine: Machine, { core, via }: Wanted, reconnect: boolean): void {
     const groupId = via.store.group?.id;
-    // Under a mark of the admission the roster gives, or of the one its key was handed for, which may be older.
-    const marked = (epoch: number): boolean => isDropped(machine.id, epoch) || isMemberDropped(groupId, core.coreId, epoch);
+    // Under a mark of the admission the roster gives, or of the one the group handed its key for, which may be older:
+    // unwritten, any mark (as `reconcile` reads a saved machine). A machine paired by hand has only the roster's.
+    const marked = (epoch?: number): boolean => isDropped(machine.id, epoch) || isMemberDropped(groupId, core.coreId, epoch);
     if (groupId === undefined || !this.workspace.machines.includes(machine) || machine.id !== machine.store.endpointUrl
-      || marked(core.epoch) || machine.epoch !== undefined && marked(machine.epoch)) return;
+      || marked(core.epoch) || machine.coreId !== undefined && marked(machine.epoch)) return;
     // Reconciliation can yield before getting here. Recheck the current rosters before sending credentials.
     const routes = parseGroupRelayUrl(machine.id) === null ? this.#allowed(core.coreId, groupId)
       : this.#relays(core.coreId, groupId, this.#anchors(groupId));
@@ -745,10 +727,17 @@ export class GroupLinks {
    * in its hold, refuses the address or the member. One of an older admission does not: the machine was let in again since.
    */
   #stillOpen(url: string, relayed: boolean, { coreId, epoch }: GroupCore, groupId: string): boolean {
+    if (this.#gone.has(coreId)) return false;
     const routes = relayed ? this.#relays(coreId, groupId, this.#anchors(groupId)) : this.#allowed(coreId, groupId);
     if (!routes.includes(url)) return false;
     if (isDropped(url, epoch) && !this.#outlived(droppedAt(url))) return false;
     return !isMemberDropped(groupId, coreId, epoch) || this.#outlived(memberDroppedAt(groupId, coreId));
+  }
+
+  /** A member that left its group: nothing of that admission is kept, and an attempt still out for it ends on nothing (`#gone`). */
+  #forget(coreId: string): void {
+    for (const state of [this.#attempts, this.#failures, this.#movedAt, this.#follow, this.#again, this.#fresh]) state.delete(coreId);
+    if (this.#running.has(coreId)) this.#gone.add(coreId);
   }
 
   #cancelWake(coreId: string): void {
@@ -857,11 +846,15 @@ export class GroupLinks {
     } finally {
       this.#running.delete(coreId);
       this.#probing.delete(coreId);
+      // The member left the rosters while this ran: what it found is of an admission gone. One let in since is tried now.
+      const gone = this.#gone.delete(coreId);
+      if (gone) [unreached, settled, moved, state] = [false, true, false, null];
       const again = this.#again.delete(coreId) && !settled;
-      const follow = this.#follow.delete(coreId), retry = again || follow;
+      const burst = this.#follow.get(coreId), follow = this.#follow.delete(coreId), retry = again || follow;
       const fresh = this.#fresh.delete(coreId);
       this.#directMiss.delete(coreId);
-      if (unreached && !retry && carried) {
+      // Carried as it ends, a relay having come back meanwhile included.
+      if (unreached && !retry && upgrade?.store.connection === 'ready') {
         // A direct look for a machine a relay carries keeps its own pace: the member is not offline.
         this.#unreached.delete(coreId);
         this.#directMiss.add(coreId);
@@ -884,9 +877,10 @@ export class GroupLinks {
         this.#movedAt.set(coreId, this.#now());
         this.#attempts.delete(coreId);
         void this.reconcile();
-      } else if (retry && !moved) {
+      } else if ((retry || gone) && !moved) {
         // A retry was requested while this ran: the reconcile then passed this machine by.
         if (again) this.#failures.delete(coreId);
+        burst?.add(coreId);
         this.#attempts.delete(coreId);
         void this.reconcile();
       }

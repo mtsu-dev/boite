@@ -558,10 +558,13 @@ and every 10 minutes after that. Those rounds spend no tickets. A network
 change, the hidden page shown, or its window focused again after another app
 had the focus restarts that schedule and probes now; focus moving into one of
 the page's own frames does not. Opening a member or one of its threads, an
-advancing last-seen timestamp from another member, a relayed notification or
-a new set of routes (the same routes reordered is not one) does the same for
-that member while nothing connects it. A probe still waiting is repeated as
-soon as it answers nothing after a network change, a new set of routes or a
+advancing last-seen timestamp from another member, a relayed notification or a
+new set of routes (the same routes reordered is not one) does the same for
+that member while nothing connects it. A newer last-seen timestamp or a relayed
+notification also wakes a saved route that is still reconnecting. The current
+rosters must allow that route, and removal marks must allow both the saved and
+current admissions. A probe still waiting is repeated as soon as it answers
+nothing after a network change, a new set of routes or a
 return to the foreground; other requests join it, and one click wakes a member
 once. A member a relay already carries is looked for at its own addresses
 every 30 seconds, outside that schedule. Reconnect on a member being looked
