@@ -43,6 +43,12 @@ export interface DetachedWork {
   atWork: number;
   /** Of those, the ones gone for good: killed, or reported and not parked. */
   ended: number;
+  /**
+   * Every child of the session was read and each one launched is gone for
+   * good. A record past the bound or an inbox the read cannot parse may hide
+   * one at work, so either leaves it false.
+   */
+  allEnded: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -149,7 +155,7 @@ async function silentWorkers(root: string, session: string): Promise<{ killed: S
 
 /** The children `session` launched with one of `launches`, and how many still work. */
 export async function readDetachedWork(home: string, session: string, launches: ReadonlySet<string>): Promise<DetachedWork> {
-  const none = { launched: 0, atWork: 0, ended: 0 };
+  const none = { launched: 0, atWork: 0, ended: 0, allEnded: false };
   if (!NATIVE_ID.test(session) || launches.size === 0) return none;
   const root = await realpath(home).catch(() => undefined);
   if (root === undefined) return none;
@@ -167,9 +173,11 @@ export async function readDetachedWork(home: string, session: string, launches: 
   let launched = 0;
   let atWork = 0;
   let ended = 0;
+  let whole = names.length <= MAX_CHILDREN;
   for (const child of children) {
     // The launching call is the first message a child receives.
     const inbox = await readInbox(root, child, false);
+    if (inbox === null) whole = false;
     if (inbox === null || !inbox.some((message) => launches.has(launchOf(message.body, session) ?? ''))) continue;
     launched += 1;
     // A parked worker waits in the process for a message that mentions it, its report sent or not.
@@ -184,7 +192,7 @@ export async function readDetachedWork(home: string, session: string, launches: 
     if (record['state'] === 'SUBAGENT_STATE_KILLED') ended += 1;
     else atWork += 1;
   }
-  return { launched, atWork, ended };
+  return { launched, atWork, ended, allEnded: whole && launched > 0 && ended === launched };
 }
 
 /**

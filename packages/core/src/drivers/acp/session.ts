@@ -601,12 +601,15 @@ export class AcpSession {
     try {
       const first = await readDetachedWork(home, sessionId, prompted).catch(() => null);
       if (first === null || first.launched === 0) return;
+      // A child seen once and gone from a later read may still work.
+      let seen = first.launched;
       turn.ctx.log('info', `acp: the prompt ended with ${first.atWork} of the ${first.launched} children it launched at work; the turn waits for their reports and the agent's reply`);
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, DETACHED_POLL_MS));
         if (this.#ended || turn.settled || turn.isStopped) return;
         const work = await readDetachedWork(home, sessionId, turn.toolCallIds()).catch(() => null);
         if (this.#ended || turn.settled || turn.isStopped) return;
+        if (work !== null) seen = Math.max(seen, work.launched);
         // A wake can leave its transcript pending after an execution error.
         // Other work still holds the reply open until it finishes.
         const busy = (work !== null && work.atWork > 0)
@@ -619,7 +622,7 @@ export class AcpSession {
         }
         if (Date.now() - Math.max(this.#lastUpdateAt, busyAt) >= DETACHED_QUIET_MS) {
           // Every child the turn launched reported or was killed: none is left in the process.
-          if (work !== null && work.launched > 0 && work.ended === work.launched) this.#childrenEnded = turn;
+          if (work !== null && work.allEnded && work.launched >= seen) this.#childrenEnded = turn;
           return;
         }
       }

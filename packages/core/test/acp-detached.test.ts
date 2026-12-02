@@ -37,7 +37,7 @@ describe('detached children', () => {
     const root = home();
     for (let index = 0; index < 64; index += 1) child(root, 'session', `old-${index}`, `old-call-${index}`, 1_000 + index);
     child(root, 'session', 'new', 'call', 2_000);
-    expect(await readDetachedWork(root, 'session', new Set(['call']))).toEqual({ launched: 1, atWork: 1, ended: 0 });
+    expect(await readDetachedWork(root, 'session', new Set(['call']))).toEqual({ launched: 1, atWork: 1, ended: 0, allEnded: false });
   });
 
   test("a session inbox full of past reports does not hide a child at work", async () => {
@@ -47,7 +47,27 @@ describe('detached children', () => {
       utimesSync(file, 1_000 + index, 1_000 + index);
     }
     child(root, 'session', 'new', 'call', 2_000);
-    expect(await readDetachedWork(root, 'session', new Set(['call']))).toEqual({ launched: 1, atWork: 1, ended: 0 });
+    expect(await readDetachedWork(root, 'session', new Set(['call']))).toEqual({ launched: 1, atWork: 1, ended: 0, allEnded: false });
+  });
+
+  test('a child the read cannot see never lets the others prove the turn left nothing at work', async () => {
+    const root = home();
+    child(root, 'session', 'done', 'call', 2_000);
+    write(root, 'session', ['messages', 'report.json'], { sender: 'done', priority: 'MESSAGE_PRIORITY_HIGH' });
+    // Its launch went out, then its inbox took a file the read cannot parse.
+    child(root, 'session', 'unread', 'call', 2_001);
+    write(root, 'unread', ['messages', 'note.json'], '{"partial": tr');
+    const work = await readDetachedWork(root, 'session', new Set(['call']));
+    expect(work).toMatchObject({ launched: 1, ended: 1, allEnded: false });
+    // Past the 64 newest records, a child at work is not read at all.
+    const many = home();
+    child(many, 'session', 'oldest', 'call', 1_000);
+    for (let index = 0; index < 64; index += 1) {
+      child(many, 'session', `new-${index}`, 'call', 2_000 + index);
+      write(many, 'session', ['messages', `report-${index}.json`], { sender: `new-${index}`, priority: 'MESSAGE_PRIORITY_HIGH' });
+    }
+    const crowded = await readDetachedWork(many, 'session', new Set(['call']));
+    expect(crowded).toMatchObject({ launched: 64, ended: 64, allEnded: false });
   });
 
   test('an unreadable read receipt proves no report is unread', async () => {
