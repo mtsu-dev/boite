@@ -66,7 +66,6 @@ export class Threads {
   readonly snapshots: DeviceSnapshots;
 
   constructor(private readonly ctx: StoreContext) { this.newer = new NewerPages(ctx); this.preloads = new ThreadPreloads(ctx, this, this.#unloaded); this.parts = new DeferredParts(ctx, this); this.snapshots = new DeviceSnapshots(ctx, this, this.#unloaded); }
-
   releaseCaches(machineId: string): void {
     this.readingThreads.clear();
     rightPanel.releaseMachine(machineId || null);
@@ -432,6 +431,7 @@ export class Threads {
       });
     } catch (error) {
       if (newest()) {
+        this.#openTarget = null;
         if (!loaded && threadGone(error)) {
           if (previousThread && previousAllowed() && previousThread.id !== threadId && summaryRead.changes.get(previousThread.id) !== null) {
             this.#show(previousThread, preview ? false : navigate);

@@ -695,7 +695,8 @@ function stubSocket(backend: FakeClient, held: (method: string, params: Record<s
 
 /** A machine this device reached at `url`, its startup list written as the last visit left it. */
 async function returning(options: ConstructorParameters<typeof FakeClient>[0] = {}, url = 'https://boot.example') {
-  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  const db = new MemorySnapshotDb();
+  const snapshots = new ThreadSnapshots({ db, subtle: crypto.subtle });
   setThreadSnapshots(snapshots);
   const backend = new FakeClient({ delayMs: 0, coreId: 'core-fixture', ...options });
   await backend.connect();
@@ -713,7 +714,7 @@ async function returning(options: ConstructorParameters<typeof FakeClient>[0] = 
   storeEndpoint(endpoint);
   const store = new Store();
   stores.push(store);
-  return { snapshots, backend, endpoint, scope, projects, threads, write, store };
+  return { db, snapshots, backend, endpoint, scope, projects, threads, write, store };
 }
 
 test('a project folded while hello is held stays folded across it', async () => {
@@ -732,18 +733,50 @@ test('a project folded while hello is held stays folded across it', async () => 
   expect(store.isCollapsed(project.id)).toBe(true);
 });
 
-test('removing the shell machine deletes its startup copy even after its port changed', async () => {
-  const { snapshots, endpoint, store, backend } = await returning({}, 'http://127.0.0.1:4101');
-  const scope = await tokenScope('local', endpoint.token);
+test.each(['said hello', 'before hello', 'transcript only', 'also open as another machine'] as const)('removing the shell machine after its port changed deletes every copy of its core and its key, no other machine\'s (%s)', async (moment) => {
+  const { db, snapshots, endpoint, store, backend } = await returning({}, 'http://127.0.0.1:4101');
+  const old = 'http://127.0.0.1:4100', core = 'core-fixture';
   const list = { principal: 'owner' as const, projects: [], threads: [], collapsed: [], open: null };
-  expect(await snapshots.writeList('core-fixture', scope, snapshots.markList('core-fixture', scope, 'http://127.0.0.1:4100'), list, () => true)).toBe(true);
-  stubSocket(backend, () => false);
-  await store.connectEndpoint({ ...endpoint, local: true });
-  const workspace = new Workspace();
-  workspace.machines = [{ id: endpoint.url, label: 'This computer', store }];
-  await workspace.remove(endpoint.url);
-  expect(workspace.machines).toEqual([]);
-  await vi.waitFor(async () => expect(await snapshots.readList(scope)).toBeUndefined());
+  // The copies written at the old port: under this token, and under an older one of the same core.
+  const scope = await tokenScope('local', endpoint.token), older = await tokenScope('local', 'older-key');
+  const other = await tokenScope('https://other.example', 'other-key');
+  for (const [machine, at, url] of [[core, scope, old], [core, older, old], ['core-other', other, 'https://other.example']] as const) {
+    if (moment === 'transcript only' && at === scope) continue;
+    expect(await snapshots.writeList(machine, at, snapshots.markList(machine, at, url), list, () => true)).toBe(true);
+  }
+  const threadId = 't-descriptors';
+  const key = transcriptKey(threadId, scope);
+  const thread = await backend.call('threads.get', { threadId });
+  expect(await snapshots.writePrepared(core, key, snapshots.mark(core, key, old),
+    new TextEncoder().encode(JSON.stringify({ thread, after: null })), () => true)).toBe(true);
+  expect((await db.machine(core))?.urls).toEqual([old]);
+  let hello = moment !== 'before hello' && moment !== 'transcript only';
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const connecting = store.connectEndpoint({ ...endpoint, local: true });
+  try {
+    if (hello) await connecting;
+    expect(store.core?.coreId).toBe(hello ? core : undefined);
+    const workspace = new Workspace();
+    const shared = { id: 'https://lan.example', label: 'Same computer', store: { core: { coreId: core } } as unknown as Store };
+    workspace.machines = [{ id: endpoint.url, label: 'This computer', store }, ...(moment === 'also open as another machine' ? [shared] : [])];
+    await workspace.remove(endpoint.url);
+    expect(workspace.machines).toEqual(moment === 'also open as another machine' ? [shared] : []);
+    await vi.waitFor(async () => expect(await snapshots.readList(scope)).toBeUndefined());
+    await vi.waitFor(async () => expect(await snapshots.read(core, threadId, scope)).toBeUndefined());
+    if (moment === 'also open as another machine') {
+      // Another connection still opens that core: only this credential's copy goes.
+      await snapshots.purgeMachine('none');
+      expect(await snapshots.readList(older, core)).toBeDefined();
+    } else {
+      await vi.waitFor(async () => expect(await db.machine(core)).toBeUndefined());
+      expect(await snapshots.readList(older)).toBeUndefined();
+    }
+    expect(await snapshots.readList(other, 'core-other')).toBeDefined();
+  } finally {
+    hello = true;
+    store.client?.close();
+    await connecting.catch(() => undefined);
+  }
 });
 
 test.each(['navigation', 'handover'] as const)('a revoked transcript painted during %s cannot survive or be written under a new key', async mode => {
@@ -801,6 +834,65 @@ test.each(['navigation', 'handover'] as const)('a revoked transcript painted dur
     await opening;
   }
 }, 10_000);
+
+test.each(['archived', 'gone', 'gone before purge'] as const)('revoking the page left on screen after opening a thread with no row (%s)', async (next) => {
+  const coreId = 'c'.repeat(64);
+  const { write, store, backend, snapshots, endpoint, scope } = await returning({ coreId });
+  // Neither has a row to paint: an archived thread, or one the machine no longer has.
+  const threadId = 't-descriptors', archived = next === 'archived' ? 't-parser' : 't-gone';
+  const thread = await backend.call('threads.get', { threadId, sync: true });
+  const cached = { ...thread, messages: thread.messages.map(message => ({ ...message, parts: [{ type: 'text', text: 'Cached transcript' }] })) };
+  const key = transcriptKey(threadId, scope);
+  await snapshots.writePrepared(coreId, key, snapshots.mark(coreId, key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread: cached, after: thread.messagesSync!.from })), () => true);
+  await write({});
+  const gates = { cached: false, archived: false };
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  stubSocket(backend, (method, params) => method === 'threads.get' && (params.threadId === threadId ? !gates.cached : params.threadId === archived && !gates.archived), asked);
+  const gets = (id: string) => asked.filter(frame => frame.method === 'threads.get' && frame.params.threadId === id);
+  const provisional = () => JSON.stringify(store.openThread?.messages ?? []).includes('Cached transcript');
+  await store.boot();
+  const opening = store.open(threadId);
+  let archiving: Promise<void> | undefined;
+  try {
+    await vi.waitFor(() => expect(provisional()).toBe(true));
+    // The copy's transcript stays on screen while the next thread is read.
+    expect(store.threads.some(row => row.id === archived)).toBe(false);
+    archiving = store.open(archived);
+    await vi.waitFor(() => expect(gets(archived)).toHaveLength(1));
+    expect(store.openThread?.id).toBe(threadId);
+    if (next === 'gone before purge') {
+      gates.archived = true;
+      await archiving;
+      expect(provisional()).toBe(true);
+      await snapshots.purgeScope(scope);
+      expect(provisional()).toBe(false);
+      await vi.waitFor(() => expect(gets(threadId)).toHaveLength(2));
+      expect(gets(threadId)[1]!.params.after).toBeUndefined();
+      gates.cached = true;
+      await vi.waitFor(() => expect(store.openThread?.messages.length).toBe(thread.messages.length));
+      expect(provisional()).toBe(false);
+      return;
+    }
+    await snapshots.purgeScope(scope);
+    expect(provisional()).toBe(false);
+    expect(store.openThread).toBeNull();
+    gates.archived = true;
+    await archiving;
+    // Gone, it cannot fall back on the revoked page it left.
+    const landed = next === 'archived' ? archived : undefined;
+    expect(store.openThread?.id).toBe(landed);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(gets(threadId)).toHaveLength(1);
+    expect(store.openThread?.id).toBe(landed);
+    expect(provisional()).toBe(false);
+    if (next === 'archived') expect(store.error).toBeNull();
+  } finally {
+    gates.cached = gates.archived = true;
+    await opening;
+    await archiving;
+  }
+});
 
 test.each(['early', 'late'] as const)('a link to a mochi\'s thread opens it on its page, whenever the copy is read (%s cache)', async (cache) => {
   setExperiment('resident-agents', true);

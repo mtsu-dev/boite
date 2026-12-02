@@ -206,11 +206,13 @@ export function removeEnvironment(url: string, token?: string): StoredEnvironmen
   const address = withoutTrailingSlashes(url);
   const snapshots = threadSnapshots();
   if (token === undefined && !keptActive) void snapshots?.purgeUrl(address);
-  else if (snapshots && credential) {
-    if (credential.token) void tokenScope(address, credential.token).then(scope => snapshots.purgeScope(scope)).catch(() => undefined);
+  else if (snapshots) {
+    // A token named here goes even when no entry holds it any more: no entry at this address still does.
+    const held = token || credential?.token;
+    if (held) void tokenScope(address, held).then(scope => snapshots.purgeScope(scope)).catch(() => undefined);
     else {
       const key = heldDeviceKey();
-      if (credential.signs && key) void snapshots.purgeScope(deviceScope(address, credential.signs, key.id));
+      if (credential?.signs && key) void snapshots.purgeScope(deviceScope(address, credential.signs, key.id));
     }
   }
   return list;

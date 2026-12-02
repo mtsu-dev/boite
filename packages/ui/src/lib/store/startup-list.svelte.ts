@@ -503,6 +503,12 @@ export class StartupListState {
       this.#shownOpen = null;
     }
     if (!shown) return;
+    // A newer open of another thread is under way (one with no row to paint): the revoked page goes, that open lands,
+    // and its failure cannot fall back on this page (`pageStillAllowed`).
+    if (threads.openTarget !== null && threads.openTarget !== open) {
+      threads.openThread = null;
+      return;
+    }
     // Retire the read whose request used the revoked page's cursor before asking for a fresh one.
     threads.invalidateNavigation(false);
     threads.openThread = null;
@@ -526,12 +532,18 @@ export class StartupListState {
     this.#forget(reopen);
   }
 
-  /** The shell may have changed ports since this credential's last write. */
-  async purgeLocal(): Promise<void> {
-    const endpoint = this.#endpoint;
-    if (!endpoint?.local) return;
+  /**
+   * The shell machine is forgotten: its core goes with every credential's copy and its key, whatever port wrote them.
+   * The core is the one that said hello, else the one this credential cached; `keep`, cores another
+   * machine of the window still opens, keep their other copies.
+   */
+  async purgeLocal(keep: ReadonlySet<string> = new Set()): Promise<void> {
+    const endpoint = this.#endpoint, known = this.ctx.store.core?.coreId, snapshots = threadSnapshots();
+    if (!endpoint?.local || !snapshots) return;
     const scope = await endpointScope(endpoint).catch(() => undefined);
-    if (scope !== undefined) await threadSnapshots()?.purgeScope(scope);
+    const machine = known ?? (scope === undefined ? undefined : await snapshots.machineForScope(scope));
+    if (scope !== undefined) await snapshots.purgeScope(scope);
+    if (machine !== undefined && !keep.has(machine)) await snapshots.purgeMachine(machine);
   }
 
   /**

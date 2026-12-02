@@ -72,10 +72,12 @@ test('a startup list belongs to its credential and core, and forgetting the acti
 });
 
 test.each([
-  { active: 'https://a.example', token: 'old-key' },
-  { active: 'https://a.example' },
-  { active: 'https://b.example', token: 'old-key' },
-])('forgetting an old token keeps a newer cache at the same address ($active, $token)', async ({ active, token }) => {
+  { active: 'https://a.example', token: 'old-key', listed: true },
+  { active: 'https://a.example', listed: true },
+  { active: 'https://b.example', token: 'old-key', listed: true },
+  // Its entry already gone, say by another window: the old token named still takes its copies.
+  { active: 'https://a.example', token: 'old-key', listed: false },
+])('forgetting an old token keeps a newer cache at the same address ($active, $token, listed: $listed)', async ({ active, token, listed }) => {
   const { snapshots } = setup();
   setThreadSnapshots(snapshots);
   const url = 'https://a.example', core = 'core-a';
@@ -83,12 +85,13 @@ test.each([
   const list = { principal: 'session' as const, projects: [], threads: [thread('t1')], collapsed: [], open: 't1' };
   for (const at of [old, fresh]) expect(await snapshots.writeList(core, at, snapshots.markList(core, at, url), list, () => true)).toBe(true);
   // The list still names the old key; another window paired the machine anew and opens on the new one.
-  upsertEnvironment({ url, token: 'old-key', paired: true, coreId: core });
+  if (listed) upsertEnvironment({ url, token: 'old-key', paired: true, coreId: core });
   storeEndpoint({ url: active, token: 'new-key', paired: true });
   removeEnvironment(url, token);
   await vi.waitFor(async () => expect(await snapshots.readList(old, core)).toBeUndefined(), { timeout: 1000 });
   expect((await snapshots.readList(fresh, core))?.list).toEqual(list);
-  expect(readEnvironments()).toEqual([]);
+  // Never written to the list, the active entry is read as its only one, and keeps its key.
+  expect(readEnvironments().map(env => env.token)).toEqual(listed ? [] : ['new-key']);
 });
 
 test('revoking a credential keeps another account at the same address and blocks pending writes', async () => {

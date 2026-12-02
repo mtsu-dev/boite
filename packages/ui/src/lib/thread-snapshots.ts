@@ -746,6 +746,16 @@ export class ThreadSnapshots {
     return this.#serial(() => this.#drop(machine, threadId)).catch(() => undefined);
   }
 
+  /** The single machine this credential cached, at whatever address. */
+  async machineForScope(scope: string): Promise<string | undefined> {
+    try {
+      const machines = new Set((await this.#db.metas()).filter(meta => inScope(meta.threadId, scope)).map(meta => meta.machine));
+      return machines.size === 1 ? [...machines][0] : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Forgets a machine: its key and every record of it. */
   purgeMachine(machine: string): Promise<void> {
     return this.#told({ machines: [machine], urls: [], all: false }, () => this.#db.deleteMachine(machine));

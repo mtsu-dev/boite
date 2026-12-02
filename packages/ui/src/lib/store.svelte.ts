@@ -283,7 +283,7 @@ export class Store {
     this.#ctx.connection.startup.rememberHistory(projects, rows);
   }
   rememberStartupList(): void { this.#ctx.connection.startup.changed(); }
-  purgeLocalSnapshots(): Promise<void> { return this.#ctx.connection.startup.purgeLocal(); }
+  purgeLocalSnapshots(keep?: ReadonlySet<string>): Promise<void> { return this.#ctx.connection.startup.purgeLocal(keep); }
   set booted(value) { this.#ctx.connection.booted = value; }
   get owner(): boolean { return this.#ctx.connection.owner; }
   get addsProjects(): boolean { return this.#ctx.connection.addsProjects; }
