@@ -329,7 +329,7 @@ export class LimitResumes {
     if (!ran || ran.providerId !== execution.providerId || ran.accountId !== execution.accountId || ran.model !== execution.model) return false;
     for (const message of this.core.journal.walkTurnMessages(turn.threadId, turn.id, { blobs: false })) {
       const opening = message.parts[0];
-      return message.role === 'system' && opening?.type === 'text' && opening.displayText === RESUME_TEXT.limit.label;
+      if (message.role === 'system' && opening?.type === 'text' && opening.displayText === RESUME_TEXT.limit.label) return true;
     }
     return false;
   }

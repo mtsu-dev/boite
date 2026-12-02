@@ -632,17 +632,24 @@ test('Send now stops a still-queued quota resume even when a restart starts at i
 }, 20_000);
 
 // An older core recorded no basis: its own receipt, its reset opening and the failed turn's selection prove one, on a provider no gateway serves.
-test('a queued reset-time resume from an older core still runs on a provider with no quota reader', async () => {
+test.each(['first', 'after a notice'] as const)('a queued reset-time resume from an older core runs with its opening %s', async order => {
   const s = await resetResume();
-  const turn = s.pc.core.journal.getTurn(s.admitted)!;
+  const { journal } = s.pc.core;
+  const turn = journal.getTurn(s.admitted)!;
   const { quotaBasis: _, quotaResume: _legacy, ...oldExecution } = turn.execution!;
   expect(oldExecution.operation).toBe('resume');
-  s.pc.core.journal.putTurn({ ...turn, execution: oldExecution });
+  journal.putTurn({ ...turn, execution: oldExecution });
+  if (order === 'after a notice') {
+    const [opening] = [...journal.walkTurnMessages(s.id, s.admitted)];
+    journal.putMessage({ ...opening!, id: 'legacy-notice', parts: [{ type: 'text', text: 'Update pending', displayText: 'Update pending' }] });
+    journal.putMessage(opening!);
+    expect([...journal.walkTurnMessages(s.id, s.admitted)].map(message => message.id)).toEqual(['legacy-notice', opening!.id]);
+  }
   await s.pc.core.threads.handoff.begin(0);
   const next = await restartCore(s.pc);
   await waitFor(() => settled(next, s.admitted), 5_000);
   const recovered = next.core.journal.getTurn(s.admitted)!;
-  expect(recovered.status).toBe('done');
+  expect({ status: recovered.status, receipt: s.receipt(next), dispatched: s.dispatched() }).toEqual({ status: 'done', receipt: s.admitted, dispatched: 1 });
 }, 20_000);
 
 // A crash recovers an admitted quota resume that never started, by its receipt, as the same turn, a local child's included,

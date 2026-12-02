@@ -498,6 +498,7 @@ export class TurnAttempts {
         retriedLostSession = true;
         totals = undefined;
         state.running = { ...state.running, ...(state.running.execution ? { execution: { ...state.running.execution, sessionId: null, sessionGeneration: fresh.sessionGeneration ?? 0 } } : {}) };
+        this.#core.journal.putTurn(state.running);
         because = 'retry on a fresh session';
         continue;
       }
