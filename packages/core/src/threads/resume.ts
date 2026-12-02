@@ -557,7 +557,9 @@ export class ResumePlanner {
   /** Reads the room under `check.snapshot`, taken just before: `#fire` compares it once the read landed. */
   async #checkQuota(thread: ThreadSummary, plan: Plan, check: PlanCheck): Promise<void> {
     const { id } = thread;
-    const room = await this.threads.limitResumes.roomOn(thread).catch(() => null);
+    // A plan that waited for the model its agent served reads that model's room, not the one the agent's configuration names now.
+    const pinned = plan.afterSwitch ? undefined : plan.selection?.effectiveModel;
+    const room = await this.threads.limitResumes.roomOn(pinned === undefined ? thread : { ...thread, model: pinned }).catch(() => null);
     if (this.#checkingQuota.get(id) === plan) this.#checkingQuota.delete(id);
     if (this.#closed || this.#core.stopping || this.#load()[id]?.plan !== plan) return;
     this.#fire(id, plan, false, { ...check, room });

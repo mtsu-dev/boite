@@ -105,8 +105,13 @@ server listens, each eligible entry is handled separately:
   resume admitted with no read, on the reset its provider reported for the
   selection that hit the limit, records that basis on the turn
   (`quotaBasis: reset`) with the route it was hit on (`quotaRoute`: native,
-  or a gateway's kind and origin, never a credential), anchored when the
-  plan was made. A restart's continuation of it on that same selection and
+  or a gateway's kind and API address as the drivers use it, path included,
+  never a credential). That route is the one the failed turn launched on,
+  recorded at the launch boundary (`launchRoute`, for a provider a gateway
+  can serve) and kept with its
+  reset through the reset read, the plan and a cut; a reset read while the
+  route changed proves none. A path change alone is another route and
+  stales any proof taken before it. A restart's continuation of it on that same selection and
   route keeps it: its room is never read again, since a provider may have
   no quota reader, across a queue wait or a restart. On another route (a
   gateway now serving the provider, another gateway address) the basis
@@ -116,6 +121,12 @@ server listens, each eligible entry is handled separately:
   no basis: its own `limit-resume_` receipt, an opening that names the
   reset rather than a switch, and the failed turn's own selection prove one,
   only for a provider no gateway can serve; otherwise its room is read. A
+  limit on Codex's own model resumes on the model the agent served the
+  failed turn, which its usage limit carries (a resumed session can keep
+  another than its configuration names): its reset, its room and the
+  resumed turn all go by that model's bucket. An owner's switch, of a
+  subagent or an ordinary conversation, while the turn that hits the limit
+  still runs, reads the new selection as soon as the failure settles. A
   reading that shows a window of its route unexpired and used up still
   refuses a reset basis; an expired window, or no reading, says nothing. A
   Stop, its team and its parent's answer refuse it too. Admission after a
@@ -227,8 +238,14 @@ no turn running gets a resume for that alone.
 
 After a recent crash, an unsent conversation prompt returns to the queue with
 its original input and selection. So does a usage limit resume that never
-started, known by its own `limit-resume_` receipt, a local subagent's
-included: its team is not held for it, and its launch guard runs as above. A planned resume stays in the journal while
+started, known by its own receipt in its own thread (`limit-resume_` of
+the turn that failed, an older core's included, or `restart_` of a cut
+that was one), a local or remote subagent's included, unless it is older
+than an hour, held, stopped or archived: recovery and the startup pause of
+its team follow that one rule, so its team is not held for it, and its
+launch guard runs as above. A subagent's one that recovery fails instead
+owes its parent's result in the write that closes it; a team the crash
+paused gets it once its owner resumes the team. A planned resume stays in the journal while
 its provider's version check runs, and an admitted turn waits with its existing
 ID. Stop cancels a plan or queued turn while it waits. Long-idle or explicitly
 held prompts stay held for an owner decision. If the provider acknowledged the

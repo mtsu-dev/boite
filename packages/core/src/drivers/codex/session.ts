@@ -323,7 +323,8 @@ export class CodexSession {
 
   /** The reset of the spent window that blocks the turn: that of the bucket of the model it runs, every bucket's when that model is unknown. */
   #spentReset(turn: CodexTurn): number | null {
-    return this.#spentWindows.latest(Date.now(), modelOf(turn.ctx) ?? this.#served.model);
+    turn.servedModel = modelOf(turn.ctx) ?? this.#served.model;
+    return this.#spentWindows.latest(Date.now(), turn.servedModel);
   }
 
   #endTurn(turn: CodexTurn, drop: boolean): void {

@@ -1,6 +1,8 @@
 import { ACTIVE_THREAD_STATUSES } from '@boite/contracts';
 import type { RpcParams, ThreadId, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
+import { stageComposerResult } from '../delegation/composer-results.ts';
+import { remoteWorkflow } from '../delegation/remote-wire.ts';
 import { assertDriverRunnable } from '../drivers/index.ts';
 import { notFound, refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
@@ -74,10 +76,11 @@ export class ThreadRecovery {
         continue;
       }
       const manual = this.#core.threads.resumes.manuallyAdmitted(turn);
-      // A usage limit resume admitted, by its own receipt, that never started: a local child's too goes back in line, its launch guard intact.
-      const quota = target?.quotaResume === true && this.#core.threads.limitResumes.admittedSource(turn) !== null;
-      const recent = recentCrash && !turn.queueHold && Date.now() - turn.queuedAt <= HANDOFF.maxAgeMs;
-      if (previous === 'queued' && turn.startedAt === null && target && thread && !thread.archived && (!thread.parentThreadId || (quota && recent))
+      // A usage limit resume admitted by its own receipt goes back in line, a local child's too, its launch guard intact,
+      // by the one rule the startup pause of its team follows (`LimitResumes.crashRequeues`).
+      const quota = this.#core.threads.limitResumes.crashRequeues(turn);
+      const recent = quota || (recentCrash && !turn.queueHold && Date.now() - turn.queuedAt <= HANDOFF.maxAgeMs);
+      if (previous === 'queued' && turn.startedAt === null && target && thread && !thread.archived && (!thread.parentThreadId || quota)
         && (!target.operation || manual || quota || this.#core.threads.resumes.admitted(turn))) {
         if (recent) {
           this.#core.scheduler.enqueue(turn, target.accountId, { recovering: true });
@@ -205,6 +208,12 @@ export class ThreadRecovery {
     announceFinished(this.#core, finished, settled);
   }
 
+  /** A subagent's, as a live refusal's result goes (`TurnRunner`): a remote workflow step owes none. */
+  #owesParent(threadId: ThreadId): boolean {
+    const remote = this.#core.delegation.remote.parentOf(threadId);
+    return !!this.#core.journal.getThread(threadId)?.parentThreadId || (remote !== undefined && !remoteWorkflow(remote));
+  }
+
   #failStuckTurn(turn: Turn, reason: string): void {
     const threadId = turn.threadId;
     if (this.#core.journal.getThread(threadId) !== null) {
@@ -222,6 +231,12 @@ export class ThreadRecovery {
 
     // The thread rests where a live failure leaves it: `error` (`threads/lifecycle.ts`).
     const finished: Turn = { ...turn, status: 'error', finishedAt: Date.now(), error: reason };
-    announceFinished(this.#core, finished, finishTurn(this.#core, finished, 'crashed'));
+    const settled = finishTurn(this.#core, finished, 'crashed');
+    // A subagent's usage limit resume, admitted by its receipt, that recovery does not put back in line: its parent's result is
+    // owed in this same write, before anything hears of the end, and goes by the results outbox under the turn's own id.
+    // A Stop already staged its own result policy, which stands.
+    if (turn.startedAt === null && !this.#core.journal.stopRequested(turn.id) && this.#core.threads.limitResumes.admittedQuota(turn)
+      && this.#owesParent(turn.threadId)) stageComposerResult(this.#core, finished);
+    announceFinished(this.#core, finished, settled);
   }
 }

@@ -1,15 +1,16 @@
-import { gatewayPoolHasRoom, gatewayPoolSpent, LIMIT_SWITCH_NO_QUOTA, limitQuotaRoute, limitWindowsHaveRoom, limitWindowsSpent, matchGatewayProvider, subscriptionProxyOrigin, subscriptionProxyServes, type GatewayQuotaProvider, type LimitQuotaRoute, type ProviderDescriptor, type QuotaWindow, type Settings, type SubscriptionProxyQuotas, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
+import { gatewayPoolHasRoom, gatewayPoolSpent, LIMIT_SWITCH_NO_QUOTA, limitQuotaRoute, limitWindowsHaveRoom, limitWindowsSpent, matchGatewayProvider, subscriptionProxyServes, type GatewayQuotaProvider, type LimitQuotaRoute, type ProviderDescriptor, type QuotaWindow, type Settings, type SubscriptionProxyQuotas, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
 import { abortable } from '../abortable.ts';
 import type { Core } from '../core.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { confirmQuotaResume, PARENT_REFUSED_RESUME, quotaResumeAssignment } from '../delegation/quota-resume.ts';
-import { LIMIT_RESUME_REQUEST } from '../delegation/restart-cut.ts';
+import { LIMIT_RESUME_REQUEST, RESTART_REQUEST } from '../delegation/restart-cut.ts';
+import { HANDOFF } from './handoff.ts';
 import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
 import { messageOf } from '../errors.ts';
 import { isOpenCode } from '../providers/opencode.ts';
 import { AGENT_OWN_MODEL } from '../drivers/codex/protocol.ts';
 import { codexOwnModel } from '../quotas.ts';
-import { activeSubscriptionProxy } from '../subscription-proxy.ts';
+import { activeSubscriptionProxy, proxyRouteOf } from '../subscription-proxy.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { RESUME_TIMING, userPausedTeam, type ResumePlanner } from './resume.ts';
 import { defaultModel } from './selection.ts';
@@ -19,6 +20,8 @@ export const LIMIT_RESUME = RESUME_TIMING.limit;
 
 /** Two readings of the same window can differ by the second their reset was rounded to. */
 const SAME_WINDOW_MS = 120_000;
+/** How many restarts back a continuation's receipts are followed to the resume they continue. */
+const RECEIPT_DEPTH = 16;
 /** A route a gateway refresh keeps changing confirms nothing after this many reads; a parent out of reach is asked as many times. */
 const ROUTE_READS = 3;
 /** Why a quota resume whose parent stayed out of reach does not go. */
@@ -57,22 +60,24 @@ export class LimitResumes {
   }
 
   /**
-   * A turn of the thread failed on a spent usage window. `resetsAt` is the
-   * reset the agent reported, null when it said none. Ordinary threads
-   * publish their failure while the reset is read.
+   * A turn of the thread failed on a spent usage window (`limit`): the reset
+   * the agent reported, null when it said none, and the model it served the
+   * turn when it chose it (`TurnRefusal`). Ordinary threads publish their
+   * failure while the reset is read.
    */
-  async turnFailed(thread: ThreadSummary, turn: Turn, resetsAt: number | null): Promise<void> {
+  async turnFailed(thread: ThreadSummary, turn: Turn, limit: Limit): Promise<void> {
+    const { resetsAt } = limit;
     const operation = turn.execution?.operation;
     if (operation !== undefined && operation !== 'resume' && operation !== 'routine' && operation !== 'event') return;
     this.resumes.offer(turn, { kind: 'usage-limit', resetsAt });
     if (this.core.settings.get().autoResumeLimitedThreads === false) return;
     const recovery = this.resumes.entry(thread.id)?.recovery;
     try {
-      const reset = await this.resetOf(thread, turn, resetsAt);
+      const reset = await this.resetOf(thread, turn, limit);
       const entry = this.resumes.entry(thread.id);
       // Stop, a new turn or a switch can take ownership while the reset is read.
       if (entry?.plan || entry?.recovery !== recovery) return;
-      this.plan(thread.id, turn, reset, false)?.();
+      this.plan(thread.id, turn, reset, false, limit.model)?.();
     } catch (error) {
       this.planFailed(thread.id, error);
     }
@@ -257,16 +262,28 @@ export class LimitResumes {
 
   /**
    * The route a selection's turns go by, as a stable name with no secret in
-   * it: `native`, or the kind and origin of the gateway serving it
-   * (`subscriptionProxyOrigin` leaves credentials out). A gateway that does
-   * not serve the provider, or an OpenCode model of its own providers, leaves
-   * it native.
+   * it: `native`, or the kind and API address of the gateway serving it
+   * (`proxyRouteOf`, the path included, credentials left out). A gateway
+   * that does not serve the provider, or an OpenCode model of its own
+   * providers, leaves it native.
    */
   routeOf(providerId: string, model: string | null): string {
     const provider = this.core.providers.get(providerId);
     const proxy = provider ? activeSubscriptionProxy(this.core, provider) : null;
     if (!provider || !proxy || (isOpenCode(provider.id) && !model?.startsWith(`${proxy.kind}/`))) return 'native';
-    return `${proxy.kind}:${subscriptionProxyOrigin(proxy)}`;
+    return `${proxy.kind}:${proxyRouteOf(proxy)}`;
+  }
+
+  /**
+   * At the launch boundary, in the step that builds the driver's environment:
+   * the route `turn` goes by (`launchRoute`). A provider no gateway can serve
+   * is native for good (`sameRoute`), so its turns keep their execution as
+   * frozen.
+   */
+  noteLaunch(turn: Turn): void {
+    const execution = turn.execution;
+    const model = execution ? execution.effectiveModel ?? execution.model : null;
+    if (execution && !this.sameRoute(execution.providerId, model, undefined)) turn.execution = { ...execution, launchRoute: this.routeOf(execution.providerId, model) };
   }
 
   /**
@@ -291,7 +308,10 @@ export class LimitResumes {
     const execution = turn.execution;
     if (!execution) return false;
     const reset = execution.quotaBasis === 'reset' || (execution.quotaBasis === undefined && execution.quotaResume !== true && this.#legacyReset(turn));
-    return reset && this.sameRoute(execution.providerId, execution.effectiveModel ?? execution.model, execution.quotaRoute);
+    const model = execution.effectiveModel ?? execution.model;
+    // A continuation of a cut resume launched once: that launch's route must be the one still in force too.
+    return reset && this.sameRoute(execution.providerId, model, execution.quotaRoute)
+      && (execution.launchRoute === undefined || execution.launchRoute === this.routeOf(execution.providerId, model));
   }
 
   #legacyReset(turn: Turn): boolean {
@@ -303,6 +323,42 @@ export class LimitResumes {
       return message.role === 'system' && opening?.type === 'text' && opening.displayText === RESUME_TEXT.limit.label;
     }
     return false;
+  }
+
+  /**
+   * The one crash rule for a usage limit resume a dead core left queued,
+   * which recovery and the startup pause of its team both follow: admitted
+   * by its own receipt (`admittedQuota`), a local or a remote child's too,
+   * still queued and unstarted, recent at core startup (`HANDOFF.maxAgeMs`,
+   * in a recovery window `previousRunCut` allows), not held, stopped or archived. Such a
+   * turn goes back in line under its own id, its launch guard intact, and
+   * holds no team; any other is recovered by the ordinary rules.
+   */
+  crashRequeues(turn: Turn): boolean {
+    if (turn.status !== 'queued' || turn.startedAt !== null || turn.queueHold || this.core.journal.stopRequested(turn.id)) return false;
+    const thread = this.core.journal.getThread(turn.threadId);
+    if (!thread || thread.archived || this.core.startedAt - turn.queuedAt > HANDOFF.maxAgeMs) return false;
+    return this.admittedQuota(turn) && this.core.threads.autoContinue.previousRunCut();
+  }
+
+  /**
+   * A usage limit resume by its own receipt in its own thread: a
+   * `limit-resume_` receipt of a turn there that failed (`admittedSource`),
+   * an older core's included, or a `restart_` receipt of a turn there that
+   * is one itself. A plain restart continuation, a workflow step or a
+   * receipt of another thread is none.
+   */
+  admittedQuota(turn: Turn, depth = 0): boolean {
+    if (turn.execution?.operation !== 'resume') return false;
+    if (this.admittedSource(turn) !== null) return true;
+    if (depth >= RECEIPT_DEPTH) return false;
+    const receipts = this.core.journal.db.query('SELECT request_id FROM turn_requests WHERE thread_id = ? AND turn_id = ?')
+      .all(turn.threadId, turn.id) as { request_id: string }[];
+    return receipts.some(({ request_id: id }) => {
+      if (!id.startsWith(RESTART_REQUEST)) return false;
+      const cut = this.core.journal.getTurn(id.slice(RESTART_REQUEST.length));
+      return cut !== null && cut.threadId === turn.threadId && this.admittedQuota(cut, depth + 1);
+    });
   }
 
   /** The failed turn of its own thread whose `limit-resume_` receipt `turn` holds, or null. */
@@ -335,7 +391,7 @@ export class LimitResumes {
   snapshot(thread: ThreadSummary): string {
     const provider = this.core.providers.get(thread.providerId);
     const proxy = provider ? activeSubscriptionProxy(this.core, provider) : null;
-    const route = proxy ? [proxy.kind, subscriptionProxyOrigin(proxy), this.core.quotas.gateway.generation()] : null;
+    const route = proxy ? [proxy.kind, proxyRouteOf(proxy), this.core.quotas.gateway.generation()] : null;
     return JSON.stringify([thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0, this.core.quotas.generation(thread.accountId), route]);
   }
 
@@ -392,46 +448,59 @@ export class LimitResumes {
   }
 
   /** Read before settling the child so waits cannot mistake it for a final result. */
-  async prepareChild(thread: ThreadSummary, turn: Turn, resetsAt: number | null, signal: AbortSignal): Promise<(() => (() => void) | undefined) | undefined> {
+  async prepareChild(thread: ThreadSummary, turn: Turn, limit: Limit, signal: AbortSignal): Promise<(() => (() => void) | undefined) | undefined> {
     const delegation = this.core.delegation;
     if (!delegation.delegated(thread.id) && !delegation.remote.parentOf(thread.id)) return;
     const operation = turn.execution?.operation;
     if (operation !== undefined && operation !== 'resume' && operation !== 'delegation') return;
     if (this.core.settings.get().autoResumeLimitedThreads === false || !childMayRetry(this.core, thread) || signal.aborted) return;
     try {
-      const reset = await abortable(this.resetOf(thread, turn, resetsAt), signal);
-      return () => signal.aborted ? undefined : this.plan(thread.id, turn, reset, true);
+      const reset = await abortable(this.resetOf(thread, turn, limit), signal);
+      return () => signal.aborted ? undefined : this.plan(thread.id, turn, reset, true, limit.model);
     } catch (error) {
       if (!signal.aborted) this.planFailed(thread.id, error);
     }
   }
 
-  private async resetOf(thread: ThreadSummary, turn: Turn, reported: number | null): Promise<number | null> {
+  /**
+   * When the limit resets, and the route that reset is known for: the one
+   * the turn launched on (`launchRoute`). A reset read on another route, or
+   * one the route changed under, proves nothing for the route then in force
+   * (`UNPROVEN_ROUTE`): the resume reads its room before it goes.
+   */
+  private async resetOf(thread: ThreadSummary, turn: Turn, limit: Limit): Promise<Reset> {
     const failedAt = turn.finishedAt ?? Date.now();
-    if (reported !== null && reported > failedAt) return reported;
+    const reported = limit.resetsAt;
+    const launched = turn.execution?.launchRoute;
+    if (reported !== null && reported > failedAt) return { at: reported, route: launched };
     const providerId = turn.execution?.providerId ?? thread.providerId;
     const accountId = turn.execution?.accountId ?? thread.accountId;
-    // The bucket of the model the turn ran, which a resume on Codex's own model read from its configuration.
-    const model = turn.execution ? turn.execution.effectiveModel ?? turn.execution.model : thread.model;
-    return await this.spentWindowReset(providerId, accountId, model, failedAt) ?? reported;
+    // The bucket of the model the turn ran: the one its agent served it, else the one a resume on Codex's own model was pinned to.
+    const model = ranModel(thread, turn, limit.model);
+    const before = this.routeOf(providerId, model);
+    const at = await this.spentWindowReset(providerId, accountId, model, failedAt) ?? reported;
+    const same = launched === undefined || (before === launched && this.routeOf(providerId, model) === launched);
+    return { at, route: same ? launched : UNPROVEN_ROUTE };
   }
 
   private planFailed(threadId: string, error: unknown): void {
     this.resumes.log('warn', threadId, `Planning the usage limit resume failed: ${messageOf(error)}`, 'failed', null, {}, 'limit');
   }
 
-  private plan(threadId: string, turn: Turn, resetsAt: number | null, delegate: boolean): (() => void) | undefined {
+  private plan(threadId: string, turn: Turn, reset: Reset, delegate: boolean, served?: string): (() => void) | undefined {
+    const resetsAt = reset.at;
     if (this.core.journal.isClosed()) return;
     if (this.core.settings.get().autoResumeLimitedThreads === false) return;
     const thread = this.core.journal.getThread(threadId);
     // The user moved on while the reset was read.
     if (thread === null || thread.archived || this.resumes.lastTurn(threadId)?.id !== turn.id) return;
     if (delegate && !childMayRetry(this.core, thread)) return;
-    // A child whose owner switched it while its reset was read, before its failure settled (`stageSelectionChange` found no failed turn then):
-    // the new selection is checked as soon as it settles, whatever the old reset; the old account's is never resumed on.
+    // A thread, a child or an ordinary one, whose owner switched it while the turn ran or its reset was read, before its failure settled
+    // (`stageSelectionChange` found no failed turn then): the new selection is checked as soon as it settles, whatever the old reset;
+    // the old account's is never resumed on.
     const ran = turn.execution;
-    if (delegate && ran && (thread.providerId !== ran.providerId || thread.accountId !== ran.accountId || thread.model !== ran.model)) {
-      return this.core.journal.stopRequested(turn.id) ? undefined : this.#stageSwitched(thread, turn, true);
+    if (ran && (thread.providerId !== ran.providerId || thread.accountId !== ran.accountId || thread.model !== ran.model)) {
+      return this.core.journal.stopRequested(turn.id) ? undefined : this.#stageSwitched(thread, turn, delegate);
     }
     const skip = (message: string, reason: string): undefined => {
       if (!delegate) this.resumes.offer(turn, { kind: 'usage-limit', resetsAt, detail: message });
@@ -446,18 +515,20 @@ export class LimitResumes {
     if (resumed !== undefined && Math.abs(resumed - resetsAt) < SAME_WINDOW_MS) return skip('the thread already resumed once for this quota window', 'same-window');
     if (!delegate && this.resumes.recoveryOf(thread)?.resetsAt !== resetsAt) this.resumes.offer(turn, { kind: 'usage-limit', resetsAt });
     const at = resetsAt + LIMIT_RESUME.marginMs;
+    const model = turn.execution ? turn.execution.model : thread.model;
+    // The resume runs again the model whose window it waits for: the one the agent served, else the one the turn was pinned to.
+    const effective = ranModel(thread, turn, served);
     return this.resumes.stageSchedule(threadId, turn, {
       reason: 'limit', at, prompt: RESUME_TEXT.limit.prompt, resetsAt,
       ...(delegate ? { delegated: true } : {}),
       selection: {
         providerId: turn.execution?.providerId ?? thread.providerId,
         accountId: turn.execution?.accountId ?? thread.accountId,
-        model: turn.execution ? turn.execution.model : thread.model,
-        // The resume runs again the model whose window it waits for.
-        ...(turn.execution?.effectiveModel === undefined ? {} : { effectiveModel: turn.execution.effectiveModel }),
+        model,
+        ...(effective === model || effective === null ? {} : { effectiveModel: effective }),
         sessionGeneration: thread.sessionGeneration ?? 0,
-        // Anchored now: a resume whose route changed while it waited reads its room.
-        route: this.routeOf(turn.execution?.providerId ?? thread.providerId, turn.execution?.effectiveModel ?? (turn.execution ? turn.execution.model : thread.model)),
+        // The route the reset is known for: a resume whose route changed since reads its room.
+        ...(reset.route === undefined ? {} : { route: reset.route }),
       },
     }, `Turn ${turn.id} failed on a usage limit; the thread resumes at ${new Date(at).toISOString()}`);
   }
@@ -507,6 +578,20 @@ function gatewayPoolReset(provider: GatewayQuotaProvider, failedAt: number, appl
     if (blocking !== null && (earliest === null || blocking < earliest)) earliest = blocking;
   }
   return earliest;
+}
+
+/** What a failed turn reports (`TurnRefusal` of kind `usage-limit`). */
+export interface Limit { resetsAt: number | null; model?: string }
+
+/** A limit's reset and the route it is known for (`LimitResumes.resetOf`); none for a turn from an older core. */
+interface Reset { at: number | null; route: string | undefined }
+
+/** No route `routeOf` names: a reset read while the route changed matches none, so its resume reads. */
+const UNPROVEN_ROUTE = 'unproven';
+
+/** The model `turn` ran: the one its agent said it served, else its pinned or selected one. */
+function ranModel(thread: ThreadSummary, turn: Turn, served: string | undefined): string | null {
+  return served ?? (turn.execution ? turn.execution.effectiveModel ?? turn.execution.model : thread.model);
 }
 
 /** Codex left to its own model: it runs what its configuration names. */

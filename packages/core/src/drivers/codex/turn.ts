@@ -82,6 +82,8 @@ export class CodexTurn extends DecidedTurnParts {
   lastErrorInfo: unknown = null;
   /** When the account's spent window resets, from `account/rateLimits/updated`; null when none is spent or nothing was said. */
   spentWindowResetsAt: number | null = null;
+  /** The model Codex serves this turn: the one it asks for, else the one its session announced. A usage limit carries it. */
+  servedModel: string | null = null;
   #refusal: TurnRefusal | undefined;
 
   constructor(ctx: TurnContext) {
@@ -110,7 +112,7 @@ export class CodexTurn extends DecidedTurnParts {
         break;
       case 'failed':
         this.nativeFinished = true;
-        this.#refusal = codexRefusal(record.error?.codexErrorInfo ?? this.lastErrorInfo, record.error?.message, this.spentWindowResetsAt);
+        this.#refusal = codexRefusal(record.error?.codexErrorInfo ?? this.lastErrorInfo, record.error?.message, this.spentWindowResetsAt, this.servedModel);
         this.fail(record.error?.message ?? 'the codex agent failed the turn');
         return;
       default:
@@ -123,7 +125,7 @@ export class CodexTurn extends DecidedTurnParts {
 
   noteRefusal(info: unknown, message: string | undefined): void {
     if (this.decided) return;
-    this.#refusal = codexRefusal(info, message, this.spentWindowResetsAt);
+    this.#refusal = codexRefusal(info, message, this.spentWindowResetsAt, this.servedModel);
   }
 
   fail(reason: string, diagnostic?: string): void {

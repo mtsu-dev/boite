@@ -318,7 +318,8 @@ export class TurnAttempts {
       // Preparation and retries can outlive an account edit, a provider turned off or shared consent:
       // checked at launch, before a quota resume commits running, and the environment built from the account then.
       const account = this.#core.accounts.require(accountId);
-      const launchable = () => { assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account); this.#assertShared(threadId); };
+      // The route the driver's environment is built for is recorded in that same step (`launchRoute`).
+      const launchable = () => { assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account); this.#assertShared(threadId); this.threads.limitResumes.noteLaunch(state.running); };
       if (state.quota) this.#startQuota(state, launchable);
       else launchable();
       const context = prepared.build(account);

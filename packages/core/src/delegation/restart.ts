@@ -5,15 +5,21 @@ import { messageOf } from '../errors.ts';
 import { RESUME_TIMING } from '../threads/resume.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
 import { stageComposerResult } from './composer-results.ts';
-import { LIMIT_RESUME_REQUEST, RESTART_CUT, RESTART_REQUEST, restartCuts, type RestartCut } from './restart-cut.ts';
+import { RESTART_CUT, RESTART_REQUEST, restartCuts, type RestartCut } from './restart-cut.ts';
 
 /**
- * A child's turn `t` a crash left queued that recovery puts back in line
- * (`threads/recovery.ts`), as SQL: a usage limit resume, admitted by its own
- * receipt, that never started. Its team is not held for it.
+ * The teams a dead core left with work pending: mail still to deliver, or a
+ * child turn queued or running that recovery does not put back in line. A
+ * usage limit resume recovery requeues (`LimitResumes.crashRequeues`, the
+ * same rule) holds no team.
  */
-export const ADMITTED_QUOTA_RESUME = `(t.status = 'queued' AND t.started_at IS NULL AND json_extract(t.execution, '$.quotaResume') = 1
-  AND EXISTS (SELECT 1 FROM turn_requests r WHERE r.thread_id = t.thread_id AND r.turn_id = t.id AND instr(r.request_id, '${LIMIT_RESUME_REQUEST}') = 1))`;
+export function crashPendingRoots(core: Core): string[] {
+  const mail = core.journal.db.query("SELECT root_id FROM delegation_messages WHERE status = 'received'").all() as { root_id: string }[];
+  const turns = core.journal.db.query("SELECT a.root_id, t.id FROM delegated_agents a JOIN turns t ON t.thread_id = a.thread_id WHERE t.status IN ('queued', 'running')").all() as { root_id: string; id: string }[];
+  const limits = core.threads.limitResumes;
+  const held = turns.filter(row => { const turn = core.journal.getTurn(row.id); return !turn || !limits.crashRequeues(turn); });
+  return [...mail, ...held].map(row => row.root_id);
+}
 
 /** A stopped child has more work after the handoff, so its parent receives no final result. */
 export function carryChildTurn(core: Core, turn: Turn): boolean {

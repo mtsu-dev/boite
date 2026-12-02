@@ -32,14 +32,14 @@ export function turnError(turn: CodexTurn, params: Record<string, unknown>): voi
  * the sentences are the ones the agent writes for those codes, for a failure
  * that reached the turn without its code.
  */
-export function codexRefusal(info: unknown, message: string | undefined, resetsAt: number | null): TurnRefusal | undefined {
+export function codexRefusal(info: unknown, message: string | undefined, resetsAt: number | null, model: string | null = null): TurnRefusal | undefined {
   const code = errorCodeOf(info);
   if (code === 'serverOverloaded' || /\bSelected model is at capacity\b/i.test(message ?? '')) return { kind: 'capacity' };
   const isLimit = code === 'usageLimitExceeded'
     || code === 'usage_limit_exceeded'
     || /\bYou(?:'ve|\u2019ve|\s+have)\s+hit\s+your\s+usage\s+limit\b/i.test(message ?? '')
     || isGatewayUsageLimitText(message, httpStatusOf(info));
-  if (isLimit) return { kind: 'usage-limit', resetsAt: resetsAt ?? parseUsageLimitReset(message) };
+  if (isLimit) return { kind: 'usage-limit', resetsAt: resetsAt ?? parseUsageLimitReset(message), ...(model === null ? {} : { model }) };
   return undefined;
 }
 

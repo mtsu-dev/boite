@@ -14,8 +14,8 @@ const cores: TestCore[] = [];
 const restores: (() => void)[] = [];
 afterEach(async () => { for (const h of cores.splice(0)) await h.stop(); for (const restore of restores.splice(0)) restore(); });
 
-/** An echo driver that records every prompt; a prompt with HOLD-ON waits until released. */
-function answering() {
+/** An echo driver that records every prompt; a prompt with HOLD-ON waits until released, and with `holdSecond` a quota resume as the second prompt too. */
+function answering(holdSecond = false) {
   const prompts = new Map<string, string[]>();
   const held = new Map<string, (result?: TurnResult) => void>();
   restores.push(setDriver('echo', { protocol: 'echo', startTurn(ctx: TurnContext) {
@@ -26,7 +26,8 @@ function answering() {
       ctx.emit.complete(id, 'complete');
     };
     const done: TurnResult = { status: 'done', sessionId: `session:${ctx.thread.id}`, usage: null };
-    if (!ctx.prompt.includes('HOLD-ON') || prompts.get(ctx.thread.id)!.length > 1) { answer(); return { done: Promise.resolve(done), stop() {} }; }
+    const count = prompts.get(ctx.thread.id)!.length;
+    if (!(ctx.prompt.includes('HOLD-ON') && count === 1) && !(holdSecond && ctx.turn.execution?.quotaResume && count === 2)) { answer(); return { done: Promise.resolve(done), stop() {} }; }
     const finished = Promise.withResolvers<TurnResult>();
     held.set(ctx.thread.id, result => { held.delete(ctx.thread.id); answer(); finished.resolve(result ?? done); });
     return { done: finished.promise, stop() { held.delete(ctx.thread.id); finished.resolve({ status: 'stopped', sessionId: null, usage: null }); } };
@@ -644,8 +645,9 @@ test('a queued reset-time resume from an older core still runs on a provider wit
   expect(recovered.status).toBe('done');
 }, 20_000);
 
-// A crash recovers an admitted quota resume that never started, by its receipt, as the same turn, a local child's included.
-test('an admitted local child quota resume goes on as the same queued turn after a crash', async () => {
+// A crash recovers an admitted quota resume that never started, by its receipt, as the same turn, a local child's included,
+// an older core's too; one too old or held is failed and pauses its team, and its owed result goes out from that same write.
+test.each(['recent', 'legacy', 'aged', 'held', 'aged with result write failure'] as const)('crash policy for an admitted local child: %s', async mode => {
   const { held, prompts } = answering();
   const pc = await startTestCore();
   cores.push(pc);
@@ -672,13 +674,44 @@ test('an admitted local child quota resume goes on as the same queued turn after
   await waitFor(() => receipt(pc) !== null);
   const admitted = receipt(pc)!;
   expect(pc.core.journal.getTurn(admitted)?.status).toBe('queued');
+  const saved = pc.core.journal.getTurn(admitted)!;
+  if (mode === 'legacy') {
+    const { quotaResume: _resume, quotaBasis: _basis, quotaRoute: _route, frozenSelection: _frozen, ...execution } = saved.execution!;
+    pc.core.journal.putTurn({ ...saved, execution });
+  }
+  if (mode.startsWith('aged')) pc.core.journal.putTurn({ ...saved, queuedAt: Date.now() - 3_600_001 });
+  if (mode === 'held') pc.core.journal.putTurn({ ...saved, queueHold: { reason: 'core-restarted', since: Date.now() } });
+  if (mode === 'aged with result write failure') {
+    pc.core.journal.db.exec(`CREATE TRIGGER fixture_fail_result BEFORE INSERT ON delegation_messages
+      WHEN NEW.request_id = 'result:${admitted}' BEGIN SELECT RAISE(ABORT, 'fixture result write failed'); END`);
+  }
 
   // Same abrupt-loss fixture as restart-handoff.test.ts: the old core can do no more writes.
   pc.core.journal.close();
   const next = await restartCore(pc);
   await waitFor(() => settled(next, admitted), 5_000);
   const recovered = next.core.journal.getTurn(admitted)!;
-  expect({ status: recovered.status, dispatched: prompts.get(id)!.length - 1, sameReceipt: receipt(next) === admitted }).toEqual({ status: 'done', dispatched: 1, sameReceipt: true });
+  const config = next.core.delegation.config(threadId);
+  const actual = { status: recovered.status, dispatched: prompts.get(id)!.length - 1, sameReceipt: receipt(next) === admitted, paused: config.paused, pausedBy: config.pausedBy ?? null };
+  if (mode === 'aged with result write failure') {
+    const count = (h: TestCore) => (h.core.journal.db.query('SELECT COUNT(*) AS n FROM delegation_messages WHERE request_id = ?').get(`result:${admitted}`) as { n: number }).n;
+    const owed = next.core.journal.getSetting(`delegation-composer-result:${admitted}`) === true;
+    const before = count(next);
+    next.core.journal.db.exec('DROP TRIGGER fixture_fail_result');
+    const reopened = await restartCore(next);
+    await Bun.sleep(200);
+    // Owed, it waits for the team the crash paused; once its owner resumes it, it goes once.
+    const whilePaused = count(reopened);
+    const deskOwner = await reopened.connect();
+    await deskOwner.call('delegation.configure', { threadId, config: { ...reopened.core.delegation.config(threadId), paused: false } });
+    await waitFor(() => count(reopened) > 0, 3_000).catch(() => undefined);
+    await Bun.sleep(200);
+    expect({ ...actual, owed, before, whilePaused, after: count(reopened) })
+      .toEqual({ status: 'error', dispatched: 0, sameReceipt: true, paused: true, pausedBy: 'restart', owed: true, before: 0, whilePaused: 0, after: 1 });
+    return;
+  }
+  if (mode === 'recent' || mode === 'legacy') expect(actual).toEqual({ status: 'done', dispatched: 1, sameReceipt: true, paused: false, pausedBy: null });
+  else expect(actual).toEqual({ status: 'error', dispatched: 0, sameReceipt: true, paused: true, pausedBy: 'restart' });
 }, 20_000);
 
 // The reset was reported on the native route: once a gateway serves the provider, its room is read there, and a route Boite cannot read refuses it.
@@ -823,3 +856,144 @@ test('a history-image refusal whose write fails stays retryable and owes its res
   const receipt = pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`);
   expect({ count, dispatching, receipt, dispatched: prompts.get(id)!.length - 1 }).toEqual({ count: 1, dispatching: undefined, receipt: null, dispatched: 0 });
 }, 15_000);
+
+// A reset was reported for the route its turn went by: a route changed during that turn, during the reset read or by the gateway's path alone authorizes nothing.
+test.each(['during turn', 'during reset read', 'same origin different path'] as const)('reset cannot authorize a different route: %s', async mode => {
+  const { held } = answering();
+  const pc = await startTestCore();
+  cores.push(pc);
+  const owner = await pc.connect();
+  const project = await owner.call('projects.add', { path: pc.dataDir, name: 'Reset fixture' });
+  const provider = pc.core.providers.require('claude');
+  const model = 'claude-sonnet-5';
+  provider.models = [{ id: model, name: 'Scripted Claude', default: true }];
+  const summary = pc.core.providers.summary.bind(pc.core.providers);
+  spyOn(pc.core.providers, 'summary').mockImplementation(id => {
+    const row = summary(id);
+    return id === 'claude' && row ? { ...row, enabled: true, available: true } : row;
+  });
+  const account = pc.core.accounts.add({ providerId: 'claude', label: 'Fixture' });
+  const loggedIn = { ...account, status: 'ok' as const, identity: 'fixture@example.test' };
+  pc.core.journal.putAccount(loggedIn);
+  pc.core.bus.emit('accounts.updated', loggedIn);
+  const { getDriver } = await import('../src/drivers/index.ts');
+  const echo = getDriver('echo');
+  const endpoints: string[] = [];
+  restores.push(setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
+    endpoints.push(ctx.accountEnv?.ANTHROPIC_BASE_URL ?? 'native');
+    return echo.startTurn(ctx);
+  } }));
+  const origin = 'http://127.0.0.1:9';
+  const configure = async (path: string) => {
+    await owner.call('subscriptionProxy.configure', { subscriptionProxy: { enabled: true, kind: 'cliproxyapi', baseUrl: origin + path, dashboardUrl: origin + '/admin' }, key: 'unused-fixture-key' });
+  };
+  if (mode === 'same origin different path') await configure('/pool-a');
+  const { id } = await owner.call('threads.create', { projectId: project.id, providerId: 'claude', accountId: account.id, model });
+  await owner.call('turns.start', { threadId: id, prompt: 'HOLD-ON' });
+  await waitFor(() => held.has(id));
+  const failed = pc.core.journal.lastTurn(id)!;
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  restores.push(() => { LIMIT_RESUME.marginMs = marginMs; });
+  const reset = Date.now() + 1500;
+  const resetRead = Promise.withResolvers<void>();
+  const finishResetRead = Promise.withResolvers<void>();
+  if (mode === 'during reset read') {
+    const nativeReader = spyOn(pc.core.quotas, 'readAccount').mockImplementation(async (accountId) => {
+      resetRead.resolve();
+      await finishResetRead.promise;
+      return { status: 'ready', accountId, providerId: 'claude', providerName: 'Claude', label: 'Fixture', enabled: true, windows: [{ id: 'five-hour', label: '5 hours', usedPercent: 100, resetsAt: reset }], checkedAt: Date.now(), error: null };
+    });
+    restores.push(() => nativeReader.mockRestore());
+  }
+  if (mode === 'during turn') await configure('/pool-b');
+  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit',
+    refusal: { kind: 'usage-limit', resetsAt: mode === 'during reset read' ? null : reset } });
+  if (mode === 'during reset read') {
+    await resetRead.promise;
+    await configure('/pool-b');
+    finishResetRead.resolve();
+  }
+  await waitFor(() => pc.core.threads.resumes.planned(id));
+  if (mode === 'same origin different path') await configure('/pool-b');
+  expect(await pc.core.threads.limitResumes.hasQuota(pc.core.journal.getThread(id)!)).toBe(false);
+  await waitFor(() => !pc.core.threads.resumes.planned(id), 5_000);
+  const admitted = pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`)?.turn_id;
+  if (admitted) await waitFor(() => settled(pc, admitted), 5_000);
+  expect({ launches: endpoints.length, status: admitted ? pc.core.journal.getTurn(admitted)?.status : 'never admitted' })
+    .toEqual({ launches: 1, status: expect.not.stringMatching(/^done$/) });
+}, 15_000);
+
+// A quota continuation admitted under a restart_ receipt keeps its quota origin, so a second crash requeues it as the same turn.
+test('a local child survives a crash after a restart continuation is admitted', async () => {
+  const { held, prompts } = answering(true);
+  const pc = await startTestCore();
+  cores.push(pc);
+  const owner = await pc.connect();
+  const { threadId } = await echoThread(pc, owner);
+  let out = '', err = '';
+  await runCli(['delegate', 'spawn', 'Review HOLD-ON', '--json'], { out: s => { out += s; }, err: s => { err += s; },
+    env: { BOITE_THREAD_ID: threadId, BOITE_CORE_URL: pc.url, BOITE_AGENT_TOKEN: pc.core.agents.tokenFor(threadId) }, cwd: pc.dataDir });
+  expect(err).toBe('');
+  const id = (JSON.parse(out) as DelegatedAgent).thread.id;
+  await waitFor(() => held.has(id));
+  const failed = pc.core.journal.lastTurn(id)!;
+  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 3_600_000 } });
+  await waitFor(() => pc.core.threads.resumes.planned(id));
+  const account = pc.core.accounts.add({ providerId: 'echo', label: 'Switched' });
+  const reads = spyOn(LimitResumes.prototype, 'roomOn').mockResolvedValue({});
+  restores.push(() => reads.mockRestore());
+  await owner.call('threads.update', { threadId: id, accountId: account.id });
+  await waitFor(() => held.has(id));
+  const cut = pc.core.journal.lastTurn(id)!;
+  expect(cut).toMatchObject({ status: 'running', execution: { quotaResume: true } });
+  expect(pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`)?.turn_id).toBe(cut.id);
+  await pc.core.threads.handoff.begin(0);
+  expect(pc.core.journal.getTurn(cut.id)?.status).toBe('stopped');
+  const { CodeCheckpoints } = await import('../src/threads/code-checkpoints.ts');
+  const reached = Promise.withResolvers<string>();
+  const checkpoint = spyOn(CodeCheckpoints.prototype, 'begin').mockImplementation((thread, turnId) => {
+    if (thread.id !== id) return;
+    reached.resolve(turnId);
+    return new Promise(() => {});
+  });
+  restores.push(() => checkpoint.mockRestore());
+  const next = await restartCore(pc);
+  const admitted = await reached.promise;
+  const receipt = (h: TestCore) => h.core.journal.turnRequest(id, `restart_${cut.id}`)?.turn_id ?? null;
+  expect(receipt(next)).toBe(admitted);
+  expect(next.core.journal.getTurn(admitted)).toMatchObject({ status: 'queued', startedAt: null, execution: { quotaResume: true } });
+  checkpoint.mockRestore();
+  next.core.journal.close();
+  const recovered = await restartCore(next);
+  await waitFor(() => settled(recovered, admitted));
+  const turn = recovered.core.journal.getTurn(admitted)!;
+  expect({ status: turn.status, started: turn.startedAt !== null, sameReceipt: receipt(recovered) === admitted, dispatches: prompts.get(id)?.length ?? 0, paused: recovered.core.delegation.config(threadId).paused })
+    .toEqual({ status: 'done', started: true, sameReceipt: true, dispatches: 3, paused: false });
+}, 20_000);
+
+// An ordinary thread switched while the turn that hits the limit still runs: the new selection is checked, not the old reset waited for.
+test('an owner account switch before the limit settles is picked up by an ordinary thread', async () => {
+  const { held, prompts } = answering();
+  const pc = await startTestCore();
+  cores.push(pc);
+  const owner = await pc.connect();
+  const { threadId } = await echoThread(pc, owner);
+  await owner.call('turns.start', { threadId, prompt: 'HOLD-ON' });
+  await waitFor(() => held.has(threadId));
+  const failed = pc.core.journal.lastTurn(threadId)!;
+  const switched = pc.core.accounts.add({ providerId: 'echo', label: 'New' });
+  const check = spyOn(LimitResumes.prototype, 'roomOn').mockResolvedValue({});
+  restores.push(() => check.mockRestore());
+  expect((await owner.call('threads.update', { threadId, accountId: switched.id })).accountId).toBe(switched.id);
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  restores.push(() => { LIMIT_RESUME.marginMs = marginMs; });
+  held.get(threadId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 60_000 } });
+  await waitFor(() => pc.core.journal.getTurn(failed.id)?.status === 'error');
+  const receipt = () => pc.core.journal.turnRequest(threadId, `limit-resume_${failed.id}`);
+  await waitFor(() => receipt() !== null, 5_000);
+  await waitFor(() => settled(pc, receipt()!.turn_id));
+  expect({ checks: check.mock.calls.length, launches: prompts.get(threadId)!.length, account: pc.core.journal.getTurn(receipt()!.turn_id)?.execution?.accountId })
+    .toEqual({ checks: 1, launches: 2, account: switched.id });
+}, 10_000);

@@ -32,7 +32,7 @@ import { thrown } from './settle.ts';
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
-const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL', 'CODEX_FAKE_BUCKET_RESETS', 'CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_COMPACT'];
+const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL', 'CODEX_FAKE_BUCKET_RESETS', 'CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_COMPACT', 'CODEX_FAKE_RESUMED_MODEL'];
 
 test('native collaboration is journalled and appears in Team without using Boite delegation', async () => {
   const { client, threadId } = await startThread();
@@ -1193,6 +1193,47 @@ describe('codex driver', () => {
       expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
     } finally { CAPACITY_RETRY.delaysMs = delays; }
   });
+
+  // A saved session on Codex's own model resumes Spark while config/read names the general model: the limit, its plan and its resume all go by Spark's bucket.
+  for (const spent of ['general only', 'Spark only'] as const) test(`a usage limit on the model a resumed Codex session served is resumed by that model's bucket when ${spent} is spent`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true, warmProcessMinutes: 0 });
+    const { projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const { id } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'own model', model: 'default' });
+    await keepTitle(client, id);
+    await client.call('threads.subscribe', { threadId: id });
+    expect((await (await startTurn(client, id, 'Initial task')).finished).status).toBe('done');
+    const base = Math.floor(Date.now() / 1000);
+    const spark = base + 3, general = base + 3600;
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex' });
+    process.env['CODEX_FAKE_RESUMED_MODEL'] = 'gpt-5.3-codex-spark';
+    process.env['CODEX_FAKE_BUCKET_RESETS'] = JSON.stringify({ spark, codex: general });
+    const { marginMs } = LIMIT_RESUME;
+    LIMIT_RESUME.marginMs = 0;
+    try {
+      const failed = await (await startTurn(client, id, 'Carry on [usage-limited-buckets]')).finished;
+      expect(failed.status).toBe('error');
+      expect(fakeLog().split('\n').filter(line => line.startsWith('thread/resume '))).toHaveLength(1);
+      await waitFor(() => core.threads.resumes.planned(id));
+      expect(core.threads.resumes.entry(id)?.plan?.resetsAt).toBe(spark * 1000);
+      const windows = [{ id: 'five-hour', label: 'General', usedPercent: spent === 'general only' ? 100 : 20, resetsAt: general * 1000 }];
+      const scopedWindows = { spark: [{ id: 'five-hour', label: 'Spark', usedPercent: spent === 'Spark only' ? 100 : 20, resetsAt: general * 1000 }] };
+      const cache = spyOn(core.quotas, 'cached').mockReturnValue([{
+        accountId, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+        status: 'ready', checkedAt: Date.now(), error: null, windows, scopedWindows,
+      }]);
+      const receipt = () => core.journal.turnRequest(id, `limit-resume_${failed.id}`)?.turn_id;
+      await waitFor(() => receipt() !== undefined, 6000);
+      await waitFor(() => core.journal.getTurn(receipt()!)?.finishedAt != null);
+      cache.mockRestore();
+      const resumed = core.journal.getTurn(receipt()!)!;
+      const starts = fakeLog().split('\n').filter(line => line.startsWith('turn/start '));
+      expect({ effective: resumed.execution?.effectiveModel, launched: starts.length - 2, model: starts[2]?.split(' ')[1] ?? null })
+        .toEqual(spent === 'general only'
+          ? { effective: 'gpt-5.3-codex-spark', launched: 1, model: 'model=gpt-5.3-codex-spark' }
+          : { effective: 'gpt-5.3-codex-spark', launched: 0, model: null });
+    } finally { LIMIT_RESUME.marginMs = marginMs; }
+  }, 12_000);
 
   // Codex reports Spark's bucket and the general one apart: a turn's limit resets with the bucket of the model it ran, whichever resets later.
   for (const model of ['gpt-5.3-codex-spark', 'fake-codex'] as const) test(`a live Codex usage limit on ${model} plans the resume at the reset of that model's bucket`, async () => {

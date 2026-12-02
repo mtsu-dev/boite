@@ -892,7 +892,8 @@ function handle(method: string, raw: unknown): unknown {
         if (process.env['CODEX_FAKE_ARCHIVED'] === '1' && !unarchived.has(threadId)) {
           throw new Error(`session ${threadId} is archived. Run \`codex unarchive ${threadId}\` to unarchive it.`);
         }
-        return { thread: threadRecord(), model: 'fake-codex', modelProvider: 'fake', serviceTier: null };
+        // `CODEX_FAKE_RESUMED_MODEL`: the model the resumed session keeps, which can differ from what config/read names.
+        return { thread: threadRecord(), model: process.env['CODEX_FAKE_RESUMED_MODEL'] ?? 'fake-codex', modelProvider: 'fake', serviceTier: null };
       };
       // `CODEX_FAKE_RESUME_USAGE=1`: Codex sends its kept token info again soon after the thread resumes, before any turn.
       if (process.env['CODEX_FAKE_RESUME_USAGE'] === '1') setTimeout(() => { if (keptUsage()) notify('thread/tokenUsage/updated', { threadId, tokenUsage: keptUsage() }); log('resume usage sent'); }, 20);

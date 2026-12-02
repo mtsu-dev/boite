@@ -64,6 +64,13 @@ export type TurnExecution = Pick<ThreadSummary,
    */
   quotaRoute?: string;
   /**
+   * The route the turn's last attempt launched on, recorded at the launch
+   * boundary as `quotaRoute` names one (`native`, or a gateway's kind and API
+   * address, never a credential). The reset of a usage limit it hit is that
+   * route's; a turn from an older core has none.
+   */
+  launchRoute?: string;
+  /**
    * `background`: the agent resumed on its own after background work it
    * started finished; the turn carries no prompt of the user's.
    * `resume`: the core restarted over a running turn and opened this one so

@@ -232,7 +232,7 @@ export class TurnRunner {
     const remoteParent = this.#core.delegation.remote.parentOf(threadId);
     const child = !!thread.parentThreadId || (remoteParent !== undefined && !remoteWorkflow(remoteParent));
     const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && !keepalive && result.refusal?.kind === 'usage-limit'
-      ? await this.threads.limitResumes.prepareChild(thread, finished, result.refusal.resetsAt, state.stop.signal) : undefined;
+      ? await this.threads.limitResumes.prepareChild(thread, finished, result.refusal, state.stop.signal) : undefined;
     // A quota resume refused before its agent: its parent's result commits with the failure, for the results recovery to send.
     const stageResult = child && quota && !started && result.status === 'error' ? () => stageComposerResult(this.#core, finished) : undefined;
     const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageResult };
@@ -279,7 +279,7 @@ export class TurnRunner {
     if (next.archived) releaseThread(threadId);
     // Expose the interrupted turn before any asynchronous work can let the user
     // change the selection or stop it. Reading the reset can finish later.
-    if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit.resetsAt);
+    if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit);
     this.#core.bus.emit('thread.updated', withLoad(this.#core, next));
     // A move the agent asked for during the turn happens now that no process
     // works in the old folder, before any wake or held answer starts the next.

@@ -14,7 +14,7 @@ import { activeSubscriptionProxy, PROXY_KEY_ENV, proxyApiUrl } from './subscript
 import { openCodeGatewayEnv } from './subscription-proxy/opencode.ts';
 import { ANTIGRAVITY } from './subscription-proxy/routes.ts';
 
-export { activeSubscriptionProxy, PROXY_PREFIX_ENV, proxyApiUrl } from './subscription-proxy/config.ts';
+export { activeSubscriptionProxy, PROXY_PREFIX_ENV, proxyApiUrl, proxyRouteOf } from './subscription-proxy/config.ts';
 export { mergeProxyModels, readSubscriptionProxyModels, savedRowOffered } from './subscription-proxy/catalog.ts';
 
 const PROXY_URL_ENV = 'BOITE_SUBSCRIPTION_PROXY_URL';
