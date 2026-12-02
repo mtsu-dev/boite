@@ -190,17 +190,17 @@ still starts the next attempt at once. Until 2026-11-15 an offline browser
 parked a remote host's retries until that event, and a phone could stay
 offline for minutes after its network had come back.
 
-A change of network retries every machine that is waiting out its backoff at
-once, and the group's members too (`GroupLinks.retry`). A machine whose
-handshake is under way keeps that socket (`WsClient.wake`): signals every few
-seconds would otherwise restart a slow handshake before it could finish. Four signals count as one: the `network.changed` event of
-any connected core, the browser's `online` event, a `change` of
-`navigator.connection`, and a machine of the window reconnecting by itself
-after failed attempts. These four that arrive together give one retry at once
-and at most one more a second later. A fifth signal skips that settling: a
-machine of the window that is ready again after losing its link, by any path,
-retries every other machine waiting out its backoff at once (`GroupLinks.start`,
-through `Workspace.resumeMachines`), since the link it proves is already back. A core sends `network.changed` to its owner
+A change of network immediately retries machines waiting out their backoff and
+probes the group's members (`GroupLinks.retry`). `WsClient.wake` keeps any
+handshake already in progress so frequent signals cannot restart it. The
+`network.changed` event from a connected core, the browser's `online` event,
+and changes to `navigator.connection` share one immediate retry and at most one
+more a second later.
+
+A machine can also return after losing its link or finish its first hello
+after retrying. Either event prompts `Workspace.resumeMachines` to wake other
+saved connections and preserves the group's probe and ticket delays. A core
+sends `network.changed` to its owner
 connections when the set of its non-internal interface addresses changes, so
 Tailscale coming up or the computer joining another Wi-Fi is seen within about
 2.5 seconds. It reads its interfaces every 2.5 seconds only while an owner

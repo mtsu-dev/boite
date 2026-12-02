@@ -5,7 +5,7 @@ import { browserSocket } from './ws-client-utils';
 import { askGroup, FAST_PROBE_MS, firstReachable, holdsBack, offlineProbeDelay, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
 import { clearMemberDropped, DROPPED_HOLD_MS, DROPPED_STORAGE_KEY, droppedAt, isDropped, isMemberDropped, keepDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
-import { onNetworkChange } from './network-change';
+import { onLinkRecovered, onNetworkChange } from './network-change';
 import { watchShellFocus } from './attention';
 import { desktopShell } from './shell-platform';
 import type { Machine, Workspace } from './workspace.svelte';
@@ -232,7 +232,8 @@ export class GroupLinks {
   #wakeOffline(coreId: string, pending: Pending, woken?: Set<string>): void {
     if (woken?.has(coreId)) return;
     if (this.#probing.has(coreId)) {
-      if (pending === 'follow') this.#follow.set(coreId, woken);
+      // Asked again without a burst (the routes changed), the repeat still counts for the return that asked first.
+      if (pending === 'follow') this.#follow.set(coreId, woken ?? this.#follow.get(coreId));
       else this.#fresh.add(coreId);
       return;
     }
@@ -303,7 +304,9 @@ export class GroupLinks {
     const moved = (): void => changed(true);
     const connection = (navigator as Navigator & { connection?: EventTarget }).connection;
     const stopNetwork = onNetworkChange(moved);
-    // Each machine's count of returns as last seen. One ready again after it lost its link says the network
+    // A machine back by itself at its first hello: the others are nudged as for a return (below), and nothing's wait is reset.
+    const stopRecovered = onLinkRecovered(() => this.workspace.resumeMachines());
+    // Each machine's count of returns as last seen. One ready again after it lost its link says the link
     // is back: every other machine waiting out its backoff tries now (`WsClient.wake`), not at its next turn.
     const seen = new WeakMap<object, number>();
     const stop = $effect.root(() => {
@@ -355,6 +358,7 @@ export class GroupLinks {
       connection?.removeEventListener('change', moved);
       document.removeEventListener('visibilitychange', shown);
       stopNetwork();
+      stopRecovered();
       stop();
       if (--this.#started === 0) {
         for (const wake of this.#wakes.values()) clearTimeout(wake);
@@ -445,13 +449,16 @@ export class GroupLinks {
     const starting: (Wanted & { upgrade?: Machine })[] = [];
     for (const coreId of Object.keys(this.states)) if (!wanted.has(coreId) && !this.#running.has(coreId)) delete this.states[coreId];
     for (const [coreId, { groupId }] of this.#routes) {
+      const witnesses = anchors.filter((anchor) => anchor.store.group?.id === groupId);
       if (wanted.has(coreId)) continue;
+      // Nobody of its group answers: out of sight, not gone. Its group and its waits stand, asleep, until one speaks for it.
+      if (witnesses.length === 0 && !isMemberDropped(groupId, coreId)) { this.#cancelWake(coreId); continue; }
       this.#routes.delete(coreId);
       this.#unreached.delete(coreId);
       this.#directMiss.delete(coreId);
       this.#cancelWake(coreId);
-      // A machine of its group that answers no longer lists it: it left, not just out of sight, and its waits go with it.
-      if (anchors.some((anchor) => anchor.store.group?.id === groupId && !anchor.store.group.cores.some((listed) => listed.coreId === coreId))) this.#forget(coreId);
+      // A machine of its group that answers no longer lists it: it left, and its waits go with it.
+      if (witnesses.some((anchor) => !anchor.store.group!.cores.some((listed) => listed.coreId === coreId))) this.#forget(coreId);
     }
     const heard = this.#hearMembers(informed, wanted);
     for (const [coreId, want] of wanted) {
@@ -464,6 +471,9 @@ export class GroupLinks {
         this.#wakeOffline(coreId, 'follow');
       }
       this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id });
+      // Back in sight before its turn: the wake put to sleep while nobody spoke for it is set again, from the same attempt.
+      const at = this.#attempts.get(coreId), since = this.#unreached.get(coreId);
+      if (at !== undefined && (since !== undefined || this.#directMiss.has(coreId)) && !this.#wakes.has(coreId) && !this.#running.has(coreId) && !this.#due(coreId)) this.#wake(coreId, at, since ?? at);
       const held = this.workspace.machines.filter((machine) => GroupLinks.coreOf(machine) === coreId);
       let existing = held.find((machine) => machine.store.connection === 'ready') ?? held[0];
       const open = [...addresses, ...relays];
