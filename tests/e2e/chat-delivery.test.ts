@@ -160,7 +160,7 @@ test('an edit that left files a Git pull and the agent both changed names them o
   await page.type(id('composer-input'), 'Fix the parser only');
   await page.click(id('composer-send'));
   await page.waitFor(`document.querySelector('${id('rewind-toast')}')?.textContent.includes('src/parser.ts')`);
-  expect(await page.text(id('rewind-toast'))).toContain('A Git operation and another edit both changed src/parser.ts');
+  expect(await page.text(id('rewind-toast'))).toContain('src/parser.ts may hold work from a Git operation');
   expect(await page.evaluate(`document.querySelector('${id('error-toast')}') === null`)).toBe(true);
   // The seed's other notices (a contact's request, a memory stop) say nothing of this rewind: dismissed before the capture.
   const others = `[...document.querySelectorAll('.toast-slot .dismiss, .notify-corner .dismiss')].filter(button => !button.closest('${id('rewind-toast')}'))`;
