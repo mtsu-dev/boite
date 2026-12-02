@@ -7,6 +7,7 @@ import { getDriver, probedModelsOf, setDriver } from '../src/drivers/index.ts';
 import { removeDir } from '../src/fs-retry.ts';
 import { catalogIdentity, launchFiles, modelSourceFiles } from '../src/providers/catalog-identity.ts';
 import { profileFor, resolveCommand } from '../src/providers/resolve.ts';
+import { forgetReleaseCatalogs, readSavedCatalog } from '../src/providers/saved-catalogs.ts';
 import { versionsSettled } from '../src/providers/versions.ts';
 import type { CoreClient } from '../src/client.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -760,6 +761,24 @@ test("another agent's list announced while this one answers, or after, leaves it
   for (let i = 0; i < 3; i++) expect(await ask(account.id)).toEqual(first);
   await settle();
   expect(reads.get(account.id)).toBe(2);
+}));
+
+test('a read under way when an update from Boite drops its lists is neither published nor saved', () => withAgent(async ({ harness, client, reads, ask, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Read across an update' });
+  const published: ModelInfo[][] = [];
+  client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models); });
+  const open = hold();
+  const answer = ask(account.id).catch(error => String(error));
+  await waitFor(() => reads.get(account.id) === 1);
+  // What updates.ts does once the updater ran: the program keeps its path and its stamp.
+  forgetReleaseCatalogs(harness.core, 'echo');
+  harness.core.bus.emit('providers.updated', harness.core.providers.list());
+  harness.core.bus.emit('providers.catalogsDropped', { providerIds: ['echo'] });
+  open();
+  expect(await answer).toMatch(/changed during discovery/);
+  await settle();
+  expect(published).toEqual([]);
+  expect(readSavedCatalog(harness.core, 'echo', account.id)).toBeNull();
 }));
 
 test('a local agent added re-reads every descriptor: only its own lists drop, and a read under way is published', async () => {

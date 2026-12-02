@@ -9,7 +9,7 @@ import { invalidParams, refused } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
 import { catalogIdentity } from './catalog-identity.ts';
 import { candidatePrograms, pendingCommandVersion, profileFor } from './resolve.ts';
-import { forgetSavedCatalog, readLegacyNativeList, readNativeList, readSavedCatalog, saveCatalog, saveNativeList, savedCatalogContext } from './saved-catalogs.ts';
+import { forgetSavedCatalog, readLegacyNativeList, releaseDropsOf, readNativeList, readSavedCatalog, saveCatalog, saveNativeList, savedCatalogContext } from './saved-catalogs.ts';
 
 /** The synthetic thread a probe process runs under, so the trace shows it like a login. */
 export function probeThreadId(providerId: ProviderId, accountId: AccountId): ThreadId {
@@ -404,9 +404,12 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // program or configuration is caught by its identity instead.
       let descriptor = descriptorAt(providerId);
       let proxyAt = proxyRevision;
+      // An update from Boite keeps the descriptor and may keep every stamp: a read started before it describes the old release.
+      let releaseAt = releaseDropsOf(core, providerId);
       const sameSetup = () => sameDescriptor(descriptor, descriptorAt(providerId)) && core.providers.enabled(providerId)
         && proxyRevision === proxyAt && accountRevision(params.accountId) === startedAtAccount;
-      const isCurrent = () => (revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount) || sameSetup();
+      const isCurrent = () => releaseDropsOf(core, providerId) === releaseAt
+        && ((revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount) || sameSetup());
       const outdated = () => !isCurrent();
       let identity: string | null = null;
       // A request for one model that reads the agent after a change, before it
@@ -429,6 +432,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
           startedAtAccount = accountRevision(params.accountId);
           descriptor = descriptorAt(providerId);
           proxyAt = proxyRevision;
+          releaseAt = releaseDropsOf(core, providerId);
         } else {
           if (outdated()) throw refused('the provider or account changed during discovery; refresh models');
           startedAtRevision = revision;
