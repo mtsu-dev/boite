@@ -8,6 +8,7 @@ import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
 import { resolveLatestInstall } from '../src/providers/install-latest.ts';
+import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -363,8 +364,14 @@ describe('managed installs', () => {
     expect((await client.call('accounts.list', {})).filter(account => account.providerId === 'managed').length).toBe(1);
     expect(new Uint8Array(await Bun.file(agentDir('current', EXE_PATH)).arrayBuffer())).toEqual(EXE);
     expect((await client.call('providers.list', {})).loaded.find(provider => provider.id === 'managed')?.available).toBe(true);
+    // What it listed goes with it: the core forgets its lists, saved ones included, and tells every client.
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'installed-model', name: 'Installed', default: true }], probedAt: Date.now() });
+    const dropped = client.next('providers.catalogsDropped', event => event.providerIds.includes('managed'), 5000);
     await client.call('providers.uninstall', { providerId: 'managed' });
     expect(existsSync(agentDir('current', EXE_PATH))).toBe(false);
+    await dropped;
+    expect(readSavedCatalog(harness.core, 'managed', account.id)).toBeNull();
   });
 
   test('a gzipped tar installs its listed members, a pax long name included, and nothing else', async () => {

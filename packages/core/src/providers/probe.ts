@@ -421,8 +421,9 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         && ((revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount) || sameSetup());
       const outdated = () => !isCurrent();
       outdatedReads.set(request, outdated);
-      // What an outdated read left with the driver describes a setup gone: the read behind it in the lane starts the agent again.
-      const forgetOutdated = () => { if (outdated()) discardProbes(protocol, providerId, accountId); };
+      // What a read across a drop left with the driver describes the lists dropped: the read behind it in the lane starts the agent again.
+      // Any other change keeps the driver's list, which a sign-in may have just left there.
+      const forgetOutdated = () => { if (catalogDropsOf(core, providerId) !== dropsAt) discardProbes(protocol, providerId, accountId); };
       let identity: string | null = null;
       // A request for one model that reads the agent after a change, before it
       // or while it answered, reads its whole list: that read stands for the

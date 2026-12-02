@@ -109,9 +109,11 @@ export function countCatalogDrop(core: Core, providerId: ProviderId): void {
 }
 
 /**
- * Every list of one provider a new release outdates: what its driver holds,
- * and what was saved, native parts included, since an update run from Boite
- * keeps the program's path and the saved key would take the old list back.
+ * Every list of one provider a new release, or its removal, outdates: what its
+ * driver holds, and what was saved, native parts included, since an update run
+ * from Boite keeps the program's path and the saved key would take the old
+ * list back. Clients hear it at once, before the program is read again, so no
+ * look meanwhile answers the old list and no list read since is dropped late.
  */
 export function forgetReleaseCatalogs(core: Core, providerId: ProviderId): void {
   countCatalogDrop(core, providerId);
@@ -121,6 +123,7 @@ export function forgetReleaseCatalogs(core: Core, providerId: ProviderId): void 
   const forget = core.journal.db.query('DELETE FROM settings WHERE key GLOB ?');
   forget.run(`${PREFIX}[[]${id},*`);
   forget.run(`${PREFIX}native:[[]${id},*`);
+  core.bus.emit('providers.catalogsDropped', { providerIds: [providerId] });
 }
 
 /**

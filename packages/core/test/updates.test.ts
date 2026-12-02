@@ -395,9 +395,10 @@ describe('harness updates', () => {
     expect(started.state).toBe('updating');
     expect(only(await changed)).toMatchObject({ current: '1.2.0', latest: '1.2.0', pending: false, message: null });
     expect(readFileSync(state, 'utf8')).toBe('1.2.0');
-    // The update dropped the agent's model lists: every client drops them too, after the list.
-    await waitFor(() => heard.includes('dropped update-fake'));
-    expect(heard).toEqual(['updated', 'dropped update-fake']);
+    // The update dropped the agent's model lists: every client drops them too, as
+    // soon as the core does, so no look answers the old list while the new release is read.
+    await waitFor(() => heard.includes('updated'));
+    expect(heard).toEqual(['dropped update-fake', 'updated']);
     // The list the old release saved goes with the others: no look or model check takes it back while the new one is read.
     expect(readSavedCatalog(harness!.core, 'update-fake', account.id)).toBeNull();
     expect(readSavedCatalog(harness!.core, 'echo', echo.id)?.models.map(model => model.id)).toEqual(['echo-kept']);

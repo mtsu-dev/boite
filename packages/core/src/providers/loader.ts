@@ -35,6 +35,7 @@ import vibeShipped from './shipped/vibe.json';
 import echoShipped from './shipped/echo.json';
 import { detectionLogger, installLogger } from './install-log.ts';
 import { registerLocalCommands } from './local-command.ts';
+import { forgetReleaseCatalogs } from './saved-catalogs.ts';
 import { homePath } from '../paths.ts';
 import { ISOLATION_DEFAULTS, variableHome } from '../profile-share.ts';
 import { addSessionFilePaths, below, providerLoginHome, providerSessionFiles } from './session-paths.ts';
@@ -635,9 +636,12 @@ export function registerProviderMethods(core: Core): void {
   core.router.register('providers.installCancel', (params) =>
     core.providers.installs.cancel(params.providerId, params.operationId),
   );
-  core.router.register('providers.uninstall', (params) => {
+  core.router.register('providers.uninstall', async (params) => {
     const provider = core.providers.require(params.providerId);
-    return core.providers.installs.uninstall(provider.id, core.providers.installBlock(provider.id));
+    const state = await core.providers.installs.uninstall(provider.id, core.providers.installBlock(provider.id));
+    // The descriptor stays as it was: only this says the lists it read went with the program.
+    forgetReleaseCatalogs(core, provider.id);
+    return state;
   });
   core.router.register('providers.setEnabled', async (params) => {
     const provider = core.providers.require(params.providerId);

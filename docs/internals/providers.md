@@ -1352,15 +1352,18 @@ dropped reach every client as `providers.catalogsDropped`, after the
 `providers.updated` that caused it: a client drops the same lists, keeps the
 others' and their confirmation, and its picker keeps asking the core about an
 agent whose list stands. An update run from Boite leaves the descriptor as
-it was but drops the agent's lists itself: it sends the same event after its
-`providers.updated`, and the core forgets what that agent answered and the
-lists it saved, since the program keeps its path and the saved key would take
-the old release's list back. A read of an agent under way when its lists were
+it was but drops the agent's lists itself, and so does uninstalling an agent
+Boite installed. The core forgets what that agent answered and the lists it
+saved, since the program keeps its path and the saved key would take the old
+release's list back, and sends the same event at once, before the program is
+read again: no look answers the old list meanwhile, and no list read since is
+dropped late. A read of an agent under way when its lists were
 dropped, by an update or by its switch turned off and on again, is outdated
 even when the setup came back as it was: it is neither published nor saved.
-Any read the core outdated, by such a drop, the account or the descriptors,
-leaves nothing with the driver, and a look asked after the change joins no such
-read: it waits behind it in the account's lane and starts the agent again.
+A read across such a drop leaves nothing with the driver; a read the account
+or the descriptors outdated leaves the driver's list, which a sign-in may have
+just put there. A look asked after any of these changes joins no outdated read:
+it waits behind it in the account's lane and reads again.
 Before a read starts, it waits for a version read of the program under way,
 twice per program at most, so a program replaced while its version was read
 is read again rather than failing the request. A read or a draft's model check under way in a client

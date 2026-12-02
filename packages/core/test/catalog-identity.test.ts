@@ -797,12 +797,25 @@ test('a read under way when an update from Boite drops its lists is neither publ
   // What updates.ts does once the updater ran: the program keeps its path and its stamp.
   forgetReleaseCatalogs(harness.core, 'echo');
   harness.core.bus.emit('providers.updated', harness.core.providers.list());
-  harness.core.bus.emit('providers.catalogsDropped', { providerIds: ['echo'] });
   open();
   expect(await answer).toMatch(/changed during discovery/);
   await settle();
   expect(published).toEqual([]);
   expect(readSavedCatalog(harness.core, 'echo', account.id)).toBeNull();
+}));
+
+test('a read the account outdated and that fails leaves the list a sign-in left meanwhile', () => withAgent(async ({ harness, client, reads, ask, hold, fail, seed }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Signed in again while read' });
+  const open = hold();
+  const answer = ask(account.id).then(() => 'answered', () => 'refused');
+  await waitFor(() => reads.get(account.id) === 1);
+  // A sign-in changes the account and leaves its own list with the driver, as ACP's login does.
+  await client.call('accounts.rename', { accountId: account.id, label: 'Signed in again' });
+  seed(account.id, second);
+  fail(true);
+  open();
+  expect(await answer).toBe('refused');
+  expect(probedModelsOf(harness.core.providers.require('echo').protocol, 'echo', account.id)).toEqual(second);
 }));
 
 test('a read under way when its agent is switched off and on again is neither published nor saved', () => withAgent(async ({ harness, client, reads, ask, hold }) => {
@@ -824,7 +837,7 @@ test('a read under way when its agent is switched off and on again is neither pu
   expect(await ask(account.id)).toEqual(second);
 }));
 
-test.each([['an update from Boite dropped the lists', 'update'], ['the account was renamed', 'rename']] as const)('a look asked once %s reads again, not joined to the read that outdated', (_how, change) => withAgent(async ({ harness, client, reads, ask, hold }) => {
+test.each([['an update from Boite dropped the lists', 'update', second, 2], ['the account was renamed', 'rename', first, 1]] as const)('a look asked once %s reads again, not joined to the read that outdated', (_how, change, listed, read) => withAgent(async ({ harness, client, reads, ask, hold }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Look after an update' });
   const open = hold();
   const outdated = ask(account.id).catch(error => String(error));
@@ -833,16 +846,16 @@ test.each([['an update from Boite dropped the lists', 'update'], ['the account w
   else {
     forgetReleaseCatalogs(harness.core, 'echo');
     harness.core.bus.emit('providers.updated', harness.core.providers.list());
-    harness.core.bus.emit('providers.catalogsDropped', { providerIds: ['echo'] });
   }
   // A second client asks once it heard the change, while the old read still runs.
   const after = ask(account.id).catch(error => String(error));
   await settle();
   open();
   expect(await outdated).toMatch(/changed during discovery/);
-  // Neither joined to the old read nor answered what it left with the driver.
-  expect(await after).toEqual(second);
-  expect(reads.get(account.id)).toBe(2);
+  // Not joined to the old read. A drop also forgets what that read left with the
+  // driver, so the agent starts again; a renamed account keeps its agent's list.
+  expect(await after).toEqual(listed);
+  expect(reads.get(account.id)).toBe(read);
 }));
 
 test('a local agent added re-reads every descriptor: only its own lists drop, and a read under way is published', async () => {
