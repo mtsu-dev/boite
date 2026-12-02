@@ -782,7 +782,8 @@ export class Connection {
       else void threadRead.leftRows.then(complete => {
         if (!current()) return;
         if (complete) this.#caughtUp.listed();
-        else void this.#loadThreads(client, generation, epoch, null);
+        // After this read ends, or the retry would join it.
+        else void promise.finally(() => { if (current()) void this.#loadThreads(client, generation, epoch, null); });
       });
       const read = reopened && s.openThread?.unread === false ? s.threads.find(t => t.id === s.openThread?.id) : undefined;
       if (read) read.unread = false;

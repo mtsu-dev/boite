@@ -3,6 +3,7 @@ import { RpcErrorCode } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
+import { SnapshotRead } from './snapshot-reads';
 
 let client: FakeClient;
 let store: Store;
@@ -246,4 +247,41 @@ test('leaving Settings opened during a reconnect reads the conversation its rere
   store.showChat();
   await vi.waitFor(() => expect(store.caughtUp).toBe(true));
   expect(store.openThread?.id).toBe('t-trace');
+});
+
+test('a press given up as the reconnect list lands still has the list read again', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  client.drop();
+  await client.elsewhere('threads.pin', { threadId: 't-descriptors', pinned: true });
+  let giveUp: (() => void) | null = null;
+  let answerList: (() => void) | null = null;
+  const lists: string[] = [];
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: unknown) => {
+    const answer = call(method as never, params as never);
+    if (method === 'threads.list' || method === 'threads.listChanges') {
+      lists.push(method);
+      if (lists.length === 1) return new Promise(resolve => { answerList = () => resolve(answer); });
+    }
+    return answer;
+  }) as typeof client.call);
+  // The press is given up right as the list lands, before that read has ended.
+  const apply = SnapshotRead.prototype.apply;
+  vi.spyOn(SnapshotRead.prototype, 'apply').mockImplementation(function (this: SnapshotRead<{ id: string }>, fresh, held) {
+    const rows = apply.call(this, fresh, held);
+    if (this.scope === 'all' && giveUp && fresh.some(row => row.id === 't-descriptors')) { const release = giveUp; giveUp = null; release(); }
+    return rows;
+  });
+  await client.restore();
+  await vi.waitFor(() => expect(answerList).not.toBeNull());
+  // A press on the row starts before the list answers.
+  giveUp = store.preload('t-descriptors');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  answerList!();
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  expect(lists.length).toBe(2);
+  expect(store.threads.find(t => t.id === 't-descriptors')?.pinned).toBe(true);
 });
