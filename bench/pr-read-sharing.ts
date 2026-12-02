@@ -12,7 +12,8 @@
 // and watches it 20 s to 4 min later; a third conversation watches it 1 to
 // 8 min in (drawn from the seed); two other conversations of the repository
 // sit in the sidebar; a desktop and a phone poll the badges like the UI does
-// (60 s, 15 s while a turn runs). The user refreshes the parent's links by
+// (60 s, 15 s while a turn runs). Each woken agent answers within the
+// second, so a run repeats exactly. The user refreshes the parent's links by
 // hand, then merges. Each session runs once as is and once with a core
 // restart at 30 min, like an update. The report ends with the wakes each
 // watching thread got and how long after the GitHub event they were queued.
@@ -210,6 +211,7 @@ async function session(seed: number, restart: boolean): Promise<Session> {
   ];
   // The UI's badge polling: every row each minute on the desktop, the open thread on the phone, every 15 s for a thread at work.
   const busy = (thread: ThreadId) => harness.core.threads.isBusy(thread);
+  const working = (thread: ThreadId) => harness.core.journal.listTurns(thread).some(turn => turn.finishedAt === null);
   const poll = (client: typeof desktop, thread: ThreadId) => client.call('threads.pullRequest', { threadId: thread }).catch(() => undefined);
   for (let elapsed = 0; elapsed <= END; elapsed += SECOND) {
     advance(start + elapsed - Date.now());
@@ -219,6 +221,9 @@ async function session(seed: number, restart: boolean): Promise<Session> {
     else if (second % 15 === 7) await Promise.all(threads.filter(busy).map(thread => poll(desktop, thread)));
     if (second % 60 === 33) await poll(phone, parent);
     await harness.core.pullRequestWatches.pass();
+    // Each agent answers its wake within the second: how long an echo turn takes
+    // in real time must not decide which events share a wake.
+    for (let waited = 0; waited < 5_000 && threads.some(working); waited += 2) await Bun.sleep(2);
   }
   // Each wake of a watching thread, timed from the latest GitHub event it could report.
   const events = [1, 4, 7, 8, 9, 15, 16, 21, 22, 41, 50].map(minute => start + minute * MINUTE);

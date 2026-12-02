@@ -14,8 +14,11 @@ threads watch one pull request: the agent that opened it at 0, its parent
 repository sit in the sidebar. A desktop polls every badge each minute (every
 15 s for a thread at work) and a phone polls the parent's. GitHub runs checks,
 posts a bot walkthrough and review, takes a new head, gets a human approval,
-and the user refreshes the parent's links by hand, then merges. Every
-`gh` launch shares the core's one login, so the account is constant.
+and the user refreshes the parent's links by hand, then merges. Each woken
+agent answers within the same second, so how long an echo turn takes in real
+time does not decide which events share a wake: three runs of each variant
+gave identical counts. Every `gh` launch shares the core's one login, so the
+account is constant.
 
 Two launches are equivalent when they make the same request. A launch counts
 as reusable within W when an equivalent one started less than W before it.
@@ -24,42 +27,46 @@ as reusable within W when an equivalent one started less than W before it.
 
 | Read | Launches | Equivalent < 1 s | < 15 s | < 30 s | < 60 s |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Watch fingerprint | 1639 | 0 | 734 (45%) | 1235 (75%) | 1615 (99%) |
-| Watch detail | 307 | 0 | 106 (35%) | 189 (62%) | 229 (75%) |
-| Watch remarks, each of 3 lists | 176 | 0 | 50 (28%) | 88 (50%) | 103 (59%) |
-| Who merged | 30 | 0 | 12 (40%) | 20 (67%) | 20 (67%) |
-| Repository page (badges, links, proofs) | 2010 | 0 | 0 | 1899 (94%) | 2000 (100%) |
+| Watch fingerprint | 1613 | 0 | 789 (49%) | 1139 (71%) | 1589 (99%) |
+| Watch detail | 307 | 0 | 123 (40%) | 183 (60%) | 222 (72%) |
+| Watch remarks, each of 3 lists | 176 | 0 | 62 (35%) | 90 (51%) | 103 (59%) |
+| Who merged | 30 | 0 | 14 (47%) | 18 (60%) | 20 (67%) |
+| Repository page (badges, links, proofs) | 1101 | 0 | 0 | 543 (49%) | 1091 (99%) |
 | `gh pr view` (refresh, proof) | 10 | 0 | 0 | 0 | 0 |
 | Base rules, branch protection | 50 each | 0 | 0 | 0 | 0 |
-| All `gh` reads | 4624 | 0 | 1002 (22%) | 3607 (78%) | 4173 (90%) |
+| All `gh` reads | 3689 | 0 | 1112 (30%) | 2153 (58%) | 3231 (88%) |
 
-With the restart at 30 min: 4539 reads, 1240 (27%) equivalent within 15 s,
-fingerprints 904 of 1644 (55%).
+With the restart at 30 min: 3744 reads, 1304 (35%) equivalent within 15 s,
+fingerprints 931 of 1638 (57%).
 
 Every equivalent read within 15 s comes from the watches: staggered watches of
 one pull request share nothing across passes. The repository page is already
 shared for 15 s (repeats start at that age), and `gh pr view` runs only on
-the manual refresh and the merge proof. Repository page counts move by about
-5% from one run to the next, since badge polling follows which threads are at
-work; the watch reads do not.
+the manual refresh and the merge proof.
 
 ## After: watches share reads across passes
 
 | Read | Launches | Equivalent < 15 s | < 60 s |
 | --- | ---: | ---: | ---: |
-| Watch fingerprint | 587 (-64%) | 39 (7%) | 97 (17%) |
-| Watch detail | 132 (-57%) | 5 (4%) | 25 (19%) |
+| Watch fingerprint | 575 (-64%) | 17 (3%) | 90 (16%) |
+| Watch detail | 129 (-58%) | 5 (4%) | 18 (14%) |
 | Watch remarks, each of 3 lists | 80 (-55%) | 1 (1%) | 5 (6%) |
 | Who merged | 10 (-67%) | 0 | 0 |
-| Repository page | 1985 | 0 | 1975 (99%) |
-| All `gh` reads | 3064 (-34%) | 47 (2%) | 2112 (69%) |
+| Repository page | 1101 | 0 | 1091 (99%) |
+| All `gh` reads | 2165 (-41%) | 25 (1%) | 1214 (56%) |
 
-With the restart: 2963 reads (-35%), fingerprints 589. The fingerprints that
+With the restart: 2182 reads (-42%), fingerprints 582. The fingerprints that
 still repeat within 15 s include a new watch's first read, which never takes
 an earlier one, and the read that ends a burst, which takes only one begun
 after the burst was over.
 
-Delivery did not change. Wakes over the 10 sessions: agent 50, parent 50,
-third thread 49 or 50 from one run to the next, before and after alike (two
-runs of each). Median delay from a GitHub event to the wake: 59 s before,
-63 s after; 82 s before and 46 s after with the restart.
+## What each thread was told
+
+Every thread of every session received the same news items before and after
+(712 items over 60 thread sessions, compared by the lines of each wake). Wakes
+group them differently: agent 70 to 72, parent 74 to 72, third thread 66 to
+67. An item reached its thread 4.4 s later on average, the same time at the
+median, between 54 s earlier and 58 s later: a watch may take a read another
+watch began up to an interval before its own was due. Median delay from a
+GitHub event to the wake: 39 s before, 43 s after (42 s with the restart);
+the longest is 79 s in both.

@@ -1001,6 +1001,93 @@ test('a policy that turns pull requests off stops watches from using reads they 
   expect([watches.of(first)[0]?.seen?.checks.failed ?? 0, wakes(first).length]).toEqual([0, 0]);
 });
 
+test('a detail read begun in the same millisecond as a later fingerprint does not stand in for it', async () => {
+  const { owner, threadId, github, drive } = await watchedThread();
+  github.runs = [{ name: 'test' }];
+  await owner.call('threads.watchPullRequest', { threadId });
+  github.queue = 1;
+  // One frozen millisecond for both passes: only the order the reads began tells them apart.
+  await pinned(Date.now() + 1_000, async () => {
+    await drive();
+    github.queue = null;
+    github.calls = [];
+    await drive();
+  });
+  await settled(threadId);
+  expect(github.calls.filter(call => call === 'detail')).toHaveLength(1);
+  expect(wakes(threadId)).toHaveLength(1);
+});
+
+test('a read another pass still waits on is not joined, so its failure stays with that pass', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let gated = false;
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    if (!gated && args.some(arg => arg.startsWith('query=') && !arg.includes('viewer') && !arg.includes('mergedBy'))) {
+      gated = true;
+      github.calls.push('fingerprint');
+      await gate;
+      throw new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)');
+    }
+    return answer(github, args);
+  });
+  github.calls = [];
+  await pinned(start + 60_000, async () => {
+    // The second watch's first read hangs, then fails; a pass begins while it waits.
+    const watching = owner.call('threads.watchPullRequest', { threadId: second }).catch((error: unknown) => error);
+    for (let i = 0; i < 200 && !gated; i++) await Bun.sleep(5);
+    const passing = watches.pass();
+    await Bun.sleep(20);
+    release();
+    await passing;
+    await watching;
+  });
+  expect(github.calls.filter(call => call === 'fingerprint')).toHaveLength(2);
+  expect(watches.of(first)[0]?.seen).not.toBeNull();
+});
+
+test('a shared read older than the last check of a link does not overwrite it', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  const core = harness!.core;
+  core.journal.setSetting(`linked-pull-requests:${second}`, core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  github.runs = [{ name: 'test' }];
+  await pinned(start + 20_000, () => owner.call('threads.watchPullRequest', { threadId: second }));
+  // The user's refresh found it merged at 50 s; the first watch then takes the second's read from 20 s.
+  const links = core.journal.getSetting(`linked-pull-requests:${first}`) as { state: string; checkedAt: number }[];
+  core.journal.setSetting(`linked-pull-requests:${first}`, links.map(link => ({ ...link, state: 'MERGED', checkedAt: start + 50_000 })));
+  github.calls = [];
+  await pinned(start + 60_000, () => watches.pass());
+  expect(github.calls).toEqual([]);
+  expect(core.linkedPullRequests.saved(first)[0]?.state).toBe('MERGED');
+});
+
+test('a watch late in a slow pass does not take a read the pass began more than an interval ago', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: second }));
+  // Past both first reads, each gh launch takes 70 s: the first watch's read is 70 s old when the second's turn comes.
+  let clock = start + 61_000;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    clock += 70_000;
+    return answer(github, args);
+  });
+  github.calls = [];
+  try { await watches.pass(); } finally { now.mockRestore(); }
+  expect(github.calls.filter(call => call === 'fingerprint')).toHaveLength(2);
+});
+
 test('Stop ends every watch of the thread, and the refusals name what is wrong', async () => {
   const { owner, threadId, github } = await watchedThread();
   expect(await thrown(owner.call('threads.watchPullRequest', { threadId, url: '8' }))).toThrow('no linked pull request is #8');

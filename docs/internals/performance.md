@@ -1231,8 +1231,9 @@ threads watch one pull request, the UI polls its badges and the user
 refreshes and merges, and counts every `gh` launch by read type with how many
 repeat an equivalent read made shortly before. The
 [2026-12-02 run](../../bench/results/2026-12-02-pr-read-sharing.md) found
-22% of all reads repeated within 15 s, all of them watch reads, and measured
-34% fewer reads once watches shared them across passes, with the same wakes.
+30% of all reads repeated within 15 s, all of them watch reads, and measured
+41% fewer reads once watches shared them across passes, with every thread told
+the same news.
 
 ## Core startup
 

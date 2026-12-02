@@ -52,6 +52,28 @@ test('a linked PR stored as merged is read again only when the user refreshes', 
   } finally { clock.mockRestore(); }
 });
 
+test('a watch that read a merge keeps it over a refresh that began before and answered after', async () => {
+  const owner = await harness.connect(), { threadId } = await echoThread(harness, owner);
+  harness.core.journal.setSetting(`linked-pull-requests:${threadId}`, [{ ...pr(1), checkedAt: 100 }]);
+  const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+  const links = new LinkedPullRequests(harness.core, async () => {
+    // GitHub answered OPEN to the refresh, which is stamped when the answer lands.
+    asked.resolve();
+    await answer.promise;
+    return { ...pr(1), checkedAt: 300 };
+  });
+  const refresh = links.list(threadId, true);
+  await asked.promise;
+  const observed = links.observe(threadId, pr(1).url, 'MERGED', undefined, 200);
+  answer.resolve();
+  await refresh;
+  await observed;
+  expect(links.saved(threadId)[0]).toMatchObject({ state: 'MERGED', checkedAt: 300 });
+  // A read older than that check changes nothing else.
+  await links.observe(threadId, pr(1).url, 'OPEN', undefined, 250);
+  expect(links.saved(threadId)[0]?.state).toBe('MERGED');
+});
+
 test('dependency ordering separates repositories, forks and ambiguous branch names and terminates on cycles', () => {
   expect(orderPullRequests([pr(3, 'feature-2'), pr(1), pr(2, 'feature-1')]).map(p => p.number)).toEqual([1, 2, 3]);
   expect(orderPullRequests([pr(2, 'feature-1'), { ...pr(1), headRepository: 'fork/repo' }]).map(p => p.number)).toEqual([2, 1]);

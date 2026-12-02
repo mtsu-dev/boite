@@ -117,18 +117,23 @@ export class LinkedPullRequests {
       return this.save(threadId, updated);
     });
   }
-  /** A watch already read this state from GitHub. All surfaces share that answer. */
-  observe(threadId: string, url: string, state: LinkedPullRequest['state'], head?: Pick<LinkedPullRequest, 'head' | 'headRepository'>): Promise<LinkedPullRequest[]> {
+  /**
+   * A watch already read this state from GitHub, in a read begun at `readAt`.
+   * All surfaces share that answer, unless the link was checked since: a
+   * merge always counts, since nothing undoes it, and a check never moves back.
+   */
+  observe(threadId: string, url: string, state: LinkedPullRequest['state'], head?: Pick<LinkedPullRequest, 'head' | 'headRepository'>, readAt = Date.now()): Promise<LinkedPullRequest[]> {
     return this.serialize(threadId, async () => {
       const list = this.stored(threadId);
       const key = url.toLowerCase();
       // A head GitHub renamed moves the branch the link claims; an empty answer changes nothing.
       const moved = (pr: LinkedPullRequest) => (head?.head ? pr.head !== head.head : false) || (head?.headRepository ? pr.headRepository !== head.headRepository : false);
-      if (!list.some(pr => pr.url.toLowerCase() === key && (pr.state !== state || pr.error || moved(pr)))) return list;
+      const ours = (pr: LinkedPullRequest) => pr.url.toLowerCase() === key && (state === 'MERGED' || (pr.checkedAt ?? 0) <= readAt);
+      if (!list.some(pr => ours(pr) && (pr.state !== state || pr.error || moved(pr)))) return list;
       return this.save(threadId, list.map(pr => {
-        if (pr.url.toLowerCase() !== key) return pr;
+        if (!ours(pr)) return pr;
         const { error: _error, ...known } = pr;
-        return { ...known, state, ...(head?.head ? { head: head.head } : {}), ...(head?.headRepository ? { headRepository: head.headRepository } : {}), checkedAt: Date.now() };
+        return { ...known, state, ...(head?.head ? { head: head.head } : {}), ...(head?.headRepository ? { headRepository: head.headRepository } : {}), checkedAt: Math.max(pr.checkedAt ?? 0, readAt) };
       }));
     });
   }
