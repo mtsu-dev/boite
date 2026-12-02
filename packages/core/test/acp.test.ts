@@ -1741,6 +1741,14 @@ describe('acp driver', () => {
     expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: 400 });
   });
 
+  test('readings that name no window keep the last window the agent named', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[usage]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ window: 200 });
+    await runTurn(client, threadId, '[usage-nosize] [usage-nosize]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: 200 });
+  });
+
   test('a compaction just after a failed prompt is not undone when that turn settles', async () => {
     const { client, threadId } = await startThread();
     const { finished } = await startTurn(client, threadId, '[fail-compact]', 20000);

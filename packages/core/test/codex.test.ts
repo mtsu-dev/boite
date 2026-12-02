@@ -1022,6 +1022,20 @@ describe('codex driver', () => {
     client.close();
   });
 
+  test('token info Codex sends again after an uncounted compaction does not bring the old count back', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await compacted).status).toBe('done');
+    const gauge = recordReadings(client, threadId);
+    expect((await (await startTurn(client, threadId, '[replay-last]')).finished).status).toBe('done');
+    expect(gauge).not.toContain(95000);
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 0, pending: true });
+    client.close();
+  });
+
   test('a second recount in the same compaction is the size it names', async () => {
     process.env['CODEX_FAKE_COMPACT'] = 'recount-twice';
     const { client, threadId } = await startThread();

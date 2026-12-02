@@ -35,11 +35,13 @@ import { join } from 'node:path';
 import { instructionsOf } from './history.ts';
 import { codexReplay, replayPause } from './replay.ts';
 
-const DIRECTIVE = /\[(agents|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut)\]/g;
+/** The last token info a compaction sent, which `replay-last` sends again. */
+let lastTokenUsage: Record<string, unknown> | null = null;
+const DIRECTIVE = /\[(agents|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut|replay-last)\]/g;
 const CHUNKS = 3;
 
 type Directive =
-  | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
+  | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'replay-last' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
   | 'elicit' | 'elicit-url' | 'permissions' | 'time' | 'hook-block' | 'agents' | 'limits' | 'flood' | 'cut';
 
 let threadCounter = 0;
@@ -590,6 +592,10 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         notify('item/completed', { item: commandItem(itemId, 'completed', 'flood done'), threadId, turnId, completedAtMs: Date.now() });
         break;
       }
+      case 'replay-last':
+        // Codex sends its token info again (with a rate-limit update): the last reading under this turn, no request billed.
+        if (lastTokenUsage) notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: lastTokenUsage });
+        break;
       case 'partial-usage':
       case 'late-context': {
         if (directive === 'partial-usage') {
@@ -858,7 +864,8 @@ function handle(method: string, raw: unknown): unknown {
         const before = { inputTokens: 90000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 95000 };
         notify('turn/started', { threadId, turn: turnRecord(compactId, 'inProgress') });
         const beforeTurn = mode === 'billed-zero-new-turn' ? 'codex-fake-earlier' : compactId;
-        if (mode !== 'cold') notify('thread/tokenUsage/updated', { threadId, turnId: beforeTurn, tokenUsage: { modelContextWindow: 200000, total: before, last: before } });
+        lastTokenUsage = { modelContextWindow: 200000, total: before, last: before };
+        if (mode !== 'cold') notify('thread/tokenUsage/updated', { threadId, turnId: beforeTurn, tokenUsage: lastTokenUsage });
         notify('item/started', { threadId, turnId: compactId, item });
         if (mode === 'summary' || mode === 'cold') {
           const summary = { inputTokens: 95000, cachedInputTokens: 0, outputTokens: 3000, totalTokens: 98000 };

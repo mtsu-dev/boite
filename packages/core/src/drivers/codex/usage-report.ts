@@ -87,9 +87,11 @@ export class CodexUsageReports {
    * still bills that turn, but measured the old conversation: the meter skips it.
    */
   update(params: Record<string, unknown>, current: CodexTurn | null): Omit<ContextUse, 'at'> | null {
-    const { use, startedAt, recount } = this.#read(params, current);
+    const { use, startedAt, recount, repeated } = this.#read(params, current);
     if (!use) return null;
     if (startedAt !== null && this.#cutAt !== null && startedAt < this.#cutAt) return null;
+    // Token info sent again billed no request: after a cut Codex did not count, its `last` is the old conversation's.
+    if (repeated && !recount && this.#lastReading === null) return null;
     if (current?.compaction) {
       // The summary request is billed above but measured the old context: the meter skips it.
       if (!recount) return null;
@@ -106,9 +108,9 @@ export class CodexUsageReports {
    * request. A zero-shaped notification that billed one, sent again with
    * the same total and estimate, is still not a recount.
    */
-  #read(params: Record<string, unknown>, current: CodexTurn | null): { use: Omit<ContextUse, 'at'> | null; startedAt: number | null; recount: boolean } {
+  #read(params: Record<string, unknown>, current: CodexTurn | null): { use: Omit<ContextUse, 'at'> | null; startedAt: number | null; recount: boolean; repeated: boolean } {
     const usage = params['tokenUsage'] as { total?: CodexTokenUsage; last?: CodexTokenUsage; modelContextWindow?: number } | undefined;
-    if (!usage?.last) return { use: null, startedAt: null, recount: false };
+    if (!usage?.last) return { use: null, startedAt: null, recount: false, repeated: false };
     const { last, total } = usage;
     const turnId = typeof params['turnId'] === 'string' ? params['turnId'] : null;
     const turn = turnId !== null && turnId === current?.turnId ? current : null;
@@ -117,6 +119,7 @@ export class CodexUsageReports {
     const cumulative = total ? countsOf(total) : null;
     // A total that moved since the last notification billed a request; with nothing to compare, the shape alone tells.
     const billed = cumulative !== null && this.#previousTotal !== null && !sameCounts(this.#previousTotal, cumulative);
+    const unchanged = cumulative !== null && this.#previousTotal !== null && !billed;
     const estimate = last.totalTokens ?? 0;
     if (recountShape(last) && billed && cumulative) this.#billedZero = { total: cumulative, estimate };
     const repeated = cumulative !== null && this.#billedZero !== null && this.#billedZero.estimate === estimate && sameCounts(this.#billedZero.total, cumulative);
@@ -141,6 +144,6 @@ export class CodexUsageReports {
       ? { input: last.inputTokens - cache, cache, output: last.outputTokens } : undefined;
     const tokens = last.totalTokens ?? (breakdown ? breakdown.input + cache + breakdown.output : null);
     const startedAt = finished?.startedAt ?? null;
-    return { use: tokens === null ? null : { tokens, window: usage.modelContextWindow ?? null, ...(breakdown ? { breakdown } : {}) }, startedAt, recount };
+    return { use: tokens === null ? null : { tokens, window: usage.modelContextWindow ?? null, ...(breakdown ? { breakdown } : {}) }, startedAt, recount, repeated: unchanged };
   }
 }

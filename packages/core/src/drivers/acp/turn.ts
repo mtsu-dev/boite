@@ -255,7 +255,7 @@ export class AcpTurn extends TurnParts {
    */
   noteContext(used: number, size: number): void {
     if (!Number.isFinite(used) || used < 0) return;
-    this.contextUse = { tokens: used, window: Number.isFinite(size) && size > 0 ? size : this.#compactedWindow ?? this.#knownWindow ?? null };
+    this.contextUse = { tokens: used, window: Number.isFinite(size) && size > 0 ? size : this.#lastWindow() };
     if (this.#compactedWindow === undefined) return;
     this.#compactedWindow = undefined;
     this.ctx.context(this.contextUse);
@@ -271,6 +271,11 @@ export class AcpTurn extends TurnParts {
     this.#knownWindow = between.window;
     // The latest window wins over the one the turn was created with.
     if (between.pending || this.#compactedWindow !== undefined) this.#compactedWindow = between.window;
+  }
+
+  /** The last window known, for a reading that names none: the agent keeps its window until it names another. */
+  #lastWindow(): number | null {
+    return this.#compactedWindow ?? this.contextUse?.window ?? this.#knownWindow ?? this.ctx.thread.context?.window ?? null;
   }
 
   /** The meter as this turn left it, for a compaction or a reading the agent sends once no turn runs. */
