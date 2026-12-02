@@ -1928,8 +1928,10 @@ letters of the French catalogue are escaped too, which grows the raw bundle
 2026-12-02, base `2c6644ec8` and the same commit with this change, one run of
 each bundle in turn: six pairs on Linux x64 in chrome-headless-shell, five on
 an Android 16 emulator (x86_64, 2.4 GB) in Chrome 133 with low-end mode on,
-where each phase is a fresh page measured 25 s after it loads, once its
-traffic shows it listed or asked for the conversation (the bench says why). Script text is what the page fetched, at the width the engine stores
+where each phase is a fresh page measured 25 s after it loads (the bench says
+why). Since these runs, the bench also refuses to measure such a page unless
+its traffic shows it listed the conversation, and for `open` that the core
+answered its opening. Script text is what the page fetched, at the width the engine stores
 it; parkable is Blink's own count; private is the renderer's Private_Clean +
 Private_Dirty, median:
 

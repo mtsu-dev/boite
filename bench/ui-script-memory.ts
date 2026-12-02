@@ -40,7 +40,7 @@ import { ONBOARDING_STORAGE_KEY, ONBOARDING_VERSION } from '../packages/ui/src/l
 import { connect } from '../packages/core/src/client.ts';
 import { findBrowser, freePort } from '../tests/e2e/lib/cdp.ts';
 import { pairingUrlOf, startCore } from '../tests/e2e/lib/core.ts';
-import { type BlindPhase, blindPhaseMissing, entryScript, frameOpens, navigated } from './lib/blind-phase.ts';
+import { answerOf, type BlindPhase, blindPhaseMissing, entryScript, navigated, openRequest } from './lib/blind-phase.ts';
 import { median } from './lib/report.ts';
 
 const argv = process.argv.slice(2);
@@ -307,7 +307,9 @@ async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample;
     const browser = devtools = await Devtools.open(version.webSocketDebuggerUrl);
     await browser.send('Target.setDiscoverTargets', { discover: true });
     const requested = new Set<string>();
-    const seen: BlindPhase = { documentStatus: null, scripts: requested, listed: false, opened: false };
+    const seen: BlindPhase = { documentStatus: null, scripts: requested, listed: false, openAnswer: null };
+    /** RPC ids of the page's openings of the conversation, until the core answers them. */
+    const opening = new Set<number | string>();
     const origin = new URL(core.url).origin;
     const watchNetwork = async (sessionId: string) => { await browser.send('Network.enable', {}, sessionId); };
     browser.events.push((message) => {
@@ -321,8 +323,20 @@ async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample;
         if (new URL(response.url).origin === origin) seen.documentStatus = response.status;
       }
       const frame = message.method?.startsWith('Network.webSocketFrame') ? String((message.params?.['response'] as { payloadData?: unknown } | undefined)?.payloadData ?? '') : '';
-      if (message.method === 'Network.webSocketFrameReceived' && frame.includes(thread.id)) seen.listed = true;
-      if (message.method === 'Network.webSocketFrameSent' && frameOpens(frame, thread.id)) seen.opened = true;
+      if (message.method === 'Network.webSocketFrameSent') {
+        const id = openRequest(frame, thread.id);
+        if (id !== null) opening.add(id);
+      }
+      if (message.method === 'Network.webSocketFrameReceived') {
+        if (frame.includes(thread.id)) seen.listed = true;
+        for (const id of opening) {
+          const answer = answerOf(frame, id);
+          if (!answer) continue;
+          opening.delete(id);
+          // One answered opening is enough; a later refusal does not undo it.
+          if (seen.openAnswer !== 'ok') seen.openAnswer = answer;
+        }
+      }
       if (message.method === 'Target.targetCrashed' || message.method === 'Inspector.targetCrashed') console.error(`${message.method} ${JSON.stringify(message.params)}`);
       if (message.method === 'Target.attachedToTarget') {
         const sessionId = message.params?.['sessionId'] as string;
