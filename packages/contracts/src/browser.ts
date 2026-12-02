@@ -306,7 +306,7 @@ export function browserPresetSize(preset: BrowserPreset, orientation?: 'portrait
  * `since` is when it was given up, in ms since the epoch.
  */
 export interface BrowserStuckAction { action: BrowserAction['kind']; since: number }
-/** `failedScripts` counts the page's own site's scripts only: a blocked tracker leaves the page working. */
+/** `failedScripts` counts the scripts Chrome deems same-site only: a blocked tracker leaves the page working. */
 export interface BrowserPageHealth { loading: boolean; httpError?: number; failedScripts: number }
 export interface AgentBrowserTab { tabId: string; url: string; title: string; profile: string; profileName?: string; active: boolean; view?: string; stuck?: BrowserStuckAction; health?: BrowserPageHealth }
 /**

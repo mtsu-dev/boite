@@ -35,27 +35,6 @@ export function freshCalls(loading: Map<string, number>, now = Date.now()): numb
   return count;
 }
 
-/**
- * The site a host belongs to: its last two labels, three under a country's
- * `co`, `com`, `org`... (`shop.example.co.uk`), the whole host for an address.
- */
-export function siteOf(host: string): string {
-  const name = host.toLowerCase().replace(/\.$/, '');
-  if (!name.includes('.') || /^[\d.]+$/.test(name) || name.includes(':')) return name;
-  const labels = name.split('.');
-  const keep = labels.length > 2 && labels.at(-1)!.length === 2 && /^(co|com|org|net|gov|edu|ac|or|ne|go)$/.test(labels.at(-2)!) ? 3 : 2;
-  return labels.slice(-keep).join('.');
-}
-
-/**
- * Whether a script belongs to the page's own site. A third party's script that
- * fails (a tracker an ad-blocking DNS or extension refuses, a dead tag link)
- * leaves the page working, as in any browser: only the site's own count.
- */
-export function ownScript(documentUrl: unknown, scriptUrl: string): boolean {
-  try { return siteOf(new URL(String(documentUrl)).hostname) === siteOf(new URL(scriptUrl).hostname); } catch { return false; }
-}
-
 /** Credentials, query and fragment never enter diagnostics: they can carry tokens. */
 export function bareUrl(raw: string): string {
   try { const url = new URL(raw); return `${url.protocol}//${url.host}${url.pathname}`.slice(0, 2000); } catch { return raw.slice(0, 200); }
@@ -144,9 +123,14 @@ export function watchPage(
   });
   // The desktop app relays only these fields of the network events (`HOST_PAGE_EVENTS` in packages/ui/src/lib/browser-host.ts): read another, compact it there too.
   on('Network.requestWillBeSent', params => {
-    const url = String((params.request as { url: string }).url);
-    if (params.type === 'Script' && ownScript(params.documentURL, url)) {
-      const state = healthForDocument(params.loaderId, params.frameId);
+    const request = params.request as { url: string; isSameSite?: boolean };
+    const url = String(request.url);
+    // Only the site's own scripts count, by Chrome's own same-site rule: a third
+    // party's that fails (a tracker an ad-blocking DNS refuses, a dead tag link)
+    // leaves the page working. A redirect reuses the id: its new address decides.
+    if (params.type === 'Script') {
+      scripts.delete(params.requestId);
+      const state = request.isSameSite === true ? healthForDocument(params.loaderId, params.frameId) : undefined;
       if (state) {
         if (scripts.size >= 500) scripts.delete(scripts.keys().next().value);
         scripts.set(params.requestId, state);
