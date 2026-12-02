@@ -34,7 +34,17 @@ export class BackgroundLosses {
 
   constructor(private readonly core: Core, private readonly threads: ThreadStore) {}
 
+  /** Called from exit listeners and settlement: a fault here must not stop their cleanup. */
   report(threadId: ThreadId, owner: BackgroundOwner, work: readonly string[], crons: readonly NativeScheduledJob[] = []): void {
+    // `afterCommit` runs the write now and rethrows: the rolled-back transaction leaves neither line nor receipt.
+    try { this.#report(threadId, owner, work, crons); }
+    catch (error) {
+      // The names stay out of the log: an error can quote them.
+      this.core.log('error', `thread ${threadId}: background work loss could not be recorded (${error instanceof Error ? error.name : typeof error})`, { source: 'threads', threadId });
+    }
+  }
+
+  #report(threadId: ThreadId, owner: BackgroundOwner, work: readonly string[], crons: readonly NativeScheduledJob[]): void {
     const { core, threads } = this;
     // A shutdown or a restart handoff ends the agent on purpose.
     if (core.stopping || core.draining || core.journal.isClosed() || threads.handoff.active) return;
@@ -120,6 +130,15 @@ export class BackgroundLosses {
     const left = this.#pending(threadId).filter(batch => !ids.has(batch.id));
     if (left.length > 0) this.core.journal.setSetting(KEY + threadId, left);
     else this.core.journal.deleteSetting(KEY + threadId);
+  }
+
+  /**
+   * Inside the transaction that leaves the history the losses belong to (a new
+   * conversation, a rewind); the wake goes once it commits.
+   */
+  forget(threadId: ThreadId): void {
+    this.core.journal.deleteSetting(KEY + threadId);
+    this.core.bus.whenCommitted(() => this.cancelWake(threadId));
   }
 
   cancelWake(threadId: ThreadId): boolean {

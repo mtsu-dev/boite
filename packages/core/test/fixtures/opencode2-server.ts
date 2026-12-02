@@ -107,6 +107,15 @@ if (!process.argv.includes('serve')) {
           if (id === 'shell-done') event('experimental.job.updated', { info: { ...info, status: 'completed' } });
         }
       }
+      if (instructions.includes('[child-work]')) {
+        event('session.created', { sessionID: 'ses_followup', parentID: sessionID, title: 'Review the follow-up' });
+        event('session.execution.started', { sessionID: 'ses_followup' });
+        event('session.text.delta', { delta: 'child started' });
+      }
+      if (instructions.includes('[interrupted]')) {
+        event('session.execution.interrupted', {});
+        return Response.json({ data: inbox });
+      }
       if (body.text === '[child-permission]') {
         event('session.created', { sessionID: 'ses_child', parentID: sessionID });
         event('permission.asked', { sessionID: 'ses_child', id: 'permission_child', action: 'shell', metadata: { command: 'git status' } });

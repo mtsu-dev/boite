@@ -1,6 +1,6 @@
 import type { HookInput, SDKMessage, SessionCronSummary } from '@anthropic-ai/claude-agent-sdk';
 
-type Change = { kind: 'create'; schedule: string; prompt: string } | { kind: 'delete' } | { kind: 'wake'; prompt: string; delaySeconds: number | null } | { kind: 'unwake' };
+type Change = { kind: 'create'; schedule: string; prompt: string; durable: boolean } | { kind: 'delete' } | { kind: 'wake'; prompt: string; delaySeconds: number | null } | { kind: 'unwake' };
 
 /** A ScheduleWakeup this process confirmed: when it fires and with what. */
 interface Wake { at: number; prompt: string }
@@ -73,9 +73,10 @@ export class SessionCrons {
         if (block.name === 'CronDelete') {
           this.#calls.set(block.id, { kind: 'delete' });
         } else {
-          const input = block.input as { cron?: unknown; prompt?: unknown } | null;
+          const input = block.input as { cron?: unknown; prompt?: unknown; durable?: unknown } | null;
           if (typeof input?.cron === 'string' && typeof input.prompt === 'string') {
-            this.#calls.set(block.id, { kind: 'create', schedule: input.cron, prompt: input.prompt });
+            // CronCreate's input defaults to a session-only job (SDK 0.3.328).
+            this.#calls.set(block.id, { kind: 'create', schedule: input.cron, prompt: input.prompt, durable: input.durable === true });
           }
         }
       }
@@ -94,7 +95,8 @@ export class SessionCrons {
         }
         if (typeof output?.id !== 'string') continue;
         if (change.kind === 'delete') this.#jobs.delete(output.id);
-        else if (output.durable === false && typeof output.recurring === 'boolean') {
+        // Its output may leave `durable` out (SDK 0.3.328); a boolean there is what the CLI did.
+        else if (!(typeof output.durable === 'boolean' ? output.durable : change.durable) && typeof output.recurring === 'boolean') {
           this.#jobs.set(output.id, { id: output.id, recurring: output.recurring, schedule: change.schedule, prompt: change.prompt });
         }
       }

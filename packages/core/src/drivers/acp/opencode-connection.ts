@@ -24,6 +24,7 @@ type Pending = {
   awaitingInbox: Set<string>;
   earlyInbox: Set<string> | null;
   receivedTerminal: boolean;
+  runningChildren: Set<string>;
 };
 type Notify = (notification: SessionNotification) => void;
 type Terminal = { stopReason: 'end_turn' | 'cancelled'; error?: string };
@@ -50,7 +51,8 @@ export class OpenCodeConnection {
   readonly #permissions = new Map<string, PermissionTicket>();
   readonly #children = new Set<string>();
   readonly #childNames = new Map<string, string>();
-  readonly #runningChildren = new Set<string>();
+  /** Running children no prompt waits for: started while idle, or still running when the prompt that started them succeeded. */
+  readonly #backgroundChildren = new Set<string>();
   readonly #jobs = new Map<string, { label: string; child: string }>();
   readonly #inbox = new Set<string>();
   #deferredTerminal: Terminal | null = null;
@@ -118,7 +120,7 @@ export class OpenCodeConnection {
   lostWork(): string[] {
     const jobs = [...this.#jobs.values()];
     const jobChildren = new Set(jobs.map(job => job.child));
-    const children = [...this.#runningChildren].filter(id => !jobChildren.has(id));
+    const children = [...this.#backgroundChildren].filter(id => !jobChildren.has(id));
     return [...children.map(id => this.#childNames.get(id) ?? `subagent ${id}`), ...jobs.map(job => job.label)];
   }
 
@@ -183,7 +185,7 @@ export class OpenCodeConnection {
     const response = Promise.withResolvers<PromptResponse>();
     const pending: Pending = {
       ...response, admitted: false, cancelSent: false, output: Promise.resolve(), buffered: 0,
-      awaitingInbox: new Set(), earlyInbox: null, receivedTerminal: false,
+      awaitingInbox: new Set(), earlyInbox: null, receivedTerminal: false, runningChildren: new Set(),
     };
     this.#pending = pending;
     void this.#submit(pending, params['prompt'] as ContentBlock[], true).catch(error => {
@@ -295,8 +297,10 @@ export class OpenCodeConnection {
       return;
     }
     if (this.#children.has(sessionId)) {
-      if (type === 'session.execution.started') this.#runningChildren.add(sessionId);
-      else if (type === 'session.execution.succeeded' || type === 'session.execution.failed' || type === 'session.execution.interrupted') this.#runningChildren.delete(sessionId);
+      if (type === 'session.execution.started') {
+        if (this.#pending) this.#pending.runningChildren.add(sessionId);
+        else this.#backgroundChildren.add(sessionId);
+      } else if (type === 'session.execution.succeeded' || type === 'session.execution.failed' || type === 'session.execution.interrupted') this.#childEnded(sessionId);
     }
     const pending = this.#pending;
     const turn = this.#current();
@@ -342,8 +346,13 @@ export class OpenCodeConnection {
       // A terminal update can omit the child the running one named.
       const known = child || this.#jobs.get(id)?.child;
       this.#jobs.delete(id);
-      if (known) this.#runningChildren.delete(known);
+      if (known) this.#childEnded(known);
     }
+  }
+
+  #childEnded(id: string): void {
+    this.#pending?.runningChildren.delete(id);
+    this.#backgroundChildren.delete(id);
   }
 
   /** Track the execution and its inbox at receipt, while drawing stays ordered. */
@@ -483,6 +492,10 @@ export class OpenCodeConnection {
       return;
     }
     if (terminal.error) this.#current()?.fail(terminal.error);
+    // A child that outlives a prompt which succeeded runs in the background; a failed or stopped prompt promotes none.
+    else if (terminal.stopReason === 'end_turn' && this.#pending && !this.#current()?.isStopped) {
+      for (const id of this.#pending.runningChildren) this.#backgroundChildren.add(id);
+    }
     void this.#finish(terminal.stopReason);
   }
 

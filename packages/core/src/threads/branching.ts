@@ -158,7 +158,7 @@ export class ThreadBranching {
       this.#threads.deferred.consumed.delete(threadId);
       this.#threads.deferred.pendingWakes.delete(threadId);
 
-      this.#core.journal.append(
+      this.#core.bus.afterCommit(() => this.#core.journal.append(
         {
           type: 'thread.rewound',
           threadId,
@@ -178,8 +178,10 @@ export class ThreadBranching {
           this.#core.journal.putThread(next);
           if (note) this.#core.journal.setSetting(`${MOVE_NOTE_PREFIX}${threadId}`, note);
           else if (note === null) this.#core.journal.deleteSetting(`${MOVE_NOTE_PREFIX}${threadId}`);
+          // The process and the history the lost work belonged to are gone.
+          this.#threads.backgroundLosses.forget(threadId);
         },
-      );
+      ));
       this.#core.bus.emit('message.truncated', { threadId, messageId });
       this.#core.bus.emit('thread.updated', withLoad(this.#core, this.#threads.require(threadId)));
       const content = contentOf(message);

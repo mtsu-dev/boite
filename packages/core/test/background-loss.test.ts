@@ -248,3 +248,45 @@ test('a raw prompt standing in for a task name is cut, and every name stays', as
   expect(text).toContain('more characters)');
   expect(text.length).toBeLessThan(1400);
 });
+
+test('a rewind into earlier history drops the owed line and its recovery wake', async () => {
+  const t = await open();
+  expect((await t.run('first')).status).toBe('done');
+  expect((await t.run('second')).status).toBe('done');
+  t.lose();
+  expect(t.owed()).toBe(true);
+  const target = h.core.journal.listMessages(t.threadId).filter(message => message.role === 'user').at(-1)!;
+  await t.client.call('threads.rewind', { threadId: t.threadId, messageId: target.id });
+  expect(t.owed()).toBe(false);
+  await Bun.sleep(400);
+  expect(t.prompts).toHaveLength(2);
+  expect((await t.run('edited second')).status).toBe('done');
+  expect(t.prompts.at(-1)).not.toContain(LINE);
+});
+
+test('a fault while recording a loss stays in the exit callback, logged without the task names', async () => {
+  const t = await open();
+  expect((await t.run('first')).status).toBe('done');
+  const logs: string[] = [];
+  const log = h.core.log.bind(h.core);
+  h.core.log = (level, message, context) => { logs.push(message); log(level, message, context); };
+  const noteSystem = h.core.threads.noteSystem;
+  h.core.threads.noteSystem = () => { throw new Error('disk full while writing "watch CI"'); };
+  try {
+    expect(() => t.contexts[0]!.backgroundLost?.(['watch CI'])).not.toThrow();
+  } finally { h.core.threads.noteSystem = noteSystem; }
+  // The receipt and the transcript line are written together or not at all.
+  expect(t.owed()).toBe(false);
+  const { messages } = await t.client.call('threads.get', { threadId: t.threadId });
+  expect(messages.some(message => message.role === 'system' && message.parts.some(part => part.type === 'text' && part.text === LINE))).toBe(false);
+  const failed = logs.filter(line => line.includes('background work loss'));
+  expect(failed).toHaveLength(1);
+  expect(failed[0]).not.toContain('watch CI');
+  await Bun.sleep(400);
+  expect(t.prompts).toHaveLength(1);
+  // The next exit still reports.
+  const recovered = t.recovered();
+  t.contexts[0]!.backgroundLost?.(['watch CI']);
+  expect(t.owed()).toBe(true);
+  expect((await recovered).status).toBe('done');
+});

@@ -733,12 +733,15 @@ describe('claude driver', () => {
     const sessionId = 'sess-cron-before-stop';
     scripted(() => undefined, fake => {
       fake.emit(init(sessionId));
-      for (const [id, prompt, durable] of [
-        ['confirmed', 'check the nightly build', false], ['durable', 'keep the durable job', true], ['pending', 'ignore the unconfirmed job', false],
+      for (const [id, prompt, durable, confirmedDurable] of [
+        ['confirmed', 'check the nightly build', false, false],
+        ['default', 'check the default job', undefined, undefined],
+        ['durable', 'keep the durable job', true, undefined],
+        ['pending', 'ignore the unconfirmed job', false, false],
       ] as const) {
         fake.emit(assistant(sessionId, [{ type: 'tool_use', id, name: 'CronCreate', input: { cron: cron.schedule, prompt, durable } }]));
         if (id !== 'pending') fake.emit(sdk({
-          ...toolResult(sessionId, id, `Scheduled recurring job ${id}`), tool_use_result: { id, durable, recurring: true },
+          ...toolResult(sessionId, id, `Scheduled recurring job ${id}`), tool_use_result: { id, durable: confirmedDurable, recurring: true },
         }));
       }
     });
@@ -751,7 +754,7 @@ describe('claude driver', () => {
     queries[0]!.exitError = 'Claude Code process exited with code 137';
     queries[0]!.end();
     expect((await notice).parts[0]).toMatchObject({ type: 'text',
-      text: 'Background work did not finish before the agent process exited: "scheduled job: check the nightly build".' });
+      text: 'Background work did not finish before the agent process exited: "scheduled job: check the nightly build", "scheduled job: check the default job".' });
   });
 
   test('a CronCreate call holds the CLI until the next Stop says what is scheduled, even with warm sessions off', async () => {
