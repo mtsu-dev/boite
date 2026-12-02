@@ -837,7 +837,7 @@ test('a read under way when its agent is switched off and on again is neither pu
   expect(await ask(account.id)).toEqual(second);
 }));
 
-test.each([['an update from Boite dropped the lists', 'update', second, 2], ['the account was renamed', 'rename', first, 1]] as const)('a look asked once %s reads again, not joined to the read that outdated', (_how, change, listed, read) => withAgent(async ({ harness, client, reads, ask, hold }) => {
+test.each([['an update from Boite dropped the lists', 'update', second, 2], ['the account was renamed', 'rename', first, 1]] as const)('a look asked once %s is not joined to the read it outdated', (_how, change, listed, read) => withAgent(async ({ harness, client, reads, ask, hold }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Look after an update' });
   const open = hold();
   const outdated = ask(account.id).catch(error => String(error));
