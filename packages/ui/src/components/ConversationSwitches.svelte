@@ -1,6 +1,7 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { chatPrefs, setChatPref } from '../lib/chat-prefs.svelte';
+  import { keepScreenOn } from '../lib/keep-screen-on.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { setFeature } from '../lib/features';
   import { recentPreferences } from '../lib/recent.svelte';
@@ -15,12 +16,14 @@
    * their files and previews, whether a file link opens in its own app (only
    * the desktop app can do that), whether the integrated browser references
    * elements, how a turn's changes show and whether the message box corrects
-   * what is typed (In the conversation, on the desktop and on a phone's own page).
+   * what is typed (In the conversation, on the desktop and on a phone's own page),
+   * and whether this device's screen stays lit while the open conversation
+   * works, where the device can hold it (`lib/keep-screen-on.svelte.ts`).
    */
   let { part, phone = false }: { part: 'list' | 'conversation'; phone?: boolean } = $props();
   const inShell = desktopShell();
   /** Each row says what turning it on does; the "i" stays where that needs more than a line. */
-  type Option = { id: string; testid?: string; label: string; effect: string; tip?: string; checked: boolean; set: (value: boolean) => void };
+  type Option = { id: string; testid?: string; label: string; effect: string; tip?: string; notice?: string; checked: boolean; set: (value: boolean) => void };
   const effects = strings.settings.effects;
   const options = $derived<Option[]>(part === 'list' ? (phone ? [] : [
     { id: 'group-working-threads', label: strings.settings.groupWorkingThreads, effect: effects.groupWorking, checked: recentPreferences.groupWorking, set: (value: boolean) => recentPreferences.setGroupWorking(value) },
@@ -33,12 +36,15 @@
     { id: 'group-changes', testid: 'chat-group-changes', label: strings.settings.groupChanges, effect: effects.groupChanges, checked: chatPrefs.groupChanges, set: (value: boolean) => setChatPref('groupChanges', value) },
     { id: 'expand-diffs', testid: 'chat-expand-diffs', label: strings.settings.expandDiffs, effect: effects.expandDiffs, checked: chatPrefs.expandDiffs, set: (value: boolean) => setChatPref('expandDiffs', value) },
     // What the system does to a message as it is typed: its red underlines, its corrections, its capitals.
-    { id: 'typing-correction', testid: 'chat-typing-correction', label: strings.settings.typingCorrection, effect: effects.typingCorrection, checked: chatPrefs.typingCorrection, set: (value: boolean) => setChatPref('typingCorrection', value) }
+    { id: 'typing-correction', testid: 'chat-typing-correction', label: strings.settings.typingCorrection, effect: effects.typingCorrection, checked: chatPrefs.typingCorrection, set: (value: boolean) => setChatPref('typingCorrection', value) },
+    // Absent where nothing can hold the screen: the desktop app, a plain http page, a browser without the Screen Wake Lock API.
+    ...(keepScreenOn.available ? [{ id: 'keep-screen-on', label: strings.settings.keepScreenOn, effect: effects.keepScreenOn, tip: strings.settings.keepScreenOnHint,
+      notice: keepScreenOn.state === 'refused' ? strings.settings.keepScreenOnRefused : undefined, checked: keepScreenOn.enabled, set: (value: boolean) => keepScreenOn.set(value) }] : [])
   ]);
 </script>
 
 {#each options as option (option.id)}
-  <SettingField title={option.label} hint={option.effect} help={option.tip}>
+  <SettingField title={option.label} hint={option.effect} help={option.tip} error={option.notice} errorTestid="{option.id}-notice">
     {#snippet control(attributes)}
       <SettingSwitch {...attributes} data-testid={option.testid ?? `setting-${option.id}`}
         checked={option.checked} onchange={(event) => option.set(event.currentTarget.checked)} />

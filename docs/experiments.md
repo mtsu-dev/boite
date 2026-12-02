@@ -69,7 +69,7 @@ it was.
 ## Discord rich presence
 
 Your Discord profile shows "Playing Boite" while the desktop app is open,
-with what your agents do: how many agents and sub agents work, the tokens
+with what your agents do: how many agents (mochis included) and sub agents work, the tokens
 your machines burned today, and for how long. A Nightly shows "Boite
 Nightly" with its night icon, and Boite Dev its own name and icon. Friends
 who open your profile also see a Get Boite button. Discord never shows you

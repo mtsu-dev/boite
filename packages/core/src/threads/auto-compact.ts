@@ -1,4 +1,4 @@
-import { effectiveCompaction } from '@boite/contracts';
+import { contextTokens, effectiveCompaction } from '@boite/contracts';
 import type { AutoCompact, AutoCompactMoment, ThreadId, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
@@ -145,7 +145,7 @@ export class AutoCompaction {
    * near it (`nearLimit`), where a background copy would start.
    */
   private due(thread: ThreadSummary, rule: AutoCompact): { moment: AutoCompactMoment | 'tokens' | 'copy' | 'cold-wake'; delay: number } | null {
-    const reached = rule.tokens !== null && (thread.context?.tokens ?? -1) >= rule.tokens;
+    const reached = rule.tokens !== null && (contextTokens(thread.context) ?? -1) >= rule.tokens;
     const settled = Math.max(0, thread.updatedAt + AUTO_COMPACT.settleMs - Date.now());
     // Native drivers enforce this inside a turn where supported. An idle
     // session still needs a fallback, independently of its selected moments.
@@ -155,7 +155,7 @@ export class AutoCompaction {
     if (this.threads.backgroundCompact.ready(thread)) return { moment: 'copy', delay: settled };
     const waiting = (this.threads.agentState.background.get(thread.id)?.length ?? 0) > 0;
     const moment: AutoCompactMoment = waiting ? 'background' : 'turn-end';
-    const tokens = thread.context?.tokens ?? null;
+    const tokens = contextTokens(thread.context);
     const near = rule.tokens === null || (tokens !== null && nearLimit(tokens, rule.tokens));
     if (near && rule.moments.includes(moment)) return { moment, delay: settled };
     const cache = thread.promptCache ?? null;
@@ -234,6 +234,6 @@ export class AutoCompaction {
  */
 function coldWake(thread: Pick<ThreadSummary, 'agentSessionId' | 'parentThreadId' | 'context'>, cache: { ttlSeconds: number }): boolean {
   if (!thread.agentSessionId || thread.parentThreadId) return false;
-  if ((thread.context?.tokens ?? 0) < COLD_WAKE.minTokens) return false;
+  if ((contextTokens(thread.context) ?? 0) < COLD_WAKE.minTokens) return false;
   return cache.ttlSeconds * 1000 >= COLD_WAKE.minCacheMs;
 }

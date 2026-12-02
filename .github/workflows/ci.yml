@@ -245,13 +245,41 @@ jobs:
       BOITE_TEST_SHARD: 2/2
     steps: *core-steps
 
-  core-macos-arm64:
-    name: Core tests (macOS arm64)
+  core-macos-arm64-1:
+    name: Core tests (macOS arm64) 1/2
     needs: changes
     if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15"')
     runs-on: macos-15
     timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 1/2
     steps: *core-steps
+
+  core-macos-arm64-2:
+    name: Core tests (macOS arm64) 2/2
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15"')
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 2/2
+    steps: *core-steps
+
+  # The arm64 Mac's suite took 13 min 23 s to 14 min 57 s of its job's 15 in
+  # the merge queue and ran out of it there (2026-12-02): it runs in two
+  # shards like the Intel Mac's, under the name the ruleset requires.
+  macos-arm64-core:
+    name: Core tests (macOS arm64)
+    needs: [changes, core-macos-arm64-1, core-macos-arm64-2]
+    if: ${{ !cancelled() && needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ needs.core-macos-arm64-1.result }} ${{ needs.core-macos-arm64-2.result }}
+        run: |
+          echo "Core tests (macOS arm64) 1/2 and 2/2: $RESULTS"
+          [ "$RESULTS" = 'success success' ]
 
   core-macos-x64-1:
     name: Core tests (macOS x64) 1/2

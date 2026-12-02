@@ -16,6 +16,8 @@ draft folder when you have no project yet.
 
 The chat shows Starting agent while the agent launches, then Working for once
 it starts working. The startup timer counts the current turn.
+Numbered lists in replies keep counting across blank lines between items and
+start at the first number written.
 Your message stays near the top while the reply fits below it. When the reply
 outgrows that space, the chat follows the latest text until you scroll up.
 Once the thread is done, its last reply ends on one quiet line, Worked for and
@@ -57,6 +59,12 @@ its agent starts.
 The message box checks spelling and corrects as you type, as your system
 does. Turn off Check spelling and correct as I type in Settings, General, In
 the conversation, to keep your text as typed, with no red underline.
+
+On a phone, or in a browser on an HTTPS address, Keep the screen on while the
+open conversation works (Settings, General, In the conversation) keeps the
+screen lit while the conversation you look at, or one of its agents, works.
+It is off by default and set on each device; the desktop app does not offer
+it. See [Phone](phone.md) for when the screen may turn off again.
 
 Add a project with Add a project at the bottom of the sidebar. The sidebar
 lists threads by project or by recent activity: on a desktop, switch between

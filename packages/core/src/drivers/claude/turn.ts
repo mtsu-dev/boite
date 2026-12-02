@@ -159,6 +159,8 @@ export class ClaudeTurn extends TurnParts {
   #swappedTo: number | null = null;
   /** What the last API request of the turn carried, the context meter's reading. */
   #contextTokens: number | null = null;
+  /** The meter is pending after a compaction that named no size: the next request's reading is written at once. */
+  #awaitingReading: boolean;
   /** The lifetime of the last cache write the main loop made in this turn. */
   #cacheLife: PromptCacheLife | null = null;
   /**
@@ -185,6 +187,7 @@ export class ClaudeTurn extends TurnParts {
   constructor(ctx: TurnContext) {
     super(ctx);
     this.#sessionId = ctx.sessionId;
+    this.#awaitingReading = ctx.thread.context?.pending === true;
   }
 
   /** `ultrathink` is not an option of the CLI: the word in the prompt is what asks for it. */
@@ -286,6 +289,7 @@ export class ClaudeTurn extends TurnParts {
     this.#answered.clear();
     this.#pendingPromptIds.clear();
     this.#contextTokens = swap.postTokens;
+    this.#awaitingReading = swap.postTokens === null;
     this.#addedChars = 0;
     this.#measuredFor = '';
     this.#usageBefore = this.#usage;
@@ -401,22 +405,22 @@ export class ClaudeTurn extends TurnParts {
         preTokens: meta.pre_tokens,
         postTokens: typeof meta.post_tokens === 'number' ? meta.post_tokens : null,
       });
-      if (typeof meta.post_tokens === 'number') this.#compacted(meta.post_tokens);
+      this.#compacted(typeof meta.post_tokens === 'number' ? meta.post_tokens : null);
     }
   }
 
   /**
-   * The CLI compacted the conversation (`/compact` or its own threshold): the
-   * meter reads what is left at once rather than at the next request. The
+   * The CLI compacted the conversation (`/compact` or its own threshold). The
+   * core moves the meter with the divider (`threads/turn-context.ts`); the
    * reading taken before the cut is the old conversation, so the result does
-   * not bring it back; a request after the cut measures again and wins.
+   * not bring it back, and a request after the cut measures again and wins.
    */
-  #compacted(postTokens: number): void {
+  #compacted(postTokens: number | null): void {
     this.#contextTokens = postTokens;
+    this.#awaitingReading = postTokens === null;
     this.#addedChars = 0;
     this.#measuredFor = '';
     this.#window = this.#window ?? this.ctx.thread.context?.window ?? null;
-    this.ctx.context({ tokens: postTokens, window: this.#window });
   }
 
   /**
@@ -433,9 +437,19 @@ export class ClaudeTurn extends TurnParts {
     this.ctx.context({ tokens: 0, window: this.#window ?? this.ctx.thread.context?.window ?? null });
   }
 
+  /** The first request after a compaction that named no size: the pending meter takes its reading at once. */
+  #firstReading(carried: number | null): void {
+    if (carried === null || !this.#awaitingReading || this.#swap !== null) return;
+    this.#awaitingReading = false;
+    this.#contextTokens = carried;
+    this.#window = this.#window ?? this.ctx.thread.context?.window ?? null;
+    this.ctx.context({ tokens: carried, window: this.#window });
+  }
+
   #handleStream(event: StreamEvent): void {
     switch (event.type) {
       case 'message_start':
+        this.#firstReading(requestTokens((event.message as { usage?: unknown } | undefined)?.usage));
         // Give each request its own parts so a retry can replace just its failed attempt.
         this.textIndex = null;
         this.thinkingIndex = null;
@@ -581,6 +595,7 @@ export class ClaudeTurn extends TurnParts {
       this.#measuredFor = apiId;
       this.#addedChars = 0;
     }
+    this.#firstReading(carried);
     this.#addedChars += JSON.stringify(body?.content ?? '').length;
     this.#cacheLife = cacheLifeOf(body?.usage) ?? this.#cacheLife;
     for (const block of contentBlocks(body?.content)) {

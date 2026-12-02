@@ -564,6 +564,11 @@ export function contactMethods(ctx: FakeContext) {
         throw invalid('name: expected a name no other contact has', 'name');
       }
       const contact = contactOf(state, params?.coreId);
+      // As the core's `repairedOrigin`, without the DNS check: only a contact this core dials has an origin to change.
+      if (params.url !== undefined && contact.role !== 'guest') throw refuse('url: this contact dials this core, which keeps no address for it; change it on the contact\'s side', 'url');
+      const url = params.url === undefined ? undefined : URL.canParse(params.url) ? new URL(params.url) : null;
+      if (url === null || (url && (!/^https?:$/.test(url.protocol) || url.pathname !== '/' || url.search || url.hash || url.username))) throw invalid('url: expected an http or https origin', 'url');
+      if (url) contact.url = url.origin;
       if (name !== undefined) {
         contact.name = name;
         for (const request of state.requests) {

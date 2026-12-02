@@ -4,6 +4,7 @@ import { test } from '../test/fake-client';
 import ContextControl from './ContextControl.svelte';
 import { contextPopup } from '../lib/idle-parts';
 import { fill, strings } from '../lib/strings';
+import { chatCovers } from '../lib/keep-screen-on.svelte';
 
 let view: ReturnType<typeof mount> | undefined;
 // The details are their own chunk: here before the first click, as the idle prefetch has it in the app.
@@ -58,4 +59,19 @@ test('a Claude thread opens what its last request carried from the context meter
   openPopup();
   expect(q('context-agent-shape')).toBeNull();
   await expect(client.call('threads.agentShape', { threadId: 't-trace' })).rejects.toMatchObject({ data: { field: 'providerId' } });
+});
+
+test('what the agent sees covers the conversation while it is open: the screen hold lets go under it', async ({ ready }) => {
+  const { store, client } = await ready();
+  const thread = await client.call('threads.create', { projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-opus-5-5' });
+  await store.open(thread.id);
+  view = mount(ContextControl, { target: document.body, props: { store } });
+  flushSync(); openPopup();
+  expect(chatCovers.open).toBe(0);
+  q('context-agent-shape')!.click(); flushSync();
+  await expect.poll(() => q('agent-shape')).not.toBeNull();
+  expect(chatCovers.open).toBe(1);
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await expect.poll(() => q('agent-shape')).toBeNull();
+  expect(chatCovers.open).toBe(0);
 });
