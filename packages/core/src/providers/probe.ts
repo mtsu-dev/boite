@@ -35,7 +35,7 @@ async function probeProvider(
   model?: string,
   read: ReadOptions = {},
 ): Promise<{ result: RpcResult<'providers.probe'>; partial: boolean }> {
-  const { moved, identity } = read;
+  const { moved, identity, wholeList } = read;
   const provider = core.providers.require(providerId);
   const account = core.accounts.require(accountId);
   if (account.providerId !== provider.id) {
@@ -52,7 +52,7 @@ async function probeProvider(
 
   const proxyModels = await readSubscriptionProxyModels(core, provider);
   const checkMoved = moved === undefined ? undefined : () => { if (moved()) throw new CatalogMoved(); };
-  if (proxyModels !== null) return probeThroughGateway(core, provider, accountId, isCurrent, cleanups, natives, proxyModels, model, checkMoved, identity);
+  if (proxyModels !== null) return probeThroughGateway(core, provider, accountId, isCurrent, cleanups, natives, proxyModels, model, checkMoved, identity, wholeList);
   try {
     const piContext = provider.protocol === 'pi' ? savedCatalogContext(core, provider.id, accountId) : null;
     const checkCatalog = piContext === null ? checkMoved : () => {
@@ -94,6 +94,8 @@ interface ReadOptions {
   moved?: () => boolean;
   /** The identity the read started under: a warm host started under another one does not answer it. */
   identity?: string;
+  /** A request for one model that reads the agent's whole list, after a change: it is kept like a list read. */
+  wholeList?: boolean;
 }
 
 /** Keep the native reading with its provenance, scoped to the account and gateway. */
@@ -102,6 +104,7 @@ async function probeThroughGateway(
   isCurrent: () => boolean, cleanups: Promise<void>[], natives: Map<string, ModelInfo[]>, proxyModels: ModelInfo[], model?: string,
   checkMoved?: () => void,
   identity?: string,
+  wholeList = false,
 ): Promise<{ result: RpcResult<'providers.probe'>; partial: boolean }> {
   const lane = JSON.stringify([provider.id, accountId]);
   let native: ModelInfo[] | null = null;
@@ -113,7 +116,7 @@ async function probeThroughGateway(
   if (!isCurrent()) throw refused('the subscription proxy changed during discovery; refresh models');
   // A native read that failed while the agent changed is read again too, before the fallback is published.
   checkMoved?.();
-  if (native !== null && model === undefined) {
+  if (native !== null && (model === undefined || wholeList)) {
     natives.set(lane, native);
     try { saveNativeList(core, provider.id, accountId, native); }
     catch (error) { core.log('warn', `saving the ${provider.id} agent list: ${logMessageOf(error)}`); }
@@ -293,22 +296,28 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     else readUnder.set(lane, identity);
   };
 
-  const probe: ProviderProbe = (params) => {
+  const probe: ProviderProbe = (params) => read(params, false);
+
+  /**
+   * `behind`: the refresh a look started behind its answer. It waits in the
+   * account's lane behind any read already running there, so it checks again
+   * when its turn comes whether that read left anything to refresh.
+   */
+  const read = (params: RpcParams<'providers.probe'>, behind: boolean): Promise<RpcResult<'providers.probe'>> => {
     const { providerId, accountId, model, refresh } = params;
     if (model !== undefined && (typeof model !== 'string' || model.length === 0)) {
       throw invalidParams('model must be a non-empty string when given', { field: 'model', expected: 'a non-empty string' });
     }
     const lane = JSON.stringify([providerId, accountId]);
-    const key = JSON.stringify([providerId, accountId, model ?? null, refresh === true]);
+    const key = JSON.stringify([providerId, accountId, model ?? null, behind ? 'behind' : refresh === true]);
+    const due = () => Date.now() >= (nextReadAt.get(lane) ?? 0) || changedSinceRead(providerId, accountId, lane);
     if (!refresh && model === undefined) {
       const cached = cachedCatalog(providerId, accountId, lane);
       if (cached !== null) {
         // A stale list answers immediately while one background refresh reads the new one.
         // So does a list read under another program or configuration than stands now.
-        const refreshKey = JSON.stringify([providerId, accountId, null, true]);
-        if (!pending.has(refreshKey) && (Date.now() >= (nextReadAt.get(lane) ?? 0) || changedSinceRead(providerId, accountId, lane))) {
-          void probe({ providerId, accountId, refresh: true }).catch(() => undefined);
-        }
+        const refreshing = pending.has(JSON.stringify([providerId, accountId, null, true])) || pending.has(JSON.stringify([providerId, accountId, null, 'behind']));
+        if (!refreshing && due()) void read({ providerId, accountId, refresh: true }, true).catch(() => undefined);
         return Promise.resolve(cached);
       }
     }
@@ -321,6 +330,11 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const before = lanes.get(lane) ?? Promise.resolve();
     const cleanups: Promise<void>[] = [];
     const request = before.then(async () => {
+      // A read ahead in the lane (a request for one model after a change) may have been that refresh.
+      if (behind && !due()) {
+        const cached = cachedCatalog(providerId, accountId, lane);
+        if (cached !== null) return cached;
+      }
       // Meta discovery can connect Muse and invalidate its old account catalog.
       // Settle that change before recording the revision this probe belongs to.
       if (params.providerId === 'muse') await core.quotas.gateway.read();
@@ -375,7 +389,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         const moved = startedWith === null ? undefined : () => identityOf(providerId, accountId) !== startedWith;
         try {
           return await probeProvider(core, params.providerId, params.accountId, isCurrent, cleanups, natives, params.model,
-            { moved, ...(startedWith === null ? {} : { identity: startedWith }) });
+            { moved, wholeList: heldForModel !== undefined && protocol !== 'pi', ...(startedWith === null ? {} : { identity: startedWith }) });
         } catch (error) {
           // A driver may notice the change first and fail in its own words (pi's models.json).
           if (!(error instanceof CatalogMoved) && moved?.() !== true) throw error;

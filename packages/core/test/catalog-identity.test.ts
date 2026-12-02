@@ -326,8 +326,11 @@ test('the list read before a change answers model checks while, and after, a req
   fail(true);
   const answer = client.call('providers.probe', { providerId: 'echo', accountId: account.id, model: first[0]!.id }).catch(() => undefined);
   await settle();
-  // The read is still running: checks answer from the list it replaces.
-  try { expect(probedModelsOf('echo', 'echo', account.id)).toEqual(first); } finally { release(); }
+  // The read is still running: checks answer from the list it replaces, and so does a look, which queues no read behind it.
+  try {
+    expect(probedModelsOf('echo', 'echo', account.id)).toEqual(first);
+    expect(await ask(account.id)).toEqual(first);
+  } finally { release(); }
   await answer;
   // It failed: that list stays until a read succeeds.
   expect(probedModelsOf('echo', 'echo', account.id)).toEqual(first);
@@ -697,6 +700,41 @@ test.skipIf(windows)('behind the subscription gateway, a native read that fails 
     expect((await client.call('providers.probe', { ...params, refresh: true })).models.map(model => model.id)).toEqual(['native-new', 'codex/routed']);
     expect(reads).toBe(3);
     expect(published).toEqual([['native-new', 'codex/routed']]);
+  } finally {
+    restore();
+    await harness.stop();
+    gateway.stop(true);
+  }
+});
+
+test.skipIf(windows)('behind the subscription gateway, a request for one model after a change keeps what it read for when the agent fails next', async () => {
+  const gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ data: [{ id: 'codex/routed', name: 'Routed', supported_endpoint_types: ['openai-response'] }] }) });
+  const base = `http://127.0.0.1:${gateway.port}`;
+  const harness = await startTestCore({ settings: { subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: `${base}/v1`, dashboardUrl: `${base}/admin/#quotas` } } });
+  const program = join(harness.dataDir, 'codex');
+  let reads = 0;
+  const restore = setDriver('codex-appserver', {
+    ...getDriver('codex-appserver'),
+    probe: async () => {
+      reads++;
+      if (reads === 3) throw new Error('the agent did not start');
+      const id = reads === 1 ? 'native-old' : 'native-new';
+      return { models: [{ id, name: id }], probedAt: Date.now() };
+    },
+  });
+  try {
+    writeFileSync(program, '#!/bin/sh\necho 1.0.0\n', { mode: 0o755 });
+    profileFor(harness.core.providers.require('codex'))!.executable = [{ kind: 'file', value: program }];
+    const client = await harness.connect();
+    const account = await client.call('accounts.add', { providerId: 'codex', label: 'Model read behind the gateway' });
+    const params = { providerId: 'codex', accountId: account.id };
+    expect((await client.call('providers.probe', params)).models.map(model => model.id)).toEqual(['native-old', 'codex/routed']);
+    writeFileSync(program, '#!/bin/sh\necho 2.0.0 # updated outside Boite\n');
+    touchLater(program);
+    expect((await client.call('providers.probe', { ...params, model: 'native-old' })).models.map(model => model.id)).toEqual(['native-new', 'codex/routed']);
+    // The next read fails: the agent's list falls back on the one read last, not the one before the update.
+    expect((await client.call('providers.probe', { ...params, refresh: true })).models.map(model => model.id)).toEqual(['native-new', 'codex/routed']);
+    expect(reads).toBe(3);
   } finally {
     restore();
     await harness.stop();
