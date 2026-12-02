@@ -102,7 +102,11 @@ test('Secret Drop takes a masked one-use key, opens a fresh card each time and e
   await ask({});
   await page.waitFor(`document.querySelector('${PENDING} [data-testid="secret-field"]') != null`);
   expect(await page.evaluate(`document.querySelector('[data-testid="secret-keep"]') === null`)).toBe(true);
-  expect(await page.text(`${PENDING} [data-testid="secret-transit"]`)).toContain('10 minutes');
+  // The card offers one hour by default; this key is picked for a single use.
+  expect(await page.text(`${PENDING} [data-testid="secret-transit"]`)).toContain('one hour');
+  expect(await page.evaluate(`document.querySelector('${PENDING} [data-testid="secret-lifetime-hour"]').getAttribute('aria-pressed')`)).toBe('true');
+  await page.click(`${PENDING} [data-testid="secret-lifetime-once"]`);
+  await page.waitFor(`document.querySelector('${PENDING} [data-testid="secret-transit"]')?.textContent.includes('10 minutes')`);
   expect(await page.evaluate(`document.querySelector('${PENDING}')?.closest('[data-testid="thread-decision"]') != null`)).toBe(true);
   expect((await page.text('[data-testid="activity-question-toggle"]')).trim()).toBe('OPENAI_API_KEY');
   await bothWidths(PENDING, 'open');
@@ -145,7 +149,8 @@ test('Secret Drop takes a masked one-use key, opens a fresh card each time and e
   // Settings explains Secret Drop without exposing project-key management.
   await page.evaluate(`window.__boiteTest.workspace.active.showSettings('general', 'secrets')`);
   await page.waitFor(`document.querySelector('[data-testid="secrets-storage"]')?.getBoundingClientRect().width > 0`);
-  expect(await page.text('[data-testid="secrets-storage"]')).toContain('Memory only. One use.');
+  expect(await page.text('[data-testid="secrets-storage"]')).toContain('Memory only.');
+  expect(await page.text('[data-testid="secrets-held"]')).toContain('OPENAI_API_KEY');
   expect(await page.evaluate(`document.querySelectorAll('[data-testid="secrets-key"], [data-testid="secrets-delete"]').length`)).toBe(0);
   expect(await page.text('[data-testid="secrets-card"]')).not.toMatch(/DPAPI|Keychain|kept for/);
   await bothWidths('[data-testid="secrets-card"]', 'settings');
