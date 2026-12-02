@@ -5,6 +5,7 @@ import { projectCoordination } from '../src/contacts/project-coordination.ts';
 import { memberThreadId } from '../src/contacts/member-address.ts';
 import { NOT_SHARED } from '../src/contacts/project-policy.ts';
 import { refused } from '../src/errors.ts';
+import { thrown } from './settle.ts';
 
 const HOST = 'a'.repeat(64);
 const MEMBER = 'b'.repeat(64);
@@ -43,5 +44,5 @@ test('a read by address asks the destination for the thread itself: a member\'s 
   expect(second.asked.map(t => [t.project.projectId, t.threadId])).toEqual([['p-other', 'thr_host'], ['p-own', 'thr_host']]);
   // No association holds it: refused, naming the association.
   const none = core([own], 'elsewhere');
-  await expect(projectCoordination(none.core, 'thr_reader', peer, 'read', { threadId: 'thr_host' })).rejects.toThrow('not an allowed thread of this source project association');
+  expect(await thrown(projectCoordination(none.core, 'thr_reader', peer, 'read', { threadId: 'thr_host' }))).toThrow('not an allowed thread of this source project association');
 });
