@@ -1,4 +1,4 @@
-import { expect, vi } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
@@ -29,6 +29,15 @@ async function pickAdd(element: Element, row = ADD): Promise<void> {
   await waitFor(() => document.querySelector(row) !== null);
   query<HTMLButtonElement>(row).click();
 }
+
+/** The window's width, the way a resize sets it: jsdom's 1024 puts the panel over the chat beside the thread list. */
+function windowWidth(width: number): void {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
+  window.dispatchEvent(new Event('resize'));
+}
+// A desktop wide enough for the panel to sit beside the chat, unless a test narrows it.
+beforeEach(() => windowWidth(1600));
+afterEach(() => windowWidth(1024));
 
 async function write(text: string): Promise<void> {
   const field = input();
@@ -135,6 +144,23 @@ test('a panel maximized over the chat steps back when it gives a mention, so the
     await waitFor(() => input().value === `@README.md @${other.dataset.threadId} `);
     expect(rightPanel.maximized).toBe(false);
   } finally { rightPanel.maximized = false; }
+});
+
+test('a panel lying over a narrow window\'s chat steps aside when it gives a mention, so the box with it shows', async () => {
+  windowWidth(900);
+  await openWorkbench();
+  store.panel.openFiles();
+  await waitFor(() => rightPanel.over && document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
+  await pickAdd(query('[data-testid=files-row][data-path="README.md"]'));
+  await waitFor(() => input().value === '@README.md ');
+  await waitFor(() => !store.panel.state.isOpen);
+  // Reopened at a width with room beside the chat, it stays where it is.
+  windowWidth(1600);
+  store.panel.openFiles();
+  await waitFor(() => !rightPanel.over && document.querySelector('[data-testid=files-row][data-path="docs"]') !== null);
+  await pickAdd(query('[data-testid=files-row][data-path="docs"]'));
+  await waitFor(() => input().value === '@README.md @docs ');
+  expect(store.panel.state.isOpen).toBe(true);
 });
 
 test('a conversation with no message box, a finished one, offers no Add to message', async () => {

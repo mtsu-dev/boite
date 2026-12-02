@@ -7,6 +7,7 @@ import { startPointerDrag, type DragGrip } from './pointer-drag';
 import { rightPanel } from './right-panel.svelte';
 import { strings } from './strings';
 import type { Store } from './store.svelte';
+import './composer-mention.css';
 
 /**
  * What a mention names, given to the box beside it: a file of the open
@@ -31,7 +32,7 @@ export const MENTION_DROP = 'data-mention-drop';
  * to now, null while its field is locked (`Composer.svelte`'s `stopped` and
  * `accountGone`): a notice stands in its place or its account is gone.
  */
-interface Box { store: Store; key: () => string | null }
+interface Box { store: Store; key: () => string | null; node: HTMLElement }
 
 /**
  * The boxes `mentionDropTarget` marks, the newest last. A page without one (a
@@ -47,8 +48,13 @@ let mounted = $state(0);
  * stays mounted under its list and panel, so both can still give to it.
  */
 export function mentionKey(store: Store): string | null {
+  return boxOf(store)?.key() ?? null;
+}
+
+/** The newest box on screen that `store` writes to. */
+function boxOf(store: Store): Box | null {
   void mounted;
-  for (let at = boxes.length - 1; at >= 0; at--) if (boxes[at]!.store === store) return boxes[at]!.key();
+  for (let at = boxes.length - 1; at >= 0; at--) if (boxes[at]!.store === store) return boxes[at]!;
   return null;
 }
 
@@ -78,14 +84,17 @@ export function mentionText(source: MentionSource, target: Store): string | null
  * cannot take it (`mentionText`).
  */
 export function addMention(target: Store, source: MentionSource): boolean {
-  const key = mentionKey(target);
+  const box = boxOf(target);
+  const key = box?.key() ?? null;
   const text = mentionText(source, target);
-  if (key === null || text === null) return false;
+  if (box === null || key === null || text === null) return false;
   target.insertComposerMention(key, text);
-  // A desktop panel maximized over the chat gives the chat its column back, so the box with the mention shows.
+  // A desktop panel maximized over the chat gives the chat its column back, and one lying over it
+  // (a narrow window) steps aside as a phone's sheet does, so the box with the mention shows.
   if (rightPanel.maximized) rightPanel.maximized = false;
+  if (rightPanel.over) target.panel.hide();
   if (!touchScreen()) void tick().then(() => {
-    const field = document.querySelector<HTMLTextAreaElement>(`[${MENTION_DROP}] [data-testid=composer-input]`);
+    const field = box.node.querySelector<HTMLTextAreaElement>('[data-testid=composer-input]');
     const draft = target.composerStates[key];
     const caret = draft?.selection;
     if (!field || !draft || !caret) return;
@@ -115,9 +124,11 @@ export function mentionItems(target: Store, source: MentionSource): MenuItem[] {
   return mentionText(source, target) === null ? [] : [{ id: ADD_MENTION, label: strings.mention.addToMessage, glyph: AtSign }];
 }
 
-/** The box under a point, from its own mark. */
+/** The box under a point, from its own mark. A veil marked `data-drop-through` (the panel's over a narrow window's chat) lets the box under it take the drop. */
 export function composerAt(x: number, y: number): boolean {
-  return document.elementFromPoint(x, y)?.closest(`[${MENTION_DROP}]`) != null;
+  let hit = document.elementFromPoint(x, y);
+  if (hit?.hasAttribute('data-drop-through')) hit = document.elementsFromPoint(x, y).find(element => !element.hasAttribute('data-drop-through')) ?? null;
+  return hit?.closest(`[${MENTION_DROP}]`) != null;
 }
 
 /** The card that follows the pointer: what it names and which glyph leads it. */
@@ -142,7 +153,7 @@ export const mentionDrag = $state<{ current: MentionGhost | null; awaited: boole
 export function mentionDropTarget(store: Store, key: () => string | null): Attachment<HTMLElement> {
   return (node) => {
     node.setAttribute(MENTION_DROP, '');
-    const box: Box = { store, key };
+    const box: Box = { store, key, node };
     boxes.push(box);
     // Read and written: untracked, or the attachment would run again on its own write.
     untrack(() => mounted++);

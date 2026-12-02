@@ -72,6 +72,10 @@
   const docked = $derived(clampPanel(rightPanel.width, innerWidth.current ?? window.innerWidth, panelSibling(store, innerWidth.current ?? window.innerWidth)));
   /** Too little room for the chat beside the list and a column: the panel lies over the chat instead. */
   const over = $derived(panelOverChat(innerWidth.current ?? window.innerWidth, panelSibling(store, innerWidth.current ?? window.innerWidth)));
+  $effect(() => {
+    rightPanel.over = over && !rightPanel.floating;
+    return () => { rightPanel.over = false; };
+  });
 
   let tabs = $state<HTMLDivElement | undefined>(undefined);
   let root = $state<HTMLElement | undefined>(undefined);
@@ -345,6 +349,7 @@
 <button
   type="button"
   class="sheet-scrim"
+  data-drop-through
   class:over
   class:floating={rightPanel.floating}
   class:closing

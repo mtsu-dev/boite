@@ -29,6 +29,15 @@ async function phone(on: boolean) {
   await page.send('Emulation.setDeviceMetricsOverride', on
     ? { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }
     : { width: 1310, height: 820, deviceScaleFactor: 1, mobile: false });
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: on, maxTouchPoints: 1 });
+}
+
+/** A finger resting on `selector` past the long press, then lifted. */
+async function holdFinger(selector: string) {
+  const at = await centre(selector);
+  await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+  await page.waitFor(`document.querySelector('${id('context-menu')}')`);
+  await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
 async function centre(selector: string): Promise<{ x: number; y: number }> {
@@ -96,6 +105,19 @@ beforeAll(async () => {
 
 afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 
+test('the menu key on a focused file of the tree offers Add to message', async () => {
+  await onStore(`store.editComposerText('t-trace', ''); store.panel.closeAll(); store.panel.openFiles();`);
+  const row = `${id('files-row')}[data-path="README.md"]`;
+  await page.waitFor(`document.querySelector('${row}')`);
+  await page.evaluate(`document.querySelector('${row}').focus()`);
+  const shiftF10 = { key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 };
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...shiftF10 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...shiftF10 });
+  await page.waitFor(`document.querySelector('${id('context-menu')} [data-value="add-to-message"]')`);
+  await page.click(`${id('context-menu')} [data-value="add-to-message"]`);
+  await page.waitFor(`document.querySelector('${INPUT}').value === '@README.md '`);
+}, 30_000);
+
 test('a file of the tree dragged onto the message box becomes its @ mention', async () => {
   await onStore(`store.panel.closeAll(); store.panel.openFiles();`);
   const row = `${id('files-row')}[data-path="README.md"]`;
@@ -138,6 +160,31 @@ test('a conversation of the thread list dragged onto the box becomes @ and its i
   expect(await page.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => [store.openThread.id, store.threads.find(t => t.id === ${JSON.stringify(other)}).projectId])`)).toEqual(['t-trace', before]);
 }, 30_000);
 
+test('in a narrow window, the panel lying over the chat lets a drag reach the box and steps aside for it', async () => {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 820, deviceScaleFactor: 1, mobile: false });
+  try {
+    await onStore(`store.editComposerText('t-trace', ''); store.panel.closeAll(); store.panel.openFiles();`);
+    const row = `${id('files-row')}[data-path="README.md"]`;
+    await page.waitFor(`document.querySelector('${row}') && document.querySelector('.panel.over')`);
+    await page.settleAnimations();
+    // The part of the box the panel leaves in sight, under its dimmed veil.
+    const end = await page.evaluate<{ x: number; y: number }>(`(() => {
+      const box = document.querySelector('${INPUT}').getBoundingClientRect();
+      return { x: Math.round(box.left + 40), y: Math.round(box.top + box.height / 2) };
+    })()`);
+    const start = await centre(row);
+    await mouse('mousePressed', start);
+    for (let step = 1; step <= 8; step++) await mouse('mouseMoved', { x: Math.round(start.x + (end.x - start.x) * step / 8), y: Math.round(start.y + (end.y - start.y) * step / 8) });
+    await page.waitFor(`document.querySelector('${id('composer')}').dataset.mention === 'armed'`);
+    await mouse('mouseReleased', end);
+    await page.waitFor(`document.querySelector('${INPUT}').value === '@README.md '`);
+    await page.waitFor(`import('/src/lib/store.svelte.ts').then(({ store }) => !store.panel.state.isOpen)`);
+  } finally {
+    await onStore(`store.panel.closeAll();`);
+    await phone(false);
+  }
+}, 30_000);
+
 test('on a phone, a file of the panel joins the message from its menu and the panel steps aside', async () => {
   await phone(true);
   try {
@@ -145,9 +192,7 @@ test('on a phone, a file of the panel joins the message from its menu and the pa
     await onStore(`store.panel.closeAll(); store.panel.openFiles();`);
     const row = `${id('files-row')}[data-path="docs"]`;
     await page.waitFor(`document.querySelector('${row}')`);
-    // What a long press dispatches at the finger (`long-press.ts`).
-    const at = await centre(row);
-    await page.evaluate(`document.querySelector('${row}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ${at.x}, clientY: ${at.y} }))`);
+    await holdFinger(row);
     await page.waitFor(`document.querySelector('${id('context-menu')} [data-value="add-to-message"]')`);
     await capture('mention-menu-phone.png');
     await page.click(`${id('context-menu')} [data-value="add-to-message"]`);
