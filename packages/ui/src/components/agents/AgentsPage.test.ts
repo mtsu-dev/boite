@@ -364,3 +364,54 @@ test('re-selecting the already open mochi cancels an in-flight open for a differ
     mochiLayout.load();
   }
 });
+
+test('on a phone, retapping the mochi whose reread failed after a reconnect reads its conversation again', async ({ ready }) => {
+  let page: ReturnType<typeof mount> | null = null;
+  const origMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: query.includes('max-width: 720px'), media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  try {
+    const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+    const view = AgentsView.of(store);
+    await view.refresh();
+    const mira = view.snapshot!.profiles.find(p => p.name === 'Mira')!;
+    store.showAgents();
+    page = mount(AgentsPage, { target: document.body, props: { store } });
+    flushSync();
+    const row = () => document.querySelector<HTMLButtonElement>(`[data-testid="agent-entry-${mira.id}"]`)!;
+    row().click();
+    flushSync();
+    await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
+    await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+    const threadId = store.openThread!.id;
+    document.querySelector<HTMLButtonElement>('.agent-mobile-back')!.click();
+    flushSync();
+    // The link drops and its reread of the mochi's conversation fails: what it shows may predate the gap.
+    const rawCall = client.call.bind(client);
+    let failing = true;
+    const reads: string[] = [];
+    vi.spyOn(client, 'call').mockImplementation(((method: string, params: { threadId?: string }) => {
+      if (method === 'threads.get' && params?.threadId === threadId) {
+        reads.push(threadId);
+        if (failing) { failing = false; return Promise.reject(new Error('threads.get: the core is busy')); }
+      }
+      return rawCall(method as never, params as never);
+    }) as typeof client.call);
+    client.drop();
+    await client.restore();
+    await vi.waitFor(() => expect(failing).toBe(false));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(store.connection).toBe('ready');
+    expect(store.caughtUp).toBe(false);
+    row().click();
+    flushSync();
+    await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+    expect(reads.length).toBe(2);
+  } finally {
+    if (page) unmount(page);
+    window.matchMedia = origMatchMedia;
+    document.body.innerHTML = '';
+  }
+});

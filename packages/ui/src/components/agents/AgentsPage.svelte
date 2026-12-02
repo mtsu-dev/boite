@@ -197,7 +197,7 @@
       tried = true;
       focus = null;
       listShown = false;
-      if (target.agentId === agent?.id && thread && (store.connection !== 'ready' || store.subscribedThreadId === thread.id)) {
+      if (target.agentId === agent?.id && thread && shown(thread.id)) {
         if (openingAgentId !== null) store.showAgents();
         clearOpening();
         wanted = null;
@@ -253,13 +253,17 @@
     return () => { if (titleSlot.current === barHead) titleSlot.current = null; };
   });
 
+  /** The open conversation needs no new read: offline nothing can read it, and online it is followed and read since the link came back (`caughtUp`). */
+  function shown(threadId: string): boolean {
+    return store.connection !== 'ready' || (store.subscribedThreadId === threadId && store.caughtUp);
+  }
   /** Opens an agent from the list, with one of its panes when named (its row's Edit opens its settings). */
   function open(machine: Machine, agentId: string, next?: AgentPane) {
     // Read now: the page, and the row's values with it, is drawn again for the other machine.
     const target = machine.store;
     if (target !== store) { workspace.showAgents(target, agentId, next); return; }
     focus = null; listShown = false;
-    if (agentId === agent?.id && thread && (store.connection !== 'ready' || store.subscribedThreadId === thread.id)) {
+    if (agentId === agent?.id && thread && shown(thread.id)) {
       if (openingAgentId !== null) store.showAgents();
       clearOpening();
       wanted = null;
@@ -280,7 +284,7 @@
     tried = true;
     clearOpening();
     focus = null; pane = null; listShown = false;
-    if (again || teamThread?.id !== threadId) void workspace.select(store, threadId);
+    if (again || teamThread?.id !== threadId || !shown(threadId)) void workspace.select(store, threadId);
   }
   /** One step out: a form, then the conversation, then the list. */
   function back() {

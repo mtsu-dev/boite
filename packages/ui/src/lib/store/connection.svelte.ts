@@ -722,6 +722,7 @@ export class Connection {
   invalidateReads(): void {
     this.#readEpoch++;
     this.#caughtUp.reset();
+    this.ctx.threads.preloads.disconnected();
     this.ctx.shared?.disconnected();
     this.reloading?.release();
     this.ctx.requests.cancelReads();

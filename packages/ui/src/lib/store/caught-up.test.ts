@@ -97,3 +97,31 @@ test('a search hit in the conversation still shown on a machine out of sight tha
   await store.open('t-trace', true, { match: { messageId: hit.id, query: 'trace' } });
   expect(store.caughtUp).toBe(true);
 });
+
+test('a press read before the link dropped on a machine out of sight is not what a click after the reconnect shows: the thread is read again', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  const call = client.call.bind(client);
+  const reads: string[] = [];
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: { threadId?: string }) => {
+    if (method === 'threads.get' && params?.threadId) reads.push(params.threadId);
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  // Another machine is in front: a press on this one's row reads a conversation ahead, the link drops, the turn may end meanwhile.
+  store.visible = false;
+  store.preload('t-descriptors');
+  await vi.waitFor(() => expect(reads).toContain('t-descriptors'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  client.drop();
+  await client.restore();
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const before = reads.filter(id => id === 't-descriptors').length;
+  // The click lands after the reconnect: it must not show the press's answer from before the gap.
+  store.visible = true;
+  await store.open('t-descriptors');
+  expect(reads.filter(id => id === 't-descriptors').length).toBe(before + 1);
+  expect(store.openThread?.id).toBe('t-descriptors');
+});
