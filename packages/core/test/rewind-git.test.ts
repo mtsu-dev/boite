@@ -212,6 +212,49 @@ test('a commit of the turn rebased onto a pull is still undone, the pull kept', 
   expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 3, refused: 0, refusedPaths: [] } });
 });
 
+test('two rebases in a row are two Git operations, even when the second undoes the first', async () => {
+  const base = gitIn(cwd, 'rev-parse', 'HEAD');
+  change = async () => {
+    gitIn(cwd, 'fetch', '--quiet', upstream, 'HEAD');
+    gitIn(cwd, 'rebase', '--quiet', 'FETCH_HEAD');
+    gitIn(cwd, 'rebase', '--quiet', '--onto', base, 'FETCH_HEAD');
+    await writeFile(join(cwd, 'shared.ts'), 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('rebase, rebase back, then edit') });
+  expect(gitIn(cwd, 'rev-parse', 'HEAD')).toBe(base);
+  expect(await read('shared.ts')).toBe('agent');
+  expect(rewound.files).toEqual({ status: 'unchanged', count: 0, git: { kept: 0, refused: 1, refusedPaths: ['shared.ts'] } });
+});
+
+test('a pull into a repository without a commit yet is kept, the agent\'s new file undone', async () => {
+  await rm(join(cwd, '.git'), { recursive: true });
+  for (const name of ['app.ts', 'shared.ts', 'gone.ts']) await rm(join(cwd, name));
+  gitIn(cwd, 'init', '--quiet');
+  change = async () => {
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    await writeFile(join(cwd, 'notes.ts'), 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('first pull, then a new file') });
+  expect(await read('shared.ts')).toBe('v2');
+  expect(await read('added.ts')).toBe('new');
+  expect(await exists('notes.ts')).toBe(false);
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 3, refused: 0, refusedPaths: [] } });
+});
+
+test('a reset that discards an uncommitted edit is undone: the edit comes back, the commits it reset to stay', async () => {
+  await writeFile(join(cwd, 'app.ts'), 'local');
+  change = async () => {
+    gitIn(cwd, 'fetch', '--quiet', upstream, 'HEAD');
+    gitIn(cwd, 'reset', '--quiet', '--hard', 'FETCH_HEAD');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('hard reset onto upstream') });
+  expect(await read('app.ts')).toBe('local');
+  expect(await read('shared.ts')).toBe('v2');
+  // The working tree differs from the new HEAD by the edit made before the turn only, never by a reverse of Git's move.
+  expect(gitIn(cwd, 'diff', '--name-only', 'HEAD')).toBe('app.ts');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 3, refused: 0, refusedPaths: [] } });
+});
+
 test('a new branch on the same commit moves nothing and keeps the rewind', async () => {
   change = async () => {
     gitIn(cwd, 'switch', '--quiet', '-c', 'topic');

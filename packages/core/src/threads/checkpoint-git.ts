@@ -6,8 +6,8 @@ import type { FileSnapshot } from './checkpoint-files.ts';
 import { same } from './checkpoint-files.ts';
 
 /**
- * Where HEAD stood beside a snapshot: its commit, its branch (null when
- * detached) and the length of HEAD's reflog then, where the moves made after
+ * Where HEAD stood beside a snapshot: its commit (empty on a branch with no
+ * commit yet), its branch (null when detached) and the length of HEAD's reflog then, where the moves made after
  * it begin: bytes of `logs/HEAD`, or entries when the refs are a reftable
  * (`reftable`), which keeps no such file.
  */
@@ -33,30 +33,41 @@ const OWN_COMMIT = /^(?:commit|commit \(amend\)|commit \(initial\)|revert): /;
 const ORPHAN_COMMIT = /^commit \(initial\): /;
 /** The first entry of a rebase (`rebase`, `rebase -i`, `pull --rebase`): its prefix marks the entries of the same run. */
 const SEQUENCE_START = /^(.+) \(start\): /;
+/** The last entry of a rebase run: the next entry, a new rebase included, is another operation. */
+const SEQUENCE_END = /^.+ \((?:finish|abort)\): /;
 /** Past this many moves of HEAD in one turn, the whole move counts as Git's. */
 const MAX_MOVES = 64;
 /** A reflog written in one turn larger than this is not read; the whole move counts as Git's. */
 const MAX_LOG_BYTES = 4 * 1024 * 1024;
 const MAX_LOG_ENTRIES = 4096;
 
-/** HEAD in `root`, or undefined outside a repository and before its first commit. */
+/** HEAD in `root`, or undefined outside a repository. */
 export async function readHead(core: Core, scope: string, root: string): Promise<ReadHead | undefined> {
   // `--show-ref-format` is Git 2.45's; an older Git echoes it back, which reads as the files format it only has.
-  const run = await git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', 'HEAD', '--symbolic-full-name', 'HEAD', '--show-ref-format'], 5000);
-  if (run.code !== 0) return undefined;
-  const [path, head, ref, format] = run.stdout.split(/\r?\n/);
-  if (!path || !head || !OID.test(head)) return undefined;
-  const branch = ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null;
+  const run = await git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', '--show-ref-format', 'HEAD', '--symbolic-full-name', 'HEAD'], 5000);
+  const [path, format, head, ref] = run.stdout.split(/\r?\n/);
+  // Outside a repository nothing is printed; on a branch with no commit yet, the path and format are, then HEAD fails.
+  if (!path || !format) return undefined;
   const logPath = resolve(root, path);
+  let current: { head: string; branch: string | null };
+  if (run.code === 0) {
+    if (!head || !OID.test(head)) return undefined;
+    current = { head, branch: ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null };
+  } else {
+    const unborn = await git(core, scope, root, ['symbolic-ref', '-q', 'HEAD'], 5000);
+    const name = unborn.stdout.trim();
+    if (unborn.code !== 0 || !name.startsWith('refs/heads/')) return undefined;
+    current = { head: '', branch: name.slice('refs/heads/'.length) };
+  }
   if (format === 'reftable') {
-    const counted = await git(core, scope, root, ['rev-list', '--walk-reflogs', '--count', 'HEAD', '--'], 5000);
-    const log = counted.code === 0 ? Number(counted.stdout.trim()) : 0;
-    return { head, branch, log: Number.isSafeInteger(log) ? log : 0, reftable: true, logPath };
+    const counted = current.head ? await git(core, scope, root, ['rev-list', '--walk-reflogs', '--count', 'HEAD', '--'], 5000) : undefined;
+    const log = counted?.code === 0 ? Number(counted.stdout.trim()) : 0;
+    return { ...current, log: Number.isSafeInteger(log) ? log : 0, reftable: true, logPath };
   }
   const handle = await open(logPath, 'r').catch(() => null);
   let log = 0;
   if (handle) try { log = (await handle.stat()).size; } finally { await handle.close(); }
-  return { head, branch, log, logPath };
+  return { ...current, log, logPath };
 }
 
 /** One move of HEAD, and whether it was a commit authored here. */
@@ -81,15 +92,18 @@ async function spans(core: Core, scope: string, root: string, before: GitHead, a
   let end = 0;
   let sequence: string | undefined;
   for (const { from, to, message } of moves) {
-    // An orphan branch's first commit has no side before it in the reflog: it follows the head the turn was on.
-    const start = ZERO.test(from) && ORPHAN_COMMIT.test(message) ? at : from;
+    // A branch's first commit or pull, and an orphan branch's first commit, have no side before them in the
+    // reflog: they follow the head the turn was on.
+    const start = ZERO.test(from) && (!at || ORPHAN_COMMIT.test(message)) ? at : from;
     if (start !== at || !OID.test(to)) break;
     const last = chained.at(-1);
-    if (last && sequence && message.startsWith(`${sequence} (`)) last.to = to;
+    const started = SEQUENCE_START.exec(message)?.[1];
+    if (last && sequence && !started && message.startsWith(`${sequence} (`)) last.to = to;
     else {
-      sequence = SEQUENCE_START.exec(message)?.[1];
+      sequence = started;
       chained.push({ from: start, to, own: OWN_COMMIT.test(message) });
     }
+    if (SEQUENCE_END.test(message)) sequence = undefined;
     at = to;
     if (at === after.head) end = chained.length;
   }
@@ -160,9 +174,13 @@ export async function provenance(core: Core, scope: string, root: string, before
   // An unreadable reflog makes the whole move one Git operation; one that comes back where it started hides it all.
   const read = await spans(core, scope, root, before, after);
   if (!read && before.head === after.head) throw new Error('HEAD moved and came back, and its reflog cannot say through which commits');
+  if (!after.head) throw new Error('HEAD no longer points to a commit');
   const moves = read ?? [{ from: before.head, to: after.head, own: false }];
+  // From a branch with no commit yet, every file of the commit reached is new.
   const touched = await Promise.all(moves.filter(span => span.from !== span.to).map(async span =>
-    ({ span, names: await listed(core, scope, root, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--relative', span.from, span.to]) })));
+    ({ span, names: await listed(core, scope, root, span.from
+      ? ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--relative', span.from, span.to]
+      : ['ls-tree', '-r', '-z', '--name-only', span.to]) })));
   for (const { span, names } of touched) for (const name of names) (span.own ? fromOwn : fromGit).add(name);
   const candidates = [...fromGit].filter(name => !same(start[name], end[name]));
   if (!candidates.length) return { incoming: [], mixed: [] };

@@ -317,7 +317,8 @@ moves older layouts to this one and collects unlinked blobs
 In a repository each manifest also records HEAD and its branch beside both
 snapshots (`threads/checkpoint-git.ts`). When HEAD moved during the turn, even
 back to the same commit, each reflog entry written meanwhile is one move (the
-entries of one rebase make a single move), either one of the agent's own commits
+entries of one rebase, from its `(start)` to its `(finish)` or `(abort)`, make a
+single move; a branch with no commit yet starts from the empty tree), either one of the agent's own commits
 (`commit`, `commit (amend)`, `commit (initial)`, `revert`) and other Git
 operations. They are read from `logs/HEAD` by byte offset, or through
 `git log --walk-reflogs` by entry count in a reftable repository, which has no
@@ -326,7 +327,12 @@ one Git operation. A changed file that only Git operations touched and that
 ends as the new HEAD holds it is `incoming`, any other file those operations
 touched is `mixed`, as is a file Git is told not to compare (assume-unchanged,
 skip-worktree). A squash merge committed by the agent is the agent's commit:
-nothing records where its content came from. A rewind leaves both as they are and reports them in
+nothing records where its content came from. A file that the two commits of
+a move hold alike is not Git's: a `reset --hard` that discarded an uncommitted
+edit is undone and the edit comes back, which leaves the working tree differing
+from the new HEAD by that edit only. Without a reflog, a move that comes back
+to the commit it left leaves no trace, so its files count as the agent's edits.
+A rewind leaves `incoming` and `mixed` files as they are and reports them in
 `ThreadRewind.files.git`; Git that cannot answer at the end of the turn leaves
 that turn without a file rewind.
 
