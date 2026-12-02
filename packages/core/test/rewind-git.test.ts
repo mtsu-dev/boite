@@ -73,9 +73,9 @@ beforeEach(async () => {
 });
 afterEach(async () => { restore?.(); await h.stop(); });
 
-async function run(prompt: string): Promise<string> {
+async function run(prompt: string, timeoutMs?: number): Promise<string> {
   const turn = await client.call('turns.start', { threadId, prompt });
-  await waitFor(() => h.core.journal.getTurn(turn.id)?.finishedAt != null);
+  await waitFor(() => h.core.journal.getTurn(turn.id)?.finishedAt != null, timeoutMs);
   expect(h.core.journal.getTurn(turn.id)?.status).toBe('done');
   return h.core.threads.get(threadId).messages.find(message => message.turnId === turn.id && message.role === 'user')!.id;
 }
@@ -667,13 +667,14 @@ for (const [where, below] of [['on top of the other', true], ['where it was', fa
   });
 }
 
-for (const [many, moves] of [
-  ['63 empty commits', () => { for (let index = 0; index < 63; index += 1) gitIn(cwd, 'commit', '--quiet', '--allow-empty', '-m', `empty ${index}`); }],
+// A turn that spawns 63 Git commits outlasts the usual wait on a busy Windows runner, where each spawn is slow.
+for (const [many, moves, timeoutMs] of [
+  ['63 empty commits', () => { for (let index = 0; index < 63; index += 1) gitIn(cwd, 'commit', '--quiet', '--allow-empty', '-m', `empty ${index}`); }, 30_000],
   ['a commit whose subject outgrows the reflog read', async () => {
     const message = join(h.dataDir, 'long-subject');
     await writeFile(message, `${'x'.repeat(4 * 1024 * 1024 + 1)}\n`);
     gitIn(cwd, 'commit', '--quiet', '--allow-empty', '-F', message);
-  }],
+  }, undefined],
 ] as const) {
   test(`a pull taken back by a mixed reset, then ${many}, leaves the turn without a file rewind`, async () => {
     const base = gitIn(cwd, 'rev-parse', 'HEAD');
@@ -682,7 +683,7 @@ for (const [many, moves] of [
       gitIn(cwd, 'reset', '--quiet', '--mixed', base);
       await moves();
     };
-    const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull, reset, then commits') });
+    const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull, reset, then commits', timeoutMs) });
     expect(rewound.files?.status).toBe('unavailable');
     expect(await read('shared.ts')).toBe('v2');
     expect(await read('added.ts')).toBe('new');
