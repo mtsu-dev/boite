@@ -994,11 +994,13 @@ test.each(['route unchanged', 'route changed'] as const)('a capacity retry of a 
   const off = pc.core.bus.onAny((name, payload) => { if (name === 'turn.started' && (payload as Turn).id === admitted) starts += 1; });
   restores.push(off);
   if (mode === 'route changed') await configure('/pool-b');
-  finishAttempt.resolve({ status: 'error', sessionId: null, usage: null, error: 'capacity', refusal: { kind: 'capacity' } });
+  const usage = { inputTokens: 42, outputTokens: 7, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null };
+  finishAttempt.resolve({ status: 'error', sessionId: null, usage, error: 'capacity', refusal: { kind: 'capacity' } });
   await waitFor(() => settled(pc, admitted), 5_000);
   const actual = { launches, status: pc.core.journal.getTurn(admitted)?.status, starts, reads: reads.slice(readsBefore), turns: pc.core.journal.listTurns(id).length };
   if (mode === 'route unchanged') expect(actual).toEqual({ launches: ['/pool-a', '/pool-a', '/pool-a'], status: 'done', starts: 0, reads: [], turns: 2 });
   else expect(actual).toEqual({ launches: ['/pool-a', '/pool-a'], status: 'error', starts: 0, reads: ['B'], turns: 2 });
+  expect(pc.core.journal.getTurn(admitted)?.usage).toEqual(expect.objectContaining(usage));
 }, 15_000);
 
 // An admitted remote child too old to go back in line is stopped as before, its result owed in that write: a failed first send goes once after a restart.

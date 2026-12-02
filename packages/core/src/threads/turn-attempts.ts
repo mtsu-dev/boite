@@ -15,6 +15,8 @@ import { coordinationGuideUnsent } from './coordination-context.ts';
 import type { CarriedInput, TurnContinuation } from './turn-context.ts';
 import { TurnSteering } from './steering.ts';
 import { abortable } from '../abortable.ts';
+import { messageOf } from '../errors.ts';
+import { logMessageOf } from '../log-errors.ts';
 import { reconcileTurnSwitch } from './switch-notice.ts';
 
 /** The current attempt snapshots, shared with live controls and final settlement. */
@@ -23,11 +25,7 @@ export interface TurnAttemptState {
   readonly turnId: TurnId;
   readonly stop: AbortController;
   stopReason?: 'restart';
-  /**
-   * A quota resume's launch guard (`TurnRunner.#quotaLaunch`), `queued` until its first launch: `waited` once its
-   * preparation awaited anything, `authorize` after the preparation, `start`, which commits it running, in the step
-   * that builds its context and starts its driver; the same for each later attempt, `refused` once one ended the turn.
-   */
+  /** A quota resume's guard, queued until first launch and refused when it denies a later attempt. */
   quota?: { waited: boolean; queued: boolean; refused: boolean; authorize(): Promise<void>; start(): void };
   finishing: boolean;
   thread: ThreadSummary;
@@ -310,17 +308,20 @@ export class TurnAttempts {
       // History images are prepared first: a quota resume is still queued while they are.
       if (prepared.ready) { if (state.quota) state.quota.waited = true; await abortable(prepared.ready, signal); }
       signal.throwIfAborted();
-      // A quota resume's launch guard, once its preparation is done. Its last
-      // check commits it running, then the context takes held input and the
-      // driver starts, all in this one synchronous step.
-      if (state.quota) await this.#launchQuota(state);
-      // Preparation and retries can outlive an account edit, a provider turned off or shared consent:
-      // checked at launch, before a quota resume commits running, and the environment built from the account then.
-      const account = this.#core.accounts.require(accountId);
-      // The route the driver's environment is built for is recorded in that same step (`launchRoute`).
-      const launchable = () => { assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account); this.#assertShared(threadId); this.threads.limitResumes.noteLaunch(state.running); };
-      if (state.quota) this.#startQuota(state, launchable);
-      else launchable();
+      let account: Account;
+      try {
+        if (state.quota) await this.#launchQuota(state);
+        // Check and record the route in the same step that builds the context and starts the driver.
+        account = this.#core.accounts.require(accountId);
+        const launchable = () => { assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account); this.#assertShared(threadId); this.threads.limitResumes.noteLaunch(state.running); };
+        if (state.quota) this.#startQuota(state, launchable);
+        else launchable();
+      } catch (error) {
+        if (!state.quota?.refused) throw error;
+        // Earlier attempts still count when the quota guard refuses a retry.
+        result = { status: 'error', sessionId: state.thread.sessionId, usage: null, error: messageOf(error), diagnosticError: logMessageOf(error) };
+        break;
+      }
       const context = prepared.build(account);
       state.thread.permissionMode = context.thread.permissionMode = permissions.mode;
       // Whether this attempt writes anything but an error: the agent's session then holds work a new try must not repeat.
