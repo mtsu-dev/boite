@@ -79,15 +79,12 @@ test.skipIf(process.platform !== 'linux')('a BoiteOS os without the report flag 
       fs.writeFileSync(at('launched'), '');
       while (!fs.existsSync(at('resume'))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
-    // \`host-landing\`: osd sends a folder in no project to the host, where no thread is named.
-    const env = { ...process.env };
-    if (fs.existsSync(at('host-landing'))) delete env.BOITEOS_THREAD; else env.BOITEOS_THREAD = 'repo';
-    const run = require('node:child_process').spawnSync(args[3], args.slice(4), { stdio: 'inherit', env });
+    const run = require('node:child_process').spawnSync(args[3], args.slice(4), { stdio: 'inherit' });
     process.exit(run.status ?? 1);
   `);
   const realRoute = h.core.procs.platform.secretPipeRecipient!;
-  h.core.procs.platform.secretPipeRecipient = (command, args, env, cwd) => {
-    const route = realRoute(command, args, env, cwd);
+  h.core.procs.platform.secretPipeRecipient = (command, args, env, threadCwd, cwd) => {
+    const route = realRoute(command, args, env, threadCwd, cwd);
     expect(route.command).toBe('/usr/bin/os');
     return { ...route, command: bun, args: [launcher, ...route.args] };
   };
@@ -102,7 +99,8 @@ test.skipIf(process.platform !== 'linux')('a BoiteOS os without the report flag 
     expect(await owner.call('secrets.use', { threadId, ref, use: { action: 'pipe', command: bun, args: recipient, cwd: root } })).toMatchObject({ exitCode: 0 });
     const launches = readFileSync(join(h.dataDir, 'launches'), 'utf8').trim().split('\n').map(line => JSON.parse(line) as { args: string[]; cwd: string });
     expect(launches.map(launch => launch.args.includes('--secret-pipe-report'))).toEqual([true, false, false]);
-    expect(launches.slice(1).map(launch => launch.cwd)).toEqual([join(realpathSync(root), 'sub'), realpathSync(root)]);
+    // Every launch starts where the conversation's agent does, so osd lands it in the same place; the gate moves to \`sub\`.
+    expect(launches.map(launch => launch.cwd)).toEqual(Array(3).fill(realpathSync(root)));
     // The recipient's own output comes back whole, without the gate's line.
     const printed = await owner.call('secrets.use', { threadId, ref, use: { action: 'pipe', command: bun, args: ['-e', 'console.log("first"); console.log("second")'], cwd: root } });
     expect(printed).toMatchObject({ exitCode: 0, stdout: 'first\nsecond\n' });
@@ -110,12 +108,10 @@ test.skipIf(process.platform !== 'linux')('a BoiteOS os without the report flag 
     // A program that is not there never starts, and a once ref stays usable.
     const once = await saveSecret(h, owner, threadId, 'ONCE_KEY', secretValue());
     expect(await thrown(owner.call('secrets.use', { threadId, ref: once, use: { action: 'pipe', command: join(root, 'no-such-program'), args: [], cwd: root } }))).toThrow('never started');
-    // A launch osd sends to the host gets no value and never runs the recipient.
+    // Nor does a script whose interpreter is missing, though the program itself is there.
+    writeFileSync(join(root, 'broken.sh'), '#!/no/such/interpreter\n', { mode: 0o755 });
+    expect(await thrown(owner.call('secrets.use', { threadId, ref: once, use: { action: 'pipe', command: './broken.sh', args: [], cwd: root } }))).toThrow('never started');
     rmSync(join(root, 'received'));
-    writeFileSync(join(h.dataDir, 'host-landing'), '');
-    expect(await thrown(owner.call('secrets.use', { threadId, ref: once, use: { action: 'pipe', command: bun, args: recipient, cwd: root } }))).toThrow('on the host');
-    expect(existsSync(join(root, 'received'))).toBe(false);
-    rmSync(join(h.dataDir, 'host-landing'));
     // A ref revoked while the launcher starts the thread is not handed over once it has.
     writeFileSync(join(h.dataDir, 'pause'), '');
     const held = owner.call('secrets.use', { threadId, ref: once, use: { action: 'pipe', command: bun, args: recipient, cwd: root } });
@@ -124,6 +120,12 @@ test.skipIf(process.platform !== 'linux')('a BoiteOS os without the report flag 
     writeFileSync(join(h.dataDir, 'resume'), '');
     expect(await thrown(held)).toThrow('erased');
     expect(existsSync(join(root, 'received'))).toBe(false);
+    rmSync(join(h.dataDir, 'pause'));
+    // A recipient that started spends the ref, whatever code it exits with.
+    const spent = await saveSecret(h, owner, threadId, 'SPENT_KEY', secretValue());
+    const failing = { action: 'pipe' as const, command: bun, args: ['-e', 'await Bun.stdin.text(); process.exit(127)'], cwd: root };
+    expect(await owner.call('secrets.use', { threadId, ref: spent, use: failing })).toMatchObject({ exitCode: 127 });
+    expect(await thrown(owner.call('secrets.use', { threadId, ref: spent, use: failing }))).toThrow('erased or never existed');
   });
 });
 
@@ -135,9 +137,9 @@ test.skipIf(process.platform !== 'linux')('a BoiteOS osd version refusal preserv
   let routed = 0;
   const legacyDaemon = 'error: agent exec: bad request: unknown field `secretCheckout`; next: os agent exec -- <program> <args...>';
   const recipient = ['-e', `require('node:fs').writeFileSync('recipient-ran', String((await Bun.stdin.text()).length))`];
-  h.core.procs.platform.secretPipeRecipient = (command, args, env, cwd) => {
+  h.core.procs.platform.secretPipeRecipient = (command, args, env, threadCwd, cwd) => {
     routed++;
-    const route = realRoute!(command, args, env, cwd);
+    const route = realRoute!(command, args, env, threadCwd, cwd);
     if (compatible) return { command, args, env };
     return { ...route, command: bun, args: ['-e', `require('node:fs').writeSync(3, 'OD'); console.error(${JSON.stringify(legacyDaemon)}); process.exit(125)`] };
   };

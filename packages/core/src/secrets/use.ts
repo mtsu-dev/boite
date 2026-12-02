@@ -3,6 +3,7 @@
  * an ignored env file, or hands it to a command in an env var or on stdin,
  * and gives back only the masked output.
  */
+import { randomBytes } from 'node:crypto';
 import { closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { SecretExecUse, SecretUseResult, SecretWriteUse, ThreadId } from '@boite/contracts';
@@ -234,7 +235,7 @@ export async function execSecret(
   connection: Connection | undefined, delivery?: SecretDelivery, retried = false,
 ): Promise<Extract<SecretUseResult, { action: 'run' | 'pipe' }>> {
   const recipient = use.action === 'pipe'
-    ? core.procs.platform.secretPipeRecipient?.(use.command, use.args, use.env, use.threadCwd)
+    ? core.procs.platform.secretPipeRecipient?.(use.command, use.args, use.env, use.threadCwd, use.cwd)
     : undefined;
   const { command, args } = recipient ?? use;
   const env = { ...(recipient?.env ?? use.env) };
@@ -243,7 +244,7 @@ export async function execSecret(
   let spawned;
   try {
     if (use.action === 'run' && value !== undefined) delivery?.live?.();
-    spawned = core.procs.spawnPiped(threadId, command, args, { cwd: use.cwd, env, agentRoot: false, extraPipes: recipient?.versionRefusal ? 1 : 0 });
+    spawned = core.procs.spawnPiped(threadId, command, args, { cwd: recipient?.cwd ?? use.cwd, env, agentRoot: false, extraPipes: recipient?.versionRefusal ? 1 : 0 });
     if (use.action === 'run' && value !== undefined && delivery) delivery.delivered = true;
   } finally { if (use.action === 'run') delete env[use.as!]; }
   let timedOut = false;
@@ -255,14 +256,13 @@ export async function execSecret(
   try {
     const stderrRead = capped(spawned.proc.stderr);
     let stdoutStream: ReadableStream<Uint8Array> = spawned.proc.stdout;
-    // Behind a gate, nothing goes on stdin before the recipient says where it landed.
-    let gate: 'open' | 'host' | 'unstarted' = 'open';
+    // Behind a gate, nothing goes on stdin before the launcher has started it.
+    let gate: 'open' | 'unstarted' = 'open';
+    const nonce = recipient?.gate ? randomBytes(16).toString('hex') : '';
     if (recipient?.gate) {
       const first = await firstLine(spawned.proc.stdout);
       stdoutStream = first.rest;
-      const word = `${recipient.gate} `;
-      const landed = first.line?.startsWith(word) ? first.line.slice(word.length) : null;
-      gate = landed === null ? 'unstarted' : landed.length > 0 ? 'open' : 'host';
+      if (first.line !== `${recipient.gate} ready`) gate = 'unstarted';
     }
     // A ref revoked or expired while the launcher started keeps its value.
     let stale: unknown;
@@ -273,7 +273,7 @@ export async function execSecret(
     let inputError: unknown;
     try {
       if (gate === 'open' && stale === undefined) {
-        if (recipient?.gate) stdin.write('go\n');
+        if (recipient?.gate) stdin.write(`go ${nonce}\n`);
         if (use.action === 'pipe' && value !== undefined) {
           if (delivery) delivery.delivered = true;
           stdin.write(value);
@@ -284,6 +284,8 @@ export async function execSecret(
     const [stdout, stderr, exitCode] = await Promise.all([capped(stdoutStream), stderrRead, spawned.exited]);
     const decoder = new TextDecoder();
     const rawStderr = decoder.decode(stderr.bytes);
+    // The gate's exec failed after the go: the recipient never ran and never read the value.
+    if (recipient?.gate && gate === 'open' && decoder.decode(stdout.bytes) === `${recipient.gate} ${nonce} unstarted\n`) gate = 'unstarted';
     const result = {
       action: use.action, exitCode, timedOut,
       stdout: mask(decoder.decode(stdout.bytes)), stderr: mask(rawStderr),
@@ -299,10 +301,8 @@ export async function execSecret(
       retry = true;
     } else {
       if (stale !== undefined) throw stale;
-      if (gate === 'host') {
-        throw refused(`cwd: BoiteOS would run this recipient on the host, outside the conversation's sandbox, since ${use.cwd} is in no BoiteOS project; add the project (os project add) and retry. The ref was not used`, { field: 'cwd', expected: 'a folder BoiteOS maps to this conversation\'s thread' });
-      }
       if (gate === 'unstarted') {
+        if (delivery) delivery.delivered = false;
         const why = timedOut ? 'timed out' : exitCode === null ? 'was stopped' : `exited with code ${exitCode}`;
         const said = result.stderr.trim();
         throw refused(`command: the recipient never started (its launcher ${why}${said ? `: ${said}` : ''}); the ref was not used`, { field: 'command', expected: 'a program the conversation can run' });

@@ -180,16 +180,18 @@ export interface ProcessPlatform {
   /** Model tool execution only. Trusted account/control processes never gain authority from this descriptor. */
   protectedExecution?: NativeExecutionBoundary;
   /** Resolve a stdin-only recipient into the OS route of the core-owned thread checkout. */
-  secretPipeRecipient?(command: string, args: string[], env: Record<string, string | undefined>, threadCwd: string): {
+  secretPipeRecipient?(command: string, args: string[], env: Record<string, string | undefined>, threadCwd: string, cwd: string): {
     command: string; args: string[]; env: Record<string, string | undefined>;
+    /** The launcher's folder when it differs from the recipient's `cwd`; the gate moves to that one. */
+    cwd?: string;
     /** Interpret the launcher's private report on fd 3, which the recipient cannot inherit. */
     versionRefusal?: (reportFd: number, exitCode: number, stderr: string) => 'os' | 'osd' | null;
     /** A refusal from this component left the value undelivered and the next route avoids it: run the use again once. */
     retryOn?: 'os' | 'osd';
     /**
-     * The recipient starts behind a gate that prints this word and the thread it
-     * landed in (empty on the host) as its first stdout line, then waits for `go`
-     * on stdin (linux-secret-pipe.ts). Stdin gets the go and the value only for a thread.
+     * The recipient starts behind a gate that prints `<gate> ready` as its first
+     * stdout line, then waits for `go <nonce>` on stdin; an exec that fails after
+     * it prints only `<gate> <nonce> unstarted` (linux-secret-pipe.ts).
      */
     gate?: string;
   };

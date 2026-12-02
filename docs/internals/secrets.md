@@ -125,19 +125,24 @@ paired devices can read pending metadata and answer cards, with the encrypted
 link requirement enforced by the real core.
 
 On a BoiteOS host, a pipe recipient runs through the checkout's registered
-route. Every BoiteOS pipe recipient starts behind a small `/bin/sh` gate: it
-refuses a program that is not there, prints `boite-secret-pipe <thread>` (the
-BoiteOS thread it landed in, empty on the host) and waits for `go` on stdin
-before it execs the recipient. The core writes `go` and the value only after a
-thread name: a launch osd sends to the host (`agents.outside_projects host`)
-or one that never starts gets nothing, ends, and leaves the ref unspent. The
-gate's line never reaches the result.
+route. Both routes start the `os` launcher from the conversation's folder,
+where the conversation's own agent starts, so osd lands the recipient where it
+landed that agent: the same thread sandbox, or the host for a project the host
+runs. Every BoiteOS pipe recipient starts behind a small `/bin/sh` gate: it
+moves to the recipient's folder, prints `boite-secret-pipe ready` and waits
+for `go <nonce>` on stdin before it execs the recipient. The core picks a fresh
+random nonce per use and writes the go line and the value only after the ready
+line; a launch that never starts gets nothing. When exec fails after the go (a
+missing program, a script whose interpreter is missing), the gate's EXIT trap
+prints `boite-secret-pipe <nonce> unstarted` and nothing else reaches stdout:
+the core reports that the recipient never started and leaves the ref unspent.
+A recipient that started cannot print that line without the nonce, so any exit
+code it returns spends the ref. The gate's lines never reach the result.
 
 An `os` launcher that does not know the delivery report flag
 (`os agent exec: usage: ...`) is detected once per core: the pipe falls back to
-plain `os agent exec -- /bin/sh -c 'exec "$@"'` from the recipient's
-directory, so the route still maps to the thread, and later pipes take that
-route directly. If `osd` rejects the protocol as too new before launch, Boite
+plain `os agent exec --` behind the same gate, and later pipes take that route
+directly. If `osd` rejects the protocol as too new before launch, Boite
 names the component to update; the ref is not spent, so the same ref can
 retry the original action, command, arguments and resolved working directory.
 This also applies to a `--check` refusal.
