@@ -40,6 +40,7 @@ import { ONBOARDING_STORAGE_KEY, ONBOARDING_VERSION } from '../packages/ui/src/l
 import { connect } from '../packages/core/src/client.ts';
 import { findBrowser, freePort } from '../tests/e2e/lib/cdp.ts';
 import { pairingUrlOf, startCore } from '../tests/e2e/lib/core.ts';
+import { type BlindPhase, blindPhaseMissing, entryScript, frameOpens, navigated } from './lib/blind-phase.ts';
 import { median } from './lib/report.ts';
 
 const argv = process.argv.slice(2);
@@ -276,7 +277,8 @@ async function parkableStrings(devtools: Devtools, pid: number): Promise<number 
  * context after the app's first frames (no context can be evaluated in, even
  * on a new session), each phase is a page of its own measured after a fixed
  * wait: `cold` the app's address, `open` the address a notification opens a
- * conversation with (`?thread=`).
+ * conversation with (`?thread=`). Its traffic must show it reached that phase
+ * (`blindPhaseMissing`), or the run stops instead of measuring another page.
  */
 async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample; open?: Sample }> {
   const core = await startCore({ env: { BOITE_UI_DIR: BUNDLE } });
@@ -305,6 +307,7 @@ async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample;
     const browser = devtools = await Devtools.open(version.webSocketDebuggerUrl);
     await browser.send('Target.setDiscoverTargets', { discover: true });
     const requested = new Set<string>();
+    const seen: BlindPhase = { documentStatus: null, scripts: requested, listed: false, opened: false };
     const origin = new URL(core.url).origin;
     const watchNetwork = async (sessionId: string) => { await browser.send('Network.enable', {}, sessionId); };
     browser.events.push((message) => {
@@ -313,6 +316,13 @@ async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample;
         const url = new URL(request.url);
         if (url.origin === origin && /\.m?js$/.test(url.pathname)) requested.add(url.pathname.replace(/^\//, ''));
       }
+      if (message.method === 'Network.responseReceived' && message.params?.['type'] === 'Document') {
+        const response = message.params['response'] as { url: string; status: number };
+        if (new URL(response.url).origin === origin) seen.documentStatus = response.status;
+      }
+      const frame = message.method?.startsWith('Network.webSocketFrame') ? String((message.params?.['response'] as { payloadData?: unknown } | undefined)?.payloadData ?? '') : '';
+      if (message.method === 'Network.webSocketFrameReceived' && frame.includes(thread.id)) seen.listed = true;
+      if (message.method === 'Network.webSocketFrameSent' && frameOpens(frame, thread.id)) seen.opened = true;
       if (message.method === 'Target.targetCrashed' || message.method === 'Inspector.targetCrashed') console.error(`${message.method} ${JSON.stringify(message.params)}`);
       if (message.method === 'Target.attachedToTarget') {
         const sessionId = message.params?.['sessionId'] as string;
@@ -367,17 +377,21 @@ async function measure(mode: 'both' | 'cold' | 'open'): Promise<{ cold?: Sample;
         v8: usedSize,
       };
     };
+    const navigate = async (url: string) => navigated(await browser.send('Page.navigate', { url }, page), url);
     if (mode !== 'both') {
       const url = new URL(pairingUrlOf(core));
       if (mode === 'open') url.searchParams.set('thread', thread.id);
-      await browser.send('Page.navigate', { url: url.href }, page);
+      await navigate(url.href);
       await Bun.sleep(ANDROID_WAIT);
+      // Nothing can be asked of the page, so its traffic tells whether it reached the phase.
+      const missing = blindPhaseMissing(mode, seen, entryScript(readFileSync(join(BUNDLE, 'index.html'), 'utf8')));
+      if (missing) throw new Error(`${mode}: ${missing} ${ANDROID_WAIT / 1000} s after loading, so it is not measured`);
       const measured = await sample();
       // What the page showed, since nothing can be asked of it: `--shots <dir>`.
       if (SHOTS && browserHere.screenshot) writeFileSync(join(SHOTS, `${mode}-${Date.now()}.png`), browserHere.screenshot());
       return { [mode]: measured };
     }
-    await browser.send('Page.navigate', { url: pairingUrlOf(core) }, page);
+    await navigate(pairingUrlOf(core));
     // The sidebar's row on a desktop, the list's button on a phone.
     const row = `[data-testid=thread-row][data-thread-id=${JSON.stringify(thread.id)}], [data-testid=${JSON.stringify(`mobile-thread-${thread.id}`)}]`;
     await waitFor(`document.readyState === 'complete' && document.querySelector(${JSON.stringify(row)})`);

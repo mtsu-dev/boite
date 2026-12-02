@@ -24,12 +24,15 @@ function wideCharacter(text: string): { char: string; code: string; near: string
   return { char, code: char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0'), near: chars.slice(Math.max(0, at - 40), at + 40).join('') };
 }
 
-/** The `.js` files under `dir`, walked the way Vite's build copies `public/`: through links, to files and into folders. */
+/** A script the browser runs, classic or module. */
+const isScript = (name: string) => /\.m?js$/.test(name);
+
+/** The scripts under `dir`, walked the way Vite's build copies `public/`: through links, to files and into folders. */
 function copiedScripts(dir: string): string[] {
   return readdirSync(dir).flatMap(name => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) return copiedScripts(path);
-    return name.endsWith('.js') ? [path] : [];
+    return isScript(name) ? [path] : [];
   });
 }
 
@@ -53,7 +56,7 @@ export function oneByteScripts(): Plugin {
         ? `write it as \\u${code} in its source`
         : `write it as \\u{${code}} in a string, or as its pair \\u${char.charCodeAt(0).toString(16).toUpperCase()}\\u${char.charCodeAt(1).toString(16).toUpperCase()} in a pattern without the u flag`;
       for (const file of Object.values(bundle)) {
-        if (!file.fileName.endsWith('.js')) continue;
+        if (!isScript(file.fileName)) continue;
         const found = wideCharacter(file.type === 'chunk' ? file.code : typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source));
         if (!found) continue;
         // An asset, such as a `?url` import, is copied without the bundler's escapes.

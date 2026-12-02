@@ -75,6 +75,11 @@ test('a script copied as written, from public/ or a ?url import, fails the build
     .rejects.toThrow(/public\/sw\.js holds "→" \(U\+2192\).*copied as written, so write it as \\u2192 in its source/);
   await expect(bundle('url', { 'main.ts': "import url from './worklet.js?url'; globalThis.url = url;", 'worklet.js': "globalThis.label = 'a → b';" }))
     .rejects.toThrow(/worklet-[\w-]+\.js holds "→" \(U\+2192\).*copied as written/);
+  // A module script ends in .mjs as well.
+  await expect(bundle('public-mjs', { 'main.ts': 'globalThis.a = 1;', 'public/external.mjs': "self.label = 'a → b';" }))
+    .rejects.toThrow(/public\/external\.mjs holds "→" \(U\+2192\)/);
+  await expect(bundle('url-mjs', { 'main.ts': "import url from './worklet.mjs?url'; globalThis.url = url;", 'worklet.mjs': "globalThis.label = 'a → b';" }))
+    .rejects.toThrow(/worklet-[\w-]+\.mjs holds "→" \(U\+2192\).*copied as written/);
   // Vite follows links under public/, to a file and into a folder.
   const shared = { 'main.ts': 'globalThis.a = 1;', 'public/keep.txt': 'x', 'shared/copied.js': "self.label = 'a → b';" };
   await expect(bundle('public-file-link', shared, { 'public/copied.js': '../shared/copied.js' }))
