@@ -1572,6 +1572,33 @@ test('a restart handoff of a quota resume onto a fresh text-only model refuses t
   }
 });
 
+// The continuation runs on the seat the quota resume ran on, with no check of its own: gone or signed out, that seat
+// is no reason to run it on another one whose room nobody read.
+test.each(['signed out', 'removed'] as const)('a restart handoff of a quota resume whose seat was %s refuses it rather than running it on another account', async how => {
+  const h = await startTestCore();
+  const { client, contexts, restore, threadId, seat, cut } = await cutQuotaResume(h);
+  if (how === 'removed') await h.core.accounts.remove(seat.id);
+  const reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000));
+  let next: Core | undefined;
+  try {
+    await closeCore(h, client);
+    next = new Core({ dataDir: h.dataDir, token: h.token });
+    const core = next;
+    if (how === 'signed out') core.accounts.authenticationFailed(seat.id);
+    core.threads.handoff.resume();
+    await waitFor(() => core.threads.resumes.entry(threadId)?.recovery !== undefined || core.journal.turnRequest(threadId, `restart_${cut.id}`) !== null, 2_000);
+    await Bun.sleep(50);
+    expect({
+      receipt: core.journal.turnRequest(threadId, `restart_${cut.id}`) !== null, reads: reads.mock.calls.length, dispatched: contexts.length - 2,
+      accountId: core.journal.getThread(threadId)!.accountId, detail: core.threads.resumes.entry(threadId)?.recovery?.detail,
+    }).toEqual({ receipt: false, reads: 0, dispatched: 0, accountId: seat.id, detail: 'the selected account is no longer available' });
+  } finally {
+    reads.mockRestore();
+    restore();
+    if (next) { await next.close(); await removeDir(h.dataDir); } else await h.stop();
+  }
+});
+
 test('a restored session receives a steered image once when it uses room needed by an earlier file', async () => {
   const h = await startTestCore();
   const started = Promise.withResolvers<void>();

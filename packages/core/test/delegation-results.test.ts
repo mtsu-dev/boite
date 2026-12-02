@@ -3,6 +3,8 @@ import { connect } from '../src/client.ts';
 import { ServerConnection } from '../src/server.ts';
 import { runCli } from '../src/cli.ts';
 import { refused } from '../src/errors.ts';
+import { childBusy } from '../src/delegation/members.ts';
+import { Delegation } from '../src/delegation.ts';
 import { CONVERSATION_PROFILE_ID, DEFAULT_DELEGATION_CONFIG, type AccountQuota, type DelegationResultPage, type DelegationWaitResult, type RpcEvents } from '@boite/contracts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -360,4 +362,159 @@ test('CLI delegate wait/result returns references and bounded text; closing call
     connection.onClose(() => released++);
     expect(released).toBe(2);
   } finally { await s.stop(); }
+});
+
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+function roomOn(accountId: string, usedPercent = 25): AccountQuota {
+  return { accountId, providerId: 'echo', providerName: 'Fixture', label: 'Fixture', enabled: true, status: 'ready', checkedAt: Date.now(), error: null,
+    windows: [{ id: 'weekly', label: 'Weekly', usedPercent, resetsAt: Date.now() + 60_000 }] };
+}
+
+/** The child's usage limit resume, cut by a restart handoff: the next core continues it unless something decides otherwise. */
+async function cutChildResume(s: Awaited<ReturnType<typeof setup>>) {
+  const agentId = s.child.thread.id;
+  const first = s.pending.get(agentId)!;
+  first.limit(Date.now() + 300);
+  await waitFor(() => s.pending.get(agentId) !== first);
+  const cut = s.h.core.journal.listTurns(agentId)[1]!;
+  await s.h.core.threads.handoff.begin(0);
+  expect(s.h.core.journal.getSetting('delegation-restart-cut')).toEqual([{ childId: agentId, turnId: cut.id }]);
+  return { agentId, first, cut };
+}
+
+async function closeSetup(s: Awaited<ReturnType<typeof setup>>): Promise<void> {
+  s.client.close();
+  await s.h.server.stop();
+  await s.h.core.close();
+}
+
+// Before, the stop the restart cut was the child's result as soon as the next core started, while its continuation still waited on the quota check.
+test('a delegated cut quota resume stays pending for its parent while the restart reads its quota, then delivers the continuation', async () => {
+  const s = await setup();
+  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  const quota = Promise.withResolvers<AccountQuota>();
+  let reads: ReturnType<typeof spyOn> | undefined;
+  let recovered: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  try {
+    const { agentId, cut } = await cutChildResume(s);
+    const seat = s.h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+    await s.client.call('threads.update', { threadId: agentId, accountId: seat.id });
+    await closeSetup(s);
+    reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(() => quota.promise);
+    recovered = await startTestCore({ dataDir: s.h.dataDir });
+    const core = recovered.core;
+    await waitFor(() => reads!.mock.calls.length > 0, 5_000);
+    const client = await recovered.connect();
+    const waited = await client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 0 });
+    const view = await client.call('delegation.get', { threadId: s.threadId });
+    const busy = childBusy(core, core.threads.require(agentId));
+    expect({ state: waited.state, settlement: view.settlement, resultRef: view.agents[0]?.resultRef ?? null, busy, receipt: core.journal.turnRequest(agentId, `restart_${cut.id}`) })
+      .toEqual({ state: 'waiting_for_children', settlement: 'waiting_for_children', resultRef: null, busy: true, receipt: null });
+    const result = client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 5000 });
+    quota.resolve(roomOn(seat.id));
+    await waitFor(() => s.pending.get(agentId)?.ctx.turn.id === core.journal.turnRequest(agentId, `restart_${cut.id}`)?.turn_id, 5_000);
+    s.pending.get(agentId)!.finish('Result after the restart');
+    expect(await result).toMatchObject({ state: 'result_available', agents: [{ result: 'Result after the restart' }] });
+    expect(core.journal.listTurns(agentId)).toHaveLength(3);
+  } finally {
+    LIMIT_RESUME.marginMs = marginMs;
+    LIMIT_RESUME.startDelayMs = startDelayMs;
+    quota.resolve(roomOn('none'));
+    reads?.mockRestore();
+    await recovered?.stop();
+    await s.stop();
+  }
+});
+
+// Before, a continuation admitted but still queued was stopped by the next restart, which then sent a second continuation of it.
+test('a delegated quota continuation still queued when another restart comes goes back in line as the same turn', async () => {
+  const s = await setup();
+  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  let blocked: ReturnType<typeof spyOn> | undefined;
+  let middle: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  let last: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  try {
+    const { agentId, cut } = await cutChildResume(s);
+    await closeSetup(s);
+    // The next core admits the continuation, which waits in the scheduler's queue.
+    const canRun = Delegation.prototype.canRun;
+    blocked = spyOn(Delegation.prototype, 'canRun').mockImplementation(function (this: Delegation, threadId, ...rest) {
+      return threadId !== agentId && canRun.call(this, threadId, ...rest);
+    });
+    middle = await startTestCore({ dataDir: s.h.dataDir });
+    const core = middle.core;
+    await waitFor(() => core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, 5_000);
+    const queued = core.journal.getTurn(core.journal.turnRequest(agentId, `restart_${cut.id}`)!.turn_id)!;
+    expect(core.scheduler.state().queued.map(entry => entry.turnId)).toEqual([queued.id]);
+    await core.threads.handoff.begin(0);
+    const carried = core.threads.handoff.carries(queued.id);
+    await middle.server.stop();
+    await core.close();
+    blocked.mockRestore();
+
+    last = await startTestCore({ dataDir: s.h.dataDir });
+    const next = last.core;
+    await waitFor(() => s.pending.get(agentId)?.ctx.turn.id === queued.id || next.journal.getTurn(queued.id)?.status !== 'queued', 5_000);
+    await Bun.sleep(200);
+    expect({ carried, status: next.journal.getTurn(queued.id)?.status, turns: next.journal.listTurns(agentId).length, again: next.journal.turnRequest(agentId, `restart_${queued.id}`) })
+      .toEqual({ carried: true, status: 'running', turns: 3, again: null });
+    const client = await last.connect();
+    const result = client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 5000 });
+    s.pending.get(agentId)!.finish('Result after two restarts');
+    expect(await result).toMatchObject({ state: 'result_available', agents: [{ result: 'Result after two restarts' }] });
+  } finally {
+    LIMIT_RESUME.marginMs = marginMs;
+    LIMIT_RESUME.startDelayMs = startDelayMs;
+    blocked?.mockRestore();
+    await last?.stop();
+    if (!last) await middle?.stop();
+    await s.stop();
+  }
+});
+
+// The continuation goes to a fresh session on a model without images: refused before its receipt, as without room, the stop is the child's result.
+test('a restart refuses a delegated cut quota resume whose history has images the new model cannot take, and the parent gets the stop', async () => {
+  const s = await setup();
+  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  const textOnly = { id: 'echo-text', name: 'Text Echo', images: false as const };
+  const quota = Promise.withResolvers<AccountQuota>();
+  let reads: ReturnType<typeof spyOn> | undefined;
+  let recovered: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  try {
+    const agentId = s.child.thread.id;
+    const first = s.pending.get(agentId)!;
+    const shot = first.ctx.emit.startMessage('assistant');
+    first.ctx.emit.part(shot, 0, { type: 'image', mimeType: 'image/png', data: PIXEL, alt: 'chart.png' });
+    first.ctx.emit.complete(shot, 'complete');
+    const { cut } = await cutChildResume(s);
+    s.h.core.providers.require('echo').models.push(textOnly);
+    const seat = s.h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+    expect((await s.client.call('threads.update', { threadId: agentId, accountId: seat.id, model: textOnly.id })).sessionId).toBeNull();
+    await closeSetup(s);
+    reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(() => quota.promise);
+    recovered = await startTestCore({ dataDir: s.h.dataDir });
+    const core = recovered.core;
+    if (!core.providers.require('echo').models.some(model => model.id === textOnly.id)) core.providers.require('echo').models.push(textOnly);
+    await waitFor(() => reads!.mock.calls.length > 0, 5_000);
+    const ended = spyOn(core.delegation, 'quotaResumeEnded');
+    quota.resolve(roomOn(seat.id));
+    await waitFor(() => core.journal.getSetting('delegation-restart-cut') === undefined, 5_000);
+    await Bun.sleep(50);
+    const letters = core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result');
+    expect({ receipt: core.journal.turnRequest(agentId, `restart_${cut.id}`), turns: core.journal.listTurns(agentId).length, finalizations: ended.mock.calls.length, letters: letters.length })
+      .toEqual({ receipt: null, turns: 2, finalizations: 1, letters: 1 });
+    const client = await recovered.connect();
+    expect(await client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 0 })).toMatchObject({ state: 'result_available' });
+  } finally {
+    LIMIT_RESUME.marginMs = marginMs;
+    LIMIT_RESUME.startDelayMs = startDelayMs;
+    quota.resolve(roomOn('none'));
+    reads?.mockRestore();
+    await recovered?.stop();
+    await s.stop();
+  }
 });

@@ -3,10 +3,11 @@ import type { Core } from '../core.ts';
 import { plannedFileReference } from '../attachments.ts';
 import { historyHasImages, switchBackImages } from '../continuation.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
-import { confirmQuotaResume } from '../delegation/quota-resume.ts';
+import { confirmQuotaResume, PARENT_REFUSED_RESUME } from '../delegation/quota-resume.ts';
 import type { ParentLink } from '../delegation/remote-wire.ts';
 import { messageOf, refused } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
+import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
 import { withLoad } from './records.ts';
 import { CARRY_ON, RESUME_TEXT, type PlannedReason } from './resume-text.ts';
 import { imageInputModel, modelsFor } from './selection.ts';
@@ -514,7 +515,7 @@ export class ResumePlanner {
     if (this.#confirming.get(threadId) === plan) this.#confirming.delete(threadId);
     if (this.#closed || this.#core.stopping || this.#load()[threadId]?.plan !== plan) return;
     if (allowed === null) this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
-    else if (!allowed) this.cancel(threadId, 'the parent no longer accepts the subagent resume');
+    else if (!allowed) this.cancel(threadId, PARENT_REFUSED_RESUME);
     // A sign-in during the parent's answer may change whose quota the switch relies on: read it again.
     else this.#fire(threadId, plan, false, true);
   }
@@ -548,10 +549,7 @@ export class ResumePlanner {
     if (selection && (thread.providerId !== selection.providerId || thread.accountId !== selection.accountId || thread.model !== selection.model || (thread.sessionGeneration ?? 0) !== selection.sessionGeneration)) {
       return "the thread's provider, account or model changed";
     }
-    if (plan.afterSwitch) {
-      const account = this.#core.journal.getAccount(thread.accountId);
-      if (account === null || account.providerId !== thread.providerId || account.status === 'unauthenticated') return 'the selected account is no longer available';
-    }
+    if (plan.afterSwitch && !ownAccountUsable(this.#core, thread)) return ACCOUNT_UNAVAILABLE;
     if (this.threads.cards.listPermissions(threadId).length > 0 || this.threads.cards.listQuestions(threadId).some(question => !question.async)) return 'a card waits for the user';
     return userPausedTeam(this.#core, threadId);
   }

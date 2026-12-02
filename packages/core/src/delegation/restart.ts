@@ -4,10 +4,7 @@ import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { RESTART_REQUEST } from '../threads/handoff-admission.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
-
-/** Children a restart handoff cut, by the turn it cut: the next core sends each a continuation. */
-const RESTART_CUT = 'delegation-restart-cut';
-interface RestartCut { childId: string; turnId: string }
+import { RESTART_CUT, restartCuts, type RestartCut } from './restart-cut.ts';
 
 /** A stopped child has more work after the handoff, so its parent receives no final result. */
 export function carryChildTurn(core: Core, turn: Turn): boolean {
@@ -15,7 +12,7 @@ export function carryChildTurn(core: Core, turn: Turn): boolean {
   if (!handoff.active || composerOwnsFollowUp(turn)) return false;
   if (!handoff.carries(turn.id)) {
     // The handoff already carries a remote child's own turns without its parent's letters.
-    const cut = (core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? [];
+    const cut = restartCuts(core);
     core.journal.setSetting(RESTART_CUT, [...cut.filter(entry => entry.childId !== turn.threadId), { childId: turn.threadId, turnId: turn.id }]);
   }
   return true;
@@ -24,7 +21,7 @@ export function carryChildTurn(core: Core, turn: Turn): boolean {
 /** A child stopped for good: no restart continues its cut turn, from this core's handoff, the previous one's or a cut kept here. */
 export function endRestart(core: Core, childId: string): void {
   core.threads.handoff.forget(childId);
-  const cut = (core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? [];
+  const cut = restartCuts(core);
   const rest = cut.filter(entry => entry.childId !== childId);
   if (rest.length === cut.length) return;
   if (rest.length) core.journal.setSetting(RESTART_CUT, rest);
@@ -36,7 +33,7 @@ export function restartContinues(core: Core, turn: Turn): boolean {
   if (composerOwnsFollowUp(turn)) return false;
   const handoff = core.threads.handoff;
   if (handoff.carries(turn.id) || handoff.inheritedTurns().has(turn.id)) return true;
-  return ((core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? []).some(cut => cut.childId === turn.threadId && cut.turnId === turn.id);
+  return restartCuts(core).some(cut => cut.childId === turn.threadId && cut.turnId === turn.id);
 }
 
 /**
@@ -45,7 +42,7 @@ export function restartContinues(core: Core, turn: Turn): boolean {
  * parents are returned so recovery holds those teams as after a crash.
  */
 export function dropRestartCuts(core: Core): string[] {
-  const cut = (core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? [];
+  const cut = restartCuts(core);
   if (!cut.length) return [];
   core.journal.deleteSetting(RESTART_CUT);
   return cut.flatMap(({ childId }) => core.journal.getThread(childId)?.parentThreadId ?? []);
@@ -57,11 +54,11 @@ export function dropRestartCuts(core: Core): string[] {
  * a Stop or an archive since then decides instead, and so does a pause of its
  * team. A cut quota resume goes through the same admission as a conversation's
  * (`RestartHandoff.admission`): until it decides, the cut stays recorded, and
- * this runs again once it waited. Without room, the stop is the child's result.
- * Returns how many went on.
+ * a completed check wakes it. A quota continuation refused before admission
+ * leaves the stop as the child's result. Returns how many went on.
  */
 export function resumeRestartCuts(core: Core): number {
-  const cut = (core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? [];
+  const cut = restartCuts(core);
   if (!cut.length) return 0;
   let resumed = 0;
   const waiting: RestartCut[] = [];
@@ -97,10 +94,12 @@ export function resumeRestartCuts(core: Core): number {
       resumed += 1;
     } catch (error) {
       core.log('warn', `subagent ${childId} was not resumed after the restart: ${messageOf(error)}`);
+      // The quota continuation may have committed before scheduler dispatch failed.
+      if (core.threads.handoff.admission.quotaOrigin(turn) && core.journal.turnRequest(childId, `${RESTART_REQUEST}${turnId}`) === null) ended.push(turn);
     }
   }
   // Cuts recorded meanwhile stay, beside those still waiting.
-  const now = (core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? [];
+  const now = restartCuts(core);
   const kept = [...now.filter(entry => !cut.some(done => done.childId === entry.childId && done.turnId === entry.turnId)), ...waiting];
   if (kept.length) core.journal.setSetting(RESTART_CUT, kept);
   else core.journal.deleteSetting(RESTART_CUT);

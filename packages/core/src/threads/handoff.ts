@@ -510,6 +510,10 @@ export class RestartHandoff {
     if (was === 'running' && this.#core.journal.getSetting(userStopKey(turnId)) === true) return null;
     const operation = turn.execution?.operation;
     if (thread.parentThreadId) {
+      // A subagent's quota continuation admitted but still queued goes back in line as it is, not again; a workflow's or council's step stays theirs.
+      // Asked before delegation exists at startup (`Activity`), so its table is read here.
+      if (was === 'queued' && operation === 'resume' && this.admission.quotaOrigin(turn)
+        && this.#core.journal.db.query('SELECT 1 FROM delegated_agents WHERE thread_id = ?').get(threadId) !== null) return 'resume';
       if (operation !== undefined) return null;
       if (was === 'running') return 'composer';
       return admittedComposerTurn(this.#core, threadId, turnId) ? 'resume' : null;

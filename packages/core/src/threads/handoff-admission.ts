@@ -1,7 +1,11 @@
 import { LIMIT_SWITCH_NO_QUOTA, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
+import { confirmQuotaResume, PARENT_REFUSED_RESUME } from '../delegation/quota-resume.ts';
+import { appliedStop, type ParentLink } from '../delegation/remote-wire.ts';
+import { messageOf } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
-import { LIMIT_RESUME_REQUEST, userPausedTeam } from './resume.ts';
+import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
+import { LIMIT_RESUME_REQUEST, RESUME_TIMING, userPausedTeam } from './resume.ts';
 import type { StartTurnOptions, TurnInput } from './turn-origin.ts';
 
 /** What the request id of a restart's continuation starts with, the turn the restart cut after it. */
@@ -12,6 +16,8 @@ const ORIGIN_DEPTH = 16;
 
 /** `room`: undefined while the read runs, null when it found none. */
 interface RoomRead { key: string; room: { model?: string } | null | undefined }
+/** `allowed`: undefined while the parent is asked or away until the next ask, else its answer. */
+interface Confirmation { key: string; allowed: boolean | undefined }
 
 /**
  * Whether a restart's continuation of a cut turn goes now: `start` with its
@@ -27,14 +33,18 @@ export type HandoffDecision =
  * handoff carries (`RestartHandoff.resume`) and for a subagent it cut
  * (`delegation/restart.ts`). Only a usage limit resume's, or a continuation of
  * one, meets the guards the planner's resume meets when it goes
- * (`ResumePlanner`): a team the user paused refuses it, a start of the user's
- * still preparing goes first, and a selection other than the one it ran must
- * have room, read as a switch reads it, before the continuation runs the
- * model that check confirmed, its history's images checked on it. Each guard
- * is asked again whenever the caller runs after a wait, so nothing polls.
+ * (`ResumePlanner`): a team the user paused refuses it, and so does an
+ * account gone or signed out, which no other account stands in for; a start
+ * of the user's still preparing goes first; a parent on another machine
+ * confirms it for its current assignment and Stops; and a selection other
+ * than the one it ran must have room, read after that confirmation as a
+ * switch reads it, before the continuation runs the model that check
+ * confirmed, its history's images checked on it. Each guard is checked again
+ * whenever the caller runs after a wait.
  */
 export class HandoffAdmission {
   readonly #reads = new Map<TurnId, RoomRead>();
+  readonly #confirmations = new Map<TurnId, Confirmation>();
   readonly #core: Core;
   readonly #threads: ThreadStore;
 
@@ -47,17 +57,26 @@ export class HandoffAdmission {
     if (!this.quotaOrigin(cut)) return { kind: 'start', input: build(), options: {} };
     const paused = userPausedTeam(this.#core, thread.id);
     if (paused !== null) return this.#refuse(cut, paused);
+    // Checked here, the start does not move the thread to another account (`followedAgent`), whose room nobody read.
+    if (!ownAccountUsable(this.#core, thread)) return this.#refuse(cut, ACCOUNT_UNAVAILABLE);
     if (this.#core.composer.hasPendingSend(thread.id)) return this.#refuse(cut, 'the user sent a new prompt');
-    // The user's prompt goes first if it is admitted. Refused, it leaves the continuation to go, its quota read again.
+    // The user's prompt goes first if it is admitted. Refused, it leaves the continuation to go, asked and read again.
     if (this.#threads.resumes.awaitStart(thread.id, `handoff:${cut.id}`, wake)) {
-      this.#reads.delete(cut.id);
+      this.#forget(cut);
       return { kind: 'wait' };
     }
+    const link = this.#core.delegation.remote.parentOf(thread.id);
+    const allowed = link === undefined ? true : this.#confirmed(cut, thread, link, wake);
+    if (allowed === undefined) return { kind: 'wait' };
+    if (!allowed) return this.#refuse(cut, PARENT_REFUSED_RESUME);
     const room = this.#room(cut, thread, wake);
     if (room === undefined) return { kind: 'wait' };
     if (room === null) return this.#refuse(cut, LIMIT_SWITCH_NO_QUOTA);
     const input = build();
-    this.#threads.resumes.historyImagesFit(room.model === undefined ? thread : { ...thread, model: room.model }, input.attachments ?? []);
+    // Refused before any receipt, as without room: the caller ends the cut turn the same way.
+    try { this.#threads.resumes.historyImagesFit(room.model === undefined ? thread : { ...thread, model: room.model }, input.attachments ?? []); }
+    catch (error) { return this.#refuse(cut, messageOf(error)); }
+    this.#forget(cut);
     return { kind: 'start', input, options: { ...room, quotaResume: true } };
   }
 
@@ -81,8 +100,40 @@ export class HandoffAdmission {
   }
 
   #refuse(cut: Turn, reason: string): HandoffDecision {
-    this.#reads.delete(cut.id);
+    this.#forget(cut);
     return { kind: 'refuse', reason };
+  }
+
+  #forget(cut: Turn): void {
+    this.#reads.delete(cut.id);
+    this.#confirmations.delete(cut.id);
+  }
+
+  /**
+   * The answer of a parent on another machine (`confirmQuotaResume`), asked
+   * for this child's assignment, the Stops applied here and the selection:
+   * undefined while it is asked, and while that parent is away until the
+   * planner's next step asks again. An answer given for another of them is
+   * asked again, and a room read taken before it is read again after it.
+   */
+  #confirmed(cut: Turn, thread: ThreadSummary, link: ParentLink, wake: () => void): boolean | undefined {
+    const key = JSON.stringify([link.coreId, link.parentId, link.requestId, appliedStop(link), thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0]);
+    const asked = this.#confirmations.get(cut.id);
+    if (asked?.key === key) return asked.allowed;
+    const asking: Confirmation = { key, allowed: undefined };
+    this.#confirmations.set(cut.id, asking);
+    this.#reads.delete(cut.id);
+    const current = () => this.#confirmations.get(cut.id) === asking && !this.#core.stopping && !this.#core.journal.isClosed();
+    void confirmQuotaResume(this.#core, link, thread.id).then(allowed => {
+      if (!current()) return;
+      if (allowed !== null) { asking.allowed = allowed; wake(); return; }
+      setTimeout(() => {
+        if (!current()) return;
+        this.#confirmations.delete(cut.id);
+        wake();
+      }, RESUME_TIMING.limit.maxStepMs).unref?.();
+    });
+    return undefined;
   }
 
   /**

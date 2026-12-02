@@ -338,6 +338,61 @@ test.each(['delivered', 'removed', 'archived after removal', 'rejoined'] as cons
   } finally { release.resolve(); LIMIT_RESUME.marginMs = marginMs; }
 });
 
+// The planner's resume of a remote child asks its parent first: a restart's continuation of that resume does too, on
+// the seat it ran on as on another. Before, it went at once, past a Stop the parent still had on its way.
+test.each(['stopped', 'approved'] as const)('a restart continues a remote child\'s cut quota resume only once its parent confirms it (%s)', async outcome => {
+  const { held, prompts } = answering();
+  const { desk, pc, owner, threadId, spawn, pcId } = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  const confirmation = Promise.withResolvers<void>();
+  LIMIT_RESUME.marginMs = 0;
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const agentId = child.thread.id;
+    await waitFor(() => held.has(agentId));
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
+    const cut = pc.core.journal.listTurns(agentId)[1]!;
+    expect(pc.core.journal.turnRequest(agentId, `limit-resume_${pc.core.journal.listTurns(agentId)[0]!.id}`)?.turn_id).toBe(cut.id);
+    if (outcome === 'stopped') {
+      // The parent's Stop of the child waits in its outbox, not yet applied there.
+      const request = desk.core.coordination.request.bind(desk.core.coordination);
+      desk.core.coordination.request = ((peer, operation, payload) => operation === 'delegation.stop' ? Promise.reject(new Error('Stop delayed'))
+        : request(peer, operation, payload)) as typeof desk.core.coordination.request;
+      expect(await owner.call('delegation.stop', { threadId, agentId })).toEqual({ stopped: 0, pending: 1 });
+    }
+    await pc.core.threads.handoff.begin(0);
+    expect(pc.core.journal.getTurn(cut.id)?.status).toBe('stopped');
+    const peer = desk.core.delegation.remote.peer.bind(desk.core.delegation.remote);
+    const confirmations = spyOn(desk.core.delegation.remote, 'peer').mockImplementation(async (member, operation, payload) => {
+      if (outcome === 'stopped' && operation === 'delegation.resume') await confirmation.promise;
+      return peer(member, operation, payload);
+    });
+    const asked = () => confirmations.mock.calls.filter(([, operation]) => operation === 'delegation.resume').length;
+    await pc.server.stop();
+    await pc.core.close();
+    const next = await startTestCore({ dataDir: pc.dataDir, port: Number(new URL(pc.url).port) });
+    cores.unshift(next);
+    const receipt = () => next.core.journal.turnRequest(agentId, `restart_${cut.id}`);
+    if (outcome === 'approved') {
+      await waitFor(() => receipt() !== null && held.has(agentId), 5_000);
+      expect({ asked: asked(), prompts: prompts.get(agentId)!.length, turns: next.core.journal.listTurns(agentId).length }).toEqual({ asked: 1, prompts: 3, turns: 3 });
+      held.get(agentId)!();
+      return;
+    }
+    const remoteState = () => desk.core.delegation.remote.child(threadId, agentId)?.state;
+    await waitFor(() => asked() === 1 && remoteState()?.restarting === true);
+    // Let startup send its state while confirmation is still pending.
+    await waitFor(() => next.core.delegation.remote.waiting(desk.core.coordination.card().coreId).reports === 0);
+    confirmation.resolve();
+    await waitFor(() => next.core.threads.resumes.entry(agentId)?.recovery !== undefined || receipt() !== null, 5_000);
+    await Bun.sleep(100);
+    expect({ pendingStop: desk.core.delegation.remote.waiting(pcId).stops, receipt: receipt() !== null, asked: asked(), dispatched: prompts.get(agentId)!.length - 2 })
+      .toEqual({ pendingStop: 1, receipt: false, asked: 1, dispatched: 0 });
+    await waitFor(() => remoteState()?.lastTurn?.id === cut.id && remoteState()?.restarting !== true);
+  } finally { confirmation.resolve(); LIMIT_RESUME.marginMs = marginMs; }
+});
+
 test('remote child questions update the parent question summary and clear after another client answers', async () => {
   answering();
   const { desk, pc, owner, pcOwner, threadId, pcId, spawn } = await setup();
