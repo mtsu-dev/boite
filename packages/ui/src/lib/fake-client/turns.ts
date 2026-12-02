@@ -1,5 +1,5 @@
 /** The turn engine: start, stream and stop a turn, the way the echo driver answers. */
-import { effectiveCompaction, previewPrompt, RpcErrorCode, threadActive, turnIsNews, type AgentLetter, type Attachment, type Message, type MessagePart, type PreviewReference, type Thread, type ThreadId, type Turn, type TurnInFlightData, type TurnSwitch, type Usage, selectionDiffers, statedSelection } from '@boite/contracts';
+import { contextTokens, effectiveCompaction, previewPrompt, RpcErrorCode, threadActive, turnIsNews, type AgentLetter, type Attachment, type Message, type MessagePart, type PreviewReference, type Thread, type ThreadId, type Turn, type TurnInFlightData, type TurnSwitch, type Usage, selectionDiffers, statedSelection } from '@boite/contracts';
 import { decodedBytes } from '../attachments';
 import { RpcFailure } from '../client';
 import { DIFF_NEW, DIFF_OLD, DIFF_PATH, DOC_TEXT, DOC_TITLE, IMAGE_BASE64, ASYNC_QUESTION_OPTIONS, ASYNC_QUESTION_TEXT, SETTING_MARKERS, SPAWN_MARKER, AGENT_SETTING_MARKER, AGENT_SETTING_REASON, AGENT_MODEL_MARKER, AGENT_MODEL_REASON } from './conversation';
@@ -224,7 +224,7 @@ async function stream(
   attachments: Attachment[] = [],
   modelPrompt: string = prompt
 ): Promise<void> {
-  const compactAfter = Math.max(1, Math.floor((thread.context?.tokens ?? FAKE_CONTEXT_FLOOR) / 4));
+  const compactAfter = Math.max(1, Math.floor((contextTokens(thread.context) ?? FAKE_CONTEXT_FLOOR) / 4));
   const message: Message = {
     id: `m-${++ctx.seq}`,
     threadId: thread.id,
@@ -412,8 +412,11 @@ function appendSteering(ctx: FakeContext, thread: Thread, message: Message, reco
 }
 
 function finishTurn(ctx: FakeContext, thread: Thread, turn: Turn, message: Message, prompt: string, modelPrompt: string, compactAfter: number, record: StreamRecord): void {
-  if (!record.cancelled && prompt === '[compact]') {
-    const part: MessagePart = { type: 'compaction', trigger: turn.execution?.automatic ? 'auto' : 'manual', preTokens: thread.context?.tokens ?? null, postTokens: compactAfter };
+  // `[compact-unmeasured]`, as in the echo driver: a compaction whose agent names no size until its next request.
+  const compacted = !record.cancelled && (prompt === '[compact]' || prompt === '[compact-unmeasured]');
+  const measured = prompt !== '[compact-unmeasured]';
+  if (compacted) {
+    const part: MessagePart = { type: 'compaction', trigger: turn.execution?.automatic ? 'auto' : 'manual', preTokens: contextTokens(thread.context), postTokens: measured ? compactAfter : null };
     const partIndex = message.parts.length;
     message.parts.push(part);
     ctx.emitToThread(thread.id, 'message.part', { threadId: thread.id, messageId: message.id, partIndex, part });
@@ -451,8 +454,8 @@ function finishTurn(ctx: FakeContext, thread: Thread, turn: Turn, message: Messa
   // As the core's settlement: a compaction or a stop leaves the thread as read as it was.
   if (turnIsNews(turn)) thread.unread = !ctx.bus.subscribed.has(thread.id);
   // The context meter grows with every turn, the way a real session's does.
-  thread.context = {
-    tokens: prompt === '[compact]' && !record.cancelled ? compactAfter : (thread.context?.tokens ?? FAKE_CONTEXT_FLOOR) + FAKE_CONTEXT_PER_TURN + modelPrompt.length * 4,
+  thread.context = compacted && !measured ? { tokens: 0, window: FAKE_CONTEXT_WINDOW, pending: true, at: ctx.now() } : {
+    tokens: compacted ? compactAfter : (contextTokens(thread.context) ?? FAKE_CONTEXT_FLOOR) + FAKE_CONTEXT_PER_TURN + modelPrompt.length * 4,
     window: FAKE_CONTEXT_WINDOW,
     at: ctx.now()
   };
@@ -528,7 +531,7 @@ function autoCompact(ctx: FakeContext, thread: Thread, turn: Turn): void {
   const wanted = (now: Thread): boolean => {
     const rule = effectiveCompaction(ctx.settings, now).autoCompact;
     if (!rule) return false;
-    const reachedLimit = rule.tokens !== null && (now.context?.tokens ?? 0) >= rule.tokens;
+    const reachedLimit = rule.tokens !== null && (contextTokens(now.context) ?? 0) >= rule.tokens;
     if (!reachedLimit && !(rule.tokens === null && rule.moments.includes('turn-end'))) return false;
     return now.activity?.goal?.status !== 'active' && now.activity?.loop?.status !== 'active';
   };

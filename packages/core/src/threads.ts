@@ -363,6 +363,8 @@ export class ThreadStore {
       next.model = checkModel(provider, account.id, params.model);
       next.effort = selectionFor(provider, account.id, params.model)?.effort ?? null;
       next.speed = null;
+      // The meter's window was the old model's: a reading that names none must not keep it.
+      if (!switched && next.model !== thread.model && next.context) next.context = { ...next.context, window: null };
     }
     if (params.permissionMode !== undefined) next.permissionMode = params.permissionMode;
     if (params.effort !== undefined) next.effort = params.effort ?? selectionFor(provider, account.id, params.model ?? next.model)?.effort ?? null;

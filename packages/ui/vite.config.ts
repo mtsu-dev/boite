@@ -11,6 +11,7 @@ import { themePrepaint } from './theme-prepaint.ts';
 import { lucideGlyph } from './icon-plugin.ts';
 import { completeCatalogues } from './catalogue-plugin.ts';
 import { prepaintMinify } from './prepaint.ts';
+import { oneByteScripts } from './one-byte-scripts.ts';
 import { releaseVersion } from './release-version.ts';
 import { featureDefines } from '../contracts/src/experiments.ts';
 
@@ -225,7 +226,9 @@ function conversationAssets(mobile: boolean): Plugin {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [lucideGlyph(), completeCatalogues(), svelte(), themePrepaint(), browserFloor(), dropFakeClient(), localePreload(), conversationAssets(mode === 'mobile'), prepaintMinify(), ...(mode === 'mobile' ? [dropWorker()] : [precompress()])],
+  plugins: [lucideGlyph(), completeCatalogues(), svelte(), themePrepaint(), browserFloor(), dropFakeClient(), localePreload(), conversationAssets(mode === 'mobile'), prepaintMinify(), oneByteScripts(), ...(mode === 'mobile' ? [dropWorker()] : [precompress()])],
+  // Workers are bundles of their own and keep the same one-byte text.
+  worker: { plugins: () => [oneByteScripts()] },
   base: './',
   // The build's kind and one flag per tagged feature, from the stamped version: a
   // Release bundle holds no nightly or dev feature (docs/internals/experiments.md#out-of-the-build).

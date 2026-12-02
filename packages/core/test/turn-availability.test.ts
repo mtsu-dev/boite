@@ -482,8 +482,8 @@ test('a Douane reading only confirms capacity for the selected model and only wh
     // A Douane that serves Muse's native routes reports that subscription as its Meta pool.
     if (path === '/muse-code/models') return Response.json({ data: [{ id: 'muse-spark-1.3', metadata: { 'muse-code': { name: 'Muse Spark 1.3' } } }] });
     if (path === '/muse-code/responses') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
-    if (path !== '/v1/quotas') return new Response(null, { status: 404 });
-    const available = { id: 'five-hour', used_percent: 25, reset_at: reset };
+    if (path !== '/v1/quotas' && path !== '/spent/v1/quotas') return new Response(null, { status: 404 });
+    const available = { id: 'five-hour', used_percent: path === '/spent/v1/quotas' ? 100 : 25, reset_at: reset };
     return Response.json({ providers: [{ provider: 'claude', display: 'accounts', entries: [{
       id: 'seat', label: 'Seat', accounts: 1, status: 'ready', read_error: readError,
       windows: readError ? [] : [available, { id: 'seven-day-opus', used_percent: 100, reset_at: reset }],
@@ -513,6 +513,14 @@ test('a Douane reading only confirms capacity for the selected model and only wh
     readError = 'upstream quota read timed out';
     expect(await quotas.hasQuota(thread)).toBe(false);
     expect(h.core.quotas.gateway.rows()[0]?.windows[0]?.usedPercent).toBe(25);
+    readError = null;
+    expect(await quotas.hasQuota(thread)).toBe(true);
+    const confirmedRoute = quotas.snapshot(thread);
+    await client.call('subscriptionProxy.configure', {
+      subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: `${baseUrl}/spent/v1`, dashboardUrl: `${baseUrl}/admin/#quotas` },
+    });
+    expect(await quotas.hasQuota(thread)).toBe(false);
+    expect(quotas.snapshot(thread)).not.toBe(confirmedRoute);
   } finally { gateway.stop(true); await h.stop(); }
 });
 

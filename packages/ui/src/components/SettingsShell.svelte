@@ -2,6 +2,7 @@
   import EmptyState from './EmptyState.svelte';
   import SearchField from './SearchField.svelte';
   import { desktopShell } from '../lib/shell-platform';
+  import { keepScreenOn } from '../lib/keep-screen-on.svelte';
   import { archivedMachine } from '../lib/archived-view.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { tick } from 'svelte';
@@ -297,6 +298,7 @@
     ['general', 'conversations', strings.settings.groupChanges],
     ['general', 'conversations', strings.settings.expandDiffs],
     ['general', 'conversations', strings.settings.typingCorrection],
+    ...(keepScreenOn.available ? [['general', 'conversations', strings.settings.keepScreenOn] as [SettingsTab, string, string]] : []),
     ['general', 'app', strings.settings.terminalGpu],
     // The buttons people most often look for by name, the ones the old developer switch hid.
     ['appearance', 'buttons', strings.terminal.title],

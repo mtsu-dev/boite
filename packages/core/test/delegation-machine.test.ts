@@ -98,7 +98,7 @@ test('a parent row counts its remote subagent before opening the conversation an
   const there = await pcOwner.call('threads.list', {});
   expect(there.find(row => row.id === child.thread.id)?.incognitoParent).toBe(false);
   expect(threadState(parent, children)).toBe('delegating');
-  expect(children).toEqual({ count: 1, asking: 0, since: desk.core.delegation.remote.members(threadId)[0]!.thread.runningSince ?? null });
+  expect(children).toEqual({ count: 1, asking: 0, blocked: 0, since: desk.core.delegation.remote.members(threadId)[0]!.thread.runningSince ?? null });
   await waitFor(() => updates.at(-1)?.remoteSubagents?.count === 1);
 
   await owner.call('turns.start', { threadId, prompt: 'Review the glossary HOLD-ON' });

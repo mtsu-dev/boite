@@ -90,15 +90,17 @@ export class LimitResumes {
    * What a room read (`roomOn`) and a parent's answer given after it stand
    * for: the thread's selection, the generation of its account's readings
    * (`QuotaStore.generation`, which a reconnect as the same login changes)
-   * and the route its provider is served by. Taken before the read and
+   * and the route its provider is served by, including the proxy generation
+   * when it uses one. Taken before the read and
    * compared after it and after that answer (`HandoffAdmission`,
    * `ResumePlanner`): another one means a fresh read and a fresh answer. Ids
    * and counters only, no credential.
    */
   snapshot(thread: ThreadSummary): string {
     const provider = this.core.providers.get(thread.providerId);
-    const served = provider ? activeSubscriptionProxy(this.core, provider)?.kind ?? null : null;
-    return JSON.stringify([thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0, this.core.quotas.generation(thread.accountId), served]);
+    const proxy = provider ? activeSubscriptionProxy(this.core, provider) : null;
+    const route = proxy ? [proxy.kind, this.core.quotas.gateway.generation()] : null;
+    return JSON.stringify([thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0, this.core.quotas.generation(thread.accountId), route]);
   }
 
   /**

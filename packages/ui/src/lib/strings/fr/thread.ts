@@ -37,6 +37,7 @@ export const fr: Translation = {
     contextAutoCompactWindow: (window: string) => `Seuil de compaction automatique. Le modèle accepte ${window} tokens.`,
     contextNoBreakdown: 'Cet agent ne détaille pas sa consommation.',
     contextNoReading: "Aucune mesure reçue de cet agent pour l'instant.",
+    contextPending: "Compacté. La nouvelle taille n'est pas encore mesurée.",
     contextMeasured: 'Dernière mesure',
     contextCompactions: 'Compactions',
     contextPrompts: 'Messages envoyés',
