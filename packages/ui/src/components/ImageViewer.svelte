@@ -14,6 +14,7 @@
   import { onMount } from 'svelte';
   import { ChevronLeft, ChevronRight, Download, Maximize2, Minus, Plus, Share, X, Info } from '@lucide/svelte';
   import { focusedElement, restoreFocus } from '../lib/focus';
+  import { chatCovers } from '../lib/keep-screen-on.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
   import { canShareFiles, mediaFile, saveMedia, type MediaItem } from '../lib/media-gallery';
   import { fill, strings } from '../lib/strings';
@@ -282,6 +283,9 @@
     measure();
     const observer = new ResizeObserver(measure); observer.observe(stage);
     stage.addEventListener('wheel', wheel, { passive: false });
+    // Over the whole window it hides the conversation, so the screen it kept lit may sleep (`lib/keep-screen-on.svelte.ts`).
+    // Counted last: nothing above can throw past it and leave the count with no cleanup to take it back.
+    chatCovers.open++;
     return () => {
       observer.disconnect();
       stage.removeEventListener('wheel', wheel);
@@ -289,6 +293,7 @@
       window.removeEventListener('pointerup', pointerup);
       window.removeEventListener('pointercancel', pointerup);
       leave();
+      chatCovers.open--;
       restoreFocus(previous);
     };
   });

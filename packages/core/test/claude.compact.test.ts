@@ -578,7 +578,7 @@ test('a boundary the core answers with no swap leaves the loop and the native co
 });
 
 test('a boundary wait that timed out leaves no waiter for the next entry to wake', async () => {
-  const turn = new ClaudeTurn({ log: () => undefined } as unknown as TurnContext);
+  const turn = new ClaudeTurn({ log: () => undefined, thread: { context: null } } as unknown as TurnContext);
   const timers: unknown[] = [];
   const cleared: unknown[] = [];
   let polling = false;
@@ -711,4 +711,25 @@ test('a late text snapshot with the ID a tool snapshot gave the stream keeps the
   lateSnapshot(turn, 'entry-other', [{ type: 'text', text: 'Something else' }], 'msg_other');
   expect(turn.boundary(['tool-a'], 0)).toBeNull();
   expect(meter()).toBe(190_000);
+});
+
+test('a swap to a copy that named no size writes the first request\'s last model pass at once', () => {
+  const readings: number[] = [];
+  const turn = new ClaudeTurn({
+    log: () => undefined, sessionId: 'sess-old', provider: {}, turn: { id: 'trn', startedAt: 1 },
+    thread: { context: { tokens: 150_000, window: 200_000, at: 1 }, sessionGeneration: 0 },
+    emit: { startMessage: () => 'msg', part: () => undefined, delta: () => undefined },
+    context: (use: { tokens: number }) => readings.push(use.tokens),
+  } as unknown as TurnContext);
+  turn.beginSwap({ sessionId: 'sess-copy', tail: 'go on', attachments: [], postTokens: null });
+  turn.takeSwap();
+  turn.handle(sdk({ type: 'assistant', uuid: 'a-1', session_id: 'sess-copy', parent_tool_use_id: null,
+    message: { id: 'm-1', role: 'assistant', content: [], usage: {
+      input_tokens: 50_000, output_tokens: 25,
+      iterations: [
+        { type: 'message', input_tokens: 20_000, output_tokens: 20 },
+        { type: 'message', input_tokens: 29_000, cache_read_input_tokens: 1_000, output_tokens: 5 },
+      ],
+    } } }));
+  expect(readings).toEqual([30_000]);
 });

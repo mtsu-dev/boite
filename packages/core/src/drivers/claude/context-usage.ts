@@ -98,11 +98,7 @@ export class ContextUsage {
 
   /** An assistant snapshot of API message `apiId`: its usage, which never overrides its delta, and its content. */
   noteSnapshot(apiId: string, usage: unknown, content: unknown): void {
-    this.begin(apiId);
-    const pass = lastMessagePass(usage);
-    const input = pass === null ? inputTokensOf(usage) : null;
-    if (pass !== null) this.#measure(pass, SNAPSHOT_PASS, passesOf(usage));
-    else this.#measure(input === null ? null : { input, output: null }, SNAPSHOT_TOTAL, 0);
+    this.begin(apiId, usage);
     this.#ownChars += JSON.stringify(content ?? '').length;
     // The CLI yields a snapshot for each block, so the last server result can come in an earlier one.
     for (const block of Array.isArray(content) ? content : []) {
@@ -140,10 +136,15 @@ export class ContextUsage {
    * reading: what the CLI wrote before it is in its input, what it writes from
    * now on is not, a tool result before the first snapshot included.
    */
-  begin(apiId: string): void {
-    if (apiId !== '' && apiId === this.#current) return;
-    this.#current = apiId;
-    this.#start(this.estimate());
+  begin(apiId: string, usage?: unknown): void {
+    if (apiId === '' || apiId !== this.#current) {
+      this.#current = apiId;
+      this.#start(this.estimate());
+    }
+    const pass = lastMessagePass(usage);
+    const input = pass === null ? inputTokensOf(usage) : null;
+    if (pass !== null) this.#measure(pass, SNAPSHOT_PASS, passesOf(usage));
+    else if (input !== null) this.#measure({ input, output: null }, SNAPSHOT_TOTAL, 0);
   }
 
   #start(base: number | null): void {

@@ -181,7 +181,7 @@ export class ContactGroupLink {
     const self = this.#self();
     // This member's own projects become the host's relayed ones: it still answers for them.
     const grants = contact.grants.map(grant => grant.machine ? grant : { ...grant, machine: self, name: grant.name ?? this.#core.journal.getProject(grant.projectId)?.name.slice(0, 200) ?? grant.projectId });
-    const { role: _role, url: _url, fingerprint: _print, syncPending: _sync, ...kept } = contact;
+    const { role: _role, url: _url, fingerprint: _print, syncPending: _sync, announced: _announced, ...kept } = contact;
     // A thread kept at a member's address here, as an earlier Bots host, goes as that member's own.
     const requests = this.#store.requests.list().filter(request => request.coreId === contact.coreId).map(request => {
       const owned = request.relation && this.#owner(request.relation.local.threadId);
@@ -558,7 +558,7 @@ export class ContactGroupLink {
   /** The handed contact as this host keeps it: it dials in, or this host dials it at `url` (a guest seat). */
   #record(contact: StoredContact, url?: string): StoredContact {
     const self = this.#core.coordination.card();
-    const { url: _url, ...rest } = contact;
+    const { url: _url, announced: _announced, ...rest } = contact;
     return { ...rest, ...(url === undefined ? { role: 'host' as const } : { role: 'guest' as const, url }), fingerprint: fingerprintWords(self.publicKey, contact.publicKey), syncPending: 1 };
   }
 
@@ -791,7 +791,7 @@ export class ContactGroupLink {
     if (existing) this.#store.drop(from);
     else {
       // A move only ever leads to a Bots host: the contact is a group from now on, before its first sync says so (`letterTtl`).
-      const { url: _url, ...kept } = old;
+      const { url: _url, announced: _announced, ...kept } = old;
       // This core dials the new one, or, holding the seat the member dialed, waits for it.
       const role = hosts ? { role: 'host' as const } : { role: 'guest' as const, url: card.url };
       this.#store.put({ ...kept, coreId: to, name, machine: card.machine, group: card.machine, publicKey: card.publicKey, box: card.box, ...role, fingerprint: fingerprintWords(self.publicKey, card.publicKey), syncPending: (old.syncPending ?? 0) + 1 }, from);

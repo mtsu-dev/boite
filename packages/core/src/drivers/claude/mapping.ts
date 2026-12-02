@@ -27,7 +27,7 @@ interface ContentBlock {
 export interface StreamEvent {
   type: string;
   index?: number;
-  message?: { id?: string; model?: string };
+  message?: { id?: string; model?: string; usage?: unknown };
   usage?: unknown;
   content_block?: ContentBlock;
   delta?: { type?: string; text?: string; thinking?: string; partial_json?: string; stop_reason?: string | null };

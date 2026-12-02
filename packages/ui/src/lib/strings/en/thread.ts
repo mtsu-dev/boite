@@ -34,6 +34,7 @@ export const strings = {
     contextAutoCompactWindow: (window: string) => `Auto-compaction threshold. The model supports ${window} tokens.`,
     contextNoBreakdown: 'This agent does not report a breakdown.',
     contextNoReading: 'No measurement received from this agent yet.',
+    contextPending: 'Compacted. The new size is not measured yet.',
     contextMeasured: 'Last measurement',
     contextCompactions: 'Compactions',
     contextPrompts: 'Messages sent',

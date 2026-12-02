@@ -93,11 +93,7 @@ function writesProgressAsThinking(model: string | null): boolean {
 
 /** One turn: what it wrote, what it cost, and the promise the scheduler waits on. */
 export class ClaudeTurn extends TurnParts {
-  /**
-   * The API message the stream reads, from its `message_start`: a key of this
-   * turn when that start names no ID, which its delta and snapshots share.
-   * Empty before any start and after a reset.
-   */
+  /** The key from `message_start`, shared by its delta and snapshots. Empty before a start or after a reset. */
   #apiMessageId = '';
   #anonymousStarts = 0;
   /** The ID that message has: its start's, else the first a snapshot gave while it was open or stopped. */
@@ -146,6 +142,7 @@ export class ClaudeTurn extends TurnParts {
   readonly #pendingPromptIds = new Set<string>();
   /** The last measured request and what the CLI wrote since: the meter and the step estimate. */
   readonly #context = new ContextUsage();
+  #awaitingReading: boolean;
   #window: number | null = null;
   /** A swap the core gave at a step boundary, until the session hands the turn over (`takeSwap`). */
   #swap: StepDecision['swap'] | null = null;
@@ -186,6 +183,7 @@ export class ClaudeTurn extends TurnParts {
   constructor(ctx: TurnContext) {
     super(ctx);
     this.#sessionId = ctx.sessionId;
+    this.#awaitingReading = ctx.thread.context?.pending === true;
   }
 
   /** `ultrathink` is not an option of the CLI: the word in the prompt is what asks for it. */
@@ -376,27 +374,17 @@ export class ClaudeTurn extends TurnParts {
     if (notice !== null) this.part(this.takeIndex(), notice);
     if (message.subtype === 'compact_boundary') {
       const meta = message.compact_metadata;
+      const postTokens = typeof meta.post_tokens === 'number' ? meta.post_tokens : null;
       this.part(this.takeIndex(), {
         type: 'compaction',
         trigger: meta.trigger === 'manual' ? 'manual' : 'auto',
         preTokens: meta.pre_tokens,
-        postTokens: typeof meta.post_tokens === 'number' ? meta.post_tokens : null,
+        postTokens,
       });
-      this.#detour = null;
-      if (typeof meta.post_tokens === 'number') this.#compacted(meta.post_tokens);
+      // The core moves the meter with the divider. Drop the old reading so the result cannot bring it back.
+      this.#forgetMeasure(postTokens);
+      this.#window ??= this.ctx.thread.context?.window ?? null;
     }
-  }
-
-  /**
-   * The CLI compacted the conversation (`/compact` or its own threshold): the
-   * meter reads what is left at once rather than at the next request. The
-   * reading taken before the cut is the old conversation, so the result does
-   * not bring it back; a request after the cut measures again and wins.
-   */
-  #compacted(postTokens: number): void {
-    this.#forgetMeasure(postTokens);
-    this.#window = this.#window ?? this.ctx.thread.context?.window ?? null;
-    this.ctx.context({ tokens: postTokens, window: this.#window });
   }
 
   /**
@@ -407,17 +395,18 @@ export class ClaudeTurn extends TurnParts {
    * boundary handed to the background compaction brings that count back.
    */
   #resetContext(): void {
-    this.#forgetMeasure(null);
+    this.#forgetMeasure(null, false);
     this.ctx.context({ tokens: 0, window: this.#window ?? this.ctx.thread.context?.window ?? null });
   }
 
   /** No request measured the conversation as it is now: a compaction, a reset or a swap. */
-  #forgetMeasure(tokens: number | null): void {
+  #forgetMeasure(tokens: number | null, awaitingReading = tokens === null): void {
     this.#apiMessageId = '';
     this.#streamId = null;
     this.#stream = 'passed';
     this.#detour = null;
     this.#context.reset(tokens);
+    this.#awaitingReading = awaitingReading;
   }
 
   /**
@@ -446,6 +435,15 @@ export class ClaudeTurn extends TurnParts {
     return key;
   }
 
+  /** The first request after a compaction that named no size: the pending meter takes its reading at once. */
+  #firstReading(): void {
+    const carried = this.#context.tokens;
+    if (carried === null || !this.#awaitingReading || this.#swap !== null) return;
+    this.#awaitingReading = false;
+    this.#window ??= this.ctx.thread.context?.window ?? null;
+    this.ctx.context({ tokens: carried, window: this.#window });
+  }
+
   #handleStream(event: StreamEvent): void {
     switch (event.type) {
       case 'message_start':
@@ -458,7 +456,8 @@ export class ClaudeTurn extends TurnParts {
         this.#streamId = event.message?.id || null;
         this.#stream = 'open';
         this.#detour = null;
-        this.#context.begin(this.#apiMessageId);
+        this.#context.begin(this.#apiMessageId, this.#awaitingReading ? event.message?.usage : undefined);
+        this.#firstReading();
         this.#streamedText = '';
         this.#streamedThinking = '';
         this.#streamedFor = this.#apiMessageId;
@@ -516,6 +515,7 @@ export class ClaudeTurn extends TurnParts {
       case 'message_delta':
         // The CLI can emit assistant snapshots before the final per-pass usage arrives.
         this.#context.noteDelta(this.#apiMessageId, event.usage);
+        this.#firstReading();
         // The CLI also synthesizes message_stop when a stream is interrupted.
         if (event.delta?.stop_reason) this.#attemptStart = null;
         break;
@@ -598,6 +598,7 @@ export class ClaudeTurn extends TurnParts {
       this.#requestAt = Date.now();
     }
     this.#context.noteSnapshot(apiId, body?.usage, body?.content);
+    this.#firstReading();
     this.#cacheLife = cacheLifeOf(body?.usage) ?? this.#cacheLife;
     for (const block of contentBlocks(body?.content)) {
       if (block.type === 'text') {
