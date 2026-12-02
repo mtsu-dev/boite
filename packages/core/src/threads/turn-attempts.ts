@@ -205,23 +205,24 @@ export class TurnAttempts {
    * refusal releases what its preparation took.
    */
   async #launchQuota(state: TurnAttemptState): Promise<void> {
-    try {
-      await state.quota!.authorize();
-    } catch (error) {
-      this.#unprepare(state);
-      throw error;
-    }
+    try { await state.quota!.authorize(); } catch (error) { this.#unprepare(state); throw error; }
   }
 
-  /** `#launchQuota`'s last check, synchronous: the caller builds the context and starts the driver in the same step. */
-  #startQuota(state: TurnAttemptState): void {
+  /** `#launchQuota`'s last check after `launchable`, synchronous: the caller builds the context and starts the driver in the same step. */
+  #startQuota(state: TurnAttemptState, launchable: () => void): void {
     try {
+      launchable();
       state.quota!.start();
       state.quota = undefined;
     } catch (error) {
       this.#unprepare(state);
       throw error;
     }
+  }
+
+  #assertShared(threadId: ThreadId): void {
+    this.#core.sharedCompute?.assertTurn(threadId);
+    this.#core.sharedAccess?.assertTurn(threadId);
   }
 
   #unprepare(state: TurnAttemptState): void {
@@ -286,8 +287,7 @@ export class TurnAttempts {
       signal.throwIfAborted();
       attempt += 1;
       // A retry or delayed provider preparation cannot outlive shared host consent.
-      this.#core.sharedCompute?.assertTurn(threadId);
-      this.#core.sharedAccess?.assertTurn(threadId);
+      this.#assertShared(threadId);
       const protection = this.#core.sharedAccess.execution.prepare(threadId);
       if (protection) { if (state.quota) state.quota.waited = true; await abortable(protection, signal); }
       signal.throwIfAborted();
@@ -314,15 +314,14 @@ export class TurnAttempts {
       // A quota resume's launch guard, once its preparation is done. Its last
       // check commits it running, then the context takes held input and the
       // driver starts, all in this one synchronous step.
-      if (state.quota) {
-        await this.#launchQuota(state);
-        this.#startQuota(state);
-      }
-      // Preparation and retries can outlive an account edit: build the environment from the account at launch.
+      if (state.quota) await this.#launchQuota(state);
+      // Preparation and retries can outlive an account edit, a provider turned off or shared consent:
+      // checked at launch, before a quota resume commits running, and the environment built from the account then.
       const account = this.#core.accounts.require(accountId);
+      const launchable = () => { assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account); this.#assertShared(threadId); };
+      if (state.quota) this.#startQuota(state, launchable);
+      else launchable();
       const context = prepared.build(account);
-      this.#core.sharedCompute?.assertTurn(threadId);
-      this.#core.sharedAccess?.assertTurn(threadId);
       state.thread.permissionMode = context.thread.permissionMode = permissions.mode;
       // Whether this attempt writes anything but an error: the agent's session then holds work a new try must not repeat.
       let wrote = false;
@@ -416,7 +415,6 @@ export class TurnAttempts {
         source: 'turns', event: 'turn.attempt.started', threadId, turnId, providerId: provider.id, ...(state.thread.model ? { model: state.thread.model } : {}),
         data: { attempt, why, protocol: provider.protocol, accountId: account.id, resume: state.thread.sessionId !== null, permissionMode: permissions.mode, effort: state.thread.effort ?? null, speed: state.thread.speed ?? null },
       }));
-      assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
       const settings = this.#liveSettings.get(threadId)?.settings;
       if (settings) context.promptEffort = {
         read: () => settings.readEffort(),

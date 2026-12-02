@@ -50,7 +50,7 @@ async function restartCore(pc: TestCore): Promise<TestCore> {
 async function admittedResume(room: () => Promise<{} | null> = async () => ({}), hold = true, beforeSwitch?: (pc: TestCore) => void, providerId = 'echo') {
   const { held, prompts } = answering();
   const desk = await startTestCore();
-  const pc = await startTestCore();
+  const pc = await startTestCore({ onShutdown: () => undefined });
   cores.push(desk, pc);
   const owner = await desk.connect();
   const pcOwner = await pc.connect();
@@ -256,7 +256,7 @@ test('the result of a resume refused at dispatch survives a failed send and goes
 test('a planner refusal whose result write fails once is decided again, and its parent gets one result', async () => {
   const { held, prompts } = answering();
   const desk = await startTestCore();
-  const pc = await startTestCore();
+  const pc = await startTestCore({ onShutdown: () => undefined });
   cores.push(desk, pc);
   const owner = await desk.connect();
   const pcOwner = await pc.connect();
@@ -484,7 +484,7 @@ test('a quota resume builds its driver environment from the account it rechecked
 async function resetResume() {
   const { held, prompts } = answering();
   const desk = await startTestCore();
-  const pc = await startTestCore();
+  const pc = await startTestCore({ onShutdown: () => undefined });
   cores.push(desk, pc);
   const owner = await desk.connect();
   const pcOwner = await pc.connect();
@@ -513,7 +513,7 @@ async function resetResume() {
   const receipt = (on: TestCore = pc) => on.core.journal.turnRequest(id, `limit-resume_${failed.id}`)?.turn_id ?? null;
   await waitFor(() => receipt() !== null, 5_000);
   const dispatched = () => (prompts.get(id) ?? []).length - 1;
-  return { desk, pc, threadId, id, admitted: receipt()!, receipt, release, dispatched };
+  return { desk, pc, pcOwner, threadId, id, admitted: receipt()!, receipt, release, dispatched };
 }
 
 // Before, a reset-time resume on the selection that hit the limit, held in the queue or carried by a restart, lost the proof of its admission:
@@ -546,3 +546,280 @@ test('a reset-time quota resume held in the queue still answers to its parent', 
   await Bun.sleep(100);
   expect({ dispatched: s.dispatched(), status: s.pc.core.journal.getTurn(s.admitted)?.status }).toEqual({ dispatched: 0, status: 'error' });
 }, 20_000);
+
+async function observedReset(usedAfter?: number) {
+  const { held, prompts } = answering();
+  const pc = await startTestCore();
+  cores.push(pc);
+  const owner = await pc.connect();
+  const project = await owner.call('projects.add', { path: pc.dataDir, name: 'Reset fixture' });
+  const provider = pc.core.providers.require('muse');
+  provider.models = [{ id: 'muse-spark-1.3', name: 'Scripted Muse', default: true }];
+  const summary = pc.core.providers.summary.bind(pc.core.providers);
+  spyOn(pc.core.providers, 'summary').mockImplementation(id => {
+    const row = summary(id);
+    return id === 'muse' && row ? { ...row, enabled: true, available: true } : row;
+  });
+  const account = pc.core.accounts.add({ providerId: 'muse', label: 'Fixture' });
+  const loggedIn = { ...account, status: 'ok' as const, identity: 'fixture@example.test' };
+  pc.core.journal.putAccount(loggedIn);
+  pc.core.bus.emit('accounts.updated', loggedIn);
+  const { getDriver } = await import('../src/drivers/index.ts');
+  restores.push(setDriver('muse', { ...getDriver('echo'), protocol: 'muse' }));
+  const { id } = await owner.call('threads.create', { projectId: project.id, providerId: 'muse', accountId: account.id, model: 'muse-spark-1.3' });
+  await owner.call('turns.start', { threadId: id, prompt: 'HOLD-ON' });
+  await waitFor(() => held.has(id));
+  const failed = pc.core.journal.lastTurn(id)!;
+  const release = holdAccountTurns(pc, account.id);
+  restores.push(release);
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  restores.push(() => { LIMIT_RESUME.marginMs = marginMs; });
+  const reset = Date.now() + 400;
+  const observe = (usedPercent: number, resetsAt: number) => pc.core.quotas.observe(account.id, { windows: [{ id: 'five-hour', label: '5 hours', usedPercent, resetsAt }] }, Date.now());
+  observe(100, reset);
+  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: reset } });
+  const receipt = () => pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`)?.turn_id ?? null;
+  await waitFor(() => receipt() !== null, 5_000);
+  const admitted = receipt()!;
+  const execution = pc.core.journal.getTurn(admitted)!.execution;
+  expect(execution?.quotaBasis).toBe('reset');
+  if (usedAfter !== undefined) observe(usedAfter, Date.now() + 60_000);
+  const reading = pc.core.quotas.cached().find(row => row.accountId === account.id)!;
+  expect(reading.status).toBe('ready');
+  release();
+  await waitFor(() => settled(pc, admitted), 5_000);
+  const turn = pc.core.journal.getTurn(admitted)!;
+  return { room: reading.windows[0]!.usedPercent, expired: reading.windows[0]!.resetsAt! <= Date.now(), dispatched: prompts.get(id)!.length - 1, status: turn.status, error: turn.error };
+}
+
+// A reset is contradicted only by a spent window that still applies: an expired one, read before the reset, is no reading of now.
+test('a reset-time quota resume is refused by a current spent window, not by an expired one', async () => {
+  const freshFull = await observedReset(100);
+  expect(freshFull).toMatchObject({ expired: false, dispatched: 0, status: 'error' });
+  const freshRoom = await observedReset(20);
+  expect(freshRoom).toMatchObject({ expired: false, dispatched: 1, status: 'done' });
+  const expiredFull = await observedReset();
+  expect(expiredFull).toMatchObject({ expired: true, dispatched: 1, status: 'done' });
+}, 20_000);
+
+// Send now commits the Stop of the queued resume it replaces before interrupting it: a restart that starts meanwhile cannot carry it on.
+test('Send now stops a still-queued quota resume even when a restart starts at its cancellation', async () => {
+  const s = await admittedResume();
+  const hold = holdCheckpoint(s.pc, s.admitted);
+  s.release();
+  await hold.preparing;
+  const started = Promise.withResolvers<void>();
+  const stop = s.pc.core.threads.stopRunning.bind(s.pc.core.threads);
+  s.pc.core.threads.stopRunning = (...args) => {
+    const result = stop(...args);
+    if (args[0] === s.id && !args[1] && result && !s.pc.core.threads.handoff.active) {
+      expect(s.pc.core.requestHandoffShutdown(0)).toBe('accepted');
+      started.resolve();
+    }
+    return result;
+  };
+  const sent = await s.pcOwner.call('composer.put', { section: 'inputs', id: s.id, expectedRevision: 0, sendNow: true,
+    value: { input: { text: '', attachments: [], paused: false, queued: [{ id: 'priority-with-restart', text: 'Priority prompt', attachments: [] }] } } });
+  expect(sent.accepted).toBe(true);
+  await started.promise;
+  hold.release();
+  const next = await restartCore(s.pc);
+  await waitFor(() => settled(next, s.admitted), 5_000);
+  const turn = next.core.journal.getTurn(s.admitted)!;
+  expect(turn).toMatchObject({ status: 'stopped', startedAt: null });
+}, 20_000);
+
+// An older core recorded no basis: its own receipt, its reset opening and the failed turn's selection prove one, on a provider no gateway serves.
+test('a queued reset-time resume from an older core still runs on a provider with no quota reader', async () => {
+  const s = await resetResume();
+  const turn = s.pc.core.journal.getTurn(s.admitted)!;
+  const { quotaBasis: _, quotaResume: _legacy, ...oldExecution } = turn.execution!;
+  expect(oldExecution.operation).toBe('resume');
+  s.pc.core.journal.putTurn({ ...turn, execution: oldExecution });
+  await s.pc.core.threads.handoff.begin(0);
+  const next = await restartCore(s.pc);
+  await waitFor(() => settled(next, s.admitted), 5_000);
+  const recovered = next.core.journal.getTurn(s.admitted)!;
+  expect(recovered.status).toBe('done');
+}, 20_000);
+
+// A crash recovers an admitted quota resume that never started, by its receipt, as the same turn, a local child's included.
+test('an admitted local child quota resume goes on as the same queued turn after a crash', async () => {
+  const { held, prompts } = answering();
+  const pc = await startTestCore();
+  cores.push(pc);
+  const owner = await pc.connect();
+  const { threadId } = await echoThread(pc, owner);
+  let out = '', err = '';
+  await runCli(['delegate', 'spawn', 'Review HOLD-ON', '--json'], { out: s => { out += s; }, err: s => { err += s; },
+    env: { BOITE_THREAD_ID: threadId, BOITE_CORE_URL: pc.url, BOITE_AGENT_TOKEN: pc.core.agents.tokenFor(threadId) }, cwd: pc.dataDir });
+  expect(err).toBe('');
+  const id = (JSON.parse(out) as DelegatedAgent).thread.id;
+  await waitFor(() => held.has(id));
+  expect(pc.core.journal.getThread(id)?.parentThreadId).toBe(threadId);
+  const failed = pc.core.journal.lastTurn(id)!;
+  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 3_600_000 } });
+  await waitFor(() => pc.core.threads.resumes.planned(id));
+  const account = pc.core.accounts.add({ providerId: 'echo', label: 'Switched' });
+  const release = holdAccountTurns(pc, account.id);
+  restores.push(release);
+  const reads = spyOn(LimitResumes.prototype, 'roomOn').mockResolvedValue({});
+  restores.push(() => reads.mockRestore());
+  const requestId = `limit-resume_${failed.id}`;
+  const receipt = (h: TestCore) => h.core.journal.turnRequest(id, requestId)?.turn_id ?? null;
+  await owner.call('threads.update', { threadId: id, accountId: account.id });
+  await waitFor(() => receipt(pc) !== null);
+  const admitted = receipt(pc)!;
+  expect(pc.core.journal.getTurn(admitted)?.status).toBe('queued');
+
+  // Same abrupt-loss fixture as restart-handoff.test.ts: the old core can do no more writes.
+  pc.core.journal.close();
+  const next = await restartCore(pc);
+  await waitFor(() => settled(next, admitted), 5_000);
+  const recovered = next.core.journal.getTurn(admitted)!;
+  expect({ status: recovered.status, dispatched: prompts.get(id)!.length - 1, sameReceipt: receipt(next) === admitted }).toEqual({ status: 'done', dispatched: 1, sameReceipt: true });
+}, 20_000);
+
+// The reset was reported on the native route: once a gateway serves the provider, its room is read there, and a route Boite cannot read refuses it.
+test('a reset basis does not carry over to another route', async () => {
+  const { held, prompts } = answering();
+  const pc = await startTestCore();
+  cores.push(pc);
+  const owner = await pc.connect();
+  const project = await owner.call('projects.add', { path: pc.dataDir, name: 'Reset fixture' });
+  const provider = pc.core.providers.require('claude');
+  const model = 'claude-sonnet-5';
+  provider.models = [{ id: model, name: 'Scripted Claude', default: true }];
+  const summary = pc.core.providers.summary.bind(pc.core.providers);
+  spyOn(pc.core.providers, 'summary').mockImplementation(id => {
+    const row = summary(id);
+    return id === 'claude' && row ? { ...row, enabled: true, available: true } : row;
+  });
+  const account = pc.core.accounts.add({ providerId: 'claude', label: 'Fixture' });
+  const loggedIn = { ...account, status: 'ok' as const, identity: 'fixture@example.test' };
+  pc.core.journal.putAccount(loggedIn);
+  pc.core.bus.emit('accounts.updated', loggedIn);
+  const { getDriver } = await import('../src/drivers/index.ts');
+  const echo = getDriver('echo');
+  let proxyUrl: string | null = null;
+  restores.push(setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
+    proxyUrl = ctx.accountEnv?.ANTHROPIC_BASE_URL ?? null;
+    return echo.startTurn(ctx);
+  } }));
+  const { id } = await owner.call('threads.create', { projectId: project.id, providerId: 'claude', accountId: account.id, model });
+  await owner.call('turns.start', { threadId: id, prompt: 'HOLD-ON' });
+  await waitFor(() => held.has(id));
+  const failed = pc.core.journal.lastTurn(id)!;
+  const release = holdAccountTurns(pc, account.id);
+  restores.push(release);
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  restores.push(() => { LIMIT_RESUME.marginMs = marginMs; });
+  const reset = Date.now() + 400;
+  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: reset } });
+  const receipt = () => pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`)?.turn_id ?? null;
+  await waitFor(() => receipt() !== null, 5_000);
+  const admitted = receipt()!;
+  expect(pc.core.journal.getTurn(admitted)!.execution?.quotaBasis).toBe('reset');
+  const baseUrl = 'http://127.0.0.1:9';
+  await owner.call('subscriptionProxy.configure', { subscriptionProxy: { enabled: true, kind: 'cliproxyapi', baseUrl, dashboardUrl: `${baseUrl}/admin` }, key: 'fixture-key-unused' });
+  expect(await pc.core.threads.limitResumes.hasQuota(pc.core.journal.getThread(id)!)).toBe(false);
+  release();
+  await waitFor(() => settled(pc, admitted), 5_000);
+  const turn = pc.core.journal.getTurn(admitted)!;
+  expect({ dispatched: prompts.get(id)!.length - 1, proxyUrl, status: turn.status, startedAt: turn.startedAt }).toEqual({ dispatched: 0, proxyUrl: null, status: 'error', startedAt: null });
+}, 20_000);
+
+// The final launch check runs before the turn commits running: a provider turned off meanwhile refuses it unstarted, its result owed in the same write.
+test('a provider turned off while a quota resume waits refuses it unstarted and keeps its result owed', async () => {
+  const s = await resetResume();
+  const hold = holdCheckpoint(s.pc, s.admitted);
+  const remote = s.pc.core.delegation.remote;
+  const letter = remote.letter.bind(remote);
+  let missed = false;
+  spyOn(remote, 'letter').mockImplementation((thread, mail) => {
+    if (!missed && thread === s.id && mail.requestId === `result:${s.admitted}`) { missed = true; throw new Error('injected result send failure'); }
+    return letter(thread, mail);
+  });
+  s.release();
+  await hold.preparing;
+  await s.pcOwner.call('providers.setEnabled', { providerId: 'echo', enabled: false });
+  hold.release();
+  await waitFor(() => settled(s.pc, s.admitted) && missed, 5_000);
+  const turn = s.pc.core.journal.getTurn(s.admitted)!;
+  const { hasComposerResult } = await import('../src/delegation/composer-results.ts');
+  const staged = hasComposerResult(s.pc.core, s.admitted);
+  const next = await restartCore(s.pc);
+  const results = () => s.desk.core.delegation.get(s.threadId).messages.filter(mail => mail.from.threadId === s.id && mail.origin === 'result').length;
+  // The next core delivers it once its peers are back, and only once.
+  await waitFor(() => results() > 0, 5_000).catch(() => undefined);
+  await Bun.sleep(300);
+  const count = results();
+  expect(s.receipt(next)).toBe(s.admitted);
+  expect({ dispatched: s.dispatched(), status: turn.status, startedAt: turn.startedAt, staged, count }).toEqual({ dispatched: 0, status: 'error', startedAt: null, staged: true, count: 1 });
+}, 20_000);
+
+// No answer is not a refusal: the parent is asked again, the turn still queued.
+test('an admitted quota resume asks its parent again after a transport loss', async () => {
+  const s = await admittedResume();
+  const sent = s.pc.core.coordination.request.bind(s.pc.core.coordination);
+  let unreachable = 0;
+  s.pc.core.coordination.request = (async (peer, op, payload) => {
+    if (op === 'delegation.resume' && unreachable++ === 0) throw new Error('fixture transient transport failure');
+    return sent(peer, op, payload);
+  }) as typeof s.pc.core.coordination.request;
+  s.release();
+  await waitFor(() => settled(s.pc, s.admitted), 5_000);
+  const turn = s.pc.core.journal.getTurn(s.admitted)!;
+  expect(turn).toMatchObject({ status: 'done' });
+}, 20_000);
+
+// A planner refusal on history images writes the plan's end and the owed result at once, retried when that write fails, never marked dispatching.
+test('a history-image refusal whose write fails stays retryable and owes its result once', async () => {
+  const { held, prompts } = answering();
+  const desk = await startTestCore();
+  const pc = await startTestCore({ onShutdown: () => undefined });
+  cores.push(desk, pc);
+  const owner = await desk.connect();
+  const pcOwner = await pc.connect();
+  await desk.core.group.create('Home');
+  await pc.core.group.join((await desk.core.group.invite()).invite);
+  const pcId = pc.core.coordination.card().coreId;
+  await waitFor(() => desk.core.group.peers().some(peer => peer.coreId === pcId) && pc.core.group.peers().length > 0);
+  const { threadId } = await echoThread(desk, owner, 'Family helper');
+  mkdirSync(join(pc.dataDir, 'notes'), { recursive: true });
+  await pcOwner.call('projects.add', { path: join(pc.dataDir, 'notes'), name: 'Notes' });
+  await pc.core.settings.set({ groupThreads: true });
+  let out = '';
+  await runCli(['delegate', 'spawn', 'Review the index HOLD-ON', '--machine', pcId.slice(0, 8), '--project', 'notes', '--json'], { out: s => { out += s; }, err: () => {},
+    env: { BOITE_THREAD_ID: threadId, BOITE_CORE_URL: desk.url, BOITE_AGENT_TOKEN: desk.core.agents.tokenFor(threadId) }, cwd: desk.dataDir });
+  const id = (JSON.parse(out) as DelegatedAgent).thread.id;
+  await waitFor(() => held.has(id));
+  const failed = pc.core.journal.lastTurn(id)!;
+  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 3_600_000 } });
+  await waitFor(() => pc.core.threads.resumes.planned(id));
+  const account = pc.core.accounts.add({ providerId: 'echo', label: 'Switched' });
+  const image = [...pc.core.journal.walkTurnMessages(id, failed.id, { blobs: true })].find(message => message.role === 'assistant')!;
+  const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  pc.core.journal.setMessagePart(image.id, 1, { type: 'image', mimeType: 'image/png', data: pixel, alt: 'fixture.png' });
+  const textOnly = 'echo-text';
+  pc.core.providers.require('echo').models.push({ id: textOnly, name: 'Text Echo', images: false });
+  let writes = 0;
+  const reads = spyOn(LimitResumes.prototype, 'roomOn').mockImplementation(async () => ({}));
+  const setSetting = pc.core.journal.setSetting.bind(pc.core.journal);
+  pc.core.journal.setSetting = (key, value) => {
+    if (key === `delegation-composer-result:${failed.id}` && ++writes === 1) throw new Error('injected transient result write failure');
+    return setSetting(key, value);
+  };
+  const maxStepMs = LIMIT_RESUME.maxStepMs;
+  LIMIT_RESUME.maxStepMs = 100;
+  restores.push(() => { LIMIT_RESUME.maxStepMs = maxStepMs; reads.mockRestore(); });
+  await pcOwner.call('threads.update', { threadId: id, accountId: account.id, model: textOnly });
+  await waitFor(() => writes > 0, 3_000);
+  await Bun.sleep(400);
+  const count = desk.core.delegation.get(threadId).messages.filter(mail => mail.from.threadId === id && mail.origin === 'result').length;
+  const dispatching = pc.core.threads.resumes.entry(id)?.plan?.dispatching;
+  const receipt = pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`);
+  expect({ count, dispatching, receipt, dispatched: prompts.get(id)!.length - 1 }).toEqual({ count: 1, dispatching: undefined, receipt: null, dispatched: 0 });
+}, 15_000);

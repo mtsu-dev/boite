@@ -5,7 +5,15 @@ import { messageOf } from '../errors.ts';
 import { RESUME_TIMING } from '../threads/resume.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
 import { stageComposerResult } from './composer-results.ts';
-import { RESTART_CUT, RESTART_REQUEST, restartCuts, type RestartCut } from './restart-cut.ts';
+import { LIMIT_RESUME_REQUEST, RESTART_CUT, RESTART_REQUEST, restartCuts, type RestartCut } from './restart-cut.ts';
+
+/**
+ * A child's turn `t` a crash left queued that recovery puts back in line
+ * (`threads/recovery.ts`), as SQL: a usage limit resume, admitted by its own
+ * receipt, that never started. Its team is not held for it.
+ */
+export const ADMITTED_QUOTA_RESUME = `(t.status = 'queued' AND t.started_at IS NULL AND json_extract(t.execution, '$.quotaResume') = 1
+  AND EXISTS (SELECT 1 FROM turn_requests r WHERE r.thread_id = t.thread_id AND r.turn_id = t.id AND instr(r.request_id, '${LIMIT_RESUME_REQUEST}') = 1))`;
 
 /** A stopped child has more work after the handoff, so its parent receives no final result. */
 export function carryChildTurn(core: Core, turn: Turn): boolean {

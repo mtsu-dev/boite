@@ -53,9 +53,16 @@ export type TurnExecution = Pick<ThreadSummary,
    * its provider reported, on the selection that hit the limit (or a
    * restart's continuation of one on that same selection). Its launch guard
    * keeps that basis across a queue wait or a restart, where a provider with
-   * no quota reader could confirm no room; a switch's admission reads.
+   * no quota reader could confirm no room; a switch's admission reads. It
+   * holds only on the route recorded with it (`quotaRoute`).
    */
   quotaBasis?: 'reset';
+  /**
+   * The route a usage limit resume was admitted for, anchored when its plan
+   * was made: `native`, or a gateway's kind and origin, never a credential.
+   * Another route reads the room before it goes.
+   */
+  quotaRoute?: string;
   /**
    * `background`: the agent resumed on its own after background work it
    * started finished; the turn carries no prompt of the user's.

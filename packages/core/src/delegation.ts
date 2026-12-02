@@ -19,7 +19,7 @@ import { ChildWorktrees } from './delegation/worktrees.ts';
 import { checkConfig, createChild, readConfig, type ChildRequest } from './delegation/children.ts';
 import { Retirements } from './delegation/retirement.ts';
 import { pauseHold, pauseOver } from './delegation/pauses.ts';
-import { carryChildTurn, dropRestartCuts, endRestart, resumeRestartCuts } from './delegation/restart.ts';
+import { ADMITTED_QUOTA_RESUME, carryChildTurn, dropRestartCuts, endRestart, resumeRestartCuts } from './delegation/restart.ts';
 import { delegationPrompt, mailOrigin, subagentRole, teamInstructions } from './delegation/guide.ts';
 import { RemoteDelegation } from './delegation/remote.ts';
 import { childBusy, childQuestions, childSnapshot, localMember, teamState } from './delegation/members.ts';
@@ -83,9 +83,9 @@ export class Delegation {
     // with mail still to deliver or a child turn cut short waits until its agent or its
     // owner resumes it. A team with nothing pending has nothing to restart and stays usable.
     // A handoff stopped its children on purpose: they resume once the server listens. One this
-    // core does not carry on (older than an hour, unreadable) leaves their teams held like a crash.
+    // core does not carry on (older than an hour, unreadable) leaves their teams held like a crash, but for a quota resume that goes back in line.
     const pending = core.threads.handoff.handedOver ? new Set<string>() : new Set([...(core.journal.db.query(`SELECT root_id FROM delegation_messages WHERE status = 'received'
-      UNION SELECT a.root_id FROM delegated_agents a JOIN turns t ON t.thread_id = a.thread_id WHERE t.status IN ('queued', 'running')`).all() as { root_id: string }[]).map(row => row.root_id), ...dropRestartCuts(core)]);
+      UNION SELECT a.root_id FROM delegated_agents a JOIN turns t ON t.thread_id = a.thread_id WHERE t.status IN ('queued', 'running') AND NOT ${ADMITTED_QUOTA_RESUME}`).all() as { root_id: string }[]).map(row => row.root_id), ...dropRestartCuts(core)]);
     // Only children carry a team summary, and only pending roots get paused: the other threads are not read.
     for (const thread of core.journal.listChildThreads()) this.#summaries.set(thread.id, teamState(thread));
     for (const thread of core.journal.listThreadsIn(pending)) {

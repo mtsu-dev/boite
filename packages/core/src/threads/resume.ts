@@ -42,6 +42,8 @@ interface LimitSelection {
   /** The model the failed turn ran instead of `model`, Codex's own as its configuration named it: the reset is that model's. */
   effectiveModel?: string;
   sessionGeneration: number;
+  /** The route the limit was hit on (`LimitResumes.routeOf`); a plan from an older core has none. */
+  route?: string;
 }
 
 /**
@@ -448,7 +450,10 @@ export class ResumePlanner {
     }
     const snapshot = this.threads.limitResumes.snapshot(thread);
     if (check !== undefined && check.snapshot !== snapshot) check = { snapshot, read: true };
-    check ??= { snapshot, read: plan.afterSwitch === true || this.#stale.get(threadId) === plan };
+    // A reset proves room only on the route that reported it.
+    const selection = plan.selection;
+    const moved = selection !== undefined && !this.threads.limitResumes.sameRoute(selection.providerId, selection.effectiveModel ?? selection.model, selection.route);
+    check ??= { snapshot, read: plan.afterSwitch === true || moved || this.#stale.get(threadId) === plan };
     // No room on the new selection, once nothing holds the plan back: a later switch may still resume it.
     if (check.read && check.room === null) { this.#refuse(threadId, LIMIT_SWITCH_NO_QUOTA, true); return; }
     if (check.read && check.room === undefined) {
@@ -470,21 +475,27 @@ export class ResumePlanner {
     }
     const { room } = check;
     this.#stale.delete(threadId);
+    const limit = plan.reason === 'limit';
+    const source = this.#core.journal.getTurn(plan.turnId);
+    const input = source ? this.threads.handoff.continuation(source, plan.prompt, { includeSystemOpening: limit }) : { prompt: plan.prompt };
+    // The model the quota check confirmed, else the one whose reset the plan waited for, is the one the turn runs: its images are checked on it.
+    const model = room?.model ?? (plan.afterSwitch ? undefined : plan.selection?.effectiveModel);
+    // Refused as any planner refusal, before the plan is marked dispatching: one write ends it with any result owed, retried if it fails.
+    try { if (limit) this.historyImagesFit(model === undefined ? thread : { ...thread, model }, input.attachments ?? []); }
+    catch (error) {
+      this.log('warn', threadId, `The ${what(plan)} of turn ${plan.turnId} could not start: ${messageOf(error)}`, 'failed', plan);
+      this.#refuse(threadId, messageOf(error), true);
+      return;
+    }
     record[threadId] = { ...entry, plan: { ...plan, dispatching: true } };
     this.#save(record);
     let sent: TurnId | null = null;
     let failure: string | undefined;
     try {
       // The request id makes the resume one turn whatever happens: a second call returns the first.
-      const limit = plan.reason === 'limit';
-      const source = this.#core.journal.getTurn(plan.turnId);
-      const input = source ? this.threads.handoff.continuation(source, plan.prompt, { includeSystemOpening: limit }) : { prompt: plan.prompt };
-      // The model the quota check confirmed, else the one whose reset the plan waited for, is the one the turn runs: its images are checked on it.
-      const model = room?.model ?? (plan.afterSwitch ? undefined : plan.selection?.effectiveModel);
-      if (limit) this.historyImagesFit(model === undefined ? thread : { ...thread, model }, input.attachments ?? []);
       const label = plan.afterSwitch ? RESUME_TEXT.limitSwitch.label : RESUME_TEXT[plan.reason].label;
       // Admitted on the reset its provider reported, on the selection that hit the limit, with no read: its launch guard keeps that basis.
-      const basis = limit && !check.read ? { quotaBasis: 'reset' as const } : {};
+      const basis = limit ? { quotaRoute: this.threads.limitResumes.routeOf(thread.providerId, model ?? thread.model), ...(check.read ? {} : { quotaBasis: 'reset' as const }) } : {};
       const turn = this.threads.startTurn(threadId, { ...input, display: label },
         { kind: 'resume', reason: limit ? 'limit' : 'carry-on', requestId: requestId(plan.turnId, limit) },
         model === undefined ? basis : { model, ...basis });
@@ -493,17 +504,27 @@ export class ResumePlanner {
     } catch (error) {
       failure = messageOf(error);
       this.log('warn', threadId, `The ${what(plan)} of turn ${plan.turnId} could not start: ${failure}`, 'failed', plan);
-    } finally {
-      const after = this.#load();
-      const updated = settled(after[threadId] ?? entry, plan, sent);
-      if (failure && updated.recovery?.turnId === plan.turnId) updated.recovery = { ...updated.recovery, detail: failure };
-      // Refused before any turn or receipt: a later switch to a selection that can take the request may still resume it.
-      if (failure && plan.reason === 'limit' && !plan.delegated && this.#core.journal.turnRequest(threadId, requestId(plan.turnId, true)) === null) delete updated.handled;
-      after[threadId] = updated;
-      this.#save(after, sent ? null : this.#owedResult(threadId, plan));
-      if (!sent) this.#settleChildLimit(threadId, plan);
-      this.#announce(threadId);
     }
+    const after = this.#load();
+    const updated = settled(after[threadId] ?? entry, plan, sent);
+    if (failure && updated.recovery?.turnId === plan.turnId) updated.recovery = { ...updated.recovery, detail: failure };
+    // Refused before any turn or receipt: a later switch to a selection that can take the request may still resume it.
+    if (failure && plan.reason === 'limit' && !plan.delegated && this.#core.journal.turnRequest(threadId, requestId(plan.turnId, true)) === null) delete updated.handled;
+    after[threadId] = updated;
+    if (sent) this.#save(after);
+    else {
+      try { this.#save(after, this.#owedResult(threadId, plan)); }
+      catch (error) {
+        // Refused with no receipt, and the refusal not saved: the plan stands, not dispatching, and is decided again.
+        if (this.#core.journal.turnRequest(threadId, requestId(plan.turnId, limit)) !== null) throw error;
+        this.#cached = { ...this.#load(), [threadId]: entry };
+        this.#refusalFailed(threadId, failure ?? 'the resume did not start', error);
+        return;
+      }
+      this.#refusalRetries.delete(threadId);
+      this.#settleChildLimit(threadId, plan);
+    }
+    this.#announce(threadId);
   }
 
   /**
@@ -552,13 +573,15 @@ export class ResumePlanner {
     try {
       this.cancel(threadId, reason, allowAnotherSwitch);
       this.#refusalRetries.delete(threadId);
-    } catch (error) {
-      const tries = (this.#refusalRetries.get(threadId) ?? 0) + 1;
-      this.log('warn', threadId, `Refusing the resume could not be saved (${reason}): ${messageOf(error)}`, 'failed', null, {}, 'limit');
-      if (tries > REFUSAL_RETRIES) return;
-      this.#refusalRetries.set(threadId, tries);
-      this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
-    }
+    } catch (error) { this.#refusalFailed(threadId, reason, error); }
+  }
+
+  #refusalFailed(threadId: ThreadId, reason: string, error: unknown): void {
+    const tries = (this.#refusalRetries.get(threadId) ?? 0) + 1;
+    this.log('warn', threadId, `Refusing the resume could not be saved (${reason}): ${messageOf(error)}`, 'failed', null, {}, 'limit');
+    if (tries > REFUSAL_RETRIES) return;
+    this.#refusalRetries.set(threadId, tries);
+    this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
   }
 
   /**

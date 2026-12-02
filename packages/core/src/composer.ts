@@ -304,6 +304,10 @@ export class Composer {
         this.#forced.delete(recordId);
         if (active && forced) {
           // Only the current turn stops. Its children and coordination remain available to the new user turn.
+          // A quota resume admitted but still queued in its preparation has its Stop committed first: no restart carries it on.
+          const target = this.#core.scheduler.stopTarget(id);
+          const queued = target === undefined ? null : this.#core.journal.getTurn(target);
+          if (queued?.status === 'queued' && this.#core.threads.limitResumes.isQuotaResume(queued)) this.#core.journal.requestStop(queued.id);
           await Promise.race([this.#stopped, this.#core.scheduler.stopAndWait(id)]);
           continue;
         }

@@ -1,8 +1,9 @@
-import { gatewayPoolHasRoom, LIMIT_SWITCH_NO_QUOTA, limitQuotaRoute, limitWindowsHaveRoom, matchGatewayProvider, type GatewayQuotaProvider, type LimitQuotaRoute, type ProviderDescriptor, type QuotaWindow, type Settings, type SubscriptionProxyQuotas, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
+import { gatewayPoolHasRoom, gatewayPoolSpent, LIMIT_SWITCH_NO_QUOTA, limitQuotaRoute, limitWindowsHaveRoom, limitWindowsSpent, matchGatewayProvider, subscriptionProxyOrigin, subscriptionProxyServes, type GatewayQuotaProvider, type LimitQuotaRoute, type ProviderDescriptor, type QuotaWindow, type Settings, type SubscriptionProxyQuotas, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
 import { abortable } from '../abortable.ts';
 import type { Core } from '../core.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { confirmQuotaResume, PARENT_REFUSED_RESUME, quotaResumeAssignment } from '../delegation/quota-resume.ts';
+import { LIMIT_RESUME_REQUEST } from '../delegation/restart-cut.ts';
 import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
 import { messageOf } from '../errors.ts';
 import { isOpenCode } from '../providers/opencode.ts';
@@ -18,8 +19,10 @@ export const LIMIT_RESUME = RESUME_TIMING.limit;
 
 /** Two readings of the same window can differ by the second their reset was rounded to. */
 const SAME_WINDOW_MS = 120_000;
-/** A route a gateway refresh keeps changing confirms nothing after this many reads. */
+/** A route a gateway refresh keeps changing confirms nothing after this many reads; a parent out of reach is asked as many times. */
 const ROUTE_READS = 3;
+/** Why a quota resume whose parent stayed out of reach does not go. */
+const PARENT_UNREACHABLE = 'its parent could not be reached to confirm the resume';
 
 /**
  * Automatic resume after a usage limit (`autoResumeLimitedThreads`, on unless
@@ -156,7 +159,7 @@ export class LimitResumes {
     const contradicted = this.#contradicted(thread, turn);
     const stands = claim.proof !== undefined && claim.proof === proof && !contradicted;
     if (stands && (!waited || this.core.delegation.remote.parentOf(thread.id) === undefined)) return { proof };
-    if (turn.execution?.quotaBasis === 'reset' && contradicted) return { refusal: LIMIT_SWITCH_NO_QUOTA };
+    if (contradicted && this.resetBasis(turn)) return { refusal: LIMIT_SWITCH_NO_QUOTA };
     return await this.#recheck(thread, turn, !stands, signal);
   }
 
@@ -186,7 +189,11 @@ export class LimitResumes {
     return null;
   }
 
-  /** A reading known now, newer than the proof, that leaves the pinned route no room. */
+  /**
+   * A reading known now that shows the pinned route spent: a window that
+   * applies to it, unexpired, used up (`limitWindowsSpent`). An expired
+   * window, or no reading, contradicts no reset.
+   */
   #contradicted(thread: ThreadSummary, turn: Turn): boolean {
     const execution = turn.execution;
     const provider = this.core.providers.get(execution?.providerId ?? thread.providerId);
@@ -195,30 +202,36 @@ export class LimitResumes {
     const route = this.#route(provider, model);
     if (route?.kind === 'gateway') {
       const gateway = this.core.quotas.gateway.state();
-      return gateway.status === 'ready' && !gatewayPoolHasRoom(matchGatewayProvider(gateway.providers, provider, model), route);
+      return gateway.status === 'ready' && gatewayPoolSpent(matchGatewayProvider(gateway.providers, provider, model), route);
     }
     const accountId = execution?.accountId ?? thread.accountId;
     const known = route ? this.core.quotas.cached().find(row => row.accountId === accountId) : undefined;
-    return known?.status === 'ready' && !limitWindowsHaveRoom(route!.windows(known));
+    return known?.status === 'ready' && limitWindowsSpent(route!.windows(known));
   }
 
   /**
    * The proof read and answered for, from the step that accepted it, else
    * why not (`authorize`). `read` false keeps the room of a proof that still
    * stands, for a parent's answer only, until the proof changes. A reset
-   * basis is never read, and refused once a known reading contradicts it.
+   * basis (`resetBasis`) is never read, and refused once a known reading
+   * contradicts it. A parent out of reach (null, not a refusal) is asked
+   * again after `LIMIT_RESUME.startDelayMs`, the turn still queued, once what
+   * this machine allows and the room were checked again.
    */
   async #recheck(thread: ThreadSummary, turn: Turn, read: boolean, signal: AbortSignal): Promise<{ proof: string } | { refusal: string }> {
     const refusal = (reason: string) => ({ refusal: reason });
-    const reset = turn.execution?.quotaBasis === 'reset';
     const execution = turn.execution!;
     const pinned = { ...thread, providerId: execution.providerId, accountId: execution.accountId, model: execution.effectiveModel ?? execution.model };
+    let exhausted = LIMIT_SWITCH_NO_QUOTA;
     for (let attempt = 0; attempt < ROUTE_READS; attempt++) {
       if (!ownAccountUsable(this.core, pinned)) return refusal(ACCOUNT_UNAVAILABLE);
+      const local = attempt > 0 ? this.#localRefusal(thread, turn) : null;
+      if (local !== null) return refusal(local);
+      const reset = this.resetBasis(turn);
       const before = this.proof(thread, turn);
       const room = reset ? (this.#contradicted(thread, turn) ? null : {})
         : read || attempt > 0 ? await abortable(this.roomOn(pinned).catch(() => null), signal) : {};
-      if (this.proof(thread, turn) !== before) continue;
+      if (this.proof(thread, turn) !== before) { exhausted = LIMIT_SWITCH_NO_QUOTA; continue; }
       if (room === null) return refusal(LIMIT_SWITCH_NO_QUOTA);
       if (this.core.journal.stopRequested(turn.id)) return refusal('the subagent was stopped');
       const link = this.core.delegation.remote.parentOf(thread.id);
@@ -226,15 +239,82 @@ export class LimitResumes {
         if (!childMayRetry(this.core, thread)) return refusal('the subagent team no longer accepts work');
         const allowed = await abortable(confirmQuotaResume(this.core, link, thread.id), signal);
         if (this.core.journal.stopRequested(turn.id)) return refusal('the subagent was stopped');
-        if (this.proof(thread, turn) !== before) continue;
+        if (this.proof(thread, turn) !== before) { exhausted = LIMIT_SWITCH_NO_QUOTA; continue; }
         if (!childMayRetry(this.core, thread)) return refusal('the subagent team no longer accepts work');
-        if (allowed !== true) return refusal(PARENT_REFUSED_RESUME);
+        if (allowed === null) {
+          exhausted = PARENT_UNREACHABLE;
+          if (attempt + 1 < ROUTE_READS) await abortable(Bun.sleep(LIMIT_RESUME.startDelayMs), signal);
+          continue;
+        }
+        if (!allowed) return refusal(PARENT_REFUSED_RESUME);
         if (reset && this.#contradicted(thread, turn)) return refusal(LIMIT_SWITCH_NO_QUOTA);
       }
-      const local = this.#localRefusal(thread, turn);
-      return local !== null ? refusal(local) : { proof: before };
+      const last = this.#localRefusal(thread, turn);
+      return last !== null ? refusal(last) : { proof: before };
     }
-    return refusal(LIMIT_SWITCH_NO_QUOTA);
+    return refusal(exhausted);
+  }
+
+  /**
+   * The route a selection's turns go by, as a stable name with no secret in
+   * it: `native`, or the kind and origin of the gateway serving it
+   * (`subscriptionProxyOrigin` leaves credentials out). A gateway that does
+   * not serve the provider, or an OpenCode model of its own providers, leaves
+   * it native.
+   */
+  routeOf(providerId: string, model: string | null): string {
+    const provider = this.core.providers.get(providerId);
+    const proxy = provider ? activeSubscriptionProxy(this.core, provider) : null;
+    if (!provider || !proxy || (isOpenCode(provider.id) && !model?.startsWith(`${proxy.kind}/`))) return 'native';
+    return `${proxy.kind}:${subscriptionProxyOrigin(proxy)}`;
+  }
+
+  /**
+   * Whether `recorded` (`routeOf`) is still the route the selection goes by.
+   * An older core recorded none: only a provider no gateway can serve rules
+   * out a change.
+   */
+  sameRoute(providerId: string, model: string | null, recorded: string | undefined): boolean {
+    if (recorded !== undefined) return recorded === this.routeOf(providerId, model);
+    const provider = this.core.providers.get(providerId);
+    return !!provider && provider.id !== 'muse' && !isOpenCode(provider.id) && !subscriptionProxyServes(provider);
+  }
+
+  /**
+   * Whether `turn` still stands on the reset its provider reported, with no
+   * read (`quotaBasis`): only on the route it was admitted for. An older
+   * core's resume recorded no basis; its journal proves one only through its
+   * own `limit-resume_` receipt, an opening that names the reset, not a
+   * switch, and the failed turn's own selection.
+   */
+  resetBasis(turn: Turn): boolean {
+    const execution = turn.execution;
+    if (!execution) return false;
+    const reset = execution.quotaBasis === 'reset' || (execution.quotaBasis === undefined && execution.quotaResume !== true && this.#legacyReset(turn));
+    return reset && this.sameRoute(execution.providerId, execution.effectiveModel ?? execution.model, execution.quotaRoute);
+  }
+
+  #legacyReset(turn: Turn): boolean {
+    const execution = turn.execution!;
+    const ran = execution.operation === 'resume' ? this.admittedSource(turn)?.execution : undefined;
+    if (!ran || ran.providerId !== execution.providerId || ran.accountId !== execution.accountId || ran.model !== execution.model) return false;
+    for (const message of this.core.journal.walkTurnMessages(turn.threadId, turn.id, { blobs: false })) {
+      const opening = message.parts[0];
+      return message.role === 'system' && opening?.type === 'text' && opening.displayText === RESUME_TEXT.limit.label;
+    }
+    return false;
+  }
+
+  /** The failed turn of its own thread whose `limit-resume_` receipt `turn` holds, or null. */
+  admittedSource(turn: Turn): Turn | null {
+    const receipts = this.core.journal.db.query('SELECT request_id FROM turn_requests WHERE thread_id = ? AND turn_id = ?')
+      .all(turn.threadId, turn.id) as { request_id: string }[];
+    for (const { request_id: id } of receipts) {
+      if (!id.startsWith(LIMIT_RESUME_REQUEST)) continue;
+      const source = this.core.journal.getTurn(id.slice(LIMIT_RESUME_REQUEST.length));
+      if (source?.threadId === turn.threadId && source.status === 'error') return source;
+    }
+    return null;
   }
 
   /** Only a fresh, ready reading of the selected route with usable subscription windows can confirm room. */
@@ -255,7 +335,7 @@ export class LimitResumes {
   snapshot(thread: ThreadSummary): string {
     const provider = this.core.providers.get(thread.providerId);
     const proxy = provider ? activeSubscriptionProxy(this.core, provider) : null;
-    const route = proxy ? [proxy.kind, this.core.quotas.gateway.generation()] : null;
+    const route = proxy ? [proxy.kind, subscriptionProxyOrigin(proxy), this.core.quotas.gateway.generation()] : null;
     return JSON.stringify([thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0, this.core.quotas.generation(thread.accountId), route]);
   }
 
@@ -376,6 +456,8 @@ export class LimitResumes {
         // The resume runs again the model whose window it waits for.
         ...(turn.execution?.effectiveModel === undefined ? {} : { effectiveModel: turn.execution.effectiveModel }),
         sessionGeneration: thread.sessionGeneration ?? 0,
+        // Anchored now: a resume whose route changed while it waited reads its room.
+        route: this.routeOf(turn.execution?.providerId ?? thread.providerId, turn.execution?.effectiveModel ?? (turn.execution ? turn.execution.model : thread.model)),
       },
     }, `Turn ${turn.id} failed on a usage limit; the thread resumes at ${new Date(at).toISOString()}`);
   }

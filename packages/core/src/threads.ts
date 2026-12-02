@@ -670,7 +670,7 @@ export class ThreadStore {
         ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }),
         ...(requestTurnId === undefined ? {} : { requestTurnId }),
         ...(effectiveModel === undefined || effectiveModel === thread.model ? {} : { effectiveModel }),
-        ...(quotaResume ? { quotaResume: true as const, ...(options.quotaBasis ? { quotaBasis: options.quotaBasis } : {}) } : {}),
+        ...(quotaResume ? { quotaResume: true as const, ...(options.quotaBasis ? { quotaBasis: options.quotaBasis } : {}), ...(options.quotaRoute ? { quotaRoute: options.quotaRoute } : {}) } : {}),
         ...(origin.kind === 'delegation' && origin.workflowSummary ? { workflowSummary: true as const } : {}),
         ...(originAgentWrites(origin) && threadAtRest(this.#core, thread) ? { opensRequest: true as const } : {}),
         ...(accountLeft ? { accountLeft } : {}),

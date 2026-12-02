@@ -99,24 +99,47 @@ server listens, each eligible entry is handled separately:
   that wait, is asked again. Otherwise (a turn held in the queue, a sign-in
   again as the same login, a route switch, a proof no restart keeps) the guard
   reads the quota once more on the pinned model and asks a remote parent
-  again. A resume admitted with no read, on the reset its provider reported
-  for the selection that hit the limit, records that basis on the turn
-  (`quotaBasis: reset`), and a restart's continuation of it on that same
-  selection keeps it: its room is never read again, since a provider may
-  have no quota reader, across a queue wait or a restart. A known reading
-  that leaves its route no room still refuses it, as do a Stop, its team and
-  its parent's answer. Admission after a selection change always reads
-  the room. The guard hands back the proof it accepted, taken in the step that
-  accepted it. Then one synchronous step refuses a proof that changed since
-  or a newer reading that contradicts it, carries a turn a handoff or
+  again. A parent out of reach is no answer: while the turn stays queued, it
+  is asked again after `startDelayMs`, up to three times, what this machine
+  allows and the room checked again first; a refusal ends it at once. A
+  resume admitted with no read, on the reset its provider reported for the
+  selection that hit the limit, records that basis on the turn
+  (`quotaBasis: reset`) with the route it was hit on (`quotaRoute`: native,
+  or a gateway's kind and origin, never a credential), anchored when the
+  plan was made. A restart's continuation of it on that same selection and
+  route keeps it: its room is never read again, since a provider may have
+  no quota reader, across a queue wait or a restart. On another route (a
+  gateway now serving the provider, another gateway address) the basis
+  proves nothing: the plan, the continuation and the guard read the room on
+  the route in force, then ask a remote parent. A gateway that does not
+  serve the provider changes no route. A turn from an older core recorded
+  no basis: its own `limit-resume_` receipt, an opening that names the
+  reset rather than a switch, and the failed turn's own selection prove one,
+  only for a provider no gateway can serve; otherwise its room is read. A
+  reading that shows a window of its route unexpired and used up still
+  refuses a reset basis; an expired window, or no reading, says nothing. A
+  Stop, its team and its parent's answer refuse it too. Admission after a
+  selection change always reads the room. The guard hands back the proof it
+  accepted, taken in the step that accepted it. Then one synchronous step
+  checks that the driver can run on the account and that shared consent
+  still holds (the check every launch makes), refuses a proof that changed
+  since or a newer reading that contradicts it, carries a turn a handoff or
   shutdown has taken over meanwhile, commits the turn running, builds its
-  context and starts the agent. A refusal settles the still-queued turn under its own ID
-  and error, with no new receipt, and a subagent's parent gets that result
-  once. Stopped before its launch, the turn goes on with the next core as
-  queued when a handoff or shutdown stopped it, unless a durable Stop
-  overrides that; a Send now or a Stop ends it once as never started. A Stop
-  can end that queued turn by its receipt, including
-  when the composer names the exact turn it intends to stop.
+  context and starts the agent. A refusal settles the still-queued turn
+  under its own ID and error, never started, with no new receipt; a
+  subagent's result is owed in that same write, and its parent gets it
+  once, from the next core if delivery failed. Stopped before its launch,
+  the turn goes on with the next core as queued when a handoff or shutdown
+  stopped it, unless a durable Stop overrides that; a Send now or a Stop
+  ends it once as never started. Send now commits the Stop of the exact
+  queued turn it replaces before interrupting it, so a restart that starts
+  meanwhile cannot carry it on; it stops no team. A Stop can end that queued
+  turn by its receipt, including when the composer names the exact turn it
+  intends to stop. A planner refusal before admission, a selection that
+  cannot take the history's images included, ends the plan and stages any
+  result owed in one write; a failed write leaves the plan as it was, never
+  marked dispatching, and the refusal is decided again after `maxStepMs`, a
+  bounded number of times.
 - If an ACP attempt ended after a queued-input cancellation was requested, the
   handoff keeps the outcome when the terminal write misses the deadline.
   Recovery records the reported usage and restores the session if the thread
@@ -203,7 +226,9 @@ asks the agent to check them and run `boite delegate resume`; a parent that had
 no turn running gets a resume for that alone.
 
 After a recent crash, an unsent conversation prompt returns to the queue with
-its original input and selection. A planned resume stays in the journal while
+its original input and selection. So does a usage limit resume that never
+started, known by its own `limit-resume_` receipt, a local subagent's
+included: its team is not held for it, and its launch guard runs as above. A planned resume stays in the journal while
 its provider's version check runs, and an admitted turn waits with its existing
 ID. Stop cancels a plan or queued turn while it waits. Long-idle or explicitly
 held prompts stay held for an owner decision. If the provider acknowledged the

@@ -74,9 +74,12 @@ export class ThreadRecovery {
         continue;
       }
       const manual = this.#core.threads.resumes.manuallyAdmitted(turn);
-      if (previous === 'queued' && turn.startedAt === null && target && thread && !thread.archived && !thread.parentThreadId
-        && (!target.operation || manual || this.#core.threads.resumes.admitted(turn))) {
-        if (recentCrash && !turn.queueHold && Date.now() - turn.queuedAt <= HANDOFF.maxAgeMs) {
+      // A usage limit resume admitted, by its own receipt, that never started: a local child's too goes back in line, its launch guard intact.
+      const quota = target?.quotaResume === true && this.#core.threads.limitResumes.admittedSource(turn) !== null;
+      const recent = recentCrash && !turn.queueHold && Date.now() - turn.queuedAt <= HANDOFF.maxAgeMs;
+      if (previous === 'queued' && turn.startedAt === null && target && thread && !thread.archived && (!thread.parentThreadId || (quota && recent))
+        && (!target.operation || manual || quota || this.#core.threads.resumes.admitted(turn))) {
+        if (recent) {
           this.#core.scheduler.enqueue(turn, target.accountId, { recovering: true });
           counts.requeued += 1;
           waiting.add(turn.threadId);

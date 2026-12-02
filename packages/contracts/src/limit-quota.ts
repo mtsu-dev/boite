@@ -54,6 +54,19 @@ export function limitWindowsHaveRoom(windows: QuotaWindow[], now = Date.now()): 
   return relevant.length > 0 && relevant.every(window => window.usedPercent < 100);
 }
 
+/**
+ * `windows` are the route's: one unexpired and spent, which no reset refilled
+ * yet. An expired window, or none, says nothing either way.
+ */
+export function limitWindowsSpent(windows: QuotaWindow[], now = Date.now()): boolean {
+  return windows.some(window => (window.resetsAt === null || window.resetsAt > now) && window.usedPercent >= 100);
+}
+
+/** A pool is spent once each of its entries is ready and has such a window: one unread, or with room, leaves it open. */
+export function gatewayPoolSpent(pool: GatewayQuotaProvider | null, route: Extract<LimitQuotaRoute, { kind: 'gateway' }>, now = Date.now()): boolean {
+  return pool !== null && pool.entries.length > 0 && pool.entries.every(entry => entry.status === 'ready' && entry.error === null && limitWindowsSpent(route.windows(entry.windows), now));
+}
+
 /** A pool confirms room through one ready single-account entry whose route windows have room. */
 export function gatewayPoolHasRoom(pool: GatewayQuotaProvider | null, route: Extract<LimitQuotaRoute, { kind: 'gateway' }>, now = Date.now()): boolean {
   return pool?.entries.some(entry => entry.status === 'ready' && entry.error === null && entry.accounts === 1 &&

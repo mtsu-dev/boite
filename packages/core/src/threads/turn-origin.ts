@@ -59,6 +59,8 @@ export interface StartTurnOptions {
   quotaResume?: true;
   /** A usage limit resume admitted on its provider's reset, on the selection that hit it (`TurnExecution.quotaBasis`). */
   quotaBasis?: 'reset';
+  /** The route it was admitted for (`TurnExecution.quotaRoute`). */
+  quotaRoute?: string;
   /** The prompt as typed, when it may start an automatic goal (`docs/internals/goals.md`). */
   autoGoal?: string;
 }

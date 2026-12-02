@@ -29,7 +29,7 @@ interface Check { snapshot: string; room: Room | null | undefined; confirmation?
  * input and options, `wait` until `wake` runs, or `refuse` for good.
  */
 export type HandoffDecision =
-  | { kind: 'start'; input: TurnInput; options: Pick<StartTurnOptions, 'model' | 'quotaResume' | 'quotaBasis'> }
+  | { kind: 'start'; input: TurnInput; options: Pick<StartTurnOptions, 'model' | 'quotaResume' | 'quotaBasis' | 'quotaRoute'> }
   | { kind: 'wait' }
   | { kind: 'refuse'; reason: string };
 
@@ -94,7 +94,9 @@ export class HandoffAdmission {
     try { this.#threads.resumes.historyImagesFit(room.model === undefined ? thread : { ...thread, model: room.model }, input.attachments ?? []); }
     catch (error) { return this.#refuse(cut, messageOf(error)); }
     this.#forget(cut);
-    return { kind: 'start', input, options: { ...room, quotaResume: true } };
+    // Checked or read on the route it goes by now: that one is recorded with it.
+    const quotaRoute = this.#threads.limitResumes.routeOf(thread.providerId, room.model ?? thread.model);
+    return { kind: 'start', input, options: { ...room, quotaResume: true, quotaRoute } };
   }
 
   /**
@@ -170,9 +172,11 @@ export class HandoffAdmission {
     if (check?.snapshot === snapshot) return check.room;
     if (check !== undefined) this.#stale.add(cut.id);
     const execution = cut.execution!;
-    if (!this.#stale.has(cut.id) && execution.providerId === thread.providerId && execution.accountId === thread.accountId && execution.model === thread.model) {
+    const same = execution.providerId === thread.providerId && execution.accountId === thread.accountId && execution.model === thread.model;
+    // On another route, or one an older core did not record and a gateway may have changed, the room is read.
+    if (!this.#stale.has(cut.id) && same && limits.sameRoute(execution.providerId, execution.effectiveModel ?? execution.model, execution.quotaRoute)) {
       // Unread, the room is the cut's: a reset basis goes on with it.
-      const room: Room = { ...(execution.effectiveModel === undefined ? {} : { model: execution.effectiveModel }), ...(execution.quotaBasis ? { quotaBasis: execution.quotaBasis } : {}) };
+      const room: Room = { ...(execution.effectiveModel === undefined ? {} : { model: execution.effectiveModel }), ...(limits.resetBasis(cut) ? { quotaBasis: 'reset' as const } : {}) };
       this.#checks.set(cut.id, { snapshot, room });
       return room;
     }
