@@ -436,7 +436,7 @@ test.skipIf(windows)('a program replaced while its version is read is waited for
   expect(reads.get(account.id)).toBe(1);
 }));
 
-test.skipIf(windows)('a drop while a read waits on a version is not undone by a move during that read', () => withAgent(async ({ harness, client, dir, program, ask, during, fail }) => {
+test.skipIf(windows).each(['an update from Boite', 'a sign-in'] as const)('a list dropped by %s while a read waits on a version is not brought back by a move during that read', (how) => withAgent(async ({ harness, client, dir, program, ask, during, fail }) => {
   writeFileSync(program, '#!/bin/sh\necho 2.0.0\n');
   profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }];
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Dropped while its version is read' });
@@ -446,7 +446,8 @@ test.skipIf(windows)('a drop while a read waits on a version is not undone by a 
   touchLater(program);
   const answer = client.call('providers.probe', { providerId: 'echo', accountId: account.id, refresh: true }).catch(error => String(error));
   await waitFor(() => existsSync(join(dir, 'gated.asked')));
-  forgetReleaseCatalogs(harness.core, 'echo');
+  if (how === 'a sign-in') harness.core.bus.emit('accounts.updated', account);
+  else forgetReleaseCatalogs(harness.core, 'echo');
   expect(probedModelsOf('echo', 'echo', account.id)).toBeNull();
   // The agent moves again while it answers, and the read after it fails.
   during(() => {

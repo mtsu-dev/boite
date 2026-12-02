@@ -322,10 +322,6 @@ const app = agent({ name: 'agy-fake' })
       if (!text.includes('scenario:swarm-stuck')) {
         setTimeout(() => {
           writeRecord(params.sessionId, ['messages', 'report.json'], { id: 'report', sender: worker, priority: 'MESSAGE_PRIORITY_HIGH', content: 'The logs say the disk filled up.' });
-          // A parked worker stays in the process after its report, until a message mentions it.
-          if (text.includes('scenario:swarm-park')) {
-            writeRecord(params.sessionId, ['swarm', 'members.json'], { members: { 'reader-1': { conversation_id: worker, role: 'worker', phase: 'RUNNING', desired_state: 'RUNNING', wake_mode: 'mentions' } } });
-          }
           log('worker reported');
           // The wake: the report read, then a reply with no prompt open whose
           // tool works longer than the quiet that ends a held turn.

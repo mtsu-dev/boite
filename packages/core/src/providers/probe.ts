@@ -441,8 +441,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       const attempt = async (retry: boolean): Promise<{ result: RpcResult<'providers.probe'>; partial: boolean }> => {
         identity = await identityBeforeRead(providerId, accountId);
         if (!retry) {
-          // A drop while the version was read took that list: what is left replaces it.
-          if (catalogDropsOf(core, providerId) !== dropsAt) lastList = probedModelsOf(protocol, providerId, accountId);
+          // A drop, a sign-in or another change while the version was read outdated that list: what is left replaces it.
+          if (outdated()) lastList = probedModelsOf(protocol, providerId, accountId);
           startedAtRevision = revision;
           startedAtAccount = accountRevision(params.accountId);
           descriptor = descriptorAt(providerId);

@@ -138,8 +138,6 @@ export class AcpSession {
   #holding: AcpTurn | null = null;
   /** Earlier prompts can leave native workers in this process. */
   #hasDetachedWork = false;
-  /** The turn whose held reply saw every child it launched end for good. */
-  #childrenEnded: AcpTurn | null = null;
   /** Prompts this process acknowledged cancelling for queued input. */
   readonly #queuedInputReceipts = new Set<TurnId>();
   /** When this session last sent an update, to tell a reply that ended from one still streaming. */
@@ -281,8 +279,8 @@ export class AcpSession {
    * outside Boite: the picker may now offer a model it does not know, so the
    * driver replaces it before the next turn, never during one, and the new
    * process loads the session. A command or a delegation an earlier turn left
-   * running keeps it, as it keeps a prompt from being cancelled; Antigravity
-   * workers that all reported or were killed before their turn ended do not.
+   * running keeps it, as it keeps a prompt from being cancelled: the records
+   * cannot prove that no Antigravity child is left, one not on disk yet or parked.
    */
   programMoved(ctx: SessionContext): boolean {
     if (this.#hostIdentity === null || this.busy() || this.#ended || this.#closing || this.#commands.outlived() || this.#hasDetachedWork) return false;
@@ -601,15 +599,12 @@ export class AcpSession {
     try {
       const first = await readDetachedWork(home, sessionId, prompted).catch(() => null);
       if (first === null || first.launched === 0) return;
-      // A child seen once and gone from a later read may still work.
-      let seen = first.launched;
       turn.ctx.log('info', `acp: the prompt ended with ${first.atWork} of the ${first.launched} children it launched at work; the turn waits for their reports and the agent's reply`);
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, DETACHED_POLL_MS));
         if (this.#ended || turn.settled || turn.isStopped) return;
-        const work = await readDetachedWork(home, sessionId, turn.toolCallIds(), turn.launchCallIds()).catch(() => null);
+        const work = await readDetachedWork(home, sessionId, turn.toolCallIds()).catch(() => null);
         if (this.#ended || turn.settled || turn.isStopped) return;
-        if (work !== null) seen = Math.max(seen, work.launched);
         // A wake can leave its transcript pending after an execution error.
         // Other work still holds the reply open until it finishes.
         const busy = (work !== null && work.atWork > 0)
@@ -620,11 +615,7 @@ export class AcpSession {
           busyAt = Date.now();
           continue;
         }
-        if (Date.now() - Math.max(this.#lastUpdateAt, busyAt) >= DETACHED_QUIET_MS) {
-          // Every child the turn launched reported or was killed: none is left in the process.
-          if (work !== null && work.allEnded && work.launched >= seen) this.#childrenEnded = turn;
-          return;
-        }
+        if (Date.now() - Math.max(this.#lastUpdateAt, busyAt) >= DETACHED_QUIET_MS) return;
       }
     } finally {
       this.#holding = null;
@@ -637,9 +628,7 @@ export class AcpSession {
       this.#stopTimer = null;
     }
     if (this.#active === turn) this.#active = null;
-    // A turn whose held reply saw all its children end leaves none behind.
-    this.#hasDetachedWork ||= turn.mayHaveDetachedChildren() && this.#childrenEnded !== turn;
-    this.#childrenEnded = null;
+    this.#hasDetachedWork ||= turn.mayHaveDetachedChildren();
     // A command the prompt left running keeps the process: closing it would
     // end the command, which Stop on the idle thread does when asked.
     const outlived = !drop && !this.#closing && turn.antigravity && this.#commands.promote(turn.ctx);

@@ -179,11 +179,6 @@ export class AcpTurn extends TurnParts {
     return new Set(this.#tools.keys());
   }
 
-  /** The calls that launched Antigravity children, failed ones aside. */
-  launchCallIds(): Set<string> {
-    return new Set([...this.#tools].filter(([, tool]) => tool.status !== 'error' && (tool.launch === 'subagent' || tool.launch === 'swarm')).map(([id]) => id));
-  }
-
   /** A completed launch can leave children working in the agent process. */
   mayHaveDetachedChildren(): boolean {
     const hermes = this.ctx.provider.quirks?.includes('hermes');

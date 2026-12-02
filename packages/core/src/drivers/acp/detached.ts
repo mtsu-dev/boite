@@ -41,15 +41,6 @@ export interface DetachedWork {
   launched: number;
   /** Of those, the ones still working: no report, not killed, not parked. */
   atWork: number;
-  /** Of those, the ones gone for good: killed, or reported and not parked. */
-  ended: number;
-  /**
-   * Every child of the session was read and each one launched is gone for
-   * good. A record past the bound, a child inbox missing, empty or unparsable,
-   * or a swarm roster without a member map may hide one at work or parked, so
-   * any of them leaves it false.
-   */
-  allEnded: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -139,38 +130,24 @@ function launchOf(message: Json, parent: string): string | undefined {
   return name !== undefined && LAUNCHERS.has(name) ? text(call['id']) : undefined;
 }
 
-/**
- * Swarm workers that will not report on their own: killed, or parked until a
- * message mentions them. `whole` is false when the roster exists but the read
- * finds no member map in it, caught mid-write for one, so it may hide a parked
- * worker.
- */
-async function silentWorkers(root: string, session: string): Promise<{ killed: Set<string>; parked: Set<string>; whole: boolean }> {
-  const path = generated(session, 'swarm', 'members.json');
-  const roster = await readJson(root, path);
-  const members = object(object(roster)?.['members']);
-  // Absent means no swarm. Present, it must parse to a member map: an empty
-  // reset or another shape no longer says who is parked.
-  const whole = members !== null || (roster === undefined && (await lstat(join(root, ...path)).catch(() => undefined)) === undefined);
-  const killed = new Set<string>();
-  const parked = new Set<string>();
+/** Swarm workers that will not report on their own: killed, or parked until a message mentions them. */
+async function silentWorkers(root: string, session: string): Promise<Set<string>> {
+  const members = object(object(await readJson(root, generated(session, 'swarm', 'members.json')))?.['members']);
+  const silent = new Set<string>();
   for (const value of Object.values(members ?? {})) {
     const member = object(value);
     const conversation = text(member?.['conversation_id']);
     if (member === null || conversation === undefined) continue;
-    if (member['desired_state'] === 'KILLED' || member['phase'] === 'KILLED') killed.add(conversation);
-    else if (member['wake_mode'] === 'mentions' || member['wake_mode'] === 'anything') parked.add(conversation);
+    const killed = member['desired_state'] === 'KILLED' || member['phase'] === 'KILLED';
+    const parked = member['wake_mode'] === 'mentions' || member['wake_mode'] === 'anything';
+    if (killed || parked) silent.add(conversation);
   }
-  return { killed, parked, whole };
+  return silent;
 }
 
-/**
- * The children `session` launched with one of `launches`, and how many still
- * work. Each call in `required` must have launched a child the read saw before
- * `allEnded` can hold: one not on disk yet may be at work.
- */
-export async function readDetachedWork(home: string, session: string, launches: ReadonlySet<string>, required: ReadonlySet<string> = new Set()): Promise<DetachedWork> {
-  const none = { launched: 0, atWork: 0, ended: 0, allEnded: false };
+/** The children `session` launched with one of `launches`, and how many still work. */
+export async function readDetachedWork(home: string, session: string, launches: ReadonlySet<string>): Promise<DetachedWork> {
+  const none = { launched: 0, atWork: 0 };
   if (!NATIVE_ID.test(session) || launches.size === 0) return none;
   const root = await realpath(home).catch(() => undefined);
   if (root === undefined) return none;
@@ -184,36 +161,21 @@ export async function readDetachedWork(home: string, session: string, launches: 
   const parentInbox = await readInbox(root, session);
   if (parentInbox === null) return none;
   const reported = new Set(parentInbox.map((message) => message.body['sender']));
-  const { killed, parked, whole: roster } = await silentWorkers(root, session);
+  const silent = await silentWorkers(root, session);
   let launched = 0;
   let atWork = 0;
-  let ended = 0;
-  let whole = roster && names.length <= MAX_CHILDREN;
-  const calls = new Set<string>();
   for (const child of children) {
     // The launching call is the first message a child receives.
     const inbox = await readInbox(root, child, false);
-    // Every child gets its launch before anything else: an inbox with no
-    // message, or none on disk yet, hides which call launched it.
-    if (inbox === null || inbox.length === 0) whole = false;
-    const call = inbox?.map((message) => launchOf(message.body, session)).find((id) => launches.has(id ?? ''));
-    if (call === undefined) continue;
-    calls.add(call);
+    if (inbox === null || !inbox.some((message) => launches.has(launchOf(message.body, session) ?? ''))) continue;
     launched += 1;
-    // A parked worker waits in the process for a message that mentions it, its report sent or not.
-    if (parked.has(child)) continue;
-    if (reported.has(child) || killed.has(child)) {
-      ended += 1;
-      continue;
-    }
+    if (reported.has(child) || silent.has(child)) continue;
     // `manage_subagents` kill only marks the record: a killed child never reports.
     const record = object(await readJson(root, generated(session, 'subagents', `${child}.json`)));
-    if (record === null) continue;
-    if (record['state'] === 'SUBAGENT_STATE_KILLED') ended += 1;
-    else atWork += 1;
+    if (record === null || record['state'] === 'SUBAGENT_STATE_KILLED') continue;
+    atWork += 1;
   }
-  for (const call of required) if (!calls.has(call)) whole = false;
-  return { launched, atWork, ended, allEnded: whole && launched > 0 && ended === launched };
+  return { launched, atWork };
 }
 
 /**
