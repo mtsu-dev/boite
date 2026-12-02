@@ -169,15 +169,17 @@ export class AgentState {
 
   /**
    * The context meter, whole numbers only: a driver that misreads its agent writes nothing.
-   * A pending reading (a compaction the agent has not measured yet) keeps the window the ring had.
+   * A pending reading (a compaction the agent has not measured yet) keeps the window the ring had,
+   * and the count before the cut when the driver knew it.
    */
   noteContext(threadId: ThreadId, use: Omit<import('@boite/contracts').ContextUse, 'at'>): void {
     const thread = this.core.journal.getThread(threadId);
     if (thread === null) return;
     if (use.pending === true) {
       const window = use.window !== null && Number.isFinite(use.window) && use.window > 0 ? Math.round(use.window) : thread.context?.window ?? null;
-      if (thread.context?.pending === true && thread.context.window === window) return;
-      saveThread(this.core, { ...thread, context: { tokens: 0, window, pending: true, at: Date.now() } }, 'thread.context');
+      const before = use.before !== undefined && Number.isFinite(use.before) && use.before >= 0 ? Math.round(use.before) : undefined;
+      if (thread.context?.pending === true && thread.context.window === window && thread.context.before === before) return;
+      saveThread(this.core, { ...thread, context: { tokens: 0, window, pending: true, ...(before !== undefined ? { before } : {}), at: Date.now() } }, 'thread.context');
       return;
     }
     const tokens = Number.isFinite(use.tokens) && use.tokens >= 0 ? Math.round(use.tokens) : null;

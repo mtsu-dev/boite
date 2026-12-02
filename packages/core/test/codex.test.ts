@@ -1022,9 +1022,9 @@ describe('codex driver', () => {
     client.close();
   });
 
-  test('token info Codex sends again after an uncounted compaction does not bring the old count back', async () => {
-    process.env['CODEX_FAKE_COMPACT'] = 'silent';
-    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+  test.each([['warm', 5, 'silent'], ['resumed in a new process', 0, 'silent'], ['after a late reading of an earlier turn', 5, 'silent-late']] as const)('token info Codex sends again after an uncounted compaction does not bring the old count back (%s)', async (_, warmProcessMinutes, mode) => {
+    process.env['CODEX_FAKE_COMPACT'] = mode;
+    const { client, threadId } = await startThread({ warmProcessMinutes });
     expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
     const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
     await client.call('threads.compact', { threadId });

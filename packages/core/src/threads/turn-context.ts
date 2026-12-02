@@ -388,7 +388,8 @@ export class TurnContexts {
           if (!compacted.has(`${messageId}:${partIndex}`)) {
             compacted.add(`${messageId}:${partIndex}`);
             const window = this.#core.journal.getThread(threadId)?.context?.window ?? null;
-            publishContext(part.postTokens === null ? { tokens: 0, window, pending: true } : { tokens: part.postTokens, window });
+            publishContext(part.postTokens !== null ? { tokens: part.postTokens, window }
+              : { tokens: 0, window, pending: true, ...(typeof part.preTokens === 'number' ? { before: part.preTokens } : {}) });
           }
         }
         if (boundary) this.#core.bus.emit('turn.toolCompleted', { threadId, turnId: turn.id, boundary: `${messageId}:${partIndex}` });

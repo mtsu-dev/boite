@@ -38,6 +38,8 @@ export class CodexUsageReports {
   #lastReading: number | null | undefined = undefined;
   /** When the turn of the last compaction started: a turn begun before it measured the old conversation. */
   #cutAt: number | null = null;
+  /** The size before the last cut Codex did not count: until a reading is taken, one not below it is the old conversation's. */
+  #cutBefore: number | null = null;
   /** The thread's cumulative total at the last notification that carried one, whatever its turn. */
   #previousTotal: CodexTokenCounts | null = null;
   /** The last notification shaped like a recount that billed a request: sent again, it is still no recount. */
@@ -71,8 +73,15 @@ export class CodexUsageReports {
     const sizes = { preTokens: before, postTokens: turn.compaction?.reading ?? null };
     turn.compaction = null;
     this.#lastReading = sizes.postTokens;
+    this.#cutBefore = sizes.postTokens === null ? sizes.preTokens : null;
     this.#cutAt = turn.ctx.turn.startedAt;
     return sizes;
+  }
+
+  #uncountedBefore(current: CodexTurn | null): number | null {
+    if (this.#lastReading === null) return this.#cutBefore;
+    const context = current?.ctx.thread.context;
+    return this.#lastReading === undefined && context?.pending === true ? context.before ?? null : null;
   }
 
   #before(turn: CodexTurn): number | null {
@@ -92,6 +101,9 @@ export class CodexUsageReports {
     if (startedAt !== null && this.#cutAt !== null && startedAt < this.#cutAt) return null;
     // Token info sent again billed no request: after a cut Codex did not count, its `last` is the old conversation's.
     if (repeated && !recount && this.#lastReading === null) return null;
+    // So is a reading not below the size before that cut, also once a new process resumed the thread still pending.
+    const before = this.#uncountedBefore(current);
+    if (!recount && before !== null && use.tokens >= before) return null;
     if (current?.compaction) {
       // The summary request is billed above but measured the old context: the meter skips it.
       if (!recount) return null;

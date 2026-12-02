@@ -19,6 +19,12 @@ export interface ContextUse {
    * Read the count through `contextTokens`, which is null then.
    */
   pending?: true;
+  /**
+   * While pending, the count measured before the cut, when known: a reading
+   * not below it measured the old conversation, which an agent resumed in a
+   * new process may send again before measuring the compacted one.
+   */
+  before?: number;
 }
 
 /** What the context holds as last measured, or null when nothing measured it (no reading, or one pending after a compaction). */
