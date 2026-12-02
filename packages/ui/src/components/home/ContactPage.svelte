@@ -117,8 +117,11 @@
   let address = $state('');
   let addressField = $state<HTMLInputElement>();
   let addressButton = $state<HTMLButtonElement>();
+  /** Why the core refused the last address, under the row: the page's banner sits out of sight on a phone scrolled down to it. */
+  let addressError = $state('');
   async function startAddress() {
-    address = contact.url ?? '';
+    // A refused address comes back to be corrected, not retyped.
+    if (!addressError) address = contact.url ?? '';
     addressing = true;
     await tick();
     addressField?.focus();
@@ -128,7 +131,11 @@
     if (!addressing) return;
     addressing = false;
     const url = address.trim();
-    if (save && url && url !== contact.url) await view.readdress(contact.coreId, url);
+    if (save && url && url !== contact.url) {
+      await view.readdress(contact.coreId, url);
+      addressError = view.error;
+      view.error = '';
+    } else addressError = '';
     await tick();
     addressButton?.focus();
   }
@@ -277,6 +284,7 @@
         {:else}
           <span class="hint mono">{contact.url}</span>
         {/if}
+        {#if addressError}<span class="failed" role="alert" data-testid="contact-address-error">{addressError}</span>{/if}
       </span>
       <button type="button" class="ghost icon" bind:this={addressButton} aria-label={labels.addressEdit} title={labels.addressEdit} disabled={addressing || view.isBusy(`update:${contact.coreId}`)}
         data-testid="contact-address-edit" onclick={() => void startAddress()}><Pencil size={14} /></button>
@@ -320,6 +328,7 @@
   /* The address under its label, the field in its place while it is changed. */
   .address .hint { overflow-wrap: anywhere; }
   .address input { display: block; width: 100%; margin-top: var(--space-1); }
+  .address .failed { display: block; margin-top: var(--space-1); color: var(--color-danger); font-size: var(--text-xs); overflow-wrap: anywhere; }
   .project { display: flex; align-items: center; gap: 8px; }
   .project .ui-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .machine { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-left: auto; color: var(--color-muted-foreground); font-size: var(--text-xs); }

@@ -190,4 +190,21 @@ test('a contact this machine dials shows its address, which the owner changes; o
   // The view holds the answer at once: the page its parent draws from it shows the new address.
   expect(view.state!.contacts.find(contact => contact.coreId === dana.coreId)!.url).toBe('http://dana-desk.tail9c1e.ts.net:8777');
   expect(view.error).toBe('');
+  // A refused address says why under the row, which a phone has in view, and comes back as typed to be corrected.
+  await unmount(component, { outro: false });
+  component = mount(ContactPage, { target: document.body, props: { view, contact: view.state!.contacts.find(contact => contact.coreId === dana.coreId)!, now: Date.now() } });
+  await settle();
+  button('[data-testid=contact-address-edit]').click();
+  await settle();
+  const typed = document.querySelector<HTMLInputElement>('[data-testid=contact-address-input]')!;
+  typed.value = 'ftp://dana-desk.tail9c1e.ts.net';
+  typed.dispatchEvent(new Event('input', { bubbles: true }));
+  typed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settle();
+  expect(document.querySelector('[data-testid=contact-address-error]')!.textContent).toContain('expected an http or https origin');
+  expect(view.error).toBe('');
+  expect(document.querySelector('[data-testid=contact-address]')!.textContent).toContain('http://dana-desk.tail9c1e.ts.net:8777');
+  button('[data-testid=contact-address-edit]').click();
+  await settle();
+  expect(document.querySelector<HTMLInputElement>('[data-testid=contact-address-input]')!.value).toBe('ftp://dana-desk.tail9c1e.ts.net');
 });
