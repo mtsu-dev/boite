@@ -266,9 +266,10 @@ export class AgentStore {
   /**
    * `builtin` is builtin.ts creating a bot Boite ships; no RPC passes it, so
    * neither `agents.profile.save` nor `agents.create` makes one, and a save
-   * keeps the kind the bot already had whatever the client sends.
+   * keeps the kind the bot already had whatever the client sends. `retire`:
+   * `BuiltinBots.archive` checked that this built-in copy may be archived.
    */
-  saveProfile(params: AgentSave<AgentProfile>, builtin?: AgentBuiltin): AgentProfile {
+  saveProfile(params: AgentSave<AgentProfile>, builtin?: AgentBuiltin, retire = false): AgentProfile {
     const v = params.value;
     object(v, 'profile'); object(v.selection, 'selection');
     const provider = this.core.providers.require(text(v.selection.providerId, 'selection.providerId', 100));
@@ -318,7 +319,7 @@ export class AgentStore {
     if (isAgentPicture(value.avatar) && value.avatar !== previous?.avatar && !this.pictures.has(value.avatar.trim())) {
       throw refused(`avatar: ${value.avatar} is no picture this machine holds; import it with agents.picture.put first`, { field: 'avatar', expected: 'the avatar agents.picture.put returned' });
     }
-    if (kind !== undefined && value.status === 'archived') throw refused(builtinSettingRefusal({ builtin: kind }, 'status', 'archived')!, { field: 'status', expected: ['active', 'paused'] });
+    if (kind !== undefined && value.status === 'archived' && !(retire && previous?.status !== 'archived')) throw refused(builtinSettingRefusal({ builtin: kind }, 'status', 'archived')!, { field: 'status', expected: ['active', 'paused'] });
     const saved = previous === null ? this.records.create('profile', value) : this.records.update('profile', previous.id, integer(params.expectedRevision, 'expectedRevision', 1, Number.MAX_SAFE_INTEGER), value);
     this.group.profileChanged(previous, saved);
     if (previous === null) {
@@ -685,7 +686,8 @@ export class AgentStore {
 export function registerPersistentAgents(core: Core): void {
   const store = core.workforce;
   core.router.register('agents.snapshot', p => store.snapshot(p.threadId, p.desk));
-  core.router.register('agents.profile.save', p => store.saveProfile(p));
+  // A built-in bot goes only when the group does not use it: that check waits on the Mochis machine.
+  core.router.register('agents.profile.save', p => store.builtins.archiving(p) ? store.builtins.archive(p) : store.saveProfile(p));
   core.router.register('agents.picture.put', p => store.pictures.put(p.dataUrl));
   // A paired device draws the pictures too (access.ts); only the owner imports one.
   core.router.register('agents.picture.get', p => store.pictures.get(p.avatar));
