@@ -74,6 +74,8 @@ export class WsClient implements ObservableClient {
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
   #manuallyClosed = false;
   #opening: Promise<CoreInfo> | null = null;
+  /** The check of an explicit open (`resume`), asked before each hello of the socket opening and of its retries until one is ready. */
+  #admit: (() => boolean) | undefined;
   #cancelOpen: (() => void) | null = null;
   /** Remote sockets request sliced answers and race the old link on resume. */
   #remote: boolean;
@@ -187,7 +189,7 @@ export class WsClient implements ObservableClient {
 
   connect(admit?: () => boolean): Promise<CoreInfo> {
     if (this.#state === 'ready' && this.#core) return Promise.resolve(this.#core);
-    if (this.#opening) return this.#opening;
+    if (this.#opening) { this.#admit = admit ?? this.#admit; return this.#opening; }
     this.#manuallyClosed = false;
     return this.#startOpen(admit);
   }
@@ -198,10 +200,12 @@ export class WsClient implements ObservableClient {
    * socket is fine: it is probed first, and only a socket that stays silent is replaced, rejecting the calls it
    * carried. Away `RACE_AFTER_HIDDEN_MS` or more, a remote socket is not waited on: a new one opens beside the probe
    * and whichever answers first is kept (`#raceFor`). `admit` (here, `wake` and `connect`): asked again just before the
-   * hello of each socket until one is ready. A refusal closes that socket without a hello or a retry.
+   * hello of each socket until one is ready, the one already opening included, never once the session is established.
+   * A refusal closes that socket without a hello or a retry.
    */
   async resume(away = 0, admit?: () => boolean): Promise<void> {
     if (this.#manuallyClosed || this.#state === 'idle') return;
+    if (this.#state !== 'ready') this.#admit = admit ?? this.#admit;
     // A one-time grant must finish its exchange before any connection replaces it.
     if ((this.#grant !== null || this.#ticket !== null) && this.#opening) { await this.#opening; return; }
     // One race at a time: a second signal of the same return waits for it.
@@ -223,13 +227,13 @@ export class WsClient implements ObservableClient {
   }
 
   /**
-   * The network changed: a client waiting out its backoff, or held back while
-   * the browser was offline, tries now from the first deadline. One already
-   * opening is left to finish on its socket, and a wake during it joins that
-   * attempt, so signals in a row never restart a slow handshake. `admit` as for `resume()`.
+   * The network changed: a client waiting out its backoff, or held back while the browser was offline, tries now from
+   * the first deadline. One already opening is left to finish on its socket, and a wake during it joins that attempt,
+   * so signals in a row never restart a slow handshake. `admit` as for `resume()`.
    */
   async wake(admit?: () => boolean): Promise<void> {
     if (this.#manuallyClosed || this.#state === 'idle' || this.#state === 'ready') return;
+    this.#admit = admit ?? this.#admit;
     if (this.#race !== null) { await this.#race.done; return; }
     if (this.#opening !== null) {
       await this.#opening.then(() => undefined, () => undefined);
@@ -242,9 +246,8 @@ export class WsClient implements ObservableClient {
   }
 
   /**
-   * The browser lost its network. A remote socket seldom closes by itself then,
-   * so it is asked at once and dropped when it stays silent: the header stops
-   * saying connected, and the 'online' event reconnects through `resume()`.
+   * The browser lost its network. A remote socket seldom closes by itself then, so it is asked at once and dropped when
+   * it stays silent: the header stops saying connected, and the 'online' event reconnects through `resume()`.
    */
   offline(): void {
     const socket = this.#socket;
@@ -255,12 +258,10 @@ export class WsClient implements ObservableClient {
   }
 
   /**
-   * A new socket opens at once beside the probe of `old`; the first to prove
-   * alive is kept. The probe answered first: the new socket closes and nothing
-   * changes. The new socket's hello first: it replaces `old` as a reconnect
-   * would, the calls on `old` failing with the same message as after a probe
-   * that failed. The probe failed first: `old` goes now and the new socket,
-   * still on its way, is the reconnect. True once the client needs nothing more.
+   * A new socket opens at once beside the probe of `old`; the first to prove alive is kept. The probe answered first:
+   * the new socket closes and nothing changes. The new socket's hello first: it replaces `old` as a reconnect would,
+   * the calls on `old` failing with the same message as after a probe that failed. The probe failed first: `old` goes
+   * now and the new socket, still on its way, is the reconnect. True once the client needs nothing more.
    */
   #raceFor(old: SocketLike, admit?: () => boolean): Promise<boolean> {
     // Frames on `old` since the race began: any of them proves it alive, at the very moment it lands.
@@ -311,7 +312,8 @@ export class WsClient implements ObservableClient {
   }
 
   #startOpen(admit?: () => boolean): Promise<CoreInfo> {
-    const opening = this.#open(null, admit);
+    this.#admit = admit ?? this.#admit;
+    const opening = this.#open(null);
     this.#opening = opening;
     void opening.finally(() => {
       if (this.#opening === opening) this.#opening = null;
@@ -351,6 +353,7 @@ export class WsClient implements ObservableClient {
   }
 
   #setState(state: ClientState): void {
+    if (state === 'ready' || state === 'closed') this.#admit = undefined;
     if (this.#state === state) return;
     this.#state = state;
     for (const handler of this.#stateHandlers) handler(state);
@@ -494,7 +497,8 @@ export class WsClient implements ObservableClient {
           return;
         }
         this.#setState('connecting');
-        this.#scheduleRetry(wasReady ? 'lost' : null, wasReady ? undefined : admit);
+        if (!wasReady) this.#admit = admit ?? this.#admit;
+        this.#scheduleRetry(wasReady ? 'lost' : null);
       };
       socket.onopen = () => {
         // The device key loads beside the socket: the hello waits for it, once.
@@ -517,7 +521,7 @@ export class WsClient implements ObservableClient {
         const refused = this.#relay !== null && relay === null ? 'this device is no longer paired with the machine that carried it there'
           : this.#ticket !== null && this.#acceptTicket?.() === false ? 'the machine left its group while it was being reached' : null;
         // An explicit open whose route was given up while this socket opened (`admit`): it goes unheard, and schedules nothing.
-        const unwanted = refused === null && admit?.() === false;
+        const unwanted = refused === null && (admit ?? this.#admit)?.() === false;
         if (refused !== null || unwanted) {
           const reason = refused ?? 'the machine is no longer reached this way';
           if (aside()) { dropAside(reason); return; }
@@ -684,11 +688,9 @@ export class WsClient implements ObservableClient {
   }
 
   /**
-   * The candidate's hello answered first: it becomes the client's socket the
-   * way a reconnect makes one, the old socket closed and its calls failed as
-   * `resume()` fails them, the state through `connecting` so the store reloads
-   * what it missed. The hello's own answer then sets the clock, the principal
-   * and the subscriptions as for any new socket.
+   * The candidate's hello answered first: it becomes the client's socket the way a reconnect makes one, the old socket
+   * closed and its calls failed as `resume()` fails them, the state through `connecting` so the store reloads what it
+   * missed. The hello's own answer then sets the clock, the principal and the subscriptions as for any new socket.
    */
   #promote(socket: SocketLike, candidate: Candidate): void {
     if (this.#race?.candidate === candidate) this.#race = null;
@@ -725,12 +727,10 @@ export class WsClient implements ObservableClient {
   }
 
   /**
-   * Whether anything at all arrives on `socket` within `deadlineMs`. The
-   * question is a `hello`, which the core answers on an authenticated
-   * connection with its info and nothing else, for every principal; any frame,
-   * an event included, counts as the answer. The core reads no params on that
-   * hello, so it carries no credential: no device signature every 25 s, no
-   * token repeated on the wire.
+   * Whether anything at all arrives on `socket` within `deadlineMs`. The question is a `hello`, which the core answers
+   * on an authenticated connection with its info and nothing else, for every principal; any frame, an event included,
+   * counts as the answer. The core reads no params on that hello, so it carries no credential: no device signature
+   * every 25 s, no token repeated on the wire.
    */
   #probeSocket(socket: SocketLike, deadlineMs: number): Promise<boolean> {
     if (this.#probe?.socket === socket) return this.#probe.result;
@@ -844,12 +844,12 @@ export class WsClient implements ObservableClient {
    * with their backoff: a browser that says offline is often wrong, and the 'online' event still calls `resume()` at
    * once.
    */
-  #scheduleRetry(after: 'lost' | 'probe' | null = null, admit?: () => boolean): void {
+  #scheduleRetry(after: 'lost' | 'probe' | null = null): void {
     // A race's candidate is on its way: it is the retry, and the race opens another if it fails.
     if (this.#retryTimer !== null || this.#race !== null) return;
     if (after === 'probe') {
       this.#attempt += 1;
-      void this.#startOpen(admit).catch(() => undefined);
+      void this.#startOpen().catch(() => undefined);
       return;
     }
     let delay = this.#options.backoff(this.#attempt);
@@ -861,7 +861,7 @@ export class WsClient implements ObservableClient {
     this.#retryTimer = setTimeout(() => {
       this.#retryTimer = null;
       if (this.#manuallyClosed) return;
-      void this.#startOpen(admit).catch(() => undefined);
+      void this.#startOpen().catch(() => undefined);
     }, delay);
   }
 

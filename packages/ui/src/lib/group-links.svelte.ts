@@ -287,9 +287,8 @@ export class GroupLinks {
     };
     const nativeFocus = desktopShell();
     const stopFocus = nativeFocus ? watchShellFocus((active) => { if (active) focused(); else left(); }) : undefined;
-    // The network changed: whatever was out of reach is tried now, without the wait. `resume`: every
-    // machine of this window not connected tries again too. The browser's own 'online' already does
-    // that in App.svelte, so that one only retries the group.
+    // The network changed: whatever was out of reach is tried now, without the wait. `resume`: every machine of this window not connected tries again
+    // too. The browser's own 'online' already does that in App.svelte, so that one only retries the group.
     let settling: ReturnType<typeof setTimeout> | null = null;
     let queued: boolean | null = null;
     const changed = (resume: boolean): void => {
@@ -486,18 +485,15 @@ export class GroupLinks {
       if (existing?.store.connection === 'ready') {
         for (const other of held) if (other !== existing && this.#strayed(other, coreId, open)) await this.#drop(other, false);
       }
-      // A key the group handed out for an address the machine no longer gives, or no longer
-      // allows now that it has HTTPS, is not sent there again: the machine is reached anew.
-      // Through a member, the route stands while that member is one this client was paired with and lists the machine.
+      // A key the group handed out for an address the machine no longer gives, or no longer allows now that it has HTTPS, is not sent there again:
+      // the machine is reached anew. Through a member, the route stands while that member is one this client was paired with and lists the machine.
       if (existing?.coreId !== undefined && !addresses.includes(existing.id) && !relays.includes(existing.id)) {
         await this.#drop(existing, false);
         existing = undefined;
       }
       // Lost, or still trying a way nobody gives any more: looked for where the roster says, and let go only once found.
       if (existing !== undefined && this.#strayed(existing, coreId, open)) {
-        if (!this.#running.has(coreId) && this.#due(coreId)) {
-          starting.push({ ...want, upgrade: existing });
-        }
+        if (!this.#running.has(coreId) && this.#due(coreId)) starting.push({ ...want, upgrade: existing });
         continue;
       }
       if (existing !== undefined && (existing.store.connection !== 'closed' || this.#holdsKey(existing))) {
@@ -544,7 +540,10 @@ export class GroupLinks {
       const marked = (epoch?: number): boolean => isDropped(machine.id, epoch) || isMemberDropped(groupId, core.coreId, epoch);
       if (groupId === undefined || !this.workspace.machines.includes(machine) || machine.id !== machine.store.endpointUrl
         || marked(core.epoch) || machine.coreId !== undefined && marked(machine.epoch) || this.#superseded(machine)) return false;
-      return (parseGroupRelayUrl(machine.id) === null ? this.#allowed(core.coreId, groupId) : this.#relays(core.coreId, groupId, this.#anchors(groupId))).includes(machine.id);
+      // Nobody of that group answering for now: the routes its last pass heard (`#routes`) hold until one answers again.
+      const anchors = this.#anchors(groupId), last = this.#routes.get(core.coreId);
+      if (anchors.length === 0) return last?.groupId === groupId && last.urls.includes(machine.id);
+      return (parseGroupRelayUrl(machine.id) === null ? this.#allowed(core.coreId, groupId) : this.#relays(core.coreId, groupId, anchors)).includes(machine.id);
     };
     if (!admit()) return;
     const { client, connection } = machine.store;

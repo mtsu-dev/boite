@@ -534,10 +534,11 @@ describe('group links', () => {
     expect(reach).toHaveBeenNthCalledWith(1, ['https://b.example']);
   });
 
-  it.each([
-    ['waking it', 'a drop mark of its admission'], ['waking it', 'a roster giving it another address'],
-    ['reconnecting it, closed', 'a drop mark of its admission'], ['reconnecting it, closed', 'a roster giving it another address'],
-  ] as const)('asks again just before the hello of a saved route it resumes, %s: %s heard while the socket opened refuses it', async (how, change) => {
+  it.each((['waking it', 'reconnecting it, closed'] as const).flatMap((how) => ([
+    ['a drop mark of its admission', false], ['a roster giving it another address', false],
+    // The machine that vouches for it out of reach a while: the route its group last gave still holds, and the marks still count.
+    ['its witness going quiet', true], ['its witness going quiet, then a drop mark of its admission', false],
+  ] as const).map(([change, stands]) => [how, change, stands] as const)))('asks again just before the hello of a saved route it resumes, %s: with %s while the socket opened, the route stands: %s', async (how, change, stands) => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     const b = machine('http://100.64.0.2:1', { connection: how === 'waking it' ? 'connecting' : 'closed' }, { coreId: 'b' });
     // Closed, it still holds its key: Reconnect opens it again.
@@ -555,9 +556,10 @@ describe('group links', () => {
     expect([wake.mock.calls.length, connect.mock.calls.length]).toEqual(how === 'waking it' ? [1, 0] : [0, 1]);
     const admit = opened.mock.calls[0]![0]!;
     expect(admit()).toBe(true);
-    if (change === 'a drop mark of its admission') setDropped(b.id, 1);
-    else storeOf(a).group = group('a', [members[0]!, core('b', ['https://b.example'])]);
-    expect(admit()).toBe(false);
+    if (change.startsWith('its witness')) storeOf(a).connection = 'closed';
+    if (change.endsWith('a drop mark of its admission')) setDropped(b.id, 1);
+    if (change.startsWith('a roster')) storeOf(a).group = group('a', [members[0]!, core('b', ['https://b.example'])]);
+    expect(admit()).toBe(stands);
   });
 
   it.each([

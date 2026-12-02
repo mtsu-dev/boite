@@ -1135,6 +1135,33 @@ describe('WsClient', () => {
     client.close();
   });
 
+  test.each(['wake', 'connect', 'resume'] as const)('an explicit %s joins the socket already opening without restarting it: its check comes before that hello and each retry until ready, never after', async (how) => {
+    const sockets: FakeSocket[] = [];
+    const client = new WsClient({ url: 'http://192.0.2.1:8777', token: 'key', socketFactory: collect(sockets), backoff: () => 0 });
+    void client.connect().catch(() => undefined);
+    const admit = vi.fn(() => true);
+    void (how === 'wake' ? client.wake(admit) : how === 'connect' ? client.connect(admit) : client.resume(0, admit)).catch(() => undefined);
+    // A wake or a Reconnect joins the attempt out; a page return starts it again, as it always did.
+    const first = take(sockets, how === 'resume' ? 1 : 0);
+    expect([sockets.length, first.closed]).toEqual([how === 'resume' ? 2 : 1, false]);
+    first.open();
+    expect([first.frame(0).method, admit.mock.calls.length]).toEqual(['hello', 1]);
+    // The hello goes unanswered: the retry before ready asks again.
+    first.close(1006);
+    await vi.waitFor(() => expect(sockets.length).toBe(how === 'resume' ? 3 : 2));
+    const retry = take(sockets, sockets.length - 1);
+    retry.open();
+    expect(admit).toHaveBeenCalledTimes(2);
+    retry.receive({ id: retry.frame(0).id, result: { core: CORE, principal: 'owner' } });
+    await vi.waitFor(() => expect(client.state).toBe('ready'));
+    // An established session lost: its own retries are as they were, unasked.
+    retry.close(1006);
+    await vi.waitFor(() => expect(sockets.length).toBe(how === 'resume' ? 4 : 3), { timeout: 2_000 });
+    take(sockets, sockets.length - 1).open();
+    expect([take(sockets, sockets.length - 1).frame(0).method, admit.mock.calls.length]).toEqual(['hello', 2]);
+    client.close();
+  });
+
   test('the client\'s own retry, from a socket it lost by itself, still asks nothing and comes as it did', async () => {
     const sockets: FakeSocket[] = [];
     const client = new WsClient({ url: 'http://192.0.2.1:8777', token: 'key', socketFactory: collect(sockets), backoff: () => 0 });
@@ -1143,6 +1170,23 @@ describe('WsClient', () => {
     await vi.waitFor(() => expect(sockets).toHaveLength(2));
     expect(client.state).toBe('connecting');
     client.close();
+  });
+
+  test('closing a pending open releases its check for the next connection', async () => {
+    const { client, sockets } = withSockets('http://192.0.2.1:8777', 'key');
+    const admit = vi.fn(() => true);
+    try {
+      const opening = client.connect(admit);
+      client.close();
+      await expect(opening).rejects.toThrow();
+      void client.connect().catch(() => undefined);
+      const next = take(sockets, 1);
+      next.open();
+      expect(next.frame(0).method).toBe('hello');
+      expect(admit).not.toHaveBeenCalled();
+    } finally {
+      client.close();
+    }
   });
 
   test('a retry of an explicit open that failed before its hello still checks the route', async () => {

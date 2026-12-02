@@ -497,7 +497,13 @@ export class Workspace {
     // reactive entry, or a card already drawn under the address keeps showing it.
     const machine = existing ?? this.machines.find((m) => m.store === target)!;
     // The primary pairing must survive reload before draft hydration finishes.
-    const connecting = target.connectEndpoint({ ...endpoint, url: id }, target === store, ...(acceptTicketSession === undefined ? [] : [acceptTicketSession]));
+    // A ticket's key taken over an entry, by this socket or a retry after add answered: the entry says the admission it is of, as the group reads it.
+    const accept = endpoint.ticket === undefined ? acceptTicketSession : (spent: boolean): boolean => {
+      const taken = acceptTicketSession?.(spent) ?? true;
+      if (taken && spent && existing && endpoint.epoch !== undefined) Object.assign(existing, { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch });
+      return taken;
+    };
+    const connecting = target.connectEndpoint({ ...endpoint, url: id }, target === store, ...(accept === undefined ? [] : [accept]));
     const client = target.client;
     await connecting;
     // A later add replaced this attempt's client: the outcome is that one's to report.
@@ -527,9 +533,6 @@ export class Workspace {
       delete existing.groupId;
       delete existing.epoch;
       forgetGroupOf(existing.id);
-    } else if (existing && endpoint.ticket !== undefined && endpoint.epoch !== undefined) {
-      // The key of another admission over the entry it reached: the entry says which, as the group reads it.
-      Object.assign(existing, { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch });
     }
     this.#rememberConnected(machine, endpoint, label, host);
     if (!quiet) this.error = null;

@@ -173,9 +173,11 @@ test.each(['primary', 'secondary'] as const)('a %s pairing persists its reload e
   }
 });
 
-test.each(['stands', 'stands, over the entry of the admission before', 'ends before the hello', 'ends as the hello answers'] as const)('a machine reached by a ticket keeps the key its hello hands only while what it was issued for stands: %s', async (when) => {
+test.each(['stands', 'stands, over the entry of the admission before', 'stands, over the entry of the admission before, its first hello unanswered', 'ends before the hello', 'ends as the hello answers'] as const)('a machine reached by a ticket keeps the key its hello hands only while what it was issued for stands: %s', async (when) => {
   const { w } = await setup();
-  const stands = when.startsWith('stands'), over = when.endsWith('before');
+  const stands = when.startsWith('stands'), over = when.includes('admission before');
+  // The first socket closes before its hello answers: add says so, and the client's next hello, with the same ticket, takes the key.
+  let unanswered = when.endsWith('unanswered');
   const member = { coreId: 'b'.repeat(64), groupId: 'grp' };
   const tickets: unknown[] = [];
   const url = 'https://member.test';
@@ -190,6 +192,7 @@ test.each(['stands', 'stands, over the entry of the admission before', 'ends bef
     send(raw: string) {
       const frame = JSON.parse(raw) as { id: number; method: RpcMethodName; params: never };
       if (frame.method === 'hello') tickets.push((frame.params as { ticket?: string }).ticket);
+      if (frame.method === 'hello' && unanswered) { unanswered = false; queueMicrotask(() => this.onclose?.({ code: 1006 })); return; }
       void backend.call(frame.method, frame.params).then(result => {
         const answer = frame.method === 'hello'
           ? { core: { ...backend.core, coreId: 'b'.repeat(64) }, principal: 'session', session: { id: 'fixture-session', token: 'fixture-key' } } : result;
@@ -208,11 +211,15 @@ test.each(['stands', 'stands, over the entry of the admission before', 'ends bef
     const added = await w.add({ url, token: '', ticket: 'fixture-ticket', ...member, epoch: over ? 2 : 1 }, 'Member', true, check);
     // Refused, the key is written nowhere: neither the remembered machines nor the one the page opens on.
     if (!stands) expect(JSON.stringify({ ...localStorage })).not.toContain('fixture-key');
-    expect(added).toBe(stands);
+    expect(added).toBe(stands && !when.endsWith('unanswered'));
     expect(w.machines.some(machine => machine.id === url)).toBe(stands);
+    if (when.endsWith('unanswered')) {
+      expect(w.machines.find((machine) => machine.id === url)!.epoch).toBe(1);
+      await vi.waitFor(() => expect(entry.store.connection).toBe('ready'), { timeout: 3_000 });
+    }
     expect(check).toHaveBeenCalled();
     // Ended before the hello, the ticket goes nowhere.
-    expect(tickets).toEqual(when === 'ends before the hello' ? [] : ['fixture-ticket']);
+    expect(tickets).toEqual(when === 'ends before the hello' ? [] : when.endsWith('unanswered') ? ['fixture-ticket', 'fixture-ticket'] : ['fixture-ticket']);
     // The entry says the admission its key is now of, as the group reads it.
     if (over) expect(w.machines.find((machine) => machine.id === url)).toMatchObject({ ...member, epoch: 2 });
   } finally {
