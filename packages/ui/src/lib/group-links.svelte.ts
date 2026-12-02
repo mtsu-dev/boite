@@ -246,13 +246,13 @@ export class GroupLinks {
 
   /**
    * The network or the page came back: every member is tried now, the wait after a refused ticket included.
-   * `woken`: the members this burst of signals already woke, left alone.
+   * `woken`: the members this burst of signals already woke, left alone but for that wait, which its focus kept.
    */
   #wakeAll(woken?: Set<string>): void {
     for (const coreId of [...this.#attempts.keys()]) {
+      this.#failures.delete(coreId);
       if (woken?.has(coreId)) continue;
       woken?.add(coreId);
-      this.#failures.delete(coreId);
       this.#unreached.delete(coreId);
       this.#directMiss.delete(coreId);
       this.#cancelWake(coreId);

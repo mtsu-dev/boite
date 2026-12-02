@@ -821,17 +821,19 @@ export class Workspace {
     else {
       const candidates = this.machines.filter(machine => machine.store !== owner && machine.store.connection === 'ready' && machine.store.client !== null);
       const identities = await Promise.all(candidates.map(async machine => {
-        const client = machine.store.client!;
+        const client = machine.store.client!, returns = machine.store.returns;
         try {
           const view = await client.call('collaboration.get', { threadId: address.threadId });
-          return { machine, client, coreId: view.self.coreId };
+          return { machine, client, returns, coreId: view.self.coreId };
         }
         catch { return null; }
       }));
       if (generation !== this.#generation || lifecycle !== this.#lifecycle || navigation !== active.navigationGeneration) return;
-      // Another lookup may have kept this one waiting: the answer counts only for the connection that gave it, still listed and ready.
+      // Another lookup may have kept this one waiting: the answer counts only for the connection that gave it, still listed
+      // and ready, its client neither replaced nor back from a lost socket (`returns`), behind which another core may answer.
       target = identities.find(identity => identity?.coreId === address.coreId && this.machines.includes(identity.machine)
-        && identity.machine.store.client === identity.client && identity.machine.store.connection === 'ready')?.machine.store;
+        && identity.machine.store.client === identity.client && identity.machine.store.returns === identity.returns
+        && identity.machine.store.connection === 'ready')?.machine.store;
     }
     if (!target) {
       if (address.coreId !== woken) this.groups.retry(address.coreId);

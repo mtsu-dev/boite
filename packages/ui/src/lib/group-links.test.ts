@@ -1486,9 +1486,11 @@ describe('waking a member that answered nothing', () => {
   });
 
   it.each([
-    ['focused again', 4],
-    ['shown again', 1],
-  ] as const)('a window %s while a probe waits repeats it once it answers nothing; the next refused ticket waits %i minutes', async (signal, minutes) => {
+    ['focused again', 4, ['focus']],
+    ['shown again', 1, ['visibilitychange']],
+    ['focused, then shown again', 1, ['focus', 'visibilitychange']],
+    ['shown, then focused again', 1, ['visibilitychange', 'focus']],
+  ] as const)('a window %s while a probe waits repeats it once it answers nothing; the next refused ticket waits %i minutes', async (_signal, minutes, events) => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     const tickets = vi.fn(async () => { throw new Error('refused'); });
     storeOf(a).client!.call = tickets;
@@ -1502,11 +1504,19 @@ describe('waking a member that answered nothing', () => {
       expect(tickets).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(tickets).toHaveBeenCalledTimes(2);
-      // That attempt's probe waits, and the window comes back meanwhile: a focus keeps the count, the page shown starts it over.
+      // That attempt's probe waits, and the window comes back meanwhile: a focus keeps the count, the page shown starts it
+      // over, even after the focus of the same return already woke that probe.
       hold = deferred<string | null>();
       await vi.advanceTimersByTimeAsync(120_000);
-      if (signal === 'focused again') await refocus(hasFocus, true);
-      else document.dispatchEvent(new Event('visibilitychange'));
+      hasFocus.mockReturnValue(false);
+      window.dispatchEvent(new Event('blur'));
+      await vi.advanceTimersByTimeAsync(0);
+      hasFocus.mockReturnValue(true);
+      for (const event of events) {
+        if (event === 'focus') window.dispatchEvent(new Event('focus'));
+        else document.dispatchEvent(new Event('visibilitychange'));
+      }
+      await vi.advanceTimersByTimeAsync(0);
       const probe = hold;
       hold = null;
       probe.resolve(null);

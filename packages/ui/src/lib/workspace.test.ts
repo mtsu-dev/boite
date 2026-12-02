@@ -1011,10 +1011,10 @@ test.each([
 });
 
 test.each([
-  ['disconnects', false], ['reconnects with another client', false], ['leaves the list', false],
-  ['disconnects', true], ['reconnects with another client', true], ['leaves the list', true],
+  ['disconnects', false], ['reconnects with another client', false], ['reconnects on the same client', false], ['leaves the list', false],
+  ['disconnects', true], ['reconnects with another client', true], ['reconnects on the same client', true], ['leaves the list', true],
 ] as const)('an agent link whose machine %s while another machine is still asked opens nothing there; the click woke that member already: %s', async (change, woke) => {
-  const { w, a, b } = await setup();
+  const { w, a, b, cb } = await setup();
   const id = a.threads[0]!.id;
   await w.select(a, id);
   const slow = new Store();
@@ -1044,7 +1044,12 @@ test.each([
     await waitFor(() => asked && answered);
     if (change === 'disconnects') b.connection = 'closed';
     else if (change === 'leaves the list') w.machines = w.machines.filter((machine) => machine.store !== b);
-    else {
+    else if (change === 'reconnects on the same client') {
+      // The same client, its socket lost and back: what answered before may be another core now.
+      cb.drop();
+      await cb.restore();
+      expect([b.client, b.connection, b.returns]).toEqual([cb, 'ready', 1]);
+    } else {
       b.detach();
       b.attach(new FakeClient({ delayMs: 0 }));
       await b.connect();
