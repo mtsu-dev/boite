@@ -392,7 +392,8 @@ export class SharedProjects {
   #localThread(ctx: SharedPeerContext, threadId: string): SharedProjectThread | undefined {
     this.assertActive(this.require(ctx.shared.id));
     const t = this.core.journal.getThread(threadId);
-    const config = t?.projectId === ctx.local.projectId ? this.core.coordination.config(threadId) : undefined;
+    // A team chat or a council's salon is no contact: refused as a thread this project does not share, so the next association is asked.
+    const config = t?.projectId === ctx.local.projectId && !t.teamId && !t.councilId ? this.core.coordination.config(threadId) : undefined;
     return config && config.mode !== 'off' && config.remote ? this.#entry(ctx, threadId, true) : undefined;
   }
   #remoteThreads(ctx: SharedPeerContext, value: unknown): SharedProjectThread[] {

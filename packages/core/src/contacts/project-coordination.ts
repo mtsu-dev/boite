@@ -4,6 +4,7 @@ import type { Core } from '../core.ts';
 import type { Operation } from '../coordination-wire.ts';
 import { RpcFailure, refused } from '../errors.ts';
 import { NOT_SHARED, projectAddress } from './project-policy.ts';
+import { memberLocalThreadId } from './member-address.ts';
 import { queryPayload, transcriptQuery } from '../coordination-lookup.ts';
 
 /**
@@ -40,8 +41,10 @@ export async function projectCoordination(core: Core, threadId: string, peer: Co
   // Asked by id, not looked up in the shared list: a finished thread, or one past the list's 100, reads by its mention too.
   for (const scope of scopes) {
     const { remote } = service.scope(scope);
-    if (remote.ownerCoreId !== peer.coreId) continue;
-    const target = { project: remote, threadId: p.threadId, address: projectAddress(remote, p.threadId) };
+    // A thread on a member of the contact's group goes by its alias there (`memberThreadId`); the member reads its own id.
+    const local = remote.ownerCoreId === remote.coreId ? p.threadId : memberLocalThreadId(remote.coreId, p.threadId);
+    if (remote.ownerCoreId !== peer.coreId || local === null) continue;
+    const target = { project: remote, threadId: local, address: projectAddress(remote, local) };
     let answer: AgentTranscript;
     try { answer = await service.read({ ...scope, target, ...queryPayload(transcriptQuery(p)) }); }
     catch (error) { if (error instanceof RpcFailure && error.message.includes(NOT_SHARED)) continue; throw error; }
