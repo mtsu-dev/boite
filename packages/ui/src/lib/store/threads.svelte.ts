@@ -420,8 +420,8 @@ export class Threads {
       this.#show(shown ? reconcileThread(shown, thread) : thread, navigate, true);
       this.preloads.done(preloaded);
       loaded = true;
-      this.loadingThreadId = null;
-      this.loadingBytes = null;
+      this.loadingThreadId = null; this.loadingBytes = null;
+      if (this.ctx.connection.startup.stale === threadId) this.ctx.connection.startup.stale = null;
       this.snapshots.schedule(threadId);
       await requests.apply(newest, unsubscribed);
       if (!newest()) return;

@@ -84,6 +84,8 @@ export class StartupListState {
    * machine off at launch still opens its conversations from this device, read-only (`offlineCopy`).
    */
   identity = $state.raw<{ machine: string; principal: StartupList['principal'] } | null>(null);
+  /** The conversation the copy showed when its machine answered: it stays read-only until the machine's own page replaces it (`copyPage`). */
+  stale = $state<string | null>(null);
   /** The identity has stood `COPY_NOTICE_MS` with no hello (`offlineCopyNotice`). */
   overdue = $state(false);
   #overdue: ReturnType<typeof setTimeout> | undefined;
@@ -329,6 +331,7 @@ export class StartupListState {
   }
 
   verify(client: Client): void {
+    const copied = this.identity !== null;
     this.#verified = true;
     this.#hold(null);
     if (this.#preview && (this.ctx.store.core?.coreId !== this.#preview.machine || client.principal !== this.#preview.principal)) {
@@ -336,6 +339,7 @@ export class StartupListState {
       this.history = [];
     }
     this.#preview = null;
+    if (copied) this.stale = this.ctx.store.openThread?.id ?? null;
   }
 
   #projectKeys(endpoint: Endpoint, projects: StartupList['projects']): Set<string> {

@@ -1050,6 +1050,24 @@ test('a saved copy says so where no box carries the notice: under a stop notice,
   expect(document.querySelectorAll('[data-testid=composer-offline]')).toHaveLength(1);
 });
 
+test('a saved copy still on screen once its machine answered keeps Send off until the machine\'s page replaces it', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const send = vi.spyOn(store, 'send');
+  await type('against the copy');
+  await waitFor(() => !query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
+  // Connected, but the page shown is still the one this device kept (`copyPage`).
+  Object.defineProperty(store, 'copyPage', { configurable: true, get: () => 't-trace' });
+  onTestFinished(() => { Reflect.deleteProperty(store, 'copyPage'); });
+  store.openThread = { ...store.openThread! };
+  await waitFor(() => query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
+  expect(store.connection).toBe('ready');
+  expect(input().placeholder).toContain('Read-only');
+  input().focus();
+  press('Enter');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(send).not.toHaveBeenCalled();
+});
+
 test('a thread that cannot run draws its notice in the box\'s place, not a disabled box under it', async ({ app: _app }) => {
   await store.open('t-trace');
   await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);

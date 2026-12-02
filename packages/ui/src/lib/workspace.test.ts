@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace } from './workspace.svelte';
 import { reveal } from './reveal';
 import { primaryMachine } from './workspace-boot';
@@ -67,9 +67,14 @@ test('a remote selection beside a shell core that did not start keeps this compu
   Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
   vi.spyOn(a, 'boot').mockResolvedValue();
   const local = { url: 'http://127.0.0.1:41000', token: 'local-key', local: true };
-  vi.spyOn(endpoints, 'fromTauri').mockResolvedValue(null);
+  const fromTauri = vi.spyOn(endpoints, 'fromTauri').mockResolvedValue(null);
   vi.spyOn(endpoints, 'recordedShellEndpoint').mockResolvedValue(local);
   vi.spyOn(endpoints, 'shellEndpointError').mockReturnValue('the core exited');
+  // Every socket opened, by address: the copy's own machine is never dialled at its old one.
+  const dialled: string[] = [];
+  const Socket = globalThis.WebSocket;
+  vi.stubGlobal('WebSocket', class extends Socket { constructor(url: string | URL, protocols?: string | string[]) { super(url, protocols); dialled.push(String(url)); } });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(['local', local.token])));
   const scope = 'token:' + Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
   const list = { principal: 'owner' as const, projects: [], threads: rows, collapsed: [], open: null };
@@ -82,6 +87,12 @@ test('a remote selection beside a shell core that did not start keeps this compu
     expect(kept?.store.localCore).toBe(true);
     expect(kept?.store.error).toContain('the core exited');
     expect(kept?.store.threads.map((t) => t.id)).toEqual(rows.map((t) => t.id));
+    // Its Reconnect asks the app for its core again, and still dials nothing while there is none.
+    const asked = fromTauri.mock.calls.length;
+    await kept!.store.connect().catch(() => undefined);
+    expect(fromTauri.mock.calls.length).toBe(asked + 1);
+    expect(dialled.filter((url) => url.includes('41000'))).toEqual([]);
+    expect(kept?.store.offlineCopy).toBe(true);
   } finally {
     setThreadSnapshots(undefined);
   }

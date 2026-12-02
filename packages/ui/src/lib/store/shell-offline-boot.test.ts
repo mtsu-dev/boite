@@ -84,11 +84,11 @@ test('the desktop app whose own core does not start keeps the saved copy read-on
   expect(store.offlineCopy).toBe(true);
 });
 
-/** The shell starts the core again on port 4200 and a socket reaches it; its hello waits for `opened` when given. */
-async function coreOnNewPort(machine: string, opened: Promise<void> = Promise.resolve()) {
+/** The shell starts the core again, on port 4200 unless `url` says, and a socket reaches it; its hello waits for `opened`, a conversation's page for `pages`. */
+async function coreOnNewPort(machine: string, opened: Promise<void> = Promise.resolve(), { url = 'http://127.0.0.1:4200', pages = Promise.resolve() } = {}) {
   const core = new FakeClient({ delayMs: 0, coreId: machine });
   await core.connect();
-  shell.next = { url: 'http://127.0.0.1:4200', token: 'local-key', local: true };
+  shell.next = { url, token: 'local-key', local: true };
   const sockets = { count: 0 };
   vi.stubGlobal('WebSocket', class implements SocketLike {
     onopen: SocketLike['onopen'] = null;
@@ -99,7 +99,7 @@ async function coreOnNewPort(machine: string, opened: Promise<void> = Promise.re
     send(raw: string) {
       const frame = JSON.parse(raw) as { id: number; method: RpcMethodName; params: RpcParams<RpcMethodName> };
       const answer = (body: object) => this.onmessage?.({ data: JSON.stringify({ id: frame.id, ...body }) });
-      void core.call(frame.method, frame.params).then(result => answer({ result }), (error: { code: number; message: string }) => answer({ error: { code: error.code, message: error.message } }));
+      void (frame.method === 'threads.get' ? pages : Promise.resolve()).then(() => core.call(frame.method, frame.params)).then(result => answer({ result }), (error: { code: number; message: string }) => answer({ error: { code: error.code, message: error.message } }));
     }
     close() {}
   });
@@ -143,4 +143,22 @@ test('the shell core back on another port leaves a page the user opened during i
   await connecting;
   expect(store.connection).toBe('ready');
   expect(store.page).toBe('settings');
+});
+
+test('the machine answering leaves the conversation read-only until its own page replaces the copy', async () => {
+  const { machine, older, store } = await readOlderFromCopy();
+  let release!: () => void;
+  // The same port: the client reconnects where it was, and the conversation's page is slow to come.
+  await coreOnNewPort(machine, undefined, { url: 'http://127.0.0.1:4100', pages: new Promise<void>(resolve => { release = resolve; }) });
+  const connecting = store.connect();
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  expect(store.offlineCopy).toBe(false);
+  expect(store.openThread?.id).toBe(older.id);
+  expect(store.queuePrompt(older.id, { text: 'Not against a stale page', attachments: [] }, { choice: null })).toBe(false);
+  expect(store.error).toContain('saved copy');
+  expect(store.copyPage).toBe(older.id);
+  release();
+  await connecting;
+  await vi.waitFor(() => expect(store.copyPage).toBeNull());
+  expect(store.openThread?.id).toBe(older.id);
 });

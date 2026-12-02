@@ -144,7 +144,7 @@
    */
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
   let away = $derived(offline && !!thread && (machineAway(store) || store.offlineCopyNotice));
-  let copy = $derived(offline && store.offlineCopy); // No hello yet: a saved copy shows, possibly stale; nothing sends, not even queued.
+  let copy = $derived(offline && store.offlineCopy || !!thread && store.copyPage === thread.id); // A saved copy shows, possibly stale, until the machine's page replaces it: nothing sends, not even queued.
   let connecting = $derived(offline && store.startupListPainted && (thread ? !away : copy && !store.offlineCopyNotice));
   let machineLabel = $derived.by(() => { const found = workspace.machines.find((machine) => machine.store === store); return found ? machineName(found) : strings.machines.local; });
   /**
@@ -167,7 +167,7 @@
       imageWarning === null &&
       !attachments.some(unresolvedAssetId) &&
       (reply !== null || choice !== null) &&
-      (store.connection === 'ready' || (offline && !reply && !copy)) &&
+      !copy && (store.connection === 'ready' || (offline && !reply)) &&
       !picking && !dictating && !loadingThread &&
       // A prompt on its way holds back an edit, an answer and a draft's second prompt; on a thread the next one queues.
       !(composer?.sending && (composer.editing || reply !== null || !thread))
