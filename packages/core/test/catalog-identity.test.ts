@@ -762,6 +762,58 @@ test("another agent's list announced while this one answers, or after, leaves it
   expect(reads.get(account.id)).toBe(2);
 }));
 
+test('a local agent added re-reads every descriptor: only its own lists drop, and a read under way is published', async () => {
+  let reads = 0;
+  let gate: Promise<void> | null = null;
+  const kept = new Map<string, ModelInfo[]>();
+  const restore = setDriver('echo', {
+    ...getDriver('echo'),
+    probe: async (ctx) => {
+      const held = kept.get(ctx.accountId);
+      if (held !== undefined) return { models: held, probedAt: Date.now() };
+      reads++;
+      if (gate !== null) await gate;
+      kept.set(ctx.accountId, first);
+      return { models: first, probedAt: Date.now() };
+    },
+    probedModels: (_providerId, accountId) => kept.get(accountId) ?? null,
+    forgetProbes: (filter) => {
+      if (filter?.providerId !== undefined && filter.providerId !== 'echo') return;
+      for (const accountId of [...kept.keys()]) if (filter?.accountId === undefined || filter.accountId === accountId) kept.delete(accountId);
+    },
+  });
+  const harness = await startTestCore();
+  try {
+    const client = await harness.connect();
+    const dropped: string[][] = [];
+    const heard: string[] = [];
+    client.on('providers.catalogsDropped', event => { dropped.push(event.providerIds); heard.push('dropped'); });
+    client.on('providers.updated', () => heard.push('updated'));
+    const ask = async (accountId: string) => (await client.call('providers.probe', { providerId: 'echo', accountId })).models;
+    const read = await client.call('accounts.add', { providerId: 'echo', label: 'Read before' });
+    const reading = await client.call('accounts.add', { providerId: 'echo', label: 'Reading meanwhile' });
+    expect(await ask(read.id)).toEqual(first);
+    const opened = Promise.withResolvers<void>();
+    gate = opened.promise;
+    const answer = ask(reading.id).catch(error => String(error));
+    await waitFor(() => reads === 2);
+    const added = await client.call('providers.addLocal', { name: 'Mine', command: 'bun', args: [], env: {} });
+    await waitFor(() => dropped.length > 0);
+    gate = null;
+    opened.resolve();
+    expect(dropped).toEqual([[added.providerId]]);
+    // A client hears the list first, then which of its lists to drop.
+    expect(heard).toEqual(['updated', 'dropped']);
+    expect(await answer).toEqual(first);
+    expect(await ask(read.id)).toEqual(first);
+    await settle();
+    expect(reads).toBe(2);
+  } finally {
+    restore();
+    await harness.stop();
+  }
+});
+
 test.skipIf(windows)("pi's model sources are where pi reads them: its home shorthand, a file URL, the core's own variable and its default folder", async () => {
   const harness = await startTestCore();
   const inherited = process.env['PI_CODING_AGENT_DIR'];

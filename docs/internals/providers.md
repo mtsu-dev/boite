@@ -1345,10 +1345,15 @@ found something, for this agent or another one updated meanwhile, leaves the
 read and its retry standing, since this agent's own change shows in its stamp.
 Such a list drops the cached lists only of a provider whose descriptor, switch
 or policy block changed; another agent's lists, and what a read published
-meanwhile, stay with their drivers. The providers it dropped reach every
-client as `providers.catalogsDropped`: a client drops the same lists, keeps
-the others' and their confirmation, and its picker keeps asking the core about
-an agent whose list stands.
+meanwhile, stay with their drivers. A descriptor counts as changed by its
+content: a reload, which adding a local agent runs, re-reads every descriptor
+into new objects and drops only the ones whose content moved. The providers it
+dropped reach every client as `providers.catalogsDropped`, after the
+`providers.updated` that caused it: a client drops the same lists, keeps the
+others' and their confirmation, and its picker keeps asking the core about an
+agent whose list stands. A read or a draft's model check under way in a client
+is outdated only by a drop of its own provider or account, or a new
+connection.
 A list a
 sign-in left with the driver has no stamp: it answers the first look, and one
 refresh runs behind it. A thread's warm Codex or ACP host answers discovery

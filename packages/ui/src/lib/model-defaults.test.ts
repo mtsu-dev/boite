@@ -335,3 +335,30 @@ test('a new prompt never opens on an obsolete provider while its replacement can
   expect(store.accountsOf('opencode-v2').length).toBeGreaterThan(0);
   expect(store.defaultChoice()?.providerId).toBe('opencode-v2');
 });
+
+test("another agent's lists dropped while a draft's first send checks its model leave that check standing", async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const provider = store.providerOf('opencode')!;
+  const account = store.accountsOf(provider.id)[0]!;
+  store.prefs.providerId = provider.id;
+  store.prefs.accountId = account.id;
+  store.startDraft();
+  const choice = { ...store.defaultChoice()!, effort: null };
+  expect(choice.model).toBeTruthy();
+  let answer!: () => void;
+  const answered = { promise: new Promise<void>((resolve) => { answer = resolve; }), resolve: () => answer() };
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'providers.probe' && (params as { providerId: string }).providerId === provider.id) {
+      await answered.promise;
+      return { models: [{ id: choice.model!, name: 'Listed', default: true }], probedAt: Date.now() } as never;
+    }
+    return original(method, params as never) as never;
+  });
+  const prepared = store.prepareDraftChoice(choice);
+  // Claude switched off meanwhile: the core drops Claude's lists only.
+  await client.call('providers.setEnabled', { providerId: 'claude', enabled: false });
+  answered.resolve();
+  expect(await prepared).toMatchObject({ providerId: provider.id, model: choice.model });
+  expect(store.error).toBeNull();
+});

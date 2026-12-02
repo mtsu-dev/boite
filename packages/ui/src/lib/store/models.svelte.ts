@@ -116,7 +116,19 @@ export class Models {
   /** One per-model effort read per provider, account and model, see `probeModelEffort`. */
   effortAttempts = new Set<string>();
   probeRequests = new Map<string, { request: Promise<void>; reportFailure: boolean; error?: unknown }>();
+  /** Bumped when every list goes (a new connection): a read started before answers nothing. */
   probeEpoch = 0;
+  /** Bumped per provider (`p:<id>`) or account (`a:<id>`) whose lists alone were dropped. */
+  #dropped = new Map<string, number>();
+
+  /** What a read for this provider and account started under: any drop of its lists since outdates it, another's does not. */
+  epochOf(providerId: ProviderId, accountId: string): string {
+    return `${this.probeEpoch}:${this.#dropped.get(`p:${providerId}`) ?? 0}:${this.#dropped.get(`a:${accountId}`) ?? 0}`;
+  }
+
+  #drop(scope: string): void {
+    this.#dropped.set(scope, (this.#dropped.get(scope) ?? 0) + 1);
+  }
   /** The keys a probe is running for, so the picker can say it is reading. */
   probingModels = $state<string[]>([]);
 
@@ -297,17 +309,17 @@ export class Models {
     const held = this.probeRequests.get(key);
     if (held) return held.request;
     if (this.effortAttempts.has(key)) return;
-    const epoch = this.probeEpoch;
+    const epoch = this.epochOf(providerId, accountId);
     const pending = { request: Promise.resolve(), reportFailure: false };
     pending.request = (async () => {
       await s.probeModels(providerId, accountId);
-      if (client !== this.ctx.client || epoch !== this.probeEpoch) return;
+      if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
       const listed = resolveModelSelection(s.modelsOf(providerId, accountId), model)?.model;
       if (!listed || listed.effort !== undefined || this.effortAttempts.has(key)) return;
       this.effortAttempts.add(key);
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, model: listed.id });
-        if (client !== this.ctx.client || epoch !== this.probeEpoch) return;
+        if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
         this.takeProbed(probeKey(providerId, accountId), models);
         this.confirmed.add(probeKey(providerId, accountId));
         this.saveModels();
@@ -376,13 +388,13 @@ export class Models {
     this.probeAttempts.add(key);
     this.probeTimes.set(key, Date.now());
     const force = refresh || (!options.validate && (stale || (!attempted && this.probedModels[key] !== undefined)));
-    const epoch = this.probeEpoch;
+    const epoch = this.epochOf(providerId, accountId);
     this.probingModels = [...this.probingModels, key];
     const pending: { request: Promise<void>; reportFailure: boolean; error?: unknown } = { request: Promise.resolve(), reportFailure: refresh };
     pending.request = (async () => {
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, ...(force ? { refresh: true } : {}), ...(options.model ? { model: options.model } : {}) });
-        if (client !== this.ctx.client || epoch !== this.probeEpoch) return;
+        if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
         this.takeProbed(key, models);
         this.confirmed.add(key);
         this.saveModels();
@@ -391,7 +403,7 @@ export class Models {
         if (client !== this.ctx.client) return;
         // The account or the descriptors changed while the agent answered: the
         // core refused a stale list, and the next look asks again.
-        if (epoch !== this.probeEpoch) this.probeAttempts.delete(key);
+        if (epoch !== this.epochOf(providerId, accountId)) this.probeAttempts.delete(key);
         else if (pending.reportFailure) this.ctx.fail(error);
         // Discovery also runs when the composer mounts, before any user action.
         // An agent may still need a login even when its descriptor has no auth check.
@@ -576,20 +588,21 @@ export class Models {
     if (!known && ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi'].includes(provider.protocol)) {
       const client = this.ctx.client;
       if (!client) return null;
-      const epoch = this.probeEpoch;
+      const epoch = this.epochOf(choice.providerId, choice.accountId);
+      const unchanged = () => client === this.ctx.client && epoch === this.epochOf(choice.providerId, choice.accountId);
       try {
         // Join the composer's discovery request; typing and Send must not
         // launch a second catalog read while the first one is pending.
         await this.probeModels(choice.providerId, choice.accountId, false, { validate: true,
           ...(provider.protocol === 'acp' && choice.effort !== null ? { model: choice.model } : {}) });
-        if (client !== this.ctx.client || epoch !== this.probeEpoch) return null;
+        if (!unchanged()) return null;
         if (provider.protocol === 'acp' && choice.effort !== null) {
           await s.probeModelEffort(choice.providerId, choice.accountId, choice.model);
-          if (client !== this.ctx.client || epoch !== this.probeEpoch) return null;
+          if (!unchanged()) return null;
         }
 
       } catch (error) {
-        const current = client === this.ctx.client && epoch === this.probeEpoch;
+        const current = unchanged();
         // An effort probe can fail for a model the catalog already lists. The
         // draft still starts. Any other probe failure still stops it.
         const known = this.#resolve(provider.id, s.modelsOf(provider.id, choice.accountId), choice.model);
@@ -614,7 +627,7 @@ export class Models {
   dropProviderProbes(providerIds: readonly ProviderId[]): void {
     const prefixes = providerIds.map((id) => `${id}::`);
     const dropped = (key: string) => prefixes.some((prefix) => key.startsWith(prefix));
-    this.probeEpoch++;
+    for (const id of providerIds) this.#drop(`p:${id}`);
     for (const key of this.probeAttempts) if (dropped(key)) this.probeAttempts.delete(key);
     for (const key of this.confirmed) if (dropped(key)) this.confirmed.delete(key);
     for (const key of this.probeTimes.keys()) if (dropped(key)) this.probeTimes.delete(key);
@@ -628,7 +641,7 @@ export class Models {
 
   /** What was probed for one account, dropped: the account itself changed. */
   dropProbes(accountId: string): void {
-    this.probeEpoch++;
+    this.#drop(`a:${accountId}`);
     for (const key of this.probeAttempts) if (key.endsWith(`::${accountId}`)) this.probeAttempts.delete(key);
     for (const key of this.confirmed) if (key.endsWith(`::${accountId}`)) this.confirmed.delete(key);
     for (const key of this.probeTimes.keys()) if (key.endsWith(`::${accountId}`)) this.probeTimes.delete(key);

@@ -227,12 +227,31 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       }
     }
   };
+  /**
+   * A provider's descriptor as a list read depends on it. A reload re-reads
+   * every descriptor into new objects, so an unchanged one is told apart by
+   * its content; the object itself also counts, for one edited in place.
+   */
+  type DescriptorAt = { object: ReturnType<Core['providers']['get']>; content: string | undefined };
+  const descriptorAt = (providerId: ProviderId): DescriptorAt => {
+    const object = core.providers.get(providerId);
+    return { object, content: object === undefined ? undefined : JSON.stringify(object) };
+  };
+  const sameDescriptor = (before: DescriptorAt, now: DescriptorAt): boolean =>
+    before.object === now.object || (before.content !== undefined && before.content === now.content);
   /** What a providers list announces about one provider that its lists depend on: its descriptor, its switch and the policy on it. */
-  const setupOf = (providerId: ProviderId): readonly unknown[] =>
-    [core.providers.get(providerId), core.providers.enabled(providerId), JSON.stringify(core.providers.policyBlock(providerId) ?? null)];
+  type Setup = { descriptor: DescriptorAt; enabled: boolean; policy: string };
+  const setupOf = (providerId: ProviderId): Setup => ({
+    descriptor: descriptorAt(providerId),
+    enabled: core.providers.enabled(providerId),
+    policy: JSON.stringify(core.providers.policyBlock(providerId) ?? null),
+  });
+  const sameSetupAs = (before: Setup | undefined, now: Setup | undefined): boolean =>
+    before !== undefined && now !== undefined && sameDescriptor(before.descriptor, now.descriptor)
+    && before.enabled === now.enabled && before.policy === now.policy;
   /** Each provider's setup at the last list announced. */
-  let announcedSetups = new Map<ProviderId, readonly unknown[]>();
-  const setupsNow = (ids: Iterable<ProviderId>): Map<ProviderId, readonly unknown[]> => new Map([...ids].map(id => [id, setupOf(id)]));
+  let announcedSetups = new Map<ProviderId, Setup>();
+  const setupsNow = (ids: Iterable<ProviderId>): Map<ProviderId, Setup> => new Map([...ids].map(id => [id, setupOf(id)]));
   announcedSetups = setupsNow(core.providers.list().loaded.map(provider => provider.id));
   /** What the account's list would be read from now; null when the provider or the account is gone. */
   const identityOf = (providerId: ProviderId, accountId: AccountId): string | null => {
@@ -383,9 +402,9 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // keeps this provider's descriptor, its switch, the proxy and the
       // account: the read stands under it, and a change of this agent's
       // program or configuration is caught by its identity instead.
-      let descriptor = core.providers.get(providerId);
+      let descriptor = descriptorAt(providerId);
       let proxyAt = proxyRevision;
-      const sameSetup = () => core.providers.get(providerId) === descriptor && core.providers.enabled(providerId)
+      const sameSetup = () => sameDescriptor(descriptor, descriptorAt(providerId)) && core.providers.enabled(providerId)
         && proxyRevision === proxyAt && accountRevision(params.accountId) === startedAtAccount;
       const isCurrent = () => (revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount) || sameSetup();
       const outdated = () => !isCurrent();
@@ -408,7 +427,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         if (!retry) {
           startedAtRevision = revision;
           startedAtAccount = accountRevision(params.accountId);
-          descriptor = core.providers.get(providerId);
+          descriptor = descriptorAt(providerId);
           proxyAt = proxyRevision;
         } else {
           if (outdated()) throw refused('the provider or account changed during discovery; refresh models');
@@ -504,16 +523,15 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       const next = setupsNow((payload as RpcEvents['providers.updated']).loaded.map(provider => provider.id));
       const dropped: ProviderId[] = [];
       for (const id of new Set([...announcedSetups.keys(), ...next.keys()])) {
-        const before = announcedSetups.get(id);
-        const now = next.get(id) ?? [];
-        if (before !== undefined && before.length === now.length && before.every((part, index) => part === now[index])) continue;
+        if (sameSetupAs(announcedSetups.get(id), next.get(id))) continue;
         forgetProbes({ providerId: id });
         forgetAnswered(undefined, id);
         dropped.push(id);
       }
       announcedSetups = next;
       // Clients drop the same lists, and keep the others' as the core does.
-      if (dropped.length > 0) core.bus.emit('providers.catalogsDropped', { providerIds: dropped });
+      // Sent once this list has reached every listener, so a client hears it first.
+      if (dropped.length > 0) queueMicrotask(() => core.bus.emit('providers.catalogsDropped', { providerIds: dropped }));
       return;
     }
     // An account whose login or isolation changed may list other models.
