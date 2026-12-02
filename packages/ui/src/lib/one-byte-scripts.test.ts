@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { build, loadConfigFromFile, type Plugin } from 'vite';
 import { oneByteScripts } from '../../one-byte-scripts';
@@ -14,14 +14,17 @@ const wide = (text: string) => [...text].find(char => char.codePointAt(0)! > 0xf
 async function bundle(name: string, files: Record<string, string>): Promise<string> {
   const dir = join(root, name);
   mkdirSync(dir);
-  for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  }
   await build({
     base: './',
     configFile: false, root: dir, logLevel: 'silent',
     plugins: [oneByteScripts()], worker: { plugins: () => [oneByteScripts()] },
     build: {
-      outDir: 'dist', target: 'es2022', minify: true,
-      rolldownOptions: { input: Object.keys(files).filter(file => file !== 'worker.ts'), output: { entryFileNames: '[name].js' } },
+      outDir: 'dist', target: 'es2022', minify: true, assetsInlineLimit: 0,
+      rolldownOptions: { input: Object.keys(files).filter(file => file.endsWith('.ts') && file !== 'worker.ts'), output: { entryFileNames: '[name].js' } },
     },
   });
   return join(dir, 'dist');
@@ -63,6 +66,13 @@ test('a character the bundler cannot escape fails the build with its file', asyn
   const out = await bundle('raw-fixed', { 'main.ts': "globalThis.oneByteRaw = String.raw`a ${'\\u{2192}'} b`;" });
   new Function(readFileSync(join(out, 'main.js'), 'utf8'))();
   expect((globalThis as unknown as { oneByteRaw: string }).oneByteRaw).toBe('a → b');
+});
+
+test('a script copied as written, from public/ or a ?url import, fails the build with its file', async () => {
+  await expect(bundle('public', { 'main.ts': 'globalThis.a = 1;', 'public/sw.js': "self.label = 'a → b';" }))
+    .rejects.toThrow(/public\/sw\.js holds "→" \(U\+2192\).*copied as written, so write it as \\u\{2192\}/);
+  await expect(bundle('url', { 'main.ts': "import url from './worklet.js?url'; globalThis.url = url;", 'worklet.js': "globalThis.label = 'a → b';" }))
+    .rejects.toThrow(/worklet-[\w-]+\.js holds "→" \(U\+2192\).*copied as written/);
 });
 
 test('the app build and its workers keep every script one byte a character', async () => {

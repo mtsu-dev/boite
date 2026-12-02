@@ -1916,12 +1916,13 @@ library's tables: 5.43 MiB of the 6.03 MiB of script text the page kept.
 worker bundle, so the bundler writes those characters as `\u` escapes: the
 same values in strings, templates, identifiers and patterns (a pattern's
 `.source` shows the escape, and no code reads one with such a character).
-What the bundler cannot escape, the text of a tagged template like
-`String.raw`, fails the build with the file and the character. The Latin-1
+What the bundler cannot escape fails the build with the file and the
+character: the text of a tagged template like `String.raw`, a script imported
+with `?url` and a script under `public/`, which are copied as written. The Latin-1
 letters of the French catalogue are escaped too, which grows the raw bundle
 0.4 % (30 KB) and the Brotli bundle 0.02 % (349 bytes).
 
-`bun bench/ui-script-memory.ts --bundle <dir> --runs 1 [--phone | --android <serial>]`,
+`bun bench/ui-script-memory.ts --bundle <dir> --runs 1 [--phone | --android <emulator serial>]`,
 2026-12-02, base `2c6644ec8` and the same commit with this change, one run of
 each bundle in turn: six pairs on Linux x64 in chrome-headless-shell, five on
 an Android 16 emulator (x86_64, 2.4 GB) in Chrome 133 with low-end mode on,
@@ -2467,7 +2468,7 @@ BOITE_BENCH_HARNESS=1 bun run bench/harness-startup.ts --ab-titles   # first wor
 bun run bench/continuation.ts 100 1024 25 1100            # history a fresh session carries: messages, tool KiB, files, file KiB
 bun run bench/queue-admission.ts 1024 16                  # one scheduler pass over held child turns: turns, teams
 bun bench/ui-heap.ts --machines --load 4 --tick 25 --switch 0 --minutes 9   # heap, DOM and private bytes of a page left open on busy agents
-bun bench/ui-script-memory.ts --runs 5 --phone            # script text a cold start and an open conversation keep; --android <serial> on a device
+bun bench/ui-script-memory.ts --runs 5 --phone            # script text a cold start and an open conversation keep; --android emulator-5554 on an emulator
 bun bench/process-log-replay.ts <logs directory>          # process records a log directory holds, and what this store writes of them
 bun run bench/checkpoint-store.ts --source <checkpoints>  # store passes and retention on a copy: bytes, inodes, 20 rewinds
 bun bench/pr-review-context.ts [commit ...]               # bytes of each pull request file page, from real commits, no network

@@ -52,6 +52,7 @@ const RUNS = Number(option('runs') ?? 5);
 const PHONE = argv.includes('--phone');
 const JSON_OUT = option('json');
 const SHOTS = option('shots');
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 /** `--android <serial>`: Chrome on that emulator instead of a headless Chrome here. */
 const ANDROID = argv.includes('--android') ? option('android') ?? '' : undefined;
 if (ANDROID !== undefined && !/^emulator-\d+$/.test(ANDROID)) {
@@ -194,10 +195,23 @@ async function androidBrowser(corePort: number): Promise<Browser> {
   adb('shell', 'pm', 'grant', CHROME, 'android.permission.POST_NOTIFICATIONS');
   adb('shell', `echo '_ --disable-fre --no-default-browser-check --no-first-run --enable-low-end-device-mode' > /data/local/tmp/chrome-command-line`);
   adb('shell', 'chmod', '644', '/data/local/tmp/chrome-command-line');
-  adb('reverse', `tcp:${corePort}`, `tcp:${corePort}`);
   const debugPort = await freePort();
-  adb('forward', `tcp:${debugPort}`, 'localabstract:chrome_devtools_remote');
-  adb('shell', 'am', 'start', '-n', `${CHROME}/com.google.android.apps.chrome.Main`, '-a', 'android.intent.action.VIEW', '-d', 'about:blank');
+  // Every step runs even when one before it failed; each failure is reported.
+  const undo = () => {
+    const failed: unknown[] = [];
+    for (const step of [['shell', 'am', 'force-stop', CHROME], ['forward', '--remove', `tcp:${debugPort}`], ['reverse', '--remove', `tcp:${corePort}`]]) {
+      try { adb(...step); } catch (error) { failed.push(error); }
+    }
+    if (failed.length) throw new AggregateError(failed, `adb: ${failed.length} cleanup step(s) failed`);
+  };
+  try {
+    adb('reverse', `tcp:${corePort}`, `tcp:${corePort}`);
+    adb('forward', `tcp:${debugPort}`, 'localabstract:chrome_devtools_remote');
+    adb('shell', 'am', 'start', '-n', `${CHROME}/com.google.android.apps.chrome.Main`, '-a', 'android.intent.action.VIEW', '-d', 'about:blank');
+  } catch (error) {
+    try { undo(); } catch { /* the launch error says more */ }
+    throw error;
+  }
   return {
     devtools: `http://127.0.0.1:${debugPort}`,
     privateOf(pid) {
@@ -208,9 +222,7 @@ async function androidBrowser(corePort: number): Promise<Browser> {
       return Bun.spawnSync({ cmd: [ADB, '-s', ANDROID!, 'exec-out', 'screencap', '-p'], stdout: 'pipe', stderr: 'ignore', windowsHide: true }).stdout;
     },
     async close() {
-      adb('shell', 'am', 'force-stop', CHROME);
-      adb('forward', '--remove', `tcp:${debugPort}`);
-      adb('reverse', '--remove', `tcp:${corePort}`);
+      undo();
     },
   };
 }
