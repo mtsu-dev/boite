@@ -29,6 +29,24 @@ export async function retireThreadOpen(ctx: StoreContext, client: Client, thread
   }
 }
 
+/** Releases the main and delegated subscriptions held by this store. */
+export async function unsubscribeThreads(ctx: StoreContext): Promise<void> {
+  const { threads } = ctx;
+  threads.invalidateNavigation();
+  threads.preloads.stop();
+  const { store, delegation, client } = ctx;
+  const previous = threads.subscribedThreadId;
+  const delegated = delegation.delegationSubscribedThreadId;
+  delegation.delegationSelectionEpoch++;
+  threads.subscribedThreadId = null;
+  delegation.delegationSubscribedThreadId = null;
+  store.delegationSelectedAgentId = null;
+  store.delegationThread = null;
+  if (!client || (!previous && !delegated)) return;
+  const ids = [...new Set([previous, delegated].filter((id): id is string => id !== null))];
+  await Promise.all(ids.map(threadId => client.call('threads.unsubscribe', { threadId }).catch(() => undefined)));
+}
+
 /** The device can fill the summary unless a page or an authoritative refusal arrived first. */
 export function paintWhileFetching(local: Promise<Thread | undefined> | undefined, network: Promise<unknown>, newest: () => boolean, paint: (page: Thread) => boolean, onMiss?: () => void): void {
   if (!local) return;

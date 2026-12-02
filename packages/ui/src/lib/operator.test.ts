@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
-import { botsHost, botsHostAway, ensureOperator, operatorHost, operatorOnOpen } from './operator';
+import type { AgentProfile } from '@boite/contracts';
+import { botsHost, botsHostAway, builtinSpare, ensureOperator, operatorHost, operatorOnOpen } from './operator';
 import type { Store } from './store.svelte';
 
 /** A machine as `operatorHost` reads it: its owner, its link, its client and its place in the group. */
@@ -26,6 +27,24 @@ test('the Operator goes to the Mochis machine and only there, else the Settings 
   const here = machine('core-a', plain);
   expect(operatorHost(here, [machine('core-b', plain, false)])).toBe(here);
   expect(botsHostAway(here, [])).toBeNull();
+});
+
+test('a Contacts mochi the group does not use may be archived; the group\'s own and its last one keep Reset only', () => {
+  const bot = (status: AgentProfile['status'] = 'active') => ({ builtin: 'contacts', status }) as AgentProfile;
+  const roles = { botsHome: 'core-b' };
+  const none = () => undefined;
+  // With a Mochis machine: any copy elsewhere goes, the one there stays.
+  expect(builtinSpare(machine('core-a', roles), bot(), [], none)).toBe(true);
+  expect(builtinSpare(machine('core-b', roles), bot(), [], none)).toBe(false);
+  // With none: a copy goes while another reachable member lists a live one, not when that one is archived or out of reach.
+  const [a, b] = [machine('core-a'), machine('core-b')];
+  expect(builtinSpare(a, bot(), [a, b], store => store === b ? [bot()] : undefined)).toBe(true);
+  expect(builtinSpare(a, bot(), [a, b], store => store === b ? [bot('archived')] : undefined)).toBe(false);
+  expect(builtinSpare(a, bot(), [a, machine('core-b', {}, false)], () => [bot()])).toBe(false);
+  expect(builtinSpare(a, bot(), [a, machine('core-b', { id: 'other' })], () => [bot()])).toBe(false);
+  // Alone, or already archived: nothing to archive.
+  expect(builtinSpare({ ...a, group: null } as unknown as Store, bot(), [], none)).toBe(false);
+  expect(builtinSpare(machine('core-a', roles), bot('archived'), [], none)).toBe(false);
 });
 
 test('turning Contacts on while the Mochis machine is offline makes no Operator anywhere', async () => {

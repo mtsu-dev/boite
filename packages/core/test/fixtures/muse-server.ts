@@ -19,12 +19,14 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { instructionsOf } from './history.ts';
 
 const DIRECTIVE =
-  /\[(agents|command|approve|edit|edit-out|edit-link|thought|foreign|usage|quota|tasks|slow|steer|crash|input|auth|server-request|close-idle)\]/g;
+  /\[(agents|command|approve|edit|edit-out|edit-link|thought|foreign|usage|quota|tasks|slow|steer|crash|input|auth|server-request|close-idle|compact-revised|revise-earlier)\]/g;
 const CHUNKS = 3;
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Directive =
   | 'agents'
+  | 'compact-revised'
+  | 'revise-earlier'
   | 'command'
   | 'approve'
   | 'edit'
@@ -50,6 +52,8 @@ let sessionId = '';
 let modelId = 'muse-spark-1.3';
 let approvalMode = 'promptUnmatched';
 let itemCounter = 0;
+/** The last completed compaction item, which `revise-earlier` sends again in a later turn. */
+let lastCompaction: Record<string, unknown> | null = null;
 let turnsRun = 0;
 let nextServerId = 1;
 /** Set by `[close-idle]`: the session is unloaded, `turn/start` is refused until `session/resume`. */
@@ -242,6 +246,22 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         notify('item/completed', { item: { ...item, revision: 2, status: 'completed', result: { summary: 'Parser checked' } } });
         break;
       }
+      case 'compact-revised': {
+        // An automatic compaction that names no size, the host's measure, then
+        // the same item sent again as a later revision of its completed state.
+        const itemId = nextItemId();
+        notify('item/started', { item: { itemId, kind: 'compaction', turnId, revision: 1, status: 'inProgress', trigger: 'auto' } });
+        const done = { itemId, kind: 'compaction', turnId, revision: 2, status: 'completed', trigger: 'auto', outcome: 'completed', tokensBefore: 90000 };
+        notify('item/completed', { item: done });
+        notify('session/contextUsage', { usedTokens: 32000, windowTokens: 200000 });
+        notify('item/updated', { item: { ...done, revision: 3 } });
+        lastCompaction = done;
+        break;
+      }
+      case 'revise-earlier':
+        // The previous turn's compaction item, sent again as a later revision while this turn runs.
+        if (lastCompaction) notify('item/updated', { item: { ...lastCompaction, revision: 4 } });
+        break;
       case 'command': {
         const itemId = nextItemId();
         notify('item/started', { item: toolItem(itemId, turnId, 1, 'inProgress') });
@@ -515,18 +535,19 @@ function handle(method: string, raw: unknown, requestId?: unknown): unknown {
       setTimeout(() => {
         const itemId = nextItemId();
         notify('item/started', { item: { itemId, kind: 'compaction', revision: 1, status: 'inProgress', trigger: 'manual' } });
-        notify('item/completed', {
-          item: {
-            itemId,
-            kind: 'compaction',
-            revision: 2,
-            status: 'completed',
-            trigger: 'manual',
-            outcome: 'completed',
-            tokensBefore: 90000,
-            tokensAfter: 32000,
-          },
-        });
+        const done = {
+          itemId,
+          kind: 'compaction',
+          revision: 2,
+          status: 'completed',
+          trigger: 'manual',
+          outcome: 'completed',
+          tokensBefore: 90000,
+          // `MUSE_FAKE_COMPACT=uncounted`: the item names no size after the cut.
+          ...(process.env['MUSE_FAKE_COMPACT'] === 'uncounted' ? {} : { tokensAfter: 32000 }),
+        };
+        notify('item/completed', { item: done });
+        lastCompaction = done;
         // Well after the item, as a busy host may send it: the meter must not wait for it.
         setTimeout(() => notify('session/contextUsage', { usedTokens: 32000, windowTokens: 200000 }), 150);
       }, 0);

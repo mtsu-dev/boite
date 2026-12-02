@@ -48,6 +48,9 @@
       "paths": ["config.toml", "AGENTS.md", "agents", "prompts", "skills", "skills.toml", "tools", "plugins", "hooks.toml", "trusted_folders.toml"]
     }
   ],
+  "modelSources": [
+    {"variable": "VIBE_HOME", "path": "config.toml"}
+  ],
   "models": [{ "id": "default", "name": "Vibe default", "default": true }],
   "capabilities": {
     "approvals": true,

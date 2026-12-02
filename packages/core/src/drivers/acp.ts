@@ -49,13 +49,16 @@ export function createAcpDriver(deps: AcpDeps, memory: AcpMemory = { costPerProc
 
     let session = sessions.current.get(threadId) ?? null;
     const compaction = forTurn && session?.compactionMoved(ctx) === true;
-    const usable = session?.usable(key, warmMs) === true && !compaction;
+    const moved = forTurn && !compaction && session?.programMoved(ctx) === true;
+    const usable = session?.usable(key, warmMs) === true && !compaction && !moved;
     const changed = isGrok(ctx.provider) ? 'the thread changed mode, account or folder' : 'the thread changed account or folder';
     const sameSetup = session?.key === key;
-    noteWarmSession(ctx, `${ctx.provider.id} ACP`, { kept: session !== null, usable, sameSetup: sameSetup && !compaction, setupChange: sameSetup ? 'the compaction limit changed' : changed });
+    noteWarmSession(ctx, `${ctx.provider.id} ACP`, { kept: session !== null, usable, sameSetup: sameSetup && !compaction && !moved,
+      setupChange: !sameSetup ? changed : compaction ? 'the compaction limit changed' : 'the agent changed outside Boite' });
     if (session !== null && !usable) {
       sessions.current.delete(threadId);
       if (sameSetup && compaction) ctx.log('info', 'acp session: OpenCode 2 restarts with the compaction limit of the thread');
+      if (sameSetup && moved) ctx.log('info', 'acp session: the agent changed outside Boite, its next turn starts it again');
       session.close(sameSetup ? null : changed, ctx);
       session = null;
     }

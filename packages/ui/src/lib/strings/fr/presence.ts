@@ -3,15 +3,6 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   presence: {
-    idle: 'Inactif',
-    agent: '1 agent',
-    agents: '{count} agents',
-    subagent: '1 sous-agent',
-    subagents: '{count} sous-agents',
-    onProject: '{counts} sur {project}',
-    onProjectMore: '{counts} sur {project} +{more}',
-    tokensToday: '{tokens} tokens brûlés aujourd’hui',
-    button: 'Découvrir Boite',
     showProjects: 'Afficher le nom des projets',
     showProjectsHint: 'Vos amis voient sur quel projet travaillent les agents. Désactivé : seulement combien d’agents et de sous-agents travaillent',
     preview: 'Ce que voient vos amis',

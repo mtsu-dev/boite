@@ -413,18 +413,18 @@ export function listen(ctx: StoreContext, client: Client): void {
     s.rejectedProviders = rejected;
     // A summary that just landed is newer than any progress this client kept.
     s.installStates = installStatesOf(loaded);
-    // The core drops its own probes on a reload; holding stale ones would
-    // offer a model it now refuses.
-    s.probedModels = {};
-    models.probeEpoch++;
-    models.probeAttempts.clear();
-    models.forgetConfirmed();
-    models.probeTimes.clear();
-    models.effortAttempts.clear();
-    models.saveModels();
+    // A core that names no drop dropped every list on any change.
+    if (s.core?.features?.catalogDrops !== true) {
+      models.dropProviderProbes([...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])]);
+    }
+  });
+  // The core dropped these agents' lists; holding them would offer a model it
+  // now refuses. The other agents' lists stand, as they do in the core.
+  on('providers.catalogsDropped', ({ providerIds }) => {
+    models.dropProviderProbes(providerIds);
   });
   on('providers.probed', ({ providerId, accountId, models: probed }) => {
-    s.probedModels = { ...s.probedModels, [probeKey(providerId, accountId)]: probed };
+    models.takeProbed(probeKey(providerId, accountId), probed);
     models.probeAttempts.add(probeKey(providerId, accountId));
     models.confirmed.add(probeKey(providerId, accountId));
     models.probeTimes.set(probeKey(providerId, accountId), Date.now());

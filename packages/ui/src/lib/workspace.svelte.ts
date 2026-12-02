@@ -28,7 +28,7 @@ import { AutoSettingsSync } from './auto-settings-sync.svelte';
 import { GroupLinks } from './group-links.svelte';
 import { limitsMachine, setNotificationCore, setPushHomeClient } from './notify';
 import { pictureSources } from './agent-pictures.svelte';
-import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePreview } from './workspace-boot';
+import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePreview, visibleMachines } from './workspace-boot';
 import { machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
 import { desktopShell, mobileApp } from './shell-platform';
 
@@ -143,14 +143,8 @@ export class Workspace {
   #memberTap = 0;
   #lifecycle = 0;
 
-  /**
-   * The connected machines or, before the first connection, the one store the
-   * app runs on, under the id `local` that only the caller's own keys read; a machine drawn from its copy, picked, is not it.
-   */
   machinesOr(store: Store): Machine[] {
-    const home = this.previews.some((m) => m.store === store) ? this.primary : store;
-    const listed = this.machines.length ? this.machines : [{ id: home.endpointUrl ?? 'local', label: strings.machines.local, store: home }];
-    return this.previews.length ? [...listed, ...this.previews.filter((m) => !listed.some((l) => l.id === m.id))] : listed;
+    return visibleMachines(this, store);
   }
 
   #current(lifecycle: number): boolean {
@@ -243,7 +237,7 @@ export class Workspace {
 
   async #addFakeMachine(lifecycle: number): Promise<void> {
     const store = this.primary;
-    const { FakeClient } = await import('./fake-client');
+    const { FakeClient, spareBots } = await import('./fake-client');
     if (!this.#current(lifecycle)) return;
     const remote = new Store();
     remote.machineId = 'http://builder.test';
@@ -272,6 +266,7 @@ export class Workspace {
       await remote.client.call('group.join', { invite });
       await Promise.all([store.loadGroup(), remote.loadGroup()]);
     }
+    if (params.get('spare') === '1') await spareBots(store, remote);
     // `&remote=1` gives the open conversation a subagent on this machine; `&remote=away` then closes this machine's connection.
     const subagent = params.get('remote');
     if ((subagent === '1' || subagent === 'away') && store.client && remote.client) {

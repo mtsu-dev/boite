@@ -4,15 +4,19 @@
  *
  * Asking a program its version starts it, which resolving a candidate cannot
  * wait for: resolution is synchronous and runs for every provider list. So a
- * reading is kept per program path, with the size and the modification time of
- * the file it leads to. A candidate whose program has no reading yet does not
+ * reading is kept per program path, with the size, the modification and
+ * change times and the inode of the file it leads to: a replacement that keeps
+ * the size and the modification time (npm stamps every file it unpacks with
+ * one fixed date) still moves the other two. A candidate whose program has no reading yet does not
  * resolve; the read starts in the background and, once it is in, every
  * attached core hears `changed` and lists its providers again. The readings
  * are written beside the core's data, so a restart resolves at once.
  *
- * A program replaced in place changes its file and is asked again by itself.
- * A launcher script that stays the same while the program behind it changes
- * does not, so every reading taken from the file is also checked once per run
+ * A program replaced in place changes its file and is asked again by itself,
+ * and so does a wrapper first on PATH (a launcher that caps or sandboxes
+ * agents) whose copies behind it change: the reading notes those copies too. A
+ * launcher script that stays the same while the program it starts changes
+ * (npm's, a version manager's shim) does not, so every reading taken from the file is also checked once per run
  * of the core, at the first resolution that comes half a minute or more after
  * its first use, and again after an agent update (`recheckVersions`). Nothing
  * here runs on a timer: a program is only ever started by a resolution that
@@ -32,10 +36,43 @@ export function readVersion(output: string): string | null {
   return VERSION_PATTERN.exec(output)?.[0] ?? null;
 }
 
-interface Reading {
+/** One file as it stood. A reading kept by an older core has no change time or inode, so it is checked once. */
+interface Stamp {
   mtimeMs: number;
   size: number;
+  ctimeMs?: number;
+  ino?: number;
+}
+
+/** The file a reading or a failure was taken from, and the copies a wrapper may start behind it. */
+interface FileMark extends Stamp {
+  behind?: (Stamp & { path: string })[];
+}
+
+interface Reading extends FileMark {
   version: string | null;
+}
+
+function stampOf(stat: Stamp): Stamp {
+  return { mtimeMs: stat.mtimeMs, size: stat.size, ctimeMs: stat.ctimeMs, ino: stat.ino };
+}
+
+/** The program and the copies behind its wrapper as they stand now. Throws when one cannot be read. */
+function markAt(program: string, behind: readonly string[] | undefined): FileMark {
+  const mark: FileMark = stampOf(statSync(program));
+  if (behind !== undefined && behind.length > 0) mark.behind = behind.map(path => ({ path, ...stampOf(statSync(path)) }));
+  return mark;
+}
+
+function sameStamp(a: Stamp, b: Stamp): boolean {
+  return a.mtimeMs === b.mtimeMs && a.size === b.size && a.ctimeMs === b.ctimeMs && a.ino === b.ino;
+}
+
+function sameFile(mark: FileMark, stat: FileMark): boolean {
+  if (!sameStamp(mark, stat)) return false;
+  const before = mark.behind ?? [];
+  const now = stat.behind ?? [];
+  return before.length === now.length && before.every((copy, at) => copy.path === now[at]!.path && sameStamp(copy, now[at]!));
 }
 
 /** What a core lends this module: a way to run a program, a place to keep the readings, and its ear. */
@@ -50,10 +87,10 @@ export interface VersionHost {
 
 const readings = new Map<string, Reading>();
 const pending = new Map<string, Promise<void>>();
-/** Programs asked for before any core could run them, with the arguments to ask them with. */
-const waiting = new Map<string, string[]>();
+/** Programs asked for before any core could run them, with the arguments to ask them with and the copy behind their wrapper. */
+const waiting = new Map<string, { args: string[]; behind: readonly string[] | undefined }>();
 /** Programs that could not be run, with when and the file they were then: a file that changed since is asked at once. */
-const failures = new Map<string, { at: number; mtimeMs: number; size: number }>();
+const failures = new Map<string, FileMark & { at: number }>();
 const hosts = new Set<VersionHost>();
 /** Paths whose reading this run already took from the program itself, or is about to. */
 const fresh = new Set<string>();
@@ -89,35 +126,35 @@ function persist(): void {
   }
 }
 
-function start(program: string, args: string[]): void {
+function start(program: string, args: string[], behind: readonly string[] | undefined): void {
   if (pending.has(program)) return;
   const host = [...hosts].at(-1);
   if (host === undefined) {
-    waiting.set(program, args);
+    waiting.set(program, { args, behind });
     return;
   }
-  let stat: { mtimeMs: number; size: number };
-  try { stat = statSync(program); } catch { return; }
+  let stat: FileMark;
+  try { stat = markAt(program, behind); } catch { return; }
   fresh.add(program);
   // What a resolution answers while this read runs: the kept reading when it
   // still fits the file (a recheck), nothing otherwise. Only the second kind
   // leaves someone waiting for the answer, whatever version comes back.
   const kept = readings.get(program);
-  const believed = kept !== undefined && kept.mtimeMs === stat.mtimeMs && kept.size === stat.size;
+  const believed = kept !== undefined && sameFile(kept, stat);
   const failedBefore = failures.has(program);
   // Behind a promise from the first step: a host that throws instead of rejecting must not break a provider list.
   const read = Promise.resolve().then(() => host.run(program, args)).then(
     (output) => {
       failures.delete(program);
       const version = readVersion(output);
-      readings.set(program, { mtimeMs: stat.mtimeMs, size: stat.size, version });
+      readings.set(program, { ...stat, version });
       pending.delete(program);
       persist();
       if (!believed || kept.version !== version) for (const each of hosts) each.changed();
     },
     () => {
       pending.delete(program);
-      failures.set(program, { at: Date.now(), mtimeMs: stat.mtimeMs, size: stat.size });
+      failures.set(program, { ...stat, at: Date.now() });
       // From unknown to "cannot say": the candidate is passed over now, and a
       // later one may resolve. A retry that fails again changes nothing.
       if (!failedBefore) for (const each of hosts) each.changed();
@@ -131,11 +168,11 @@ function start(program: string, args: string[]): void {
  * program once: at the first resolution that asks `RECHECK_AFTER_MS` or more
  * after the first one. The answer of that resolution is still the kept reading.
  */
-function recheckWhenDue(program: string, args: string[]): void {
+function recheckWhenDue(program: string, args: string[], behind: readonly string[] | undefined): void {
   if (fresh.has(program)) return;
   const at = due.get(program);
   if (at === undefined) due.set(program, Date.now() + RECHECK_AFTER_MS);
-  else if (Date.now() >= at) start(program, args);
+  else if (Date.now() >= at) start(program, args, behind);
 }
 
 /** The version a program last reported, without asking it again; null when unknown. */
@@ -144,8 +181,7 @@ export function knownVersion(program: string): string | null {
   if (reading === undefined) return null;
   // Only while the file is the one that was read, as `majorAt` checks: a replaced program is unknown.
   try {
-    const stat = statSync(program);
-    if (stat.mtimeMs !== reading.mtimeMs || stat.size !== reading.size) return null;
+    if (!sameFile(reading, markAt(program, reading.behind?.map(copy => copy.path)))) return null;
   } catch { return null; }
   return reading.version;
 }
@@ -159,30 +195,32 @@ export function knownVersion(program: string): string | null {
  * once `RETRY_MS` has passed. `args` is what makes the program print its
  * version. With `ask` false nothing is ever started: the answer is what is
  * already known, for a provider that is turned off and must start nothing.
+ * `behind` lists the copies a wrapper at `program` may start: a change to one
+ * asks the wrapper again, which is still what runs.
  */
-export function majorAt(program: string, args: readonly string[], ask = true): number | null | undefined {
-  let stat: { mtimeMs: number; size: number };
+export function majorAt(program: string, args: readonly string[], ask = true, behind?: readonly string[]): number | null | undefined {
+  let stat: FileMark;
   try {
-    stat = statSync(program);
+    stat = markAt(program, behind);
   } catch {
     return null;
   }
   const reading = readings.get(program);
-  if (reading !== undefined && reading.mtimeMs === stat.mtimeMs && reading.size === stat.size) {
-    if (ask) recheckWhenDue(program, [...args]);
+  if (reading !== undefined && sameFile(reading, stat)) {
+    if (ask) recheckWhenDue(program, [...args], behind);
     if (reading.version === null) return null;
     const major = Number.parseInt(reading.version, 10);
     return Number.isNaN(major) ? null : major;
   }
   const failed = failures.get(program);
-  if (failed !== undefined && failed.mtimeMs === stat.mtimeMs && failed.size === stat.size) {
+  if (failed !== undefined && sameFile(failed, stat)) {
     // Asked before and it could not say: passed over, while a new try runs behind.
-    if (ask && Date.now() - failed.at >= RETRY_MS) start(program, [...args]);
+    if (ask && Date.now() - failed.at >= RETRY_MS) start(program, [...args], behind);
     return null;
   }
   // Another file than the one that failed: a new question, asked at once.
   if (failed !== undefined) failures.delete(program);
-  if (ask) start(program, [...args]);
+  if (ask) start(program, [...args], behind);
   return undefined;
 }
 
@@ -196,9 +234,9 @@ export function recheckVersions(): void {
 export function attachVersions(host: VersionHost): () => void {
   loadVersions(host.file);
   hosts.add(host);
-  for (const [program, args] of [...waiting]) {
+  for (const [program, { args, behind }] of [...waiting]) {
     waiting.delete(program);
-    start(program, args);
+    start(program, args, behind);
   }
   return () => {
     hosts.delete(host);

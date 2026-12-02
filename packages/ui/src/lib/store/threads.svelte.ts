@@ -6,7 +6,7 @@ import { DeviceSnapshots, readingPage } from './device-snapshots';
 import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
 import { DeferredParts } from './deferred-parts';
 import { askPage, resumedPage, ThreadPreloads } from './thread-preload';
-import { markThreadOpened, openThreadRequests, paintWhileFetching, retireThreadOpen, showThreadTrace, threadGone, type PreviewOrigin } from './thread-open';
+import { markThreadOpened, openThreadRequests, paintWhileFetching, retireThreadOpen, showThreadTrace, threadGone, unsubscribeThreads, type PreviewOrigin } from './thread-open';
 import { publishSearchJump, lightPage, NewerPages, setMessagesAfter, type ReadingPosition } from './reading-pages.svelte';
 import { LiveWeights } from './live-weights.svelte';
 export type { ReadingPosition } from './reading-pages.svelte';
@@ -18,6 +18,7 @@ import { RpcErrorCode, threadActive } from '@boite/contracts';
 import { RpcFailure, wasDropped } from '../client';
 import { wasClosed } from '../rpc-error';
 import { strings } from '../strings';
+import { rewindNotice, rewoundFilesError, rewoundFilesNotice } from './rewound-files.svelte';
 import { onBotsPage } from '../experiments.svelte';
 import { ThreadTimelineRows } from '../timeline-rows.svelte';
 import { archiveWhile, keepArchived, pinWhile } from './optimistic';
@@ -188,7 +189,10 @@ export class Threads {
       const { thread, ...rewound } = await client.call('threads.rewind', { threadId, messageId, ...(images ? { images } : {}) });
       if (!this.ctx.currentClient(client, clientGeneration)) return null;
       this.applyRewound(thread);
-      if (rewound.files?.status === 'unavailable') this.ctx.store.error = rewound.files.busy ? strings.composer.filesBusy : strings.composer.filesUnavailable;
+      const filesError = rewoundFilesError(rewound.files);
+      if (filesError) this.ctx.store.error = filesError;
+      const filesNotice = rewoundFilesNotice(rewound.files);
+      if (filesNotice) rewindNotice.show(filesNotice); else rewindNotice.dismiss();
       return rewound;
     } catch (error) {
       if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
@@ -820,22 +824,8 @@ export class Threads {
   // Internals
   // -------------------------------------------------------------------------
 
-  async unsubscribe(): Promise<void> {
-    this.invalidateNavigation();
-    this.preloads.stop();
-    const s = this.ctx.store;
-    const delegation = this.ctx.delegation;
-    const client = this.ctx.client;
-    const previous = this.subscribedThreadId;
-    const delegated = delegation.delegationSubscribedThreadId;
-    delegation.delegationSelectionEpoch++;
-    this.subscribedThreadId = null;
-    delegation.delegationSubscribedThreadId = null;
-    s.delegationSelectedAgentId = null;
-    s.delegationThread = null;
-    if (!client || (!previous && !delegated)) return;
-    const ids = [...new Set([previous, delegated].filter((id): id is string => id !== null))];
-    await Promise.all(ids.map(threadId => client.call('threads.unsubscribe', { threadId }).catch(() => undefined)));
+  unsubscribe(): Promise<void> {
+    return unsubscribeThreads(this.ctx);
   }
 
   /** The row of `threadId` the list holds, through the id index. */
