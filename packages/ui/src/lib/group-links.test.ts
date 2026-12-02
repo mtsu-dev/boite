@@ -521,6 +521,37 @@ describe('group links', () => {
     expect(reach).toHaveBeenNthCalledWith(1, ['https://b.example']);
   });
 
+  it.each(['its address', 'the member'] as const)('wakes no saved route whose own admission another window drops, %s, during the pass, and reaches the member at its newer one', async (dropped) => {
+    const bAddress = 'http://100.64.0.2:1';
+    // The member was let in again (admission 2): the key saved for it is of admission 1.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [bAddress], 2)]) });
+    const b = machine(bAddress, { connection: 'connecting' }, { coreId: 'b' });
+    const client = new WsClient({ url: b.id, token: '' });
+    const wake = vi.spyOn(client, 'wake').mockResolvedValue();
+    Object.assign(b.store, { client });
+    const { stub, workspace: ws, added, removed } = workspace([a, b]);
+    // Another window writes the mark of admission 1 once this pass looked at the saved machines.
+    let written = false;
+    Object.defineProperty(stub, 'settled', { get: () => {
+      if (!written) {
+        written = true;
+        if (dropped === 'its address') setDropped(bAddress, 1);
+        else removeBrought(bAddress, { coreId: 'b', groupId: 'grp' }, 1);
+      }
+      return true;
+    } });
+    const links = new GroupLinks(ws, { reach: async (addresses) => addresses[0] ?? null, secure: () => false });
+    links.retry('b');
+    await settle();
+    expect(wake).not.toHaveBeenCalled();
+    // The next pass lets that key go and asks for a ticket of admission 2.
+    links.retry('b');
+    await settle();
+    expect(wake).not.toHaveBeenCalled();
+    expect(removed).toEqual([b.id]);
+    expect(added.map((entry) => [entry.endpoint.url, entry.endpoint.epoch])).toEqual([[bAddress, 2]]);
+  });
+
   it('reconnects through a valid saved relay after the direct upgrade failed', async () => {
     const member = { ...members[1]!, coreId: 'b'.repeat(64) };
     const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, member]) });
@@ -1530,6 +1561,43 @@ describe('waking a member that answered nothing', () => {
     });
   });
 
+  it.each([
+    ['focused again', ['focus'], 1],
+    ['shown again', ['visibilitychange'], 2],
+    ['focused, then shown again', ['focus', 'visibilitychange'], 2],
+  ] as const)('a window %s while the ticket of a member found again is out: once refused, it is asked again at once only for the page shown', async (_signal, events, after) => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    let ticket: ReturnType<typeof deferred> | null = null;
+    const tickets = vi.fn(async () => { await ticket?.promise; throw new Error('refused'); });
+    storeOf(a).client!.call = tickets;
+    const { workspace: ws } = workspace([a]);
+    let answers = false;
+    const reach = vi.fn(async (addresses: string[]): Promise<string | null> => (isB(addresses) && answers ? bAddress : null));
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await started(links, async (hasFocus) => {
+      // Nothing answers at first: the member is being looked for. Thirty seconds on it answers, and its ticket is out.
+      await vi.advanceTimersByTimeAsync(0);
+      answers = true;
+      ticket = deferred();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(tickets).toHaveBeenCalledTimes(1);
+      hasFocus.mockReturnValue(false);
+      window.dispatchEvent(new Event('blur'));
+      await vi.advanceTimersByTimeAsync(0);
+      hasFocus.mockReturnValue(true);
+      for (const event of events) {
+        if (event === 'focus') window.dispatchEvent(new Event('focus'));
+        else document.dispatchEvent(new Event('visibilitychange'));
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      const out = ticket;
+      ticket = null;
+      out.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tickets).toHaveBeenCalledTimes(after);
+    });
+  });
+
   it('takes the same routes in another order for no change, and still dials them in the order given', async () => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     const { workspace: ws } = workspace([a]);
@@ -1675,6 +1743,42 @@ describe('waking a member that answered nothing', () => {
     await links.reconcile();
     await settle();
     expect(wake).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['a newer last-seen', 'saved at its own address'],
+    ['a relayed notice', 'saved at its own address'],
+    ['a newer last-seen', 'saved behind a member, with no address of its own this page may use'],
+    ['a relayed notice', 'saved behind a member, with no address of its own this page may use'],
+  ] as const)('%s wakes a member still reconnecting, %s, that nothing looks for, but not once it is live', async (signal, form) => {
+    const member = { ...members[1]!, coreId: 'b'.repeat(64) };
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, member]) });
+    const relayed = form !== 'saved at its own address';
+    const b = machine(relayed ? groupRelayUrl(a.id, member.coreId) : bAddress, { connection: 'connecting' }, { coreId: member.coreId });
+    const client = new WsClient({ url: b.id, token: '' });
+    const wake = vi.spyOn(client, 'wake').mockResolvedValue();
+    Object.assign(b.store, { client });
+    const { workspace: ws } = workspace([a, b]);
+    const reach = vi.fn(async (_addresses: string[]): Promise<string | null> => null);
+    // Over HTTPS, the member's plain address is the carrier's to dial, never this page's: nothing is probed.
+    const links = new GroupLinks(ws, { reach, secure: () => relayed, now: () => Date.now() });
+    await links.reconcile();
+    await settle();
+    expect(links.states).toEqual({});
+    const signalled = async (lastSeenAt: number): Promise<void> => {
+      if (signal === 'a relayed notice') links.memberSeen(member.coreId);
+      else {
+        storeOf(a).group = group('a', [members[0]!, { ...member, lastSeenAt }]);
+        await links.reconcile();
+      }
+      await settle();
+    };
+    await signalled(5);
+    expect(wake).toHaveBeenCalledTimes(1);
+    storeOf(b).connection = 'ready';
+    await signalled(6);
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(reach).not.toHaveBeenCalled();
   });
 
   it('leaves Reconnect to the saved client when discovery cannot run, unless a known roster or a drop mark refuses that route', async () => {

@@ -1,8 +1,22 @@
-/** The sockets the group links open to learn who answers (`group-links.svelte.ts`). */
+/** The sockets the group links open to learn who answers, and how often they ask (`group-links.svelte.ts`). */
 import { parseGroupRelayUrl, RPC_PATH, type Group } from '@boite/contracts';
 import { WsClient, type SocketFactory, type SocketLike } from './client';
 import { deviceKey } from './device-key';
 import { relayKeyFor, type Endpoint } from './endpoint';
+
+/** A machine that answered and then failed is asked again no sooner than this; each failure in a row doubles it, up to `RETRY_MAX_MS`. */
+export const RETRY_MS = 60_000;
+export const RETRY_MAX_MS = 15 * 60_000;
+/** The fastest probe pace: a fresh offline streak, and a direct route looked for beside a relay that carries the member. */
+export const FAST_PROBE_MS = 30_000;
+/** Time between probe rounds, based on how long no route has answered. */
+export function offlineProbeDelay(offlineFor: number): number {
+  const minute = 60_000;
+  if (offlineFor < 10 * minute) return FAST_PROBE_MS;
+  if (offlineFor < 6 * 60 * minute) return 2 * minute;
+  if (offlineFor < 8 * 60 * minute) return 5 * minute;
+  return 10 * minute;
+}
 
 /** How long one address is given to open a socket. */
 const PROBE_MS = 4000;
