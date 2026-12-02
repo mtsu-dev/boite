@@ -501,6 +501,8 @@ export class Composer {
    * device's journal writes it at once rather than after the typing pause.
    */
   queuePrompt(threadId: string, entry: QueuedPrompt, outbox?: { choice: Choice | null; id?: string; head?: boolean }): boolean {
+    // A saved copy is read-only for every caller, not only the box: a prompt written against it never waits to go out.
+    if (this.ctx.store.offlineCopy) { this.ctx.store.error = strings.composer.copyNotQueued; return false; }
     if (!this.ctx.sync.admitQueue()) return false;
     this.composerStates[threadId] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
     const state = this.composerStates[threadId]!;

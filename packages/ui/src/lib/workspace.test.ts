@@ -57,6 +57,36 @@ test('restoring a remote selection also connects the shell local core', async ()
   expect(add).toHaveBeenCalledWith({ url: 'http://127.0.0.1:41000', token: 'test', local: true }, 'This computer');
 });
 
+test('a remote selection beside a shell core that did not start keeps this computer\'s saved copy, read-only', async () => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const { w, a, b } = await setup();
+  const rows = JSON.parse(JSON.stringify(b.threads.slice(0, 2))) as typeof b.threads;
+  a.localCore = false;
+  a.endpointUrl = 'http://remote.test';
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+  vi.spyOn(a, 'boot').mockResolvedValue();
+  const local = { url: 'http://127.0.0.1:41000', token: 'local-key', local: true };
+  vi.spyOn(endpoints, 'fromTauri').mockResolvedValue(null);
+  vi.spyOn(endpoints, 'recordedShellEndpoint').mockResolvedValue(local);
+  vi.spyOn(endpoints, 'shellEndpointError').mockReturnValue('the core exited');
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(['local', local.token])));
+  const scope = 'token:' + Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const list = { principal: 'owner' as const, projects: [], threads: rows, collapsed: [], open: null };
+  await snapshots.writeList('core-local', scope, snapshots.markList('core-local', scope, 'local'), list, () => true);
+  try {
+    await w.boot();
+    const kept = w.machines.find((m) => m.id === local.url);
+    expect(kept?.label).toBe('This computer');
+    expect(kept?.store.offlineCopy).toBe(true);
+    expect(kept?.store.localCore).toBe(true);
+    expect(kept?.store.error).toContain('the core exited');
+    expect(kept?.store.threads.map((t) => t.id)).toEqual(rows.map((t) => t.id));
+  } finally {
+    setThreadSnapshots(undefined);
+  }
+});
+
 test('closing while the shell endpoint loads does not add a machine afterward', async () => {
   const { w, a } = await setup();
   a.localCore = false;

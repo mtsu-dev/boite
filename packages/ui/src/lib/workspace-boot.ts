@@ -6,7 +6,7 @@ import { typedName } from './machine-names';
 import {
   clearStoredEndpoint, linkedCore, openOnMainMachine, readEnvironments,
   readStoredEndpoint, readMainMachine, servesThisPage, storeEndpoint,
-  upsertEnvironment, fromTauri, opens, type Endpoint, type StoredEnvironment
+  upsertEnvironment, fromTauri, recordedShellEndpoint, opens, type Endpoint, type StoredEnvironment
 } from './endpoint';
 import { strings } from './strings';
 import { holdsBack } from './group-links.svelte';
@@ -115,6 +115,24 @@ async function connectShellLocal(workspace: Workspace, lifecycle: BootLifecycle)
   if (!lifecycle.current()) return;
   if (local) store.localEndpointUrl = local.url;
   if (local && local.url !== store.endpointUrl) await workspace.add(local, strings.machines.local);
+  else if (!local) await keepLocalCopy(workspace, lifecycle);
+}
+
+/** That core did not start: the copy its last address drew stays as this computer, read-only, and Reconnect asks the shell again. */
+async function keepLocalCopy(workspace: Workspace, lifecycle: BootLifecycle): Promise<void> {
+  const recorded = await recordedShellEndpoint();
+  const identity = recorded && endpointIdentity(recorded);
+  const listed = () => !lifecycle.current() || workspace.machines.some((m) => m.id === identity?.id);
+  if (!recorded || !identity || listed()) return;
+  const target = new Store();
+  target.machineId = identity.id;
+  target.visible = false;
+  if (!await target.keepShellCopy({ ...recorded, url: identity.id }) || listed()) {
+    target.client?.close();
+    target.detach();
+    return;
+  }
+  workspace.machines = [...workspace.machines, { id: identity.id, label: strings.machines.local, store: target }];
 }
 
 async function adoptPopulatedJournal(workspace: Workspace, lifecycle: BootLifecycle): Promise<void> {

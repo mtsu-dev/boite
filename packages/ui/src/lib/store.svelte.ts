@@ -46,10 +46,7 @@ export interface LoginState {
 
 /** A thread that exists only in the UI until its first message is sent. */
 export interface Draft {
-  /**
-   * Which draft this is: a project can hold several. Absent only on drafts
-   * made before ids existed, which are keyed by their project instead.
-   */
+  /** Which draft this is: a project can hold several. Absent only on drafts made before ids existed, keyed by their project. */
   id?: string;
   /** When the draft was opened, which orders the list of drafts, newest first. */
   createdAt?: number;
@@ -303,6 +300,7 @@ export class Store {
     return this.#ctx.connection.startup.preview(endpoint);
   }
   boot(...args: Parameters<Connection['boot']>) { return this.#ctx.connection.boot(...args); }
+  keepShellCopy(...args: Parameters<Connection['keepShellCopy']>) { return this.#ctx.connection.keepShellCopy(...args); }
   connect(...args: Parameters<Connection['connect']>) { return this.#ctx.connection.connect(...args); }
   connectTo(...args: Parameters<Connection['connectTo']>) { return this.#ctx.connection.connectTo(...args); }
   switchEnvironment(...args: Parameters<Connection['switchEnvironment']>) { return this.#ctx.connection.switchEnvironment(...args); }

@@ -18,6 +18,7 @@ import { retainRows, type SnapshotRead } from './snapshot-reads';
 import { applyThreadChanges, readThreadList } from './thread-list';
 import { desktopShell, mobileApp } from '../shell-platform';
 import { StartupListState } from './startup-list.svelte';
+import { drawShellCopy, keepCopy } from './shell-copy';
 
 /**
  * The version a paired device reports in `hello` and Settings lists beside it.
@@ -244,17 +245,11 @@ export class Connection {
           return found;
         });
         if (generation !== this.ctx.clientGeneration) return;
-        // No core, but its last address drew a saved copy, even after a start that failed at once: it stays
-        // read-only there, and Reconnect asks the shell again.
+        // No core: the copy its last address drew, even after a start that failed at once, stays read-only.
         const drawn = endpoint ? null : await drawing;
         if (generation !== this.ctx.clientGeneration) return;
         if (!endpoint) {
-          if (drawn && this.startup.identity) this.attachEndpoint(drawn, true, requested);
-          else this.startup.stop();
-          this.connection = 'closed';
-          // The shell's reason, when it has one: the core exited and what it printed, or a start that never answered.
-          const refusal = desktopShell() ? shellEndpointError() : null;
-          if (refusal) s.error = fill(strings.errors.coreStart, { reason: refusal });
+          keepCopy(this, this.ctx, drawn, requested);
           // The Android app before any machine: its screen is the way in.
           if (mobileApp()) this.pairingRequired = true;
           this.booted = true;
@@ -271,8 +266,7 @@ export class Connection {
       const opens = threads.openGeneration;
       await s.connect();
       await this.startup.finishRestore();
-      // `&open=recent` lands on the most recent thread instead of a draft, the
-      // page most captures are about. Fake core only, like `&long=1`.
+      // `&open=recent` lands on the most recent thread instead of a draft, the page most captures are about (fake core only).
       // Where the boot lands is the app's choice, not the user's: a notification tapped before it still opens.
       if (import.meta.env.DEV && params.get('fake') === '1' && params.get('open') === 'recent') await s.automatic(() => s.openWhereLeft());
       // A thread clicked while the lists arrived is still opening: it wins.
@@ -423,12 +417,17 @@ export class Connection {
     this.startup.attach(endpoint, client, startupThread !== undefined && !repairing, startupThread ?? null, knownCore);
   }
 
+  /** The shell's own core that did not start, beside the machine this window opened on (`shell-copy.ts`). */
+  keepShellCopy(recorded: Endpoint): Promise<boolean> { return drawShellCopy(this, this.ctx, recorded); }
+
   /** Drops the last client's data, then connects to the next core. */
   async #switchTo(endpoint: Endpoint, reconnectingLocal = false): Promise<void> {
     const s = this.ctx.store;
     // A private draft lives only here in memory. Keep it while reconnecting to this machine.
     const privateDraft = reconnectingLocal && s.draft?.incognito ? s.draft : null;
     const draftInput = privateDraft ? s.composerStates.draft : undefined;
+    // The conversation read here, the saved copy's included, opens again once the same machine answers at the new port.
+    const reading = reconnectingLocal ? s.openThread?.id : undefined, machine = this.core?.coreId ?? this.startup.identity?.machine;
     this.ctx.client?.close();
     s.detach();
     s.composerStates = draftInput ? { draft: draftInput } : {};
@@ -457,7 +456,8 @@ export class Connection {
     this.clockOffset = 0;
     this.attachEndpoint(endpoint);
     await s.connect();
-    await s.automatic(() => s.openWhereLeft());
+    if (reading && s.core?.coreId === machine && s.threads.some(t => t.id === reading)) await s.automatic(() => s.open(reading));
+    else await s.automatic(() => s.openWhereLeft());
   }
 
   /**

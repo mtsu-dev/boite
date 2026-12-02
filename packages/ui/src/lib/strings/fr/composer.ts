@@ -43,6 +43,7 @@ export const fr: Translation = {
     machineOfflineCopy: '{machine} est hors ligne : copie enregistrée',
     machineOfflineCopyHint: 'Ce fil est la copie gardée sur cet appareil. Il est en lecture seule et se met à jour dès que {machine} répond.',
     placeholderCopy: 'Lecture seule jusqu\'au retour de {machine}',
+    copyNotQueued: 'Ce fil est une copie enregistrée : rien n\'est envoyé ni gardé pour l\'envoi avant que sa machine réponde.',
     footDecision: 'En attente d\'accord :',
     footDecisions: '{count} décisions en attente :',
     footShowHint: 'Aller à la commande qui demande',
