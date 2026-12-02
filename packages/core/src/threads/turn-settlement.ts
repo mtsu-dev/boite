@@ -17,7 +17,7 @@ interface Settlement {
   result: TurnResult;
   started: boolean;
   stageResume?: () => (() => void) | undefined;
-  /** A failed turn's result owed to its parent, staged with its terminal write (a quota resume refused before its agent). */
+  /** A failed turn's result owed to its parent, staged with its terminal write (a quota resume refused before an attempt), unless a resume was planned. */
   stageResult?: () => void;
 }
 interface Completion { next: ThreadSummary | null; sameSession: boolean; threadOwned: boolean }
@@ -79,8 +79,11 @@ export function announceFinished(core: Core, finished: Turn, { thread, owned }: 
   if (owned && thread) core.bus.emit('thread.updated', withLoad(core, thread));
 }
 
-/** Finish an admitted turn before provider execution, including a held prompt. A turn that already left the queue is not this writer's to close: a closed turn never transitions again. */
-export function markQueuedStopped(core: Core, turnId: TurnId): void {
+/**
+ * Finish an admitted turn before provider execution, including a held prompt. A turn that already left the queue is not this
+ * writer's to close: a closed turn never transitions again. `stage` writes what the close owes (a parent's result) in its transaction.
+ */
+export function markQueuedStopped(core: Core, turnId: TurnId, stage?: (finished: Turn) => void): void {
   const turn = core.journal.getTurn(turnId);
   if (turn === null || turn.status !== 'queued') return;
   const next: Turn = { ...turn, status: 'stopped', queueHold: null, finishedAt: Date.now() };
@@ -89,6 +92,7 @@ export function markQueuedStopped(core: Core, turnId: TurnId): void {
     const done = core.journal.db.transaction(() => {
       const finished = finishTurn(core, next, 'never-started');
       if (turn.execution?.operation === 'coordination') core.coordination.queuedCancelled(turn.threadId, turn.id);
+      stage?.(next);
       return finished;
     })();
     announceFinished(core, next, done);
@@ -201,7 +205,8 @@ export async function settleTurn(core: Core, state: Settlement): Promise<Complet
         // Committed observers of tool and mail changes must already see the resume.
         if (state.stageResume) core.bus.whenCommitted(() => announceResume?.());
         const { toolsClosed, ...completion } = finishThread(core, state);
-        if (completion.threadOwned && finished.status === 'error') { announceResume = state.stageResume?.(); state.stageResult?.(); }
+        // A resume planned in this write is the continuation: no result is owed for it.
+        if (completion.threadOwned && finished.status === 'error') { announceResume = state.stageResume?.(); if (!announceResume) state.stageResult?.(); }
         if (toolsClosed > 0) notes.push(() => core.logs.info(`${toolsClosed} tool calls still running were marked failed because the turn ended ${state.result.status}`, { source: 'turns', event: 'turn.tools-closed', threadId: running.threadId, turnId: running.id, data: { tools: toolsClosed, status: state.result.status } }));
         const attempts = retry;
         if (attempts > 0) notes.push(() => core.logs.info(`Turn settled after ${attempts} failed persistence attempts`, { source: 'turns', event: 'turn.settlement.recovered', threadId: running.threadId, turnId: running.id, durationMs: performance.now() - settleAt, data: { retries: attempts } }));

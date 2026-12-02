@@ -10,7 +10,7 @@ import { messageOf } from '../errors.ts';
 import { isOpenCode } from '../providers/opencode.ts';
 import { AGENT_OWN_MODEL } from '../drivers/codex/protocol.ts';
 import { codexOwnModel } from '../quotas.ts';
-import { activeSubscriptionProxy, proxyRouteOf } from '../subscription-proxy.ts';
+import { activeSubscriptionProxy, proxyKeyRevision, proxyRouteOf } from '../subscription-proxy.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { RESUME_TIMING, userPausedTeam, type ResumePlanner } from './resume.ts';
 import { defaultModel } from './selection.ts';
@@ -155,9 +155,11 @@ export class LimitResumes {
    * snapshot. A resume admitted on its provider's reset (`quotaBasis`) is
    * never read: a provider may have no reader. It keeps that basis unless a
    * known reading contradicts it, and its parent is asked again as above.
-   * The turn keeps its id and receipt.
+   * `affirm`, for a later attempt whose accepted proof changed, reads room
+   * even on a reset basis: a reset is not carried to another route, key or
+   * login. The turn keeps its id and receipt.
    */
-  async authorize(thread: ThreadSummary, turn: Turn, claim: { proof?: string }, waited: boolean, signal: AbortSignal): Promise<{ proof: string } | { refusal: string }> {
+  async authorize(thread: ThreadSummary, turn: Turn, claim: { proof?: string }, waited: boolean, signal: AbortSignal, affirm = false): Promise<{ proof: string } | { refusal: string }> {
     const local = this.#localRefusal(thread, turn);
     if (local !== null) return { refusal: local };
     const proof = this.proof(thread, turn);
@@ -165,7 +167,7 @@ export class LimitResumes {
     const stands = claim.proof !== undefined && claim.proof === proof && !contradicted;
     if (stands && (!waited || this.core.delegation.remote.parentOf(thread.id) === undefined)) return { proof };
     if (contradicted && this.resetBasis(turn)) return { refusal: LIMIT_SWITCH_NO_QUOTA };
-    return await this.#recheck(thread, turn, !stands, signal);
+    return await this.#recheck(thread, turn, !stands, signal, affirm);
   }
 
   /**
@@ -223,7 +225,7 @@ export class LimitResumes {
    * again after `LIMIT_RESUME.startDelayMs`, the turn still queued, once what
    * this machine allows and the room were checked again.
    */
-  async #recheck(thread: ThreadSummary, turn: Turn, read: boolean, signal: AbortSignal): Promise<{ proof: string } | { refusal: string }> {
+  async #recheck(thread: ThreadSummary, turn: Turn, read: boolean, signal: AbortSignal, affirm: boolean): Promise<{ proof: string } | { refusal: string }> {
     const refusal = (reason: string) => ({ refusal: reason });
     const execution = turn.execution!;
     const pinned = { ...thread, providerId: execution.providerId, accountId: execution.accountId, model: execution.effectiveModel ?? execution.model };
@@ -232,7 +234,7 @@ export class LimitResumes {
       if (!ownAccountUsable(this.core, pinned)) return refusal(ACCOUNT_UNAVAILABLE);
       const local = attempt > 0 ? this.#localRefusal(thread, turn) : null;
       if (local !== null) return refusal(local);
-      const reset = this.resetBasis(turn);
+      const reset = !affirm && this.resetBasis(turn);
       const before = this.proof(thread, turn);
       const room = reset ? (this.#contradicted(thread, turn) ? null : {})
         : read || attempt > 0 ? await abortable(this.roomOn(pinned).catch(() => null), signal) : {};
@@ -263,15 +265,17 @@ export class LimitResumes {
   /**
    * The route a selection's turns go by, as a stable name with no secret in
    * it: `native`, or the kind and API address of the gateway serving it
-   * (`proxyRouteOf`, the path included, credentials left out). A gateway
-   * that does not serve the provider, or an OpenCode model of its own
-   * providers, leaves it native.
+   * (`proxyRouteOf`, the path included, credentials left out) and the
+   * revision of the client key it gets (`proxyKeyRevision`), once one
+   * changed. A gateway that does not serve the provider, or an OpenCode
+   * model of its own providers, leaves it native.
    */
   routeOf(providerId: string, model: string | null): string {
     const provider = this.core.providers.get(providerId);
     const proxy = provider ? activeSubscriptionProxy(this.core, provider) : null;
     if (!provider || !proxy || (isOpenCode(provider.id) && !model?.startsWith(`${proxy.kind}/`))) return 'native';
-    return `${proxy.kind}:${proxyRouteOf(proxy)}`;
+    const revision = proxyKeyRevision(this.core);
+    return `${proxy.kind}:${proxyRouteOf(proxy)}${revision === null ? '' : ` key:${revision}`}`;
   }
 
   /**
@@ -391,7 +395,7 @@ export class LimitResumes {
   snapshot(thread: ThreadSummary): string {
     const provider = this.core.providers.get(thread.providerId);
     const proxy = provider ? activeSubscriptionProxy(this.core, provider) : null;
-    const route = proxy ? [proxy.kind, proxyRouteOf(proxy), this.core.quotas.gateway.generation()] : null;
+    const route = proxy ? [proxy.kind, proxyRouteOf(proxy), proxyKeyRevision(this.core), this.core.quotas.gateway.generation()] : null;
     return JSON.stringify([thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0, this.core.quotas.generation(thread.accountId), route]);
   }
 

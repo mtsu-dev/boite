@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { DelegatedAgent } from '@boite/contracts';
+import type { DelegatedAgent, Turn } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -857,8 +857,9 @@ test('a history-image refusal whose write fails stays retryable and owes its res
   expect({ count, dispatching, receipt, dispatched: prompts.get(id)!.length - 1 }).toEqual({ count: 1, dispatching: undefined, receipt: null, dispatched: 0 });
 }, 15_000);
 
-// A reset was reported for the route its turn went by: a route changed during that turn, during the reset read or by the gateway's path alone authorizes nothing.
-test.each(['during turn', 'during reset read', 'same origin different path'] as const)('reset cannot authorize a different route: %s', async mode => {
+// A reset was reported for the route its turn went by: a route changed during that turn, during the reset read, by the gateway's path
+// alone or by its client key alone authorizes nothing.
+test.each(['during turn', 'during reset read', 'same origin different path', 'same address another key'] as const)('reset cannot authorize a different route: %s', async mode => {
   const { held } = answering();
   const pc = await startTestCore();
   cores.push(pc);
@@ -884,10 +885,10 @@ test.each(['during turn', 'during reset read', 'same origin different path'] as 
     return echo.startTurn(ctx);
   } }));
   const origin = 'http://127.0.0.1:9';
-  const configure = async (path: string) => {
-    await owner.call('subscriptionProxy.configure', { subscriptionProxy: { enabled: true, kind: 'cliproxyapi', baseUrl: origin + path, dashboardUrl: origin + '/admin' }, key: 'unused-fixture-key' });
+  const configure = async (path: string, key = 'unused-fixture-key') => {
+    await owner.call('subscriptionProxy.configure', { subscriptionProxy: { enabled: true, kind: 'cliproxyapi', baseUrl: origin + path, dashboardUrl: origin + '/admin' }, key });
   };
-  if (mode === 'same origin different path') await configure('/pool-a');
+  if (mode === 'same origin different path' || mode === 'same address another key') await configure('/pool-a');
   const { id } = await owner.call('threads.create', { projectId: project.id, providerId: 'claude', accountId: account.id, model });
   await owner.call('turns.start', { threadId: id, prompt: 'HOLD-ON' });
   await waitFor(() => held.has(id));
@@ -916,6 +917,7 @@ test.each(['during turn', 'during reset read', 'same origin different path'] as 
   }
   await waitFor(() => pc.core.threads.resumes.planned(id));
   if (mode === 'same origin different path') await configure('/pool-b');
+  if (mode === 'same address another key') await configure('/pool-a', 'another-fixture-key');
   expect(await pc.core.threads.limitResumes.hasQuota(pc.core.journal.getThread(id)!)).toBe(false);
   await waitFor(() => !pc.core.threads.resumes.planned(id), 5_000);
   const admitted = pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`)?.turn_id;
@@ -923,6 +925,108 @@ test.each(['during turn', 'during reset read', 'same origin different path'] as 
   expect({ launches: endpoints.length, status: admitted ? pc.core.journal.getTurn(admitted)?.status : 'never admitted' })
     .toEqual({ launches: 1, status: expect.not.stringMatching(/^done$/) });
 }, 15_000);
+
+// A quota resume's later attempt goes by the proof that launched it: on the same route it goes on unread, on another it confirms room first.
+test.each(['route unchanged', 'route changed'] as const)('a capacity retry of a quota resume after its launch: %s', async mode => {
+  const { held } = answering();
+  const reads: string[] = [];
+  const gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (!path.endsWith('/v1/quotas')) return new Response(null, { status: 404 });
+    const pool = path.startsWith('/pool-b/') ? 'B' : 'A';
+    reads.push(pool);
+    return Response.json({ object: 'quotas', updated_at: new Date().toISOString(), providers: [{ provider: 'claude', display: 'accounts', entries: [{
+      id: pool, label: pool, accounts: 1, status: 'ready', error: null, updated_at: new Date().toISOString(),
+      windows: [{ id: 'five-hour', label: '5 hours', used_percent: pool === 'B' ? 100 : 20, reset_at: new Date(Date.now() + 3_600_000).toISOString() }], credits: [],
+    }] }] });
+  } });
+  restores.push(() => gateway.stop(true));
+  const pc = await startTestCore();
+  cores.push(pc);
+  const owner = await pc.connect();
+  const project = await owner.call('projects.add', { path: pc.dataDir, name: 'Retry fixture' });
+  const provider = pc.core.providers.require('claude');
+  const model = 'claude-sonnet-5';
+  provider.models = [{ id: model, name: 'Scripted Claude', default: true }];
+  const summary = pc.core.providers.summary.bind(pc.core.providers);
+  spyOn(pc.core.providers, 'summary').mockImplementation(id => {
+    const row = summary(id);
+    return id === 'claude' && row ? { ...row, enabled: true, available: true } : row;
+  });
+  const account = pc.core.accounts.add({ providerId: 'claude', label: 'Fixture' });
+  const loggedIn = { ...account, status: 'ok' as const, identity: 'fixture@example.test' };
+  pc.core.journal.putAccount(loggedIn);
+  pc.core.bus.emit('accounts.updated', loggedIn);
+  const { getDriver } = await import('../src/drivers/index.ts');
+  const { CAPACITY_RETRY } = await import('../src/threads/turn-attempts.ts');
+  const echo = getDriver('echo');
+  const launches: string[] = [];
+  const attempt = Promise.withResolvers<void>();
+  const finishAttempt = Promise.withResolvers<TurnResult>();
+  restores.push(setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
+    launches.push(ctx.accountEnv?.ANTHROPIC_BASE_URL ? new URL(ctx.accountEnv.ANTHROPIC_BASE_URL).pathname : 'native');
+    if (launches.length === 2) {
+      attempt.resolve();
+      return { done: finishAttempt.promise, stop() { finishAttempt.resolve({ status: 'stopped', sessionId: null, usage: null }); } };
+    }
+    return echo.startTurn(ctx);
+  } }));
+  const origin = `http://127.0.0.1:${gateway.port}`;
+  const configure = (path: string) => owner.call('subscriptionProxy.configure', {
+    subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: origin + path, dashboardUrl: origin + '/admin' }, key: 'fixture-key',
+  });
+  await configure('/pool-a');
+  const { id } = await owner.call('threads.create', { projectId: project.id, providerId: 'claude', accountId: account.id, model });
+  await owner.call('turns.start', { threadId: id, prompt: 'HOLD-ON' });
+  await waitFor(() => held.has(id));
+  const failed = pc.core.journal.lastTurn(id)!;
+  const { marginMs } = LIMIT_RESUME;
+  const { delaysMs } = CAPACITY_RETRY;
+  LIMIT_RESUME.marginMs = 0;
+  CAPACITY_RETRY.delaysMs = [20];
+  restores.push(() => { LIMIT_RESUME.marginMs = marginMs; CAPACITY_RETRY.delaysMs = delaysMs; });
+  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 1500 } });
+  await waitFor(() => pc.core.threads.resumes.planned(id));
+  await attempt.promise;
+  const admitted = pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`)!.turn_id;
+  const readsBefore = reads.length;
+  let starts = 0;
+  const off = pc.core.bus.onAny((name, payload) => { if (name === 'turn.started' && (payload as Turn).id === admitted) starts += 1; });
+  restores.push(off);
+  if (mode === 'route changed') await configure('/pool-b');
+  finishAttempt.resolve({ status: 'error', sessionId: null, usage: null, error: 'capacity', refusal: { kind: 'capacity' } });
+  await waitFor(() => settled(pc, admitted), 5_000);
+  const actual = { launches, status: pc.core.journal.getTurn(admitted)?.status, starts, reads: reads.slice(readsBefore), turns: pc.core.journal.listTurns(id).length };
+  if (mode === 'route unchanged') expect(actual).toEqual({ launches: ['/pool-a', '/pool-a', '/pool-a'], status: 'done', starts: 0, reads: [], turns: 2 });
+  else expect(actual).toEqual({ launches: ['/pool-a', '/pool-a'], status: 'error', starts: 0, reads: ['B'], turns: 2 });
+}, 15_000);
+
+// An admitted remote child too old to go back in line is stopped as before, its result owed in that write: a failed first send goes once after a restart.
+test('an aged admitted remote child keeps its result owed across a failed send and a restart', async () => {
+  const s = await admittedResume();
+  const saved = s.pc.core.journal.getTurn(s.admitted)!;
+  s.pc.core.journal.putTurn({ ...saved, queuedAt: Date.now() - 3_600_001 });
+  const { RemoteDelegation } = await import('../src/delegation/remote.ts');
+  const letter = RemoteDelegation.prototype.letter;
+  let attempts = 0;
+  const fail = spyOn(RemoteDelegation.prototype, 'letter').mockImplementation(function (this: InstanceType<typeof RemoteDelegation>, childId, mail) {
+    if (mail.requestId === `result:${s.admitted}`) { attempts++; throw new Error('injected outbox write failure'); }
+    return letter.call(this, childId, mail);
+  });
+  restores.push(() => fail.mockRestore());
+  s.pc.core.journal.close();
+  const next = await restartCore(s.pc);
+  await waitFor(() => settled(next, s.admitted));
+  await waitFor(() => attempts > 0, 3_000).catch(() => undefined);
+  const owed = next.core.journal.getSetting(`delegation-composer-result:${s.admitted}`) === true;
+  const before = s.received();
+  fail.mockRestore();
+  const recovered = await restartCore(next);
+  await waitFor(() => s.received() > 0, 3_000).catch(() => undefined);
+  await Bun.sleep(200);
+  expect({ status: recovered.core.journal.getTurn(s.admitted)?.status, sameReceipt: s.receipt(recovered) === s.admitted, dispatched: s.dispatched(), owed, before, after: s.received() })
+    .toEqual({ status: 'stopped', sameReceipt: true, dispatched: 0, owed: true, before: 0, after: 1 });
+}, 20_000);
 
 // A quota continuation admitted under a restart_ receipt keeps its quota origin, so a second crash requeues it as the same turn.
 test('a local child survives a crash after a restart continuation is admitted', async () => {

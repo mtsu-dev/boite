@@ -24,12 +24,11 @@ export interface TurnAttemptState {
   readonly stop: AbortController;
   stopReason?: 'restart';
   /**
-   * A quota resume still queued until its launch (`TurnRunner.#quotaLaunch`):
-   * `waited` once its preparation awaited anything, `authorize` after the
-   * preparation, `start`, which commits it running, in the step that builds
-   * its context and starts its driver.
+   * A quota resume's launch guard (`TurnRunner.#quotaLaunch`), `queued` until its first launch: `waited` once its
+   * preparation awaited anything, `authorize` after the preparation, `start`, which commits it running, in the step
+   * that builds its context and starts its driver; the same for each later attempt, `refused` once one ended the turn.
    */
-  quota?: { waited: boolean; authorize(): Promise<void>; start(): void };
+  quota?: { waited: boolean; queued: boolean; refused: boolean; authorize(): Promise<void>; start(): void };
   finishing: boolean;
   thread: ThreadSummary;
   running: Turn;
@@ -140,7 +139,7 @@ export class TurnAttempts {
    * only while it is still queued and not stopped.
    */
   #putLive(state: TurnAttemptState): void {
-    if (!state.quota) { this.#core.journal.putTurn(state.running); return; }
+    if (!state.quota?.queued) { this.#core.journal.putTurn(state.running); return; }
     const current = this.#core.journal.getTurn(state.turnId);
     if (current?.status === 'queued' && !state.stop.signal.aborted) this.#core.journal.putTurn({ ...current, execution: state.running.execution });
   }
@@ -202,10 +201,11 @@ export class TurnAttempts {
   /**
    * The launch guard of a quota resume (`TurnRunner.#quotaLaunch`): its
    * reads and answers, then its last check, which commits it running. A
-   * refusal releases what its preparation took.
+   * refusal releases what a still queued turn's preparation took; a later
+   * attempt's is the running turn's to settle.
    */
   async #launchQuota(state: TurnAttemptState): Promise<void> {
-    try { await state.quota!.authorize(); } catch (error) { this.#unprepare(state); throw error; }
+    try { await state.quota!.authorize(); } catch (error) { if (state.quota!.queued) this.#unprepare(state); throw error; }
   }
 
   /** `#launchQuota`'s last check after `launchable`, synchronous: the caller builds the context and starts the driver in the same step. */
@@ -213,9 +213,8 @@ export class TurnAttempts {
     try {
       launchable();
       state.quota!.start();
-      state.quota = undefined;
     } catch (error) {
-      this.#unprepare(state);
+      if (state.quota!.queued) this.#unprepare(state);
       throw error;
     }
   }

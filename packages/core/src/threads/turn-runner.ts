@@ -233,8 +233,8 @@ export class TurnRunner {
     const child = !!thread.parentThreadId || (remoteParent !== undefined && !remoteWorkflow(remoteParent));
     const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && !keepalive && result.refusal?.kind === 'usage-limit'
       ? await this.threads.limitResumes.prepareChild(thread, finished, result.refusal, state.stop.signal) : undefined;
-    // A quota resume refused before its agent: its parent's result commits with the failure, for the results recovery to send.
-    const stageResult = child && quota && !started && result.status === 'error' ? () => stageComposerResult(this.#core, finished) : undefined;
+    // A quota resume refused before its agent, or before a later attempt: its parent's result commits with the failure, for the results recovery to send.
+    const stageResult = child && quota && (!started || state.quota?.refused) && result.status === 'error' ? () => stageComposerResult(this.#core, finished) : undefined;
     const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageResult };
     const completion = await settleTurn(this.#core, settlement).finally(() => {
       if (handoffOutcome) this.threads.handoff.releaseQueuedInputOutcome(turnId);
@@ -323,20 +323,37 @@ export class TurnRunner {
    * proof it accepted. `start`, synchronous, in the step that then builds the
    * context and starts the driver, refuses a proof changed since, or carries
    * a turn a handoff or shutdown took over, and otherwise commits it running.
+   *
+   * Every later attempt of the same running turn (a capacity retry, a lost
+   * session) goes by the proof accepted last: one that still stands, with no
+   * newer reading against it, goes on with no read or question; any other
+   * confirms room again, never on a reset, and asks a remote parent again,
+   * then is checked once more right before the driver. A refusal there ends
+   * the turn, its result owed as for a refusal before its first launch.
    */
   #quotaLaunch(state: TurnAttemptState, queued: Turn, claim: { proof?: string }, begin: () => void): NonNullable<TurnAttemptState['quota']> {
     const limits = this.threads.limitResumes;
     const { threadId, turnId } = state;
     let accepted: string | undefined;
+    const refuse = (reason: string) => {
+      if (!launch.queued) launch.refused = true;
+      return refused(reason, { threadId, turnId });
+    };
     const launch: NonNullable<TurnAttemptState['quota']> = {
-      waited: false,
+      waited: false, queued: true, refused: false,
       authorize: async () => {
-        const outcome = await limits.authorize(state.thread, queued, claim, launch.waited, state.stop.signal);
-        if ('refusal' in outcome) throw refused(outcome.refusal, { threadId, turnId });
+        if (!launch.queued && accepted !== undefined && limits.launchRefusal(state.thread, queued, accepted) === null) return;
+        const outcome = await limits.authorize(state.thread, queued, launch.queued ? claim : {}, launch.queued ? launch.waited : true, state.stop.signal, !launch.queued);
+        if ('refusal' in outcome) throw refuse(outcome.refusal);
         accepted = outcome.proof;
       },
       start: () => {
         state.stop.signal.throwIfAborted();
+        if (!launch.queued) {
+          const refusal = limits.launchRefusal(state.thread, queued, accepted!);
+          if (refusal !== null) throw refuse(refusal);
+          return;
+        }
         // A handoff or shutdown begun during the guard's reads has the turn as queued: it goes on with the next core.
         if (this.#core.stopping || this.#core.draining || this.threads.handoff.active) {
           state.stopReason = 'restart';
@@ -351,6 +368,7 @@ export class TurnRunner {
         const refusal = accepted === undefined ? 'the resume was not authorized' : limits.launchRefusal(state.thread, queued, accepted);
         if (refusal !== null) throw refused(refusal, { threadId, turnId });
         begin();
+        launch.queued = false;
       },
     };
     return launch;

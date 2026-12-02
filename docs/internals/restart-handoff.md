@@ -106,12 +106,14 @@ server listens, each eligible entry is handled separately:
   selection that hit the limit, records that basis on the turn
   (`quotaBasis: reset`) with the route it was hit on (`quotaRoute`: native,
   or a gateway's kind and API address as the drivers use it, path included,
-  never a credential). That route is the one the failed turn launched on,
+  and, once the client key in use has changed, an opaque revision of that
+  key, saved with it and kept across restarts; never a credential or a
+  hash of one). That route is the one the failed turn launched on,
   recorded at the launch boundary (`launchRoute`, for a provider a gateway
   can serve) and kept with its
   reset through the reset read, the plan and a cut; a reset read while the
-  route changed proves none. A path change alone is another route and
-  stales any proof taken before it. A restart's continuation of it on that same selection and
+  route changed proves none. A path change alone, or a new client key on the
+  same address, is another route and stales any proof taken before it. A restart's continuation of it on that same selection and
   route keeps it: its room is never read again, since a provider may have
   no quota reader, across a queue wait or a restart. On another route (a
   gateway now serving the provider, another gateway address) the basis
@@ -139,7 +141,14 @@ server listens, each eligible entry is handled separately:
   context and starts the agent. A refusal settles the still-queued turn
   under its own ID and error, never started, with no new receipt; a
   subagent's result is owed in that same write, and its parent gets it
-  once, from the next core if delivery failed. Stopped before its launch,
+  once, from the next core if delivery failed. Each later attempt of the
+  running turn (a capacity retry, a lost session) goes by the proof
+  accepted last: one that still stands, with no newer reading against it,
+  goes on with no read or question; any other reads the room again, never
+  on a reset, asks a remote parent again, and is checked once more in the
+  step that starts the agent. Still the same turn and receipt, with no
+  second start; a refusal there ends it as an error, a subagent's result
+  owed in that write unless a resume was planned in it. Stopped before its launch,
   the turn goes on with the next core as queued when a handoff or shutdown
   stopped it, unless a durable Stop overrides that; a Send now or a Stop
   ends it once as never started. Send now commits the Stop of the exact
@@ -243,9 +252,10 @@ the turn that failed, an older core's included, or `restart_` of a cut
 that was one), a local or remote subagent's included, unless it is older
 than an hour, held, stopped or archived: recovery and the startup pause of
 its team follow that one rule, so its team is not held for it, and its
-launch guard runs as above. A subagent's one that recovery fails instead
-owes its parent's result in the write that closes it; a team the crash
-paused gets it once its owner resumes the team. A planned resume stays in the journal while
+launch guard runs as above. A subagent's one that recovery fails instead,
+or stops as too old, owes its parent's result in the write that closes it,
+unless a Stop already set its result policy; a team the crash paused gets it
+once its owner resumes the team. A planned resume stays in the journal while
 its provider's version check runs, and an admitted turn waits with its existing
 ID. Stop cancels a plan or queued turn while it waits. Long-idle or explicitly
 held prompts stay held for an owner decision. If the provider acknowledged the

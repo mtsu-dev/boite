@@ -8,7 +8,7 @@ import { isOpenCode } from './providers/opencode.ts';
 import { hostAgentsEnabled, profileFor } from './providers/resolve.ts';
 import { shareProfile } from './profile-share.ts';
 import { prepareLocalProxyKey, proxyKey, validateProxyKey as validateKey, writeProxyKey as writeKey } from './subscription-proxy-auth.ts';
-export { proxyKey } from './subscription-proxy-auth.ts';
+export { proxyKey, proxyKeyRevision } from './subscription-proxy-auth.ts';
 
 import { activeSubscriptionProxy, PROXY_KEY_ENV, proxyApiUrl } from './subscription-proxy/config.ts';
 import { openCodeGatewayEnv } from './subscription-proxy/opencode.ts';

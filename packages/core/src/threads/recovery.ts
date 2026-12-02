@@ -9,7 +9,7 @@ import { requireAgent } from './agentless.ts';
 import { HANDOFF, type HandoffResult } from './handoff.ts';
 import { markQueued, settleStatus } from './lifecycle.ts';
 import { checkStoredEffort, checkStoredSpeed } from './selection.ts';
-import { announceFinished, finishProviderTurn, finishTurn, matchesProviderSession } from './turn-settlement.ts';
+import { announceFinished, finishProviderTurn, finishTurn, markQueuedStopped, matchesProviderSession } from './turn-settlement.ts';
 import { addErrorPart, closeAsError, openTurnMessage } from './turn-error.ts';
 
 /** What a turn a dead core left behind says, once the next core has closed it. */
@@ -88,9 +88,9 @@ export class ThreadRecovery {
           waiting.add(turn.threadId);
           continue;
         }
-        // An expired automatic continuation has nothing new for the owner to resume.
+        // An expired automatic continuation has nothing new for the owner to resume; an admitted quota resume's result is owed.
         if (target.operation && !manual) {
-          this.#core.threads.markQueuedStopped(turn.id);
+          markQueuedStopped(this.#core, turn.id, finished => this.#stageOwed(turn, finished));
           counts.stopped += 1;
           continue;
         }
@@ -232,11 +232,17 @@ export class ThreadRecovery {
     // The thread rests where a live failure leaves it: `error` (`threads/lifecycle.ts`).
     const finished: Turn = { ...turn, status: 'error', finishedAt: Date.now(), error: reason };
     const settled = finishTurn(this.#core, finished, 'crashed');
-    // A subagent's usage limit resume, admitted by its receipt, that recovery does not put back in line: its parent's result is
-    // owed in this same write, before anything hears of the end, and goes by the results outbox under the turn's own id.
-    // A Stop already staged its own result policy, which stands.
+    this.#stageOwed(turn, finished);
+    announceFinished(this.#core, finished, settled);
+  }
+
+  /**
+   * A subagent's usage limit resume, admitted by its receipt, that recovery does not put back in line, failed or stopped: its
+   * parent's result is owed in the write that closes it, before anything hears of the end, and goes by the results outbox under
+   * the turn's own id. A Stop already staged its own result policy, which stands.
+   */
+  #stageOwed(turn: Turn, finished: Turn): void {
     if (turn.startedAt === null && !this.#core.journal.stopRequested(turn.id) && this.#core.threads.limitResumes.admittedQuota(turn)
       && this.#owesParent(turn.threadId)) stageComposerResult(this.#core, finished);
-    announceFinished(this.#core, finished, settled);
   }
 }
