@@ -5,7 +5,7 @@ import type { Core } from '../core.ts';
 import type { FileView } from '../file-view.ts';
 import { messageOf, refused } from '../errors.ts';
 import { collectSharedBlobs, contains, diskView, gitScope, overlap, restoredView, restoreFiles, same, snapshot, workspaceRoot, type FileChange, type FileSnapshot, type SnapshotCache } from './checkpoint-files.ts';
-import { provenance, readHead, unstashed, type GitHead, type GitProvenance, type ReadHead } from './checkpoint-git.ts';
+import { droppedUnkept, MAX_STASH as MAX_STASH_KEPT, provenance, readHead, unstashed, type GitHead, type GitProvenance, type ReadHead } from './checkpoint-git.ts';
 import { decodeManifest, encodeManifest, StoreMigration, trimFolder } from './checkpoint-store.ts';
 
 type FileResult = NonNullable<ThreadRewind['files']>;
@@ -34,7 +34,9 @@ const COLLECT_GRACE_MS = 10 * 60_000;
 /** The shared blob store, beside the thread folders; never a thread id. */
 const SHARED = 'objects';
 /** A head as a manifest keeps it, without the reflog's path. */
-function storedHead({ head, branch, log, reftable, stash }: GitHead): GitHead { return { head, branch, log, ...(reftable ? { reftable } : {}), ...(stash ? { stash } : {}) }; }
+function storedHead({ head, branch, log, reftable, stash, stashTotal }: GitHead): GitHead {
+  return { head, branch, log, ...(reftable ? { reftable } : {}), ...(stash ? { stash } : {}), ...(stashTotal ? { stashTotal } : {}) };
+}
 
 /** Turns of one thread that keep their checkpoints; older ones lose their rewind. */
 export const KEEP_TURNS = 50;
@@ -194,14 +196,19 @@ export class CodeCheckpoints {
         // Git could not answer at the start either keeps its rewind without it, as before Git was read at all.
         let scope: string | undefined;
         try { scope = gitScope(this.#core, threadId); } catch (error) { if (active.start !== 'unknown') throw error; }
-        // HEAD is read beside the snapshot: the turn is over, nothing of its own moves it any more.
-        const [after, head] = await Promise.allSettled([
-          this.#cachedSnapshot(threadId, checkpoint.root, signal),
-          scope === undefined ? undefined : readHead(this.#core, scope, checkpoint.root),
-        ]);
-        if (after.status === 'rejected') throw after.reason;
-        checkpoint.after = after.value;
+        // HEAD is read before and after the files: a Git operation still running (left in the background) that lands
+        // in between would make its files read as the turn's edits.
+        const readNow = () => scope === undefined ? Promise.resolve(undefined) : readHead(this.#core, scope, checkpoint.root);
+        const [head] = await Promise.allSettled([readNow()]);
+        const after = await this.#cachedSnapshot(threadId, checkpoint.root, signal);
+        checkpoint.after = after;
         signal?.throwIfAborted();
+        if (head.status === 'fulfilled' && head.value) {
+          const again = await readNow().catch(() => undefined);
+          if (!again || again.head !== head.value.head || again.log !== head.value.log || again.stashAll.join() !== head.value.stashAll.join()) {
+            throw new Error('Git moved HEAD while the turn\'s files were read');
+          }
+        }
         // A repository made during the turn (`git init`, then a pull; a clone into the folder) starts from no commit;
         // a folder that was in none and that Git can no longer read may hold one.
         if (active.start === 'outside' && head.status === 'rejected') {
@@ -244,7 +251,8 @@ export class CodeCheckpoints {
       // commit (a pull, then a soft reset), is read like any move.
       const still = head.head === git.before.head && head.log === git.before.log && !head.reftable === !git.before.reftable;
       const moved = still ? undefined : await provenance(this.#core, scope, checkpoint.root, git.before, head, checkpoint.before!, checkpoint.after!);
-      const dropped = (git.before.stash ?? []).filter(oid => !head.stash?.includes(oid));
+      if (droppedUnkept(git.before, head)) throw new Error(`a stash entry older than the newest ${MAX_STASH_KEPT} was dropped, and what it held is unknown`);
+      const dropped = (git.before.stash ?? []).filter(oid => !head.stashAll.includes(oid));
       const restashed = dropped.length ? await unstashed(this.#core, scope, checkpoint.root, dropped, checkpoint.before!, checkpoint.after!) : [];
       if (!moved && !restashed.length) return;
       const mixed = new Set([...moved?.mixed ?? [], ...restashed]);

@@ -10,13 +10,13 @@ import { same } from './checkpoint-files.ts';
  * Where HEAD stood beside a snapshot: its commit (empty on a branch with no
  * commit yet), its branch (null when detached) and the length of HEAD's reflog then, where the moves made after
  * it begin: bytes of `logs/HEAD`, or entries when the refs are a reftable
- * (`reftable`), which keeps no such file. `stash`: the stash entries then, newest
- * first, absent when there are none.
+ * (`reftable`), which keeps no such file. `stash`: the newest stash entries then,
+ * newest first, absent when there are none; `stashTotal`: how many there were, when more than those kept.
  */
-export interface GitHead { head: string; branch: string | null; log: number; reftable?: true; stash?: string[] }
+export interface GitHead { head: string; branch: string | null; log: number; reftable?: true; stash?: string[]; stashTotal?: number }
 
-/** A head as read, with the reflog's path, which a manifest does not keep. */
-export interface ReadHead extends GitHead { logPath: string }
+/** A head as read, with the reflog's path and every stash entry, which a manifest does not keep. */
+export interface ReadHead extends GitHead { logPath: string; stashAll: string[] }
 
 /**
  * Files a Git operation (pull, merge, rebase, checkout, reset, cherry-pick)
@@ -52,8 +52,8 @@ const MAX_MOVES = 64;
 /** A reflog written in one turn larger than this is not read; the whole move counts as Git's. */
 const MAX_LOG_BYTES = 4 * 1024 * 1024;
 const MAX_LOG_ENTRIES = 4096;
-/** Stash entries a head keeps; a turn that pops an older one reads it as never there. */
-const MAX_STASH = 64;
+/** Stash entries a head keeps; a turn that drops an older one has no file rewind (`droppedUnkept`). */
+export const MAX_STASH = 64;
 
 /**
  * HEAD in `root`, or undefined when Git confirms `root` is in no repository.
@@ -73,7 +73,7 @@ export async function readHead(core: Core, scope: string, root: string): Promise
     throw new Error(`git rev-parse failed: ${run.stderr.trim() || `exit ${run.code}`}`);
   }
   const logPath = resolve(root, path);
-  let current: { head: string; branch: string | null };
+  let current: { head: string; branch: string | null; stashAll?: string[] };
   if (run.code === 0) {
     if (!head || !OID.test(head)) throw new Error(`HEAD reads as ${JSON.stringify(head ?? '')}, not a commit`);
     current = { head, branch: ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null };
@@ -84,17 +84,31 @@ export async function readHead(core: Core, scope: string, root: string): Promise
     current = { head: '', branch: name.slice('refs/heads/'.length) };
   }
   // A branch with no commit yet has no stash; a list Git cannot give leaves none to protect, as before it was read.
-  const entries = stash.code === 0 ? names(stash.stdout.replaceAll('\n', '\0')).filter(oid => OID.test(oid)).slice(0, MAX_STASH) : [];
-  if (entries.length) Object.assign(current, { stash: entries });
+  const all = stash.code === 0 ? names(stash.stdout.replaceAll('\n', '\0')).filter(oid => OID.test(oid)) : [];
+  if (all.length) Object.assign(current, { stash: all.slice(0, MAX_STASH) }, all.length > MAX_STASH ? { stashTotal: all.length } : {});
+  Object.assign(current, { stashAll: all });
   if (format === 'reftable') {
     const counted = current.head ? await git(core, scope, root, ['rev-list', '--walk-reflogs', '--count', 'HEAD', '--'], 5000) : undefined;
     const log = counted?.code === 0 ? Number(counted.stdout.trim()) : 0;
-    return { ...current, log: Number.isSafeInteger(log) ? log : 0, reftable: true, logPath };
+    return { ...current, stashAll: current.stashAll ?? [], log: Number.isSafeInteger(log) ? log : 0, reftable: true, logPath };
   }
   const handle = await open(logPath, 'r').catch(() => null);
   let log = 0;
   if (handle) try { log = (await handle.stat()).size; } finally { await handle.close(); }
-  return { ...current, log, logPath };
+  return { ...current, stashAll: current.stashAll ?? [], log, logPath };
+}
+
+/**
+ * Whether a stash entry past the ones `before` kept was dropped by `after`. New entries go on top, so the entries
+ * below the oldest kept one that is still there are the unkept ones, minus any dropped.
+ */
+export function droppedUnkept(before: GitHead, after: ReadHead): boolean {
+  const kept = before.stash ?? [];
+  const unkept = (before.stashTotal ?? kept.length) - kept.length;
+  if (!unkept) return false;
+  const survivor = kept.findLastIndex(oid => after.stashAll.includes(oid));
+  if (survivor < 0) return true;
+  return after.stashAll.length - 1 - after.stashAll.indexOf(kept[survivor]!) < unkept;
 }
 
 /** One move of HEAD, and whether it was a commit authored here. */

@@ -554,3 +554,43 @@ test('in a project inside a repository, a pull that changes an ignore file above
   expect(await read('sub/app.ts')).toBe('initial');
   expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 0, refused: 1, refusedPaths: ['local.env'] } });
 });
+
+test('a stash entry older than the ones a head keeps, popped during the turn, leaves the turn without a file rewind', async () => {
+  await writeFile(join(cwd, 'scratch.ts'), 'draft');
+  gitIn(cwd, 'stash', 'push', '--quiet', '--include-untracked');
+  for (let index = 0; index < 64; index += 1) {
+    await writeFile(join(cwd, 'app.ts'), `stash ${index}`);
+    gitIn(cwd, 'stash', 'push', '--quiet');
+  }
+  change = async () => {
+    gitIn(cwd, 'stash', 'pop', '--quiet', 'stash@{64}');
+    await writeFile(join(cwd, 'notes.md'), 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pop the oldest of 65 stashes') });
+  expect(rewound.files?.status).toBe('unavailable');
+  expect(await read('scratch.ts')).toBe('draft');
+});
+
+test('a Git operation that lands while the turn\'s last files are read leaves the turn without a file rewind', async () => {
+  const procs = h.core.procs;
+  const spawn = procs.spawn;
+  let armed = false;
+  procs.spawn = ((scope, command, args, options) => {
+    // A pull the agent left running in the background finishes between the end's reads of HEAD and of the files.
+    if (armed && command === 'git' && args.includes('ls-files')) {
+      armed = false;
+      gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    }
+    return spawn.call(procs, scope, command, args, options);
+  }) as typeof spawn;
+  change = async () => {
+    await writeFile(join(cwd, 'app.ts'), 'agent');
+    armed = true;
+  };
+  let messageId: string;
+  try { messageId = await run('edit while a pull runs in the background'); } finally { procs.spawn = spawn; }
+  const rewound = await client.call('threads.rewind', { threadId, messageId });
+  expect(rewound.files?.status).toBe('unavailable');
+  expect(await read('shared.ts')).toBe('v2');
+  expect(await read('added.ts')).toBe('new');
+});

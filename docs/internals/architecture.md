@@ -334,7 +334,9 @@ sat ignored before the turn, and a rewind would delete it. So is a file that lef
 the listing but is still on disk, which the new rules hide. Each head also keeps
 the stash entries; a file that an entry dropped during the turn (`stash pop`,
 `stash branch`) had put aside, untracked files included, is `mixed`, whether HEAD
-moved or not: it is work from before the turn. Only Git's own reflog actions, before an entry's first `: `,
+moved or not: it is work from before the turn. A head keeps the newest 64 entries; a turn that drops an
+older one gets no file rewind. HEAD is read before and after the turn's last files, and a Git operation
+that lands in between (left running in the background) leaves the turn without a file rewind. Only Git's own reflog actions, before an entry's first `: `,
 open or close a rebase run, never a commit subject that reads like one. No Git read runs
 the repository's signature program (`gpg.program` under `log.showSignature`). A squash merge committed by the agent is the agent's commit:
 nothing records where its content came from. A file that the two commits of
