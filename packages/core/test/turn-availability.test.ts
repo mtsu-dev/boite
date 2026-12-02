@@ -515,6 +515,40 @@ test('a Douane reading only confirms capacity for the selected model and only wh
   } finally { gateway.stop(true); await h.stop(); }
 });
 
+test('a Muse check reads the route a Douane refresh starts serving natively, with that route\'s quota', async () => {
+  let native = false;
+  const reset = new Date(Date.now() + 60_000).toISOString();
+  const gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/muse-code/models') return native ? Response.json({ data: [{ id: 'muse-spark-1.3', metadata: { 'muse-code': { name: 'Muse Spark 1.3' } } }] }) : new Response(null, { status: 404 });
+    if (path === '/muse-code/responses') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+    if (path !== '/v1/quotas') return new Response(null, { status: 404 });
+    return Response.json({ providers: [{ provider: 'meta', display: 'accounts', entries: [{
+      id: 'seat', label: 'Seat', accounts: 1, status: 'ready', windows: [{ id: 'five-hour', used_percent: 100, reset_at: reset }],
+    }] }] });
+  } });
+  const h = await startTestCore();
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const baseUrl = `http://127.0.0.1:${gateway.port}`;
+    await client.call('subscriptionProxy.configure', {
+      subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: `${baseUrl}/v1`, dashboardUrl: `${baseUrl}/admin/#quotas` },
+      key: 'quota-fixture-key',
+    });
+    await h.core.quotas.gateway.read(true);
+    const account = h.core.accounts.add({ providerId: 'muse', label: 'Muse' });
+    // Muse's own CLI reported room while Douane did not serve it.
+    h.core.quotas.observe(account.id, { windows: [{ id: 'five-hour', label: '5 hours', usedPercent: 20, resetsAt: Date.now() + 60_000 }] }, Date.now());
+    const thread = { ...h.core.threads.require(threadId), providerId: 'muse', accountId: account.id, model: 'muse-spark-1.3' };
+    expect(await h.core.threads.limitResumes.hasQuota(thread)).toBe(true);
+    // Douane now serves Muse natively, from a spent Meta pool: the refresh decides the route.
+    native = true;
+    expect(await h.core.threads.limitResumes.hasQuota(thread)).toBe(false);
+    expect(h.core.quotas.gateway.state().nativeMuse).toBe(true);
+  } finally { gateway.stop(true); await h.stop(); }
+});
+
 test('a separate model route needs its own quota reading', async () => {
   const h = await startTestCore();
   try {
@@ -727,25 +761,46 @@ test('a switch keeps the routine that opened the turn and forgets the old reset'
   } finally { restore(); await h.stop(); }
 });
 
-test('a resume refused before admission leaves a later compatible switch eligible', async () => {
-  const h = await startTestCore();
-  const { contexts, restore } = limitedOnce(Date.now() + 60_000);
-  try {
-    const client = await h.connect();
-    const { threadId } = await echoThread(h, client);
-    h.core.providers.require('echo').models.push({ id: 'text-only', name: 'Text only', images: false }, { id: 'alternate-sonnet', name: 'Alternate' });
-    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000));
-    const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
-    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
-    await client.call('threads.update', { threadId, model: 'text-only' });
-    await waitFor(() => retryOf(h, threadId) === null && h.core.threads.resumes.entry(threadId)?.recovery?.detail?.includes('takes no images') === true);
-    expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
-    await client.call('threads.update', { threadId, model: 'alternate-sonnet' });
-    await waitFor(() => contexts.length === 2, 1_000);
-    expect(contexts[1]!.attachments.map(attachment => attachment.name)).toEqual(['chart.png']);
-    expect(h.core.journal.listTurns(threadId)).toHaveLength(2);
-  } finally { restore(); await h.stop(); }
-});
+for (const target of ['model', 'provider'] as const) {
+  test(`a resume refused before admission leaves a later compatible switch eligible (${target} without images)`, async () => {
+    const h = await startTestCore();
+    const { contexts, restore } = limitedOnce(Date.now() + 60_000);
+    const restoreClaude = setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
+      contexts.push(ctx);
+      return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'claude-native', usage: null }) };
+    } });
+    try {
+      const client = await h.connect();
+      const { threadId, accountId } = await echoThread(h, client);
+      h.core.providers.require('echo').models.push({ id: 'text-only', name: 'Text only', images: false }, { id: 'alternate-sonnet', name: 'Alternate' });
+      spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000, h.core.accounts.require(id).providerId));
+      const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
+      await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+      if (target === 'model') await client.call('threads.update', { threadId, model: 'text-only' });
+      else {
+        // Another provider starts a fresh session: the chart reaches it only through the conversation's history.
+        scriptedClaude(h);
+        const claude = h.core.providers.require('claude');
+        claude.capabilities = { ...claude.capabilities, images: false };
+        const seat = h.core.accounts.add({ providerId: 'claude', label: 'Text-only seat' });
+        const dir = h.core.accounts.accountEnv(seat, claude)['CLAUDE_CONFIG_DIR']!;
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-token' } }));
+        h.core.accounts.check(seat.id);
+        const moved = await client.call('threads.update', { threadId, accountId: seat.id });
+        expect([moved.providerId, moved.sessionId]).toEqual(['claude', null]);
+      }
+      await waitFor(() => retryOf(h, threadId) === null && /takes no images|historical images/.test(h.core.threads.resumes.entry(threadId)?.recovery?.detail ?? ''));
+      expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
+      expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)).toBeNull();
+      await client.call('threads.update', { threadId, accountId, model: 'alternate-sonnet' });
+      await waitFor(() => contexts.length === 2, 1_000);
+      expect(contexts[1]!.provider.id).toBe('echo');
+      expect(contexts[1]!.attachments.map(attachment => attachment.name)).toEqual(['chart.png']);
+      expect(h.core.journal.listTurns(threadId)).toHaveLength(2);
+    } finally { restoreClaude(); restore(); await h.stop(); }
+  });
+}
 
 test('a switch planned before a restart checks quota once and sends the request and its image', async () => {
   const h = await startTestCore();

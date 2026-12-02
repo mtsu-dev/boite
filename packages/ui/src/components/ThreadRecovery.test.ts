@@ -98,9 +98,12 @@ test('the core\'s no-quota reason after a switch reads in the user\'s language',
     view = mount(ThreadRecovery, { target: document.body, props: { store } });
     flushSync();
     expect(document.body.textContent).toContain('The selected account or model has no confirmed quota left.');
+    // The selection was read and found spent: its reset is not what is unknown.
+    expect(document.body.textContent).not.toContain('The quota reset time is unknown.');
     await setLocaleSetting('fr');
     flushSync();
     expect(document.body.textContent).toContain('Le compte ou le modèle choisi n’a plus de quota confirmé.');
+    expect(document.body.textContent).not.toContain('L’heure de réinitialisation du quota est inconnue.');
     expect(document.body.textContent).not.toContain(LIMIT_SWITCH_NO_QUOTA);
   } finally { await setLocaleSetting('en'); }
 });

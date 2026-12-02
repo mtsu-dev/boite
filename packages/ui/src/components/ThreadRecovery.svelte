@@ -44,11 +44,13 @@
 {:else if interrupted}
   {@const quota = interrupted.kind === 'usage-limit'}
   {@const reset = interrupted.resetsAt}
+  <!-- The selection was read and found spent: no reset line, its unknown reset would read as the reason. -->
+  {@const spent = interrupted.detail === LIMIT_SWITCH_NO_QUOTA}
   {#snippet resume()}
     <ResumeTurnControls {store} recovery={interrupted!} />
   {/snippet}
   <Notice icon={PauseCircle} testid="thread-interrupted" title={quota ? strings.thread.retryLimitTitle : strings.thread.retryContinueTitle}
-    detail={quota ? reset == null ? strings.thread.resumeUnknownReset : fill(strings.thread.resumeKnownReset, { time: clockTime(reset, Date.now()) })
+    detail={quota ? reset == null ? spent ? undefined : strings.thread.resumeUnknownReset : fill(strings.thread.resumeKnownReset, { time: clockTime(reset, Date.now()) })
       : detail ? undefined : strings.thread.resumeInterruptedBody}
     docked actions={resume}>
     {#if detail}<span class="target"><PrivateText text={detail} /></span>{/if}

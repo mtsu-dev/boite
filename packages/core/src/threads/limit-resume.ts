@@ -14,6 +14,8 @@ export const LIMIT_RESUME = RESUME_TIMING.limit;
 
 /** Two readings of the same window can differ by the second their reset was rounded to. */
 const SAME_WINDOW_MS = 120_000;
+/** A route a gateway refresh keeps changing confirms nothing after this many reads. */
+const ROUTE_READS = 3;
 
 /**
  * Automatic resume after a usage limit (`autoResumeLimitedThreads`, on unless
@@ -82,13 +84,26 @@ export class LimitResumes {
     const provider = this.core.providers.get(thread.providerId);
     if (!provider) return false;
     const model = thread.model ?? defaultModel(provider);
+    // A gateway refresh can start or stop serving Muse natively: the room counts only for the route still in force after the read.
+    for (let attempt = 0; attempt < ROUTE_READS; attempt++) {
+      const served = activeSubscriptionProxy(this.core, provider)?.kind ?? null;
+      const room = await this.#routeHasRoom(thread, provider, model);
+      if ((activeSubscriptionProxy(this.core, provider)?.kind ?? null) === served) return room;
+    }
+    return false;
+  }
+
+  async #routeHasRoom(thread: ThreadSummary, provider: ProviderDescriptor, model: string | null): Promise<boolean> {
     const route = this.#route(provider, model);
     if (route?.kind === 'gateway') {
       const gateway = await this.core.quotas.gateway.read(true);
       return gatewayPoolHasRoom(gateway.status === 'ready' ? matchGatewayProvider(gateway.providers, provider, model) : null, route);
     }
     if (!route) return false;
-    const quota = await this.core.quotas.readCurrent(thread.accountId);
+    const proxy = this.core.settings.get().subscriptionProxy;
+    // Muse's own reading stands only while a Douane in use still does not serve it natively.
+    const refresh = provider.protocol === 'muse' && proxy?.enabled && proxy.kind === 'douane' ? this.core.quotas.gateway.read(true).catch(() => null) : null;
+    const [quota] = await Promise.all([this.core.quotas.readCurrent(thread.accountId), refresh]);
     return quota?.status === 'ready' && limitWindowsHaveRoom(route.windows(quota));
   }
 

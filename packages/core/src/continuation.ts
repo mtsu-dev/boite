@@ -43,6 +43,15 @@ function historyStart(journal: Journal, threadId: string): { after: number; befo
     : { after: rowid, before: message => message.turnId === start.turnId };
 }
 
+/** Whether a fresh session's history of the thread holds an image, as `continuationInput` counts them, read without the images. */
+export function historyHasImages(journal: Journal, threadId: string): boolean {
+  const start = historyStart(journal, threadId);
+  for (const message of journal.walkMessages(threadId, { after: start.after, blobs: false })) {
+    if (!start.before(message) && message.parts.some(part => part.type === 'image')) return true;
+  }
+  return false;
+}
+
 /**
  * A history that leaves whole messages out names the newest of them, at most
  * `OMITTED_IDS` and `OMITTED_NOTE_LIMIT` characters with the command that

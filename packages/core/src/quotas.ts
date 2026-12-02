@@ -153,7 +153,7 @@ export class QuotaStore {
    */
   #lastGood = new Map<string, { value: AccountQuota; identity: string | null }>();
   /** The read in flight per account, with the login it started under: another login never joins it. */
-  #pending = new Map<string, { read: Promise<AccountQuota>; epoch: number; identity: string | null }>();
+  #pending = new Map<string, { read: Promise<AccountQuota>; epoch: number; identity: string | null; accountGeneration: number }>();
   /** Bumped by an invalidation of every account; `accountGenerations` by one of a single account. */
   #generation = 0;
   #accountGenerations = new Map<string, number>();
@@ -363,10 +363,11 @@ export class QuotaStore {
     const inErrorBackoff = cached !== undefined && cached.value.status !== 'ready' && Date.now() < cached.retryAt;
     if (cached && (inErrorBackoff || (!bypassFreshCache && (inReadyDebounce || (!refresh && Date.now() - (cached.value.checkedAt ?? 0) < CACHE_MS))))) return cached.value;
     const epoch = this.#epochs.get(account.id) ?? 0;
-    const existing = this.#pending.get(account.id);
-    if (existing?.epoch === epoch && existing.identity === account.identity) return this.#settled(account, existing.read);
-    const generation = this.#generation;
     const accountGeneration = this.#accountGenerations.get(account.id) ?? 0;
+    const existing = this.#pending.get(account.id);
+    // A reconnect keeps the identity but may change the credentials: a read begun before it is not joined.
+    if (existing?.epoch === epoch && existing.identity === account.identity && existing.accountGeneration === accountGeneration) return this.#settled(account, existing.read);
+    const generation = this.#generation;
     const running = (async () => {
       let value: AccountQuota;
       const startedAt = Date.now();
@@ -375,7 +376,8 @@ export class QuotaStore {
         const reading = Array.isArray(raw) ? { windows: raw } : raw;
         if (!hasQuota(reading)) throw new Error('No subscription usage limits were returned. Retrying in five minutes.');
         value = { ...base, ...reading, status: 'ready', checkedAt: Date.now(), error: null };
-        if (epoch === (this.#epochs.get(account.id) ?? 0)) {
+        // A read that an account update overtook is not the fallback: a later read may already hold the new credentials'.
+        if (epoch === (this.#epochs.get(account.id) ?? 0) && accountGeneration === (this.#accountGenerations.get(account.id) ?? 0)) {
           this.#lastGood.set(account.id, { value, identity: account.identity });
           // Still switched on and still this login: the reading is the account's, taken when the read began.
           if (generation === this.#generation && accountGeneration === (this.#accountGenerations.get(account.id) ?? 0) && this.#base(account).status === 'unavailable') {
@@ -390,24 +392,26 @@ export class QuotaStore {
       if (generation === this.#generation && accountGeneration === (this.#accountGenerations.get(account.id) ?? 0) && epoch === (this.#epochs.get(account.id) ?? 0)) this.#cache.set(account.id, value.status === 'ready' ? { value, retryAt: Date.now() + 10_000, readAt: value.checkedAt! } : { value, retryAt: Date.now() + RETRY_MS });
       return value;
     })();
-    const pending = { read: running, epoch, identity: account.identity };
+    const pending = { read: running, epoch, identity: account.identity, accountGeneration };
     this.#pending.set(account.id, pending);
     try { return await this.#settled(account, running); } finally { if (this.#pending.get(account.id) === pending) this.#pending.delete(account.id); }
   }
   /**
    * A fresh reading that belongs to the login the account has when it lands.
-   * A read that a sign-in as someone else overtook is read once more while the
-   * account can still be read; an observation older than `CACHE_MS` proves nothing.
+   * A read that a sign-in as someone else, or any account update such as a
+   * reconnect, overtook is read once more while the account can still be read; an observation older than `CACHE_MS` proves nothing.
    */
   async readCurrent(accountId: string): Promise<AccountQuota | null> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const before = this.#core.journal.getAccount(accountId);
       if (before === null) return null;
       const epoch = this.#epochs.get(accountId);
+      // A reconnect under the same identity bumps the account's generation: the credentials may be new.
+      const generation = this.#accountGenerations.get(accountId);
       const quota = await this.readAccount(accountId, true, true);
       const after = this.#core.journal.getAccount(accountId);
       if (after === null || quota === null) return null;
-      if (after.identity !== before.identity || this.#epochs.get(accountId) !== epoch) continue;
+      if (after.identity !== before.identity || this.#epochs.get(accountId) !== epoch || this.#accountGenerations.get(accountId) !== generation) continue;
       if (quota.source === 'observation' && Date.now() - (quota.checkedAt ?? 0) >= CACHE_MS) return null;
       return quota;
     }
