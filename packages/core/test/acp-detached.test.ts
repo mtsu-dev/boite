@@ -70,6 +70,18 @@ describe('detached children', () => {
     expect(crowded).toMatchObject({ launched: 64, ended: 64, allEnded: false });
   });
 
+  test('a swarm roster the read cannot parse may hide a parked worker, so it proves nothing ended', async () => {
+    const root = home();
+    child(root, 'session', 'reader', 'call', 2_000);
+    write(root, 'session', ['messages', 'report.json'], { sender: 'reader', priority: 'MESSAGE_PRIORITY_HIGH' });
+    const roster = { members: { 'reader-1': { conversation_id: 'reader', phase: 'RUNNING', desired_state: 'RUNNING', wake_mode: 'mentions' } } };
+    write(root, 'session', ['swarm', 'members.json'], roster);
+    expect(await readDetachedWork(root, 'session', new Set(['call']))).toMatchObject({ launched: 1, ended: 0, allEnded: false });
+    // Caught mid-write, the roster no longer says the reader is parked.
+    write(root, 'session', ['swarm', 'members.json'], JSON.stringify(roster).slice(0, 40));
+    expect(await readDetachedWork(root, 'session', new Set(['call']))).toMatchObject({ launched: 1, allEnded: false });
+  });
+
   test('an unreadable read receipt proves no report is unread', async () => {
     const root = home();
     write(root, 'session', ['messages', 'report.json'], { id: 'report', sender: 'worker', priority: 'MESSAGE_PRIORITY_HIGH' });
