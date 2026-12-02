@@ -32,7 +32,8 @@ function versionRefusal(fd: number, exitCode: number, stderr: string): 'os' | 'o
 
 /**
  * Runs in front of the recipient, wherever the launcher put it: it moves to the
- * recipient's folder, says it is ready, and waits for the core's `go <nonce>` on
+ * recipient's folder, says it is ready and names the BoiteOS thread it landed
+ * in (empty on the host), and waits for the core's `go <nonce>` on
  * stdin before it becomes the recipient. A launch that fails before the ready
  * line gets nothing on stdin. When exec fails after the go (a program that is
  * not there, a script whose interpreter is missing), the EXIT trap names the
@@ -43,7 +44,7 @@ function versionRefusal(fd: number, exitCode: number, stderr: string): 'os' | 'o
 const SECRET_PIPE_GATE = 'boite-secret-pipe';
 const GATE = `cd -- "$1" || exit 127
 shift
-printf '${SECRET_PIPE_GATE} ready\\n'
+printf '${SECRET_PIPE_GATE} ready %s\\n' "\${BOITEOS_THREAD:-}"
 IFS= read -r go || exit 126
 case "$go" in 'go '?*) nonce=\${go#go } ;; *) exit 126 ;; esac
 trap 'printf "${SECRET_PIPE_GATE} %s unstarted\\n" "$nonce"' EXIT
@@ -61,10 +62,12 @@ export function linuxSecretPipeRecipient(command: string, args: string[], caller
   const recipient = ['/bin/sh', '-c', GATE, 'secret-pipe', cwd, command, ...args];
   // Both routes launch from the conversation's folder, where the conversation's
   // own agent starts, so osd lands the recipient wherever it landed that agent:
-  // the same thread sandbox, or the host for a project the host runs. The plain
-  // route has no other check: a launch from a subfolder could land in a nested
-  // project or worktree instead.
-  if (plainExec) return { command: '/usr/bin/os', args: ['agent', 'exec', '--', ...recipient], env, cwd: threadCwd, gate: SECRET_PIPE_GATE };
+  // the same thread sandbox, or the host for a project the host runs. A launch
+  // from a subfolder could land in a nested project or worktree instead.
+  // The plain route cannot tell a configured host project from a folder osd
+  // sends to the host because it is in no project (`agents.outside_projects host`):
+  // there the gate must name a thread.
+  if (plainExec) return { command: '/usr/bin/os', args: ['agent', 'exec', '--', ...recipient], env, cwd: threadCwd, gate: SECRET_PIPE_GATE, needsThread: true };
   return {
     command: '/usr/bin/os',
     cwd: threadCwd,

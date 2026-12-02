@@ -189,11 +189,14 @@ export interface ProcessPlatform {
     /** A refusal from this component left the value undelivered and the next route avoids it: run the use again once. */
     retryOn?: 'os' | 'osd';
     /**
-     * The recipient starts behind a gate that prints `<gate> ready` as its first
-     * stdout line, then waits for `go <nonce>` on stdin; an exec that fails after
-     * it prints only `<gate> <nonce> unstarted` (linux-secret-pipe.ts).
+     * The recipient starts behind a gate that prints `<gate> ready <thread>` (an
+     * empty thread on the host) as its first stdout line, then waits for
+     * `go <nonce>` on stdin; an exec that fails after it prints only
+     * `<gate> <nonce> unstarted` (linux-secret-pipe.ts).
      */
     gate?: string;
+    /** The launcher cannot confirm a host landing is allowed: the gate must name a thread, or nothing is sent. */
+    needsThread?: boolean;
   };
   serverUpdates?: ServerUpdatePlatform;
   /** Mounts of other processes still on the data directory moved aside or deleted; Linux only (`linux-mounts.ts`). */

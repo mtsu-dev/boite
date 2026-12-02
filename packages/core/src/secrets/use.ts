@@ -257,12 +257,14 @@ export async function execSecret(
     const stderrRead = capped(spawned.proc.stderr);
     let stdoutStream: ReadableStream<Uint8Array> = spawned.proc.stdout;
     // Behind a gate, nothing goes on stdin before the launcher has started it.
-    let gate: 'open' | 'unstarted' = 'open';
+    let gate: 'open' | 'host' | 'unstarted' = 'open';
     const nonce = recipient?.gate ? randomBytes(16).toString('hex') : '';
     if (recipient?.gate) {
       const first = await firstLine(spawned.proc.stdout);
       stdoutStream = first.rest;
-      if (first.line !== `${recipient.gate} ready`) gate = 'unstarted';
+      const word = `${recipient.gate} ready `;
+      const landed = first.line?.startsWith(word) ? first.line.slice(word.length) : null;
+      gate = landed === null ? 'unstarted' : landed === '' && recipient.needsThread ? 'host' : 'open';
     }
     // A ref revoked or expired while the launcher started keeps its value.
     let stale: unknown;
@@ -301,6 +303,9 @@ export async function execSecret(
       retry = true;
     } else {
       if (stale !== undefined) throw stale;
+      if (gate === 'host') {
+        throw refused(`cwd: this BoiteOS os cannot confirm that the host may run this recipient (${use.threadCwd} is in no project's thread here); update BoiteOS or add the project (os project add) and retry. The ref was not used`, { field: 'cwd', expected: 'a folder BoiteOS maps to this conversation\'s thread' });
+      }
       if (gate === 'unstarted') {
         if (delivery) delivery.delivered = false;
         const why = timedOut ? 'timed out' : exitCode === null ? 'was stopped' : `exited with code ${exitCode}`;

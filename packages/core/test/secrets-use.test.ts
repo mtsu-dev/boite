@@ -68,6 +68,8 @@ test.skipIf(process.platform !== 'linux')('a BoiteOS os without the report flag 
   writeFileSync(launcher, `
     const args = process.argv.slice(2);
     require('node:fs').appendFileSync(${JSON.stringify(join(h.dataDir, 'launches'))}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');
+    // \`report\`: an up-to-date os, which takes the report flag and has osd check the route.
+    if (args[2] === '--secret-pipe-report' && require('node:fs').existsSync(${JSON.stringify(join(h.dataDir, 'report'))})) args.splice(2, 2);
     if (args[0] !== 'agent' || args[1] !== 'exec' || args[2] !== '--') {
       console.error('error: os agent exec: usage: os agent exec -- <program> <args...>; next: os agent exec -- <program> <args...>');
       process.exit(125);
@@ -79,7 +81,10 @@ test.skipIf(process.platform !== 'linux')('a BoiteOS os without the report flag 
       fs.writeFileSync(at('launched'), '');
       while (!fs.existsSync(at('resume'))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
-    const run = require('node:child_process').spawnSync(args[3], args.slice(4), { stdio: 'inherit' });
+    // \`host-landing\`: osd runs the launch on the host, where no thread is named.
+    const env = { ...process.env };
+    if (fs.existsSync(at('host-landing'))) delete env.BOITEOS_THREAD; else env.BOITEOS_THREAD = 'repo';
+    const run = require('node:child_process').spawnSync(args[3], args.slice(4), { stdio: 'inherit', env });
     process.exit(run.status ?? 1);
   `);
   const realRoute = h.core.procs.platform.secretPipeRecipient!;
@@ -112,6 +117,17 @@ test.skipIf(process.platform !== 'linux')('a BoiteOS os without the report flag 
     writeFileSync(join(root, 'broken.sh'), '#!/no/such/interpreter\n', { mode: 0o755 });
     expect(await thrown(owner.call('secrets.use', { threadId, ref: once, use: { action: 'pipe', command: './broken.sh', args: [], cwd: root } }))).toThrow('never started');
     rmSync(join(root, 'received'));
+    // On the plain route a host landing may be a folder in no project: nothing is sent.
+    writeFileSync(join(h.dataDir, 'host-landing'), '');
+    expect(await thrown(owner.call('secrets.use', { threadId, ref: once, use: { action: 'pipe', command: bun, args: recipient, cwd: root } }))).toThrow('cannot confirm that the host');
+    expect(existsSync(join(root, 'received'))).toBe(false);
+    // Through the report flag osd checked the route, so a host project gets the value.
+    forgetSecretPipeLauncher();
+    writeFileSync(join(h.dataDir, 'report'), '');
+    expect(await owner.call('secrets.use', { threadId, ref, use: { action: 'pipe', command: bun, args: recipient, cwd: root } })).toMatchObject({ exitCode: 0 });
+    expect(Number(readFileSync(join(root, 'received'), 'utf8'))).toBe(value.length);
+    rmSync(join(root, 'received'));
+    rmSync(join(h.dataDir, 'host-landing'));
     // A ref revoked while the launcher starts the thread is not handed over once it has.
     writeFileSync(join(h.dataDir, 'pause'), '');
     const held = owner.call('secrets.use', { threadId, ref: once, use: { action: 'pipe', command: bun, args: recipient, cwd: root } });
