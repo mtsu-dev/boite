@@ -213,7 +213,7 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
     print([...lines, ...(result.matches.some(match => inactiveContact(match, now)) ? [INACTIVE_CONTACT_WARNING] : []), ...result.unavailable.map(name => `unavailable: ${name}`)], result);
   } else if (action === 'read') {
     // As typed: a leading @ names this machine's thread (`resolveAgent`), and the next page's command keeps it.
-    const typed = want(1, 'a thread from boite threads');
+    const typed = want(1, "a thread from boite threads; quote an @ address ('@thr_x'), a bare @word is dropped by PowerShell");
     // Its own id needs no directory: the history a fresh session carries points at its own tool output.
     const { to, self } = threadArgument(typed) === threadId ? await view().then(({ self }) => ({ to: self, self })) : await resolve(typed, false);
     if (options.offset !== undefined && options.entry === undefined) throw new AgentsUsage('threads read --offset goes with --entry <id>');

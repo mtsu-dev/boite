@@ -3,6 +3,7 @@ import { COORDINATION_RECENT_COMPLETION_MS, type AgentContact } from '@boite/con
 import { agentsCommand, askArgs, contactLine, resolveAgent, threadArgument } from '../src/agents-cli.ts';
 import type { CoreClient } from '../src/client.ts';
 import { parse } from '../src/cli-args.ts';
+import { coordinationGuide } from '../src/coordination-letter.ts';
 
 const now = 1_800_000_000_000;
 const contact: AgentContact = { coreId: 'here', threadId: 'thread', title: 'Worker', machine: 'Test machine', resources: '', status: 'idle', mode: 'brief', activeAt: now };
@@ -93,4 +94,10 @@ test('threads read of an @ address asks the core for this machine\'s thread with
   await agentsCommand(client, 'thr_reader', ['read', '@thr_0123456789ab'], { wait: false }, lines => printed.push(...lines));
   expect(asked).toEqual([{ coreId: core, threadId: 'thr_0123456789ab' }]);
   expect(printed.join('\n')).toContain("boite threads read '@thr_0123456789ab' --entry e1 --offset 4");
+});
+
+test('a mention is read with its @ address quoted: PowerShell drops a bare @word, so the guide and the usage say to quote it', async () => {
+  expect(coordinationGuide(false)).toContain("`boite threads read '@thread-id'`");
+  const client = { call: async () => { throw new Error('no call expected'); } } as unknown as CoreClient;
+  expect(await agentsCommand(client, 'thr_self', ['read'], { wait: false }, () => {}).then(() => '', (error: Error) => error.message)).toContain("quote an @ address ('@thr_x')");
 });

@@ -10,7 +10,7 @@ import { PeerRefusal } from '../coordination-wire.ts';
 import { invalidParams, refused, RpcFailure } from '../errors.ts';
 import { assertSearchActive, waitForSearch } from '../journal-reads.ts';
 import { SharedProjectJournal, fingerprint } from './project-journal.ts';
-import { accessRecord, initialAccess, offeredProject, projectRef, sameProject, sourceActor, threadRef, projectAddress } from './project-policy.ts';
+import { accessRecord, initialAccess, offeredProject, projectRef, sameProject, sourceActor, threadRef, projectAddress, NOT_SHARED } from './project-policy.ts';
 import { SharedProjectSubscriptions } from './project-subscriptions.ts';
 import { projectContact, checkProjectRoute, projectRoute } from './project-relay.ts';
 import { redactSharedText, redactSharedContact } from './file-policy.ts';
@@ -381,11 +381,19 @@ export class SharedProjects {
   localThreads(ctx: SharedPeerContext): SharedProjectThread[] {
     this.assertActive(this.require(ctx.shared.id));
     return this.core.journal.listThreads(ctx.local.projectId).filter(t => !t.archived && this.core.coordination.config(t.id).mode !== 'off' && this.core.coordination.config(t.id).remote)
-      .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 100).map(t => {
-        const ref = { project: ctx.local, threadId: t.id, address: projectAddress(ctx.local, t.id) };
-        const agent = { ...redactSharedContact(this.core.coordination.describe(t.id)), ...ref.address, sharedThread: ref, machine: contactFace(this.core) };
-        return { ref, agent, machine: agent.machine, readThreads: sameProject(ctx.source.project, ctx.local) || this.core.contacts.mayRead(ctx.peerId, t.id) };
-      });
+      .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 100).map(t => this.#entry(ctx, t.id));
+  }
+  #entry(ctx: SharedPeerContext, threadId: string, finished = false): SharedProjectThread {
+    const ref = { project: ctx.local, threadId, address: projectAddress(ctx.local, threadId) };
+    const agent = { ...redactSharedContact(this.core.coordination.describe(threadId, finished)), ...ref.address, sharedThread: ref, machine: contactFace(this.core) };
+    return { ref, agent, machine: agent.machine, readThreads: sameProject(ctx.source.project, ctx.local) || this.core.contacts.mayRead(ctx.peerId, threadId) };
+  }
+  /** A thread of the shared project by its id, under the list's settings: finished or past the list's 100, a mention still names it. */
+  #localThread(ctx: SharedPeerContext, threadId: string): SharedProjectThread | undefined {
+    this.assertActive(this.require(ctx.shared.id));
+    const t = this.core.journal.getThread(threadId);
+    const config = t?.projectId === ctx.local.projectId ? this.core.coordination.config(threadId) : undefined;
+    return config && config.mode !== 'off' && config.remote ? this.#entry(ctx, threadId, true) : undefined;
   }
   #remoteThreads(ctx: SharedPeerContext, value: unknown): SharedProjectThread[] {
     if (!Array.isArray(value) || value.length > 100) throw invalidParams('threads: expected up to 100 descriptors');
@@ -453,8 +461,8 @@ export class SharedProjects {
   #localRead(ctx: SharedPeerContext, p: SharedProjectPeerMethods['read']['params']): AgentTranscript {
     const target = threadRef(p?.target);
     if (!sameProject(target.project, ctx.local)) throw refused('target.project: expected the associated destination endpoint');
-    const entry = this.localThreads(ctx).find(t => t.ref.threadId === target.threadId);
-    if (!entry) throw refused('target.threadId: expected an available thread of this shared project');
+    const entry = this.#localThread(ctx, target.threadId);
+    if (!entry) throw refused(`target.threadId: ${NOT_SHARED}`);
     if (!entry.readThreads) throw refused('target.threadId: destination project requires readThreads');
     return readTranscript(this.core.journal.db, target.threadId, entry.agent, transcriptQuery(p), id => this.core.journal.streamingMessage(id), redactSharedText);
   }

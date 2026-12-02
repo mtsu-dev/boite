@@ -278,7 +278,7 @@ export class Coordination {
     };
   }
   /** This thread as the directory lists it: what a contact request names as its sender. */
-  describe(threadId: string): AgentContact { return this.#contact(threadId); }
+  describe(threadId: string, finished = false): AgentContact { return this.#contact(threadId, false, finished); }
   /**
    * What a contact's agents see: the threads of the projects opened to it,
    * each still under its own settings (on, and open to other machines).
