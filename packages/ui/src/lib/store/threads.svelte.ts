@@ -510,7 +510,7 @@ export class Threads {
     this.#show({ ...row, messages: [], turns: [], commands: [], messagesBefore: null }, navigate);
   }
   restoreStartup(threadId: ThreadId, page?: Thread): boolean {
-    const row = this.rowOf(threadId);
+    const row = this.rowOf(threadId) ?? (page && this.ctx.store.startupHistory.find(row => row.id === threadId));
     if (!row || row.incognito || row.incognitoParent || this.pageOf(row) !== 'chat') return false;
     if (page) {
       this.#unloaded.delete(threadId);

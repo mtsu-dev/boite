@@ -8,6 +8,20 @@ import { ensureProductionUi } from './lib/prod-ui.ts';
 
 const message = '[data-testid="timeline"] [data-testid="message"]';
 const ready = "performance.getEntriesByName('boite:ready').length > 0";
+const storedTranscript = (id: string) => `new Promise(resolve => {
+  const request = indexedDB.open('boite-thread-snapshots-v1');
+  request.onerror = () => resolve(false);
+  request.onsuccess = () => {
+    const db = request.result;
+    if (!db.objectStoreNames.contains('meta')) { db.close(); resolve(false); return; }
+    const keys = db.transaction('meta').objectStore('meta').getAllKeys();
+    keys.onerror = () => { db.close(); resolve(false); };
+    keys.onsuccess = () => {
+      db.close();
+      resolve(keys.result.some(([, key]) => key.startsWith('transcript:') && key.endsWith(${JSON.stringify(':' + id)})));
+    };
+  };
+})`;
 /** Each list row on screen, by thread: its height. */
 const rowHeights = (phone: boolean) => `Object.fromEntries([...document.querySelectorAll('${phone ? '[data-testid^="mobile-thread-"]' : '[data-testid="thread-row"]'}[data-preload-thread]')]
   .filter(row => row.checkVisibility()).map(row => [row.dataset.preloadThread, row.getBoundingClientRect().height]))`;
@@ -19,9 +33,19 @@ test.each([false, true])('a returning window draws its list and conversation bef
   const active = phone ? `[data-testid="mobile-thread-${long}"]` : `[data-testid="thread-row"][data-thread-id="${long}"]`;
   const row = `document.querySelector('${active}')`;
   const archived = `[data-testid="done-thread"][data-thread-id="${short}"]`;
+  const archivePrompt = 'Keep the workshop notes for next week';
+  const archivedMessage = `[...document.querySelectorAll('${message}')].some(row => row.textContent.includes(${JSON.stringify(archivePrompt)}))`;
   const rpc = await connect(core.url, core.token, { client: { name: 'fixture', version: '0' } });
   try {
     await rpc.call('threads.pin', { threadId: long, pinned: true });
+    if (phone) {
+      await rpc.call('threads.subscribe', { threadId: short });
+      const finished = rpc.next('turn.finished', turn => turn.threadId === short);
+      void finished.catch(() => undefined);
+      await rpc.call('turns.start', { threadId: short, prompt: archivePrompt });
+      expect((await finished).status).toBe('done');
+      await rpc.call('threads.update', { threadId: short, title: 'A short one' });
+    }
     await rpc.call('threads.archive', { threadId: short, archived: true });
     if (phone) await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await page.navigate(phone ? await mintPairing(core) : pairingUrlOf(core));
@@ -29,22 +53,21 @@ test.each([false, true])('a returning window draws its list and conversation bef
     await page.waitFor(row);
     await page.click('[data-testid="project-archived-toggle"]');
     await page.waitFor(`document.querySelector('${archived}')`);
+    if (phone) {
+      await page.click(`${archived} [data-testid="done-thread-open"]`);
+      await page.waitFor(archivedMessage);
+      await page.waitFor(storedTranscript(short), 10_000);
+      // Reopen from a link: switching directly away from an archive drops its saved transcript.
+      await page.navigate(`${core.url}/?thread=${encodeURIComponent(long)}`);
+      await page.waitFor(ready);
+      await page.waitFor(`document.querySelector('${message}')`);
+      await toMobileList(page);
+      await page.waitFor(screensSettled);
+      await page.waitFor(`document.querySelector('${archived}')`);
+    }
     await page.click(active);
     await page.waitFor(`document.querySelector('${message}')`);
-    await page.waitFor(`new Promise(resolve => {
-      const request = indexedDB.open('boite-thread-snapshots-v1');
-      request.onerror = () => resolve(false);
-      request.onsuccess = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains('meta')) { db.close(); resolve(false); return; }
-        const keys = db.transaction('meta').objectStore('meta').getAllKeys();
-        keys.onerror = () => { db.close(); resolve(false); };
-        keys.onsuccess = () => {
-          db.close();
-          resolve(keys.result.some(([, key]) => key.startsWith('transcript:') && key.endsWith(':${long}')));
-        };
-      };
-    })`, 10_000);
+    await page.waitFor(storedTranscript(long), 10_000);
     await page.navigate('about:blank');
     await rpc.call('threads.update', { threadId: long, title: 'Updated conversation' });
 
@@ -82,6 +105,7 @@ test.each([false, true])('a returning window draws its list and conversation bef
       await page.evaluate(`window.heldHeights = ${rowHeights(true)}`);
       await page.click(`${archived} [data-testid="done-thread-open"]`);
       await page.waitFor(`document.querySelector('[data-testid="thread-title"]')?.textContent.includes('A short one')`);
+      await page.waitFor(archivedMessage, 3000);
       await toMobileList(page);
       await page.waitFor(screensSettled);
       await page.click(active);

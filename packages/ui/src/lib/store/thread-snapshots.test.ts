@@ -733,15 +733,19 @@ test('a project folded while hello is held stays folded across it', async () => 
   expect(store.isCollapsed(project.id)).toBe(true);
 });
 
-test('selecting a cached row before hello reads its saved transcript', async () => {
-  const { snapshots, backend, endpoint, scope, write, store } = await returning();
+test.each(['active', 'archived'] as const)('selecting a cached %s row before hello reads its saved transcript', async (kind) => {
+  const { snapshots, backend, endpoint, scope, threads, write, store } = await returning();
   const threadId = 't-descriptors';
   const machine = backend.core!.coreId!;
+  if (kind === 'archived') await backend.call('threads.archive', { threadId, archived: true });
   const thread = await backend.call('threads.get', { threadId });
   const key = transcriptKey(threadId, scope);
   expect(await snapshots.writePrepared(machine, key, snapshots.mark(machine, key, endpoint.url),
     new TextEncoder().encode(JSON.stringify({ thread, after: null })), () => true)).toBe(true);
-  await write({});
+  await write(kind === 'active' ? {} : {
+    threads: threads.filter(row => row.id !== threadId),
+    history: [{ ...threads.find(row => row.id === threadId)!, archived: true }],
+  });
 
   let hello = false;
   stubSocket(backend, method => method === 'hello' && !hello);
@@ -750,6 +754,7 @@ test('selecting a cached row before hello reads its saved transcript', async () 
     await vi.waitFor(() => expect(store.startupListPainted).toBe(true));
     await store.open(threadId);
     await vi.waitFor(() => expect(store.openThread?.messages.map(message => message.id)).toEqual(thread.messages.map(message => message.id)));
+    expect(store.openThread?.archived).toBe(kind === 'archived');
   } finally {
     hello = true;
     await boot;
