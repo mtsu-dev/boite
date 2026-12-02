@@ -1030,6 +1030,47 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
   }));
 
+  it('keeps a route a later admission opened, while a roster lagging behind it holds the older one dropped at its own address', async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    const own = [DIRECT, 'http://192.168.1.20:1'];
+    // a has not heard of the return; c lists the admission the carried route was made for.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', own, 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', own, 2), core('c', ['http://10.0.0.7:1'])]) });
+    const carried = { ...machine(RELAY, { group: group('b', members) }, { coreId: 'b' }), epoch: 2 };
+    const { stub, workspace: ws } = workspace([a, c, carried]);
+    await new GroupLinks(ws, { reach: async () => null, secure: () => false }).reconcile();
+    await settle();
+    expect(stub.remove).not.toHaveBeenCalled();
+    expect(stub.machines).toContain(carried);
+  });
+
+  it('asks no ticket of a member whose roster still lists the admission dropped at its own address, whichever roster comes first', () => race(async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    // c lists the machine's return; a, the one that carries the race here, has not heard of it.
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', [DIRECT], 2), core('c', ['http://10.0.0.7:1'])]) });
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const { workspace: ws, added } = workspace([c, a]);
+    const { reach } = racing({ direct: [null, null], relay: [50, RELAY] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reach.mock.calls.map(([addresses]) => addresses)).toEqual([[DIRECT], ['http://10.0.0.7:1/group/relay/b']]);
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+    expect(added).toEqual([]);
+  }));
+
+  it('at start, forgets a key a member carried for an admission dropped at one of its own addresses', async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    // A real core id: a relay address names the machine by its 64-character fingerprint.
+    const pc = 'f'.repeat(64);
+    const anchor: Endpoint = { url: 'http://10.0.0.1:1', token: 'a-key' };
+    const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
+    const entry = (epoch: number) => ({ url: groupRelayUrl(anchor.url, pc), label: 'PC', token: 'key', paired: true, coreId: pc, groupId: 'grp', epoch });
+    const links = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!, core(pc, [DIRECT], 2)]) });
+    expect(await links.vet([entry(1)], [anchor])).toEqual([]);
+    // One the later admission let in stands.
+    expect(await links.vet([entry(2)], [anchor])).toEqual([entry(2)]);
+  });
+
   it('spends the device key only on the route that won', () => race(async () => {
     const [selfA, selfB] = ['a'.repeat(64), 'b'.repeat(64)];
     const anchor = 'http://10.0.0.1:1';

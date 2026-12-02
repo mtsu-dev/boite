@@ -252,9 +252,12 @@ export class GroupLinks {
       if (voices.length === 0) return true;
       // A machine reached through a member stands while the group lists it: the member, not the address, is what the key went through.
       const relayed = parseGroupRelayUrl(entry.url) !== null;
+      // Through a member, the admission the key was for must not be marked at an address of its own: the member may dial that one.
       const stands = voices.every((voice) => {
         const core = voice.cores.find((listed) => listed.coreId === entry.coreId);
-        return core !== undefined && (relayed || usableAddresses(core.addresses, this.#secure()).includes(entry.url));
+        return core !== undefined && (relayed
+          ? core.addresses.every((address) => this.#open(address, entry.epoch ?? Number.MAX_SAFE_INTEGER))
+          : usableAddresses(core.addresses, this.#secure()).includes(entry.url));
       });
       // Forgotten only while it is still the group's entry: the owner may have paired that machine by hand meanwhile.
       // No longer listed, the machine was dropped and its address is marked; listed elsewhere, it only moved.
@@ -435,19 +438,23 @@ export class GroupLinks {
         // An address the group dropped that machine at is not dialled on the word of a member still listing
         // the admission that was dropped: a later admission, the machine having come back, opens it again, as does that hold.
         const addresses = this.#agreed(core.coreId, group.id, anchors).filter((address) => this.#open(address, core.epoch));
-        // Marked at one of its addresses, that admission was dropped: no member carries a key to it, since the
-        // one it dials may be that very address. Nothing left to try, it is let go as a dropped machine is.
-        const marked = this.#marked(core, group.id, anchors);
-        if (marked) {
-          // Held through a member, or anywhere else but an address still open, it goes too: its key was for that
-          // admission. One a later admission let in stays, a roster lagging behind its return listing the older one.
-          for (const held of [...this.workspace.machines]) {
-            if (held.coreId !== core.coreId || held.groupId !== group.id || addresses.includes(held.id)) continue;
-            if (held.epoch === undefined || held.epoch <= core.epoch) await this.#drop(held, false);
-          }
-          if (addresses.length === 0) continue;
+        // Held through a member, or anywhere else but an address still open, for an admission dropped at one of its
+        // addresses: it goes, its key was for that admission. One a later admission let in stays.
+        for (const held of [...this.workspace.machines]) {
+          if (held.coreId !== core.coreId || held.groupId !== group.id || addresses.includes(held.id)) continue;
+          if (this.#marked(core, held.epoch ?? Number.MAX_SAFE_INTEGER)) await this.#drop(held, false);
         }
-        wanted.set(core.coreId, { core, via, addresses, relays: marked ? [] : this.#relays(core.coreId, group.id, anchors) });
+        // A member whose roster lists an admission dropped at one of its addresses carries nothing new: the address it
+        // dials may be that very one. A route where an entry still sits stands, its admission having passed the line above.
+        const listing = anchors.filter((machine) => machine.store.group?.id === group.id);
+        const relays = this.#relays(core.coreId, group.id, anchors).filter((url) => {
+          const carrier = listing.find((machine) => groupRelayUrl(machine.store.endpointUrl ?? '', core.coreId) === url);
+          return (carrier !== undefined && !this.#stale(carrier, core.coreId))
+            || this.workspace.machines.some((held) => held.id === url && held.coreId === core.coreId);
+        });
+        // Nothing left to try for an admission dropped that way: it is let go as a dropped machine is, with nothing shown.
+        if (addresses.length === 0 && relays.length === 0 && listing.some((machine) => this.#stale(machine, core.coreId))) continue;
+        wanted.set(core.coreId, { core, via, addresses, relays });
       }
     }
 
@@ -561,14 +568,19 @@ export class GroupLinks {
   }
 
   /**
-   * Whether another window recorded the group dropping this admission of the member at an address a hand-paired
-   * machine lists for it, or at a route through one of them. Each mark ends past its hold, as `#open` reads it.
+   * Whether another window recorded the group dropping admission `epoch` of the member listed as `listed`, at one of
+   * the addresses listed with it or at a route to it through a hand-paired machine. Each mark ends past its hold, as `#open` reads it.
    */
-  #marked(core: GroupCore, groupId: string, anchors: readonly Machine[]): boolean {
-    const listing = anchors.filter((machine) => machine.store.group?.id === groupId);
-    const addresses = listing.flatMap((machine) => machine.store.group!.cores.find((listed) => listed.coreId === core.coreId)?.addresses ?? []);
-    const routes = listing.flatMap((machine) => (machine.store.endpointUrl === null ? [] : [groupRelayUrl(machine.store.endpointUrl, core.coreId)]));
-    return [...new Set([...addresses, ...routes])].some((address) => !this.#open(address, core.epoch));
+  #marked(listed: GroupCore, epoch = listed.epoch): boolean {
+    const routes = this.workspace.machines.flatMap((machine) => (machine.coreId === undefined && machine.store.endpointUrl !== null
+      ? [groupRelayUrl(machine.store.endpointUrl, listed.coreId)] : []));
+    return [...new Set([...listed.addresses, ...routes])].some((address) => !this.#open(address, epoch));
+  }
+
+  /** Whether this machine lists the member at an admission dropped at one of its addresses: a carrier that has not caught up. */
+  #stale(machine: Machine, coreId: string): boolean {
+    const listed = machine.store.group?.cores.find((core) => core.coreId === coreId);
+    return listed !== undefined && this.#marked(listed);
   }
 
   /**
@@ -754,7 +766,7 @@ export class GroupLinks {
         // Another window may also have heard the group drop the member, or this address of it, as `reconcile` reads it.
         const gone = (): boolean => (relay === null
           ? !this.#allowed(coreId, groupId).includes(url)
-          : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url) || this.#marked(core, groupId, this.#anchors(groupId)))
+          : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url) || this.#stale(via, coreId))
           || (isMemberDropped(groupId, coreId, core.epoch) && !this.#outlived(memberDroppedAt(groupId, coreId)))
           || (relay === null && !this.#open(url, core.epoch));
         if (gone()) {
