@@ -3,7 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import type { MessagePart } from '@boite/contracts';
 import InlineView from './InlineView.svelte';
 import { viewHeights } from '../lib/inline-view';
-import { fullScreenViews } from '../lib/keep-screen-on.svelte';
+import { chatCovers } from '../lib/keep-screen-on.svelte';
 import type { Store } from '../lib/store.svelte';
 
 let running: Record<string, unknown> | null = null;
@@ -128,16 +128,16 @@ test('a page open full screen hides the conversation until it closes, leaves its
   frame()!.dispatchEvent(new Event('load'));
   say({ boiteView: 1, type: 'ready' });
   toggle('open');
-  expect(fullScreenViews.open).toBe(1);
+  expect(chatCovers.open).toBe(1);
   toggle('closed');
-  expect(fullScreenViews.open).toBe(0);
+  expect(chatCovers.open).toBe(0);
 
   // Full screen, the page leaves its address: the file card takes its place and the conversation is in sight again.
   toggle('open');
   frame()!.dispatchEvent(new Event('load'));
   flushSync();
   expect(document.querySelector('[data-testid=chat-file]')).not.toBeNull();
-  expect(fullScreenViews.open).toBe(0);
+  expect(chatCovers.open).toBe(0);
   unmount(running!, { outro: false }); running = null; document.body.innerHTML = '';
 
   // Gone while full screen, as when another conversation opens.
@@ -146,7 +146,7 @@ test('a page open full screen hides the conversation until it closes, leaves its
   frame()!.dispatchEvent(new Event('load'));
   say({ boiteView: 1, type: 'ready' });
   toggle('open');
-  expect(fullScreenViews.open).toBe(1);
+  expect(chatCovers.open).toBe(1);
   unmount(running!, { outro: false }); running = null;
-  expect(fullScreenViews.open).toBe(0);
+  expect(chatCovers.open).toBe(0);
 });

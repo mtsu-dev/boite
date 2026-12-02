@@ -327,7 +327,9 @@ export class Threads {
    */
   async open(threadId: ThreadId, navigate = true, options: { requests?: boolean; liveCreation?: boolean; listed?: boolean; match?: { messageId: MessageId; query: string } } = {}): Promise<void> {
     const s = this.ctx.store;
-    if (options.match && this.openThread?.id === threadId && this.openThread.messages.some(message => message.id === options.match!.messageId)) {
+    // A connection back without reading this conversation again (`caughtUp`) shows a copy that may predate the gap: it is read.
+    const current = s.connection !== 'ready' || s.caughtUp;
+    if (options.match && current && this.openThread?.id === threadId && this.openThread.messages.some(message => message.id === options.match!.messageId)) {
       if (navigate) s.page = this.pageOf(this.openThread);
       publishSearchJump(s, this.openThread, options.match); return;
     }

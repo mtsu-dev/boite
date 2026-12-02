@@ -79,3 +79,21 @@ test('a machine out of sight that reconnects is not caught up until its conversa
   await store.open('t-trace');
   expect(store.caughtUp).toBe(true);
 });
+
+test('a search hit in the conversation still shown on a machine out of sight that reconnected reads it again', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  const hit = store.openThread!.messages.at(-1)!;
+  store.visible = false;
+  client.drop();
+  await client.restore();
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(store.caughtUp).toBe(false);
+  // Back through search, on a message the held copy already has: what is shown predates the gap.
+  store.visible = true;
+  await store.open('t-trace', true, { match: { messageId: hit.id, query: 'trace' } });
+  expect(store.caughtUp).toBe(true);
+});

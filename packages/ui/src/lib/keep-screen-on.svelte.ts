@@ -106,8 +106,19 @@ export function openConversationWorks(store: { readonly openThread: (Pick<Thread
 /** Whether the Agents page has a conversation on screen: no form or sheet over it, no phone list in its place (`AgentsPage.svelte`). */
 export const agentsChat = $state({ shown: false });
 
-/** How many pages or pictures of the chat cover the whole window (`InlineView.svelte`, `ImageViewer.svelte`): each hides the conversation under it. */
-export const fullScreenViews = $state({ open: 0 });
+/**
+ * How many things cover the conversation and are not pages of their own: a page or picture of the chat
+ * opened full screen (`InlineView.svelte`, `ImageViewer.svelte`), a dialog over the chat that `modal` in
+ * `App.svelte` does not track (`AgentShapeDialog.svelte`, `SharedDialog.svelte`, `TeamDialog.svelte`).
+ */
+export const chatCovers = $state({ open: 0 });
+
+/** Counts the caller in `chatCovers` until the returned function runs: `onMount(coverChat)`. */
+export function coverChat(): () => void {
+  chatCovers.open++;
+  let done = false;
+  return () => { if (!done) { done = true; chatCovers.open--; } };
+}
 
 /** The stored switch: off when nothing is stored or storage is refused. */
 export function readKeepScreenOn(): boolean {
