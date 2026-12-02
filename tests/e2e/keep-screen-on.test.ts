@@ -159,6 +159,15 @@ test('a phone keeps its screen on while the open conversation works, and lets it
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await page.waitFor(`!document.querySelector('${id('move-project-menu')}')`);
     await page.waitFor('window.__wake.held === 1');
+    // The search palette, from a keyboard: it covers the conversation, the same.
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'k', code: 'KeyK', modifiers: 2, windowsVirtualKeyCode: 75 });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'k', code: 'KeyK', modifiers: 2, windowsVirtualKeyCode: 75 });
+    await page.waitFor(`document.querySelector('${id('palette-input')}')`);
+    await page.waitFor('window.__wake.held === 0');
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await page.waitFor(`!document.querySelector('${id('palette-input')}')`);
+    await page.waitFor('window.__wake.held === 1');
 
     // The connection drops: given back at once; it returns with the turn still running: held again.
     const before = await wake(page);

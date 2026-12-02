@@ -393,9 +393,9 @@
     if (panelSlot.open) return mobileOverlay(() => store.panel.hide());
   });
   // This device's screen stays lit while the conversation in sight works, the app in front and connected (`lib/keep-screen-on.svelte.ts`).
-  // A dialog over it (`modal`: export, linked threads, a confirmation, a project picker) waits on the user, who has the turn.
+  // A dialog over it (`modal`: export, linked threads, a confirmation, a project picker) or the search palette waits on the user, who has the turn.
   const panelCovers = $derived(narrow.current ? panelSlot.open : rightPanel.maximized && !rightPanel.floating && store.panelOpen);
-  $effect(() => keepScreenOn.want(documentVisible && store.connection === 'ready' && store.caughtUp && !modal && !panelCovers && chatCovers.open === 0 && (store.page === 'chat' ? !chatCovered : store.page === 'agents' && agentsChat.shown) && openConversationWorks(store)));
+  $effect(() => keepScreenOn.want(documentVisible && store.connection === 'ready' && store.caughtUp && !modal && !store.paletteOpen && !panelCovers && chatCovers.open === 0 && (store.page === 'chat' ? !chatCovered : store.page === 'agents' && agentsChat.shown) && openConversationWorks(store)));
 
   // The native tray menu, in the UI's language at start and after each change (lib/tray-labels.ts).
   $effect(() => { if (inShell) sendTrayLabels(); });
