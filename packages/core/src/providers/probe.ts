@@ -297,6 +297,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
   };
 
   const probe: ProviderProbe = (params) => read(params, false);
+  /** Lanes whose look-started refresh a refresh request joined: it reads whatever it finds. */
+  const asked = new Set<string>();
 
   /**
    * `behind`: the refresh a look started behind its answer. It waits in the
@@ -323,6 +325,12 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     }
     const existing = pending.get(key);
     if (existing) return existing;
+    // A refresh asked while a look's refresh waits or reads joins it, and makes sure it reads.
+    const behindRead = refresh && !behind && model === undefined ? pending.get(JSON.stringify([providerId, accountId, null, 'behind'])) : undefined;
+    if (behindRead) {
+      asked.add(lane);
+      return behindRead;
+    }
     // One probe at a time per account: they share a synthetic thread, so the
     // `killTree` that ends one would take a second one's process with it, and a
     // refresh would drop the cache entry the other is still filling. The lane
@@ -331,7 +339,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const cleanups: Promise<void>[] = [];
     const request = before.then(async () => {
       // A read ahead in the lane (a request for one model after a change) may have been that refresh.
-      if (behind && !due()) {
+      if (behind && !asked.has(lane) && !due()) {
         const cached = cachedCatalog(providerId, accountId, lane);
         if (cached !== null) return cached;
       }
@@ -430,7 +438,10 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         }
         throw error;
       });
-    }).finally(() => pending.delete(key));
+    }).finally(() => {
+      pending.delete(key);
+      if (behind) asked.delete(lane);
+    });
     pending.set(key, request);
     const settled = request.then(() => undefined, () => undefined).then(() => Promise.all(cleanups)).then(() => undefined, () => undefined);
     lanes.set(lane, settled);

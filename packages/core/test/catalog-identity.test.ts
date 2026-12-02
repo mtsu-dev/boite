@@ -317,6 +317,23 @@ test('a request for one model after the agent changed reads the agent, not what 
   expect(reads.get(account.id)).toBe(2);
 }));
 
+test('a refresh asked while the read a look started after a change runs joins that read', () => withAgent(async ({ client, program, reads, ask, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Refresh during a look' });
+  expect(await ask(account.id)).toEqual(first);
+  writeFileSync(program, '#!/bin/sh\necho 2.0.0 # updated outside Boite\n');
+  touchLater(program);
+  const release = hold();
+  expect(await ask(account.id)).toEqual(first);
+  await settle();
+  // The picker's refresh button while that read runs.
+  const refreshed = client.call('providers.probe', { providerId: 'echo', accountId: account.id, refresh: true });
+  await settle();
+  release();
+  expect((await refreshed).models).toEqual(second);
+  await settle();
+  expect(reads.get(account.id)).toBe(2);
+}));
+
 test('the list read before a change answers model checks while, and after, a request for one model reads the agent', () => withAgent(async ({ client, program, reads, ask, hold, fail }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Checks during an effort read' });
   expect(await ask(account.id)).toEqual(first);
