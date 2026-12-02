@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import ConversationSwitches from './ConversationSwitches.svelte';
 import { chatPrefs, CHAT_PREFS_STORAGE_KEY, readChatPrefs } from '../lib/chat-prefs.svelte';
@@ -55,4 +55,44 @@ test('the list part holds the grouping alone, and a phone, whose list display op
   flushSync();
   expect(document.querySelector('[data-testid=setting-chat-artifacts]')).not.toBeNull();
   expect(document.querySelector('[data-testid=chat-group-changes]')).not.toBeNull();
+});
+
+test('keep the screen on shows only where this device can hold its screen, starts off, and says when the device refused', async () => {
+  // jsdom has no wake lock: the switch is absent, as on a plain http page or in the desktop app.
+  running = mount(ConversationSwitches, { target: document.body, props: { part: 'conversation', phone: true } });
+  flushSync();
+  expect(document.querySelector('[data-testid=setting-keep-screen-on]')).toBeNull();
+  unmount(running, { outro: false });
+  running = null;
+
+  const request = vi.fn(async () => { throw new DOMException('Battery saver is on', 'NotAllowedError'); });
+  vi.stubGlobal('isSecureContext', true);
+  Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+  vi.resetModules();
+  try {
+    await (await import('../lib/i18n.svelte')).loadLocale('en');
+    const { default: Switches } = await import('./ConversationSwitches.svelte');
+    const { keepScreenOn } = await import('../lib/keep-screen-on.svelte');
+    const { strings } = await import('../lib/strings');
+    // The modules above are fresh copies, Svelte's runtime among them: mount with the same one.
+    const { mount, unmount, flushSync } = await import('svelte');
+    const view = mount(Switches, { target: document.body, props: { part: 'conversation', phone: true } });
+    flushSync();
+    const toggle = document.querySelector<HTMLInputElement>('[data-testid=setting-keep-screen-on]')!;
+    expect(toggle.checked).toBe(false);
+    keepScreenOn.want(true);
+    expect(request).not.toHaveBeenCalled();
+    toggle.click(); flushSync();
+    expect(request).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(keepScreenOn.state).toBe('refused'));
+    flushSync();
+    expect(document.body.textContent).toContain(strings.settings.keepScreenOnRefused);
+    toggle.click(); flushSync();
+    expect(document.body.textContent).not.toContain(strings.settings.keepScreenOnRefused);
+    keepScreenOn.want(false);
+    unmount(view, { outro: false });
+  } finally {
+    delete (navigator as { wakeLock?: unknown }).wakeLock;
+    vi.unstubAllGlobals();
+  }
 });

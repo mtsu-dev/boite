@@ -29,10 +29,7 @@ export type RewoundMessage = Omit<ThreadRewind, 'thread'>;
 export class Threads {
   threads = $state<ThreadSummary[]>([]);
   #rowIndex = new RowIndex();
-  /**
-   * The open thread holds the window that is loaded, not the whole history:
-   * `threads.get` gives the last page and `loadOlder` prepends what is above it.
-   */
+  /** `threads.get` loads the last page. `loadOlder` prepends earlier messages. */
   openThread = $state<Thread | null>(null);
   /** True while a page of older messages is in flight, so the timeline can say so. */
   loadingOlder = $state(false);
@@ -44,10 +41,7 @@ export class Threads {
   readonly preloads: ThreadPreloads;
   /** The threads a `threads.retitle` is out for: their menu item waits. */
   retitling = $state<ThreadId[]>([]);
-  /**
-   * The message a `threads.rewind` in flight removes, per thread: the timeline
-   * hides it and what follows at once instead of after the core restored files.
-   */
+  /** Hide the rewound message and what follows while the core restores files. */
   rewinding = $state<Record<ThreadId, MessageId>>({});
   readonly readingPositions = new Map<string, ReadingPosition>();
   readonly timelineRows = new ThreadTimelineRows(thread => this.ctx.positions.placement(thread.id, thread.messages));
@@ -111,17 +105,10 @@ export class Threads {
     }
   }
 
-  /**
-   * The ordinary thread the chat last showed: switching from the Agents page
-   * back to the thread list comes back to it rather than to the agent's thread.
-   */
+  /** The conversation to restore when returning to Chat from Agents. */
   lastChatThreadId: ThreadId | null = null;
 
-  /**
-   * Where a thread opens: a persistent agent's own thread and a team's chat on
-   * the Bots page, beside the bots and the teams they list, every other one in
-   * the chat.
-   */
+  /** Agent and team threads open on Agents. Other threads open in Chat. */
   pageOf(thread: Pick<ThreadSummary, 'agentSessionId' | 'teamId'>): 'chat' | 'agents' {
     return onBotsPage(thread) ? 'agents' : 'chat';
   }
@@ -321,13 +308,12 @@ export class Threads {
     }
   }
 
-  /**
-   * The newest visit owns the screen and subscribes before leaving the previous
-   * thread. A `listed` open shares its summary with the startup list read.
-   */
+  /** The newest visit subscribes before leaving. A `listed` open shares its row with the list read. */
   async open(threadId: ThreadId, navigate = true, options: { requests?: boolean; liveCreation?: boolean; listed?: boolean; restored?: boolean; match?: { messageId: MessageId; query: string } } = {}): Promise<void> {
     const s = this.ctx.store;
-    if (options.match && this.openThread?.id === threadId && this.openThread.messages.some(message => message.id === options.match!.messageId)) {
+    // A connection back without reading this conversation again (`caughtUp`) shows a copy that may predate the gap: it is read.
+    const current = s.connection !== 'ready' || s.caughtUp;
+    if (options.match && current && this.openThread?.id === threadId && this.openThread.messages.some(message => message.id === options.match!.messageId)) {
       if (navigate) s.page = this.pageOf(this.openThread);
       publishSearchJump(s, this.openThread, options.match); return;
     }
@@ -337,6 +323,8 @@ export class Threads {
     const generation = this.invalidateNavigation(navigate);
     this.#openTarget = threadId;
     if (!client || s.connection !== 'ready') { this.loadingThreadId = null; this.#openOffline(threadId, navigate); return; }
+    // An answer that lands after the link dropped predates the gap: it does not catch the next connection up.
+    const readEpoch = this.ctx.connection.readEpoch;
     const newest = (): boolean => this.ctx.currentNavigation(client, generation);
     const retire = () => retireThreadOpen(this.ctx, client, threadId, newest);
     const previousThread = preview ? preview.previous : this.openThread;
@@ -396,7 +384,12 @@ export class Threads {
       }
       const { opened: _opened, ...thread } = await fetched;
       if (!newest()) { await retire(); return; }
-      const metadata = summaryRead.apply([summaryOf(thread)], this.threads).find(row => row.id === threadId);
+      // What events said of the thread while it was read, newer than this answer.
+      const heard = { ...summaryRead.changes.get(threadId), ...summaryRead.patches.get(threadId) };
+      const listed = summaryRead.apply([summaryOf(thread)], this.threads).find(row => row.id === threadId);
+      // A newer read owns the row (a reconnect's list): the held row may predate the gap, as a turn
+      // that ended offline still running, so this answer stands with only what was heard since.
+      const metadata = summaryRead.deferred ? heard : listed;
       if (metadata) Object.assign(thread, metadata);
       this.upsertThread(summaryOf(thread));
       this.subscribedThreadId = threadId;
@@ -409,7 +402,12 @@ export class Threads {
       // The proof only vouches for the base actually sent with the request.
       const base = preloaded ? preloaded.base : snapshot ? undefined : held;
       const repair = this.preloads.revalidate(client, thread, base, snapshot !== undefined, ask.around, ask.proofFirst, newest, previousThread?.id !== threadId);
-      if (repair && !await repair) { if (!newest()) await retire(); return; }
+      if (repair) {
+        if (!await repair) { if (!newest()) await retire(); return; }
+        // Events heard while the history was repaired (a turn stopped elsewhere) reached the row, newer than this answer.
+        const heard = this.rowOf(threadId);
+        if (heard) patchFields(thread, heard);
+      }
       // A window that now reaches the end says so, over the cursor a held copy had.
 
       if (options.liveCreation && this.openThread?.id === threadId) mergeCreationSnapshot(thread, this.openThread);
@@ -420,6 +418,7 @@ export class Threads {
       this.#show(shown ? reconcileThread(shown, thread) : thread, navigate, true);
       this.preloads.done(preloaded);
       loaded = true;
+      this.ctx.connection.opened(readEpoch);
       this.loadingThreadId = null;
       this.loadingBytes = null;
       this.snapshots.schedule(threadId);

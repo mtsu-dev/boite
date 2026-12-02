@@ -838,3 +838,34 @@ test('a purge from another window after hello takes off only what the copy still
   expect(copied()).toBe(false);
   expect(store.error).toBeNull();
 });
+
+test('purging a partially refreshed startup list removes only the rows held for a newer read', async () => {
+  const { threads, write, store, backend, snapshots, scope } = await returning();
+  const held = threads.find(row => row.id === 't-descriptors')!;
+  const live = threads.find(row => row.id !== held.id)!;
+  await write({ threads: threads.map(row => ({ ...row, title: 'Cached ' + row.title })) });
+  const gates = { hello: false, list: false, page: false };
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  stubSocket(backend, (method, params) => method === 'hello' ? !gates.hello
+    : method.startsWith('threads.list') ? !gates.list : !gates.page && (method === 'projects.list' || (method === 'threads.get' && params.threadId === held.id)), asked);
+  const booting = store.boot();
+  const titleOf = (id: string) => store.threads.find(row => row.id === id)?.title;
+  let giveUp = () => {};
+  try {
+    await vi.waitFor(() => expect(titleOf(held.id)).toBe('Cached ' + held.title));
+    gates.hello = true;
+    await vi.waitFor(() => expect(asked.some(({ method }) => method.startsWith('threads.list'))).toBe(true));
+    giveUp = store.preload(held.id);
+    await vi.waitFor(() => expect(asked.some(({ method, params }) => method === 'threads.get' && params.threadId === held.id)).toBe(true));
+    gates.list = true;
+    await vi.waitFor(() => expect(titleOf(live.id)).toBe(live.title));
+    expect(titleOf(held.id)).toBe('Cached ' + held.title);
+    await snapshots.purgeScope(scope);
+    expect(titleOf(held.id)).toBeUndefined();
+    expect(titleOf(live.id)).toBe(live.title);
+  } finally {
+    gates.hello = gates.list = gates.page = true;
+    giveUp();
+    await booting;
+  }
+});

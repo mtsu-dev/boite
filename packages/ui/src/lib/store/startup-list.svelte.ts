@@ -363,6 +363,14 @@ export class StartupListState {
     this.#flushListed();
     this.changed();
   }
+
+  /** Rows left to a newer read are the only ones that can still come from the copy. */
+  keepProvisionalThreads(held: ReadonlyMap<string, unknown>): void {
+    const cached = this.#preview?.rows.threads;
+    if (!cached || held.has('all')) return;
+    for (const id of cached) if (!held.has(id)) cached.delete(id);
+  }
+
   threadsLoaded(): void {
     this.#threadsLoaded = true;
     if (this.#preview) { this.#preview.threads = false; this.#preview.rows.threads.clear(); }

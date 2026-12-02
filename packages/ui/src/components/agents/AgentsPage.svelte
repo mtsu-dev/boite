@@ -10,6 +10,7 @@
   import { agentsIntent, takeAgentsIntent } from '../../lib/agents-view.svelte';
   import { mobileOverlay } from '../../lib/mobile-history';
   import { mobileChrome } from '../../lib/mobile-chrome.svelte';
+  import { agentsChat } from '../../lib/keep-screen-on.svelte';
   import { titleSlot } from '../../lib/title-slot.svelte';
   import type { AgentPane } from '../../lib/store/layout.svelte';
   import type { Store } from '../../lib/store.svelte';
@@ -183,7 +184,10 @@
     const token = ++openToken;
     openingAgentId = id;
     return openAgent(store, id).finally(() => {
-      if (openToken === token) openingAgentId = null;
+      if (openToken !== token) return;
+      openingAgentId = null;
+      // The agent on screen was read again under the same IDs, so the effect that hands over `wanted` does not run: its pane opens here.
+      if (wanted?.agentId === id && agentId === id) { pane = wanted.pane; wanted = null; }
     });
   }
   // A link from elsewhere (a thread an agent runs, a settings card) names the agent to open.
@@ -196,7 +200,7 @@
       tried = true;
       focus = null;
       listShown = false;
-      if (target.agentId === agent?.id && thread && (store.connection !== 'ready' || store.subscribedThreadId === thread.id)) {
+      if (target.agentId === agent?.id && thread && shown(thread.id)) {
         if (openingAgentId !== null) store.showAgents();
         clearOpening();
         wanted = null;
@@ -239,6 +243,12 @@
     return () => { mobileChrome.detail = false; };
   });
 
+  // The screen's hold follows the conversation this page has on screen (lib/keep-screen-on.svelte.ts).
+  $effect(() => {
+    agentsChat.shown = !focus && !pane && !creatingTeam && !teamToEdit && !!(thread || teamThread) && !(narrow.current && listShown);
+    return () => { agentsChat.shown = false; };
+  });
+
   // On a desktop the bot's name and buttons, or the open team's, stand in the window's top bar, not in the card.
   $effect(() => {
     if (narrow.current || focus || !((thread && agent) || pendingAgent || (teamThread && TeamHeader))) return;
@@ -246,13 +256,17 @@
     return () => { if (titleSlot.current === barHead) titleSlot.current = null; };
   });
 
+  /** The open conversation needs no new read: offline nothing can read it, and online it is followed and read since the link came back (`caughtUp`). */
+  function shown(threadId: string): boolean {
+    return store.connection !== 'ready' || (store.subscribedThreadId === threadId && store.caughtUp);
+  }
   /** Opens an agent from the list, with one of its panes when named (its row's Edit opens its settings). */
   function open(machine: Machine, agentId: string, next?: AgentPane) {
     // Read now: the page, and the row's values with it, is drawn again for the other machine.
     const target = machine.store;
     if (target !== store) { workspace.showAgents(target, agentId, next); return; }
     focus = null; listShown = false;
-    if (agentId === agent?.id && thread && (store.connection !== 'ready' || store.subscribedThreadId === thread.id)) {
+    if (agentId === agent?.id && thread && shown(thread.id)) {
       if (openingAgentId !== null) store.showAgents();
       clearOpening();
       wanted = null;
@@ -273,7 +287,7 @@
     tried = true;
     clearOpening();
     focus = null; pane = null; listShown = false;
-    if (again || teamThread?.id !== threadId) void workspace.select(store, threadId);
+    if (again || teamThread?.id !== threadId || !shown(threadId)) void workspace.select(store, threadId);
   }
   /** One step out: a form, then the conversation, then the list. */
   function back() {
