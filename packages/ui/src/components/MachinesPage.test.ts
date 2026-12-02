@@ -287,9 +287,9 @@ test('each machine says for itself whether the others may start threads on it, a
   expect(switches.map(toggle => toggle.getAttribute('aria-checked'))).toEqual(['false', 'false']);
   // Each switch is named in full in its row's menu, its explanation in sight under the name: a finger has no hover.
   expect(switches.map(toggle => [toggle.querySelector('.label')!.textContent!.trim(), toggle.querySelector('.hint')?.textContent])).toEqual([
-    [strings.machines.groupThreads, strings.machines.groupThreadsHint], [strings.machines.groupThreads, strings.machines.groupThreadsHint]
+    [strings.machines.groupThreads, strings.machines.groupThreadsBrief], [strings.machines.groupThreads, strings.machines.groupThreadsBrief]
   ]);
-  expect(option('source', 'machine-group-bots-switch').querySelector('.hint')?.textContent).toBe(strings.machines.groupBotsHint);
+  expect(option('source', 'machine-group-bots-switch').querySelector('.hint')?.textContent).toBe(strings.machines.groupBotsBrief);
 
   // The default machine, the one the others copy, accepts them: the machine that follows it keeps its own answer.
   option('source', 'machine-group-threads-switch').click();
