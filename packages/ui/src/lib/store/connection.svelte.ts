@@ -63,8 +63,15 @@ export class Connection {
   connection = $state<ClientState>('idle');
   /** Times this client was ready again after it had been ready: the link came back. */
   returns = $state(0);
-  /** The lists and the open thread were read again since the link last came up: until then what the app shows may predate a gap. */
+  /**
+   * The lists and the open thread were read again since the link last came up: until then what the app shows may predate a gap.
+   * A reopen of the conversation in sight that failed keeps it false until a conversation is read again (`opened`).
+   */
   caughtUp = $state(false);
+  /** The reload of this connection landed its essential reads. */
+  #landed = false;
+  /** A conversation was read on this connection (`Threads.open`). */
+  #readOne = false;
   core = $state<CoreInfo | null>(null);
   /** How far the core's clock runs ahead of this device's (`Client.clockOffset`). */
   clockOffset = $state(0);
@@ -711,10 +718,18 @@ export class Connection {
     await this.#switchTo(endpoint);
   }
 
+  /** A conversation was read on this connection: once its reload landed, what is in sight is current again. */
+  opened(): void {
+    this.#readOne = true;
+    if (this.#landed) this.caughtUp = true;
+  }
+
   /** Retire leases when a connection ends, including a reconnect on the same client. */
   invalidateReads(): void {
     this.#readEpoch++;
     this.caughtUp = false;
+    this.#landed = false;
+    this.#readOne = false;
     this.ctx.shared?.disconnected();
     this.reloading?.release();
     this.ctx.requests.cancelReads();
@@ -848,7 +863,9 @@ export class Connection {
     const essential = Promise.all(primary).then(() => {
       ready();
       if (!current()) return;
-      this.caughtUp = true;
+      this.#landed = true;
+      // `open` reports its own failures: a reopen that read nothing leaves the conversation as it was before the gap.
+      this.caughtUp = reopened === null || this.#readOne;
       try {
         if (typeof performance !== 'undefined' && performance.getEntriesByName?.('boite:ready')?.length === 0) performance.mark?.('boite:ready');
       } catch { /* Diagnostic timing cannot hold a working connection in its loading state. */ }

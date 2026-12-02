@@ -279,12 +279,13 @@
     const previous = focusedElement();
     close?.focus({ preventScroll: true });
     const leave = mobileOverlay(onclose);
-    // Over the whole window it hides the conversation, so the screen it kept lit may sleep (`lib/keep-screen-on.svelte.ts`).
-    fullScreenViews.open++;
     const measure = () => viewport = { width: stage.clientWidth, height: stage.clientHeight };
     measure();
     const observer = new ResizeObserver(measure); observer.observe(stage);
     stage.addEventListener('wheel', wheel, { passive: false });
+    // Over the whole window it hides the conversation, so the screen it kept lit may sleep (`lib/keep-screen-on.svelte.ts`).
+    // Counted last: nothing above can throw past it and leave the count with no cleanup to take it back.
+    fullScreenViews.open++;
     return () => {
       observer.disconnect();
       stage.removeEventListener('wheel', wheel);

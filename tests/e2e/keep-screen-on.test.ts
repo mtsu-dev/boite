@@ -123,6 +123,15 @@ test('a phone keeps its screen on while the open conversation works, and lets it
     await page.click(id('panel-close'));
     await page.waitFor(`!document.querySelector('${id('right-panel')}')`);
     await page.waitFor('window.__wake.held === 1');
+    // A dialog over the conversation waits on the user: given back; shut with Back: held again.
+    await page.click(id('thread-menu-trigger'));
+    await page.waitFor(`document.querySelector('${id('thread-menu-trigger-menu')}')`);
+    await page.click(`${id('thread-menu-trigger-menu')} [data-value=export-thread]`);
+    await page.waitFor(`document.querySelector('${id('thread-export-dialog')}')?.open`);
+    await page.waitFor('window.__wake.held === 0');
+    await page.evaluate('history.back()');
+    await page.waitFor(`!document.querySelector('${id('thread-export-dialog')}')`);
+    await page.waitFor('window.__wake.held === 1');
 
     // The connection drops: given back at once; it returns with the turn still running: held again.
     const before = await wake(page);

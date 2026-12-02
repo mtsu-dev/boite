@@ -428,6 +428,7 @@ export class Threads {
       this.#show(shown ? reconcileThread(shown, thread) : thread, navigate, true);
       this.preloads.done(preloaded);
       loaded = true;
+      this.ctx.connection.opened();
       this.loadingThreadId = null;
       this.loadingBytes = null;
       this.snapshots.schedule(threadId);
