@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstat, open } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Core } from '../core.ts';
@@ -11,9 +12,10 @@ import { same } from './checkpoint-files.ts';
  * commit yet), its branch (null when detached) and the length of HEAD's reflog then, where the moves made after
  * it begin: bytes of `logs/HEAD`, or entries when the refs are a reftable
  * (`reftable`), which keeps no such file. `stash`: the newest stash entries then,
- * newest first, absent when there are none; `stashTotal`: how many there were, when more than those kept.
+ * newest first, absent when there are none; `stashTotal`: how many there were, when more than those kept, and
+ * `stashTail`: a digest of the entries past those kept.
  */
-export interface GitHead { head: string; branch: string | null; log: number; reftable?: true; stash?: string[]; stashTotal?: number }
+export interface GitHead { head: string; branch: string | null; log: number; reftable?: true; stash?: string[]; stashTotal?: number; stashTail?: string }
 
 /** A head as read, with the reflog's path and every stash entry, which a manifest does not keep. */
 export interface ReadHead extends GitHead { logPath: string; stashAll: string[] }
@@ -47,12 +49,12 @@ const SEQUENCE_START = /^((?:(?!: ).)+?) \(start\): /;
 const REBASE_STEP = /^rebase(?: -i)? \(/;
 /** The last entry of a rebase run: the next entry, a new rebase included, is another operation. */
 const SEQUENCE_END = /^(?:(?!: ).)+? \((?:finish|abort)\): /;
-/** Past this many moves of HEAD in one turn, the whole move counts as Git's. */
+/** Past this many moves of HEAD in one turn, or past the reflog sizes below, the turn has no file rewind. */
 const MAX_MOVES = 64;
-/** A reflog written in one turn larger than this is not read; the whole move counts as Git's. */
+/** A reflog written in one turn larger than this is not read. */
 const MAX_LOG_BYTES = 4 * 1024 * 1024;
 const MAX_LOG_ENTRIES = 4096;
-/** Stash entries a head keeps; a turn that drops an older one has no file rewind (`droppedUnkept`). */
+/** Stash entries a head keeps; a turn that drops an older one has no file rewind (`stashDropped`). */
 export const MAX_STASH = 64;
 
 /**
@@ -83,9 +85,10 @@ export async function readHead(core: Core, scope: string, root: string): Promise
     if (unborn.code !== 0 || !name.startsWith('refs/heads/')) throw new Error(`HEAD names no commit and no branch: ${run.stderr.trim() || `exit ${run.code}`}`);
     current = { head: '', branch: name.slice('refs/heads/'.length) };
   }
-  // A branch with no commit yet has no stash; a list Git cannot give leaves none to protect, as before it was read.
-  const all = stash.code === 0 ? names(stash.stdout.replaceAll('\n', '\0')).filter(oid => OID.test(oid)) : [];
-  if (all.length) Object.assign(current, { stash: all.slice(0, MAX_STASH) }, all.length > MAX_STASH ? { stashTotal: all.length } : {});
+  // A branch with no commit yet lists no stash and succeeds; a list Git cannot give would hide a pop of the turn.
+  if (stash.code !== 0) throw new Error(`git stash list failed: ${stash.stderr.trim() || `exit ${stash.code}`}`);
+  const all = names(stash.stdout.replaceAll('\n', '\0')).filter(oid => OID.test(oid));
+  if (all.length) Object.assign(current, { stash: all.slice(0, MAX_STASH) }, all.length > MAX_STASH ? { stashTotal: all.length, stashTail: digest(all.slice(MAX_STASH)) } : {});
   Object.assign(current, { stashAll: all });
   if (format === 'reftable') {
     const counted = current.head ? await git(core, scope, root, ['rev-list', '--walk-reflogs', '--count', 'HEAD', '--'], 5000) : undefined;
@@ -98,17 +101,29 @@ export async function readHead(core: Core, scope: string, root: string): Promise
   return { ...current, stashAll: current.stashAll ?? [], log, logPath };
 }
 
+function digest(oids: string[]): string {
+  return createHash('sha256').update(oids.join('\n')).digest('hex');
+}
+
 /**
- * Whether a stash entry past the ones `before` kept was dropped by `after`. New entries go on top, so the entries
- * below the oldest kept one that is still there are the unkept ones, minus any dropped.
+ * The stash entries `before` kept that `after` dropped (`stash pop`, `drop`, `branch`), counted with repeats: one
+ * commit may be stored twice. New entries go on top, so while none of the entries past the kept ones is dropped
+ * they stay, in order, at the bottom of the list; one dropped among them throws, since what it held is unknown.
  */
-export function droppedUnkept(before: GitHead, after: ReadHead): boolean {
+export function stashDropped(before: GitHead, after: ReadHead): string[] {
   const kept = before.stash ?? [];
   const unkept = (before.stashTotal ?? kept.length) - kept.length;
-  if (!unkept) return false;
-  const survivor = kept.findLastIndex(oid => after.stashAll.includes(oid));
-  if (survivor < 0) return true;
-  return after.stashAll.length - 1 - after.stashAll.indexOf(kept[survivor]!) < unkept;
+  const tail = unkept ? after.stashAll.slice(-unkept) : [];
+  if (unkept && (tail.length < unkept || digest(tail) !== before.stashTail)) {
+    throw new Error(`a stash entry older than the newest ${MAX_STASH} was dropped, and what it held is unknown`);
+  }
+  const left = new Map<string, number>();
+  for (const oid of after.stashAll.slice(0, after.stashAll.length - unkept)) left.set(oid, (left.get(oid) ?? 0) + 1);
+  return kept.filter(oid => {
+    const count = left.get(oid) ?? 0;
+    if (count) left.set(oid, count - 1);
+    return !count;
+  });
 }
 
 /** One move of HEAD, and whether it was a commit authored here. */
@@ -121,7 +136,8 @@ interface Span { from: string; to: string; own: boolean }
  * touched; the entries of one rebase make one operation, whose intermediate
  * checkout and picks would otherwise take the agent's rebased commits for
  * Git's. Undefined when the reflog does not chain from one head to the other
- * (disabled, rewritten) or holds too many moves.
+ * (disabled, rewritten); throws when it holds more than can be read: taking the
+ * whole move for one would miss what a move in between brought and the next took back.
  */
 async function spans(core: Core, scope: string, root: string, before: GitHead, after: ReadHead): Promise<Span[] | undefined> {
   const moves = Boolean(before.reftable) !== Boolean(after.reftable) ? undefined
@@ -161,16 +177,18 @@ async function spans(core: Core, scope: string, root: string, before: GitHead, a
     at = to;
     if (at === after.head) end = chained.length;
   }
-  return end && end <= MAX_MOVES ? chained.slice(0, end) : undefined;
+  if (end > MAX_MOVES) throw new Error(`HEAD moved ${end} times, more than the ${MAX_MOVES} read`);
+  return end ? chained.slice(0, end) : undefined;
 }
 
 /** One reflog entry of HEAD, oldest first. */
 interface Move { from: string; to: string; message: string }
 
-/** The lines `logs/HEAD` gained between the two heads, or undefined when they cannot be read. */
+/** The lines `logs/HEAD` gained between the two heads, or undefined when there are none or they cannot be read. */
 async function fileMoves(before: GitHead, after: ReadHead): Promise<Move[] | undefined> {
   const length = after.log - before.log;
-  if (length <= 0 || length > MAX_LOG_BYTES) return undefined;
+  if (length <= 0) return undefined;
+  if (length > MAX_LOG_BYTES) throw new Error(`HEAD's reflog grew by ${length} bytes, more than the ${MAX_LOG_BYTES} read`);
   const handle = await open(after.logPath, 'r').catch(() => null);
   if (!handle) return undefined;
   let text: string;
@@ -195,7 +213,8 @@ async function fileMoves(before: GitHead, after: ReadHead): Promise<Move[] | und
  */
 async function reftableMoves(core: Core, scope: string, root: string, before: GitHead, after: GitHead): Promise<Move[] | undefined> {
   const count = after.log - before.log;
-  if (count <= 0 || count > MAX_LOG_ENTRIES) return undefined;
+  if (count <= 0) return undefined;
+  if (count > MAX_LOG_ENTRIES) throw new Error(`HEAD's reflog grew by ${count} entries, more than the ${MAX_LOG_ENTRIES} read`);
   const run = await git(core, scope, root, ['log', '--walk-reflogs', '--no-color', '--no-show-signature', `--max-count=${count + 1}`, '--format=%H%x09%gs', 'HEAD', '--']);
   if (run.code !== 0) return undefined;
   const entries = run.stdout.split(/\r?\n/).filter(Boolean).map(line => {
@@ -234,7 +253,8 @@ export async function provenance(core: Core, scope: string, root: string, before
   // Paths from the repository's top, so that an ignore file above the snapshot's root is seen too.
   const prefixed = await git(core, scope, root, ['rev-parse', '--show-prefix']);
   if (prefixed.code !== 0) throw new Error(`git rev-parse failed: ${prefixed.stderr.trim() || `exit ${prefixed.code}`}`);
-  const prefix = prefixed.stdout.trim();
+  // Only the line's end goes: a folder's name may begin or end with a space.
+  const prefix = prefixed.stdout.replace(/\r?\n$/, '');
   // From a branch with no commit yet, every file of the commit reached is new.
   const touched = await Promise.all(moves.filter(span => span.from !== span.to).map(async span =>
     ({ span, names: await listed(core, scope, root, span.from

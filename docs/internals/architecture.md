@@ -323,7 +323,8 @@ single move, a commit that resolves a stop included; a rebase on a detached HEAD
 operations. They are read from `logs/HEAD` by byte offset, or through
 `git log --walk-reflogs` by entry count in a reftable repository, which has no
 such file. A reflog that does not chain from one head to the other counts as
-one Git operation. A changed file that only Git operations touched and that
+one Git operation. More than 64 moves, or a reflog grown by more than 4 MiB or 4096 entries, leaves the
+turn without a file rewind: as one operation, a pull that a later move took back would go unseen. A changed file that only Git operations touched and that
 ends as the new HEAD holds it is `incoming`, any other file those operations
 touched is `mixed`, as is a file Git is told not to compare (assume-unchanged,
 skip-worktree). That comparison runs none of the repository's filter commands
@@ -334,9 +335,13 @@ sat ignored before the turn, and a rewind would delete it. So is a file that lef
 the listing but is still on disk, which the new rules hide. Each head also keeps
 the stash entries; a file that an entry dropped during the turn (`stash pop`,
 `stash branch`) had put aside, untracked files included, is `mixed`, whether HEAD
-moved or not: it is work from before the turn. A head keeps the newest 64 entries; a turn that drops an
-older one gets no file rewind. HEAD is read before and after the turn's last files, and a Git operation
-that lands in between (left running in the background) leaves the turn without a file rewind. Only Git's own reflog actions, before an entry's first `: `,
+moved or not: it is work from before the turn. Entries are counted with repeats, since one commit may be
+stored twice. A head keeps the newest 64 entries and a digest of the older ones; a turn that drops an
+older one gets no file rewind, nor does a turn whose stash Git could not list at its start. A file that a
+stash entry dropped without a pop (`stash drop`, `stash clear`) had put aside is `mixed` too, as nothing
+tells the two apart. HEAD is read before and after the turn's last files, in a folder outside any
+repository too, and a Git operation that lands in between (left running in the background, a clone)
+leaves the turn without a file rewind. Only Git's own reflog actions, before an entry's first `: `,
 open or close a rebase run, never a commit subject that reads like one. No Git read runs
 the repository's signature program (`gpg.program` under `log.showSignature`). A squash merge committed by the agent is the agent's commit:
 nothing records where its content came from. A file that the two commits of

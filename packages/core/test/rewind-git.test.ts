@@ -555,20 +555,134 @@ test('in a project inside a repository, a pull that changes an ignore file above
   expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 0, refused: 1, refusedPaths: ['local.env'] } });
 });
 
-test('a stash entry older than the ones a head keeps, popped during the turn, leaves the turn without a file rewind', async () => {
-  await writeFile(join(cwd, 'scratch.ts'), 'draft');
-  gitIn(cwd, 'stash', 'push', '--quiet', '--include-untracked');
-  for (let index = 0; index < 64; index += 1) {
-    await writeFile(join(cwd, 'app.ts'), `stash ${index}`);
-    gitIn(cwd, 'stash', 'push', '--quiet');
-  }
+for (const twice of [false, true]) {
+  test(`a stash entry older than the ones a head keeps, popped during the turn, leaves the turn without a file rewind${twice ? ', when the oldest kept entry is also on top' : ''}`, async () => {
+    await writeFile(join(cwd, 'scratch.ts'), 'draft');
+    gitIn(cwd, 'stash', 'push', '--quiet', '--include-untracked');
+    for (let index = 0; index < (twice ? 63 : 64); index += 1) {
+      await writeFile(join(cwd, 'app.ts'), `stash ${index}`);
+      gitIn(cwd, 'stash', 'push', '--quiet');
+    }
+    // The same commit stored again on top: stash@{0} and stash@{63} are one entry, stash@{64} the draft.
+    if (twice) gitIn(cwd, 'stash', 'store', '--quiet', '-m', 'again', gitIn(cwd, 'rev-parse', 'stash@{62}'));
+    change = async () => {
+      gitIn(cwd, 'stash', 'pop', '--quiet', 'stash@{64}');
+      await writeFile(join(cwd, 'notes.md'), 'agent');
+    };
+    const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pop the oldest of 65 stashes') });
+    expect(rewound.files?.status).toBe('unavailable');
+    expect(await read('scratch.ts')).toBe('draft');
+  });
+}
+
+test('two stash entries on the same commit, one popped during the turn, keep what it brought back', async () => {
+  await writeFile(join(cwd, 'app.ts'), 'stashed');
+  gitIn(cwd, 'stash', 'push', '--quiet');
+  await writeFile(join(cwd, 'shared.ts'), 'other');
+  gitIn(cwd, 'stash', 'push', '--quiet');
+  // Git stores no entry equal to the top one: the same commit goes back on top of another, as stash@{0} and stash@{2}.
+  gitIn(cwd, 'stash', 'store', '--quiet', '-m', 'again', gitIn(cwd, 'rev-parse', 'stash@{1}'));
   change = async () => {
-    gitIn(cwd, 'stash', 'pop', '--quiet', 'stash@{64}');
+    gitIn(cwd, 'stash', 'pop', '--quiet');
     await writeFile(join(cwd, 'notes.md'), 'agent');
   };
-  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pop the oldest of 65 stashes') });
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pop one of two equal stashes') });
+  expect(await read('app.ts')).toBe('stashed');
+  expect(await exists('notes.md')).toBe(false);
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 0, refused: 1, refusedPaths: ['app.ts'] } });
+});
+
+test('a stash list that fails at the start leaves a pop during the turn without a file rewind', async () => {
+  await writeFile(join(cwd, 'app.ts'), 'stashed');
+  gitIn(cwd, 'stash', 'push', '--quiet');
+  const procs = h.core.procs;
+  const spawn = procs.spawn;
+  let failing = true;
+  procs.spawn = ((scope, command, args, options) => {
+    if (failing && command === 'git' && args.includes('stash') && args.includes('list')) {
+      failing = false;
+      return spawn.call(procs, scope, command, [...args, '--no-such-option'], options);
+    }
+    return spawn.call(procs, scope, command, args, options);
+  }) as typeof spawn;
+  change = async () => {
+    gitIn(cwd, 'stash', 'pop', '--quiet');
+    await writeFile(join(cwd, 'notes.md'), 'agent');
+  };
+  let messageId: string;
+  try { messageId = await run('the stash list fails, then a pop'); } finally { procs.spawn = spawn; }
+  const rewound = await client.call('threads.rewind', { threadId, messageId });
   expect(rewound.files?.status).toBe('unavailable');
-  expect(await read('scratch.ts')).toBe('draft');
+  expect(await read('app.ts')).toBe('stashed');
+});
+
+for (const [many, moves] of [
+  ['63 empty commits', () => { for (let index = 0; index < 63; index += 1) gitIn(cwd, 'commit', '--quiet', '--allow-empty', '-m', `empty ${index}`); }],
+  ['a commit whose subject outgrows the reflog read', async () => {
+    const message = join(h.dataDir, 'long-subject');
+    await writeFile(message, `${'x'.repeat(4 * 1024 * 1024 + 1)}\n`);
+    gitIn(cwd, 'commit', '--quiet', '--allow-empty', '-F', message);
+  }],
+] as const) {
+  test(`a pull taken back by a mixed reset, then ${many}, leaves the turn without a file rewind`, async () => {
+    const base = gitIn(cwd, 'rev-parse', 'HEAD');
+    change = async () => {
+      gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+      gitIn(cwd, 'reset', '--quiet', '--mixed', base);
+      await moves();
+    };
+    const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull, reset, then commits') });
+    expect(rewound.files?.status).toBe('unavailable');
+    expect(await read('shared.ts')).toBe('v2');
+    expect(await read('added.ts')).toBe('new');
+  });
+}
+
+test('a repository made and pulled into while the end\'s files are read, in a folder outside any, leaves the turn without a file rewind', async () => {
+  await rm(join(cwd, '.git'), { recursive: true });
+  for (const name of ['app.ts', 'shared.ts', 'gone.ts']) await rm(join(cwd, name));
+  const procs = h.core.procs;
+  const spawn = procs.spawn;
+  let armed = false;
+  procs.spawn = ((scope, command, args, options) => {
+    if (armed && command === 'git' && args.includes('ls-files')) {
+      armed = false;
+      gitIn(cwd, 'init', '--quiet');
+      gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    }
+    return spawn.call(procs, scope, command, args, options);
+  }) as typeof spawn;
+  change = async () => {
+    await writeFile(join(cwd, 'notes.md'), 'agent');
+    armed = true;
+  };
+  let messageId: string;
+  try { messageId = await run('a clone lands in the background'); } finally { procs.spawn = spawn; }
+  const rewound = await client.call('threads.rewind', { threadId, messageId });
+  expect(rewound.files?.status).toBe('unavailable');
+  expect(await read('shared.ts')).toBe('v2');
+  expect(await read('added.ts')).toBe('new');
+});
+
+test('in a project whose folder name begins with a space, a pull inside it is kept', async () => {
+  await mkdir(join(cwd, ' projet'));
+  await writeFile(join(cwd, ' projet', 'app.ts'), 'initial');
+  gitIn(cwd, 'add', '.');
+  gitIn(cwd, 'commit', '--quiet', '-m', 'project with a leading space');
+  gitIn(upstream, 'pull', '--quiet', '--rebase', cwd, 'HEAD');
+  await writeFile(join(upstream, ' projet', 'app.ts'), 'v2');
+  gitIn(upstream, 'commit', '--quiet', '-am', 'change inside the project');
+  const project = await client.call('projects.add', { path: join(cwd, ' projet'), name: 'projet' });
+  const account = (await client.call('accounts.list', {})).find(account => account.providerId === 'echo')!;
+  threadId = (await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id })).id;
+  change = async () => {
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    await writeFile(join(cwd, ' projet', 'notes.md'), 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull, then write notes') });
+  expect(await read(' projet/app.ts')).toBe('v2');
+  expect(await exists(' projet/notes.md')).toBe(false);
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 1, refused: 0, refusedPaths: [] } });
 });
 
 test('a Git operation that lands while the turn\'s last files are read leaves the turn without a file rewind', async () => {
