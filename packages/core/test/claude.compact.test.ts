@@ -602,3 +602,65 @@ test('a boundary wait that timed out leaves no waiter for the next entry to wake
   // A wait that ended on its timer is gone: the entry that came after wakes nothing of it.
   expect(cleared.filter(timer => timers.includes(timer))).toEqual([]);
 });
+
+/** A main-loop turn on session `fixture-session` fed by hand, and the meter reading its result gives. */
+function lateTurn(): { turn: ClaudeTurn; stream: (event: object) => void; meter: () => number | null } {
+  const noop = (): undefined => undefined;
+  let tokens: number | null = null;
+  const turn = new ClaudeTurn({
+    thread: { id: 'thread-late', model: 'claude-sonnet-5' }, turn: { id: 'turn-late' }, sessionId: 'fixture-session',
+    context: (context: { tokens: number }) => { tokens = context.tokens; }, log: noop, commands: noop,
+    emit: { startMessage: () => 'message-late', part: noop, delta: noop, complete: noop, patchTool: noop },
+  } as unknown as TurnContext);
+  const stream = (event: object): void => turn.handle(sdk({ type: 'stream_event', session_id: 'fixture-session', parent_tool_use_id: null, event }));
+  const meter = (): number | null => {
+    turn.handle(sdk({ type: 'result', subtype: 'success', session_id: 'fixture-session', usage: { input_tokens: 199_000 }, modelUsage: {}, result: '' }));
+    return tokens;
+  };
+  return { turn, stream, meter };
+}
+
+const lateTool = (id: string): object => ({ type: 'tool_use', id, name: 'Read', input: { file_path: `${id}.txt` } });
+const lateSnapshot = (turn: ClaudeTurn, uuid: string, content: object[]): void => turn.handle(sdk({
+  type: 'assistant', uuid, session_id: 'fixture-session', parent_tool_use_id: null, message: { id: 'msg_named', content, usage: { input_tokens: 190_000 } },
+}));
+const lateResult = (turn: ClaudeTurn, uuid: string, id: string, output: string): void => turn.handle(sdk({
+  type: 'user', uuid, session_id: 'fixture-session', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: output }] },
+}));
+
+test.each([['alone', false], ['after a text block of it', true]] as const)(
+  'a late named snapshot of an unnamed stream %s keeps the step boundary at its tool result',
+  (_name, textFirst) => {
+    const { turn, stream, meter } = lateTurn();
+    stream({ type: 'message_start', message: {} });
+    stream({ type: 'content_block_start', index: 0, content_block: lateTool('tool-a') });
+    stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { iterations: [{ type: 'message', input_tokens: 199_000, output_tokens: 100 }] } });
+    stream({ type: 'message_stop' });
+    lateResult(turn, 'entry-result', 'tool-a', 'a'.repeat(16_000));
+    const handoff = { checkpoint: { sessionId: 'fixture-session', entry: 'entry-result' }, tokens: 199_000 + 100 + 4_000, window: null };
+    expect(turn.boundary(['tool-a'], 0)).toEqual(handoff);
+    // The SDK yields the message's snapshots only now: the chain already holds them before the result.
+    if (textFirst) lateSnapshot(turn, 'entry-text', [{ type: 'text', text: 'Read the fixture' }]);
+    lateSnapshot(turn, 'entry-snapshot', [lateTool('tool-a')]);
+    expect(turn.boundary(['tool-a'], 0)).toEqual(handoff);
+    expect(meter()).toBe(199_000);
+  },
+);
+
+test('a late snapshot of a batch with a call still running hands no step boundary over, then the stream\'s reading', () => {
+  const { turn, stream, meter } = lateTurn();
+  stream({ type: 'message_start', message: {} });
+  stream({ type: 'content_block_start', index: 0, content_block: lateTool('tool-a') });
+  stream({ type: 'content_block_start', index: 1, content_block: lateTool('tool-b') });
+  stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { iterations: [{ type: 'message', input_tokens: 199_000, output_tokens: 100 }] } });
+  stream({ type: 'message_stop' });
+  lateResult(turn, 'entry-a', 'tool-a', 'a'.repeat(16_000));
+  // A text block of the message first: the streamed calls its next snapshot carries name it, B still running.
+  lateSnapshot(turn, 'entry-text', [{ type: 'text', text: 'Read both fixtures' }]);
+  lateSnapshot(turn, 'entry-snapshot', [lateTool('tool-a'), lateTool('tool-b')]);
+  expect(turn.boundary(['tool-a'], 0)).toBeNull();
+  expect(turn.boundary(['tool-a', 'tool-b'], 0)).toBeNull();
+  lateResult(turn, 'entry-b', 'tool-b', 'b'.repeat(4_000));
+  expect(turn.boundary(['tool-a', 'tool-b'], 0)).toMatchObject({ checkpoint: { entry: 'entry-b' }, tokens: 199_000 + 100 + 5_000 });
+  expect(meter()).toBe(199_000);
+});

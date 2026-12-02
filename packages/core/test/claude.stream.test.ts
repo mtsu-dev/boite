@@ -880,9 +880,15 @@ describe('claude driver', () => {
     });
   });
 
-  test.each([['the streamed tool call', 'tool-read', 544_000], ['a call of its own', 'tool-next', 550_000]] as const)(
+  test.each([
+    ['the streamed tool call', 'tool-read', 544_000, false],
+    ['a call of its own', 'tool-next', 550_000, false],
+    // The CLI yields a snapshot per block: a text block of that message comes before the call that names it.
+    ['the streamed tool call after a text block', 'tool-read', 544_000, true],
+    ['a call of its own after a text block', 'tool-next', 550_000, true],
+  ] as const)(
     'a named snapshot after an unnamed stream and its tool result is that message when it carries %s',
-    async (_name, toolId, tokens) => {
+    async (_name, toolId, tokens, textFirst) => {
       const { client, threadId } = await openClaudeThread();
       const first = { input_tokens: 3_000, cache_read_input_tokens: 530_000, cache_creation_input_tokens: 7_000, output_tokens: 100 };
       const usage = { input_tokens: 8_000, cache_read_input_tokens: 1_060_000, cache_creation_input_tokens: 16_000, output_tokens: 250, iterations: [
@@ -899,8 +905,10 @@ describe('claude driver', () => {
         fake.emit(streamEvent(sessionId, { type: 'message_stop' }));
         fake.emit(toolResult(sessionId, 'tool-read', 'fixture'));
         // The first snapshot names the message only now, with the usage of its first pass or of its own request.
-        fake.emit(sdk({ ...assistant(sessionId, []), message: { id: 'msg_named', content: [{ type: 'tool_use', id: toolId, name: 'Read', input: { file_path: 'a.ts' } }],
-          usage: { input_tokens: 2_000, cache_read_input_tokens: 548_000, cache_creation_input_tokens: 0, output_tokens: 20 } } }));
+        const named = (content: unknown[]): SDKMessage => sdk({ ...assistant(sessionId, []), message: { id: 'msg_named', content,
+          usage: { input_tokens: 2_000, cache_read_input_tokens: 548_000, cache_creation_input_tokens: 0, output_tokens: 20 } } });
+        if (textFirst) fake.emit(named([{ type: 'text', text: 'Reading a.ts' }]));
+        fake.emit(named([{ type: 'tool_use', id: toolId, name: 'Read', input: { file_path: 'a.ts' } }]));
         fake.emit(sdk({ ...success(sessionId), usage }));
       });
 

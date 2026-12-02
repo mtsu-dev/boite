@@ -116,6 +116,14 @@ export class ContextUsage {
     this.#addedChars += output.length + images * IMAGE_CONTEXT_CHARS;
   }
 
+  /** Takes the readings back to what they are now: a snapshot noted as its own message turned out to be the current one's. */
+  mark(): () => void {
+    const saved = [this.#measured, this.#current, this.#base, this.#authority, this.#outputTokens, this.#ownChars, this.#afterServerChars, this.#multiPass, this.#addedChars] as const;
+    return () => {
+      [this.#measured, this.#current, this.#base, this.#authority, this.#outputTokens, this.#ownChars, this.#afterServerChars, this.#multiPass, this.#addedChars] = saved;
+    };
+  }
+
   /** A reading of the current message, unless a stronger one measured it. */
   #measure(pass: PassTokens | null, authority: number, passes: number): void {
     if (pass === null) return;
