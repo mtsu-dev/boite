@@ -486,6 +486,8 @@ export class ResumePlanner {
     }
     if (this.threads.isBusy(threadId)) return 'the thread is busy';
     if (this.lastTurn(threadId)?.id !== plan.turnId) return 'the thread was answered since';
+    // Sent but not yet admitted, its folder still being checked: the user's prompt goes first, and the resume gives way to it.
+    if (this.#core.composer.hasPendingSend(threadId)) return 'the user sent a new prompt';
     if (limit && this.#core.journal.getTurn(plan.turnId)?.status !== 'error') return 'the turn is no longer the failed one';
     const selection = plan.selection;
     if (selection && (thread.providerId !== selection.providerId || thread.accountId !== selection.accountId || thread.model !== selection.model || (thread.sessionGeneration ?? 0) !== selection.sessionGeneration)) {

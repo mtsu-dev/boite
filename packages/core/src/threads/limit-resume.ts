@@ -4,6 +4,8 @@ import type { Core } from '../core.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { messageOf } from '../errors.ts';
 import { isOpenCode } from '../providers/opencode.ts';
+import { AGENT_OWN_MODEL } from '../drivers/codex/protocol.ts';
+import { codexOwnModel } from '../quotas.ts';
 import { activeSubscriptionProxy } from '../subscription-proxy.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { RESUME_TIMING, type ResumePlanner } from './resume.ts';
@@ -83,7 +85,8 @@ export class LimitResumes {
   async hasQuota(thread: ThreadSummary): Promise<boolean> {
     const provider = this.core.providers.get(thread.providerId);
     if (!provider) return false;
-    const model = thread.model ?? defaultModel(provider);
+    const model = await this.#effectiveModel(thread, provider);
+    if (model === undefined) return false;
     // A gateway refresh can start or stop serving Muse natively: the room counts only for the route still in force after the read.
     for (let attempt = 0; attempt < ROUTE_READS; attempt++) {
       const proxy = this.core.settings.get().subscriptionProxy;
@@ -96,6 +99,17 @@ export class LimitResumes {
       if ((activeSubscriptionProxy(this.core, provider)?.kind ?? null) === served) return room;
     }
     return false;
+  }
+
+  /**
+   * The model the thread's turn would run. Codex left to its own model runs
+   * what its configuration names for this account and folder: that bucket is
+   * the one to check, and undefined when Codex cannot say.
+   */
+  async #effectiveModel(thread: ThreadSummary, provider: ProviderDescriptor): Promise<string | null | undefined> {
+    if (provider.protocol !== 'codex-appserver' || (thread.model !== null && thread.model !== AGENT_OWN_MODEL)) return thread.model ?? defaultModel(provider);
+    const account = this.core.journal.getAccount(thread.accountId);
+    return account === null ? undefined : await codexOwnModel(this.core, account, thread.cwd) ?? undefined;
   }
 
   /** `refreshed`: the gateway read this check just made, or null when it failed. */

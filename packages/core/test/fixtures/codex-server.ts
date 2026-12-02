@@ -763,14 +763,16 @@ function handle(method: string, raw: unknown): unknown {
       return slow > 0 ? new Promise((resolve) => setTimeout(() => resolve(page), slow)) : page;
     }
     case 'config/read': {
-      log(`config/read cwd=${textOf(params['cwd'])} noPlugins=${process.argv.includes('features.plugins=false') && process.argv.includes('features.apps=false')}`);
+      // A process launched under another model provider (a gateway's) says which.
+      log(`config/read cwd=${textOf(params['cwd'])} noPlugins=${process.argv.includes('features.plugins=false') && process.argv.includes('features.apps=false')}${providerOf() === 'openai' ? '' : ` provider=${providerOf()}`}`);
       if (process.env['CODEX_FAKE_CONFIG_READ_ERROR'] === '1') throw new Error('unknown method config/read');
       // `CODEX_FAKE_CONFIG_READ_HANG=1`: a Codex that never answers it.
       if (process.env['CODEX_FAKE_CONFIG_READ_HANG'] === '1') return new Promise(() => undefined);
       // `CODEX_FAKE_MCP=<json>`: the `mcp_servers` table of the effective config.
       // `CODEX_FAKE_GRACE=<ms>`: the user's own `mcp_optional_startup_grace_ms`; Codex answers null when unset.
+      // `CODEX_FAKE_CONFIG=<json>`: further keys of the effective config, `model`, `profile` and `profiles` as Codex names them; null and empty when unset.
       const grace = process.env['CODEX_FAKE_GRACE'];
-      return { config: { mcp_servers: JSON.parse(process.env['CODEX_FAKE_MCP'] ?? '{}'), mcp_optional_startup_grace_ms: grace === undefined ? null : Number(grace) }, origins: {}, layers: null };
+      return { config: { model: null, profile: null, profiles: {}, mcp_servers: JSON.parse(process.env['CODEX_FAKE_MCP'] ?? '{}'), mcp_optional_startup_grace_ms: grace === undefined ? null : Number(grace), ...JSON.parse(process.env['CODEX_FAKE_CONFIG'] ?? '{}') }, origins: {}, layers: null };
     }
     case 'thread/unarchive':
       log(`thread/unarchive ${textOf(params['threadId'])}`);

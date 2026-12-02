@@ -8,7 +8,7 @@ import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { getDriver, probedModelsOf } from '../src/drivers/index.ts';
 import { readCodexQuota } from '../src/drivers/codex.ts';
-import { codexQuotaDetails } from '../src/quota-details.ts';
+import { codexQuotaDetails, codexQuotaReading } from '../src/quota-details.ts';
 import { consumeCodexReset } from '../src/drivers/codex/models.ts';
 import { CodexRateLimits } from '../src/drivers/codex/rate-limits.ts';
 import { readOnlyEnv } from '../src/drivers/codex/protocol.ts';
@@ -26,7 +26,7 @@ import { thrown } from './settle.ts';
 /** The fake Codex app-server: a real ndjson JSON-RPC process over stdio, run by bun. */
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
-const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION'];
+const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION'];
 
 test('native collaboration is journalled and appears in Team without using Boite delegation', async () => {
   const { client, threadId } = await startThread();
@@ -364,6 +364,58 @@ describe('codex driver', () => {
       credits: { kind: 'balance', enabled: null, remaining: 42.5, limit: null, unlimited: false } });
     const lines = fakeLog().trim().split('\n');
     expect(lines).toEqual(['initialize', 'initialized', 'account/rateLimits/read {}']);
+  });
+  test('a resume on Codex\'s own model checks the bucket of the model Codex is configured with, read without opening a thread', async () => {
+    const client = await startCore();
+    const { dataDir, projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const created = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'default route', model: 'default' });
+    const thread = core.threads.require(created.id);
+    // The gateway's address in the account's environment: Codex runs its turns, so reads its model, under the gateway's provider.
+    for (const profile of Object.values(core.providers.require('codex-fake').profiles)) if (profile) profile.env = { ...profile.env, BOITE_SUBSCRIPTION_PROXY_URL: 'http://127.0.0.1:9/v1' };
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    let sparkUsed = 100;
+    // The shape codex-cli answers to account/rateLimits/read, with its Spark bucket (openai/codex#23150).
+    const window = (usedPercent: number, windowDurationMins: number, at: number) => ({ usedPercent, windowDurationMins, resetsAt: at });
+    // The fake provider has no quota reader of its own: the account answers this reading, ready and fresh.
+    spyOn(core.quotas, 'readCurrent').mockImplementation(async id => ({
+      accountId: id, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+      status: 'ready', checkedAt: Date.now(), error: null, ...codexQuotaReading({
+        rateLimits: { limitId: 'codex', limitName: null, primary: window(25, 300, resetsAt), secondary: window(9, 10080, resetsAt), credits: null, planType: 'pro' },
+        rateLimitsByLimitId: {
+          codex: { limitId: 'codex', limitName: null, primary: window(25, 300, resetsAt), secondary: window(9, 10080, resetsAt), credits: null, planType: 'pro' },
+          codex_bengalfox: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: window(sparkUsed, 300, resetsAt), secondary: window(0, 10080, resetsAt), credits: null, planType: 'pro' },
+        },
+      }),
+    }));
+    const quotas = core.threads.limitResumes;
+    const reads = () => fakeLog().split('\n').filter(line => line.startsWith('config/read')).length;
+    // Codex runs Spark from its config.toml: its spent bucket decides, not the general one with room.
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex-spark' });
+    expect(await quotas.hasQuota(thread)).toBe(false);
+    expect(await quotas.hasQuota({ ...thread, model: null })).toBe(false);
+    expect(fakeLog()).toContain(`config/read cwd=${dataDir} noPlugins=false provider=boite_subscription_proxy`);
+    expect(fakeLog()).not.toMatch(/thread\/start|turn\/start/);
+    // A profile in force names the model over the top-level key.
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex', profile: 'quick', profiles: { quick: { model: 'gpt-5.3-codex-spark' } } });
+    expect(await quotas.hasQuota(thread)).toBe(false);
+    sparkUsed = 20;
+    expect(await quotas.hasQuota(thread)).toBe(true);
+    sparkUsed = 100;
+    // Configured on the general model, or on none (Codex's own default, as model/list flags it): the general room stands.
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex' });
+    expect(await quotas.hasQuota(thread)).toBe(true);
+    process.env['CODEX_FAKE_CONFIG'] = '{}';
+    expect(await quotas.hasQuota(thread)).toBe(true);
+    // A Codex that cannot say which model it runs claims no room for it.
+    process.env['CODEX_FAKE_CONFIG_READ_ERROR'] = '1';
+    expect(await quotas.hasQuota(thread)).toBe(false);
+    delete process.env['CODEX_FAKE_CONFIG_READ_ERROR'];
+    // An explicit model needs no read: its own route decides.
+    const before = reads();
+    expect(await quotas.hasQuota({ ...thread, model: 'gpt-5.3-codex-spark' })).toBe(false);
+    expect(await quotas.hasQuota({ ...thread, model: 'gpt-5.3-codex' })).toBe(true);
+    expect(reads()).toBe(before);
   });
   test('viewing prepares one session without a turn and reuses it with retention disabled', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });

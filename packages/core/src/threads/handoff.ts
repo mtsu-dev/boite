@@ -1,6 +1,7 @@
 import { ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, decodedBytes, type Attachment, type RpcEventName, type RpcEvents, type ThreadId, type ThreadSummary, type Turn, type TurnId, type Usage } from '@boite/contracts';
 import { admittedComposerTurn } from '../composer-storage.ts';
-import { messageExcerpt } from '../continuation.ts';
+import { plannedFileReference } from '../attachments.ts';
+import { messageExcerpt, switchBackImageParts } from '../continuation.ts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { waitForVersion } from '../providers/versions.ts';
@@ -422,7 +423,6 @@ export class RestartHandoff {
       : turn.execution?.resumeSourceTurnId ?? (turn.execution?.operation === undefined ? turn.id : undefined);
     const input: TurnInput = { prompt, ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }) };
     const thread = journal.getThread(turn.threadId);
-    const attachments: Attachment[] = [];
     // A fresh session reads these messages through conversation history.
     if (!thread?.sessionId) return input;
     const attachmentMessages = opening ? [opening, ...requests] : requests;
@@ -431,10 +431,12 @@ export class RestartHandoff {
       const original = [...journal.walkTurnMessages(turn.threadId, resumeSourceTurnId, { blobs: false })];
       attachmentMessages.unshift(...original.filter(message => message.role === 'user'));
     }
-    const images = this.#core.providers.require(thread.providerId).capabilities.images;
+    const provider = this.#core.providers.require(thread.providerId);
+    const images = provider.capabilities.images;
+    let selected: { key: string; attachment: Attachment }[] = [];
     let room = ATTACHMENTS_TOTAL_MAX_BYTES;
     for (const message of attachmentMessages.toReversed()) {
-      for (let index = message.parts.length - 1; index >= 0 && attachments.length < ATTACHMENTS_PER_TURN; index--) {
+      for (let index = message.parts.length - 1; index >= 0 && selected.length < ATTACHMENTS_PER_TURN; index--) {
         const stored = message.parts[index]!;
         if (stored.type !== 'file' && !(stored.type === 'image' && images)) continue;
         const part = journal.messagePart(message.id, index)?.part;
@@ -442,12 +444,26 @@ export class RestartHandoff {
         const bytes = decodedBytes(part.data);
         if (bytes > room) continue;
         room -= bytes;
-        attachments.unshift(part.type === 'image'
+        const attachment: Attachment = part.type === 'image'
           ? { kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt }
-          : { kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name });
+          : { kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name };
+        selected.unshift({ key: `${message.id}:${index}`, attachment });
       }
     }
-    return { ...input, attachments };
+    // Reserve room for the current request first. If the restored session's history also carries one of its images,
+    // it can take over that copy. Removing copies frees room for history, so a transferred image keeps its place.
+    const missed = images ? this.#threads.accountSessions.gap(thread) : null;
+    const cutoff = provider.protocol === 'acp' ? resumeSourceTurnId ?? null : null;
+    if (missed !== null) {
+      while (selected.some(({ attachment }) => attachment.kind === 'image')) {
+        const carried = switchBackImageParts(journal, turn.threadId, missed, cutoff, provider, selected.map(({ attachment }) => attachment),
+          file => plannedFileReference(this.#core.dataDir, file));
+        const remaining = selected.filter(({ key }) => !carried.has(key));
+        if (remaining.length === selected.length) break;
+        selected = remaining;
+      }
+    }
+    return { ...input, attachments: selected.map(({ attachment }) => attachment) };
   }
 
   /**

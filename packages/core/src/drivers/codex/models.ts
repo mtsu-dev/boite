@@ -9,6 +9,7 @@ import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import type { CodexModel, CodexModelListResponse, Timer } from './protocol.ts';
 import { AGENT_OWN_MODEL, CLIENT_NAME, PROBE_MAX_PAGES, PROBE_TIMEOUT_MS, STDERR_MAX } from './protocol.ts';
 import { CodexRpc } from './rpc.ts';
+import { readConfig } from './config.ts';
 import { QuotaResetError, quotaResetOutcome, type QuotaResetSelection } from '../../quota-resets.ts';
 import { codexNextResetCredit } from '../../quota-details.ts';
 
@@ -47,6 +48,11 @@ function modelsFrom(provider: ProviderDescriptor, data: CodexModel[]): ModelInfo
 
 /** Same bounded pagination for a prepared host and a disposable discovery process. */
 async function listModels(rpc: CodexRpc, provider: ProviderDescriptor): Promise<ModelInfo[]> {
+  return modelsFrom(provider, await listedModels(rpc));
+}
+
+/** Every page of `model/list`, as the server answers it. */
+async function listedModels(rpc: CodexRpc): Promise<CodexModel[]> {
   const data: CodexModel[] = [];
   let cursor: string | null = null;
   const deadline = Date.now() + PROBE_TIMEOUT_MS;
@@ -56,7 +62,7 @@ async function listModels(rpc: CodexRpc, provider: ProviderDescriptor): Promise<
     cursor = answer.nextCursor ?? null;
     if (cursor === null) break;
   }
-  return modelsFrom(provider, data);
+  return data;
 }
 
 export function preparedModels(ctx: ProbeContext, opener: SessionContext | null, rpc: CodexRpc | null): Promise<ModelInfo[] | null> {
@@ -122,12 +128,12 @@ export function codexQuotaError(reason: string): Error {
   return new Error(`Codex could not read subscription quotas: ${reason.slice(0, 200)}`);
 }
 
-/** A bounded account request, with its traced process closed on every path. */
-async function accountRequest<T>(ctx: ProbeContext, action: (rpc: CodexRpc) => Promise<T>, reset = false): Promise<T> {
+/** A bounded account request, with its traced process closed on every path. `args`: the launch arguments, the profile's own by default. */
+async function accountRequest<T>(ctx: ProbeContext, action: (rpc: CodexRpc) => Promise<T>, reset = false, args?: string[]): Promise<T> {
   const profile = profileFor(ctx.provider);
   const executable = profile ? resolveExecutable(profile) : null;
   if (!executable) throw new Error('Codex is not installed. Check Providers.');
-  const child = ctx.spawnChild(executable, profileFor(ctx.provider)?.launch?.args ?? [], {
+  const child = ctx.spawnChild(executable, args ?? profileFor(ctx.provider)?.launch?.args ?? [], {
     cwd: ctx.cwd, env: { ...process.env, ...ctx.accountEnv },
   });
   child.stderr.resume();
@@ -155,6 +161,25 @@ async function accountRequest<T>(ctx: ProbeContext, action: (rpc: CodexRpc) => P
     child.stdin.end();
     ctx.killTree();
   }
+}
+
+/**
+ * The model Codex takes in `cwd` for a thread that names none, read without
+ * opening a thread: the effective configuration of that folder (`config/read`,
+ * a profile in force before the top-level key), else the model `model/list`
+ * flags as Codex's own default. Null when neither names one.
+ */
+export async function readCodexOwnModel(ctx: ProbeContext, cwd: string): Promise<string | null> {
+  // Launched as a turn is: under the gateway, its model provider and catalog decide the default.
+  const args = await subscriptionProxyCodexArgs(profileFor(ctx.provider)?.launch?.args ?? [], ctx.accountEnv);
+  return accountRequest(ctx, async (rpc) => {
+    const config = await readConfig(rpc, cwd);
+    const profile = typeof config.profile === 'string' ? config.profiles?.[config.profile] : undefined;
+    const configured = [profile?.model, config.model].find((model): model is string => typeof model === 'string' && model.length > 0);
+    if (configured !== undefined) return configured;
+    const flagged = (await listedModels(rpc)).find((entry) => entry.isDefault === true && typeof entry.id === 'string' && entry.id.length > 0);
+    return flagged?.id ?? null;
+  }, false, args);
 }
 
 /** Reads subscription limits without creating a thread or submitting a prompt. */

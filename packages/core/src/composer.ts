@@ -117,6 +117,19 @@ export class Composer {
 
   hasQueuedInput(threadId: string): boolean { return this.storage.queued.has(recordKey('inputs', threadId)); }
 
+  /**
+   * A prompt the user sent to the thread waits in its outbox, from the app's
+   * composer or the terminal's: a queue that goes, not text still being typed
+   * nor a queue held for review. It is the thread's next turn.
+   */
+  hasPendingSend(threadId: string): boolean {
+    return [threadId, privateTerminalComposerId(threadId)].some(id => {
+      if (!this.storage.queued.has(recordKey('inputs', id))) return false;
+      const input = this.storage.get('inputs', id).value?.input;
+      return input !== undefined && !input.paused && input.queued.length > 0;
+    });
+  }
+
   async enqueue(params: RpcParams<'composer.enqueue'>, connection: Connection) {
     if (typeof params?.threadId !== 'string' || typeof params.prompt !== 'string' || !params.prompt.trim() || typeof params.clientRequestId !== 'string') {
       throw invalidParams('composer.enqueue: expected threadId, a non-empty prompt and clientRequestId');

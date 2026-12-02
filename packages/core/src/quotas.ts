@@ -101,6 +101,32 @@ async function readCodex(core: Core, account: Account): Promise<QuotaReading> {
   return codexQuotaReading(raw);
 }
 
+/**
+ * The model Codex takes in `cwd` under this account when the thread names
+ * none, as its own configuration says, read in a process of its own: no
+ * thread is opened. Null when Codex cannot tell, so no quota is claimed for it.
+ */
+export async function codexOwnModel(core: Core, account: Account, cwd: string): Promise<string | null> {
+  const { readCodexOwnModel } = await import('./drivers/codex.ts');
+  const provider = core.providers.require(account.providerId);
+  const log = (message: string): void => core.log('warn', `codex model: ${message}`, { source: 'quotas', event: 'quota.read' });
+  // An owner of its own: a quota read of the account running meanwhile is not stopped with this one.
+  const operation = core.accounts.operations.open(account.id, provider.id, `codex-model:${account.id}:${crypto.randomUUID()}`, log);
+  try {
+    return await readCodexOwnModel({
+      provider, accountId: account.id, cwd: operation.scratch('boite-model-'),
+      accountEnv: core.accounts.accountEnv(account, provider),
+      spawnChild: operation.spawnChild, killTree: operation.killTree, letExit: operation.letExit,
+      log: (level, message) => core.log(level, `codex model: ${message}`, { source: 'quotas', event: 'quota.read' }),
+    }, cwd);
+  } catch (error) {
+    log(`the model Codex takes in ${cwd} is unknown: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  } finally {
+    await operation.close();
+  }
+}
+
 /** A CLI started for one quota read or reset, in a scratch directory, traced and stopped whatever happens. Exported for tests. */
 export async function withQuotaProbe<T>(core: Core, account: Account, name: string, read: (ctx: ProbeContext) => Promise<T>, reset = false): Promise<T> {
   const provider = core.providers.require(account.providerId);

@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { effectiveSetting, type AccountQuota, type Message, type QuotaReading, type ThreadRetry } from '@boite/contracts';
+import { ATTACHMENTS_PER_TURN, effectiveSetting, type AccountQuota, type Message, type QuotaReading, type ThreadRetry } from '@boite/contracts';
 import { Core } from '../src/core.ts';
 import { setDriver } from '../src/drivers/index.ts';
-import type { TurnContext } from '../src/drivers/types.ts';
+import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { codexQuotaReading } from '../src/quota-details.ts';
 import { openCodeQuotaWindows } from '../src/quota-readers.ts';
 import { QuotaStore } from '../src/quotas.ts';
@@ -14,6 +14,7 @@ import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
 import { RESUME_TEXT } from '../src/threads/resume-text.ts';
 import { echoThread, removeDir, rolledBackArchive, scriptedClaude, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
+import * as threadCwd from '../src/threads/cwd.ts';
 
 const delays = [...CAPACITY_RETRY.delaysMs];
 const limits = { ...LIMIT_RESUME };
@@ -782,6 +783,58 @@ test('a switch while the first reset is read owns the resume, which the late rea
   } finally { restore(); await h.stop(); }
 });
 
+for (const ingress of ['desktop send', 'terminal send', 'draft'] as const) {
+  test(`a user prompt in the outbox during its folder check takes precedence over a switched resume (${ingress})`, async () => {
+    const h = await startTestCore();
+    const { contexts, restore } = limitedOnce(Date.now() + 60_000);
+    const folder = Promise.withResolvers<boolean>();
+    const quota = Promise.withResolvers<AccountQuota>();
+    const entered = Promise.withResolvers<void>();
+    let check: ReturnType<typeof spyOn> | undefined;
+    try {
+      const client = await h.connect();
+      const { threadId } = await echoThread(h, client);
+      const other = h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+      const first = await client.call('turns.start', { threadId, prompt: 'Finish the report' });
+      await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+      spyOn(h.core.quotas, 'readAccount').mockImplementation(() => { entered.resolve(); return quota.promise; });
+      await client.call('threads.update', { threadId, accountId: other.id });
+      await entered.promise;
+      check = spyOn(threadCwd, 'folderPresent').mockImplementationOnce(() => folder.promise);
+      if (ingress === 'desktop send') {
+        const put = await client.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0,
+          value: { input: { text: '', attachments: [], paused: false, queued: [{ id: 'user-follow-up', text: 'Use the new figures instead', attachments: [] }] } } });
+        expect(put.accepted).toBe(true);
+      } else if (ingress === 'terminal send') {
+        expect(await client.call('composer.enqueue', { threadId, prompt: 'Use the new figures instead', clientRequestId: 'terminal-follow-up' })).toMatchObject({ status: 'queued' });
+      } else {
+        // Text the user is still typing is no send.
+        const put = await client.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0,
+          value: { input: { text: 'Use the new figures', attachments: [], paused: false, queued: [] } } });
+        expect(put.accepted).toBe(true);
+      }
+      if (ingress !== 'draft') await waitFor(() => check!.mock.calls.length === 1);
+      quota.resolve(availableQuota(other.id, Date.now() + 60_000));
+      if (ingress === 'draft') {
+        await waitFor(() => contexts.length === 2, 1_000);
+        expect(h.core.journal.listTurns(threadId)[1]?.execution).toMatchObject({ operation: 'resume', accountId: other.id });
+        return;
+      }
+      await waitFor(() => retryOf(h, threadId) === null);
+      await Bun.sleep(20);
+      expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)).toBeNull();
+      expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
+      folder.resolve(true);
+      await waitFor(() => h.core.journal.listTurns(threadId)[1]?.status === 'done');
+      const turns = h.core.journal.listTurns(threadId);
+      expect(turns).toHaveLength(2);
+      expect(turns[1]!.execution?.operation).toBeUndefined();
+      expect(contexts.map(ctx => ctx.prompt.includes('Use the new figures instead'))).toEqual([false, true]);
+      expect(h.core.threads.resumes.entry(threadId)?.plan).toBeUndefined();
+    } finally { folder.resolve(true); quota.resolve(availableQuota('none', 0)); check?.mockRestore(); restore(); await h.stop(); }
+  });
+}
+
 test('a quota read that a sign-in as someone else overtook is read again before it confirms room', async () => {
   const h = await startTestCore();
   try {
@@ -905,17 +958,128 @@ for (const target of ['model', 'provider'] as const) {
 }
 
 /** A Claude seat that takes no images, signed in with a fixture token. */
-function textOnlyClaude(h: TestCore): string {
+function textOnlyClaude(h: TestCore, images = false): string {
   scriptedClaude(h);
   const claude = h.core.providers.require('claude');
-  claude.capabilities = { ...claude.capabilities, images: false };
-  const seat = h.core.accounts.add({ providerId: 'claude', label: 'Text-only seat' });
+  claude.capabilities = { ...claude.capabilities, images };
+  const seat = h.core.accounts.add({ providerId: 'claude', label: images ? 'Claude seat' : 'Text-only seat' });
   const dir = h.core.accounts.accountEnv(seat, claude)['CLAUDE_CONFIG_DIR']!;
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-token' } }));
   h.core.accounts.check(seat.id);
   return seat.id;
 }
+
+test('a resume on a restored session that takes images sends the request and each of its images once', async () => {
+  const h = await startTestCore();
+  const { restore } = limitedOnce(Date.now() + 60_000, 'Describe the chart');
+  const claudeContexts: TurnContext[] = [];
+  const restoreClaude = setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
+    claudeContexts.push(ctx);
+    return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'claude-native', usage: null }) };
+  } });
+  try {
+    const client = await h.connect();
+    const { threadId, accountId } = await echoThread(h, client);
+    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000, h.core.accounts.require(id).providerId));
+    const seat = textOnlyClaude(h, true);
+    await client.call('threads.update', { threadId, accountId: seat });
+    const outline = await client.call('turns.start', { threadId, prompt: 'Outline the report' });
+    await waitFor(() => h.core.journal.getTurn(outline.id)?.status === 'done');
+    await client.call('threads.update', { threadId, accountId });
+    // An earlier exchange the session missed carries an image of its own.
+    const sketch = await client.call('turns.start', { threadId, prompt: 'Keep this sketch in mind', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'sketch.png' }] });
+    await waitFor(() => h.core.journal.getTurn(sketch.id)?.status === 'done');
+    const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
+    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+    const back = await client.call('threads.update', { threadId, accountId: seat });
+    expect([back.providerId, back.sessionId]).toEqual(['claude', 'claude-native']);
+    await waitFor(() => claudeContexts.length === 2, 1_000);
+    const resumed = claudeContexts[1]!;
+    expect(resumed.prompt).toContain('Describe the chart');
+    expect(resumed.prompt).toContain('Keep this sketch in mind');
+    expect(resumed.attachments.map(attachment => attachment.name).sort()).toEqual(['chart.png', 'sketch.png']);
+  } finally { restoreClaude(); restore(); await h.stop(); }
+});
+
+test('a resume on a restored session keeps its request\'s image when newer missed images fill the turn', async () => {
+  const h = await startTestCore();
+  let limited = false;
+  // The limited turn took screenshots before the limit: as many images as one turn carries, newer than the request.
+  const restoreEcho = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    const limit = !limited && ctx.prompt.includes('Describe the chart');
+    limited ||= limit;
+    if (limit) {
+      const id = ctx.emit.startMessage('assistant');
+      for (let index = 0; index < ATTACHMENTS_PER_TURN; index++) ctx.emit.part(id, index, { type: 'image', mimeType: 'image/png', data: PIXEL, alt: `shot-${index}.png` });
+      ctx.emit.complete(id, 'complete');
+    }
+    return { stop() {}, done: Promise.resolve(limit
+      ? { status: 'error' as const, sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit' as const, resetsAt: Date.now() + 60_000 } }
+      : { status: 'done' as const, sessionId: 'native', usage: null }) };
+  } });
+  const claudeContexts: TurnContext[] = [];
+  const restoreClaude = setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
+    claudeContexts.push(ctx);
+    return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'claude-native', usage: null }) };
+  } });
+  try {
+    const client = await h.connect();
+    const { threadId, accountId } = await echoThread(h, client);
+    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000, h.core.accounts.require(id).providerId));
+    const seat = textOnlyClaude(h, true);
+    await client.call('threads.update', { threadId, accountId: seat });
+    const outline = await client.call('turns.start', { threadId, prompt: 'Outline the report' });
+    await waitFor(() => h.core.journal.getTurn(outline.id)?.status === 'done');
+    await client.call('threads.update', { threadId, accountId });
+    const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
+    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+    await client.call('threads.update', { threadId, accountId: seat });
+    await waitFor(() => claudeContexts.length === 2, 1_000);
+    const names = claudeContexts[1]!.attachments.map(attachment => attachment.name);
+    expect(names.filter(name => name === 'chart.png')).toEqual(['chart.png']);
+    expect(names).toHaveLength(ATTACHMENTS_PER_TURN);
+  } finally { restoreClaude(); restoreEcho(); await h.stop(); }
+});
+
+test('a restored session receives a steered image once when it uses room needed by an earlier file', async () => {
+  const h = await startTestCore();
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<TurnResult>();
+  const restoreEcho = setDriver('echo', { protocol: 'echo', startTurn() {
+    started.resolve();
+    return { stop() {}, async steer() { return true; }, done: finish.promise };
+  } });
+  const claudeContexts: TurnContext[] = [];
+  const restoreClaude = setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
+    claudeContexts.push(ctx);
+    return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'claude-native', usage: null }) };
+  } });
+  const result: TurnResult = { status: 'error', sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 60_000 } };
+  try {
+    const client = await h.connect();
+    const { threadId, accountId } = await echoThread(h, client);
+    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000, h.core.accounts.require(id).providerId));
+    const seat = textOnlyClaude(h, true);
+    await client.call('threads.update', { threadId, accountId: seat });
+    const earlier = await client.call('turns.start', { threadId, prompt: 'Outline the report' });
+    await waitFor(() => h.core.journal.getTurn(earlier.id)?.status === 'done');
+    await client.call('threads.update', { threadId, accountId });
+    const data = Buffer.alloc(9 * 512 * 1024).toString('base64');
+    const attachments = ['figures.csv', 'sources.csv'].map(name => ({ kind: 'file' as const, mimeType: 'text/csv', name, data }));
+    const first = await client.call('turns.start', { threadId, prompt: 'Describe the figures', attachments });
+    await started.promise;
+    const paddedImage = Buffer.concat([Buffer.from(PIXEL, 'base64'), Buffer.alloc(2 * 1024 * 1024)]).toString('base64');
+    expect(await client.call('turns.steer', { threadId, turnId: first.id, prompt: 'Use this chart too', clientRequestId: 'steered-chart',
+      attachments: [{ kind: 'image', mimeType: 'image/png', data: paddedImage, name: 'chart.png' }] })).toEqual({ accepted: true });
+    finish.resolve(result);
+    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+    await client.call('threads.update', { threadId, accountId: seat });
+    await waitFor(() => claudeContexts.length === 2);
+    expect(claudeContexts[1]!.prompt).toContain('Use this chart too');
+    expect(claudeContexts[1]!.attachments.map(attachment => attachment.name)).toEqual(['chart.png']);
+  } finally { finish.resolve(result); restoreClaude(); restoreEcho(); await h.stop(); }
+});
 
 test('a switch back to a saved session that takes no images refuses the missed image before the resume\'s receipt', async () => {
   const h = await startTestCore();

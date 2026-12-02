@@ -377,13 +377,15 @@ function collectTail(
   { images, stopAtOmission, render = tailEntry, currentTurnId }: {
     images?: { slots: number; room: number }; stopAtOmission?: boolean; render?: typeof tailEntry; currentTurnId?: string;
   } = {},
-): { entries: string[]; omitted: number; cut: number; left: OmittedEntry[]; images: ImageAttachment[]; historicalImages: ImageAttachment[]; imageCount: number } {
+): { entries: string[]; omitted: number; cut: number; left: OmittedEntry[]; images: ImageAttachment[]; historicalImages: ImageAttachment[]; imageCount: number; parts: Set<string> } {
   const end = upTo === null ? undefined : turnStart(journal, threadId, upTo);
   const pointer = toolPointer(threadId);
   const entries: string[] = [];
   const left: OmittedEntry[] = [];
   const kept: ImageAttachment[] = [];
   const historicalImages: ImageAttachment[] = [];
+  /** `<message id>:<part index>` of each image kept. */
+  const parts = new Set<string>();
   let size = 0, omitted = 0, cut = 0, imageCount = 0, full = images === undefined;
   let room = images?.room ?? 0;
   const mark: CutMark = { cut: false };
@@ -411,10 +413,11 @@ function collectTail(
       if (kept.length >= images!.slots || room < 0) { full = true; continue; }
       const image: ImageAttachment = { kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt };
       kept.unshift(image);
+      parts.add(`${message.id}:${index}`);
       if (message.turnId !== currentTurnId) historicalImages.unshift(image);
     }
   }
-  return { entries: entries.reverse(), omitted, cut, left, images: kept, historicalImages, imageCount };
+  return { entries: entries.reverse(), omitted, cut, left, images: kept, historicalImages, imageCount, parts };
 }
 
 function tailImageBudget(provider: ProviderDescriptor, attachments: Attachment[] = []) {
@@ -473,6 +476,21 @@ export function switchGapFits(
   fileReference: (file: Extract<MessagePart, { type: 'file' }>, place: PartPlace) => string,
 ): boolean {
   return anchored(journal, threadId, anchor) && collectTail(journal, threadId, anchor, null, fileReference, { stopAtOmission: true }).omitted === 0;
+}
+
+/**
+ * The images `switchBackInput` sends with the exchanges after `after`, up to
+ * the turn `upTo` (null: the next one), within what `attachments` leave of one
+ * turn, as `<message id>:<part index>`: one of them needs no copy of its own in
+ * the request.
+ */
+export function switchBackImageParts(
+  journal: Journal, threadId: string, after: TailAnchor, upTo: string | null, provider: ProviderDescriptor, attachments: Attachment[],
+  fileReference: (file: Extract<MessagePart, { type: 'file' }>, place: PartPlace) => string,
+): Set<string> {
+  if (!anchored(journal, threadId, after)) return new Set();
+  const tail = collectTail(journal, threadId, after, upTo, fileReference, { images: tailImageBudget(provider, attachments) });
+  return tail.entries.length === 0 ? new Set() : tail.parts;
 }
 
 /**
