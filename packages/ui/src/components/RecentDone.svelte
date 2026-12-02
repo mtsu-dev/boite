@@ -28,7 +28,7 @@
   type Entry = ProjectEntry & { thread: ThreadSummary };
   /** The row loads with the first rows, out of the entry chunk: most screens never unfold Done. */
   let DoneThread = $state.raw<typeof import('./DoneThread.svelte').default>();
-  let loaded = $state.raw<Entry[]>([]);
+  let loaded = $state.raw(new Map<string, Entry[]>());
   let loading = $state(false);
   let failed = $state(false);
   let retry = $state(0);
@@ -60,12 +60,19 @@
   const current = $derived(new Map(entries.map(entry => [placeOf(entry.machine.id, entry.project.id), entry])));
   /** A prompt can finish after its archive was loaded. Follow each owning store's live summaries without rereading history. */
   const live = $derived(new Map([...new Set(entries.map(entry => entry.machine.store))].map(store => [store, new Map(store.threads.map(thread => [thread.id, thread]))])));
-  const rows = $derived(loaded.flatMap(entry => {
+  const cached = $derived([...new Map(entries.map(({ machine }) => [machine.store, machine])).values()].flatMap(machine =>
+    machine.store.startupHistory.flatMap(thread => {
+      if (thread.projectId === null) return [];
+      const key = placeOf(machine.id, thread.projectId), entry = current.get(key);
+      return entry && !loaded.has(key) ? [{ ...entry, thread }] : [];
+    })));
+  const rows = $derived([...loaded.values()].flat().concat(cached).flatMap(entry => {
     const now = current.get(placeOf(entry.machine.id, entry.project.id));
     if (!now) return [];
     const thread = live.get(now.machine.store)?.get(entry.thread.id) ?? entry.thread;
     return thread.archived && archiveKindOf(thread) === kind ? [{ ...now, thread }] : [];
-  }).filter(({ thread, project, machine }) => !query || [thread.title, projectName(project), thread.branch, machine.label].some(value => value?.toLocaleLowerCase().includes(query))));
+  }).filter(({ thread, project, machine }) => !query || [thread.title, projectName(project), thread.branch, machine.label].some(value => value?.toLocaleLowerCase().includes(query)))
+    .sort((a, b) => archivedTime(b.thread) - archivedTime(a.thread)));
   /** A machine icon on a row only once two machines are connected (lib/machine-host.ts): with one, it tells nothing apart. */
   const multi = $derived(severalConnected([...new Map(entries.map(entry => [entry.machine.id, entry.machine])).values()]));
   /** Under one project's header its name would only repeat it; the Recent list of every project names it. */
@@ -93,7 +100,7 @@
     void loadKey;
     void retry;
     const current = ++revision;
-    if (!open || count === 0) { loaded = []; loadedScope = ''; return; }
+    if (!open || count === 0) { loaded = new Map(); loadedScope = ''; return; }
     untrack(() => {
       const sources = entries.map(entry => ({ ...entry, client: entry.machine.store.client, generation: entry.machine.store.clientGeneration, connection: entry.machine.store.connection }));
       void load(sources, current);
@@ -104,31 +111,26 @@
   async function load(sources: (ProjectEntry & { client: unknown; generation: number; connection: string })[], current: number): Promise<void> {
     loading = true;
     failed = false;
-    const scope = JSON.stringify(sources.map(entry => placeOf(entry.machine.id, entry.project.id)));
-    if (scope !== loadedScope) { loaded = []; loadedScope = scope; }
-    const machines = [...new Map(sources.map(entry => [entry.machine.store, entry])).values()].map(source => {
-      const owner = source.machine.store;
-      const projects = new Map(sources.filter(entry => entry.machine.store === owner).map(entry => [entry.project.id, entry.project]));
-      const entriesFor = (threads: ThreadSummary[]): Entry[] => threads.filter(thread => archiveKindOf(thread) === kind).flatMap(thread => {
-        const project = thread.projectId === null ? undefined : projects.get(thread.projectId);
-        return project ? [{ machine: source.machine, project, thread }] : [];
-      });
-      return { source, owner, projects, entriesFor, cached: entriesFor(owner.startupHistory) };
-    });
+    const scope = JSON.stringify(sources.map(entry => [placeOf(entry.machine.id, entry.project.id), entry.generation]));
+    if (scope !== loadedScope) { loaded = new Map(); loadedScope = scope; }
+    const machines = new Map(sources.map(entry => [entry.machine.store, entry]));
     const row = DoneThread ? Promise.resolve(true) : import('./DoneThread.svelte').then(module => { DoneThread = module.default; return true; }, () => false);
-    const cached = machines.flatMap(machine => machine.cached);
-    if (!loaded.length && cached.length) loaded = cached.sort((a, b) => archivedTime(b.thread) - archivedTime(a.thread));
-    const results = await Promise.allSettled(machines.map(async ({ source, owner, projects, entriesFor, cached }) => {
-      if (!source.client || source.connection !== 'ready') return cached;
+    const results = await Promise.allSettled([...machines].map(async ([owner, source]) => {
+      if (!source.client || source.connection !== 'ready') return [];
+      const projects = new Map(sources.filter(entry => entry.machine.store === owner).map(entry => [entry.project.id, entry.project]));
       const threads = await archivedThreads(owner, projects.size === 1 ? source.project.id : undefined);
-      if (source.client !== owner.client || source.generation !== owner.clientGeneration) return [];
+      if (revision !== current || source.client !== owner.client || source.generation !== owner.clientGeneration) return [];
       owner.rememberStartupHistory([...projects.keys()], threads.filter(thread => thread.projectId !== null && projects.has(thread.projectId)));
-      return entriesFor(threads);
+      const groups = new Map([...projects].map(([id, project]) => [id, { key: placeOf(source.machine.id, id), project, rows: [] as Entry[] }]));
+      for (const thread of threads) {
+        const group = thread.projectId === null ? undefined : groups.get(thread.projectId);
+        if (group && archiveKindOf(thread) === kind) group.rows.push({ machine: source.machine, project: group.project, thread });
+      }
+      return [...groups.values()].map(({ key, rows }) => [key, rows] as const);
     }));
     const drawn = await row;
     if (revision !== current) return;
-    loaded = results.flatMap((result, index) => result.status === 'fulfilled' ? result.value : machines[index]!.cached)
-      .sort((a, b) => archivedTime(b.thread) - archivedTime(a.thread));
+    loaded = new Map(results.flatMap(result => result.status === 'fulfilled' ? result.value : []));
     failed = !drawn || results.some(result => result.status === 'rejected');
     loading = false;
   }

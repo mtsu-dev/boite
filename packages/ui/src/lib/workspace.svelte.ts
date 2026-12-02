@@ -616,10 +616,11 @@ export class Workspace {
     if (!machine || machine.store === store) return;
     ++this.#generation;
     this.settingsSync.forget(machine);
+    void machine.store.purgeLocalSnapshots(new Set(this.machines.flatMap(m => m !== machine && m.store.core?.coreId ? [m.store.core.coreId] : [])));
     machine.store.client?.close();
     machine.store.detach();
     this.machines = this.machines.filter((m) => m !== machine);
-    if (machine.coreId === undefined) removeEnvironment(id);
+    if (machine.store.localCore || machine.coreId === undefined) removeEnvironment(id, undefined, { purgeSnapshots: !machine.store.localCore });
     else removeBrought(id, { coreId: machine.coreId, ...(machine.groupId === undefined ? {} : { groupId: machine.groupId }) }, dropped ? machine.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
     if (this.active === machine.store) await this.select(store);
   }

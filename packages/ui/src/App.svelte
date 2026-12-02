@@ -125,7 +125,7 @@
     if (!inShell && narrow.current) mobileScreen = 'chat';
   });
   let waitForMobileNavigation = $state(!inShell && narrow.current);
-  const mobileRecovery = $derived(!inShell && (store.pairingRequired || (!store.startupListPainted && !store.core && store.connection !== 'ready'))
+  const mobileRecovery = $derived(!inShell && (store.pairingRequired || (!store.core && store.connection !== 'ready' && (!store.startupListPainted || ((store.connection === 'closed' || store.booted) && !store.offlineCopy))))
     && !workspace.machines.some(machine => machine.store.connection === 'ready'));
   // A fresh phone uses the pairing controls before fetching the conversations navigation.
   // An already paired page or one opened from a link can fetch navigation while it connects.
@@ -547,19 +547,10 @@
   // A machine with no AI shows its one action first: the tour waits for something to show.
   let tour = $derived(store.booted && store.connection === 'ready' && (tourRequested() || (!tourSeen() && !needsAnAI(store))));
 
-  /**
-   * Whether something modal is up, waiting on the user: no app chord fires under
-   * it. The tour counts once it is drawn: offline with a cold cache it never is,
-   * and the keyboard must not stay held for it.
-   */
+  /** A modal holds app shortcuts. The tour only counts once it is drawn. */
   let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || coordinationRequest.threadId !== null || store.projectPickerOpen || movePicker.popover.open || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
 
-  /**
-   * Every app chord goes through the keyboard table (`lib/keybindings.ts`,
-   * the defaults under the user's `keybindings.json`), so a moved key moves
-   * here, in the palette hints and in the tooltips at once. The quit hold is
-   * the one chord that stays where it is.
-   */
+  /** The keyboard table also drives palette hints and tooltips. Quit hold stays fixed. */
   function onkeydown(event: KeyboardEvent) {
     handleAppKey(event, { store, inShell, modal, quitHold });
   }

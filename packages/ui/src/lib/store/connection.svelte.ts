@@ -21,16 +21,10 @@ import { desktopShell } from '../shell-platform';
 import { StartupListState } from './startup-list.svelte';
 import { drawShellCopy, resolveStartupEndpoint } from './shell-copy';
 
-/**
- * The version a paired device reports in `hello` and Settings lists beside it.
- * A literal here stayed at the last stable version on every nightly.
- */
+/** Use the build version for the device's `hello`, including on nightlies. */
 export const UI_VERSION: string = RELEASE_VERSION;
 
-/**
- * How long the shell's own core may stay unreachable before the shell is asked
- * for it again. A core restarting on its own port is back well within it.
- */
+/** Give a shell core time to restart on its own port before asking the shell for it again. */
 export const LOCAL_RECOVERY_MS = 4_000;
 /** The longest wait between two asks while the shell's core keeps failing to start. */
 const LOCAL_RECOVERY_MAX_MS = 60_000;
@@ -40,11 +34,7 @@ export function observable(client: Client): client is ObservableClient {
   return 'onState' in client;
 }
 
-/**
- * Which core this Store talks to and how it got there: boot, the switch between
- * remembered cores, the shell's own core followed when it moves, and the load
- * that fills every list once a client is ready.
- */
+/** Core selection, boot, recovery and the reload that fills the Store. */
 export class Connection {
   connection = $state<ClientState>('idle');
   /** Times this client was ready again after it had been ready: the link came back. */
@@ -75,12 +65,7 @@ export class Connection {
   reloading: { client: Client; generation: number; epoch: number; promise: Promise<void>; essential: Promise<void>; release: () => void } | null = null;
   #composerSync: { client: Client; generation: number; promise: Promise<void> } | null = null;
   #readEpoch = 0;
-  /**
-   * Where the last thread list applied here left this client: the next load on the same client, a reconnect, reads only
-   * what changed since. A new client or `detach` (a new generation) reads whole again, and so does the load after a list
-   * that left rows to newer reads: those may give them up, and are rare enough that a whole list costs less than
-   * following them.
-   */
+  /** Reuse the cursor on reconnect. A different client or a deferred list needs a full read. */
   #threadList: { client: Client; generation: number; cursor: ListCursor } | null = null;
   /** Moves each time a list keeps no cursor, so a list asked before then keeps none either. */
   #listDrops = 0;
@@ -220,8 +205,7 @@ export class Connection {
         if (!endpoint || generation !== this.ctx.clientGeneration) return;
         if (endpoint.local) this.rememberShellLocal(endpoint);
         this.attachEndpoint(endpoint, true, endpoint.local || servesThisPage(endpoint.url) ? requested : null);
-        // A grant link is stored by `onSession`. Any other link becomes the
-        // stored core only once it has answered, never before.
+        // `onSession` stores grant links. Other links are stored after hello.
         if (endpoint.fromLink && endpoint.grant === undefined) this.#rememberOnceReady(endpoint);
       }
       // The fake core has no address and stands for the page's own.
@@ -229,8 +213,7 @@ export class Connection {
       const opens = threads.openGeneration;
       await s.connect();
       await this.startup.finishRestore();
-      // `&open=recent` lands on the most recent thread instead of a draft, the page most captures are about (fake core only).
-      // Where the boot lands is the app's choice, not the user's: a notification tapped before it still opens.
+      // The fake-only recent view and other boot landings leave notifications in control.
       if (import.meta.env.DEV && params.get('fake') === '1' && params.get('open') === 'recent') await s.automatic(() => s.openWhereLeft());
       // A thread clicked while the lists arrived is still opening: it wins.
       else if (threads.openGeneration === opens) {
@@ -758,12 +741,13 @@ export class Connection {
       this.#threadList = kept ? { client, generation, cursor: answer.cursor! } : null;
       if (!kept) this.#listDrops += 1;
       this.threadListIssue = null;
-      this.startup.threadsLoaded();
-      // Rows a newer read owns (a press) are still the held ones until it lands them; given up, the list is read again.
-      if (!threadRead.leftRows) this.#caughtUp.listed();
+      const listedLive = () => { this.startup.threadsLoaded(); this.#caughtUp.listed(); };
+      if (threadRead.leftRows) this.startup.keepProvisionalThreads(threadRead.protected);
+      // A newer read still owns some held rows. If it gives them up, read the list again.
+      if (!threadRead.leftRows) listedLive();
       else void threadRead.leftRows.then(complete => {
         if (!current()) return;
-        if (complete) this.#caughtUp.listed();
+        if (complete) listedLive();
         // After this read ends, or the retry would join it.
         else void promise.finally(() => { if (current()) void this.#loadThreads(client, generation, epoch, null); });
       });
@@ -816,8 +800,7 @@ export class Connection {
       return [...requests.pendingSecrets.filter(row => !seen.has(row.id)), ...visible];
     });
     const threadList = this.#loadThreads(client, generation, epoch, reopening, listLease);
-    // Publish each completed slice immediately. A secondary login snapshot must
-    // never hold conversation catch-up or accepted input behind it.
+    // A secondary login snapshot must not hold up the essential reads.
     const slice = <T>(asked: Promise<T>, apply: (value: T) => void, cancel?: () => void): Promise<void> => asked.then(value => {
       if (current()) apply(value); else cancel?.();
     }).catch(error => { cancel?.(); if (current()) this.ctx.fail(error); });
@@ -866,7 +849,6 @@ export class Connection {
       await Promise.all([essential, ...secondary]);
       if (!current()) return;
       void s.loadHarnessUpdates().then(() => { if (current()) return s.freshenHarnessUpdates(); });
-      // Beside the lists, not among them: the machines of the group are connected once it answers.
       void s.loadGroup();
       void s.refreshMemory();
       if (open && reopened && s.openThread?.id === open.id) {

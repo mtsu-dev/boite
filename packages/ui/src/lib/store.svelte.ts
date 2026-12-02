@@ -285,10 +285,9 @@ export class Store {
   get offlineCopyNotice() { return this.offlineCopy && this.#ctx.connection.startup.overdue; } // Shown past `COPY_NOTICE_MS`: the notice says so.
   get startupProjectIdentity() { return this.#ctx.connection.startup.projectIdentity; }
   get startupHistory() { return this.#ctx.connection.startup.history; }
-  rememberStartupHistory(projects: readonly string[], rows: ThreadSummary[]): void {
-    this.#ctx.connection.startup.rememberHistory(projects, rows);
-  }
+  rememberStartupHistory(projects: readonly string[], rows: ThreadSummary[]): void { this.#ctx.connection.startup.rememberHistory(projects, rows); }
   rememberStartupList(): void { this.#ctx.connection.startup.changed(); }
+  purgeLocalSnapshots(keep?: ReadonlySet<string>): Promise<void> { return this.#ctx.connection.startup.purgeLocal(keep); }
   set booted(value) { this.#ctx.connection.booted = value; }
   get owner(): boolean { return this.#ctx.connection.owner; }
   get addsProjects(): boolean { return this.#ctx.connection.addsProjects; }

@@ -11,6 +11,7 @@ export interface PreviewOrigin {
   previous: Thread | null;
   page: StoreContext['store']['page'];
   draft: StoreContext['store']['draft'];
+  previousAllowed: () => boolean;
 }
 
 /** Read the last page again when the held copies cannot be patched. */
@@ -49,7 +50,7 @@ export async function retireThreadOpen(ctx: StoreContext, client: Client, thread
 }
 
 /** The device can fill the summary unless a page or an authoritative refusal arrived first. */
-export function paintWhileFetching(local: Promise<Thread | undefined> | undefined, network: Promise<unknown>, newest: () => boolean, paint: (page: Thread) => void, onMiss?: () => void): void {
+export function paintWhileFetching(local: Promise<Thread | undefined> | undefined, network: Promise<unknown>, newest: () => boolean, paint: (page: Thread) => boolean, onMiss?: () => void): void {
   if (!local) return;
   let answered = false;
   let settled = false;
@@ -59,8 +60,7 @@ export function paintWhileFetching(local: Promise<Thread | undefined> | undefine
   });
   void local.then(page => {
     if (answered || !newest()) return;
-    if (page) paint(page);
-    else if (!settled) onMiss?.();
+    if ((!page || !paint(page)) && !settled) onMiss?.();
   }, () => { if (!settled && newest()) onMiss?.(); });
 }
 

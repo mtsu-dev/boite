@@ -30,6 +30,7 @@ export class DeviceSnapshots {
   /** The writes waiting for their page to settle, by thread. */
   readonly #writes = new Map<ThreadId, () => void>();
   readonly #versions = new WeakMap<Thread, number>();
+  readonly #sources = new WeakMap<Thread, string>();
   /** Bumped when the store lets its machine go: a write that fires after it is not made. */
   #generation = 0;
   /** Stops hearing of purges, which let the waiting writes go early (the database keeps them out anyway). */
@@ -94,7 +95,7 @@ export class DeviceSnapshots {
     const client = this.ctx.client, held = this.ctx.connection.startup.identity;
     // `keepsPreview` keeps the identity object through an attach under the same credential; any repaint makes another.
     const stands = () => held ? this.ctx.connection.startup.identity === held : this.ctx.client === client;
-    void this.read(threadId, false).then(page => { if (page && stands() && this.ctx.store.connection !== 'ready' && claim()) show(page); });
+    void this.read(threadId, false).then(page => { if (page && stands() && this.ctx.store.connection !== 'ready' && this.accept(page) && claim()) show(page); });
   }
 
   /**
@@ -108,7 +109,16 @@ export class DeviceSnapshots {
     const waited = new Promise<undefined>(resolve => { if (bounded) late = setTimeout(() => resolve(undefined), SNAPSHOT_READ_WAIT_MS); });
     // A read that fails (the database blocked by another tab) is no snapshot: the open goes to the machine.
     const read = await Promise.race([target.snapshots.read(target.machine, threadId, target.scope).catch(() => undefined), waited]).finally(() => clearTimeout(late));
+    if (read && target.scope !== undefined) this.#sources.set(read.thread, target.scope);
     return read?.thread;
+  }
+
+  /** A preload can finish under a credential that is gone by the time the reader opens it. */
+  accept(page: Thread): boolean {
+    const startup = this.ctx.connection.startup, scope = this.#sources.get(page);
+    if (scope !== startup.scope) return false;
+    if (scope !== undefined) startup.provisionalPage(page.id, scope);
+    return true;
   }
 
   /**
@@ -126,6 +136,7 @@ export class DeviceSnapshots {
     const key = transcriptKey(threadId, target.scope);
     const mark = target.snapshots.mark(target.machine, key, target.url);
     const generation = this.#generation;
+    const confirmed = () => !this.ctx.connection.startup.hasProvisionalPage(threadId);
     let live = true;
     let cancelIdle: (() => void) | null = null;
     const active = () => live && this.#generation === generation && this.ctx.store.core?.coreId === target.machine && this.ctx.connection.startup.scope === target.scope;
@@ -140,11 +151,11 @@ export class DeviceSnapshots {
       await mark;
       if (!await idle()) return;
       const { thread, transport } = this.#page(threadId);
-      if (!thread?.messages.length) return;
+      if (!thread?.messages.length || !confirmed()) return;
       const version = this.#versions.get(thread) ?? 0;
       this.#versions.set(thread, version);
       const messages = thread.messages, count = messages.length, turns = thread.turns, turnCount = turns.length;
-      const current = () => active() && this.#versions.get(thread) === version && thread.messages === messages && messages.length === count && thread.turns === turns && turns.length === turnCount;
+      const current = () => active() && confirmed() && this.#versions.get(thread) === version && thread.messages === messages && messages.length === count && thread.turns === turns && turns.length === turnCount;
       const plain = await snapshotPayload(thread, transport, async () => await idle() && current());
       if (plain !== undefined && current()) await target.snapshots.writePrepared(target.machine, key, mark, plain, current);
       if (active() && !current()) this.schedule(threadId);

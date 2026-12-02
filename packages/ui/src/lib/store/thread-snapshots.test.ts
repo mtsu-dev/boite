@@ -2,9 +2,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { RpcErrorCode, type Thread, type ThreadSummary } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
-import { deviceScope, transcriptKey, IndexedSnapshotDb, MemorySnapshotDb, SNAPSHOT_READ_WAIT_MS, SNAPSHOT_WRITE_DELAY_MS, ThreadSnapshots, setThreadSnapshots } from '../thread-snapshots';
+import { Workspace } from '../workspace.svelte';
+import { deviceScope, IndexedSnapshotDb, MemorySnapshotDb, SNAPSHOT_READ_WAIT_MS, SNAPSHOT_WRITE_DELAY_MS, ThreadSnapshots, setThreadSnapshots, transcriptKey } from '../thread-snapshots';
 import { deviceKey, dropDeviceKey } from '../device-key';
-import { removeEnvironment, upsertEnvironment } from '../endpoint-env';
+import { readEnvironments, removeEnvironment, upsertEnvironment } from '../endpoint-env';
 import { storeEndpoint } from '../endpoint-storage';
 import type { StoreContext } from './context';
 import { DeviceSnapshots } from './device-snapshots';
@@ -13,6 +14,8 @@ import { WORK_STORAGE_KEY, work } from '../work-prefs.svelte';
 import { StartupListState } from './startup-list.svelte';
 import { summaryOf } from '../thread-rows';
 import { unreachableFailure } from '../rpc-error';
+import { experimentOn } from '../experiments.svelte';
+import { setExperiment } from '../experiments';
 
 type Params = { threadId?: string; after?: string };
 
@@ -136,7 +139,7 @@ test('a write still waiting for its page to settle is dropped when the machine i
   await until(() => db.records.size === 1, SNAPSHOT_WRITE_DELAY_MS + 3000);
   // Leaving schedules the left page and the new one; the device then loses its key there.
   await first.store.open('t-trace');
-  removeEnvironment(url, 'key-a');
+  removeEnvironment(url);
   await snapshots.purgeMachine('none');
   expect([db.keys.size, db.records.size]).toEqual([0, 0]);
   await new Promise(resolve => setTimeout(resolve, SNAPSHOT_WRITE_DELAY_MS + 1500));
@@ -168,7 +171,7 @@ test('a page left before a drop in another window is not written once this windo
   const page = (id: string, ids: string[]) => ({ id, projectId: 'p', title: id, status: 'idle', createdAt: 1, messages: ids.map(mid => ({ id: mid, threadId: id, turnId: `turn-${mid}`, role: 'assistant', createdAt: 1, parts: [{ type: 'text', text: mid }] })), turns: [], commands: [], messagesBefore: null }) as unknown as Thread;
   const left = page('t1', ['m1', 'removed-message']);
   const memory = new Map<string, Thread>([['t1', left]]);
-  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null, startup: {} } } as unknown as StoreContext;
+  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null, startup: { hasProvisionalPage: () => false } } } as unknown as StoreContext;
   const device = new DeviceSnapshots(ctx, { openThread: null, readingThreads: { get: id => memory.get(id) }, readingPositions: new Map() }, new Set());
   // Another write holds this window's queue: the leave's generations are read behind it.
   const clog = one.write('core-a', null, page('t0', ['a']), null);
@@ -217,7 +220,7 @@ test('a slow snapshot mark cannot start history projection outside a new idle tu
     get parts() { read.add(index); return [{ type: 'text', text: 'History' }]; },
   }));
   const page = { id: 't1', messages, turns: [] } as unknown as Thread;
-  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null, startup: {} } } as unknown as StoreContext;
+  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null, startup: { hasProvisionalPage: () => false } } } as unknown as StoreContext;
   const device = new DeviceSnapshots(ctx, { openThread: page, readingThreads: new Map(), readingPositions: new Map() }, new Set());
   const runIdle = () => {
     for (const [id, callback] of [...idle]) {
@@ -371,6 +374,7 @@ function startupHarness(core: string) {
   const threads = { openGeneration: 0, clearStartup() {}, restoreStartup: vi.fn(() => true) };
   const store = {
     visible: true, page: 'chat', openThread: null, draft: null, principal: 'owner', core: null as { coreId: string } | null,
+    get connection() { return client.state; },
     projects: [] as unknown[], threads: [] as unknown[], collapsedProjects: [] as string[],
     open: vi.fn(async () => undefined), openLanding: vi.fn(async () => undefined), automatic: <T>(move: () => T) => move(),
   };
@@ -418,6 +422,43 @@ test.each([false, true])('a copy read before hello that lands after live data, p
   expect(store.open).not.toHaveBeenCalled();
   expect(threads.restoreStartup).not.toHaveBeenCalled();
   startup.stop();
+});
+
+test('purging a startup copy after key handover removes the rows painted under the old token', async () => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const core = 'a'.repeat(64), url = 'https://phone.example';
+  const endpoint = { url, token: 'old-token', paired: true };
+  const byToken = await tokenScope(url, endpoint.token);
+  const key = await deviceKey();
+  const byDevice = deviceScope(url, core, key.id);
+  const projects = [{ id: 'p', name: 'Cached project' }, { id: 'confirmed', name: 'Project answered by the core' }];
+  const groups = projects.map(project => JSON.stringify([url, project.id]));
+  const list = { principal: 'owner' as const, projects, threads: [], collapsed: [], open: null,
+    layout: { groups: { working: groups, done: [], archived: [], quiet: [] } } };
+  for (const scope of [byToken, byDevice]) {
+    expect(await snapshots.writeList(core, scope, snapshots.markList(core, scope, url), list as never, () => true)).toBe(true);
+  }
+  const { client, store, startup, hello } = startupHarness(core);
+  try {
+    startup.attach(endpoint, client as never, true, null);
+    await vi.waitFor(() => expect(store.projects).toEqual(projects));
+    hello();
+    startup.verify(client as never);
+    startup.heard('projects', 'confirmed');
+    startup.credential({ url, token: '', paired: true, signs: core }, client as never);
+    await vi.waitFor(() => expect(startup.scope).toBe(byDevice));
+
+    await snapshots.purgeScope(byToken);
+
+    expect(store.projects).toEqual([projects[1]]);
+    expect(projectThreadView.working.filter(group => groups.includes(group))).toEqual([groups[1]]);
+    expect(startup.scope).toBe(byDevice);
+    expect(await snapshots.readList(byDevice, core)).toBeDefined();
+  } finally {
+    projectThreadView.restore(new Set(groups));
+    startup.stop();
+  }
 });
 
 test('a refused credential purges what the live socket presented: the token a handover replaced, the key another window rotated', async () => {
@@ -597,7 +638,7 @@ test('a copy painted before the client keeps its open thread through attach: the
   startup.stop();
 });
 
-test.each([false, true])('a thread a link names is never opened as the copy\'s own: gone, it says so (ready=%s)', async (ready) => {
+test.each([false, true])('a thread a link names is never opened as the copy\'s own: gone, it says so, and read after hello it is the boot\'s (ready=%s)', async (ready) => {
   const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
   setThreadSnapshots(snapshots);
   const endpoint = { url: 'https://a.example', token: 'key-a' };
@@ -609,7 +650,11 @@ test.each([false, true])('a thread a link names is never opened as the copy\'s o
   if (ready) hello();
   startup.attach(endpoint, client as never, true, 'linked');
   if (ready) {
-    await vi.waitFor(() => expect(store.open).toHaveBeenCalledWith('linked', false, { restored: false }));
+    // Read after hello, the copy leaves the link to the boot, which opens it on its page and says if it is gone.
+    await startup.finishRestore();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(store.open).not.toHaveBeenCalled();
+    expect(threads.restoreStartup).not.toHaveBeenCalled();
   } else {
     await vi.waitFor(() => expect(threads.restoreStartup).toHaveBeenCalledWith('linked'));
     hello();
@@ -676,4 +721,421 @@ test('a machine off at launch opens any of its recent conversations from this de
   expect(store.threads).toEqual([]);
   expect(await snapshots.read(machine, other!.id, scope)).toBeUndefined();
   expect(store.errorSeverity).toBe('major');
+});
+
+/** The page's socket, answered by `backend`; a frame waits while `held` says so. Answers the methods answered; `asked` gets each frame sent. */
+function stubSocket(backend: FakeClient, held: (method: string, params: Record<string, unknown>) => boolean, asked: { method: string; params: Record<string, unknown> }[] = [],
+  pushed: { event?: (method: string, params: unknown) => void } = {}, principal: 'owner' | 'session' = 'owner'): string[] {
+  const answered: string[] = [];
+  class BootSocket {
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: ((event: { code: number }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor() {
+      queueMicrotask(() => this.onopen?.());
+      pushed.event = (method, params) => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
+    }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as { id: number; method: string; params: Record<string, unknown> };
+      asked.push(frame);
+      const reply = () => void backend.call(frame.method as never, frame.params as never).then((result) => {
+        answered.push(frame.method);
+        const answer = frame.method === 'hello' ? { core: backend.core, principal } : result;
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: answer }) });
+      }, (error: { code?: number; message?: string }) => {
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: error.code ?? RpcErrorCode.Internal, message: String(error.message) } }) });
+      });
+      const go = () => held(frame.method, frame.params ?? {}) ? setTimeout(go, 5) : reply();
+      go();
+    }
+    close() { this.onclose?.({ code: 1000 }); }
+  }
+  vi.stubGlobal('WebSocket', BootSocket);
+  return answered;
+}
+
+/** A machine this device reached at `url`, its startup list written as the last visit left it. */
+async function returning(options: ConstructorParameters<typeof FakeClient>[0] = {}, url = 'https://boot.example') {
+  const db = new MemorySnapshotDb();
+  const snapshots = new ThreadSnapshots({ db, subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const backend = new FakeClient({ delayMs: 0, coreId: 'core-fixture', ...options });
+  await backend.connect();
+  clients.push(backend);
+  const endpoint = { url, token: 'boot-key', paired: true };
+  const scope = await tokenScope(endpoint.url, endpoint.token);
+  const projects = await backend.call('projects.list', {});
+  const listed = await backend.call('threads.list', {});
+  const threads = Array.isArray(listed) ? listed : (listed as { threads: ThreadSummary[] }).threads;
+  const { coreId, hostname, dataDir, channel } = backend.core!;
+  const write = async (list: Record<string, unknown>) => {
+    const full = { principal: 'owner', projectIdentity: { hostname, dataDir, channel }, projects, threads, collapsed: [], open: null, ...list };
+    expect(await snapshots.writeList(coreId!, scope, snapshots.markList(coreId!, scope, endpoint.url), full as never, () => true)).toBe(true);
+  };
+  storeEndpoint(endpoint);
+  const store = new Store();
+  stores.push(store);
+  return { db, snapshots, backend, endpoint, scope, projects, threads, write, store };
+}
+
+test('a project folded while hello is held stays folded across it', async () => {
+  const { projects, write, store, backend } = await returning();
+  await write({});
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const booting = store.boot();
+  await vi.waitFor(() => expect(store.startupListPainted).toBe(true));
+  const project = projects.find(row => row.kind !== 'drafts')!;
+  expect(store.isCollapsed(project.id)).toBe(false);
+  store.toggleProject(project.id);
+  hello = true;
+  await booting;
+  expect(store.connection).toBe('ready');
+  expect(store.isCollapsed(project.id)).toBe(true);
+});
+
+test.each(['active', 'archived'] as const)('selecting a cached %s row before hello reads its saved transcript', async (kind) => {
+  const { snapshots, backend, endpoint, scope, threads, write, store } = await returning();
+  const threadId = 't-descriptors';
+  const machine = backend.core!.coreId!;
+  if (kind === 'archived') await backend.call('threads.archive', { threadId, archived: true });
+  const thread = await backend.call('threads.get', { threadId });
+  const key = transcriptKey(threadId, scope);
+  expect(await snapshots.writePrepared(machine, key, snapshots.mark(machine, key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread, after: null })), () => true)).toBe(true);
+  await write(kind === 'active' ? {} : {
+    threads: threads.filter(row => row.id !== threadId),
+    history: [{ ...threads.find(row => row.id === threadId)!, archived: true }],
+  });
+
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.startupListPainted).toBe(true));
+    await store.open(threadId);
+    await vi.waitFor(() => expect(store.openThread?.messages.map(message => message.id)).toEqual(thread.messages.map(message => message.id)));
+    expect(store.openThread?.archived).toBe(kind === 'archived');
+  } finally {
+    hello = true;
+    await boot;
+  }
+});
+
+test.each(['said hello', 'before hello', 'transcript only', 'also open as another machine'] as const)('removing the shell machine after its port changed deletes every copy of its core and its key, no other machine\'s (%s)', async (moment) => {
+  const { db, snapshots, endpoint, store, backend } = await returning({}, 'http://127.0.0.1:4101');
+  const old = 'http://127.0.0.1:4100', core = 'core-fixture';
+  const list = { principal: 'owner' as const, projects: [], threads: [], collapsed: [], open: null };
+  // The copies written at the old port: under this token, and under an older one of the same core.
+  const scope = await tokenScope('local', endpoint.token), older = await tokenScope('local', 'older-key');
+  const other = await tokenScope('https://other.example', 'other-key');
+  const lan = 'https://lan.example', lanScope = await tokenScope(lan, 'lan-key');
+  const sharedCore = moment === 'also open as another machine';
+  for (const [machine, at, url] of [[core, scope, old], [core, older, old], ['core-other', other, 'https://other.example']] as const) {
+    if (moment === 'transcript only' && at === scope) continue;
+    expect(await snapshots.writeList(machine, at, snapshots.markList(machine, at, url), list, () => true)).toBe(true);
+  }
+  const threadId = 't-descriptors';
+  const key = transcriptKey(threadId, scope);
+  const thread = await backend.call('threads.get', { threadId });
+  expect(await snapshots.writePrepared(core, key, snapshots.mark(core, key, old),
+    new TextEncoder().encode(JSON.stringify({ thread, after: null })), () => true)).toBe(true);
+  expect((await db.machine(core))?.urls).toEqual([old]);
+  if (sharedCore) {
+    expect(await snapshots.writeList(core, scope, snapshots.markList(core, scope, endpoint.url), list, () => true)).toBe(true);
+    expect(await snapshots.writeList(core, lanScope, snapshots.markList(core, lanScope, lan), list, () => true)).toBe(true);
+    expect((await db.machine(core))?.urls).toEqual([old, endpoint.url, lan]);
+  }
+  let hello = moment !== 'before hello' && moment !== 'transcript only';
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const connecting = store.connectEndpoint({ ...endpoint, local: true });
+  try {
+    if (hello) await connecting;
+    expect(store.core?.coreId).toBe(hello ? core : undefined);
+    const workspace = new Workspace();
+    const shared = { id: lan, label: 'Same computer', store: { core: { coreId: core } } as unknown as Store };
+    workspace.machines = [{ id: endpoint.url, label: 'This computer', store }, ...(sharedCore ? [shared] : [])];
+    upsertEnvironment(endpoint);
+    await workspace.remove(endpoint.url);
+    expect(workspace.machines).toEqual(sharedCore ? [shared] : []);
+    expect(readEnvironments().some(saved => saved.url === endpoint.url)).toBe(false);
+    await vi.waitFor(async () => expect(await snapshots.readList(scope)).toBeUndefined());
+    await vi.waitFor(async () => expect(await snapshots.read(core, threadId, scope)).toBeUndefined());
+    if (sharedCore) {
+      // Another connection still opens that core: only this credential's copy goes.
+      await snapshots.purgeMachine('none');
+      expect(await snapshots.readList(lanScope, core)).toBeDefined();
+      expect(await snapshots.readList(older, core)).toBeDefined();
+    } else {
+      await vi.waitFor(async () => expect(await db.machine(core)).toBeUndefined());
+      expect(await snapshots.readList(older)).toBeUndefined();
+    }
+    expect(await snapshots.readList(other, 'core-other')).toBeDefined();
+  } finally {
+    hello = true;
+    store.client?.close();
+    await connecting.catch(() => undefined);
+  }
+});
+
+test.each(['navigation', 'handover'] as const)('a revoked transcript painted during %s cannot survive or be written under a new key', async mode => {
+  const coreId = 'c'.repeat(64), principal = mode === 'handover' ? 'session' : 'owner';
+  const { write, store, backend, snapshots, endpoint, scope } = await returning({ coreId });
+  const threadId = 't-descriptors';
+  const thread = await backend.call('threads.get', { threadId, sync: true });
+  const cached = { ...thread, messages: thread.messages.map(message => ({ ...message, parts: [{ type: 'text', text: 'Cached transcript' }] })) };
+  const key = transcriptKey(threadId, scope);
+  await snapshots.writePrepared(coreId, key, snapshots.mark(coreId, key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread: cached, after: thread.messagesSync!.from })), () => true);
+  await write({ principal, open: mode === 'handover' ? threadId : null });
+  let release = false;
+  let hello = mode !== 'handover';
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  if (mode === 'handover') {
+    upsertEnvironment(endpoint);
+    const call = backend.call.bind(backend) as FakeClient['call'];
+    vi.spyOn(backend, 'call').mockImplementation((method, params) => method === 'group.enrollDevice' ? Promise.resolve({}) as never : call(method, params as never));
+  }
+  stubSocket(backend, (method, params) => method === 'hello' ? !hello : !release && method === 'threads.get' && params.threadId === threadId, asked, {}, principal);
+  const boot = store.boot();
+  let opening: Promise<void> | undefined;
+  const byDevice = mode === 'handover' ? deviceScope(endpoint.url, coreId, (await deviceKey()).id) : undefined;
+  const provisional = () => JSON.stringify(store.openThread?.messages ?? []).includes('Cached transcript');
+  try {
+    if (mode === 'navigation') {
+      await boot;
+      opening = store.open(threadId);
+    }
+    await vi.waitFor(() => expect(provisional()).toBe(true));
+    hello = true;
+    if (byDevice) {
+      await vi.waitFor(() => expect(store.environments.find(env => env.url === endpoint.url)?.signs).toBe(coreId));
+      await new Promise(resolve => setTimeout(resolve, SNAPSHOT_WRITE_DELAY_MS + 300));
+      expect(await snapshots.read(coreId, threadId, byDevice)).toBeUndefined();
+    }
+    await snapshots.purgeScope(scope);
+    expect(provisional()).toBe(false);
+    await vi.waitFor(() => {
+      const gets = asked.filter(frame => frame.method === 'threads.get' && frame.params.threadId === threadId);
+      expect(gets).toHaveLength(2);
+      expect(gets[1]!.params.after).toBeUndefined();
+    });
+    release = true;
+    await boot;
+    await opening;
+    await vi.waitFor(() => expect(store.openThread?.messages.length).toBe(thread.messages.length));
+    expect(provisional()).toBe(false);
+    if (byDevice) await vi.waitFor(async () => expect(await snapshots.read(coreId, threadId, byDevice)).toBeDefined(), { timeout: 3500 });
+  } finally {
+    hello = true;
+    release = true;
+    await boot;
+    await opening;
+  }
+}, 10_000);
+
+test.each(['archived', 'gone', 'gone before purge'] as const)('revoking the page left on screen after opening a thread with no row (%s)', async (next) => {
+  const coreId = 'c'.repeat(64);
+  const { write, store, backend, snapshots, endpoint, scope } = await returning({ coreId });
+  // Neither has a row to paint: an archived thread, or one the machine no longer has.
+  const threadId = 't-descriptors', archived = next === 'archived' ? 't-parser' : 't-gone';
+  const thread = await backend.call('threads.get', { threadId, sync: true });
+  const cached = { ...thread, messages: thread.messages.map(message => ({ ...message, parts: [{ type: 'text', text: 'Cached transcript' }] })) };
+  const key = transcriptKey(threadId, scope);
+  await snapshots.writePrepared(coreId, key, snapshots.mark(coreId, key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread: cached, after: thread.messagesSync!.from })), () => true);
+  await write({});
+  const gates = { cached: false, archived: false };
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  stubSocket(backend, (method, params) => method === 'threads.get' && (params.threadId === threadId ? !gates.cached : params.threadId === archived && !gates.archived), asked);
+  const gets = (id: string) => asked.filter(frame => frame.method === 'threads.get' && frame.params.threadId === id);
+  const provisional = () => JSON.stringify(store.openThread?.messages ?? []).includes('Cached transcript');
+  await store.boot();
+  const opening = store.open(threadId);
+  let archiving: Promise<void> | undefined;
+  try {
+    await vi.waitFor(() => expect(provisional()).toBe(true));
+    // The copy's transcript stays on screen while the next thread is read.
+    expect(store.threads.some(row => row.id === archived)).toBe(false);
+    archiving = store.open(archived);
+    await vi.waitFor(() => expect(gets(archived)).toHaveLength(1));
+    expect(store.openThread?.id).toBe(threadId);
+    if (next === 'gone before purge') {
+      gates.archived = true;
+      await archiving;
+      expect(provisional()).toBe(true);
+      await snapshots.purgeScope(scope);
+      expect(provisional()).toBe(false);
+      await vi.waitFor(() => expect(gets(threadId)).toHaveLength(2));
+      expect(gets(threadId)[1]!.params.after).toBeUndefined();
+      gates.cached = true;
+      await vi.waitFor(() => expect(store.openThread?.messages.length).toBe(thread.messages.length));
+      expect(provisional()).toBe(false);
+      return;
+    }
+    await snapshots.purgeScope(scope);
+    expect(provisional()).toBe(false);
+    expect(store.openThread).toBeNull();
+    gates.archived = true;
+    await archiving;
+    // Gone, it cannot fall back on the revoked page it left.
+    const landed = next === 'archived' ? archived : undefined;
+    expect(store.openThread?.id).toBe(landed);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(gets(threadId)).toHaveLength(1);
+    expect(store.openThread?.id).toBe(landed);
+    expect(provisional()).toBe(false);
+    if (next === 'archived') expect(store.error).toBeNull();
+  } finally {
+    gates.cached = gates.archived = true;
+    await opening;
+    await archiving;
+  }
+});
+
+test.each(['early', 'late'] as const)('a link to a mochi\'s thread opens it on its page, whenever the copy is read (%s cache)', async (cache) => {
+  setExperiment('resident-agents', true);
+  expect(experimentOn('resident-agents')).toBe(true);
+  const { threads, write, store, backend, snapshots } = await returning({ agentsDemo: true }, window.location.origin);
+  const bot = threads.find(row => row.agentSessionId && !row.archived)!;
+  expect(bot).toBeDefined();
+  await write({});
+  let answered = false;
+  if (cache === 'late') {
+    const read = snapshots.readList.bind(snapshots);
+    vi.spyOn(snapshots, 'readList').mockImplementation(async (...args) => {
+      await vi.waitFor(() => expect(answered).toBe(true));
+      return read(...args);
+    });
+  }
+  const said = stubSocket(backend, method => method === 'hello' && cache === 'early' && !store.startupListPainted);
+  void vi.waitFor(() => expect(said).toContain('hello')).then(() => { answered = true; });
+  try {
+    await store.boot(false, bot.id);
+    expect(store.connection).toBe('ready');
+    expect(store.openThread?.id).toBe(bot.id);
+    expect(store.page).toBe('agents');
+    expect(store.error).toBeNull();
+  } finally {
+    setExperiment('resident-agents', false);
+  }
+});
+
+test('letting the machine go while the copy\'s thread is still on its way asks nothing more of it', async () => {
+  const { threads, write, store, backend, snapshots, endpoint, scope } = await returning();
+  const open = threads.find(row => row.id === 't-descriptors')!;
+  const page = await backend.call('threads.get', { threadId: open.id, sync: true });
+  await write({ open: open.id });
+  const key = transcriptKey(open.id, scope);
+  await snapshots.writePrepared('core-fixture', key, snapshots.mark('core-fixture', key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread: page, after: page.messagesSync!.from })), () => true);
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  let hello = false, hold = true;
+  stubSocket(backend, (method, params) => method === 'hello' ? !hello : hold && (method.startsWith('threads.list') || (method === 'threads.get' && params.threadId === open.id)), asked);
+  const pages = () => asked.filter(frame => frame.method === 'threads.get' && frame.params.threadId === open.id);
+  const booting = store.boot();
+  let client: Store['client'] = null;
+  try {
+    await vi.waitFor(() => expect(store.openThread?.messages.length).toBe(page.messages.length));
+    client = store.client;
+    hello = true;
+    await vi.waitFor(() => expect(pages().length).toBe(1));
+    store.detach();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(pages().length).toBe(1);
+  } finally {
+    hello = true;
+    hold = false;
+    (client ?? store.client)?.close();
+    await booting;
+  }
+});
+
+test('a purge from another window after hello takes off only what the copy still shows: live projects stay, cached rows and transcript go, and late answers bring none back', async () => {
+  const { projects, threads, write, store, backend, snapshots, endpoint, scope } = await returning();
+  const open = threads.find(row => row.id === 't-descriptors')!;
+  const page = await backend.call('threads.get', { threadId: open.id, sync: true });
+  // The device's copy: rows and a transcript the machine no longer words that way.
+  const cachedPage = { ...page, messages: page.messages.map(message => ({ ...message, parts: [{ type: 'text', text: 'Words from the copy' }] })) };
+  await write({ threads: threads.map(row => ({ ...row, title: 'Cached ' + row.title })), open: open.id });
+  const key = transcriptKey(open.id, scope);
+  await snapshots.writePrepared('core-fixture', key, snapshots.mark('core-fixture', key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread: cachedPage, after: page.messagesSync!.from })), () => true);
+  const gates = { hello: false, lists: false, page: false };
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  const pushed: { event?: (method: string, params: unknown) => void } = {};
+  const said = stubSocket(backend, (method, params) => method === 'hello' ? !gates.hello
+    : method.startsWith('threads.list') ? !gates.lists : method === 'threads.get' && params.threadId === open.id ? !gates.page : false, asked, pushed);
+  const pages = () => asked.filter(frame => frame.method === 'threads.get' && frame.params.threadId === open.id).map(frame => frame.params);
+  const copied = () => JSON.stringify(store.openThread?.messages ?? []).includes('Words from the copy');
+  const booting = store.boot();
+  await vi.waitFor(() => expect(copied()).toBe(true));
+  expect(store.threads.every(row => row.title.startsWith('Cached '))).toBe(true);
+  const painted = store.projects;
+  gates.hello = true;
+  await vi.waitFor(() => expect(said).toContain('projects.list'));
+  await vi.waitFor(() => expect(store.projects).not.toBe(painted));
+  expect(store.connection).toBe('ready');
+  const live = store.projects;
+  expect(live.length).toBe(projects.length);
+  // The thread list and the open thread's page are still on their way, that page asked after the copy's cursor.
+  expect(copied()).toBe(true);
+  await vi.waitFor(() => expect(pages().map(params => params.after)).toEqual([page.messagesSync!.from]));
+  // Heard live before the list: a thread made since and one renamed since are the machine's, not the copy's.
+  const other = threads.find(row => row.id !== open.id)!;
+  const created = { ...other, id: 't-heard', title: 'Made since hello' };
+  pushed.event!('thread.created', created);
+  pushed.event!('thread.updated', { ...other, title: 'Renamed since hello' });
+  await vi.waitFor(() => expect(store.threads.map(row => row.title)).toContain('Renamed since hello'));
+  await snapshots.purgeScope(scope);
+  expect(store.projects).toBe(live);
+  expect(store.threads.map(row => [row.id, row.title])).toEqual([[other.id, 'Renamed since hello'], [created.id, 'Made since hello']]);
+  expect(copied()).toBe(false);
+  // Asked again from the machine alone: the answer to the copy's cursor, whose base is gone, is not the one shown.
+  await vi.waitFor(() => expect(pages().length).toBe(2));
+  expect(pages()[1]!.after).toBeUndefined();
+  gates.lists = true;
+  gates.page = true;
+  await booting;
+  await vi.waitFor(() => expect(store.threads.length).toBe(threads.length + 1));
+  expect(store.threads.find(row => row.id === other.id)?.title).toBe('Renamed since hello');
+  await vi.waitFor(() => expect(store.openThread?.messages.length).toBe(page.messages.length));
+  await new Promise(resolve => setTimeout(resolve, SNAPSHOT_READ_WAIT_MS + 100));
+  expect(store.projects).toBe(live);
+  expect(store.threads.some(row => row.title.startsWith('Cached '))).toBe(false);
+  expect(store.openThread?.id).toBe(open.id);
+  expect(copied()).toBe(false);
+  expect(store.error).toBeNull();
+});
+
+test('purging a partially refreshed startup list removes only the rows held for a newer read', async () => {
+  const { threads, write, store, backend, snapshots, scope } = await returning();
+  const held = threads.find(row => row.id === 't-descriptors')!;
+  const live = threads.find(row => row.id !== held.id)!;
+  await write({ threads: threads.map(row => ({ ...row, title: 'Cached ' + row.title })) });
+  const gates = { hello: false, list: false, page: false };
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  stubSocket(backend, (method, params) => method === 'hello' ? !gates.hello
+    : method.startsWith('threads.list') ? !gates.list : !gates.page && (method === 'projects.list' || (method === 'threads.get' && params.threadId === held.id)), asked);
+  const booting = store.boot();
+  const titleOf = (id: string) => store.threads.find(row => row.id === id)?.title;
+  let giveUp = () => {};
+  try {
+    await vi.waitFor(() => expect(titleOf(held.id)).toBe('Cached ' + held.title));
+    gates.hello = true;
+    await vi.waitFor(() => expect(asked.some(({ method }) => method.startsWith('threads.list'))).toBe(true));
+    giveUp = store.preload(held.id);
+    await vi.waitFor(() => expect(asked.some(({ method, params }) => method === 'threads.get' && params.threadId === held.id)).toBe(true));
+    gates.list = true;
+    await vi.waitFor(() => expect(titleOf(live.id)).toBe(live.title));
+    expect(titleOf(held.id)).toBe('Cached ' + held.title);
+    await snapshots.purgeScope(scope);
+    expect(titleOf(held.id)).toBeUndefined();
+    expect(titleOf(live.id)).toBe(live.title);
+  } finally {
+    gates.hello = gates.list = gates.page = true;
+    giveUp();
+    await booting;
+  }
 });
