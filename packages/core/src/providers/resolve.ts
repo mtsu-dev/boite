@@ -156,10 +156,22 @@ function startsWithShebang(path: string): boolean {
  * install and still runs `found`, so the wrapper's own caps apply to it.
  */
 export function programBehindWrappers(found: string): string {
-  if (process.platform === 'win32') return found;
+  return wrapperChain(found).at(-1) ?? found;
+}
+
+/**
+ * Every copy `programBehindWrappers` passes on its way, the last one included:
+ * a wrapper's text is not read, so any of them may be the one it runs, and an
+ * update of any of them may change what answers. Empty when `found` is no wrapper.
+ * With `every`, the copies after the first program that is no wrapper count too:
+ * the wrapper may pick any install of its name further down PATH.
+ */
+export function wrapperChain(found: string, every = false): string[] {
+  if (process.platform === 'win32') return [];
   const wraps = (path: string): boolean => startsWithShebang(path) && !realpathOr(path).includes(`${sep}node_modules${sep}`) && prefixPackageOf(path) === null;
-  if (!wraps(found)) return found;
+  if (!wraps(found)) return [];
   const name = basename(found);
+  const chain: string[] = [];
   let copy = found;
   let first = true;
   for (const dir of (process.env['PATH'] ?? '').split(delimiter)) {
@@ -168,15 +180,16 @@ export function programBehindWrappers(found: string): string {
     if (hit === null) continue;
     // Only the program PATH resolves runs a wrapper's contract; a file named outright is what it says.
     if (first) {
-      if (resolve(hit) !== resolve(found)) return found;
+      if (resolve(hit) !== resolve(found)) return [];
       first = false;
       continue;
     }
     if (realpathOr(hit) === realpathOr(copy)) continue;
     copy = hit;
-    if (!wraps(copy)) return copy;
+    chain.push(copy);
+    if (!every && !wraps(copy)) return chain;
   }
-  return copy;
+  return chain;
 }
 
 /** True when the profile names a launcher script as a file, so its driver knows what to make of one. */
@@ -194,6 +207,15 @@ function takesScripts(profile: OsProfile): boolean {
 export function resolveCommand(profile: OsProfile, ask = true, launcher = false): ResolvedCommand | null {
   const command = resolveCommandOrRead(profile, ask, launcher);
   return command instanceof Promise ? null : command;
+}
+
+/**
+ * How many programs the profile's candidates may stand for, so how many
+ * version reads a resolution can wait on in turn: a `{npmRoot}` file counts
+ * once per global root.
+ */
+export function candidatePrograms(profile: OsProfile): number {
+  return profile.executable.reduce((count, candidate) => count + (candidate.kind === 'file' ? filePaths(candidate.value, profile).length : 1), 0);
 }
 
 /** The first unresolved candidate blocks the command and every fallback after it. */
@@ -238,7 +260,8 @@ function resolveCommandOrRead(profile: OsProfile, ask: boolean, launcher: boolea
  */
 function atMajor(candidate: ExecutableCandidate, path: string, profile: OsProfile, ask: boolean): boolean | undefined {
   if (candidate.major === undefined) return true;
-  const major = majorAt(path, profile.update?.versionArgs ?? ['--version'], ask);
+  // A wrapper may run any install of its name further down PATH: an update of any of them asks again.
+  const major = majorAt(path, profile.update?.versionArgs ?? ['--version'], ask, wrapperChain(path, true));
   return major === undefined ? undefined : major === candidate.major;
 }
 

@@ -21,6 +21,7 @@ import { agentGuide, SHORT_ANSWERS } from '../agent-guide.ts';
 import { nativeSkillFiles } from '../brain.ts';
 import { takesSystemGuide } from '../drivers/index.ts';
 import { piCatalogOf } from './selection.ts';
+import { catalogIdentity } from '../providers/catalog-identity.ts';
 import { effectiveCompaction, contextRulesBlock, featureRuns, type CompactionPolicy } from '@boite/contracts';
 import { nativeImage, prepareAttachments, prepareHistoryImages, FileReferences } from '../attachments.ts';
 import { continuationInput, switchBackInput, tailInput, type HistoryInput, type PartPlace } from '../continuation.ts';
@@ -119,6 +120,15 @@ export class TurnContexts {
     this.#core.bus.emit('message.completed', { threadId, messageId: message.id, state: 'complete' });
   }
 
+  /** What a host started now reads its model list from, for discovery to tell an outdated host (`TurnContext.readCatalogIdentity`). */
+  #catalogIdentity(provider: ProviderDescriptor, account: Account): () => string | null {
+    return () => {
+      // A file the core cannot stat counts as missing; an error here must not cost the turn.
+      try { return catalogIdentity(provider, this.#core.accounts.profileEnv(account, provider), account.isolationDir !== null); }
+      catch { return null; }
+    };
+  }
+
   /** The guide as a session option, for a driver that puts it in the system prompt. */
   #systemGuide(thread: ThreadSummary, provider: ProviderDescriptor): string | undefined {
     if (!takesSystemGuide(provider.protocol)) return undefined;
@@ -157,6 +167,7 @@ export class TurnContexts {
       sessionBefore: provider.protocol === 'claude-sdk' ? this.#sessionBefore(thread, '') : undefined,
       accountEnv: this.#core.accounts.accountEnv(account, provider, thread),
       catalog: piCatalogOf(this.#core, provider, account.id),
+      readCatalogIdentity: this.#catalogIdentity(provider, account),
       systemGuide: this.#systemGuide(thread, provider),
       warmProcessMinutes: this.#core.settings.get().warmProcessMinutes,
       toolSummaries: this.#core.settings.get().toolSummaries === true,
@@ -591,6 +602,7 @@ export class TurnContexts {
         set sessionBefore(totals) { sessionBefore = totals; },
         accountEnv: env,
         catalog: piCatalogOf(this.#core, provider, account.id),
+        readCatalogIdentity: this.#catalogIdentity(provider, account),
         warmProcessMinutes: this.#core.settings.get().warmProcessMinutes,
         toolSummaries: this.#core.settings.get().toolSummaries === true,
         shortAnswers: this.#core.settings.get().shortAnswers !== false,

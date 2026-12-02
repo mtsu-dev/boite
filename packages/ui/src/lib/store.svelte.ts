@@ -468,6 +468,7 @@ export class Store {
   catalogHas(...args: Parameters<Models['catalogHas']>) { return this.#ctx.models.catalogHas(...args); }
   modelsPending(...args: Parameters<Models['modelsPending']>) { return this.#ctx.models.modelsPending(...args); }
   probeModels(...args: Parameters<Models['probeModels']>) { return this.#ctx.models.probeModels(...args); }
+  lookModels(...args: Parameters<Models['lookModels']>) { return this.#ctx.models.lookModels(...args); }
   defaultModelOf(...args: Parameters<Models['defaultModelOf']>) { return this.#ctx.models.defaultModelOf(...args); }
   composerChoice(...args: Parameters<Models['composerChoice']>) { return this.#ctx.models.composerChoice(...args); }
   defaultEffortOf(...args: Parameters<Models['defaultEffortOf']>) { return this.#ctx.models.defaultEffortOf(...args); }
