@@ -53,6 +53,8 @@ export function updateHarness(ctx: FakeContext, providerId: string): RpcResult<'
     // An updater that checks by itself names its newest release by running: the one it reports now.
     if (update.route === 'self') update.latest = update.current;
     update.checkedAt = Date.now();
+    // As the core: the update dropped the agent's model lists, then the row settles.
+    announceProviders(ctx, [providerId]);
     ctx.emit('providers.updatesChanged', structuredClone(ctx.harnessUpdates));
   }, running > 0 ? 8000 : 1200);
   return structuredClone(update);

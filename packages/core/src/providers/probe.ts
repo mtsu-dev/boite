@@ -534,6 +534,13 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       if (dropped.length > 0) queueMicrotask(() => core.bus.emit('providers.catalogsDropped', { providerIds: dropped }));
       return;
     }
+    // Lists dropped where the core changed an agent itself, an update from
+    // Boite: what this provider answered is gone with them. The drop above
+    // hears its own event too, which forgets nothing more.
+    if (name === 'providers.catalogsDropped') {
+      for (const id of (payload as RpcEvents['providers.catalogsDropped']).providerIds) forgetAnswered(undefined, id);
+      return;
+    }
     // An account whose login or isolation changed may list other models.
     if (name === 'accounts.updated') {
       const account = payload as RpcEvents['accounts.updated'];

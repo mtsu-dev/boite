@@ -1351,7 +1351,9 @@ into new objects and drops only the ones whose content moved. The providers it
 dropped reach every client as `providers.catalogsDropped`, after the
 `providers.updated` that caused it: a client drops the same lists, keeps the
 others' and their confirmation, and its picker keeps asking the core about an
-agent whose list stands. A read or a draft's model check under way in a client
+agent whose list stands. An update run from Boite leaves the descriptor as
+it was but drops the agent's lists itself: it sends the same event after its
+`providers.updated`, and the core forgets what that agent answered. A read or a draft's model check under way in a client
 is outdated only by a drop of its own provider or account, or a new
 connection.
 A list a

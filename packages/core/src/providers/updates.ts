@@ -628,6 +628,8 @@ export class HarnessUpdates {
       await this.#core.providers.settle(this.versionTimeoutMs);
       if (this.#closed || this.#core.stopping) return;
       this.#core.bus.emit('providers.updated', this.#core.providers.list());
+      // Its descriptor did not change, so only this says its lists went.
+      this.#core.bus.emit('providers.catalogsDropped', { providerIds: [id] });
     } catch (error) {
       const undone = error instanceof UpdateUndone ? { current: error.current } : {};
       this.#entries.set(id, { ...before, ...undone, state: 'failed', failedPhase: 'install', message: error instanceof Error ? error.message : String(error), checkedAt: Date.now(), program: target.program });
@@ -652,7 +654,9 @@ export class HarnessUpdates {
       settled: async () => {
         forgetProbes({ providerId: id });
         await this.#core.providers.settle(this.versionTimeoutMs);
-        if (!this.#closed && !this.#core.stopping) this.#core.bus.emit('providers.updated', this.#core.providers.list());
+        if (this.#closed || this.#core.stopping) return;
+        this.#core.bus.emit('providers.updated', this.#core.providers.list());
+        this.#core.bus.emit('providers.catalogsDropped', { providerIds: [id] });
       },
     });
   }

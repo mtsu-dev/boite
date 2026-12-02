@@ -380,11 +380,17 @@ describe('harness updates', () => {
     const before = only(await client.call('providers.updates', { refresh: true }));
     expect(before).toMatchObject({ route: 'self', current: '1.0.0', latest: '1.2.0', pending: true, state: 'idle', skipped: null });
 
+    const heard: string[] = [];
+    client.on('providers.updated', () => heard.push('updated'));
+    client.on('providers.catalogsDropped', (event) => heard.push(`dropped ${event.providerIds.join(' ')}`));
     const changed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'idle' && list[0]?.current === '1.2.0', 20000);
     const started = await client.call('providers.update', { providerId: 'update-fake' });
     expect(started.state).toBe('updating');
     expect(only(await changed)).toMatchObject({ current: '1.2.0', latest: '1.2.0', pending: false, message: null });
     expect(readFileSync(state, 'utf8')).toBe('1.2.0');
+    // The update dropped the agent's model lists: every client drops them too, after the list.
+    await waitFor(() => heard.includes('dropped update-fake'));
+    expect(heard).toEqual(['updated', 'dropped update-fake']);
 
     // Nothing newer is left, and the refusal says so.
     expect(await thrown(client.call('providers.update', { providerId: 'update-fake' }))).toThrow(/already on its newest known version/);
