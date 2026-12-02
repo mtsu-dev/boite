@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import type { MessagePart, PermissionMode, QuotaReading, RpcEvents, Settings } from '@boite/contracts';
+import { LIMIT_SWITCH_NO_QUOTA, type MessagePart, type PermissionMode, type QuotaReading, type RpcEvents, type Settings } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { getDriver, probedModelsOf } from '../src/drivers/index.ts';
@@ -11,6 +11,7 @@ import { readCodexQuota } from '../src/drivers/codex.ts';
 import { codexQuotaDetails, codexQuotaReading } from '../src/quota-details.ts';
 import { consumeCodexReset } from '../src/drivers/codex/models.ts';
 import { CodexRateLimits } from '../src/drivers/codex/rate-limits.ts';
+import { SpentWindows } from '../src/drivers/codex/availability.ts';
 import { readOnlyEnv } from '../src/drivers/codex/protocol.ts';
 import type { CodexRpc } from '../src/drivers/codex/rpc.ts';
 import { nativeScopeOf } from '../src/platform/scoped.ts';
@@ -28,7 +29,7 @@ import { thrown } from './settle.ts';
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
-const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL'];
+const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL', 'CODEX_FAKE_BUCKET_RESETS'];
 
 test('native collaboration is journalled and appears in Team without using Boite delegation', async () => {
   const { client, threadId } = await startThread();
@@ -551,6 +552,90 @@ describe('codex driver', () => {
       LIMIT_RESUME.marginMs = marginMs;
     }
   }, 40_000);
+  // A restart cuts the resume that runs the model the quota check confirmed: on that selection the handoff runs it again,
+  // on another one it runs what that selection's own check confirms, or nothing without room.
+  for (const target of ['the same selection', 'another account with room', 'another account without room'] as const) test(`a restart handoff of a quota resume on Codex's own model, cut on a saved session, runs the model confirmed for ${target}`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true });
+    const { projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const provider = core.providers.require('codex-fake');
+    for (const profile of Object.values(provider.profiles)) if (profile) profile.isolation = { CODEX_HOME: '{isolationDir}' };
+    const spare = await client.call('accounts.add', { providerId: 'codex-fake', label: 'Spare' });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId: spare.id, title: 'own model', model: 'default' });
+    await keepTitle(client, threadId);
+    await client.call('threads.subscribe', { threadId });
+    const later = Math.floor(Date.now() / 1000) + 3600;
+    const window = (usedPercent: number) => ({ usedPercent, windowDurationMins: 300, resetsAt: later });
+    // Spark has room; the general bucket has room unless `general` says it is spent.
+    const reading = (general: number) => async (id: string) => ({
+      accountId: id, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+      status: 'ready' as const, checkedAt: Date.now(), error: null, ...codexQuotaReading({
+        rateLimits: { limitId: 'codex', limitName: null, primary: window(general), secondary: null, credits: null, planType: 'pro' },
+        rateLimitsByLimitId: {
+          codex: { limitId: 'codex', limitName: null, primary: window(general), secondary: null, credits: null, planType: 'pro' },
+          codex_bengalfox: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: window(20), secondary: null, credits: null, planType: 'pro' },
+        },
+      }),
+    });
+    spyOn(core.quotas, 'readAccount').mockImplementation(reading(25));
+    const starts = () => fakeLog().split('\n').filter(line => line.startsWith('turn/start '));
+    let next: Core | undefined;
+    try {
+      // The spare account's saved session, from Codex configured on Spark.
+      process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex-spark' });
+      expect((await (await startTurn(client, threadId, 'Draft the plan')).finished).status).toBe('done');
+      await client.call('threads.update', { threadId, accountId, model: 'default' });
+      const limited = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+      await client.call('turns.start', { threadId, prompt: 'Go on [usage-limited-once] [slow]' });
+      expect((await limited).status).toBe('error');
+      await waitFor(() => core.threads.list({}).find(thread => thread.id === threadId)?.retry !== undefined);
+      // Back on the spare account, the switch's check confirms Spark: the resume runs it until the restart cuts it.
+      await client.call('threads.update', { threadId, accountId: spare.id, model: 'default' });
+      await waitFor(() => starts().length === 3 && fakeLog().split('\n').filter(line => line === 'waiting for interrupt').length === 1, 10_000);
+      expect(starts()[2]).toStartWith('turn/start model=gpt-5.3-codex-spark ');
+      const cut = core.journal.listTurns(threadId).at(-1)!;
+      expect(cut.execution).toMatchObject({ operation: 'resume', model: 'default', effectiveModel: 'gpt-5.3-codex-spark' });
+      await core.threads.handoff.begin(50);
+      expect(core.journal.getTurn(cut.id)?.status).toBe('stopped');
+      expect(core.threads.require(threadId).sessionId).not.toBeNull();
+      if (target !== 'the same selection') await client.call('threads.update', { threadId, accountId, model: 'default' });
+      client.close();
+      await harness!.server.stop();
+      await core.close();
+
+      // Codex is configured on the general model by now.
+      process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex' });
+      next = new Core({ dataDir: harness!.dataDir, token: harness!.token });
+      const reads = spyOn(next.quotas, 'readAccount').mockImplementation(reading(target === 'another account without room' ? 100 : 25));
+      next.threads.handoff.resume();
+      if (target === 'another account without room') {
+        const reopened = next;
+        await waitFor(() => reads.mock.calls.length > 0 && reopened.threads.resumes.entry(threadId)?.recovery?.detail === LIMIT_SWITCH_NO_QUOTA, 10_000);
+        expect(reopened.journal.turnRequest(threadId, `restart_${cut.id}`)).toBeNull();
+        expect(starts()).toHaveLength(3);
+        expect(reopened.journal.listTurns(threadId)).toHaveLength(3);
+        return;
+      }
+      await waitFor(() => starts().length === 4, 10_000);
+      const model = target === 'the same selection' ? 'gpt-5.3-codex-spark' : 'gpt-5.3-codex';
+      expect(starts()[3]).toStartWith(`turn/start model=${model} `);
+      const handed = next.journal.listTurns(threadId).at(-1)!;
+      expect(handed.execution).toMatchObject({ operation: 'resume', model: 'default', effectiveModel: model });
+      expect(next.journal.turnRequest(threadId, `restart_${cut.id}`)?.turn_id).toBe(handed.id);
+      // The selection the transcript last stated is the one the turn keeps.
+      if (target === 'the same selection') expect(handed.switched).toBeUndefined();
+      // The receipt keeps it one turn.
+      next.threads.handoff.resume();
+      await Bun.sleep(50);
+      expect(next.journal.listTurns(threadId)).toHaveLength(4);
+      expect(reads.mock.calls.length > 0).toBe(target !== 'the same selection');
+    } finally {
+      if (next) {
+        next.scheduler.stop(threadId);
+        await next.close();
+      }
+    }
+  }, 40_000);
   test('viewing prepares one session without a turn and reuses it with retention disabled', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
     await client.call('threads.focus', { threadId });
@@ -1049,6 +1134,34 @@ describe('codex driver', () => {
       await waitFor(() => harness!.core.threads.list({}).find(thread => thread.id === threadId)?.retry?.resetsAt === 4_102_444_800_000);
       expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
     } finally { CAPACITY_RETRY.delaysMs = delays; }
+  });
+
+  // Codex reports Spark's bucket and the general one apart: a turn's limit resets with the bucket of the model it ran, whichever resets later.
+  for (const model of ['gpt-5.3-codex-spark', 'fake-codex'] as const) test(`a live Codex usage limit on ${model} plans the resume at the reset of that model's bucket`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true });
+    const { projectId, accountId } = await codexAccount(client);
+    harness!.core.providers.require('codex-fake').models.push({ id: 'gpt-5.3-codex-spark', name: 'GPT-5.3-Codex-Spark' });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'buckets', model });
+    await keepTitle(client, threadId);
+    const soon = 4_102_444_800, later = soon + 7_200;
+    const own = model === 'fake-codex' ? { codex: soon, spark: later } : { spark: soon, codex: later };
+    process.env['CODEX_FAKE_BUCKET_RESETS'] = JSON.stringify(own);
+    const { finished } = await startTurn(client, threadId, 'Go on [usage-limited-buckets]', 20000);
+    expect((await finished).status).toBe('error');
+    expect(fakeLog().split('\n').filter(line => line.startsWith('turn/start '))[0]).toStartWith(`turn/start model=${model} `);
+    await waitFor(() => harness!.core.threads.list({}).find(thread => thread.id === threadId)?.retry != null);
+    expect(harness!.core.threads.list({}).find(thread => thread.id === threadId)?.retry?.resetsAt).toBe(soon * 1000);
+  });
+
+  test('spent Codex windows of a model Boite does not know read as the latest reset of any bucket', () => {
+    const windows = new SpentWindows();
+    const spent = (resetsAt: number) => ({ usedPercent: 100, windowDurationMins: 300, resetsAt });
+    windows.note({ limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: spent(4_102_444_800), secondary: null });
+    windows.note({ limitId: 'codex', primary: spent(4_102_448_400), secondary: null });
+    expect(windows.latest()).toBe(4_102_448_400_000);
+    expect(windows.latest(Date.now(), null)).toBe(4_102_448_400_000);
+    expect(windows.latest(Date.now(), 'gpt-5.3-codex-spark')).toBe(4_102_444_800_000);
+    expect(windows.latest(Date.now(), 'gpt-5.3-codex')).toBe(4_102_448_400_000);
   });
 
   test('a Codex usage limit parses reset text, ignores expired rate-limit snapshots and handles turn/start RPC rejections', async () => {

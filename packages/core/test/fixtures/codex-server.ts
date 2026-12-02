@@ -335,6 +335,16 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
     return;
   }
+  // `CODEX_FAKE_BUCKET_RESETS={"spark":<s>,"codex":<s>}`: Spark's bucket and the general one both spent, each with both windows, then a limit that names no reset.
+  if (instructions.includes('[usage-limited-buckets]')) {
+    const resets = JSON.parse(process.env['CODEX_FAKE_BUCKET_RESETS'] ?? '{}') as { spark: number; codex: number };
+    const windows = (resetsAt: number) => ({ primary: { usedPercent: 100, windowDurationMins: 300, resetsAt }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: resetsAt + 86_400 } });
+    notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', ...windows(resets.spark) } });
+    notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', limitName: null, ...windows(resets.codex) } });
+    const error = { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
+    notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
+    return;
+  }
   // A limit that names no reset: the core reads the reset from the account's quota.
   if (instructions.includes('[usage-limited-no-reset]')) {
     const error = { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };

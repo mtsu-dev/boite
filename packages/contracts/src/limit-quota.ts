@@ -14,6 +14,11 @@ export const LIMIT_SWITCH_NO_QUOTA = 'the selected account or model has no confi
 /** Codex Spark has a bucket of its own; Codex calls it `codex_bengalfox`. */
 const SPARK = /(?:^|[^a-z0-9])(?:spark|bengalfox)(?:$|[^a-z0-9])/i;
 
+/** Whether a Codex model, or the id or name of a Codex rate limit, is Spark's: its bucket is not the general one. */
+export function codexSpark(name: string | null | undefined): boolean {
+  return SPARK.test(name ?? '');
+}
+
 type RouteProvider = Pick<ProviderDescriptor, 'id' | 'protocol' | 'quirks'>;
 
 /**

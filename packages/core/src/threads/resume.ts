@@ -383,8 +383,12 @@ export class ResumePlanner {
     this.#timers.delete(threadId);
   }
 
-  /** `room`: what the quota check confirmed, with the model it read when Codex runs its own (`LimitResumes.roomOn`). */
-  #fire(threadId: ThreadId, expected?: Plan, stepped = false, confirmed = false, room?: { model?: string }): void {
+  /**
+   * `room`: what the quota check confirmed, with the model it read when Codex
+   * runs its own (`LimitResumes.roomOn`); null when it found none, undefined
+   * before it ran. Either outcome goes through the same guards as the plan.
+   */
+  #fire(threadId: ThreadId, expected?: Plan, stepped = false, confirmed = false, room?: { model?: string } | null): void {
     if (this.#closed || this.#core.stopping || this.#core.journal.isClosed()) return;
     const record = this.#load();
     const entry = record[threadId];
@@ -406,7 +410,9 @@ export class ResumePlanner {
       void version.then(retry, retry);
       return;
     }
-    if (plan.afterSwitch && !room) {
+    // No room on the new selection, once nothing holds the plan back: a later switch may still resume it.
+    if (plan.afterSwitch && room === null) { this.cancel(threadId, LIMIT_SWITCH_NO_QUOTA, true); return; }
+    if (plan.afterSwitch && room === undefined) {
       if (this.#checkingQuota.get(threadId) !== plan) {
         this.#checkingQuota.set(threadId, plan);
         void this.#checkQuota(thread, plan, confirmed);
@@ -487,8 +493,7 @@ export class ResumePlanner {
     const room = await this.threads.limitResumes.roomOn(thread).catch(() => null);
     if (this.#checkingQuota.get(id) === plan) this.#checkingQuota.delete(id);
     if (this.#closed || this.#core.stopping || this.#load()[id]?.plan !== plan) return;
-    if (room) this.#fire(id, plan, false, confirmed, room);
-    else this.cancel(id, LIMIT_SWITCH_NO_QUOTA, true);
+    this.#fire(id, plan, false, confirmed, room);
   }
 
   async #confirm(threadId: ThreadId, plan: Plan, link: ParentLink): Promise<void> {
@@ -636,8 +641,11 @@ function recoveryForPlan(plan: Plan): ThreadRecovery {
     : { kind: 'interrupted', turnId: plan.turnId };
 }
 
+/** What the request id of a usage limit resume starts with, the turn it resumes after it. */
+export const LIMIT_RESUME_REQUEST = 'limit-resume_';
+
 function requestId(turnId: TurnId, limit: boolean): string {
-  return `${limit ? 'limit-resume' : 'auto-continue'}_${turnId}`;
+  return `${limit ? LIMIT_RESUME_REQUEST : 'auto-continue_'}${turnId}`;
 }
 
 function manualRequestId(turnId: TurnId): string { return `manual-resume_${turnId}`; }

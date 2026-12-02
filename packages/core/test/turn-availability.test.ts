@@ -866,8 +866,8 @@ test('a direct start refused while it prepares its uploads leaves a later switch
   } finally { restore(); await h.stop(); }
 });
 
-// A start may fail on its upload after the switch's check confirmed room, or before that check could begin.
-for (const order of ['quota read first', 'start first', 'Stop while it waits'] as const) {
+// A start may fail on its upload after the switch's check confirmed room, or found none, or before that check could begin.
+for (const order of ['quota read first', 'no room read first, then room', 'start first', 'Stop while it waits'] as const) {
   test(`a direct start whose upload fails while a switched resume is due leaves that same resume to go out (${order})`, async () => {
     const h = await startTestCore();
     const { contexts, restore } = limitedOnce(Date.now() + 60_000);
@@ -881,7 +881,11 @@ for (const order of ['quota read first', 'start first', 'Stop while it waits'] a
       const other = h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
       const first = await client.call('turns.start', { threadId, prompt: 'Finish the report' });
       await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
-      const reads = spyOn(h.core.quotas, 'readAccount').mockImplementation(() => { reading.resolve(); return quota.promise; });
+      // The read that found no room is the first one: the next finds room.
+      const reads = spyOn(h.core.quotas, 'readAccount').mockImplementation(() => {
+        reading.resolve();
+        return order === 'no room read first, then room' && reads.mock.calls.length > 1 ? Promise.resolve(availableQuota(other.id, Date.now() + 60_000)) : quota.promise;
+      });
       const uploads = h.core.attachmentUploads;
       const resolve = uploads.resolve.bind(uploads);
       spyOn(uploads, 'resolve').mockImplementationOnce(async (...args) => { uploading.resolve(); await upload.promise; return await resolve(...args); });
@@ -892,11 +896,12 @@ for (const order of ['quota read first', 'start first', 'Stop while it waits'] a
         return { direct };
       };
       let direct: Promise<unknown>;
-      if (order === 'quota read first') {
+      if (order === 'quota read first' || order === 'no room read first, then room') {
         await client.call('threads.update', { threadId, accountId: other.id });
         await reading.promise;
         ({ direct } = await start());
-        quota.resolve(availableQuota(other.id, Date.now() + 60_000));
+        const read = availableQuota(other.id, Date.now() + 60_000);
+        quota.resolve(order === 'quota read first' ? read : { ...read, windows: read.windows.map(window => ({ ...window, usedPercent: 100 })) });
       } else {
         ({ direct } = await start());
         quota.resolve(availableQuota(other.id, Date.now() + 60_000));
@@ -1248,6 +1253,66 @@ test('a restart handoff of a resume that opened a fresh session sends the reques
     expect(resumed.prompt).toContain('Describe the chart');
     const names = resumed.attachments.map(attachment => attachment.name);
     expect(names.filter(name => name === 'chart.png')).toEqual(['chart.png']);
+  } finally {
+    restoreEcho();
+    if (next) { await next.close(); await removeDir(h.dataDir); } else await h.stop();
+  }
+});
+
+// The resume at the reset, on the session that ran the request, carries a copy of the request's image in its note. A restart
+// cuts it, and the handoff's native load fails: the fresh session reads both the request and that copy from history.
+test('a restart handoff whose native load fails sends once the request\'s image a cut resume copied into its note', async () => {
+  const h = await startTestCore();
+  const contexts: TurnContext[] = [];
+  const sent: Promise<{ prompt: string; attachments: { name?: string | null | undefined }[] }>[] = [];
+  const restoreEcho = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    contexts.push(ctx);
+    // The limited turn took two screenshots before the limit, the same bytes as the chart: separate images all the same.
+    if (contexts.length === 2) {
+      const id = ctx.emit.startMessage('assistant');
+      for (let index = 0; index < 2; index++) ctx.emit.part(id, index, { type: 'image', mimeType: 'image/png', data: PIXEL, alt: `shot-${index}.png` });
+      ctx.emit.complete(id, 'complete');
+      return { stop() {}, done: Promise.resolve({ status: 'error' as const, sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit' as const, resetsAt: Date.now() + 200 } }) };
+    }
+    // The resume at the reset runs until the restart stops it.
+    if (contexts.length === 3) {
+      const stopped = Promise.withResolvers<TurnResult>();
+      return { stop() { stopped.resolve({ status: 'stopped', sessionId: 'native', usage: null }); }, done: stopped.promise };
+    }
+    // The handoff's native load fails: the agent gets the fresh session's input.
+    sent.push(Promise.resolve(contexts.length === 4 ? ctx.continuation!() : ctx));
+    return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'native', usage: null }) };
+  } });
+  let next: Core | undefined;
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const outline = await client.call('turns.start', { threadId, prompt: 'Outline the report' });
+    await waitFor(() => h.core.journal.getTurn(outline.id)?.status === 'done');
+    const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
+    await waitFor(() => contexts.length === 3, 5_000);
+    const cut = h.core.journal.listTurns(threadId).at(-1)!;
+    expect(cut.execution?.operation).toBe('resume');
+    expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)?.turn_id).toBe(cut.id);
+    // The saved session's resume carries the request's image itself, and its note keeps the copy.
+    expect(contexts[2]!.attachments.map(attachment => attachment.name)).toEqual(['chart.png']);
+    const note = h.core.journal.listMessages(threadId).find(message => message.turnId === cut.id && message.role === 'system')!;
+    expect(note.parts.filter(part => part.type === 'image').map(part => part.type === 'image' ? part.alt : null)).toEqual(['chart.png']);
+    h.core.scheduler.stop(threadId);
+    await waitFor(() => h.core.journal.getTurn(cut.id)?.status === 'stopped');
+    h.core.journal.setSetting('restart-handoff', { at: Date.now(), turns: [{ turnId: cut.id, threadId, was: 'running' }] });
+    client.close();
+    await h.server.stop();
+    await h.core.close();
+
+    next = new Core({ dataDir: h.dataDir, token: h.token });
+    next.threads.handoff.resume();
+    await waitFor(() => sent.length === 2, 5_000);
+    const resumed = await sent[1]!;
+    expect(resumed.prompt).toContain('<conversation-history>');
+    expect(resumed.prompt).toContain('Describe the chart');
+    // The request's image once, then the screenshots: none dropped for having the same bytes.
+    expect(resumed.attachments.map(attachment => attachment.name)).toEqual(['chart.png', 'shot-0.png', 'shot-1.png']);
   } finally {
     restoreEcho();
     if (next) { await next.close(); await removeDir(h.dataDir); } else await h.stop();

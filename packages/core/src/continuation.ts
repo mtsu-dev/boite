@@ -198,6 +198,49 @@ function carried(message: Message): boolean {
 export interface PartPlace { messageId: string; partIndex: number }
 
 /**
+ * The images a resume's note copied from the request it carries
+ * (`ThreadHandoff.continuation`), told apart from images sent on their own: a
+ * copy is an image of a resume turn's note with the bytes of an image the
+ * user sent with that request, the turn its execution names
+ * (`requestTurnId`, or ACP's `resumeSourceTurnId`). Only those bytes are
+ * read. Images sent apart stay, however alike.
+ */
+function resumeCopies<P extends PartPlace & { turnId: string }>(journal: Journal) {
+  const sent = new Map<string, P[]>();
+  const requests = new Map<string, string | null>();
+  const bytes = new Map<string, string | null>();
+  const data = (place: PartPlace): string | null => {
+    const key = `${place.messageId}:${place.partIndex}`;
+    if (!bytes.has(key)) {
+      const part = journal.messagePart(place.messageId, place.partIndex)?.part;
+      bytes.set(key, part?.type === 'image' ? `${part.mimeType}:${part.data}` : null);
+    }
+    return bytes.get(key)!;
+  };
+  return {
+    /** An image the user sent, in history order. */
+    sent(place: P): void {
+      const turn = sent.get(place.turnId);
+      if (turn) turn.push(place);
+      else sent.set(place.turnId, [place]);
+    },
+    /** The image the user sent that this image of `message` copies, if the history holds it. */
+    original(message: Message, partIndex: number): P | undefined {
+      if (message.role !== 'system') return undefined;
+      if (!requests.has(message.turnId)) {
+        const execution = journal.getTurn(message.turnId)?.execution;
+        requests.set(message.turnId, execution?.operation === 'resume' ? execution.resumeSourceTurnId ?? execution.requestTurnId ?? null : null);
+      }
+      const request = requests.get(message.turnId);
+      const originals = request ? sent.get(request) : undefined;
+      if (!originals) return undefined;
+      const copy = data({ messageId: message.id, partIndex });
+      return copy === null ? undefined : originals.find(original => data(original) === copy);
+    },
+  };
+}
+
+/**
  * Fresh native session, same visible conversation. Historical output is never
  * executed. The history stops before `upTo`, the turn being sent; `null` keeps
  * every message, the work of a turn that goes on after a pause included.
@@ -230,6 +273,7 @@ export function continuationInput(
   const kept: Place[] = [];
   // The images of `request`, the messages of the request a resume carries: they go first, whatever came after them.
   const own: Place[] = [];
+  const copies = resumeCopies<Place>(journal);
   let imageCount = 0;
   let moved = input.moved === true;
   let entries = 0;
@@ -242,8 +286,19 @@ export function continuationInput(
     if (message.parts.some((part) => part.type === 'text' && part.moved !== undefined)) moved = true;
     message.parts.forEach((part, partIndex) => {
       if (part.type !== 'image') return;
+      // A resume note's copy of an image the history holds counts for nothing: the original goes, first where the copy would have.
+      const original = copies.original(message, partIndex);
+      if (original !== undefined) {
+        if (request.has(message.id) && !own.includes(original)) {
+          own.push(original);
+          const at = kept.indexOf(original);
+          if (at >= 0) kept.splice(at, 1);
+        }
+        return;
+      }
       imageCount += 1;
       const place = { messageId: message.id, partIndex, turnId: message.turnId, order: imageCount };
+      if (message.role === 'user') copies.sent(place);
       if (request.has(message.id)) own.push(place);
       else {
         kept.push(place);
@@ -316,6 +371,7 @@ export function continuationInput(
     chosen.push({ order, image: { kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt }, historical: turnId !== currentTurnId });
     return true;
   };
+  own.sort((a, b) => a.order - b.order);
   for (const place of own.toReversed()) if (!choose(place, false)) break;
   for (const place of kept.toReversed()) if (!choose(place, true)) break;
   chosen.sort((a, b) => a.order - b.order);
