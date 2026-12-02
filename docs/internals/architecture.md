@@ -330,7 +330,12 @@ skip-worktree). That comparison runs none of the repository's filter commands
 (`filter.<driver>.clean`, `.process`), so a file such a filter converts (Git LFS)
 is `mixed`. When a Git operation changed a `.gitignore`, a file that appeared
 during the turn and that the new HEAD does not hold is `mixed` too: it may have
-sat ignored before the turn, and a rewind would delete it. A squash merge committed by the agent is the agent's commit:
+sat ignored before the turn, and a rewind would delete it. So is a file that left
+the listing but is still on disk, which the new rules hide. Each head also keeps
+the stash entries; a file that an entry dropped during the turn (`stash pop`,
+`stash branch`) had put aside, untracked files included, is `mixed`, whether HEAD
+moved or not: it is work from before the turn. Only Git's own reflog actions
+open or close a rebase run, never a commit subject that reads like one. A squash merge committed by the agent is the agent's commit:
 nothing records where its content came from. A file that the two commits of
 a move hold alike is not Git's: a `reset --hard` that discarded an uncommitted
 edit is undone and the edit comes back, which leaves the working tree differing

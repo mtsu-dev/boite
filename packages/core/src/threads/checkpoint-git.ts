@@ -1,5 +1,5 @@
-import { open } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { lstat, open } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import type { Core } from '../core.ts';
 import { noFilterConfig } from '../git/filters.ts';
 import { git } from '../git/read.ts';
@@ -10,9 +10,10 @@ import { same } from './checkpoint-files.ts';
  * Where HEAD stood beside a snapshot: its commit (empty on a branch with no
  * commit yet), its branch (null when detached) and the length of HEAD's reflog then, where the moves made after
  * it begin: bytes of `logs/HEAD`, or entries when the refs are a reftable
- * (`reftable`), which keeps no such file.
+ * (`reftable`), which keeps no such file. `stash`: the stash entries then, newest
+ * first, absent when there are none.
  */
-export interface GitHead { head: string; branch: string | null; log: number; reftable?: true }
+export interface GitHead { head: string; branch: string | null; log: number; reftable?: true; stash?: string[] }
 
 /** A head as read, with the reflog's path, which a manifest does not keep. */
 export interface ReadHead extends GitHead { logPath: string }
@@ -45,6 +46,8 @@ const MAX_MOVES = 64;
 /** A reflog written in one turn larger than this is not read; the whole move counts as Git's. */
 const MAX_LOG_BYTES = 4 * 1024 * 1024;
 const MAX_LOG_ENTRIES = 4096;
+/** Stash entries a head keeps; a turn that pops an older one reads it as never there. */
+const MAX_STASH = 64;
 
 /**
  * HEAD in `root`, or undefined when Git confirms `root` is in no repository.
@@ -52,7 +55,10 @@ const MAX_LOG_ENTRIES = 4096;
  */
 export async function readHead(core: Core, scope: string, root: string): Promise<ReadHead | undefined> {
   // `--show-ref-format` is Git 2.45's; an older Git echoes it back, which reads as the files format it only has.
-  const run = await git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', '--show-ref-format', 'HEAD', '--symbolic-full-name', 'HEAD'], 5000);
+  const [run, stash] = await Promise.all([
+    git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', '--show-ref-format', 'HEAD', '--symbolic-full-name', 'HEAD'], 5000),
+    git(core, scope, root, ['stash', 'list', '--format=%H'], 5000),
+  ]);
   const [path, format, head, ref] = run.stdout.split(/\r?\n/);
   // Outside a repository nothing is printed; on a branch with no commit yet, the path and format are, then HEAD fails.
   if (!path || !format) {
@@ -70,6 +76,9 @@ export async function readHead(core: Core, scope: string, root: string): Promise
     if (unborn.code !== 0 || !name.startsWith('refs/heads/')) throw new Error(`HEAD names no commit and no branch: ${run.stderr.trim() || `exit ${run.code}`}`);
     current = { head: '', branch: name.slice('refs/heads/'.length) };
   }
+  // A branch with no commit yet has no stash; a list Git cannot give leaves none to protect, as before it was read.
+  const entries = stash.code === 0 ? names(stash.stdout.replaceAll('\n', '\0')).filter(oid => OID.test(oid)).slice(0, MAX_STASH) : [];
+  if (entries.length) Object.assign(current, { stash: entries });
   if (format === 'reftable') {
     const counted = current.head ? await git(core, scope, root, ['rev-list', '--walk-reflogs', '--count', 'HEAD', '--'], 5000) : undefined;
     const log = counted?.code === 0 ? Number(counted.stdout.trim()) : 0;
@@ -108,14 +117,16 @@ async function spans(core: Core, scope: string, root: string, before: GitHead, a
     const start = ZERO.test(from) && (!at || ORPHAN_COMMIT.test(message)) ? at : from;
     if (start !== at || !OID.test(to)) break;
     const last = chained.at(-1);
-    const started = SEQUENCE_START.exec(message)?.[1] ?? (!sequence && REBASE_STEP.test(message) ? 'rebase' : undefined);
+    // A commit's own subject may read like a marker (`Service (start): ...`): only Git's actions open or close a run.
+    const own = OWN_COMMIT.test(message);
+    const started = own ? undefined : SEQUENCE_START.exec(message)?.[1] ?? (!sequence && REBASE_STEP.test(message) ? 'rebase' : undefined);
     // An open rebase run takes every entry until it ends, a commit that resolves a stop included.
     if (last && sequence && !started) last.to = to;
     else {
       sequence = started;
-      chained.push({ from: start, to, own: !started && OWN_COMMIT.test(message) });
+      chained.push({ from: start, to, own });
     }
-    if (SEQUENCE_END.test(message)) sequence = undefined;
+    if (!own && SEQUENCE_END.test(message)) sequence = undefined;
     at = to;
     if (at === after.head) end = chained.length;
   }
@@ -196,11 +207,15 @@ export async function provenance(core: Core, scope: string, root: string, before
       : ['ls-tree', '-r', '-z', '--name-only', span.to]) })));
   for (const { span, names } of touched) for (const name of names) (span.own ? fromOwn : fromGit).add(name);
   const candidates = [...fromGit].filter(name => !same(start[name], end[name]));
-  // A move that changes an ignore file can show a file that sat ignored before the turn: it reads as made in the
-  // turn, so a rewind would delete it. A file that appeared and that the new HEAD does not hold is refused instead.
+  // A move that changes an ignore file can show a file that sat ignored before the turn, or hide one that is still
+  // there: the first reads as made in the turn and a rewind would delete it, the second as deleted and a rewind
+  // would stop on it. A file that appeared and that the new HEAD does not hold, or that vanished from the listing
+  // only, is refused instead.
   const ignores = [...fromGit].some(name => name === '.gitignore' || name.endsWith('/.gitignore'));
   const surfaced = ignores ? Object.keys(end).filter(name => !Object.hasOwn(start, name) && !fromGit.has(name)) : [];
-  if (!candidates.length && !surfaced.length) return { incoming: [], mixed: [] };
+  const hidden = ignores ? (await Promise.all(Object.keys(start).filter(name => !Object.hasOwn(end, name) && !fromGit.has(name))
+    .map(async name => await lstat(join(root, name)).then(() => name, () => '')))).filter(Boolean) : [];
+  if (!candidates.length && !surfaced.length && !hidden.length) return { incoming: [], mixed: [] };
   // What HEAD holds now, which of its files the working tree no longer matches, and which ones Git is told not to
   // compare (assume-unchanged, skip-worktree), whose match therefore proves nothing. The comparison runs no filter
   // command of the repository's (`filter.<driver>.clean`, `.process`): Git runs them in the core's scope, not the
@@ -218,5 +233,21 @@ export async function provenance(core: Core, scope: string, root: string, before
     (asGitLeftIt ? incoming : mixed).push(name);
   }
   for (const name of surfaced) if (!tracked.has(name)) mixed.push(name);
+  mixed.push(...hidden);
   return { incoming, mixed };
+}
+
+/**
+ * The files of the turn that stash entries dropped during it (`stash pop`, `stash branch`) had put aside: what they
+ * bring back is work from before the turn, which a rewind must not take away again. Tracked changes and, when the
+ * entry kept them, untracked files.
+ */
+export async function unstashed(core: Core, scope: string, root: string, dropped: string[], start: FileSnapshot, end: FileSnapshot): Promise<string[]> {
+  const paths = new Set<string>();
+  for (const oid of dropped) {
+    for (const name of await listed(core, scope, root, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--relative', `${oid}^1`, oid])) paths.add(name);
+    const untracked = await git(core, scope, root, ['ls-tree', '-r', '-z', '--name-only', `${oid}^3`]);
+    if (untracked.code === 0) for (const name of names(untracked.stdout)) paths.add(name);
+  }
+  return [...paths].filter(name => !same(start[name], end[name]));
 }

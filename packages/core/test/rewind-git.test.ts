@@ -316,6 +316,50 @@ test('a file that sat ignored until a pull changed the ignore rules is left as i
   expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 4, refused: 1, refusedPaths: ['local.env'] } });
 });
 
+test('a stash popped during the turn keeps what it brought back, untracked files included', async () => {
+  await writeFile(join(cwd, 'app.ts'), 'stashed');
+  await writeFile(join(cwd, 'scratch.ts'), 'draft');
+  gitIn(cwd, 'stash', 'push', '--quiet', '--include-untracked');
+  change = async () => {
+    gitIn(cwd, 'stash', 'pop', '--quiet');
+    await writeFile(join(cwd, 'notes.md'), 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pop the stash, then write notes') });
+  expect(await read('app.ts')).toBe('stashed');
+  expect(await read('scratch.ts')).toBe('draft');
+  expect(await exists('notes.md')).toBe(false);
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 0, refused: 2, refusedPaths: ['app.ts', 'scratch.ts'] } });
+});
+
+test('a commit whose subject reads like a rebase marker is still the agent\'s', async () => {
+  change = async () => {
+    await writeFile(join(cwd, 'app.ts'), 'agent');
+    gitIn(cwd, 'commit', '--quiet', '-am', 'Service (start): log state');
+    await writeFile(join(cwd, 'shared.ts'), 'agent');
+    gitIn(cwd, 'commit', '--quiet', '-am', 'Service (finish): done');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('two commits with marker-like subjects') });
+  expect(await read('app.ts')).toBe('initial');
+  expect(await read('shared.ts')).toBe('v1');
+  expect(rewound.files).toEqual({ status: 'restored', count: 2 });
+});
+
+test('a file that a pull starts to ignore is left as it is and the rest is rewound', async () => {
+  await writeFile(join(cwd, 'notes.txt'), 'mine');
+  await writeFile(join(upstream, '.gitignore'), 'notes.txt\n');
+  gitIn(upstream, 'add', '.gitignore');
+  gitIn(upstream, 'commit', '--quiet', '-m', 'ignore notes');
+  change = async () => {
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    await writeFile(join(cwd, 'app.ts'), 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull an ignore rule, then edit') });
+  expect(await read('notes.txt')).toBe('mine');
+  expect(await read('app.ts')).toBe('initial');
+  expect(await read('shared.ts')).toBe('v2');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 4, refused: 1, refusedPaths: ['notes.txt'] } });
+});
+
 test('reading what Git changed runs no filter command of the repository\'s', async () => {
   const marker = join(h.dataDir, 'filter-ran');
   await writeFile(join(cwd, '.gitattributes'), '* filter=mark\n');

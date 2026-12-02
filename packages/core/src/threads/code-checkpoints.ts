@@ -5,7 +5,7 @@ import type { Core } from '../core.ts';
 import type { FileView } from '../file-view.ts';
 import { messageOf, refused } from '../errors.ts';
 import { collectSharedBlobs, contains, diskView, gitScope, overlap, restoredView, restoreFiles, same, snapshot, workspaceRoot, type FileChange, type FileSnapshot, type SnapshotCache } from './checkpoint-files.ts';
-import { provenance, readHead, type GitHead, type GitProvenance, type ReadHead } from './checkpoint-git.ts';
+import { provenance, readHead, unstashed, type GitHead, type GitProvenance, type ReadHead } from './checkpoint-git.ts';
 import { decodeManifest, encodeManifest, StoreMigration, trimFolder } from './checkpoint-store.ts';
 
 type FileResult = NonNullable<ThreadRewind['files']>;
@@ -34,7 +34,7 @@ const COLLECT_GRACE_MS = 10 * 60_000;
 /** The shared blob store, beside the thread folders; never a thread id. */
 const SHARED = 'objects';
 /** A head as a manifest keeps it, without the reflog's path. */
-function storedHead({ head, branch, log, reftable }: GitHead): GitHead { return { head, branch, log, ...(reftable ? { reftable } : {}) }; }
+function storedHead({ head, branch, log, reftable, stash }: GitHead): GitHead { return { head, branch, log, ...(reftable ? { reftable } : {}), ...(stash ? { stash } : {}) }; }
 
 /** Turns of one thread that keep their checkpoints; older ones lose their rewind. */
 export const KEEP_TURNS = 50;
@@ -242,8 +242,13 @@ export class CodeCheckpoints {
       git.after = storedHead(head);
       // HEAD where it was and no reflog entry since: nothing moved it. An entry since, even back to the same
       // commit (a pull, then a soft reset), is read like any move.
-      if (head.head === git.before.head && head.log === git.before.log && !head.reftable === !git.before.reftable) return;
-      git.moved = await provenance(this.#core, scope, checkpoint.root, git.before, head, checkpoint.before!, checkpoint.after!);
+      const still = head.head === git.before.head && head.log === git.before.log && !head.reftable === !git.before.reftable;
+      const moved = still ? undefined : await provenance(this.#core, scope, checkpoint.root, git.before, head, checkpoint.before!, checkpoint.after!);
+      const dropped = (git.before.stash ?? []).filter(oid => !head.stash?.includes(oid));
+      const restashed = dropped.length ? await unstashed(this.#core, scope, checkpoint.root, dropped, checkpoint.before!, checkpoint.after!) : [];
+      if (!moved && !restashed.length) return;
+      const mixed = new Set([...moved?.mixed ?? [], ...restashed]);
+      git.moved = { incoming: (moved?.incoming ?? []).filter(name => !mixed.has(name)), mixed: [...mixed] };
     } catch (error) {
       signal?.throwIfAborted();
       checkpoint.reason = `Git moved HEAD during this turn and its changes could not be read: ${messageOf(error)}`;

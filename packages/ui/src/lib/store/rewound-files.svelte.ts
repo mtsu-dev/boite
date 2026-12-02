@@ -4,11 +4,10 @@ import { strings } from '../strings';
 
 /** The notice a rewind that left files as they are shows, until dismissed or replaced by the next one. */
 class RewindNotice {
-  current = $state<{ text: string; key: number } | null>(null);
-  #key = 0;
+  current = $state<{ text: string } | null>(null);
 
   show(text: string): void {
-    this.current = { text, key: ++this.#key };
+    this.current = { text };
   }
 
   dismiss(): void {
