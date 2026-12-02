@@ -1162,6 +1162,29 @@ describe('WsClient', () => {
     client.close();
   });
 
+  test.each(['refused before its hello', 'silent past its deadline'] as const)('a socket the client let go, %s, whose close lands only once a new one is opening, leaves the new one the client\'s', async (how) => {
+    const sockets: FakeSocket[] = [];
+    const client = new WsClient({ url: 'http://192.0.2.1:8777', token: 'key', socketFactory: collect(sockets), openDeadline: () => (how === 'silent past its deadline' ? 20 : 10_000) });
+    const first = client.connect(how === 'refused before its hello' ? () => false : undefined);
+    const old = take(sockets, 0);
+    // As a browser does: close() asks, and the close event comes later.
+    old.close = () => { old.closed = true; };
+    old.open();
+    await expect(first).rejects.toThrow();
+    expect(old.closed).toBe(true);
+    // Reconnect pressed before the browser reports the old socket closed: asked nothing, its open owes the refused check nothing.
+    const second = client.connect();
+    const next = take(sockets, 1);
+    next.open();
+    // The close event lands now, on whatever handler the old socket still has.
+    old.onclose?.({ code: 1000 });
+    next.receive({ id: next.frame(0).id, result: { core: CORE, principal: 'owner' } });
+    await expect(second).resolves.toEqual(CORE);
+    void client.call('projects.list', {}).catch(() => undefined);
+    expect([client.state, next.frame(1).method, sockets.length]).toEqual(['ready', 'projects.list', 2]);
+    client.close();
+  });
+
   test('the client\'s own retry, from a socket it lost by itself, still asks nothing and comes as it did', async () => {
     const sockets: FakeSocket[] = [];
     const client = new WsClient({ url: 'http://192.0.2.1:8777', token: 'key', socketFactory: collect(sockets), backoff: () => 0 });

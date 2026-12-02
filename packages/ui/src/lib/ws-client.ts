@@ -16,9 +16,8 @@ import {
 } from './ws-client-utils';
 
 /**
- * A socket `resume()` opens beside the one the client has, before it knows
- * whether that one is dead. Its frames stay aside, in `pending`, until it wins:
- * `claim()` says whether it still may.
+ * A socket `resume()` opens beside the one the client has, before it knows whether that one is dead. Its frames stay
+ * aside, in `pending`, until it wins: `claim()` says whether it still may.
  */
 interface Candidate {
   pending: Map<number, Pending>;
@@ -312,6 +311,8 @@ export class WsClient implements ObservableClient {
   }
 
   #startOpen(admit?: () => boolean): Promise<CoreInfo> {
+    // A socket the client let go (a refusal, a deadline) whose close has not landed yet: it goes now, its hello and handlers with it.
+    if (this.#socket !== null) this.#teardown('connection closed');
     this.#admit = admit ?? this.#admit;
     const opening = this.#open(null);
     this.#opening = opening;
@@ -438,9 +439,8 @@ export class WsClient implements ObservableClient {
   }
 
   /**
-   * `candidate`: a socket beside the one the client has, which takes its place
-   * only once its hello answered and `candidate.claim()` agrees (`#promote`).
-   * Until then nothing it does reaches the client: a failure closes it quietly.
+   * `candidate`: a socket beside the one the client has, which takes its place only once its hello answered and
+   * `candidate.claim()` agrees (`#promote`). Until then nothing it does reaches the client: a failure closes it quietly.
    */
   #open(candidate: Candidate | null = null, admit?: () => boolean): Promise<CoreInfo> {
     if (candidate === null) {
@@ -526,6 +526,7 @@ export class WsClient implements ObservableClient {
           const reason = refused ?? 'the machine is no longer reached this way';
           if (aside()) { dropAside(reason); return; }
           held = unwanted;
+          if (unwanted) this.#admit = undefined;
           this.#manuallyClosed ||= !unwanted;
           fail(reason);
           socket.close();
