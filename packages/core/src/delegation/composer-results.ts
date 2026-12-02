@@ -1,7 +1,7 @@
 import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { followUpEndKey, maintenanceTurn, pendingComposerFollowUp, pendingQuotaResume, taskTurn } from './completion.ts';
-import { RESTART_REQUEST, restartContinues } from './restart-cut.ts';
+import { ADMITTED_RESUME_RECEIPT, restartContinues } from './restart-cut.ts';
 import { sentBack } from '../workflows/follow-up.ts';
 
 const PREFIX = 'delegation-composer-result:';
@@ -37,13 +37,13 @@ export function stopTarget(core: Core, threadId: string): string | undefined {
   return core.scheduler.stopTarget(threadId) ?? unscheduledRestartTurn(core, threadId)?.id;
 }
 
-/** A continuation a restart admitted whose dispatch failed (`resumeRestartCuts`): queued, its receipt committed, in no scheduler queue. */
+/** A continuation a restart or a usage limit resume admitted whose dispatch failed (`resumeRestartCuts`, `ResumePlanner`): queued, its receipt committed, in no scheduler queue. */
 function unscheduledRestartTurn(core: Core, threadId: string): Turn | null {
   if (core.scheduler.stopTarget(threadId) !== undefined) return null;
   const row = core.journal.db.query(`SELECT t.id FROM turns t JOIN turn_requests r ON r.thread_id = t.thread_id AND r.turn_id = t.id
     WHERE t.thread_id = ? AND t.status = 'queued' AND json_extract(t.execution, '$.operation') = 'resume'
-    AND instr(r.request_id, ?) = 1 ORDER BY t.rowid DESC LIMIT 1`)
-    .get(threadId, RESTART_REQUEST) as { id: string } | null;
+    AND ${ADMITTED_RESUME_RECEIPT} ORDER BY t.rowid DESC LIMIT 1`)
+    .get(threadId) as { id: string } | null;
   return row ? core.journal.getTurn(row.id) : null;
 }
 

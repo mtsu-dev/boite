@@ -23,6 +23,13 @@ export interface TurnAttemptState {
   readonly turnId: TurnId;
   readonly stop: AbortController;
   stopReason?: 'restart';
+  /**
+   * A quota resume still queued until its launch (`TurnRunner.#quotaLaunch`):
+   * `waited` once its preparation awaited anything, `authorize` after the
+   * preparation, `start`, which commits it running, in the step that builds
+   * its context and starts its driver.
+   */
+  quota?: { waited: boolean; authorize(): Promise<void>; start(): void };
   finishing: boolean;
   thread: ThreadSummary;
   running: Turn;
@@ -113,7 +120,7 @@ export class TurnAttempts {
     }, mode => {
       state.thread.permissionMode = mode;
       if (state.running.execution) state.running.execution = { ...state.running.execution, permissionMode: mode };
-      this.#core.journal.putTurn(state.running);
+      this.#putLive(state);
       this.threads.cards.applyPermissionMode(threadId, mode);
     });
     this.#livePermissions.set(threadId, permissions);
@@ -121,10 +128,21 @@ export class TurnAttempts {
       state.thread = { ...state.thread, ...taken };
       // The transcript stated what the turn started on: the next turn's divider starts from that.
       if (state.running.execution) state.running.execution = { startedOn: { effort: state.running.execution.effort, speed: state.running.execution.speed ?? null }, ...state.running.execution, ...taken };
-      this.#core.journal.putTurn(state.running);
+      this.#putLive(state);
     });
     this.#liveSettings.set(threadId, { state, settings, selectionVersion: state.running.execution?.selectionVersion ?? 0 });
     return permissions;
+  }
+
+  /**
+   * A live control's change to the turn. A quota resume not launched yet is
+   * still the queued row the journal owns: only its execution moves, and
+   * only while it is still queued and not stopped.
+   */
+  #putLive(state: TurnAttemptState): void {
+    if (!state.quota) { this.#core.journal.putTurn(state.running); return; }
+    const current = this.#core.journal.getTurn(state.turnId);
+    if (current?.status === 'queued' && !state.stop.signal.aborted) this.#core.journal.putTurn({ ...current, execution: state.running.execution });
   }
 
   /**
@@ -181,6 +199,38 @@ export class TurnAttempts {
     }).catch(error => quiet(() => this.#core.logs.warn(`could not confirm live selection: ${String(error)}`, { source: 'turns', threadId: state.threadId })));
   }
 
+  /**
+   * The launch guard of a quota resume (`TurnRunner.#quotaLaunch`): its
+   * reads and answers, then its last check, which commits it running. A
+   * refusal releases what its preparation took.
+   */
+  async #launchQuota(state: TurnAttemptState): Promise<void> {
+    try {
+      await state.quota!.authorize();
+    } catch (error) {
+      this.#unprepare(state);
+      throw error;
+    }
+  }
+
+  /** `#launchQuota`'s last check, synchronous: the caller builds the context and starts the driver in the same step. */
+  #startQuota(state: TurnAttemptState): void {
+    try {
+      state.quota!.start();
+      state.quota = undefined;
+    } catch (error) {
+      this.#unprepare(state);
+      throw error;
+    }
+  }
+
+  #unprepare(state: TurnAttemptState): void {
+    if (state.stop.signal.aborted) return;
+    releaseThread(state.threadId);
+    void this.#core.sharedAccess.execution.revoke(state.threadId).catch(() => {});
+    this.#core.procs.killTree(state.threadId);
+  }
+
   async run(queued: Turn, state: TurnAttemptState, target: TurnAttemptTarget, permissions: LivePermissions): Promise<TurnResult> {
     const { threadId, turnId } = state;
     const { provider, driver } = target;
@@ -189,10 +239,11 @@ export class TurnAttempts {
     signal.throwIfAborted();
     try {
       const protection = this.#core.sharedAccess.execution.prepare(threadId);
-      if (protection) await abortable(protection, signal);
+      if (protection) { if (state.quota) state.quota.waited = true; await abortable(protection, signal); }
       signal.throwIfAborted();
       const checkpoint = this.threads.codeCheckpoints.begin(state.thread, turnId, signal);
-      if (checkpoint && driver.prepare) {
+      // A quota resume warms nothing before its launch guard.
+      if (checkpoint && driver.prepare && !state.quota) {
         const account = this.#core.accounts.require(accountId);
         assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
         const context = this.threads.contexts.makeSessionContext(state.thread, provider, account);
@@ -200,7 +251,7 @@ export class TurnAttempts {
           if (!signal.aborted) this.#core.log('warn', `preparing the turn failed: ${String(error)}`, { source: provider.id, threadId, event: 'provider.prepareFailed' });
         });
       }
-      if (checkpoint) await abortable(checkpoint, signal);
+      if (checkpoint) { if (state.quota) state.quota.waited = true; await abortable(checkpoint, signal); }
     } catch (error) {
       if (!signal.aborted) {
         releaseThread(threadId);
@@ -238,7 +289,7 @@ export class TurnAttempts {
       this.#core.sharedCompute?.assertTurn(threadId);
       this.#core.sharedAccess?.assertTurn(threadId);
       const protection = this.#core.sharedAccess.execution.prepare(threadId);
-      if (protection) await abortable(protection, signal);
+      if (protection) { if (state.quota) state.quota.waited = true; await abortable(protection, signal); }
       signal.throwIfAborted();
       state.thread.permissionMode = permissions.mode;
       const note = afterUpdate;
@@ -252,18 +303,27 @@ export class TurnAttempts {
         : !beforeDispatch && note ? { prompt: note.prompt } : undefined);
       retryContinuation = undefined;
       afterCapacity = false;
-      const prepared = this.threads.contexts.makeContext(
+      const prepared = this.threads.contexts.prepareContext(
         state.thread, provider, this.#core.accounts.require(accountId), state.running,
         resume !== undefined || continuing ? { memory: '', deferred: '', letters: '' } : carried,
         resume, signal, { deferInterruptedInput: !continuing && (!resumed || beforeDispatch), interrupted },
       );
-      const context = prepared instanceof Promise ? await abortable(prepared, signal) : prepared;
+      // History images are prepared first: a quota resume is still queued while they are.
+      if (prepared.ready) { if (state.quota) state.quota.waited = true; await abortable(prepared.ready, signal); }
       signal.throwIfAborted();
+      // A quota resume's launch guard, once its preparation is done. Its last
+      // check commits it running, then the context takes held input and the
+      // driver starts, all in this one synchronous step.
+      if (state.quota) {
+        await this.#launchQuota(state);
+        this.#startQuota(state);
+      }
+      // Preparation and retries can outlive an account edit: build the environment from the account at launch.
+      const account = this.#core.accounts.require(accountId);
+      const context = prepared.build(account);
       this.#core.sharedCompute?.assertTurn(threadId);
       this.#core.sharedAccess?.assertTurn(threadId);
       state.thread.permissionMode = context.thread.permissionMode = permissions.mode;
-      // Preparation, capacity waits and lost-session retries can all outlive an admin edit or sign-out.
-      const account = this.#core.accounts.require(accountId);
       // Whether this attempt writes anything but an error: the agent's session then holds work a new try must not repeat.
       let wrote = false;
       const sink = context.emit;

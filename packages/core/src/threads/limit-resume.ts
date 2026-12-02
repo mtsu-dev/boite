@@ -10,7 +10,7 @@ import { AGENT_OWN_MODEL } from '../drivers/codex/protocol.ts';
 import { codexOwnModel } from '../quotas.ts';
 import { activeSubscriptionProxy } from '../subscription-proxy.ts';
 import { RESUME_TEXT } from './resume-text.ts';
-import { RESUME_TIMING, type ResumePlanner } from './resume.ts';
+import { RESUME_TIMING, userPausedTeam, type ResumePlanner } from './resume.ts';
 import { defaultModel } from './selection.ts';
 
 /** Mutable so a test can shorten them (`threads/resume.ts`). */
@@ -37,10 +37,11 @@ const ROUTE_READS = 3;
 export class LimitResumes {
   /**
    * What an admitted quota resume was checked under, by turn (`proof`): kept
-   * in memory from its admission to its dispatch. A turn without one, from a
-   * previous core or an older receipt, is checked again (`dispatchRefusal`).
+   * in memory from its admission to its dispatch, `fresh` until the tick of
+   * its admission ends. A turn without one, from a previous core or an older
+   * receipt, or one that waited, is checked again (`authorize`).
    */
-  readonly #proofs = new Map<TurnId, string>();
+  readonly #proofs = new Map<TurnId, { proof: string; fresh: boolean }>();
 
   constructor(private readonly core: Core, private readonly resumes: ResumePlanner) {
     // A setting that rolls back keeps the plans.
@@ -110,48 +111,130 @@ export class LimitResumes {
 
   /** A quota resume admitted now, right after its check, on `thread`. */
   admitted(thread: ThreadSummary, turn: Turn): void {
-    if (turn.execution?.quotaResume) this.#proofs.set(turn.id, this.proof(thread, turn));
+    if (!turn.execution?.quotaResume) return;
+    const entry = { proof: this.proof(thread, turn), fresh: true };
+    this.#proofs.set(turn.id, entry);
+    // A start in the admission's own tick: nothing could stale its read or its parent's answer.
+    queueMicrotask(() => { entry.fresh = false; });
+  }
+
+  /** A usage limit resume, recorded so or, from an older core, known by its receipt (`HandoffAdmission.quotaOrigin`). */
+  isQuotaResume(turn: Turn): boolean {
+    return turn.execution?.quotaResume === true || this.core.threads.handoff.admission.quotaOrigin(turn);
   }
 
   /**
-   * Just before a queued quota resume reaches its agent: null when the proof
-   * taken at its admission still stands, else why it must not run. A changed
-   * or missing proof is checked once more on the effective model pinned at
-   * admission, the account's current reading and the current route, then
-   * the parent's Stop and assignment decision again, all under one snapshot.
-   * The turn keeps its id and receipt either way.
+   * Taken synchronously as the scheduler starts `turn`: null for any other
+   * turn, else the proof of its admission when it starts in that same tick.
    */
-  dispatchRefusal(thread: ThreadSummary, turn: Turn, signal: AbortSignal): Promise<string | null> | null {
-    if (!turn.execution?.quotaResume) return null;
-    const proof = this.#proofs.get(turn.id);
+  claim(turn: Turn): { proof?: string } | null {
+    if (!this.isQuotaResume(turn)) return null;
+    const entry = this.#proofs.get(turn.id);
     this.#proofs.delete(turn.id);
-    // Synchronous when it stands: an unchanged proof neither reads nor waits.
-    if (proof !== undefined && proof === this.proof(thread, turn)) return null;
-    return this.#recheck(thread, turn, signal);
+    return entry?.fresh ? { proof: entry.proof } : {};
   }
 
-  async #recheck(thread: ThreadSummary, turn: Turn, signal: AbortSignal): Promise<string | null> {
+  /**
+   * The launch guard of a queued quota resume (`claim`), while it is still
+   * queued, once its preparation is done: the proof it accepted, taken in
+   * the same synchronous step that accepted it, else why not. What this
+   * machine allows is checked every time. An admission proof taken in this
+   * tick that still stands and no newer reading contradicts keeps its room;
+   * after a preparation that `waited`, a remote parent, whose answer came
+   * before that wait, is asked again. Otherwise its room is read again on
+   * the effective model pinned at admission, the account's current reading
+   * and the current route, then the parent asked again, all under one
+   * snapshot. A resume admitted on its provider's reset (`quotaBasis`) is
+   * never read: a provider may have no reader. It keeps that basis unless a
+   * known reading contradicts it, and its parent is asked again as above.
+   * The turn keeps its id and receipt.
+   */
+  async authorize(thread: ThreadSummary, turn: Turn, claim: { proof?: string }, waited: boolean, signal: AbortSignal): Promise<{ proof: string } | { refusal: string }> {
+    const local = this.#localRefusal(thread, turn);
+    if (local !== null) return { refusal: local };
+    const proof = this.proof(thread, turn);
+    const contradicted = this.#contradicted(thread, turn);
+    const stands = claim.proof !== undefined && claim.proof === proof && !contradicted;
+    if (stands && (!waited || this.core.delegation.remote.parentOf(thread.id) === undefined)) return { proof };
+    if (turn.execution?.quotaBasis === 'reset' && contradicted) return { refusal: LIMIT_SWITCH_NO_QUOTA };
+    return await this.#recheck(thread, turn, !stands, signal);
+  }
+
+  /**
+   * At the launch boundary, synchronous, right before the driver: the proof
+   * `authorize` accepted must still stand, else the resume does not go.
+   */
+  launchRefusal(thread: ThreadSummary, turn: Turn, proof: string): string | null {
+    const local = this.#localRefusal(thread, turn);
+    if (local !== null) return local;
+    return this.proof(thread, turn) !== proof || this.#contradicted(thread, turn) ? 'its account, route or quota changed before it started' : null;
+  }
+
+  /** What this machine still allows, with no read: the Stop, the setting, the team and the pinned account. */
+  #localRefusal(thread: ThreadSummary, turn: Turn): string | null {
+    if (this.core.journal.stopRequested(turn.id)) return 'the turn was stopped';
+    if (this.core.settings.get().autoResumeLimitedThreads === false) return 'automatic resume was turned off';
+    if ((thread.parentThreadId || this.core.delegation.remote.parentOf(thread.id)) && !childMayRetry(this.core, thread)) return 'the subagent team no longer accepts work';
+    const paused = userPausedTeam(this.core, thread.id);
+    if (paused !== null) return paused;
+    const execution = turn.execution;
+    const pinned = execution ? { ...thread, providerId: execution.providerId, accountId: execution.accountId } : thread;
+    if (!ownAccountUsable(this.core, pinned)) return ACCOUNT_UNAVAILABLE;
+    // An older resume recorded no effective model: one left to Codex's configuration cannot say which bucket it would spend.
+    const provider = this.core.providers.get(pinned.providerId);
+    if (execution?.quotaResume !== true && execution?.effectiveModel === undefined && provider && codexOwn(pinned, provider)) return 'the model this resume was admitted to run is not recorded';
+    return null;
+  }
+
+  /** A reading known now, newer than the proof, that leaves the pinned route no room. */
+  #contradicted(thread: ThreadSummary, turn: Turn): boolean {
+    const execution = turn.execution;
+    const provider = this.core.providers.get(execution?.providerId ?? thread.providerId);
+    if (!provider) return false;
+    const model = execution?.effectiveModel ?? execution?.model ?? thread.model ?? defaultModel(provider);
+    const route = this.#route(provider, model);
+    if (route?.kind === 'gateway') {
+      const gateway = this.core.quotas.gateway.state();
+      return gateway.status === 'ready' && !gatewayPoolHasRoom(matchGatewayProvider(gateway.providers, provider, model), route);
+    }
+    const accountId = execution?.accountId ?? thread.accountId;
+    const known = route ? this.core.quotas.cached().find(row => row.accountId === accountId) : undefined;
+    return known?.status === 'ready' && !limitWindowsHaveRoom(route!.windows(known));
+  }
+
+  /**
+   * The proof read and answered for, from the step that accepted it, else
+   * why not (`authorize`). `read` false keeps the room of a proof that still
+   * stands, for a parent's answer only, until the proof changes. A reset
+   * basis is never read, and refused once a known reading contradicts it.
+   */
+  async #recheck(thread: ThreadSummary, turn: Turn, read: boolean, signal: AbortSignal): Promise<{ proof: string } | { refusal: string }> {
+    const refusal = (reason: string) => ({ refusal: reason });
+    const reset = turn.execution?.quotaBasis === 'reset';
     const execution = turn.execution!;
     const pinned = { ...thread, providerId: execution.providerId, accountId: execution.accountId, model: execution.effectiveModel ?? execution.model };
     for (let attempt = 0; attempt < ROUTE_READS; attempt++) {
-      if (!ownAccountUsable(this.core, pinned)) return ACCOUNT_UNAVAILABLE;
+      if (!ownAccountUsable(this.core, pinned)) return refusal(ACCOUNT_UNAVAILABLE);
       const before = this.proof(thread, turn);
-      const room = await abortable(this.roomOn(pinned).catch(() => null), signal);
+      const room = reset ? (this.#contradicted(thread, turn) ? null : {})
+        : read || attempt > 0 ? await abortable(this.roomOn(pinned).catch(() => null), signal) : {};
       if (this.proof(thread, turn) !== before) continue;
-      if (room === null) return LIMIT_SWITCH_NO_QUOTA;
-      if (this.core.journal.stopRequested(turn.id)) return 'the subagent was stopped';
+      if (room === null) return refusal(LIMIT_SWITCH_NO_QUOTA);
+      if (this.core.journal.stopRequested(turn.id)) return refusal('the subagent was stopped');
       const link = this.core.delegation.remote.parentOf(thread.id);
       if (link) {
-        if (!childMayRetry(this.core, thread)) return 'the subagent team no longer accepts work';
+        if (!childMayRetry(this.core, thread)) return refusal('the subagent team no longer accepts work');
         const allowed = await abortable(confirmQuotaResume(this.core, link, thread.id), signal);
-        if (this.core.journal.stopRequested(turn.id)) return 'the subagent was stopped';
+        if (this.core.journal.stopRequested(turn.id)) return refusal('the subagent was stopped');
         if (this.proof(thread, turn) !== before) continue;
-        if (!childMayRetry(this.core, thread)) return 'the subagent team no longer accepts work';
-        if (allowed !== true) return PARENT_REFUSED_RESUME;
+        if (!childMayRetry(this.core, thread)) return refusal('the subagent team no longer accepts work');
+        if (allowed !== true) return refusal(PARENT_REFUSED_RESUME);
+        if (reset && this.#contradicted(thread, turn)) return refusal(LIMIT_SWITCH_NO_QUOTA);
       }
-      return null;
+      const local = this.#localRefusal(thread, turn);
+      return local !== null ? refusal(local) : { proof: before };
     }
-    return LIMIT_SWITCH_NO_QUOTA;
+    return refusal(LIMIT_SWITCH_NO_QUOTA);
   }
 
   /** Only a fresh, ready reading of the selected route with usable subscription windows can confirm room. */

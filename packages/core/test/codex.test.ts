@@ -19,7 +19,7 @@ import { readOnlyEnv } from '../src/drivers/codex/protocol.ts';
 import type { CodexRpc } from '../src/drivers/codex/rpc.ts';
 import { nativeScopeOf } from '../src/platform/scoped.ts';
 import { memoryLimitOfJob, cpuRateOfGlobalJob } from '../src/platform/windows/jobs.ts';
-import { recordReadings, startTestCore, startTurn, waitFor } from './harness.ts';
+import { holdAccountTurns, recordReadings, startTestCore, startTurn, waitFor } from './harness.ts';
 import { TITLE_RETRY } from '../src/threads/retitle.ts';
 import { CONFIG_READ } from '../src/drivers/codex/config.ts';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
@@ -555,6 +555,61 @@ describe('codex driver', () => {
       LIMIT_RESUME.marginMs = marginMs;
     }
   }, 40_000);
+  test('a queued quota resume rechecks the pinned Codex model after the account reconnects', async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true });
+    const { projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const provider = core.providers.require('codex-fake');
+    for (const profile of Object.values(provider.profiles)) if (profile) profile.isolation = { CODEX_HOME: '{isolationDir}' };
+    const spare = await client.call('accounts.add', { providerId: 'codex-fake', label: 'Spare' });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'own model', model: 'default' });
+    await keepTitle(client, threadId);
+    await client.call('threads.subscribe', { threadId });
+    const later = Math.floor(Date.now() / 1000) + 3600;
+    const window = (usedPercent: number) => ({ usedPercent, windowDurationMins: 300, resetsAt: later });
+    const general = { limitId: 'codex', limitName: null, primary: window(100), secondary: null, credits: null, planType: 'pro' };
+    const spark = { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: window(20), secondary: null, credits: null, planType: 'pro' };
+    const reads = spyOn(core.quotas, 'readAccount').mockImplementation(async id => ({
+      accountId: id, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+      status: 'ready', checkedAt: Date.now(), error: null, ...codexQuotaReading({
+        rateLimits: general, rateLimitsByLimitId: { codex: general, codex_bengalfox: spark },
+      }),
+    }));
+    const release = holdAccountTurns(harness!, spare.id);
+    try {
+      process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex-spark' });
+      const failed = await (await startTurn(client, threadId, 'Review [usage-limited-once]')).finished;
+      expect(failed.status).toBe('error');
+      await waitFor(() => core.threads.resumes.planned(threadId));
+      await client.call('threads.update', { threadId, accountId: spare.id, model: 'default' });
+      const receipt = () => core.journal.turnRequest(threadId, `limit-resume_${failed.id}`);
+      await waitFor(() => receipt() !== null);
+      const id = receipt()!.turn_id;
+      expect(core.journal.getTurn(id)).toMatchObject({
+        status: 'queued', execution: { accountId: spare.id, effectiveModel: 'gpt-5.3-codex-spark' },
+      });
+
+      process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex' });
+      const login = core.accounts.require(spare.id);
+      core.journal.putAccount(login);
+      core.bus.emit('accounts.updated', login);
+      const finished = client.next('turn.finished', turn => turn.id === id);
+      release();
+
+      expect(await finished).toMatchObject({
+        status: 'done', execution: { accountId: spare.id, effectiveModel: 'gpt-5.3-codex-spark' },
+      });
+      const starts = fakeLog().split('\n').filter(line => line.startsWith('turn/start '));
+      expect(starts).toHaveLength(2);
+      expect(starts[1]).toStartWith('turn/start model=gpt-5.3-codex-spark ');
+      expect(reads.mock.calls.filter(([account]) => account === spare.id)).toHaveLength(2);
+      expect(receipt()?.turn_id).toBe(id);
+      expect(core.journal.listTurns(threadId).map(turn => turn.id)).toEqual([failed.id, id]);
+    } finally {
+      release();
+      reads.mockRestore();
+    }
+  }, 10_000);
   // A restart cuts the resume that runs the model the quota check confirmed: on that selection the handoff runs it again,
   // on another one it runs what that selection's own check confirms, or nothing without room.
   for (const target of ['the same selection', 'another account with room', 'another account without room'] as const) test(`a restart handoff of a quota resume on Codex's own model, cut on a saved session, runs the model confirmed for ${target}`, async () => {

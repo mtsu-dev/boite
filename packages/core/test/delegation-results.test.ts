@@ -458,14 +458,15 @@ test('a delegated quota continuation still queued when another restart comes goe
     await core.close();
     blocked.mockRestore();
 
-    // Its admission proof stayed in the core that took it: this one reads the room once more, for the same turn.
+    // Its admission proof stayed in the core that took it. Admitted on its provider's reset, on the selection that hit the limit,
+    // the continuation keeps that basis (`quotaBasis`): this core reads no room a provider without a reader could not confirm.
     rooms = spyOn(LimitResumes.prototype, 'roomOn').mockResolvedValue({});
     last = await startTestCore({ dataDir: s.h.dataDir });
     const next = last.core;
     await waitFor(() => s.pending.get(agentId)?.ctx.turn.id === queued.id || next.journal.getTurn(queued.id)?.status !== 'queued', 5_000);
     await Bun.sleep(200);
     expect({ carried, status: next.journal.getTurn(queued.id)?.status, turns: next.journal.listTurns(agentId).length, again: next.journal.turnRequest(agentId, `restart_${queued.id}`), reads: rooms.mock.calls.length })
-      .toEqual({ carried: true, status: 'running', turns: 3, again: null, reads: 1 });
+      .toEqual({ carried: true, status: 'running', turns: 3, again: null, reads: 0 });
     const client = await last.connect();
     const result = client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 5000 });
     s.pending.get(agentId)!.finish('Result after two restarts');
@@ -555,13 +556,14 @@ test('a delegated quota continuation whose dispatch failed after its receipt goe
     await middle.server.stop();
     await core.close();
 
+    // A continuation of a resume admitted on its provider's reset, on the same selection: the next core reads no room for it.
     rooms = spyOn(LimitResumes.prototype, 'roomOn').mockResolvedValue({});
     last = await startTestCore({ dataDir: s.h.dataDir });
     const next = last.core;
     await waitFor(() => s.pending.get(agentId)?.ctx.turn.id === admitted.id || next.journal.getTurn(admitted.id)?.status !== 'queued', 5_000);
     await Bun.sleep(200);
     expect({ carried, status: next.journal.getTurn(admitted.id)?.status, turns: next.journal.listTurns(agentId).length, again: next.journal.turnRequest(agentId, `restart_${admitted.id}`), reads: rooms.mock.calls.length })
-      .toEqual({ carried: true, status: 'running', turns: 3, again: null, reads: 1 });
+      .toEqual({ carried: true, status: 'running', turns: 3, again: null, reads: 0 });
     const client = await last.connect();
     const result = client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 5000 });
     s.pending.get(agentId)!.finish('Result after the failed dispatch');

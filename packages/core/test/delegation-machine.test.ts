@@ -377,7 +377,8 @@ test.each(['stopped', 'approved'] as const)('a restart continues a remote child\
     const receipt = () => next.core.journal.turnRequest(agentId, `restart_${cut.id}`);
     if (outcome === 'approved') {
       await waitFor(() => receipt() !== null && held.has(agentId), 5_000);
-      expect({ asked: asked(), prompts: prompts.get(agentId)!.length, turns: next.core.journal.listTurns(agentId).length }).toEqual({ asked: 1, prompts: 3, turns: 3 });
+      // Asked at admission, then again by its launch guard once its file checkpoint waited.
+      expect({ asked: asked(), prompts: prompts.get(agentId)!.length, turns: next.core.journal.listTurns(agentId).length }).toEqual({ asked: 2, prompts: 3, turns: 3 });
       held.get(agentId)!();
       return;
     }

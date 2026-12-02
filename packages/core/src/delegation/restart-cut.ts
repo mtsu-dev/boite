@@ -11,6 +11,14 @@ export const RESTART_CUT = 'delegation-restart-cut';
 export interface RestartCut { childId: string; turnId: string }
 /** What the request id of a restart's continuation starts with, the turn the restart cut after it. */
 export const RESTART_REQUEST = 'restart_';
+/** What the request id of a usage limit resume starts with, the turn it resumes after it (`ResumePlanner`). */
+export const LIMIT_RESUME_REQUEST = 'limit-resume_';
+/**
+ * A receipt `r` of a continuation Boite admitted by itself, a restart's or a
+ * usage limit resume's, as SQL: its queued turn stays a Stop target by exact
+ * id and goes on after a restart even when no queue holds it.
+ */
+export const ADMITTED_RESUME_RECEIPT = `(instr(r.request_id, '${RESTART_REQUEST}') = 1 OR instr(r.request_id, '${LIMIT_RESUME_REQUEST}') = 1)`;
 
 export function restartCuts(core: Core): RestartCut[] {
   return (core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? [];

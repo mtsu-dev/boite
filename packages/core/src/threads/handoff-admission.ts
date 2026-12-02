@@ -2,19 +2,19 @@ import { LIMIT_SWITCH_NO_QUOTA, type ThreadSummary, type Turn, type TurnId } fro
 import type { Core } from '../core.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { confirmQuotaResume, PARENT_REFUSED_RESUME, quotaResumeAssignment } from '../delegation/quota-resume.ts';
-import { RESTART_REQUEST } from '../delegation/restart-cut.ts';
+import { LIMIT_RESUME_REQUEST, RESTART_REQUEST } from '../delegation/restart-cut.ts';
 import type { ParentLink } from '../delegation/remote-wire.ts';
 import { messageOf } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
 import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
-import { LIMIT_RESUME_REQUEST, RESUME_TIMING, userPausedTeam } from './resume.ts';
+import { RESUME_TIMING, userPausedTeam } from './resume.ts';
 import type { StartTurnOptions, TurnInput } from './turn-origin.ts';
 
 /** How many restarts back an older continuation is followed to the quota resume it continues. */
 const ORIGIN_DEPTH = 16;
 
 /** What the continuation runs on: the model the check confirmed, when it names one. */
-type Room = { model?: string };
+type Room = Pick<StartTurnOptions, 'model' | 'quotaBasis'>;
 /** `allowed`: undefined while the parent is asked, else its answer. `key`: the parent's assignment and the Stops applied here it was asked for. */
 interface Confirmation { key: string; allowed: boolean | undefined }
 /**
@@ -29,7 +29,7 @@ interface Check { snapshot: string; room: Room | null | undefined; confirmation?
  * input and options, `wait` until `wake` runs, or `refuse` for good.
  */
 export type HandoffDecision =
-  | { kind: 'start'; input: TurnInput; options: Pick<StartTurnOptions, 'model' | 'quotaResume'> }
+  | { kind: 'start'; input: TurnInput; options: Pick<StartTurnOptions, 'model' | 'quotaResume' | 'quotaBasis'> }
   | { kind: 'wait' }
   | { kind: 'refuse'; reason: string };
 
@@ -171,7 +171,8 @@ export class HandoffAdmission {
     if (check !== undefined) this.#stale.add(cut.id);
     const execution = cut.execution!;
     if (!this.#stale.has(cut.id) && execution.providerId === thread.providerId && execution.accountId === thread.accountId && execution.model === thread.model) {
-      const room: Room = execution.effectiveModel === undefined ? {} : { model: execution.effectiveModel };
+      // Unread, the room is the cut's: a reset basis goes on with it.
+      const room: Room = { ...(execution.effectiveModel === undefined ? {} : { model: execution.effectiveModel }), ...(execution.quotaBasis ? { quotaBasis: execution.quotaBasis } : {}) };
       this.#checks.set(cut.id, { snapshot, room });
       return room;
     }

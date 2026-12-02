@@ -190,22 +190,37 @@ export class TurnContexts {
     };
   }
 
-  makeContext(
+  makeContext(...args: Parameters<TurnContexts['prepareContext']>): TurnContext | Promise<TurnContext> {
+    const context = this.prepareContext(...args);
+    return context.ready ? context.ready.then(() => context.build()) : context.build();
+  }
+
+  /**
+   * `makeContext` in two steps. `ready`, when set, prepares the history's
+   * images: until `build`, nothing is taken (held input, letters, memory),
+   * marked carried or recorded on the turn, and no upload is classified.
+   * `build`, synchronous, does all of that and returns the context: a quota
+   * resume calls it once committed running, in the stack that starts its
+   * driver (`TurnAttempts.run`).
+   */
+  prepareContext(
     thread: ThreadSummary,
     provider: ProviderDescriptor,
-    account: Account,
+    preparedAccount: Account,
     turn: Turn,
     carried: CarriedInput = {},
     resume?: TurnContinuation,
     signal?: AbortSignal,
     { deferInterruptedInput = true, interrupted }: { deferInterruptedInput?: boolean; interrupted?: { received?: TurnId } } = {},
-  ): TurnContext | Promise<TurnContext> {
+  ): { ready: Promise<void> | undefined; build(account?: Account): TurnContext } {
+    // What reading the history would change, held until `build`; run at once after it.
+    let deferred: (() => void)[] | null = [];
+    const effect = (run: () => void): void => { if (deferred) deferred.push(run); else run(); };
     const hostContextMode = thread.contextMode;
     thread = this.#core.sharedAccess.contextThread(thread);
     const threadId = thread.id;
     const protectedExecution = this.#core.sharedAccess.execution.context(threadId);
     const backgroundOwner = { providerId: provider.id, sessionGeneration: thread.sessionGeneration ?? 0, parentTurnId: turn.id };
-    const env = this.#core.accounts.accountEnv(account, provider, thread);
     // When each tool card first showed up and when it stopped running, by slot.
     const toolTimes = new Map<string, { startedAt: number; finishedAt: number | null }>();
     const partProgress = new Map<string, { phase: import('@boite/contracts').ThreadProgress['phase']; detail: string | null }>();
@@ -438,7 +453,7 @@ export class TurnContexts {
     // The request a resume carries, its own (`resume`) or the stopped turn's: a fresh session reads its images from history first.
     const source = resumePrompt !== undefined ? turn : kind === 'resume' ? this.#core.journal.statedTurn(threadId, turn.id) : null;
     const requestIds = source === null ? new Set<string>() : this.#threads.handoff.requestMessageIds(source);
-    const carry = carrier(this.#core, this.#files, threadId, resume?.before ?? turn.id, carryInput, provider, turn, requestIds);
+    const carry = carrier(this.#core, this.#files, threadId, resume?.before ?? turn.id, carryInput, provider, turn, requestIds, effect);
     const fresh = thread.sessionId === null && ((thread.sessionGeneration ?? 0) > 0 || kind === 'resume' || resumePrompt !== undefined);
     // A session resumed by a switch back to its account: what it missed goes with its first prompt (`threads/account-sessions.ts`).
     // A resume carries it too, since the cut turn may have stopped before the session saved its prompt, but not a restart inside the turn that carried it.
@@ -450,7 +465,7 @@ export class TurnContexts {
     } : input;
     let continued = request;
     const fileReference = (part: Extract<MessagePart, { type: 'file' }>, place: PartPlace): string => {
-      this.#core.sharedAccess.uploads(threadId, [part]);
+      effect(() => this.#core.sharedAccess.uploads(threadId, [part]));
       return this.#files.of(threadId, part, place);
     };
     const tail = !fresh && resumePrompt === undefined && thread.sessionId !== null && kind !== 'compact' && kind !== 'keepalive'
@@ -479,16 +494,21 @@ export class TurnContexts {
     // the turns since then go with the next prompt the agent reads as such.
     if (tail !== null) {
       continued = tailInput(this.#core.journal, threadId, { turnId: tail.after, afterPart: tail.afterPart ?? null }, turn.id, continued, provider, fileReference);
-      this.#threads.backgroundCompact.carried(threadId, turn.id);
+      effect(() => this.#threads.backgroundCompact.carried(threadId, turn.id));
     }
     if (missed !== null) {
       continued = switchBackInput(this.#core.journal, threadId, missed, resumeSource ?? turn.id, continued, provider, fileReference);
-      this.#threads.accountSessions.carried(threadId, turn.id);
-      recordHandover(this.#core, turn, 'resumed', continued.carried ?? { full: 0, cut: 0, omitted: 0, chars: 0 });
+      const handover = continued.carried ?? { full: 0, cut: 0, omitted: 0, chars: 0 };
+      effect(() => {
+        this.#threads.accountSessions.carried(threadId, turn.id);
+        recordHandover(this.#core, turn, 'resumed', handover);
+      });
     }
-    this.#core.sharedAccess.uploads(threadId, continued.attachments);
-    const build = (history: HistoryInput): TurnContext => {
+    const uploads = continued.attachments;
+    effect(() => this.#core.sharedAccess.uploads(threadId, uploads));
+    const build = (history: HistoryInput, account: Account): TurnContext => {
       signal?.throwIfAborted();
+      const env = this.#core.accounts.accountEnv(account, provider, thread);
       const prepared = prepareAttachments(this.#core.dataDir, history, provider);
       const operation = turn.execution?.operation;
       // A compaction or a cache keepalive goes to the agent as its command alone: nothing taken rides on it.
@@ -677,9 +697,20 @@ export class TurnContexts {
         },
       };
     };
-    return continued.historicalImages?.length
-      ? prepareHistoryImages(this.#core.dataDir, continued).then(build)
-      : build(continued);
+    let history = continued;
+    const ready = continued.historicalImages?.length
+      ? prepareHistoryImages(this.#core.dataDir, continued).then(images => { history = images; })
+      : undefined;
+    return {
+      ready,
+      build: (account = preparedAccount) => {
+        signal?.throwIfAborted();
+        const held = deferred ?? [];
+        deferred = null;
+        for (const run of held) run();
+        return build(history, account);
+      },
+    };
   }
 
   /** The thread's MCP servers through the core, unless `BOITE_LAZY_MCP=0` turned that off. */
@@ -799,16 +830,18 @@ type TurnInput = Parameters<typeof continuationInput>[3];
  * `makeContext`, so that only the context's `continuation` holds the input,
  * not every callback of the context.
  */
-function carrier(core: Core, files: FileReferences, threadId: ThreadId, upTo: TurnId | number, input: TurnInput, provider: ProviderDescriptor, turn: Turn, request: ReadonlySet<string>): () => HistoryInput {
+function carrier(core: Core, files: FileReferences, threadId: ThreadId, upTo: TurnId | number, input: TurnInput, provider: ProviderDescriptor, turn: Turn, request: ReadonlySet<string>, effect: (run: () => void) => void): () => HistoryInput {
   return () => {
     const result = continuationInput(core.journal, threadId, upTo, input, provider, (part, place) => {
-      core.sharedAccess.uploads(threadId, [part]);
+      effect(() => core.sharedAccess.uploads(threadId, [part]));
       return files.of(threadId, part, place);
     }, turn.id, request);
-    core.sharedAccess.uploads(threadId, result.attachments);
     const { carried, ...fresh } = result;
-    // Said on the turn's divider when the session is new because the account changed (`threads/switch-notice.ts`).
-    recordHandover(core, turn, 'fresh', carried ?? { full: 0, cut: 0, omitted: 0, chars: 0 });
+    effect(() => {
+      core.sharedAccess.uploads(threadId, result.attachments);
+      // Said on the turn's divider when the session is new because the account changed (`threads/switch-notice.ts`).
+      recordHandover(core, turn, 'fresh', carried ?? { full: 0, cut: 0, omitted: 0, chars: 0 });
+    });
     return fresh;
   };
 }

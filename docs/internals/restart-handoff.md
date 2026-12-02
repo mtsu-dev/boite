@@ -84,13 +84,38 @@ server listens, each eligible entry is handled separately:
   it in the scheduler. An admitted quota continuation or usage limit resume
   carries an in-memory proof of the check that admitted it: its frozen
   selection, its account's reading generation, its route, its effective
-  model and the remote assignment with its applied Stop sequence. Just
-  before the agent starts, an unchanged proof goes straight on. A
-  changed one (a sign-in again as the same login, a route switch) or a missing
-  one, which no restart keeps, reads the quota once more on the pinned model
-  and asks a remote parent again; without room or that answer, the turn fails
-  under its own ID, with no new receipt, and a subagent's parent gets that
-  result. A Stop can end that queued turn by its receipt, including
+  model and the remote assignment with its applied Stop sequence. Once
+  dispatched, it stays queued in the journal through its preparation (its
+  worktree, shared execution, file checkpoint and the images its history
+  carries): a Send now, a Stop or a restart meanwhile finds a queued turn,
+  not a running one with no agent. That preparation takes nothing: held
+  input, letters and memory, the history marked carried and the uploads
+  classified all wait for the context's build. The driver environment also
+  comes from the account at launch. The guard runs once preparation is done.
+  What this machine still allows
+  is checked every time. A proof taken in the admission's own tick that is
+  unchanged and that no newer reading contradicts keeps its room; if a
+  preparation step actually waited, a remote parent, whose answer came before
+  that wait, is asked again. Otherwise (a turn held in the queue, a sign-in
+  again as the same login, a route switch, a proof no restart keeps) the guard
+  reads the quota once more on the pinned model and asks a remote parent
+  again. A resume admitted with no read, on the reset its provider reported
+  for the selection that hit the limit, records that basis on the turn
+  (`quotaBasis: reset`), and a restart's continuation of it on that same
+  selection keeps it: its room is never read again, since a provider may
+  have no quota reader, across a queue wait or a restart. A known reading
+  that leaves its route no room still refuses it, as do a Stop, its team and
+  its parent's answer. Admission after a selection change always reads
+  the room. The guard hands back the proof it accepted, taken in the step that
+  accepted it. Then one synchronous step refuses a proof that changed since
+  or a newer reading that contradicts it, carries a turn a handoff or
+  shutdown has taken over meanwhile, commits the turn running, builds its
+  context and starts the agent. A refusal settles the still-queued turn under its own ID
+  and error, with no new receipt, and a subagent's parent gets that result
+  once. Stopped before its launch, the turn goes on with the next core as
+  queued when a handoff or shutdown stopped it, unless a durable Stop
+  overrides that; a Send now or a Stop ends it once as never started. A Stop
+  can end that queued turn by its receipt, including
   when the composer names the exact turn it intends to stop.
 - If an ACP attempt ended after a queued-input cancellation was requested, the
   handoff keeps the outcome when the terminal write misses the deadline.

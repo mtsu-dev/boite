@@ -49,6 +49,14 @@ export type TurnExecution = Pick<ThreadSummary,
    */
   quotaResume?: true;
   /**
+   * `reset`: a usage limit resume admitted, with no quota read, on the reset
+   * its provider reported, on the selection that hit the limit (or a
+   * restart's continuation of one on that same selection). Its launch guard
+   * keeps that basis across a queue wait or a restart, where a provider with
+   * no quota reader could confirm no room; a switch's admission reads.
+   */
+  quotaBasis?: 'reset';
+  /**
    * `background`: the agent resumed on its own after background work it
    * started finished; the turn carries no prompt of the user's.
    * `resume`: the core restarted over a running turn and opened this one so

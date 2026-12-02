@@ -17,6 +17,8 @@ interface Settlement {
   result: TurnResult;
   started: boolean;
   stageResume?: () => (() => void) | undefined;
+  /** A failed turn's result owed to its parent, staged with its terminal write (a quota resume refused before its agent). */
+  stageResult?: () => void;
 }
 interface Completion { next: ThreadSummary | null; sameSession: boolean; threadOwned: boolean }
 
@@ -199,7 +201,7 @@ export async function settleTurn(core: Core, state: Settlement): Promise<Complet
         // Committed observers of tool and mail changes must already see the resume.
         if (state.stageResume) core.bus.whenCommitted(() => announceResume?.());
         const { toolsClosed, ...completion } = finishThread(core, state);
-        if (completion.threadOwned && finished.status === 'error') announceResume = state.stageResume?.();
+        if (completion.threadOwned && finished.status === 'error') { announceResume = state.stageResume?.(); state.stageResult?.(); }
         if (toolsClosed > 0) notes.push(() => core.logs.info(`${toolsClosed} tool calls still running were marked failed because the turn ended ${state.result.status}`, { source: 'turns', event: 'turn.tools-closed', threadId: running.threadId, turnId: running.id, data: { tools: toolsClosed, status: state.result.status } }));
         const attempts = retry;
         if (attempts > 0) notes.push(() => core.logs.info(`Turn settled after ${attempts} failed persistence attempts`, { source: 'turns', event: 'turn.settlement.recovered', threadId: running.threadId, turnId: running.id, durationMs: performance.now() - settleAt, data: { retries: attempts } }));

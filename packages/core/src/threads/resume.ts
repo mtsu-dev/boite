@@ -4,6 +4,7 @@ import { plannedFileReference } from '../attachments.ts';
 import { historyHasImages, switchBackImages } from '../continuation.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { stageComposerResult } from '../delegation/composer-results.ts';
+import { LIMIT_RESUME_REQUEST } from '../delegation/restart-cut.ts';
 import { confirmQuotaResume, PARENT_REFUSED_RESUME, quotaResumeAssignment } from '../delegation/quota-resume.ts';
 import type { ParentLink } from '../delegation/remote-wire.ts';
 import { messageOf, refused } from '../errors.ts';
@@ -98,6 +99,8 @@ export class ResumePlanner {
   readonly #checkingQuota = new Map<ThreadId, Plan>();
   /** Plans whose check went stale while their parent was away: the next step reads the room, on the selection they waited for too. */
   readonly #stale = new Map<ThreadId, Plan>();
+  /** Planner refusals whose write failed, by thread: how many times this core decided them again (`#refuse`). */
+  readonly #refusalRetries = new Map<ThreadId, number>();
   /** Starts of a new turn still preparing the thread's folder or uploads, by thread. */
   readonly #starting = new Map<ThreadId, number>();
   /** What waits for such a start, by thread and key: a plan due meanwhile, a restart's continuation. Each runs once the last one ended, admitted or refused. */
@@ -429,7 +432,7 @@ export class ResumePlanner {
     const thread = this.#core.journal.getThread(threadId);
     if (thread === null) { this.cancel(threadId, 'the thread is gone'); return; }
     const refusal = this.#refusal(thread, plan);
-    if (refusal !== null) { this.cancel(threadId, refusal); return; }
+    if (refusal !== null) { this.#refuse(threadId, refusal); return; }
     // A prompt still preparing its folder or uploads goes first, if it is admitted: the resume waits for it, and confirms nothing before.
     // A check taken before such a wait is dropped, not carried: once back, the room is read again before anything goes.
     const again = (): void => {
@@ -447,7 +450,7 @@ export class ResumePlanner {
     if (check !== undefined && check.snapshot !== snapshot) check = { snapshot, read: true };
     check ??= { snapshot, read: plan.afterSwitch === true || this.#stale.get(threadId) === plan };
     // No room on the new selection, once nothing holds the plan back: a later switch may still resume it.
-    if (check.read && check.room === null) { this.cancel(threadId, LIMIT_SWITCH_NO_QUOTA, true); return; }
+    if (check.read && check.room === null) { this.#refuse(threadId, LIMIT_SWITCH_NO_QUOTA, true); return; }
     if (check.read && check.room === undefined) {
       if (this.#checkingQuota.get(threadId) !== plan) {
         this.#checkingQuota.set(threadId, plan);
@@ -480,9 +483,11 @@ export class ResumePlanner {
       const model = room?.model ?? (plan.afterSwitch ? undefined : plan.selection?.effectiveModel);
       if (limit) this.historyImagesFit(model === undefined ? thread : { ...thread, model }, input.attachments ?? []);
       const label = plan.afterSwitch ? RESUME_TEXT.limitSwitch.label : RESUME_TEXT[plan.reason].label;
+      // Admitted on the reset its provider reported, on the selection that hit the limit, with no read: its launch guard keeps that basis.
+      const basis = limit && !check.read ? { quotaBasis: 'reset' as const } : {};
       const turn = this.threads.startTurn(threadId, { ...input, display: label },
         { kind: 'resume', reason: limit ? 'limit' : 'carry-on', requestId: requestId(plan.turnId, limit) },
-        model === undefined ? {} : { model });
+        model === undefined ? basis : { model, ...basis });
       sent = turn.id;
       this.log('info', threadId, `Turn ${turn.id} resumes the thread after turn ${plan.turnId} stopped (${plan.reason})`, 'started', plan);
     } catch (error) {
@@ -538,6 +543,25 @@ export class ResumePlanner {
   }
 
   /**
+   * A refusal the planner decided itself. Its write, which stages a
+   * subagent's result with the plan's removal, keeps the plan when it fails:
+   * decided again after `RESUME_TIMING.limit.maxStepMs`, at most
+   * `REFUSAL_RETRIES` times by this core, then left for a later wake or core.
+   */
+  #refuse(threadId: ThreadId, reason: string, allowAnotherSwitch = false): void {
+    try {
+      this.cancel(threadId, reason, allowAnotherSwitch);
+      this.#refusalRetries.delete(threadId);
+    } catch (error) {
+      const tries = (this.#refusalRetries.get(threadId) ?? 0) + 1;
+      this.log('warn', threadId, `Refusing the resume could not be saved (${reason}): ${messageOf(error)}`, 'failed', null, {}, 'limit');
+      if (tries > REFUSAL_RETRIES) return;
+      this.#refusalRetries.set(threadId, tries);
+      this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
+    }
+  }
+
+  /**
    * Asks the parent for `check.confirmed`, its assignment and Stops. An
    * accepting answer goes back to `#fire`, which compares the snapshot and the
    * assignment once more before anything starts. A parent away leaves no
@@ -551,7 +575,7 @@ export class ResumePlanner {
       // The room read before, or the reset waited for, may be spent by the next try, even on an unchanged selection: read it again then.
       this.#stale.set(threadId, plan);
       this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
-    } else if (!allowed) this.cancel(threadId, PARENT_REFUSED_RESUME);
+    } else if (!allowed) this.#refuse(threadId, PARENT_REFUSED_RESUME);
     else this.#fire(threadId, plan, false, check);
   }
 
@@ -702,14 +726,15 @@ function what(plan: Plan): string {
   return plan.reason === 'limit' ? 'usage limit resume' : 'automatic resume';
 }
 
+/** How many times one core decides again a planner refusal whose write failed (`ResumePlanner.#refuse`). */
+const REFUSAL_RETRIES = 3;
+
 function recoveryForPlan(plan: Plan): ThreadRecovery {
   return plan.reason === 'limit'
     ? { kind: 'usage-limit', turnId: plan.turnId, resetsAt: plan.resetsAt ?? null }
     : { kind: 'interrupted', turnId: plan.turnId };
 }
 
-/** What the request id of a usage limit resume starts with, the turn it resumes after it. */
-export const LIMIT_RESUME_REQUEST = 'limit-resume_';
 
 function requestId(turnId: TurnId, limit: boolean): string {
   return `${limit ? LIMIT_RESUME_REQUEST : 'auto-continue_'}${turnId}`;

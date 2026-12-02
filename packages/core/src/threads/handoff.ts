@@ -7,7 +7,7 @@ import { messageOf } from '../errors.ts';
 import { waitForVersion } from '../providers/versions.ts';
 import type { ThreadStore } from '../threads.ts';
 import { stageComposerResult } from '../delegation/composer-results.ts';
-import { RESTART_REQUEST } from '../delegation/restart-cut.ts';
+import { ADMITTED_RESUME_RECEIPT, RESTART_REQUEST } from '../delegation/restart-cut.ts';
 import { HandoffAdmission } from './handoff-admission.ts';
 import { RESUME_TIMING } from './resume.ts';
 import { RESUME_TEXT } from './resume-text.ts';
@@ -269,8 +269,10 @@ export class RestartHandoff {
     const state = this.#core.scheduler.state();
     this.#entries = new Map();
     for (const run of state.running) {
-      // Post-turn work can hold the scheduler slot after the turn has settled.
-      if (this.#core.journal.getTurn(run.turnId)?.status !== 'running') continue;
+      // Post-turn work can hold the scheduler slot after the turn has settled; a quota resume's dispatch guard holds it while the turn is still queued.
+      const status = this.#core.journal.getTurn(run.turnId)?.status;
+      if (status === 'queued' && this.#handoffMode(run.turnId, run.threadId, 'queued') === 'resume') this.#entries.set(run.turnId, { turnId: run.turnId, threadId: run.threadId, was: 'queued' });
+      if (status !== 'running') continue;
       this.#pending.set(run.turnId, run.threadId);
       const mode = this.#handoffMode(run.turnId, run.threadId, 'running');
       if (mode !== null) {
@@ -286,7 +288,7 @@ export class RestartHandoff {
     const scheduled = new Set([...state.running, ...state.queued].map(entry => entry.turnId));
     for (const turn of this.#core.journal.unfinishedTurns()) {
       if (turn.status !== 'queued' || turn.queueHold || scheduled.has(turn.id) || this.#entries.has(turn.id) || this.#core.journal.stopRequested(turn.id)
-        || this.#core.journal.db.query('SELECT 1 FROM turn_requests WHERE thread_id = ? AND turn_id = ? AND instr(request_id, ?) = 1').get(turn.threadId, turn.id, RESTART_REQUEST) === null) continue;
+        || this.#core.journal.db.query(`SELECT 1 FROM turn_requests r WHERE r.thread_id = ? AND r.turn_id = ? AND ${ADMITTED_RESUME_RECEIPT}`).get(turn.threadId, turn.id) === null) continue;
       if (this.#handoffMode(turn.id, turn.threadId, 'queued') === 'resume') this.#entries.set(turn.id, { turnId: turn.id, threadId: turn.threadId, was: 'queued' });
     }
     this.#save();
