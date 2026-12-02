@@ -4,7 +4,7 @@
  * speaks Discord's local IPC protocol to every chat app listening on its
  * socket on this machine: Discord itself, Vesktop, Legcord and the other
  * clients built on arRPC, and the bridges that copy it to Fluxer or another
- * app. The app decides the words, in its language; the core adds Boite's
+ * app. The app decides the words, always in English; the core adds Boite's
  * application, logo and link and paces the updates.
  */
 
