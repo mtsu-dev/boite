@@ -47,6 +47,8 @@ test.each([false, true])('a machine off at launch shows its recent conversations
   const rowOf = (id: string) => phone ? `[data-testid="mobile-thread-${id}"]` : `[data-testid="thread-row"][data-thread-id="${id}"]`;
   const rpc = await connect(core.url, core.token, { client: { name: 'fixture', version: '0' } });
   try {
+    // The echo answers with its whole prompt: without Boite's guide it is only the test's words.
+    await rpc.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
     await rpc.call('turns.start', { threadId: short, prompt: kept });
     for (let tries = 0; (await rpc.call('threads.get', { threadId: short })).messages.length < 2; tries++) {
       if (tries > 100) throw new Error('the echo turn never answered');
