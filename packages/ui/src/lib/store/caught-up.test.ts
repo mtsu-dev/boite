@@ -189,3 +189,32 @@ test('a conversation read that lands after the link dropped does not vouch for t
   expect(store.openThread?.id).toBe('t-descriptors');
   expect(store.caughtUp).toBe(false);
 });
+
+test('a turn that stops while a reopened conversation repairs its history stays stopped once the open lands', async () => {
+  client = new FakeClient({ delayMs: 12, long: true });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-long');
+  for (let i = 0; i < 3; i++) await store.loadOlder();
+  await store.open('t-bench');
+  await client.call('turns.start', { threadId: 't-long', prompt: '[tools] Keep reading', clientRequestId: 'repair_stop' });
+  await vi.waitFor(() => expect(store.threads.find(t => t.id === 't-long')?.status).toBe('running'));
+  const call = client.call.bind(client);
+  let answerPage: (() => void) | null = null;
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: { threadId?: string }) => {
+    const answer = call(method as never, params as never);
+    if (method === 'messages.list' && params?.threadId === 't-long' && answerPage === null) {
+      return answer.then(page => new Promise(resolve => { answerPage = () => resolve(page); }));
+    }
+    return answer;
+  }) as typeof client.call);
+  // The reopen paints the held copy and repairs its history from a page the core answers now.
+  const opening = store.open('t-long');
+  await vi.waitFor(() => expect(answerPage).not.toBeNull());
+  // Meanwhile another device stops the turn: the conversation on screen hears it.
+  await client.elsewhere('turns.stop', { threadId: 't-long' });
+  await vi.waitFor(() => expect(store.openThread?.status).toBe('idle'));
+  answerPage!();
+  await opening;
+  expect(store.openThread?.id).toBe('t-long');
+  expect(store.openThread?.status).toBe('idle');
+});

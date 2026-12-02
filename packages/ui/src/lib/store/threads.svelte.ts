@@ -421,7 +421,12 @@ export class Threads {
       // The proof only vouches for the base actually sent with the request.
       const base = preloaded ? preloaded.base : snapshot ? undefined : held;
       const repair = this.preloads.revalidate(client, thread, base, snapshot !== undefined, ask.around, ask.proofFirst, newest, previousThread?.id !== threadId);
-      if (repair && !await repair) { if (!newest()) await retire(); return; }
+      if (repair) {
+        if (!await repair) { if (!newest()) await retire(); return; }
+        // Events heard while the history was repaired (a turn stopped elsewhere) reached the row, newer than this answer.
+        const heard = this.rowOf(threadId);
+        if (heard) patchFields(thread, heard);
+      }
       // A window that now reaches the end says so, over the cursor a held copy had.
 
       if (options.liveCreation && this.openThread?.id === threadId) mergeCreationSnapshot(thread, this.openThread);
