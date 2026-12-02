@@ -1139,3 +1139,72 @@ test('purging a partially refreshed startup list removes only the rows held for 
     await booting;
   }
 });
+
+test('revoking the new credential leaves a copy page read under the old one read-only when a failed open falls back on it', async () => {
+  const coreId = 'c'.repeat(64), principal = 'session';
+  const { write, store, backend, snapshots, endpoint, scope } = await returning({ coreId });
+  const threadId = 't-descriptors', missing = 't-gone';
+  const thread = await backend.call('threads.get', { threadId });
+  const cached = { ...thread, messages: thread.messages.map(message => ({ ...message, parts: [{ type: 'text', text: 'Cached transcript' }] })) };
+  const key = transcriptKey(threadId, scope);
+  expect(await snapshots.writePrepared(coreId, key, snapshots.mark(coreId, key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread: cached, after: null })), () => true)).toBe(true);
+  await write({ principal, open: threadId });
+  let hello = false, releaseCached = false, releaseMissing = false;
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  upsertEnvironment(endpoint);
+  const call = backend.call.bind(backend) as FakeClient['call'];
+  vi.spyOn(backend, 'call').mockImplementation((method, params) => method === 'group.enrollDevice' ? Promise.resolve({}) as never : call(method, params as never));
+  stubSocket(backend, (method, params) => method === 'hello' ? !hello
+    : method === 'threads.get' && (params.threadId === threadId ? !releaseCached : params.threadId === missing && !releaseMissing), asked, {}, principal);
+  const booting = store.boot();
+  const byDevice = deviceScope(endpoint.url, coreId, (await deviceKey()).id);
+  const provisional = () => JSON.stringify(store.openThread?.messages ?? []).includes('Cached transcript');
+  let opening: Promise<void> | undefined;
+  try {
+    await vi.waitFor(() => expect(provisional()).toBe(true));
+    hello = true;
+    await vi.waitFor(() => expect(store.environments.find(env => env.url === endpoint.url)?.signs).toBe(coreId));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(store.fromCopy(threadId)).toBe(true);
+    opening = store.open(missing);
+    await vi.waitFor(() => expect(asked.some(frame => frame.method === 'threads.get' && frame.params.threadId === missing)).toBe(true));
+    await snapshots.purgeScope(byDevice);
+    releaseMissing = true;
+    await opening;
+    const queued = store.queuePrompt(threadId, { text: 'From discarded copy', attachments: [] });
+    // The copy page the failed open falls back on stays read-only: nothing queues against it.
+    if (provisional()) expect(store.fromCopy(threadId)).toBe(true);
+    expect(queued).toBe(false);
+  } finally {
+    hello = releaseCached = releaseMissing = true;
+    await opening;
+    await booting;
+  }
+});
+
+test('a tap on a cached row before hello reads its page once, so an older read cannot replace a newer one', async () => {
+  const { write, store, backend, snapshots, endpoint, scope } = await returning();
+  const threadId = 't-descriptors', coreId = backend.core!.coreId!;
+  const thread = await backend.call('threads.get', { threadId });
+  const cached = { ...thread, messages: thread.messages.map(message => ({ ...message, parts: [{ type: 'text', text: 'Cached transcript' }] })) };
+  const key = transcriptKey(threadId, scope);
+  expect(await snapshots.writePrepared(coreId, key, snapshots.mark(coreId, key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread: cached, after: null })), () => true)).toBe(true);
+  await write({});
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const booting = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.startupListPainted).toBe(true));
+    const reads = vi.spyOn(snapshots, 'read');
+    await store.open(threadId);
+    await vi.waitFor(() => expect(JSON.stringify(store.openThread?.messages ?? [])).toContain('Cached transcript'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    // Two reads of one tap could land in either order: the later one would paint over whatever the first showed.
+    expect(reads).toHaveBeenCalledTimes(1);
+  } finally {
+    hello = true;
+    await booting;
+  }
+});

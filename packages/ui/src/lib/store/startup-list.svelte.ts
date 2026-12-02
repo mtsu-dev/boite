@@ -173,9 +173,9 @@ export class StartupListState {
       else if (scope !== undefined) {
         const own = scope === this.scope;
         if (own) this.#block();
-        const handled = this.#handles(scope);
+        const handled = this.#handles(scope), marks = this.#marksUnder(scope, own);
         this.#forget(true, scope);
-        if (own) this.#dropCopied(handled);
+        this.#dropCopied(handled, marks);
       }
     });
   }
@@ -311,13 +311,6 @@ export class StartupListState {
     await this.#restorePage(id, machine, scope, current);
   }
 
-  /** An explicit tap can replace the automatic restore while its page is still loading. */
-  readSelectedPage(id: string): void {
-    const preview = this.#preview, { store } = this.ctx;
-    if (!preview || this.#verified || this.#summaryScope(id) === undefined || store.openThread?.id !== id || store.openThread.messages.length) return;
-    void this.#restorePage(id, preview.machine, preview.scope, () => this.#preview === preview);
-  }
-
   async #restorePage(id: string, machine: string, scope: string, current: () => boolean): Promise<void> {
     const { store, threads } = this.ctx, generation = threads.openGeneration;
     const page = await threadSnapshots()?.read(machine, id, scope);
@@ -397,9 +390,10 @@ export class StartupListState {
     this.#hold(null);
     if (!this.#preview) return;
     if (this.ctx.store.core?.coreId !== this.#preview.machine || client.principal !== this.#preview.principal) {
+      const marks = this.#marksUnder(this.#preview.scope, true);
       this.#clearPreview();
       this.history = [];
-      this.copied = new Set();
+      this.#unmark(marks);
       return;
     }
     this.#settlePreview();
@@ -581,16 +575,32 @@ export class StartupListState {
   /** `reopen`: a purge while the machine is still here asks it again for the copy's thread on screen. */
   discard(reopen = false): void {
     this.#block();
-    const handled = this.#handles();
+    const handled = this.#handles(), marks = this.#marksUnder();
     this.#forget(reopen);
-    this.#dropCopied(handled);
+    this.#dropCopied(handled, marks);
+  }
+
+  /**
+   * The read-only marks a purge of `scope` takes: those of pages read under it, and with `own` (the credential in use) those
+   * of no known credential; without `scope`, every one. A page still provisional under another credential stays read-only.
+   */
+  #marksUnder(scope?: string, own = true): string[] {
+    return [...this.copied].filter(id => { const page = this.#pages.get(id); return scope === undefined || (page ? page.scope === scope : own); });
+  }
+
+  #unmark(ids: readonly string[]): void {
+    if (!ids.length) return;
+    const next = new Set(this.copied);
+    for (const id of ids) next.delete(id);
+    this.copied = next;
   }
 
   /** A page read from the copy goes with it, even after the hello, while the machine's own is on its way: on screen and kept. */
-  #dropCopied(handled: boolean): void {
-    for (const id of this.copied) this.ctx.threads.readingThreads.forget(id);
-    if (!handled && this.ctx.store.openThread && this.copied.has(this.ctx.store.openThread.id)) this.ctx.threads.clearStartup();
-    this.copied = new Set();
+  #dropCopied(handled: boolean, ids: readonly string[]): void {
+    for (const id of ids) this.ctx.threads.readingThreads.forget(id);
+    const open = this.ctx.store.openThread?.id;
+    if (!handled && open !== undefined && ids.includes(open)) this.ctx.threads.clearStartup();
+    this.#unmark(ids);
   }
 
   /** The page on screen is one `#forget` takes off (and may ask the machine for again) under `scope`. */
