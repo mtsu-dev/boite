@@ -1058,6 +1058,8 @@ describe('codex driver', () => {
     ['equal to that count and naming no window, resumed in a new process', 0, 'usage-same', 95000],
     ['then another naming no window, warm', 5, 'usage-same][usage-after', 97000],
     ['then another naming no window, resumed in a new process', 0, 'usage-same][usage-after', 97000],
+    ['above that count, then the reading before the cut sent again, warm', 5, 'usage-big][replay-last', 110000],
+    ['above that count, then the reading before the cut sent again, resumed in a new process', 0, 'usage-big][replay-last', 110000],
   ] as const)('a request billed after an uncounted compaction is measured whatever the count before it (%s)', async (_, warmProcessMinutes, directive, tokens) => {
     process.env['CODEX_FAKE_COMPACT'] = 'silent';
     const { client, threadId } = await startThread({ warmProcessMinutes });
@@ -1069,6 +1071,37 @@ describe('codex driver', () => {
     const context = (await client.call('threads.get', { threadId })).context;
     expect(context).toMatchObject({ tokens, window: 200000 });
     expect(context?.pending).toBeUndefined();
+    client.close();
+  });
+
+  test('a new process compacting again takes no old billed reading shaped like a recount, sent again inside the item, for the count', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'billed-zero';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    for (const mode of ['billed-zero', 'silent-resend']) {
+      process.env['CODEX_FAKE_COMPACT'] = mode;
+      const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+      await client.call('threads.compact', { threadId });
+      expect((await compacted).status).toBe('done');
+    }
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.messages.flatMap((m) => m.parts).filter((p) => p.type === 'compaction').at(-1)).toMatchObject({ postTokens: null });
+    expect(thread.context).toMatchObject({ tokens: 0, pending: true });
+    client.close();
+  });
+
+  test('a model change forgets the window, so a new process on the new model names none it did not report', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await compacted).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ window: 200000, pending: true });
+    await client.call('threads.update', { threadId, model: 'fake-plain' });
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ window: null, pending: true });
+    expect((await (await startTurn(client, threadId, '[usage-same][usage-after]')).finished).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 97000, window: null });
     client.close();
   });
 

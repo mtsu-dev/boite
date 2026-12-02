@@ -528,7 +528,7 @@ export function threadMethods(ctx: FakeContext) {
         thread.titleSource = 'user';
         thread.titleState = { version: (thread.titleState?.version ?? 0) + 1, needsRefinement: false };
       }
-      if (params.model !== undefined && params.model !== thread.model) { thread.model = params.model; thread.effort = null; thread.speed = null; }
+      if (params.model !== undefined && params.model !== thread.model) { thread.model = params.model; thread.effort = null; thread.speed = null; if (thread.context) thread.context = { ...thread.context, window: null }; } // As the core: the window was the old model's.
       if (params.effort !== undefined) thread.effort = params.effort;
       if (params.speed !== undefined) thread.speed = params.speed;
       if (params.permissionMode !== undefined) {

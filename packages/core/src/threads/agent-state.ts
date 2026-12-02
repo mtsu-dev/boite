@@ -188,9 +188,9 @@ export class AgentState {
     }
     const tokens = Number.isFinite(use.tokens) && use.tokens >= 0 ? Math.round(use.tokens) : null;
     if (tokens === null) return;
-    // The first reading after a cut keeps the window the pending meter had when the agent names none.
+    // A reading that names no window keeps the one the meter had: a model change forgets it (`threads.update`).
     const window = use.window !== null && Number.isFinite(use.window) && use.window > 0 ? Math.round(use.window)
-      : thread.context?.pending === true ? thread.context.window : null;
+      : thread.context?.window ?? null;
     const breakdown = use.breakdown && Object.values(use.breakdown).every(n => Number.isFinite(n) && n >= 0)
       && Math.abs(use.breakdown.input + use.breakdown.cache + use.breakdown.output - tokens) <= 1 ? use.breakdown : undefined;
     saveThread(this.core, { ...thread, context: { tokens, window, ...(breakdown ? {breakdown} : {}), at: Date.now() } }, 'thread.context');

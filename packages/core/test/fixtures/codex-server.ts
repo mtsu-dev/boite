@@ -892,15 +892,18 @@ function handle(method: string, raw: unknown): unknown {
       // like the recount whose cumulative total grew; `billed-zero-twice` sends
       // that notification again; `billed-zero-new-turn` sends the reading before
       // it under an earlier turn; `recount-twice` sends two recounts, 32000 then 10000;
-      // `silent-late` is `silent`, then a late reading of an earlier turn arrives after the item.
+      // `silent-late` is `silent`, then a late reading of an earlier turn arrives after the item;
+      // `silent-resend` counts nothing and sends the token info it kept again inside the item.
       const mode = process.env['CODEX_FAKE_COMPACT'];
+      const kept = mode === 'silent-resend' ? keptUsage() : null;
       setTimeout(() => {
         const item = { id: 'compact-item', type: 'contextCompaction' };
         const before = { inputTokens: 90000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 95000 };
         notify('turn/started', { threadId, turn: turnRecord(compactId, 'inProgress') });
         const beforeTurn = mode === 'billed-zero-new-turn' ? 'codex-fake-earlier' : compactId;
-        if (mode !== 'cold') notify('thread/tokenUsage/updated', { threadId, turnId: beforeTurn, tokenUsage: keepUsage({ modelContextWindow: 200000, total: before, last: before }) });
+        if (mode !== 'cold' && mode !== 'silent-resend') notify('thread/tokenUsage/updated', { threadId, turnId: beforeTurn, tokenUsage: keepUsage({ modelContextWindow: 200000, total: before, last: before }) });
         notify('item/started', { threadId, turnId: compactId, item });
+        if (kept) notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: kept });
         if (mode === 'summary' || mode === 'cold') {
           const summary = { inputTokens: 95000, cachedInputTokens: 0, outputTokens: 3000, totalTokens: 98000 };
           const total = { inputTokens: 185000, cachedInputTokens: 0, outputTokens: 8000, totalTokens: 193000 };
@@ -913,7 +916,7 @@ function handle(method: string, raw: unknown): unknown {
           const billed = { threadId, turnId: compactId, tokenUsage: keepUsage({ modelContextWindow: 200000, total, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } }) };
           notify('thread/tokenUsage/updated', billed);
           if (mode === 'billed-zero-twice') notify('thread/tokenUsage/updated', billed);
-        } else if (mode !== 'silent' && mode !== 'silent-late') {
+        } else if (mode !== 'silent' && mode !== 'silent-late' && mode !== 'silent-resend') {
           notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } } });
           if (mode === 'recount-twice') notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 10000 } } });
         }

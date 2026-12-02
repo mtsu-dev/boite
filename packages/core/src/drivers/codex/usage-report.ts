@@ -1,6 +1,6 @@
 import { contextTokens, type ContextUse } from '@boite/contracts';
 import type { LateUsageReports, SessionContext } from '../types.ts';
-import { addCounts, countsOf, mapUsage, modelOf, usageDelta, type CodexTokenCounts } from './mapping.ts';
+import { addCounts, countsOf, mapUsage, usageDelta, type CodexTokenCounts } from './mapping.ts';
 import type { CodexTokenUsage } from './protocol.ts';
 import type { CodexTurn } from './turn.ts';
 
@@ -48,8 +48,8 @@ export class CodexUsageReports {
   /** The size before the last cut Codex did not count: until a reading is taken, Codex sending that reading again is no measure. */
   #cutBefore: number | null = null;
   /**
-   * The last cumulative totals seen (`billedOf`), newest last: token info whose total is one of them billed no
-   * request since, so Codex sent an old reading again.
+   * The cumulative totals seen (`billedOf`), in the order they came: token info whose total is one of them billed
+   * no request since, so Codex sent an old reading again. One older than the last is never the current context.
    */
   #seenTotals: number[] = [];
   /** The thread's cumulative total at the last notification that carried one, whatever its turn. */
@@ -61,8 +61,8 @@ export class CodexUsageReports {
    * outside a compaction item can only be the old one sent again.
    */
   #inherited = false;
-  /** The last context window Codex named, and for which model: a reading that names none keeps it. */
-  #window: { model: string | null; size: number } | null = null;
+  /** The total billed when that cut ended: a reading shaped like a recount carrying it is the old one, even in an item. */
+  #inheritedBilled: number | null = null;
 
   get drainMs(): number { return Math.max(0, this.#drainUntil - performance.now()); }
 
@@ -87,8 +87,8 @@ export class CodexUsageReports {
     this.#lastReading = null;
     this.#inherited = true;
     this.#cutBefore = context.before ?? null;
+    this.#inheritedBilled = context.billed ?? null;
     if (context.billed !== undefined) this.#seenTotals = [context.billed];
-    if (context.window !== null) this.#window = { model: modelOf(ctx), size: context.window };
   }
 
   clear(): void {
@@ -129,11 +129,12 @@ export class CodexUsageReports {
    * still bills that turn, but measured the old conversation: the meter skips it.
    */
   update(params: Record<string, unknown>, current: CodexTurn | null): Omit<ContextUse, 'at'> | null {
-    const { use, startedAt, recount, newTotal } = this.#read(params, current);
-    if (!use) return null;
+    const { use, startedAt, recount, newTotal, total, stale } = this.#read(params, current);
+    if (!use || stale) return null;
     if (startedAt !== null && this.#cutAt !== null && startedAt < this.#cutAt) return null;
-    // A recount counts in its compaction item, or late after a cut this process saw; any other is one sent again.
-    const counted = recount && (current?.compaction != null || !this.#inherited);
+    // A recount counts in its compaction item, or late after a cut this process saw; any other is one sent again,
+    // and so is one carrying the total billed when a cut this process never saw ended.
+    const counted = recount && (this.#inherited ? current?.compaction != null && (total === null || total !== this.#inheritedBilled) : true);
     if (this.#lastReading === null && !counted) {
       // Until Codex measures a cut it did not count, token info whose total billed nothing since is an old reading sent again.
       // A request billed after the cut measures the compacted context, whatever its size.
@@ -150,15 +151,7 @@ export class CodexUsageReports {
     this.#lastReading = use.tokens;
     this.#inherited = false;
     const { hasTotal: _, ...reading } = use;
-    return { ...reading, window: this.#windowOf(reading.window, current) };
-  }
-
-  /** The window a reading names, or the last one Codex named for the same model. */
-  #windowOf(named: number | null, current: CodexTurn | null): number | null {
-    const model = current ? modelOf(current.ctx) : this.#window?.model ?? null;
-    if (named !== null) this.#window = { model, size: named };
-    else if (this.#window !== null && this.#window.model === model) return this.#window.size;
-    return named;
+    return reading;
   }
 
   /**
@@ -168,9 +161,9 @@ export class CodexUsageReports {
    * request. A zero-shaped notification that billed one, sent again with
    * the same total and estimate, is still not a recount.
    */
-  #read(params: Record<string, unknown>, current: CodexTurn | null): { use: (Omit<ContextUse, 'at'> & { hasTotal: boolean }) | null; startedAt: number | null; recount: boolean; newTotal: boolean | null } {
+  #read(params: Record<string, unknown>, current: CodexTurn | null): { use: (Omit<ContextUse, 'at'> & { hasTotal: boolean }) | null; startedAt: number | null; recount: boolean; newTotal: boolean | null; total: number | null; stale: boolean } {
     const usage = params['tokenUsage'] as { total?: CodexTokenUsage; last?: CodexTokenUsage; modelContextWindow?: number } | undefined;
-    if (!usage?.last) return { use: null, startedAt: null, recount: false, newTotal: null };
+    if (!usage?.last) return { use: null, startedAt: null, recount: false, newTotal: null, total: null, stale: false };
     const { last, total } = usage;
     const turnId = typeof params['turnId'] === 'string' ? params['turnId'] : null;
     const turn = turnId !== null && turnId === current?.turnId ? current : null;
@@ -179,10 +172,12 @@ export class CodexUsageReports {
     const cumulative = total ? countsOf(total) : null;
     // A total that moved since the last notification billed a request; with nothing to compare, the shape alone tells.
     const billed = cumulative !== null && this.#previousTotal !== null && !sameCounts(this.#previousTotal, cumulative);
-    const newTotal = cumulative === null || this.#seenTotals.length === 0 ? null : !this.#seenTotals.includes(billedOf(cumulative));
-    if (cumulative) {
-      this.#seenTotals = [...this.#seenTotals.filter(seen => seen !== billedOf(cumulative)), billedOf(cumulative)].slice(-SEEN_TOTALS);
-    }
+    const billedTotal = cumulative ? billedOf(cumulative) : null;
+    const seen = billedTotal === null ? -1 : this.#seenTotals.indexOf(billedTotal);
+    const newTotal = billedTotal === null || this.#seenTotals.length === 0 ? null : seen < 0;
+    // A total seen before a later one: Codex sent a reading older than the last it measured.
+    const stale = seen >= 0 && seen < this.#seenTotals.length - 1;
+    if (billedTotal !== null && seen < 0) this.#seenTotals = [...this.#seenTotals, billedTotal].slice(-SEEN_TOTALS);
     const estimate = last.totalTokens ?? 0;
     if (recountShape(last) && billed && cumulative) this.#billedZero = { total: cumulative, estimate };
     const repeated = cumulative !== null && this.#billedZero !== null && this.#billedZero.estimate === estimate && sameCounts(this.#billedZero.total, cumulative);
@@ -207,6 +202,6 @@ export class CodexUsageReports {
       ? { input: last.inputTokens - cache, cache, output: last.outputTokens } : undefined;
     const tokens = last.totalTokens ?? (breakdown ? breakdown.input + cache + breakdown.output : null);
     const startedAt = finished?.startedAt ?? null;
-    return { use: tokens === null ? null : { tokens, window: usage.modelContextWindow ?? null, ...(breakdown ? { breakdown } : {}), hasTotal: cumulative !== null }, startedAt, recount, newTotal };
+    return { use: tokens === null ? null : { tokens, window: usage.modelContextWindow ?? null, ...(breakdown ? { breakdown } : {}), hasTotal: cumulative !== null }, startedAt, recount, newTotal, total: billedTotal, stale };
   }
 }
