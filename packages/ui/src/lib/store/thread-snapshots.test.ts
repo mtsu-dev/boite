@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { RpcErrorCode, type Thread, type ThreadSummary } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
-import { deviceScope, IndexedSnapshotDb, MemorySnapshotDb, SNAPSHOT_READ_WAIT_MS, SNAPSHOT_WRITE_DELAY_MS, ThreadSnapshots, setThreadSnapshots } from '../thread-snapshots';
+import { deviceScope, transcriptKey, IndexedSnapshotDb, MemorySnapshotDb, SNAPSHOT_READ_WAIT_MS, SNAPSHOT_WRITE_DELAY_MS, ThreadSnapshots, setThreadSnapshots } from '../thread-snapshots';
 import { deviceKey, dropDeviceKey } from '../device-key';
 import { removeEnvironment, upsertEnvironment } from '../endpoint-env';
 import { storeEndpoint } from '../endpoint-storage';
@@ -11,6 +11,7 @@ import { DeviceSnapshots } from './device-snapshots';
 import { projectThreadView } from '../project-thread-view.svelte';
 import { WORK_STORAGE_KEY, work } from '../work-prefs.svelte';
 import { StartupListState } from './startup-list.svelte';
+import { summaryOf } from '../thread-rows';
 
 type Params = { threadId?: string; after?: string };
 
@@ -614,4 +615,42 @@ test.each([false, true])('a thread a link names is never opened as the copy\'s o
     expect(store.open).toHaveBeenCalledWith('linked', false, { requests: false, listed: true, restored: false });
   }
   startup.stop();
+});
+
+test('a machine off at launch opens any of its recent conversations from this device under the cached identity, read-only, until a purge takes them', async () => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const machine = 'core-off', endpoint = { url: 'https://off.example', token: 'key-off' };
+  const scope = await tokenScope(endpoint.url, endpoint.token);
+  // What an earlier visit left on this device: the list, which named `t-descriptors` open, and a page of another conversation.
+  const source = new FakeClient({ delayMs: 0, coreId: machine, principal: 'session' });
+  await source.connect();
+  clients.push(source);
+  const projects = await source.call('projects.list', {});
+  const [opened, other] = await Promise.all(['t-descriptors', 't-trace'].map(threadId => source.call('threads.get', { threadId })));
+  const list = { principal: 'session' as const, projects, threads: [opened!, other!].map(summaryOf), collapsed: [], open: opened!.id };
+  expect(await snapshots.writeList(machine, scope, snapshots.markList(machine, scope, endpoint.url), list, () => true)).toBe(true);
+  const key = transcriptKey(other!.id, scope);
+  const page = new TextEncoder().encode(JSON.stringify({ thread: other, after: null }));
+  expect(await snapshots.writePrepared(machine, key, snapshots.mark(machine, key, endpoint.url), page, () => true)).toBe(true);
+
+  // The app starts again with the machine off: no client ever answers.
+  const store = new Store();
+  stores.push(store);
+  store.visible = true;
+  expect(await store.previewEndpoint(endpoint)).toBe(true);
+  // The copy's own word for who this device is there: a paired device's screens, not the owner's.
+  expect(store.owner).toBe(false);
+  expect(store.offlineCopy).toBe(true);
+  await store.open(other!.id);
+  await until(() => (store.openThread?.messages.length ?? 0) > 0);
+  expect(store.openThread!.id).toBe(other!.id);
+  expect(store.openThread!.messages.map(message => message.id)).toEqual(other!.messages.map(message => message.id));
+
+  // Unlinking the machine purges its address: what it showed goes with its snapshots.
+  await snapshots.purgeUrl(endpoint.url);
+  expect(store.offlineCopy).toBe(false);
+  expect(store.openThread).toBeNull();
+  expect(store.threads).toEqual([]);
+  expect(await snapshots.read(machine, other!.id, scope)).toBeUndefined();
 });

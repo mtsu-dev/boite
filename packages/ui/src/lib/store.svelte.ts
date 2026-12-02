@@ -1,7 +1,7 @@
 import { startDiagnosticsReport } from './diagnostics-report';
 import { RpcErrorCode, type AgentShape, type Message, type MessageId, type PermissionMode, type ProjectId, type ProviderId, type RpcParams, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { Client } from './client';
-import { RpcFailure, wasClosed, wasDropped } from './rpc-error';
+import { RpcFailure, wasClosed, wasDropped, wasUnreachable } from './rpc-error';
 import { strings } from './strings';
 import { readModelDefaults } from './model-defaults';
 import { followDesktopOf } from './experiments';
@@ -107,13 +107,19 @@ export class Store {
   readonly #ctx = new StoreContext(this);
   machineId = '';
   visible = $state(true);
-  #error = $state<{ message: string; severity: 'minor' | 'major'; offline: boolean } | null>(null);
+  #error = $state<{ message: string; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean } | null>(null);
   errorThreadId = $state<string | null>(null);
 
   get error(): string | null { return this.#error?.message ?? null; }
-  get errorSeverity(): 'minor' | 'major' { return this.#error?.severity ?? 'major'; }
-  /** The error only says the call found the machine not connected, which its status already shows. */
-  get errorOffline(): boolean { return this.#error?.offline ?? false; }
+  get errorSeverity(): 'minor' | 'major' { return this.errorOffline ? 'minor' : this.#error?.severity ?? 'major'; }
+  /**
+   * The error only says the call found the machine not connected, which its status already shows; or that the machine
+   * never answered, while its saved copy shows and says so, or is still being read: the copy painted before or after
+   * the socket failed. A machine with no copy here gets its toast once the read comes back empty.
+   */
+  get errorOffline(): boolean {
+    return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false;
+  }
   set error(value: string | null) {
     this.#error = value === null ? null : { message: value, severity: 'major', offline: false };
     this.errorThreadId = null;
@@ -122,11 +128,12 @@ export class Store {
   /**
    * Only explicitly minor action failures expire; unknown failures remain
    * visible. A call that failed because its machine is gone says only what the
-   * machine's offline state already shows, so it is minor too.
+   * machine's offline state already shows, so it is minor too, and so is a
+   * machine out of reach whose saved copy shows and says so (`errorOffline`).
    */
   reportError(error: unknown, severity: 'minor' | 'major' = 'major'): void {
     const offline = wasClosed(error) || (wasDropped(error) && this.connection !== 'ready');
-    this.#error = { message: this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline };
+    this.#error = { message: this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) };
     this.errorThreadId = null;
   }
 
@@ -276,6 +283,8 @@ export class Store {
   set machineStates(value) { this.#ctx.connection.machineStates = value; }
   get booted() { return this.#ctx.connection.booted; }
   get startupListPainted() { return this.#ctx.connection.startup.painted; }
+  /** What shows of this machine is the copy kept on this device, under its cached identity, with no hello yet: read-only. */
+  get offlineCopy() { return this.#ctx.connection.startup.identity !== null && this.#ctx.connection.connection !== 'ready'; }
   get startupProjectIdentity() { return this.#ctx.connection.startup.projectIdentity; }
   get startupHistory() { return this.#ctx.connection.startup.history; }
   rememberStartupHistory(projects: readonly string[], rows: ThreadSummary[]): void {

@@ -118,10 +118,10 @@ export class Connection {
    * `packages/core/src/access.ts` and nothing else, so everything outside it
    * comes off its screen rather than throwing under a finger. The `null` of a
    * `hello` still in flight counts as the owner: the desktop must not blink its
-   * own controls away, and a phone showing one for a frame is the cheaper miss.
+   * own controls away, and a phone showing one for a frame is the cheaper miss; before it, the saved copy's word.
    */
   get owner(): boolean {
-    return this.principal !== 'session';
+    return (this.principal ?? this.startup.identity?.principal) !== 'session';
   }
 
   /**

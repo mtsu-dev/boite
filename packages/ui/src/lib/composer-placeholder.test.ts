@@ -16,6 +16,9 @@ test('the box says two things at most: who reads it at rest, and reply while the
   expect(composerPlaceholder({ ...base, offline: true })).toBe(fill(t.placeholderOffline, { machine: 'This PC' }));
   // Under the notice that names the machine offline, the field does not say it again.
   expect(composerPlaceholder({ ...base, offline: true, away: true })).toBe('Sends when This PC is back');
+  // Before any answer from the machine, the conversation is the copy this device kept: nothing sends, queued or not.
+  expect(composerPlaceholder({ ...base, offline: true, away: true, copy: true })).toBe('Read-only until This PC answers');
+  expect(composerPlaceholder({ ...base, offline: true, onThread: false, copy: true })).toBe('Read-only until This PC answers');
   // A removed account locks the box: the field says what unlocks it, whatever else is going on.
   expect(composerPlaceholder({ ...base, accountGone: true, replying: true })).toBe(t.placeholderPickAccount);
   expect(t.placeholderPickAccount).toBe('Pick another account to send');

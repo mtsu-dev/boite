@@ -545,9 +545,9 @@ export class Threads {
 
   /**
    * A machine that dropped keeps its rows, and one of them still opens: the
-   * timeline this client last read, or the bare row, so a prompt can wait in
-   * the composer's queue until the machine is back. Nothing is asked of the
-   * core; the reconnect's boot reopens the thread and fetches what it holds.
+   * timeline this client last read, this device's page of it or the bare row,
+   * so a prompt can wait in the composer's queue until the machine is back.
+   * Nothing is asked of the core; the reconnect reopens it and fetches the rest.
    */
   #openOffline(threadId: ThreadId, navigate: boolean): void {
     const s = this.ctx.store;
@@ -559,14 +559,14 @@ export class Threads {
       // A bare row has no messages in hand and says so: nothing above it to page in.
       if (!held) this.#unloaded.add(threadId);
       this.openThread = held ? { ...held, ...row } : { ...row!, messages: [], turns: [], commands: [], messagesBefore: null };
+      if (!held) this.snapshots.readOffline(threadId, () => this.openThread?.id === threadId && this.#unloaded.delete(threadId), page => this.#showHeld(page, false, this.rowOf(threadId) ?? row));
     }
     showThreadTrace(this.ctx, threadId, false);
     if (navigate) {
       s.page = this.openThread ? this.pageOf(this.openThread) : 'chat';
       s.sidebarOpen = false;
       if (s.page === 'chat' && this.openThread) this.lastChatThreadId = this.openThread.id;
-      const projectId = this.openThread?.projectId;
-      if (projectId) this.ctx.projects.rememberProject(projectId);
+      if (this.openThread?.projectId) this.ctx.projects.rememberProject(this.openThread.projectId);
     }
   }
 

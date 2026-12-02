@@ -76,6 +76,14 @@ export class StartupListState {
   painted = $state(false);
   projectIdentity = $state.raw<StartupList['projectIdentity']>();
   history = $state.raw<ThreadSummary[]>([]);
+  /**
+   * Which machine the copy painted before any hello was written by, and as whom: its core id and principal, read from the
+   * encrypted list this credential (`scope`) wrote. Held until a hello replaces it (`verify`) or a purge takes the copy, so a
+   * machine off at launch still opens its conversations from this device, read-only (`offlineCopy`).
+   */
+  identity = $state.raw<{ machine: string; principal: StartupList['principal'] } | null>(null);
+  /** Reads of the copy still running: a machine that refused its socket meanwhile may yet show from it (`errorOffline`). */
+  reading = $state(0);
   scope: string | undefined;
   #endpoint: Endpoint | null = null;
   /**
@@ -126,9 +134,14 @@ export class StartupListState {
     const current = () => !this.#blocked && !this.#verified && this.ctx.client?.state !== 'ready' &&
       (this.#endpoint === endpoint || (this.painted && this.#endpoint?.local === true && this.#endpoint.token === endpoint.token));
     const navigation = this.ctx.threads.openGeneration;
-    void endpointScope(endpoint).then(scope => {
+    void this.#counted(endpointScope(endpoint).then(scope => {
       if (scope && current()) return this.#paintFrom(endpoint, scope, requested, navigation, current);
-    }).catch(() => undefined);
+    })).catch(() => undefined);
+  }
+
+  #counted<T>(read: Promise<T>): Promise<T> {
+    this.reading++;
+    return read.finally(() => { this.reading--; });
   }
 
   /** Held before the read, so a revocation purging that credential meanwhile takes the rows off (`#watch`). */
@@ -143,8 +156,7 @@ export class StartupListState {
     const current = () => !this.#blocked && !this.#verified && !this.ctx.client && this.#endpoint === endpoint;
     const navigation = this.ctx.threads.openGeneration;
     try {
-      const scope = await endpointScope(endpoint);
-      if (scope && current()) await this.#paintFrom(endpoint, scope, null, navigation, current);
+      await this.#counted(endpointScope(endpoint).then(scope => scope && current() ? this.#paintFrom(endpoint, scope, null, navigation, current) : undefined));
     } catch { /* drawn when it connects */ }
     return this.painted && current();
   }
@@ -180,7 +192,7 @@ export class StartupListState {
       this.changed();
       if (restore && !this.painted) await this.#restore(endpoint, scope, requested, navigation, current);
     }).catch(() => undefined);
-    this.#restoring = restore ? restoring : null;
+    this.#restoring = restore ? this.#counted(restoring) : null;
   }
 
   /** Give a fast hello's local read a chance to settle before opening the default draft. */
@@ -215,6 +227,7 @@ export class StartupListState {
       if (!this.#liveHistory) this.history = list.history ?? [];
       if (!ready) {
         this.#preview = { machine, principal: list.principal, keys, folds: store.visible && list.layout?.folds !== undefined };
+        this.identity = { machine, principal: list.principal };
         store.projects = list.projects;
         store.collapsedProjects = list.collapsed;
         store.threads = list.threads;
@@ -304,6 +317,7 @@ export class StartupListState {
 
   verify(client: Client): void {
     this.#verified = true;
+    this.identity = null;
     if (this.#preview && (this.ctx.store.core?.coreId !== this.#preview.machine || client.principal !== this.#preview.principal)) {
       this.#clearPreview();
       this.history = [];
@@ -382,6 +396,7 @@ export class StartupListState {
     store.threads = [];
     threads.clearStartup();
     this.projectIdentity = undefined;
+    this.identity = null;
     this.painted = false;
     this.#shownOpen = null;
   }
@@ -427,6 +442,7 @@ export class StartupListState {
     // Whatever waited for the lists learns it is no longer current.
     for (const resolve of this.#listed.splice(0)) resolve();
     this.projectIdentity = undefined;
+    this.identity = null;
     this.painted = false;
     this.#blocked = false;
   }

@@ -145,6 +145,7 @@
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
   /** Out of reach past its first hello: the notice over the box says so once, with Reconnect. */
   let away = $derived(offline && !!thread && (store.connection === 'closed' || store.booted));
+  let copy = $derived(offline && store.offlineCopy); // No hello yet: a saved copy shows, possibly stale; nothing sends, not even queued.
   let machineLabel = $derived.by(() => { const found = workspace.machines.find((machine) => machine.store === store); return found ? machineName(found) : strings.machines.local; });
   /**
    * A question waiting for a written answer makes the box its free field: Send
@@ -166,7 +167,7 @@
       imageWarning === null &&
       !attachments.some(unresolvedAssetId) &&
       (reply !== null || choice !== null) &&
-      (store.connection === 'ready' || (offline && !reply)) &&
+      (store.connection === 'ready' || (offline && !reply && !copy)) &&
       !picking && !dictating && !loadingThread &&
       // A prompt on its way holds back an edit, an answer and a draft's second prompt; on a thread the next one queues.
       !(composer?.sending && (composer.editing || reply !== null || !thread))
@@ -209,7 +210,7 @@
 
   // What Send does to the question at the top of the box (composerPlaceholder's `answer`) or to a waiting permission.
   let answer = $derived(reply ? (reply.options.length ? 'options' as const : 'text' as const) : docked && docked.threadId === thread?.id && !docked.async && store.busy ? 'after' as const : null);
-  let placeholder = $derived(composerPlaceholder({ replying: !!thread && store.busy, answer, permission: !reply ? permission : null, bot, offline, away, accountGone, onThread: !!thread, machine: machineLabel, provider: provider?.name ?? null }));
+  let placeholder = $derived(composerPlaceholder({ replying: !!thread && store.busy, answer, permission: !reply ? permission : null, bot, offline, away, copy, accountGone, onThread: !!thread, machine: machineLabel, provider: provider?.name ?? null }));
 
   // -- the slash menu -----------------------------------------------------------
   // `/` on an empty box, then the word being typed: nothing else opens it, and a
@@ -774,7 +775,7 @@
   }
 }}>
   <ComposerStrip />
-  {#if away && !stopped}<ThreadOfflineNotice {store} machine={machineLabel} />{/if}
+  {#if away && !stopped}<ThreadOfflineNotice {store} machine={machineLabel} {copy} />{/if}
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->

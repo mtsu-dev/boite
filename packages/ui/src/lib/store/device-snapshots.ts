@@ -59,20 +59,24 @@ export class DeviceSnapshots {
    */
   mayHold(threadId: ThreadId): boolean {
     if (readingAround(this.ctx, this.pages, threadId) !== undefined) return false;
-    const target = this.#target();
+    const target = this.#target(true);
     return target !== null && target.snapshots.mayHold(target.machine, transcriptKey(threadId, target.scope));
   }
 
   /**
    * This machine's snapshots, when there are any: never on a page without
    * IndexedDB or WebCrypto, a core that gives no id, or a connection that is
-   * not the owner's own or a paired device's.
+   * not the owner's own or a paired device's. A `read` before any hello goes by
+   * the identity the copy this credential wrote names (`startup.identity`); a
+   * write or a drop waits for the machine's own word.
    */
-  #target(): { snapshots: ThreadSnapshots; machine: string; url: string | null; scope?: string } | null {
+  #target(read = false): { snapshots: ThreadSnapshots; machine: string; url: string | null; scope?: string } | null {
     const snapshots = threadSnapshots();
     const s = this.ctx.store;
-    const machine = s.core?.coreId;
-    if (!snapshots || !machine || (s.principal !== 'owner' && s.principal !== 'session')) return null;
+    const cached = read && !s.core ? this.ctx.connection.startup.identity : null;
+    const machine = s.core?.coreId ?? cached?.machine;
+    const principal = s.principal ?? cached?.principal;
+    if (!snapshots || !machine || (principal !== 'owner' && principal !== 'session')) return null;
     const startup = this.ctx.connection.startup;
     const scope = startup.scope;
     if (startup.authenticatedEndpoint && scope === undefined) return null;
@@ -80,9 +84,19 @@ export class DeviceSnapshots {
     return { snapshots, machine, scope, url: url === null ? null : withoutTrailingSlashes(url) };
   }
 
+  /**
+   * An offline open's bare row takes the page this device kept of `threadId`: `show` gets it if, once read, the client
+   * is the same, no machine answered, and `claim()` says the screen still waits for it.
+   */
+  readOffline(threadId: ThreadId, claim: () => boolean, show: (page: Thread) => void): void {
+    if (!this.mayHold(threadId)) return;
+    const client = this.ctx.client;
+    void this.read(threadId).then(page => { if (page && this.ctx.client === client && this.ctx.store.connection !== 'ready' && claim()) show(page); });
+  }
+
   /** The snapshot of `threadId`, when one is read and decrypted within `SNAPSHOT_READ_WAIT_MS`. */
   async read(threadId: ThreadId): Promise<Thread | undefined> {
-    const target = this.#target();
+    const target = this.#target(true);
     if (!target?.snapshots.mayHold(target.machine, transcriptKey(threadId, target.scope))) return undefined;
     let late: ReturnType<typeof setTimeout> | undefined;
     const waited = new Promise<undefined>(resolve => { late = setTimeout(() => resolve(undefined), SNAPSHOT_READ_WAIT_MS); });

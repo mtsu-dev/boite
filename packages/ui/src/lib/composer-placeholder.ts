@@ -30,6 +30,8 @@ export function composerPlaceholder(input: {
   offline: boolean;
   /** The notice over the box already says the machine is offline: the field says only what Send does. */
   away?: boolean;
+  /** What shows is the copy this device kept, no hello yet: nothing sends until the machine answers. */
+  copy?: boolean;
   /** The account behind the box was removed: nothing sends until another is picked. */
   accountGone?: boolean;
   onThread: boolean;
@@ -38,6 +40,7 @@ export function composerPlaceholder(input: {
 }): string {
   const t = strings.composer;
   if (input.accountGone) return t.placeholderPickAccount;
+  if (input.offline && input.copy) return fill(t.placeholderCopy, { machine: input.machine });
   if (input.offline && input.away) return fill(t.placeholderAway, { machine: input.machine });
   if (input.offline) return fill(input.onThread ? t.placeholderOffline : t.placeholderOfflineDraft, { machine: input.machine });
   if (input.answer) return input.answer === 'options' ? t.answerPlaceholder : input.answer === 'text' ? t.answerTextPlaceholder : t.afterAnswerPlaceholder;
