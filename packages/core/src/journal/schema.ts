@@ -19,6 +19,7 @@ import { createKeptProcesses } from './kept-processes.ts';
 import { createMessageStats } from './thread-stats.ts';
 import { ARTIFACT_ROW } from './artifact-references.ts';
 import { STATED_TURN } from './turn-rows.ts';
+import { TURN_CHECKPOINT_SESSION, TURN_EXECUTION_SESSION } from '../threads/native-sessions.ts';
 import { createMessageSearch, ensureMessageSearchTriggers } from './message-search.ts';
 
 export const SCHEMA_VERSION = 54;
@@ -593,6 +594,10 @@ export function ensureIndexes(db: Database): void {
   db.exec('CREATE INDEX IF NOT EXISTS turns_by_thread_queue ON turns (thread_id, queued_at, id) WHERE started_at IS NOT NULL');
   // Read it backwards: SQLite includes rowid as the final key for equal timestamps.
   db.exec(`CREATE INDEX IF NOT EXISTS turns_stated_by_thread ON turns (thread_id, started_at) WHERE ${STATED_TURN}`);
+  // Asked before each provider session file is removed (`sessionReferenced`): without them, one
+  // read of every turn per session, on the core's thread, a fifth of a second each at 200k turns.
+  db.exec(`CREATE INDEX IF NOT EXISTS turns_execution_session ON turns ${TURN_EXECUTION_SESSION}`);
+  db.exec(`CREATE INDEX IF NOT EXISTS turns_checkpoint_session ON turns ${TURN_CHECKPOINT_SESSION}`);
   // The few event types read back. Without them, restoring asynchronous questions
   // at startup read the whole events table, and every thread open walked all of
   // its thread's events for memory notices.
