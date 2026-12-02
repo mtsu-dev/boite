@@ -1352,8 +1352,9 @@ dropped reach every client as `providers.catalogsDropped`, after the
 `providers.updated` that caused it: a client drops the same lists, keeps the
 others' and their confirmation, and its picker keeps asking the core about an
 agent whose list stands. An update run from Boite leaves the descriptor as
-it was but drops the agent's lists itself, and so does uninstalling an agent
-Boite installed. The core forgets what that agent answered and the lists it
+it was but drops the agent's lists itself, as soon as its updater ran and even
+when the check after it fails, and so does a release of an agent Boite installs
+that lands from the install card or is uninstalled. The core forgets what that agent answered and the lists it
 saved, since the program keeps its path and the saved key would take the old
 release's list back, and sends the same event at once, before the program is
 read again: no look answers the old list meanwhile, and no list read since is

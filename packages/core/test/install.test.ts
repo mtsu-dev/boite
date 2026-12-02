@@ -861,10 +861,16 @@ describe('managed updates', () => {
     }
   });
 
-  test('a release the install card lands clears its pending update without another check', async () => {
+  test('a release the install card lands clears its pending update without another check, and drops the old release\'s lists', async () => {
     const { client, states, updates } = await behind('/release-2.zip');
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'old-release-model', name: 'Old', default: true }], probedAt: Date.now() });
+    const dropped = client.next('providers.catalogsDropped', event => event.providerIds.includes('managed'), 5000);
     await client.call('providers.install', { providerId: 'managed' });
     await waitFor(() => states.some((state) => state.state === 'installed'));
+    // The card replaced the release the list was read under: no look takes it back.
+    await dropped;
+    expect(readSavedCatalog(harness.core, 'managed', account.id)).toBeNull();
     await waitFor(() => updates.at(-1)?.[0]?.current === '1.1.0');
     const [entry] = await client.call('providers.updates', {});
     expect(entry).toMatchObject({ current: '1.1.0', latest: '1.1.0', pending: false, state: 'idle' });

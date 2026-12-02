@@ -589,8 +589,8 @@ export class HarnessUpdates {
 
   async #runUpdate(target: Target, before: Entry): Promise<void> {
     const id = target.descriptor.id;
+    let said = '', ran = false;
     try {
-      let said = '';
       const pkg = target.route === 'self' ? prefixPackageOf(target.program) : null;
       if (target.route === 'managed') await this.#runManaged(target);
       else if (pkg !== null) said = await this.#apt.upgrade(pkg, target.program, this.versionTimeoutMs, this.updateTimeoutMs, (...run) => this.#run(target, ...run));
@@ -600,6 +600,9 @@ export class HarnessUpdates {
         const npm = npmUpdate(target.program, spec.latestNpm, before.latest, this.npmCli());
         said = npm === null ? await this.#run(target, spec.args, this.updateTimeoutMs) : await this.#runNpm(target, before, npm);
       }
+      // The new release may list other models: its lists go before anything waits on a registry (a managed one's as it landed).
+      ran = true;
+      if (target.route !== 'managed') forgetReleaseCatalogs(this.#core, id);
       // An updater may have moved the program on PATH.
       forgetWhich();
       recheckVersions();
@@ -620,8 +623,6 @@ export class HarnessUpdates {
         checkedAt: Date.now(),
         program: this.#targetOf(id)?.program ?? target.program,
       });
-      // A new release may list other models, and the path may have moved.
-      forgetReleaseCatalogs(this.#core, id);
       forgetWhich();
       recheckVersions();
       // The list that goes out names the program as it stands after the update.
@@ -630,6 +631,8 @@ export class HarnessUpdates {
       this.#core.bus.emit('providers.updated', this.#core.providers.list());
     } catch (error) {
       const undone = error instanceof UpdateUndone ? { current: error.current } : {};
+      // A failed updater may still have replaced the program; an npm release undone dropped them as it settled.
+      if (!ran && !(error instanceof UpdateUndone)) forgetReleaseCatalogs(this.#core, id);
       this.#entries.set(id, { ...before, ...undone, state: 'failed', failedPhase: 'install', message: error instanceof Error ? error.message : String(error), checkedAt: Date.now(), program: target.program });
     }
     this.#writeReadings();

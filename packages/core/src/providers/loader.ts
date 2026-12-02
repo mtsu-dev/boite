@@ -522,7 +522,9 @@ export function registerProviderMethods(core: Core): void {
       try { logInstall(payload); } catch { /* Logging must not break installs. */ }
       core.bus.emit('providers.installProgress', payload);
     },
-    updated: () => {
+    updated: (providerId) => {
+      // The descriptor stays as it was: only this says the lists the old release read went with it.
+      forgetReleaseCatalogs(core, providerId);
       // A provider that just landed may already be logged in through the user's
       // own CLI: its default account has to exist before the clients hear of it,
       // or they start a sign-in nobody needs. A failure here must not reach the
@@ -636,12 +638,9 @@ export function registerProviderMethods(core: Core): void {
   core.router.register('providers.installCancel', (params) =>
     core.providers.installs.cancel(params.providerId, params.operationId),
   );
-  core.router.register('providers.uninstall', async (params) => {
+  core.router.register('providers.uninstall', (params) => {
     const provider = core.providers.require(params.providerId);
-    const state = await core.providers.installs.uninstall(provider.id, core.providers.installBlock(provider.id));
-    // The descriptor stays as it was: only this says the lists it read went with the program.
-    forgetReleaseCatalogs(core, provider.id);
-    return state;
+    return core.providers.installs.uninstall(provider.id, core.providers.installBlock(provider.id));
   });
   core.router.register('providers.setEnabled', async (params) => {
     const provider = core.providers.require(params.providerId);

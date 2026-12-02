@@ -375,6 +375,28 @@ describe('harness updates', () => {
     await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
   }, 60000);
 
+  test('an update whose updater ran drops the old release\'s lists before it checks the registry, even when that check fails', async () => {
+    const { client, state } = await start('npm');
+    expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0', pending: true });
+    let failCheck!: () => void;
+    const checking = new Promise<void>(resolve => { failCheck = resolve; });
+    let asked!: () => void;
+    const askedRegistry = new Promise<void>(resolve => { asked = resolve; });
+    harness!.core.updates.npmLatest = async () => { asked(); await checking; throw new Error('registry.npmjs.org is unreachable'); };
+    const heard: string[] = [];
+    client.on('providers.catalogsDropped', (event) => heard.push(event.providerIds.join(' ')));
+    const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 30000);
+    await client.call('providers.update', { providerId: 'update-fake' });
+    await askedRegistry;
+    // The new release is on disk while the registry answers: no look may take the old list meanwhile.
+    expect(readFileSync(state, 'utf8')).not.toBe('1.0.0');
+    await waitFor(() => heard.length > 0);
+    expect(heard).toEqual(['update-fake']);
+    failCheck();
+    expect(only(await failed).message).toMatch(/unreachable/);
+    expect(heard).toEqual(['update-fake']);
+  });
+
   test('an agent that checks by itself is read, updated by its own updater, and traced', async () => {
     const { client, state } = await start('command');
 
