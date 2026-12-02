@@ -104,7 +104,7 @@ export class ClaudeTurn extends TurnParts {
    * Where that message stands: `open` until its `message_stop`, a tool result
    * it ran meanwhile included; `stopped` after, when a late snapshot without
    * an ID is still its own; `passed` once a user frame follows the stop, when
-   * a snapshot without an ID is another message.
+   * only a snapshot carrying one of its streamed tool calls is.
    */
   #stream: 'open' | 'stopped' | 'passed' = 'passed';
   /** Parts of the current API attempt, until a message_delta confirms its completion. */
@@ -439,8 +439,9 @@ export class ClaudeTurn extends TurnParts {
   }
 
   /** The key of the API message a snapshot names `id`, empty when nothing names it. */
-  #messageKey(id: string): string {
-    const joins = this.#stream !== 'passed' && this.#apiMessageId !== '';
+  #messageKey(id: string, content: unknown): string {
+    const streamed = (): boolean => contentBlocks(content).some(block => block.type === 'tool_use' && [...this.#toolBlocks.values()].includes(block.id ?? ''));
+    const joins = this.#apiMessageId !== '' && (this.#stream !== 'passed' || streamed());
     if (id === '') return joins ? this.#apiMessageId : '';
     // A start without an ID: the first ID one of its snapshots gives is that message's.
     if (joins && this.#streamId === null) this.#streamId = id;
@@ -458,6 +459,7 @@ export class ClaudeTurn extends TurnParts {
         this.#apiMessageId = event.message?.id || `anonymous:${++this.#anonymousStarts}`;
         this.#streamId = event.message?.id || null;
         this.#stream = 'open';
+        this.#context.begin(this.#apiMessageId);
         this.#streamedText = '';
         this.#streamedThinking = '';
         this.#streamedFor = this.#apiMessageId;
@@ -588,7 +590,7 @@ export class ClaudeTurn extends TurnParts {
       return;
     }
     const body = message.message as { id?: string; model?: string; content?: unknown; usage?: unknown } | undefined;
-    const apiId = this.#messageKey(body?.id ?? '');
+    const apiId = this.#messageKey(body?.id ?? '', body?.content);
     // A streamed message logged its blocks as they opened; a snapshot alone logs them here.
     const logs = !this.#streamedIds.has(apiId);
     if (logs && apiId !== this.#blocksOf) {

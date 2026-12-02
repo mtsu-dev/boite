@@ -880,6 +880,35 @@ describe('claude driver', () => {
     });
   });
 
+  test.each([['the streamed tool call', 'tool-read', 544_000], ['a call of its own', 'tool-next', 550_000]] as const)(
+    'a named snapshot after an unnamed stream and its tool result is that message when it carries %s',
+    async (_name, toolId, tokens) => {
+      const { client, threadId } = await openClaudeThread();
+      const first = { input_tokens: 3_000, cache_read_input_tokens: 530_000, cache_creation_input_tokens: 7_000, output_tokens: 100 };
+      const usage = { input_tokens: 8_000, cache_read_input_tokens: 1_060_000, cache_creation_input_tokens: 16_000, output_tokens: 250, iterations: [
+        { type: 'message', ...first },
+        { type: 'message', input_tokens: 5_000, cache_read_input_tokens: 530_000, cache_creation_input_tokens: 9_000, output_tokens: 150 },
+      ] };
+      scripted(() => undefined, (fake) => {
+        const sessionId = 'sess-unnamed';
+        fake.emit(init(sessionId));
+        fake.emit(streamEvent(sessionId, { type: 'message_start', message: { usage: first } }));
+        fake.emit(streamEvent(sessionId, { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'tool-read', name: 'Read', input: {} } }));
+        fake.emit(streamEvent(sessionId, { type: 'content_block_stop', index: 0 }));
+        fake.emit(streamEvent(sessionId, { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage }));
+        fake.emit(streamEvent(sessionId, { type: 'message_stop' }));
+        fake.emit(toolResult(sessionId, 'tool-read', 'fixture'));
+        // The first snapshot names the message only now, with the usage of its first pass or of its own request.
+        fake.emit(sdk({ ...assistant(sessionId, []), message: { id: 'msg_named', content: [{ type: 'tool_use', id: toolId, name: 'Read', input: { file_path: 'a.ts' } }],
+          usage: { input_tokens: 2_000, cache_read_input_tokens: 548_000, cache_creation_input_tokens: 0, output_tokens: 20 } } }));
+        fake.emit(sdk({ ...success(sessionId), usage }));
+      });
+
+      expect(await runTurn(client, threadId, 'measure')).toBe('done');
+      expect((await client.call('threads.get', { threadId })).context?.tokens).toBe(tokens);
+    },
+  );
+
   test('a cleared conversation empties the context meter at once', async () => {
     const { client, threadId } = await openClaudeThread();
 

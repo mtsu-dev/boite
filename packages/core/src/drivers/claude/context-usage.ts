@@ -19,6 +19,18 @@ const SNAPSHOT_TOTAL = 0;
 const SNAPSHOT_PASS = 1;
 const DELTA = 2;
 
+/** The main-model passes per-pass usage reports, 0 without it. */
+function passesOf(usage: unknown): number {
+  const iterations = usage !== null && typeof usage === 'object' ? (usage as { iterations?: unknown }).iterations : undefined;
+  return Array.isArray(iterations) ? iterations.filter((entry: unknown) => (entry as { type?: unknown } | null)?.type === 'message').length : 0;
+}
+
+/** A server tool's completed result (`advisor_tool_result`, `web_search_tool_result`), not a call still running. */
+function isServerResult(block: unknown): boolean {
+  const type = (block as { type?: unknown } | null)?.type;
+  return typeof type === 'string' && type.endsWith('_tool_result') && type !== 'tool_result';
+}
+
 /**
  * The main loop's context as one turn reads it: the input of the last
  * measured API request, the context meter's reading, and the estimate of the
@@ -45,6 +57,14 @@ export class ContextUsage {
   #outputTokens: number | null = null;
   /** The current message's own content, in characters. */
   #ownChars = 0;
+  /**
+   * Its content after its last server tool result, null before one. A later
+   * pass read what came before as input, so with several passes and no output
+   * this is what the final one wrote.
+   */
+  #afterServerChars: number | null = null;
+  /** A per-pass usage measured several passes. */
+  #multiPass = false;
   /** What the CLI wrote after the current message's request: its tool results, in characters. */
   #addedChars = 0;
 
@@ -53,8 +73,9 @@ export class ContextUsage {
   /** The context the next request carries. Null with nothing measured. */
   estimate(): number | null {
     if (this.#base === null) return null;
+    const own = this.#multiPass && this.#afterServerChars !== null ? this.#afterServerChars : this.#ownChars;
     const added = this.#outputTokens === null
-      ? Math.ceil((this.#ownChars + this.#addedChars) / CHARS_PER_TOKEN)
+      ? Math.ceil((own + this.#addedChars) / CHARS_PER_TOKEN)
       : this.#outputTokens + Math.ceil(this.#addedChars / CHARS_PER_TOKEN);
     return this.#base + added;
   }
@@ -71,18 +92,23 @@ export class ContextUsage {
 
   /** The final usage a `message_delta` of API message `apiId` reports. */
   noteDelta(apiId: string, usage: unknown): void {
-    this.#begin(apiId);
-    this.#measure(lastMessagePass(usage), DELTA);
+    this.begin(apiId);
+    this.#measure(lastMessagePass(usage), DELTA, passesOf(usage));
   }
 
   /** An assistant snapshot of API message `apiId`: its usage, which never overrides its delta, and its content. */
   noteSnapshot(apiId: string, usage: unknown, content: unknown): void {
-    this.#begin(apiId);
+    this.begin(apiId);
     const pass = lastMessagePass(usage);
     const input = pass === null ? inputTokensOf(usage) : null;
-    if (pass !== null) this.#measure(pass, SNAPSHOT_PASS);
-    else this.#measure(input === null ? null : { input, output: null }, SNAPSHOT_TOTAL);
+    if (pass !== null) this.#measure(pass, SNAPSHOT_PASS, passesOf(usage));
+    else this.#measure(input === null ? null : { input, output: null }, SNAPSHOT_TOTAL, 0);
     this.#ownChars += JSON.stringify(content ?? '').length;
+    // The CLI yields a snapshot for each block, so the last server result can come in an earlier one.
+    for (const block of Array.isArray(content) ? content : []) {
+      if (isServerResult(block)) this.#afterServerChars = 0;
+      else if (this.#afterServerChars !== null) this.#afterServerChars += JSON.stringify(block).length;
+    }
   }
 
   /** A tool result the next request carries. */
@@ -91,17 +117,22 @@ export class ContextUsage {
   }
 
   /** A reading of the current message, unless a stronger one measured it. */
-  #measure(pass: PassTokens | null, authority: number): void {
+  #measure(pass: PassTokens | null, authority: number, passes: number): void {
     if (pass === null) return;
     if (this.#authority !== null && authority < this.#authority) return;
     this.#measured = pass.input;
     this.#base = pass.input;
     this.#outputTokens = pass.output;
     this.#authority = authority;
+    this.#multiPass = passes > 1;
   }
 
-  /** A request for API message `apiId`: what the CLI wrote before it is in its input. */
-  #begin(apiId: string): void {
+  /**
+   * A request for API message `apiId`, from its `message_start` or its first
+   * reading: what the CLI wrote before it is in its input, what it writes from
+   * now on is not, a tool result before the first snapshot included.
+   */
+  begin(apiId: string): void {
     if (apiId !== '' && apiId === this.#current) return;
     this.#current = apiId;
     this.#start(this.estimate());
@@ -112,6 +143,8 @@ export class ContextUsage {
     this.#authority = null;
     this.#outputTokens = null;
     this.#ownChars = 0;
+    this.#afterServerChars = null;
+    this.#multiPass = false;
     this.#addedChars = 0;
   }
 }
