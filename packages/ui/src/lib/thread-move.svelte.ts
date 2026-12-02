@@ -5,6 +5,7 @@ import { focusedElement, restoreFocus } from './focus';
 import { projectName } from './format';
 import type { MenuItem } from './menu';
 import { startPointerDrag, type DragGrip } from './pointer-drag';
+import { addMention, composerAt, mentionAim, mentionDrag, mentionText, type MentionSource } from './composer-mention.svelte';
 import { projectRow, type ProjectRow } from './project-rows';
 import { fill, strings } from './strings';
 import type { Store } from './store.svelte';
@@ -15,6 +16,8 @@ export interface ThreadDrag {
   machineId: string;
   threadId: ThreadId;
   projectId: ProjectId | null;
+  /** False for a row the move rule keeps where it is: it still goes into the message box. */
+  movable?: boolean;
 }
 
 /** The card that follows the mouse: the row's look, its width, and where the mouse took it. */
@@ -44,7 +47,7 @@ export function dropKey(machineId: string, projectId: ProjectId): string {
 
 /** Whether a drop of the dragged row on this project would move it. */
 export function takesDrop(drag: ThreadDrag | null, machineId: string, projectId: ProjectId): boolean {
-  return drag !== null && drag.machineId === machineId && drag.projectId !== projectId;
+  return drag !== null && drag.movable !== false && drag.machineId === machineId && drag.projectId !== projectId;
 }
 
 /** A project section a row can land on: its machine, its id, and the name the card shows. */
@@ -63,16 +66,24 @@ function sectionAt(x: number, y: number): DropTarget | null {
 
 /**
  * Drags a thread row with the mouse onto another project's section, from the
- * row's `pointerdown` (`pointer-drag.ts` says why pointer events). A press
- * that does not travel stays a click; Escape cancels. `look` is what the card
- * that follows the mouse shows of the row.
+ * row's `pointerdown` (`pointer-drag.ts` says why pointer events), or onto the
+ * message box of `box` (the machine on screen), which names the conversation
+ * there (`composer-mention.svelte.ts`). A press that does not travel stays a
+ * click; Escape cancels. `look` is what the card that follows the mouse shows
+ * of the row.
  */
-export function startThreadDrag(event: PointerEvent, store: Store, drag: ThreadDrag, look: { title: string; providerId: string }): void {
+export function startThreadDrag(event: PointerEvent, store: Store, drag: ThreadDrag, look: { title: string; providerId: string }, box?: Store): void {
+  const mention: MentionSource = { kind: 'thread', store, threadId: drag.threadId };
+  const named = box !== undefined && mentionText(mention, box) !== null;
+  if (drag.movable === false && !named) return;
+  const aim = box && named ? mentionAim(box) : null;
   startPointerDrag(event, {
     rootClass: 'thread-dragging',
     begin: (grip) => {
       threadDrag.ghost = { ...look, ...grip };
       threadDrag.current = drag;
+      mentionDrag.awaited = named;
+      aim?.begin();
     },
     aim: (x, y) => {
       threadDrag.x = x;
@@ -81,14 +92,19 @@ export function startThreadDrag(event: PointerEvent, store: Store, drag: ThreadD
       const lands = at !== null && takesDrop(drag, at.machineId, at.projectId);
       threadDrag.over = lands ? dropKey(at.machineId, at.projectId) : null;
       threadDrag.target = lands ? at.name : null;
+      if (named) mentionDrag.armed = !lands && composerAt(x, y);
     },
     end: (drop) => {
       threadDrag.current = null;
       threadDrag.over = null;
       threadDrag.target = null;
       threadDrag.ghost = null;
+      mentionDrag.awaited = false;
+      mentionDrag.armed = false;
       const target = drop && sectionAt(drop.x, drop.y);
-      if (target && takesDrop(drag, target.machineId, target.projectId)) void moveThread(store, drag.threadId, target.projectId);
+      const moves = target !== null && takesDrop(drag, target.machineId, target.projectId);
+      if (moves) void moveThread(store, drag.threadId, target.projectId);
+      aim?.settle(!moves && drop !== null && aim.holds() && box !== undefined && composerAt(drop.x, drop.y) && addMention(box, mention));
     },
   });
 }

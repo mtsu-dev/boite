@@ -2,7 +2,9 @@
 import type { AgentTranscript, CoordinationPeer } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { Operation } from '../coordination-wire.ts';
-import { refused } from '../errors.ts';
+import { RpcFailure, refused } from '../errors.ts';
+import { NOT_SHARED, projectAddress } from './project-policy.ts';
+import { memberLocalThreadId } from './member-address.ts';
 import { queryPayload, transcriptQuery } from '../coordination-lookup.ts';
 
 /**
@@ -36,11 +38,16 @@ export async function projectCoordination(core: Core, threadId: string, peer: Co
     return () => live(results).flatMap(r => r.matches.filter(t => t.coreId === peer.coreId)).slice(0, 100);
   }
   const p = payload as { threadId: string; limit?: number; before?: number; entry?: string; offset?: number };
+  // Asked by id, not looked up in the shared list: a finished thread, or one past the list's 100, reads by its mention too.
   for (const scope of scopes) {
-    const { threads } = await service.threads(scope);
-    const target = threads.find(t => t.ref.project.ownerCoreId === peer.coreId && t.ref.address.threadId === p.threadId)?.ref;
-    if (!target) continue;
-    const answer: AgentTranscript = await service.read({ ...scope, target, ...queryPayload(transcriptQuery(p)) });
+    const { remote } = service.scope(scope);
+    // A thread on a member of the contact's group goes by its alias there (`memberThreadId`); the member reads its own id.
+    const local = remote.ownerCoreId === remote.coreId ? p.threadId : memberLocalThreadId(remote.coreId, p.threadId);
+    if (remote.ownerCoreId !== peer.coreId || local === null) continue;
+    const target = { project: remote, threadId: local, address: projectAddress(remote, local) };
+    let answer: AgentTranscript;
+    try { answer = await service.read({ ...scope, target, ...queryPayload(transcriptQuery(p)) }); }
+    catch (error) { if (error instanceof RpcFailure && error.message.includes(NOT_SHARED)) continue; throw error; }
     return () => {
       if (!standing().has(scope.sharedProjectId)) throw refused('target.threadId: the source project association was revoked');
       return answer;
