@@ -58,6 +58,8 @@ export interface AgentRunner {
   member?: (machine: string) => FakeMember | { refused: string };
   /** This core's name in its group, as a moved bot's note says where it came from. */
   selfName?: () => string;
+  /** Why this live built-in bot may not be archived, or null: a copy the group does not use goes (the core's `ContactBotHome.retire`). */
+  spare?: (agent: AgentProfile) => string | null;
   /** Why the agent's route cannot run on this core (its provider is turned off), as the core's status says it; null when it can. */
   problem?: (agent: AgentProfile, thread: Thread | undefined) => string | null;
   project?: (projectId: string) => boolean;
@@ -554,7 +556,11 @@ export class FakeAgents {
     if (previous?.builtin) {
       if (value.domain !== previous.domain) this.refuse(BUILTIN_LOCKED('domain'));
       if (value.instructions !== previous.instructions) this.refuse(BUILTIN_LOCKED('instructions'));
-      if (value.status === 'archived') this.refuse(BUILTIN_NEVER_ARCHIVED);
+      // Only a copy the group does not use is archived; the fake holds no contact to hand first.
+      if (value.status === 'archived' && previous.status !== 'archived') {
+        const refusal = this.runner?.spare ? this.runner.spare(previous) : BUILTIN_NEVER_ARCHIVED;
+        if (refusal !== null) this.refuse(refusal);
+      } else if (value.status === 'archived') this.refuse(BUILTIN_NEVER_ARCHIVED);
     }
     const agent = this.stamp(previous?.builtin ? { ...value, builtin: previous.builtin } : value, previous ?? undefined, 'agent') as AgentProfile;
     this.profiles.set(agent.id, agent);

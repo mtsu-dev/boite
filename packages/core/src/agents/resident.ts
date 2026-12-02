@@ -83,7 +83,7 @@ export class ResidentAgents {
     const saved=this.#core.bus.afterCommit(()=>this.#records.transaction(()=>{
       // saveProfile validates the permission mode. Persist policy first in the same transaction.
       this.#core.journal.setSetting(`agents:runtime:${agent.id}`,config);
-      return this.#core.workforce.saveProfile({id:agent.id,expectedRevision:params.expectedRevision,value:{...agent,selection}},undefined,resumeOnSwitch);
+      return this.#core.workforce.saveProfile({id:agent.id,expectedRevision:params.expectedRevision,value:{...agent,selection}},undefined,{resumeOnSwitch});
     }));
     this.enforce();
     // An archived thread keeps its old config; delegation.configure refuses it after the commit above.
