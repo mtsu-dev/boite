@@ -5,9 +5,11 @@ import { messageOf } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
 import type { BackgroundOwner } from './background-history.ts';
 import { newId } from '../ids.ts';
+import { nativeCommandPrompt } from './operations.ts';
 import { userStopKey } from './turn-settlement.ts';
 
 const KEY = 'background-loss:';
+const HOLD_KEY = 'background-loss-hold:';
 const WAKE_DELAY_MS = 250;
 /** A raw prompt can stand in for a task's name: masked whole first, then cut. */
 const NAME_MAX = 1200;
@@ -70,7 +72,7 @@ export class BackgroundLosses {
       threads.noteSystem(threadId, turn.id, line, line, 'thread.background.lost', id);
     })());
     // One recovery per ordinary prompt: a loss after it, its own included, waits for the next prompt, so a crash loop cannot feed itself.
-    if (this.#recoveredSince(threadId) || this.#wakes.has(threadId)) return;
+    if (this.#wakes.has(threadId) || core.journal.getSetting(HOLD_KEY + threadId) === true || this.#recoveredSince(threadId)) return;
     // A stopped latest turn holds the thread for its user, coordination off included: an earlier process can report
     // after that turn settled, and the line waits for the next prompt.
     if (turn.status === 'stopped' || core.journal.getSetting(userStopKey(turn.id)) === true) return;
@@ -101,16 +103,23 @@ export class BackgroundLosses {
 
   /** Only a regular prompt opens another chance at automatic recovery. */
   #recoveredSince(threadId: ThreadId): boolean {
-    const row = this.core.journal.db.query(`
-      SELECT json_extract(execution, '$.backgroundRecovery') AS recovery FROM turns
+    const { journal } = this.core;
+    const rows = journal.db.query(`
+      SELECT id, json_extract(execution, '$.backgroundRecovery') AS recovery FROM turns
       WHERE thread_id = ? AND started_at IS NOT NULL AND (
         json_extract(execution, '$.backgroundRecovery') IS 1 OR (
           json_extract(execution, '$.operation') IS NULL AND json_extract(execution, '$.automatic') IS NOT 1
         )
       )
-      ORDER BY queued_at DESC, id DESC LIMIT 1
-    `).get(threadId) as { recovery: number | null } | null;
-    return row?.recovery === 1;
+      ORDER BY queued_at DESC, id DESC
+    `).iterate(threadId) as Iterable<{ id: TurnId; recovery: number | null }>;
+    for (const row of rows) {
+      if (row.recovery === 1) return true;
+      const message = journal.lastUserMessage(threadId, row.id);
+      const prompt = message?.parts.map(part => part.type === 'text' ? part.text : '').join('') ?? '';
+      if (!nativeCommandPrompt(prompt)) return false;
+    }
+    return false;
   }
 
   #pending(threadId: ThreadId): readonly LostBatch[] {
@@ -121,10 +130,23 @@ export class BackgroundLosses {
     return this.#pending(threadId).length > 0;
   }
 
-  notice(threadId: ThreadId): BackgroundLossNotice | undefined {
+  notice(threadId: ThreadId, turnId: TurnId, regular: boolean): BackgroundLossNotice | undefined {
+    const { bus, journal } = this.core;
+    if (regular && journal.getSetting(userStopKey(turnId)) !== true && journal.getSetting(HOLD_KEY + threadId) === true) {
+      journal.deleteSetting(HOLD_KEY + threadId);
+    }
     const batches = this.#pending(threadId);
     if (batches.length === 0) return;
     this.cancelWake(threadId);
+    // Retrying the first turn left no earlier turn to show the crash line on.
+    const unplaced = batches.filter(batch => batch.interruptedTurnId !== undefined && journal.getMessage(batch.id) === null);
+    if (unplaced.length > 0) bus.afterCommit(() => journal.db.transaction(() => {
+      for (const batch of unplaced) {
+        this.threads.noteSystem(threadId, turnId, batch.line, batch.line, 'thread.background.lost', batch.id);
+        batch.interruptedTurnId = turnId;
+      }
+      journal.setSetting(KEY + threadId, batches);
+    })());
     return {
       text: `[Boite: ${batches.map(batch => batch.line).join('\n')} Check the work before rerunning it.]\n\n`,
       ids: batches.map(batch => batch.id),
@@ -140,6 +162,7 @@ export class BackgroundLosses {
   /** Inside the transaction that starts a new conversation; the wake goes once it commits. */
   forget(threadId: ThreadId): void {
     this.#keep(threadId, () => false);
+    this.core.journal.deleteSetting(HOLD_KEY + threadId);
     this.core.bus.whenCommitted(() => this.cancelWake(threadId));
   }
 
@@ -148,15 +171,16 @@ export class BackgroundLosses {
    * whose line went with them goes too, and one still shown stays owed. A
    * batch recorded before it shared its line's id cannot be placed, so it goes.
    * Retrying the latest failed prompt keeps notices from its process crash
-   * and moves their lines to the preceding turn that remains in the thread.
+   * and moves their lines to the preceding turn, or to the retry itself when
+   * the cut leaves no earlier turn.
    * The user took the thread back: the next prompt carries what stays, and the
    * wake goes once the rewind commits.
    */
-  forgetCut(threadId: ThreadId, retry?: { failed: TurnId; previous: TurnId }): void {
+  forgetCut(threadId: ThreadId, retry?: { failed: TurnId; previous: TurnId | null }): void {
     this.#keep(threadId, batch => {
       if (this.core.journal.getMessage(batch.id)?.threadId === threadId) return true;
       if (retry === undefined || batch.interruptedTurnId !== retry.failed) return false;
-      this.threads.noteSystem(threadId, retry.previous, batch.line, batch.line, 'thread.background.lost', batch.id);
+      if (retry.previous !== null) this.threads.noteSystem(threadId, retry.previous, batch.line, batch.line, 'thread.background.lost', batch.id);
       return true;
     });
     this.core.bus.whenCommitted(() => this.cancelWake(threadId));
@@ -166,6 +190,12 @@ export class BackgroundLosses {
     const left = this.#pending(threadId).filter(kept);
     if (left.length > 0) this.core.journal.setSetting(KEY + threadId, left);
     else this.core.journal.deleteSetting(KEY + threadId);
+  }
+
+  /** Stop holds recovery until a regular prompt, even when coordination is off. */
+  hold(threadId: ThreadId, running: boolean): boolean {
+    if (running || this.owed(threadId)) this.core.journal.setSetting(HOLD_KEY + threadId, true);
+    return this.cancelWake(threadId);
   }
 
   cancelWake(threadId: ThreadId): boolean {

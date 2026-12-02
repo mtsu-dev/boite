@@ -126,6 +126,44 @@ test('a scheduled wake does not consume the notice; the next regular prompt carr
   expect(t.owed()).toBe(false);
 });
 
+test('Stop holds later losses through a routine when coordination is off', async () => {
+  const t = await open();
+  h.core.coordination.configure(t.threadId, { mode: 'off', resources: '', remote: false, paused: false });
+  await t.run('first');
+  t.lose();
+  expect((await t.client.call('turns.stop', { threadId: t.threadId })).stopped).toBe(true);
+  const routine = t.client.next('turn.finished', turn => turn.threadId === t.threadId, 5000);
+  h.core.threads.startTurn(t.threadId, { prompt: 'Check the calendar' }, { kind: 'routine' });
+  expect((await routine).status).toBe('done');
+  t.lose(['nightly build']);
+  await Bun.sleep(400);
+  expect(t.prompts).toHaveLength(2);
+  expect(t.owed()).toBe(true);
+  await t.run('continue');
+  expect(t.prompts.at(-1)).toContain(LINE);
+  expect(t.prompts.at(-1)).toContain('"nightly build"');
+  expect(t.owed()).toBe(false);
+  const recovered = t.recovered();
+  t.lose(['release build']);
+  expect((await recovered).status).toBe('done');
+});
+
+test('a native command does not allow another automatic recovery', async () => {
+  const t = await open();
+  await t.run('first');
+  const recovered = t.recovered();
+  t.lose();
+  expect((await recovered).status).toBe('done');
+  await t.run('  /status');
+  t.lose(['nightly build']);
+  await Bun.sleep(400);
+  expect(t.prompts).toHaveLength(3);
+  expect(t.owed()).toBe(true);
+  await t.run('continue');
+  expect(t.prompts.at(-1)).toContain('"nightly build"');
+  expect(t.owed()).toBe(false);
+});
+
 test('a crash after an explicit Stop still reports work that survived it, and only an ordinary prompt allows the next recovery', async () => {
   const t = await open([undefined, () => undefined]);
   expect((await t.run('first')).status).toBe('done');
@@ -212,12 +250,12 @@ test('Stop suppresses the active process exit, and draining suppresses all loss 
   expect(t.owed()).toBe(false);
   // The earlier process already exited and is finishing its report while the next prompt waits.
   t.contexts[0]!.backgroundLost?.(['work lost before Stop']);
-  const notice = h.core.threads.backgroundLosses.notice(t.threadId);
+  const notice = h.core.threads.backgroundLosses.notice(t.threadId, running.id, false);
   expect(notice?.text).toContain('work lost before Stop');
   h.core.journal.deleteSetting(userStopKey(running.id));
   void h.core.drain(1000);
   t.lose();
-  expect(h.core.threads.backgroundLosses.notice(t.threadId)).toEqual(notice);
+  expect(h.core.threads.backgroundLosses.notice(t.threadId, running.id, false)).toEqual(notice);
 });
 
 test('a keepalive ping does not take the line, and a delegated child gets no automatic recovery', async () => {
@@ -391,5 +429,22 @@ test('retrying the latest prompt that crashed carries its lost work into the ret
   expect(history[0]?.turnId).not.toBe(failed.id);
   expect((await t.run('check test results')).status).toBe('done');
   expect(t.prompts.at(-1)).toContain(LINE);
+  expect(t.owed()).toBe(false);
+});
+
+test('retrying the first prompt that crashed carries its lost work once', async () => {
+  const t = await open([(ctx, done) => {
+    ctx.backgroundLost?.(['watch CI']);
+    done.resolve({ status: 'error', sessionId: 'native-1', usage: null, error: 'process exited' });
+  }]);
+  expect((await t.run('start the build monitor')).status).toBe('error');
+  const prompt = h.core.journal.listMessages(t.threadId).find(message => message.role === 'user')!;
+  await t.client.call('threads.rewind', { threadId: t.threadId, messageId: prompt.id });
+  expect(t.owed()).toBe(true);
+  expect((await t.run('start the build monitor')).status).toBe('done');
+  expect(t.prompts.at(-1)?.split(LINE)).toHaveLength(2);
+  const notices = h.core.journal.listMessages(t.threadId).filter(message =>
+    message.parts.some(part => part.type === 'text' && part.text === LINE));
+  expect(notices).toHaveLength(1);
   expect(t.owed()).toBe(false);
 });

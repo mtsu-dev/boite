@@ -175,9 +175,9 @@ export class ThreadBranching {
         },
         () => {
           const last = this.#core.journal.lastTurn(threadId, true);
-          const retry = kept !== null && kept.turnId !== message.turnId && last?.id === message.turnId
+          const retry = last?.id === message.turnId
             && last.status === 'error' && !last.execution?.operation && !last.execution?.automatic
-            ? { failed: last.id, previous: kept.turnId } : undefined;
+            ? { failed: last.id, previous: kept !== null && kept.turnId !== last.id ? kept.turnId : null } : undefined;
           this.#core.journal.truncateMessages(threadId, rowid);
           this.#core.journal.putThread(next);
           if (note) this.#core.journal.setSetting(`${MOVE_NOTE_PREFIX}${threadId}`, note);

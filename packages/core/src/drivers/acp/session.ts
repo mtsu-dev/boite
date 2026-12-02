@@ -761,8 +761,9 @@ export class AcpSession {
    * report lost: the loss is read once that reader ended or `EXIT_GRACE_MS` passed, then the session drops.
    */
   async #drain(code: number | null, closed: Promise<void>): Promise<void> {
-    const detached = this.#geminiHome !== null && this.#sessionId !== null && this.#holding !== null
-      ? refreshDetachedOnExit(this.#geminiHome, this.#sessionId, this.#holding.toolCallIds(), this.#detached)
+    const turn = this.#holding ?? this.#active;
+    const detached = this.#geminiHome !== null && this.#sessionId !== null && turn?.antigravity
+      ? refreshDetachedOnExit(this.#geminiHome, this.#sessionId, turn.toolCallIds(), this.#detached)
       : this.#detached;
     const connection = this.#connection;
     await settleWithin(EXIT_GRACE_MS, connection instanceof OpenCodeConnection ? connection.ended : closed);

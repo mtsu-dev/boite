@@ -327,6 +327,7 @@ const app = agent({ name: 'agy-fake' })
         writeRecord(params.sessionId, ['messages', 'report.json'], { id: 'report', sender: done, priority: 'MESSAGE_PRIORITY_HIGH', content: 'Done.' });
         process.exit(3);
       }, 300);
+      if (text.includes('scenario:swarm-exit-before-answer')) await new Promise<void>(() => {});
       await say('pong');
       return { stopReason: 'end_turn' as const };
     }

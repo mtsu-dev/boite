@@ -682,13 +682,13 @@ describe('antigravity', () => {
     await waitFor(() => !alive(pid), 10_000);
   }, 30000);
 
-  test('a worker that reported after the last read and before the exit is not reported lost', async () => {
+  test.each(['swarm-exit', 'swarm-exit-before-answer'])('a worker that reported before exit is not reported lost (%s)', async (scenario) => {
     const client = await startCore({ warmProcessMinutes: 0 });
     const { threadId } = await agyThread(client);
     const notice = client.next('message.started', message => message.threadId === threadId && message.role === 'system'
       && message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')), 20_000);
     const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20_000);
-    await client.call('turns.start', { threadId, prompt: 'investigate scenario:swarm-exit' });
+    await client.call('turns.start', { threadId, prompt: `investigate scenario:${scenario}` });
     expect((await finished).error).toContain('exited with code 3');
     const [done, busy] = fakeLog().split('\n').filter(line => line.startsWith('worker:')).map(line => line.slice('worker:'.length));
     const text = JSON.stringify((await notice).parts);
