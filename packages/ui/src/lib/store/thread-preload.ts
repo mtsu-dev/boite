@@ -327,6 +327,11 @@ export class ThreadPreloads {
     return waiting;
   }
 
+  /** The link dropped: a press read before it may predate the gap (a turn that ended meanwhile), so no click takes it over. */
+  disconnected(): void {
+    this.#release(this.#waiting, true);
+  }
+
   /** The open showed the claimed page, or gave up on it: events stop patching it. */
   done(preload: Preload | null): void {
     if (!preload) return;
