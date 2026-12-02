@@ -85,13 +85,16 @@ export class DeviceSnapshots {
   }
 
   /**
-   * An offline open's bare row takes the page this device kept of `threadId`: `show` gets it if, once read, the client
-   * is the same, no machine answered, and `claim()` says the screen still waits for it.
+   * An offline open's bare row takes the page this device kept of `threadId`: `show` gets it if, once read, no machine
+   * answered, `claim()` says the screen still waits for it, and the read's owner still stands: before any hello the
+   * cached identity (a client the machine list attaches meanwhile keeps it), after one the same client.
    */
   readOffline(threadId: ThreadId, claim: () => boolean, show: (page: Thread) => void): void {
     if (!this.mayHold(threadId)) return;
-    const client = this.ctx.client;
-    void this.read(threadId, false).then(page => { if (page && this.ctx.client === client && this.ctx.store.connection !== 'ready' && claim()) show(page); });
+    const client = this.ctx.client, held = this.ctx.connection.startup.identity;
+    // `keepsPreview` keeps the identity object through an attach under the same credential; any repaint makes another.
+    const stands = () => held ? this.ctx.connection.startup.identity === held : this.ctx.client === client;
+    void this.read(threadId, false).then(page => { if (page && stands() && this.ctx.store.connection !== 'ready' && claim()) show(page); });
   }
 
   /**

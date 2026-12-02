@@ -12,6 +12,7 @@ import { projectThreadView } from '../project-thread-view.svelte';
 import { WORK_STORAGE_KEY, work } from '../work-prefs.svelte';
 import { StartupListState } from './startup-list.svelte';
 import { summaryOf } from '../thread-rows';
+import { unreachableFailure } from '../rpc-error';
 
 type Params = { threadId?: string; after?: string };
 
@@ -342,6 +343,7 @@ test('a machine drawn from its copy before any client loses it to a revocation, 
   const revoked = await drawn();
   await snapshots.purgeScope(scope);
   expect(revoked.startup.painted).toBe(false);
+  expect(revoked.startup.identity).toBeNull();
 
   await write(scope);
   const same = await drawn();
@@ -643,7 +645,14 @@ test('a machine off at launch opens any of its recent conversations from this de
   const store = new Store();
   stores.push(store);
   store.visible = true;
-  expect(await store.previewEndpoint(endpoint)).toBe(true);
+  // A socket that never reached the machine is no alarm while its copy is read or shown; with no copy left, it is.
+  slow = 400;
+  const drawing = store.previewEndpoint(endpoint);
+  store.reportError(unreachableFailure('unreachable'));
+  expect(store.errorSeverity).toBe('minor');
+  expect(await drawing).toBe(true);
+  slow = 0;
+  expect(store.errorSeverity).toBe('minor');
   // The copy's own word for who this device is there: a paired device's screens, not the owner's.
   expect(store.owner).toBe(false);
   expect(store.offlineCopy).toBe(true);
@@ -651,6 +660,10 @@ test('a machine off at launch opens any of its recent conversations from this de
   expect(store.offlineCopyNotice).toBe(false);
   slow = 400;
   await store.open(other!.id);
+  // The machine list attaches its client while the page is still being read; the machine has not answered.
+  const late = new FakeClient({ delayMs: 0, coreId: machine, principal: 'session' });
+  clients.push(late);
+  store.attach(late, true);
   await until(() => (store.openThread?.messages.length ?? 0) > 0);
   await until(() => store.offlineCopyNotice);
   expect(store.openThread!.id).toBe(other!.id);
@@ -662,4 +675,5 @@ test('a machine off at launch opens any of its recent conversations from this de
   expect(store.openThread).toBeNull();
   expect(store.threads).toEqual([]);
   expect(await snapshots.read(machine, other!.id, scope)).toBeUndefined();
+  expect(store.errorSeverity).toBe('major');
 });

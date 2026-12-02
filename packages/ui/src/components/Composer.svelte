@@ -145,7 +145,7 @@
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
   let away = $derived(offline && !!thread && (machineAway(store) || store.offlineCopyNotice));
   let copy = $derived(offline && store.offlineCopy); // No hello yet: a saved copy shows, possibly stale; nothing sends, not even queued.
-  let connecting = $derived(offline && !!thread && store.startupListPainted && !away);
+  let connecting = $derived(offline && store.startupListPainted && (thread ? !away : copy && !store.offlineCopyNotice));
   let machineLabel = $derived.by(() => { const found = workspace.machines.find((machine) => machine.store === store); return found ? machineName(found) : strings.machines.local; });
   /**
    * A question waiting for a written answer makes the box its free field: Send
@@ -775,7 +775,7 @@
   }
 }}>
   <ComposerStrip />
-  {#if away && !stopped}<ThreadOfflineNotice {store} machine={machineLabel} {copy} />{/if}
+  {#if away && (!stopped || copy)}<ThreadOfflineNotice {store} machine={machineLabel} {copy} />{/if}
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->

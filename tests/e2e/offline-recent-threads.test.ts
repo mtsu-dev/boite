@@ -84,6 +84,15 @@ test.each([false, true])('a machine off at launch shows its recent conversations
     // Said offline and read-only: the notice names the saved copy, and nothing can be sent.
     await page.waitFor(`document.querySelector('[data-testid="composer-offline"]')?.dataset.kind === 'copy'`, 15_000);
     expect(await page.evaluate(`document.querySelector('[data-testid="composer-send"]')?.disabled`)).toBe(true);
+    // A prompt written against the copy stays in the field: Enter neither sends it nor puts it in the outbox.
+    const input = '[data-testid="composer-input"]';
+    await page.type(input, 'Not against a stale page');
+    await page.evaluate(`document.querySelector('${input}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+    await Bun.sleep(300);
+    expect(await page.evaluate(`document.querySelector('${input}').value`)).toBe('Not against a stale page');
+    expect(await page.evaluate(`document.querySelector('[data-testid="composer-queued"]')`)).toBeNull();
+    expect(await page.evaluate(`document.querySelector('[data-testid="composer-send"]')?.disabled`)).toBe(true);
+    await page.evaluate(`(field => { field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('${input}'))`);
     // The notice is the word for it: no error toast says the socket failed.
     expect(await page.evaluate(`document.querySelector('.toast')?.innerText ?? null`)).toBeNull();
     await page.evaluate(`[...document.querySelectorAll('${message}')].find(node => node.textContent.includes(${JSON.stringify(kept)}))?.scrollIntoView({ block: 'start' })`);
@@ -104,10 +113,19 @@ test.each([false, true])('a machine off at launch shows its recent conversations
 
     // The machine answers again: the conversation catches up with what changed meanwhile, and can be written to.
     await rpc.call('threads.update', { threadId: short, title: 'Renamed while away' });
+    const meanwhile = 'Answered while this device was away';
+    await rpc.call('turns.start', { threadId: short, prompt: meanwhile });
+    for (let tries = 0; (await rpc.call('threads.get', { threadId: short })).messages.length < 4; tries++) {
+      if (tries > 100) throw new Error('the second echo turn never answered');
+      await Bun.sleep(100);
+    }
     await page.evaluate('window.goOnline()');
     await page.click('[data-testid="thread-reconnect"]');
     await page.waitFor(ready, 15_000);
     await page.waitFor(`${title}.includes('Renamed while away')`, 10_000);
+    // The page reloads from the machine: the turn that ran meanwhile is there, and the copy's prompt never left.
+    await page.waitFor(`[...document.querySelectorAll('${message}')].filter(node => node.textContent.includes(${JSON.stringify(meanwhile)})).length === 2`, 10_000);
+    expect((await rpc.call('threads.get', { threadId: short })).messages.some(m => JSON.stringify(m).includes('Not against a stale page'))).toBe(false);
     await page.waitFor(`!document.querySelector('[data-testid="composer-offline"]')`);
     if (phone) await page.waitFor(screensSettled);
     await page.screenshot(join(import.meta.dir, '.artifacts', `offline-reconnected-${phone ? 'phone' : 'desktop'}.png`));

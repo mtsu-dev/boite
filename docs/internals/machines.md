@@ -513,8 +513,11 @@ launch, not only the list's own open thread. `store.offlineCopy` is set while
 that identity stands and the connection is not ready: the composer sends
 nothing, not even into the outbox, since the page may be stale, and shows the
 saved-copy notice (`composer-offline` with `data-kind="copy"`) once the attempt
-failed or 3 seconds passed with no hello. Such an open reads its page without the
-250 ms cap, since there is nothing else to show. A socket that never
+failed or 3 seconds passed with no hello. A done thread, which has no composer,
+shows that notice over its own, and a stop notice that replaces the box keeps it
+above. Such an open reads its page without the 250 ms cap, since there is
+nothing else to show, and keeps it if the machine list attaches a client
+meanwhile, as long as the cached identity still stands. A socket that never
 reached the machine fails as `unreachable` (`lib/rpc-error.ts`), and its error is
 minor and toast-free while the copy shows or is still being read. The hello clears the identity; the
 reconnect reopens the thread and resumes it from the snapshot's cursor. A purge
