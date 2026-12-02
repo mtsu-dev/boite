@@ -352,13 +352,16 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         refreshProbes(protocol, providerId, accountId, piContext === undefined ? undefined
           : () => piContext === savedCatalogContext(core, providerId, accountId)?.key);
       }
+      // A list this read holds answers pi's model checks only while pi's models.json is still the one this read started under.
+      const lastContext = protocol === 'pi' ? savedCatalogContext(core, providerId, accountId)?.key : undefined;
+      const lastValid = protocol === 'pi' ? () => lastContext !== undefined && lastContext === savedCatalogContext(core, providerId, accountId)?.key : undefined;
       // A request for one model reads behind what the driver kept once the agent changed since.
       // That list answers model checks until a read succeeds, as behind a refresh.
       const heldForModel = !refresh && model !== undefined && changedSinceRead(providerId, accountId, lane)
         ? probedModelsOf(protocol, providerId, accountId) : undefined;
       if (heldForModel !== undefined) {
         discardProbes(protocol, providerId, accountId);
-        if (heldForModel !== null) holdModels(providerId, accountId, heldForModel);
+        if (heldForModel !== null) holdModels(providerId, accountId, heldForModel, lastValid);
       }
       // A list a sign-in left with the driver names no program it came from.
       const unread = !refresh && model === undefined && !answered.has(lane) && readModelsOf(protocol, providerId, accountId) !== null;
@@ -381,10 +384,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // refresh the change calls for. pi reads only part of its list then.
       let wholeList = heldForModel !== undefined && protocol !== 'pi';
       // The list this read replaces answers model checks while a read the agent moved under is read again, and after it fails.
-      // A pi list answers them only while pi's models.json is still the one it was read under.
-      const lastContext = protocol === 'pi' ? savedCatalogContext(core, providerId, accountId)?.key : undefined;
       const lastList = heldForModel ?? probedModelsOf(protocol, providerId, accountId);
-      const lastValid = protocol === 'pi' ? () => lastContext !== undefined && lastContext === savedCatalogContext(core, providerId, accountId)?.key : undefined;
       let heldOnMove = false;
       // A read whose program or configuration moved while the agent answered
       // is dropped and read once more, from a new process. A second move drops

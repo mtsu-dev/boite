@@ -1331,7 +1331,7 @@ while the agent answered, or the agent failed after it moved (pi refusing a
 `models.json` edited under it), the list is dropped from the driver's cache,
 never saved or sent, and the agent is read once more; the list it replaces
 answers model checks meanwhile and after a failed second read, a pi list only
-while pi's `models.json` is still the one it was read under. When that second read
+while pi's `models.json` is still the one this read started under. When that second read
 moves too it is dropped as well and fails like any read, recorded under the
 stamp found when it ends, so an agent that rewrites its own configuration
 costs one extra read, not a loop; such an agent keeps the last list it gave
@@ -1354,7 +1354,8 @@ the last list answered still answers looks while the read behind it runs, and
 after that read fails until a read succeeds, but model checks do not
 accept it meanwhile. A request for one model (its effort scale) after a change
 drops what the driver kept and reads the agent; the list it had answers
-model checks until that read succeeds. That read is the refresh the change
+model checks until that read succeeds, a pi list only while its `models.json`
+stays as that read found it. That read is the refresh the change
 called for: it records its stamp, succeeded or failed, so the next look starts
 nothing. The picker's Favorites view asks the same way, once per opening, for
 each provider and account it shows that the client already has a list for. A
