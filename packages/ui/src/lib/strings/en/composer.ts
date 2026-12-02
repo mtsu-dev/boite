@@ -9,9 +9,10 @@ export const strings = {
     editUnavailable: "This thread's provider is unavailable. Reconnect it before editing a sent message.",
     filesUnavailable: 'The messages were rewound, but this edit has no complete file backup. The code could not be restored.',
     filesBusy: 'The messages were rewound. Another agent is still working in this folder, so the files were left as they are.',
-    /** After an edit of a sent message, when a Git operation (pull, merge, checkout) of the removed turns and another edit both changed files: they stay as they are. `{paths}`: the first names, then filesGitMore. */
-    filesGitRefusedOne: 'The messages were rewound. A Git operation and another edit both changed {paths} during those turns, so it was left as it is.',
-    filesGitRefusedMany: 'The messages were rewound. A Git operation and other edits both changed {count} files during those turns, so they were left as they are: {paths}.',
+    /** After an edit of a sent message, when a Git operation (pull, merge, checkout) of the removed turns and another edit both changed files: they stay as they are, on purpose. A notice, not an error. `{paths}`: the first names, then filesGitMore. */
+    filesGitTitle: 'Files left as they are',
+    filesGitRefusedOne: 'A Git operation and another edit both changed {paths} during the removed turns, so it was not put back.',
+    filesGitRefusedMany: 'A Git operation and other edits both changed {count} files during the removed turns, so they were not put back: {paths}.',
     filesGitMore: 'and {count} more',
     editingCancel: 'Stop editing (Esc)',
     /** The box while the agent works: what is written answers. One line on a 360 px phone. */

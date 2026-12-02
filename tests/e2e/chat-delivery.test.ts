@@ -159,14 +159,22 @@ test('an edit that left files a Git pull and the agent both changed names them o
   await page.waitFor(`document.querySelector('${id('composer-input')}').value === 'Pull main and fix the parser'`);
   await page.type(id('composer-input'), 'Fix the parser only');
   await page.click(id('composer-send'));
-  await page.waitFor(`document.querySelector('${id('error-toast')}')?.textContent.includes('src/parser.ts')`);
-  expect(await page.text(id('error-toast'))).toContain('A Git operation and another edit both changed src/parser.ts');
+  await page.waitFor(`document.querySelector('${id('rewind-toast')}')?.textContent.includes('src/parser.ts')`);
+  expect(await page.text(id('rewind-toast'))).toContain('A Git operation and another edit both changed src/parser.ts');
+  expect(await page.evaluate(`document.querySelector('${id('error-toast')}') === null`)).toBe(true);
+  // The seed's other notices (a contact's request, a memory stop) say nothing of this rewind: dismissed before the capture.
+  const others = `[...document.querySelectorAll('.toast-slot .dismiss, .notify-corner .dismiss')].filter(button => !button.closest('${id('rewind-toast')}'))`;
   for (const width of [1300, 390]) {
     await page.send('Emulation.setDeviceMetricsOverride', { width, height: 850, deviceScaleFactor: 1, mobile: width < 720 });
+    // A phone layout mounts its own copy of a contact's card.
+    await page.evaluate(`(() => { for (const button of ${others}) button.click(); return null; })()`);
+    await page.waitFor(`${others}.length === 0 && document.querySelectorAll('.notice').length === 1`);
     await capture(`chat-delivery-rewind-git-${width < 720 ? 'phone' : 'desktop'}`);
     expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   }
-  await update(`store.client.call = globalThis.__plainCall; store.error = null;`);
+  await page.click(id('rewind-toast-dismiss'));
+  await page.waitFor(`document.querySelector('${id('rewind-toast')}') === null`);
+  await update(`store.client.call = globalThis.__plainCall;`);
   await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread.status === 'idle'`);
   expect(page.errors()).toEqual([]);
 }, 30000);

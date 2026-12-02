@@ -18,7 +18,7 @@ import { RpcErrorCode, threadActive } from '@boite/contracts';
 import { RpcFailure, wasDropped } from '../client';
 import { wasClosed } from '../rpc-error';
 import { strings } from '../strings';
-import { rewoundFilesError } from './rewound-files';
+import { rewindNotice, rewoundFilesError, rewoundFilesNotice } from './rewound-files.svelte';
 import { onBotsPage } from '../experiments.svelte';
 import { ThreadTimelineRows } from '../timeline-rows.svelte';
 import { archiveWhile, keepArchived, pinWhile } from './optimistic';
@@ -205,6 +205,8 @@ export class Threads {
       this.applyRewound(thread);
       const filesError = rewoundFilesError(rewound.files);
       if (filesError) this.ctx.store.error = filesError;
+      const filesNotice = rewoundFilesNotice(rewound.files);
+      if (filesNotice) rewindNotice.show(filesNotice);
       return rewound;
     } catch (error) {
       if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);

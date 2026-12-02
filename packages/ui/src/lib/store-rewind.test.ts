@@ -3,6 +3,7 @@ import { test } from '../test/fake-client';
 import { RpcErrorCode } from '@boite/contracts';
 import type { FakeClient } from './fake-client';
 import { strings } from './strings';
+import { rewindNotice } from './store/rewound-files.svelte';
 
 /** Two finished turns on the open thread, and the ids of their user messages. */
 async function twoTurns(client: FakeClient, threadId: string): Promise<[string, string]> {
@@ -81,11 +82,15 @@ test('a rewind says nothing of files only a Git pull changed, and names those an
     if (method === 'threads.rewind') return { ...result as object, files: { status: 'restored', count: 2, git } } as typeof result;
     return result;
   });
+  rewindNotice.dismiss();
   await store.rewind(edited);
   expect(store.error).toBeNull();
+  expect(rewindNotice.current).toBeNull();
   git = { kept: 1, refused: 5, refusedPaths: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'] };
   await store.rewind(kept);
-  expect(store.error).toBe(strings.composer.filesGitRefusedMany.replace('{count}', '5').replace('{paths}', `a.ts, b.ts, c.ts ${strings.composer.filesGitMore.replace('{count}', '2')}`));
+  // Nothing failed: the files were left as they are on purpose, which a notice says, not an error.
+  expect(store.error).toBeNull();
+  expect(rewindNotice.current?.text).toBe(strings.composer.filesGitRefusedMany.replace('{count}', '5').replace('{paths}', `a.ts, b.ts, c.ts ${strings.composer.filesGitMore.replace('{count}', '2')}`));
 });
 
 test('the fake forks a copy that leaves the source whole', async ({ createClient }) => {
