@@ -426,7 +426,7 @@ export class Connection {
     // A private draft lives only here in memory. Keep it while reconnecting to this machine.
     const privateDraft = reconnectingLocal && s.draft?.incognito ? s.draft : null;
     const draftInput = privateDraft ? s.composerStates.draft : undefined;
-    // The conversation read here, the saved copy's included, opens again once the same machine answers at the new port.
+    // The conversation read here, from the copy or archived, opens again once the same machine answers at the new port, unless the user moved since.
     const reading = reconnectingLocal ? s.openThread?.id : undefined, machine = this.core?.coreId ?? this.startup.identity?.machine;
     this.ctx.client?.close();
     s.detach();
@@ -452,12 +452,12 @@ export class Connection {
     this.ctx.accounts.proxyQuotas = null;
     this.ctx.workbench.tracedThreadId = null;
     this.principal = null;
-    this.core = null;
-    this.clockOffset = 0;
+    this.core = null; this.clockOffset = 0;
     this.attachEndpoint(endpoint);
+    const navigation = s.userNavigation;
     await s.connect();
-    if (reading && s.core?.coreId === machine && s.threads.some(t => t.id === reading)) await s.automatic(() => s.open(reading));
-    else await s.automatic(() => s.openWhereLeft());
+    if (reading && s.core?.coreId === machine && s.userNavigation === navigation && s.page === 'chat') await s.automatic(() => s.open(reading, true, { restored: true }));
+    await s.automatic(() => s.openWhereLeft());
   }
 
   /**

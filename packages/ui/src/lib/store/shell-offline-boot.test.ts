@@ -84,25 +84,18 @@ test('the desktop app whose own core does not start keeps the saved copy read-on
   expect(store.offlineCopy).toBe(true);
 });
 
-test('the shell core back on another port reopens the conversation read from its copy, not the most recent one', async () => {
-  const { machine, threads } = await seedCopy(['t-trace', 't-scheduler']);
-  const older = [...threads].sort((a, b) => a.updatedAt - b.updatedAt)[0]!;
-  const store = new Store();
-  stores.push(store);
-  store.visible = true;
-  await store.boot();
-  await store.open(older.id);
-  await vi.waitFor(() => expect(store.openThread?.messages.map(m => m.id)).toEqual(older.messages.map(m => m.id)));
-  // The shell starts the core again on another port, and this socket reaches it.
+/** The shell starts the core again on port 4200 and a socket reaches it; its hello waits for `opened` when given. */
+async function coreOnNewPort(machine: string, opened: Promise<void> = Promise.resolve()) {
   const core = new FakeClient({ delayMs: 0, coreId: machine });
   await core.connect();
   shell.next = { url: 'http://127.0.0.1:4200', token: 'local-key', local: true };
+  const sockets = { count: 0 };
   vi.stubGlobal('WebSocket', class implements SocketLike {
     onopen: SocketLike['onopen'] = null;
     onmessage: SocketLike['onmessage'] = null;
     onclose: SocketLike['onclose'] = null;
     onerror: SocketLike['onerror'] = null;
-    constructor() { void Promise.resolve().then(() => this.onopen?.()); }
+    constructor() { sockets.count += 1; void opened.then(() => this.onopen?.()); }
     send(raw: string) {
       const frame = JSON.parse(raw) as { id: number; method: RpcMethodName; params: RpcParams<RpcMethodName> };
       const answer = (body: object) => this.onmessage?.({ data: JSON.stringify({ id: frame.id, ...body }) });
@@ -111,9 +104,43 @@ test('the shell core back on another port reopens the conversation read from its
     close() {}
   });
   onTestFinished(() => { vi.unstubAllGlobals(); core.close(); });
+  return { core, sockets };
+}
+
+/** Boots on the copy and reads its older conversation from this device. */
+async function readOlderFromCopy() {
+  const { machine, threads } = await seedCopy(['t-trace', 't-scheduler']);
+  const older = [...threads].sort((a, b) => a.updatedAt - b.updatedAt)[0]!;
+  const store = new Store();
+  stores.push(store);
+  store.visible = true;
+  await store.boot();
+  await store.open(older.id);
+  await vi.waitFor(() => expect(store.openThread?.messages.map(m => m.id)).toEqual(older.messages.map(m => m.id)));
+  return { machine, older, store };
+}
+
+test('the shell core back on another port reopens the conversation read from its copy, archived there meanwhile, not the most recent one', async () => {
+  const { machine, older, store } = await readOlderFromCopy();
+  const { core } = await coreOnNewPort(machine);
+  // Archived on the machine while it was away: no longer among the listed conversations.
+  await core.call('threads.archive', { threadId: older.id, archived: true });
   await store.connect();
   expect(store.endpointUrl).toBe('http://127.0.0.1:4200');
   expect(store.connection).toBe('ready');
   expect(store.offlineCopy).toBe(false);
   expect(store.openThread?.id).toBe(older.id);
+});
+
+test('the shell core back on another port leaves a page the user opened during its hello', async () => {
+  const { machine, store } = await readOlderFromCopy();
+  let hello!: () => void;
+  const { sockets } = await coreOnNewPort(machine, new Promise<void>(resolve => { hello = resolve; }));
+  const connecting = store.connect();
+  await vi.waitFor(() => expect(sockets.count).toBe(1));
+  store.showSettings();
+  hello();
+  await connecting;
+  expect(store.connection).toBe('ready');
+  expect(store.page).toBe('settings');
 });

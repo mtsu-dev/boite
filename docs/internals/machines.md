@@ -525,7 +525,8 @@ error says why, and Reconnect asks the shell for its core before any socket to
 the old address. This holds for the machine the window opened on and for this
 computer beside a remote one, which then stays in the list as This computer.
 When the core comes back on another port, the conversation read from the copy
-opens again once the same machine answers. A socket that never
+opens again once the same machine answers, archived there meanwhile included,
+unless the user opened another page during the hello. A socket that never
 reached the machine fails as `unreachable` (`lib/rpc-error.ts`), and its error is
 minor and toast-free while the copy shows or is still being read. The hello clears the identity; the
 reconnect reopens the thread and resumes it from the snapshot's cursor. A purge
