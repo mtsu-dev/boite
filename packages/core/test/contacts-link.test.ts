@@ -266,6 +266,25 @@ test('the owner\'s repair holds when the host repeats the origin it announced be
   await waitFor(() => guest.core.contacts.find(hostId)?.url === renamed.url);
 }, 20_000);
 
+test('while a new origin is checked, a rename cannot take the same name, and switching contacts off refuses the write', async () => {
+  const { guest, hostId, network, guestClient } = await linked();
+  const other = await startTestCore();
+  cores.push(other);
+  other.core.contacts.selfUrl = async () => other.url;
+  const otherOwner = await other.connect();
+  const second = await guestClient.call('contacts.join', { link: (await otherOwner.call('contacts.invite', {})).link });
+  const renamed = guest.core.contacts.update({ coreId: hostId, name: 'Same', url: network.url });
+  await guest.core.contacts.update({ coreId: second.coreId, name: 'Same' });
+  await rejection(renamed);
+  expect(guest.core.contacts.list().filter(contact => contact.name === 'Same').length).toBe(1);
+  const moved = badNetwork(new URL(network.url).origin);
+  networks.push(moved);
+  const repaired = guest.core.contacts.update({ coreId: hostId, url: moved.url });
+  guest.core.settings.set({ contacts: false });
+  await rejection(repaired);
+  expect(guest.core.contacts.find(hostId)?.url).toBe(network.url);
+}, 20_000);
+
 test('the owner gives a guest its host\'s new origin: the link is dialed there at once; a host keeps none, and a bad origin is refused', async () => {
   const { host, guest, hostId, guestId, network, hostClient, guestClient } = await linked();
   await duplex(guest, hostId);

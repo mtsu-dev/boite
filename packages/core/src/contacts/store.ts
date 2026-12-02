@@ -467,12 +467,16 @@ export class ContactStore implements LinkedContacts {
   async update(params: RpcParams<'contacts.update'>): Promise<Contact> {
     if (params.trusted !== undefined && typeof params.trusted !== 'boolean') throw invalidParams('trusted: expected a boolean', { field: 'trusted' });
     const name = params.name === undefined ? undefined : text(params.name, 'name', 100).trim();
-    if (name !== undefined && this.list().some(contact => contact.coreId !== params.coreId && contact.name.toLowerCase() === name.toLowerCase())) {
-      throw invalidParams('name: expected a name no other contact has', { field: 'name' });
-    }
+    const taken = () => name !== undefined && this.list().some(contact => contact.coreId !== params.coreId && contact.name.toLowerCase() === name.toLowerCase());
+    if (taken()) throw invalidParams('name: expected a name no other contact has', { field: 'name' });
     const before = this.find(params.coreId);
     if (!before) throw invalidParams('coreId: expected the core id of one of this core\'s contacts', { field: 'coreId' });
     const url = params.url === undefined ? undefined : await repairedOrigin(before.role, params.url);
+    if (url !== undefined) {
+      // The origin's DNS check awaited: the owner may have switched contacts off, or another rename taken the name.
+      assertContacts(this.#core);
+      if (taken()) throw invalidParams('name: expected a name no other contact has', { field: 'name' });
+    }
     const contact = this.#mutate(params.coreId, entry => {
       // Read again after the origin's DNS check: a reciprocal join may have made this core the host meanwhile.
       if (url !== undefined && entry.role !== 'guest') throw dialsThisCore();
