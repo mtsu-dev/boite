@@ -97,6 +97,13 @@ test.each([false, true])('a machine off at launch shows its recent conversations
     expect(await page.evaluate(`document.querySelector('.toast')?.innerText ?? null`)).toBeNull();
     await page.evaluate(`[...document.querySelectorAll('${message}')].find(node => node.textContent.includes(${JSON.stringify(kept)}))?.scrollIntoView({ block: 'start' })`);
     if (phone) await page.waitFor(screensSettled);
+    // Send reads as off: its arrow is the theme's disabled mark, not the ink of a press that would send.
+    expect(await page.evaluate(`(send => {
+      const probe = document.body.appendChild(Object.assign(document.createElement('i'), { style: 'color: var(--color-faint)' }));
+      const faint = getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(send).color === faint;
+    })(document.querySelector('[data-testid="composer-send"]'))`)).toBe(true);
     await page.screenshot(join(import.meta.dir, '.artifacts', `offline-copy-${phone ? 'phone' : 'desktop'}.png`));
     if (phone) {
       await toMobileList(page);
