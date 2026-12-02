@@ -248,11 +248,19 @@ async function parkableStrings(devtools: Devtools, pid: number): Promise<number 
     if (message.method === 'Tracing.tracingComplete') complete();
   };
   devtools.events.push(listener);
-  await devtools.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['disabled-by-default-memory-infra'], excludedCategories: ['*'], memoryDumpConfig: { triggers: [] } } });
-  const dumped = await devtools.send('Tracing.requestMemoryDump', { levelOfDetail: 'detailed' }) as { success: boolean };
-  await devtools.send('Tracing.end');
-  await done;
-  devtools.events.splice(devtools.events.indexOf(listener), 1);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let dumped: { success: boolean };
+  try {
+    await devtools.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['disabled-by-default-memory-infra'], excludedCategories: ['*'], memoryDumpConfig: { triggers: [] } } });
+    dumped = await devtools.send('Tracing.requestMemoryDump', { levelOfDetail: 'detailed' }) as { success: boolean };
+    await devtools.send('Tracing.end');
+    // A browser that goes away after answering Tracing.end never sends tracingComplete.
+    const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error('Tracing.tracingComplete did not arrive within 30 s')), 30_000); });
+    await Promise.race([done, late]);
+  } finally {
+    clearTimeout(timer);
+    devtools.events.splice(devtools.events.indexOf(listener), 1);
+  }
   if (!dumped.success) return null;
   for (const event of events) {
     const attrs = event.ph === 'v' && event.pid === pid ? event.args?.dumps?.allocators?.['parkable_strings']?.attrs : undefined;

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { Plugin } from 'vite';
 
 /**
@@ -39,21 +39,25 @@ export function oneByteScripts(): Plugin {
       const refuse = (fileName: string, found: { char: string; code: string; near: string }, fix: string) => {
         this.error(`${fileName} holds ${JSON.stringify(found.char)} (U+${found.code}), which keeps the whole file at two bytes a character in the engine: ${fix}, near: ${found.near}`);
       };
-      const escape = (code: string) => `write it as \\u{${code}} in its source`;
+      // `\uXXXX` means the same in a string, a name and a pattern with or without the u flag; `\u{...}` needs the flag in a pattern.
+      const escape = (char: string, code: string) => char.length === 1
+        ? `write it as \\u${code} in its source`
+        : `write it as \\u{${code}} in a string, or as its pair \\u${char.charCodeAt(0).toString(16).toUpperCase()}\\u${char.charCodeAt(1).toString(16).toUpperCase()} in a pattern without the u flag`;
       for (const file of Object.values(bundle)) {
         if (!file.fileName.endsWith('.js')) continue;
         const found = wideCharacter(file.type === 'chunk' ? file.code : typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source));
         if (!found) continue;
         // An asset, such as a `?url` import, is copied without the bundler's escapes.
-        if (file.type === 'asset') refuse(file.fileName, found, `the file is copied as written, so ${escape(found.code)}`);
+        if (file.type === 'asset') refuse(file.fileName, found, `the file is copied as written, so ${escape(found.char, found.code)}`);
         refuse(file.fileName, found, `a tagged template's text reaches its tag as written; in String.raw, move it into an expression such as \${'\\u{${found.code}}'}, ` +
           `which keeps its value; another tag needs whatever escape it reads`);
       }
       // Files under public/ are copied into the build as they are.
-      for (const name of existsSync(publicDir) ? readdirSync(publicDir, { recursive: true, encoding: 'utf8' }) : []) {
-        if (!name.endsWith('.js')) continue;
-        const found = wideCharacter(readFileSync(join(publicDir, name), 'utf8'));
-        if (found) refuse(`public/${name.replaceAll('\\', '/')}`, found, `the file is copied as written, so ${escape(found.code)}`);
+      for (const entry of existsSync(publicDir) ? readdirSync(publicDir, { recursive: true, withFileTypes: true }) : []) {
+        if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
+        const path = join(entry.parentPath, entry.name);
+        const found = wideCharacter(readFileSync(path, 'utf8'));
+        if (found) refuse(`public/${relative(publicDir, path).replaceAll('\\', '/')}`, found, `the file is copied as written, so ${escape(found.char, found.code)}`);
       }
     },
   };

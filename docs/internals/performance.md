@@ -1918,7 +1918,9 @@ same values in strings, templates, identifiers and patterns (a pattern's
 `.source` shows the escape, and no code reads one with such a character).
 What the bundler cannot escape fails the build with the file and the
 character: the text of a tagged template like `String.raw`, a script imported
-with `?url` and a script under `public/`, which are copied as written. The Latin-1
+with `?url` and emitted as a file, and a script under `public/`, which are
+copied as written. A `?url` script small enough to be inlined becomes a base64
+`data:` address the check does not decode. The Latin-1
 letters of the French catalogue are escaped too, which grows the raw bundle
 0.4 % (30 KB) and the Brotli bundle 0.02 % (349 bytes).
 

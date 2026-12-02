@@ -69,8 +69,9 @@ test('a character the bundler cannot escape fails the build with its file', asyn
 });
 
 test('a script copied as written, from public/ or a ?url import, fails the build with its file', async () => {
-  await expect(bundle('public', { 'main.ts': 'globalThis.a = 1;', 'public/sw.js': "self.label = 'a → b';" }))
-    .rejects.toThrow(/public\/sw\.js holds "→" \(U\+2192\).*copied as written, so write it as \\u\{2192\}/);
+  // A folder named like a script is skipped; the hint's \u2192 matches in a pattern without the u flag, where \u{2192} would not.
+  await expect(bundle('public', { 'main.ts': 'globalThis.a = 1;', 'public/scripts.js/notes.txt': 'x', 'public/sw.js': "self.arrow = /→/;" }))
+    .rejects.toThrow(/public\/sw\.js holds "→" \(U\+2192\).*copied as written, so write it as \\u2192 in its source/);
   await expect(bundle('url', { 'main.ts': "import url from './worklet.js?url'; globalThis.url = url;", 'worklet.js': "globalThis.label = 'a → b';" }))
     .rejects.toThrow(/worklet-[\w-]+\.js holds "→" \(U\+2192\).*copied as written/);
 });
