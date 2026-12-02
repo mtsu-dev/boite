@@ -76,6 +76,16 @@ describe('detached children', () => {
     expect(crowded).toMatchObject({ launched: 64, ended: 64, allEnded: false });
   });
 
+  test('a launch whose child is not on disk yet keeps the turn from proving its children ended', async () => {
+    const root = home();
+    child(root, 'session', 'done', 'first', 2_000);
+    write(root, 'session', ['messages', 'report.json'], { sender: 'done', priority: 'MESSAGE_PRIORITY_HIGH' });
+    // The turn launched with two calls; the second child has no record or inbox yet.
+    const calls = new Set(['first', 'second', 'read']);
+    expect(await readDetachedWork(root, 'session', calls, new Set(['first', 'second']))).toMatchObject({ launched: 1, ended: 1, allEnded: false });
+    expect(await readDetachedWork(root, 'session', calls, new Set(['first']))).toMatchObject({ launched: 1, ended: 1, allEnded: true });
+  });
+
   test('a swarm roster the read cannot parse may hide a parked worker, so it proves nothing ended', async () => {
     const root = home();
     child(root, 'session', 'reader', 'call', 2_000);

@@ -818,8 +818,12 @@ describe('managed updates', () => {
     expect(updates.at(-1)?.[0]?.pending).toBe(false);
   });
 
-  test('a download cancelled under an update reads as failed, not as current', async () => {
+  test('a download cancelled under an update reads as failed, not as current, and keeps the lists of the release still in use', async () => {
     const { client, states, updates } = await behind('/slow-2.zip');
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'current-release-model', name: 'Current', default: true }], probedAt: Date.now() });
+    const dropped: string[][] = [];
+    client.on('providers.catalogsDropped', (event) => dropped.push(event.providerIds));
     await client.call('providers.update', { providerId: 'managed' });
     await waitFor(() => states.some((state) => state.state === 'downloading'));
     const downloading = states.find((state) => state.state === 'downloading');
@@ -827,6 +831,9 @@ describe('managed updates', () => {
     await client.call('providers.installCancel', { providerId: 'managed', operationId: downloading.operationId });
     await waitFor(() => updates.at(-1)?.[0]?.state === 'failed');
     expect(updates.at(-1)?.[0]).toMatchObject({ current: '1.0.0', message: 'the download was cancelled', pending: true });
+    // 1.0.0 still runs: what it listed still holds.
+    expect(dropped).toEqual([]);
+    expect(readSavedCatalog(harness.core, 'managed', account.id)?.models.map(model => model.id)).toEqual(['current-release-model']);
   });
 
   test('a restart on a build that pins a newer release offers it at once, and forgets a row whose agent is gone', async () => {

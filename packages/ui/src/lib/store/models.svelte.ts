@@ -441,7 +441,11 @@ export class Models {
     // As for a probe, an account signed out or failing starts no agent.
     const status = this.ctx.store.accountOf(accountId)?.status;
     if (status === 'unauthenticated' || status === 'error') return;
-    void client.call('providers.probe', { providerId, accountId }).catch(() => undefined);
+    // A newer list follows as `providers.probed`; an older core answers it here alone.
+    const epoch = this.epochOf(providerId, accountId);
+    void client.call('providers.probe', { providerId, accountId }).then(({ models }) => {
+      if (client === this.ctx.client && epoch === this.epochOf(providerId, accountId)) this.takeProbed(key, models);
+    }).catch(() => undefined);
   }
 
   defaultModelOf(provider: ProviderSummary, accountId?: string): string | null {

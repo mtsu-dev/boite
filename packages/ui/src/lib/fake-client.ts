@@ -606,6 +606,11 @@ export class FakeClient implements ObservableClient {
     this.#ctx.emit('accounts.updated', structuredClone(account));
   }
 
+  /** The provider list announced alone, as a core from before `providers.catalogsDropped` does after any change. */
+  announceProvidersOnly(): void {
+    this.#ctx.emit('providers.updated', { loaded: structuredClone(this.#ctx.providers), rejected: [] });
+  }
+
   /** A hook that blocked, failed, stopped a turn or was skipped, as the core records it and announces it with `hooks.changed`. */
   recordHookRun(run: HookRun): void {
     recordHookRun(this.#ctx, run);

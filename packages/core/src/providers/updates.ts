@@ -631,8 +631,8 @@ export class HarnessUpdates {
       this.#core.bus.emit('providers.updated', this.#core.providers.list());
     } catch (error) {
       const undone = error instanceof UpdateUndone ? { current: error.current } : {};
-      // A failed updater may still have replaced the program; an npm release undone dropped them as it settled.
-      if (!ran && !(error instanceof UpdateUndone)) forgetReleaseCatalogs(this.#core, id);
+      // A failed updater may still have replaced the program; an npm release undone dropped them as it settled, a managed one as it landed.
+      if (!ran && target.route !== 'managed' && !(error instanceof UpdateUndone)) forgetReleaseCatalogs(this.#core, id);
       this.#entries.set(id, { ...before, ...undone, state: 'failed', failedPhase: 'install', message: error instanceof Error ? error.message : String(error), checkedAt: Date.now(), program: target.program });
     }
     this.#writeReadings();

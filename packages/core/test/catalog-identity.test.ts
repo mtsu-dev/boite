@@ -436,6 +436,31 @@ test.skipIf(windows)('a program replaced while its version is read is waited for
   expect(reads.get(account.id)).toBe(1);
 }));
 
+test.skipIf(windows)('a drop while a read waits on a version is not undone by a move during that read', () => withAgent(async ({ harness, client, dir, program, ask, during, fail }) => {
+  writeFileSync(program, '#!/bin/sh\necho 2.0.0\n');
+  profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }];
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Dropped while its version is read' });
+  expect(await ask(account.id)).toEqual(first);
+  // A new release answers its version only once its gate opens.
+  writeFileSync(program, `#!/bin/sh\ntouch '${join(dir, 'gated.asked')}'\nwhile [ ! -f '${join(dir, 'gated.open')}' ]; do sleep 0.02; done\necho 2.0.1\n`);
+  touchLater(program);
+  const answer = client.call('providers.probe', { providerId: 'echo', accountId: account.id, refresh: true }).catch(error => String(error));
+  await waitFor(() => existsSync(join(dir, 'gated.asked')));
+  forgetReleaseCatalogs(harness.core, 'echo');
+  expect(probedModelsOf('echo', 'echo', account.id)).toBeNull();
+  // The agent moves again while it answers, and the read after it fails.
+  during(() => {
+    during(null);
+    writeFileSync(program, '#!/bin/sh\necho 2.1.0\n');
+    touchLater(program);
+    fail(true);
+  });
+  writeFileSync(join(dir, 'gated.open'), '');
+  expect(await answer).toMatch(/Error/);
+  // The list the drop took stays gone: nothing read before it answers again.
+  expect(probedModelsOf('echo', 'echo', account.id)).toBeNull();
+}));
+
 test.skipIf(windows)('a read that waits on the versions of one candidate found in two npm roots records the program that answers', () => withAgent(async ({ harness, client, dir, reads, ask }) => {
   // `{npmRoot}` stands for every global root: the first holds a release too old, the second the right one.
   const roots = [join(dir, 'npm-prefix', 'lib', 'node_modules'), join(dir, 'pnpm', 'global', '5', 'node_modules')];

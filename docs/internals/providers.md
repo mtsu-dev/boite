@@ -1351,7 +1351,10 @@ into new objects and drops only the ones whose content moved. The providers it
 dropped reach every client as `providers.catalogsDropped`, after the
 `providers.updated` that caused it: a client drops the same lists, keeps the
 others' and their confirmation, and its picker keeps asking the core about an
-agent whose list stands. An update run from Boite leaves the descriptor as
+agent whose list stands. A core without the `catalogDrops` feature sends no such
+event and dropped every list on any change: its clients drop them all on
+`providers.updated`. A look takes the list the core answers to it, so an older
+core that announces no `providers.probed` behind a look is still followed. An update run from Boite leaves the descriptor as
 it was but drops the agent's lists itself, as soon as its updater ran and even
 when the check after it fails, and so does a release of an agent Boite installs
 that lands from the install card or is uninstalled. The core forgets what that agent answered and the lists it
@@ -1367,7 +1370,8 @@ just put there. A look asked after any of these changes joins no outdated read:
 it waits behind it in the account's lane and reads again.
 Before a read starts, it waits for a version read of the program under way,
 twice per program at most, so a program replaced while its version was read
-is read again rather than failing the request. A read or a draft's model check under way in a client
+is read again rather than failing the request; a drop during that wait leaves
+the read nothing from before it to hold if the agent moves while it answers. A read or a draft's model check under way in a client
 is outdated only by a drop of its own provider or account, or a new
 connection; a look asked after such a drop joins no read under way from before
 it and asks the core again.
@@ -1385,7 +1389,8 @@ Hermes says nothing of its end, so its process stays until it closes.
 Antigravity frees it once the records showed every child of the turn reported
 or killed before the turn ended; a parked worker keeps it, and so does a read
 that could not see every child: a record past the 64 newest, a child inbox missing,
-empty or unparsable, a swarm roster without a member map, or a child an earlier read of the turn counted. Codex sends the model with every `turn/start` and
+empty or unparsable, a swarm roster without a member map, a child an earlier read of the turn counted,
+or a launch call of the turn with no child on disk yet. Codex sends the model with every `turn/start` and
 keeps its host. pi drops its own list as soon as its `models.json` changes;
 the last list answered still answers looks while the read behind it runs, and
 after that read fails until a read succeeds, but model checks do not

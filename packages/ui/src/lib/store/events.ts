@@ -414,6 +414,10 @@ export function listen(ctx: StoreContext, client: Client): void {
     s.rejectedProviders = rejected;
     // A summary that just landed is newer than any progress this client kept.
     s.installStates = installStatesOf(loaded);
+    // A core that names no drop dropped every list on any change.
+    if (s.core?.features?.catalogDrops !== true) {
+      models.dropProviderProbes([...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])]);
+    }
   });
   // The core dropped these agents' lists; holding them would offer a model it
   // now refuses. The other agents' lists stand, as they do in the core.

@@ -240,6 +240,30 @@ test('the open picker reads an account once it is signed in elsewhere', async ()
   await waitFor(() => calls.some((call) => call.accountId === accountId));
 });
 
+test("the open picker's column asks again once its signed-out account is signed in, with the same account shown", async () => {
+  const client = await mountAt('landing');
+  const accountId = 'a-claude-side';
+  const thread = await client.call('threads.create', { projectId: 'p-boite', providerId: 'claude', accountId, title: 'Column over a sign-in' });
+  await waitFor(() => store.threads.some((entry) => entry.id === thread.id));
+  await store.open(thread.id);
+  await waitFor(() => store.openThread?.id === thread.id);
+  // What the column itself asks, apart from the composer's own check of its choice.
+  const looks: string[] = [];
+  const probe = store.probeModels.bind(store);
+  vi.spyOn(store, 'probeModels').mockImplementation((providerId, account, refresh, options) => {
+    if (options?.look) looks.push(account);
+    return probe(providerId, account, refresh, options);
+  });
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
+  await waitFor(() => looks.length === 1);
+  await client.call('accounts.login', { accountId });
+  await client.call('accounts.loginInput', { accountId, text: 'code' } as never);
+  await waitFor(() => store.accountOf(accountId)?.status === 'ok');
+  await waitFor(() => looks.length === 2);
+  expect(looks).toEqual([accountId, accountId]);
+});
+
 test('opening the picker on the favorites asks the core about each of their agents it already listed', async () => {
   await mountAt('landing');
   await store.probeModels('claude', 'a-claude-main');

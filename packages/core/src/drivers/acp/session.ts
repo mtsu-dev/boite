@@ -607,7 +607,7 @@ export class AcpSession {
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, DETACHED_POLL_MS));
         if (this.#ended || turn.settled || turn.isStopped) return;
-        const work = await readDetachedWork(home, sessionId, turn.toolCallIds()).catch(() => null);
+        const work = await readDetachedWork(home, sessionId, turn.toolCallIds(), turn.launchCallIds()).catch(() => null);
         if (this.#ended || turn.settled || turn.isStopped) return;
         if (work !== null) seen = Math.max(seen, work.launched);
         // A wake can leave its transcript pending after an execution error.

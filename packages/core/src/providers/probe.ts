@@ -430,7 +430,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // refresh the change calls for. pi reads only part of its list then.
       let wholeList = heldForModel !== undefined && protocol !== 'pi';
       // The list this read replaces answers model checks while a read the agent moved under is read again, and after it fails.
-      const lastList = heldForModel ?? probedModelsOf(protocol, providerId, accountId);
+      let lastList = heldForModel ?? probedModelsOf(protocol, providerId, accountId);
       let heldOnMove = false;
       // A read whose program or configuration moved while the agent answered
       // is dropped and read once more, from a new process. A second move drops
@@ -441,6 +441,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       const attempt = async (retry: boolean): Promise<{ result: RpcResult<'providers.probe'>; partial: boolean }> => {
         identity = await identityBeforeRead(providerId, accountId);
         if (!retry) {
+          // A drop while the version was read took that list: what is left replaces it.
+          if (catalogDropsOf(core, providerId) !== dropsAt) lastList = probedModelsOf(protocol, providerId, accountId);
           startedAtRevision = revision;
           startedAtAccount = accountRevision(params.accountId);
           descriptor = descriptorAt(providerId);

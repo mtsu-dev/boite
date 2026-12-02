@@ -164,8 +164,12 @@ async function silentWorkers(root: string, session: string): Promise<{ killed: S
   return { killed, parked, whole };
 }
 
-/** The children `session` launched with one of `launches`, and how many still work. */
-export async function readDetachedWork(home: string, session: string, launches: ReadonlySet<string>): Promise<DetachedWork> {
+/**
+ * The children `session` launched with one of `launches`, and how many still
+ * work. Each call in `required` must have launched a child the read saw before
+ * `allEnded` can hold: one not on disk yet may be at work.
+ */
+export async function readDetachedWork(home: string, session: string, launches: ReadonlySet<string>, required: ReadonlySet<string> = new Set()): Promise<DetachedWork> {
   const none = { launched: 0, atWork: 0, ended: 0, allEnded: false };
   if (!NATIVE_ID.test(session) || launches.size === 0) return none;
   const root = await realpath(home).catch(() => undefined);
@@ -185,13 +189,16 @@ export async function readDetachedWork(home: string, session: string, launches: 
   let atWork = 0;
   let ended = 0;
   let whole = roster && names.length <= MAX_CHILDREN;
+  const calls = new Set<string>();
   for (const child of children) {
     // The launching call is the first message a child receives.
     const inbox = await readInbox(root, child, false);
     // Every child gets its launch before anything else: an inbox with no
     // message, or none on disk yet, hides which call launched it.
     if (inbox === null || inbox.length === 0) whole = false;
-    if (inbox === null || !inbox.some((message) => launches.has(launchOf(message.body, session) ?? ''))) continue;
+    const call = inbox?.map((message) => launchOf(message.body, session)).find((id) => launches.has(id ?? ''));
+    if (call === undefined) continue;
+    calls.add(call);
     launched += 1;
     // A parked worker waits in the process for a message that mentions it, its report sent or not.
     if (parked.has(child)) continue;
@@ -205,6 +212,7 @@ export async function readDetachedWork(home: string, session: string, launches: 
     if (record['state'] === 'SUBAGENT_STATE_KILLED') ended += 1;
     else atWork += 1;
   }
+  for (const call of required) if (!calls.has(call)) whole = false;
   return { launched, atWork, ended, allEnded: whole && launched > 0 && ended === launched };
 }
 

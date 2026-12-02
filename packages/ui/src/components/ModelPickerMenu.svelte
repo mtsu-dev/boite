@@ -191,6 +191,8 @@
     const accountId = shownAccountId;
     if (accountId === null) return;
     const id = shown.id;
+    // A sign-in elsewhere keeps the account shown: its status asks again.
+    void store.accountOf(accountId)?.status;
     // What the store reads while asking is not what this look depends on.
     untrack(() => void store.probeModels(id, accountId, false, { look: true }));
   });

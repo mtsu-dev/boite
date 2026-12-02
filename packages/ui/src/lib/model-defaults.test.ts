@@ -396,3 +396,33 @@ test('a picker opened after the core dropped its lists asks again instead of joi
   expect(store.modelsOf(provider.id, account.id).map((model) => model.id)).toEqual([listed[0]!.id]);
   expect(store.error).toBeNull();
 });
+
+test('a core that drops no lists by name has every list dropped when its providers change', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const provider = store.providerOf('opencode')!;
+  const account = store.accountsOf(provider.id)[0]!;
+  await store.probeModels(provider.id, account.id, true);
+  expect(store.probedModels[`${provider.id}::${account.id}`]).toBeDefined();
+  // A newer core names the lists it drops: the list stands across an announcement that drops none.
+  client.announceProvidersOnly();
+  await vi.waitFor(() => expect(store.providers.length).toBeGreaterThan(0));
+  expect(store.probedModels[`${provider.id}::${account.id}`]).toBeDefined();
+  // An older core announces no drop: the client drops every list, as it did with that core.
+  store.core = { ...store.core!, features: { ...store.core!.features, catalogDrops: undefined } };
+  client.announceProvidersOnly();
+  await vi.waitFor(() => expect(store.probedModels[`${provider.id}::${account.id}`]).toBeUndefined());
+});
+
+test('a look takes the list the core answers, even when no event follows it', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const provider = store.providerOf('opencode')!;
+  const account = store.accountsOf(provider.id)[0]!;
+  await store.probeModels(provider.id, account.id, true);
+  const listed: ModelInfo[] = [{ id: 'vendor/answered', name: 'Answered', default: true }];
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => method === 'providers.probe'
+    ? { models: listed, probedAt: Date.now() } as never
+    : original(method, params as never) as never);
+  store.lookModels(provider.id, account.id);
+  await vi.waitFor(() => expect(store.modelsOf(provider.id, account.id).map((model) => model.id)).toEqual(['vendor/answered']));
+});
