@@ -311,7 +311,8 @@ test('a file that sat ignored until a pull changed the ignore rules is left as i
   };
   const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull new ignore rules, then edit') });
   expect(await read('local.env')).toBe('secret');
-  expect(await read('.gitignore')).toBe('*.log\n');
+  // Git on Windows checks the pulled file out with CRLF under core.autocrlf.
+  expect((await read('.gitignore')).replace(/\r\n/g, '\n')).toBe('*.log\n');
   expect(await read('app.ts')).toBe('initial');
   expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 4, refused: 1, refusedPaths: ['local.env'] } });
 });
