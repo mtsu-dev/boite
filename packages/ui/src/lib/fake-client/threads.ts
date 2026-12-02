@@ -518,7 +518,7 @@ export function threadMethods(ctx: FakeContext) {
         thread.effort = null; thread.speed = null;
         thread.sessionId = restored?.sessionId ?? null;
         thread.sessionGeneration = (thread.sessionGeneration ?? 0) + 1;
-        thread.context = restored?.context ?? null;
+        thread.context = restored?.context && restored.model !== thread.model ? { ...restored.context, window: null } : restored?.context ?? null; // As the core.
         thread.commands = [];
         ctx.emit('thread.commands', { threadId: thread.id, commands: [] });
       }

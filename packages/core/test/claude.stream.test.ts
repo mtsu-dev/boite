@@ -896,6 +896,37 @@ describe('claude driver', () => {
     expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 20_000, window: 200_000 });
   });
 
+  test('a compaction measured after a model change in the turn still moves the meter, with no window of the old model', async () => {
+    const { client, threadId } = await openClaudeThread();
+    let compacting: FakeQuery | null = null;
+    scripted(() => undefined, (fake, prompt) => {
+      fake.emit(init('sess-model-cut'));
+      if (prompt.includes('/compact')) { compacting = fake; return; }
+      fake.emit(sdk({ type: 'assistant', session_id: 'sess-model-cut', parent_tool_use_id: null,
+        message: { id: 'msg_full', role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 95_000 } } }));
+      const result = success('sess-model-cut') as SDKMessage & { modelUsage: Record<string, unknown> };
+      result.modelUsage = { 'claude-opus-5-20260401': { contextWindow: 200_000 } };
+      fake.emit(result);
+    });
+    expect(await runTurn(client, threadId, 'fill it')).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 95_000, window: 200_000 });
+
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 10000);
+    await client.call('turns.start', { threadId, prompt: '/compact' });
+    await waitFor(() => compacting !== null);
+    const { model } = await client.call('threads.get', { threadId });
+    await client.call('threads.update', { threadId, model: model === 'claude-opus-5' ? 'claude-sonnet-5' : 'claude-opus-5' });
+    const emptied = client.next('thread.updated', (thread) => thread.id === threadId && thread.context?.tokens === 20_000, 2000);
+    (compacting as FakeQuery | null)?.emit(sdk({
+      type: 'system', subtype: 'compact_boundary', session_id: 'sess-model-cut', uuid: 'uuid-model-cut',
+      compact_metadata: { trigger: 'manual', pre_tokens: 95_000, post_tokens: 20_000 },
+    }));
+    expect((await emptied).context).toMatchObject({ tokens: 20_000, window: null });
+    (compacting as FakeQuery | null)?.emit(success('sess-model-cut'));
+    expect((await finished).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 20_000, window: null });
+  });
+
   test('a compaction that names no size leaves the meter pending, and the next request\'s reading shows at once, in that turn or the next', async () => {
     const { client, threadId } = await openClaudeThread();
     const reading = (sessionId: string, tokens: number): SDKMessage => sdk({

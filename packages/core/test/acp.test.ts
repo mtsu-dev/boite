@@ -1716,6 +1716,21 @@ describe('acp driver', () => {
     expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: null });
   });
 
+  test('a session taken back on its account under another model keeps no window of the model it was measured on', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-fast');
+    await runTurn(client, threadId, '[usage] [idle-compact]');
+    writeFileSync(`${logFile}.later`, 'ready');
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending === true);
+    const { accountId } = harness!.core.threads.require(threadId);
+    harness!.core.journal.putAccount({ ...harness!.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
+    await client.call('threads.update', { threadId, accountId: 'second-account' });
+    const back = await client.call('threads.update', { threadId, accountId, model: 'fake-smart', requireSavedSession: true });
+    expect(back.sessionId).not.toBeNull();
+    expect(back.context).toMatchObject({ pending: true, window: null });
+    await runTurn(client, threadId, '[usage-nosize]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: null });
+  });
+
   test('a subagent session\'s reading does not fill the thread\'s pending meter', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
     expect((await (await startTurn(client, threadId, '[compact-quiet]', 20000)).finished).status).toBe('done');

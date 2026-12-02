@@ -214,14 +214,13 @@ export class TurnContexts {
     const thinking = new Map<MessageId, { index: number; startedAt: number }>();
     /**
      * The meter, unless the user picked another account meanwhile: that reading is of another conversation. After
-     * another model, a reading measured against the old one's window goes, but a compaction still empties the meter;
-     * a mode or an effort changes neither.
+     * another model the conversation goes on, so its count and a compaction still move the meter, but the window the
+     * reading names is the old model's; a mode or an effort changes neither.
      */
     const publishContext = (use: Omit<import('@boite/contracts').ContextUse, 'at'>): void => {
       const now = this.#threads.require(threadId);
       if (now.accountId !== thread.accountId) return;
-      if (now.model === thread.model) this.#threads.agentState.noteContext(threadId, use);
-      else if (use.pending === true) this.#threads.agentState.noteContext(threadId, { ...use, window: null });
+      this.#threads.agentState.noteContext(threadId, now.model === thread.model ? use : { ...use, window: null });
     };
     /** Compaction dividers that already moved the meter, by slot: a part sent again is no new compaction. */
     const compacted = new Set<string>();
