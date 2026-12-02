@@ -94,7 +94,7 @@ export function resumeRestartCuts(core: Core): number {
       resumed += 1;
     } catch (error) {
       core.log('warn', `subagent ${childId} was not resumed after the restart: ${messageOf(error)}`);
-      // The quota continuation may have committed before scheduler dispatch failed.
+      // The quota continuation may have committed before scheduler dispatch failed: the next handoff carries that queued turn as it is.
       if (core.threads.handoff.admission.quotaOrigin(turn) && core.journal.turnRequest(childId, `${RESTART_REQUEST}${turnId}`) === null) ended.push(turn);
     }
   }

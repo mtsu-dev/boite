@@ -1,6 +1,7 @@
 import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { followUpEndKey, maintenanceTurn, pendingComposerFollowUp, pendingQuotaResume, taskTurn } from './completion.ts';
+import { awaitingRestart } from './restart-cut.ts';
 import { sentBack } from '../workflows/follow-up.ts';
 
 const PREFIX = 'delegation-composer-result:';
@@ -13,8 +14,12 @@ export function stageChildStop(core: Core, threadId: string, reportResult: boole
     core.threads.handoff.recordUserStop(turn.id);
     if (!maintenanceTurn(turn) && (!coreOwned || sentBack(core, threadId, turn))) stageComposerResult(core, turn, reportResult);
   }
-  const last = core.threads.resumes.planned(threadId) || core.composer.hasQueuedInput(threadId) || core.activity.composerFollowUp(threadId)
-    ? taskTurn(core, threadId) : null;
+  const last = taskTurn(core, threadId);
+  // A targeted Stop owes the result of a cut that was still waiting to resume.
+  if (last && awaitingRestart(core, last)) {
+    stageComposerResult(core, last, reportResult);
+    return last;
+  }
   if (last && pendingQuotaResume(core, last)) {
     core.threads.handoff.recordUserStop(last.id);
     stageComposerResult(core, last, reportResult);

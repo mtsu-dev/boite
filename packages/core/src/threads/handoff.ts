@@ -263,6 +263,13 @@ export class RestartHandoff {
       if (waiting.queueHold) continue;
       if (this.#handoffMode(waiting.turnId, waiting.threadId, 'queued') === 'resume') this.#entries.set(waiting.turnId, { turnId: waiting.turnId, threadId: waiting.threadId, was: 'queued' });
     }
+    // A continuation a restart admitted (`resumeRestartCuts` for a subagent) whose dispatch then failed waits in no queue: it goes on as the same turn too.
+    const scheduled = new Set([...state.running, ...state.queued].map(entry => entry.turnId));
+    for (const turn of this.#core.journal.unfinishedTurns()) {
+      if (turn.status !== 'queued' || turn.queueHold || scheduled.has(turn.id) || this.#entries.has(turn.id)
+        || this.#core.journal.db.query('SELECT 1 FROM turn_requests WHERE thread_id = ? AND turn_id = ? AND instr(request_id, ?) = 1').get(turn.threadId, turn.id, RESTART_REQUEST) === null) continue;
+      if (this.#handoffMode(turn.id, turn.threadId, 'queued') === 'resume') this.#entries.set(turn.id, { turnId: turn.id, threadId: turn.threadId, was: 'queued' });
+    }
     this.#save();
     const carried = [...this.#entries.keys()].filter(turnId => this.carries(turnId)).length;
     this.#core.log('info', `restart handoff: ${this.#pending.size} running and ${state.queued.length} queued turns, ${carried} carried to the next start`);
