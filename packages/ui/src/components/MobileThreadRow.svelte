@@ -26,6 +26,7 @@
   import ClampText from './ClampText.svelte';
   import { collapseRow } from '../lib/row-collapse';
   import { agentDirectory } from '../lib/agent-directory.svelte';
+  import { machineAway } from '../lib/machine-away';
 
   /**
    * A phone's thread row, the desktop row's grammar at a finger's size (ThreadHeadline.svelte): the title gets the
@@ -73,7 +74,7 @@
   const pullRequest = $derived(reason === undefined ? pr.value : null);
   const branch = $derived(reason === undefined ? thread.branch : undefined);
   /** Out of reach past its first hello, as the Composer's notice: while the app first connects, the row keeps its height. */
-  const out = $derived(away && (owner.connection === 'closed' || owner.booted));
+  const out = $derived(machineAway(owner));
   /** "Offline" said once: on the place line, unless the card's head, the place's machine or the row's own state
       (work it last saw, ThreadState.svelte) already says it. */
   const chip = $derived(out && !placed && !where?.host?.away && form !== 'work');

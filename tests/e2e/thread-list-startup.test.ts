@@ -118,6 +118,32 @@ test.each([false, true])('a returning window draws its list and conversation bef
       await page.waitFor(`document.querySelector('[data-testid="thread-title"]')?.textContent.includes('Updated conversation')`);
       await page.waitFor(`document.querySelector('${archived}')?.checkVisibility({ visibilityProperty: true })`);
     }
+
+    if (phone) {
+      // The only machine does not answer: the copy stays while the first connection tries, then the way to reconnect shows.
+      await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: hello.identifier });
+      await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+        const refusal = Promise.withResolvers();
+        window.refuseSocket = refusal.resolve;
+        window.WebSocket = class {
+          static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
+          readyState = 0; onopen = null; onmessage = null; onerror = null; onclose = null;
+          constructor(url) { this.url = url; void refusal.promise.then(() => this.close()); }
+          send() {}
+          close() {
+            if (this.readyState === 3) return;
+            this.readyState = 3;
+            this.onerror?.(new Event('error'));
+            this.onclose?.({ code: 1006, reason: '', wasClean: false });
+          }
+        };
+      ` });
+      await page.navigate(core.url);
+      await page.waitFor(`${row}?.checkVisibility({ visibilityProperty: true })`, 3000);
+      expect(await page.evaluate(`!!document.querySelector('[data-testid="mobile-connect"]')`)).toBe(false);
+      await page.evaluate('window.refuseSocket()');
+      await page.waitFor(`document.querySelector('[data-testid="mobile-reconnect"]')?.checkVisibility({ visibilityProperty: true })`, 10_000);
+    }
   } finally {
     rpc.close();
     await page.close();

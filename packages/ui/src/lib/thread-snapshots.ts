@@ -11,7 +11,7 @@
  * thread ids as additional data, so a record moved to another slot does not
  * decrypt. A record that does not decrypt or parse is dropped.
  *
- * Never kept: an incognito thread, a thread whose page holds a secret card
+ * Never kept: an incognito thread or one below it, a thread whose page holds a secret card
  * (pending or not: the card is the only thing that names a secret), and any
  * thread of a connection that is not this owner's (a contact never reaches a
  * Store, and only `owner` and `session` connections write here).
@@ -121,6 +121,12 @@ export interface StartupList {
 
 export function transcriptKey(threadId: string, scope?: string): string {
   return scope === undefined ? threadId : transcriptPrefix(scope) + threadId;
+}
+
+/** The credential a token caches under at `url` (`local` for the shell's own core). */
+export async function tokenScope(url: string, token: string): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([url, token])));
+  return 'token:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** The credential a device key `keyId` signing for `coreId` at `url` caches under. */
@@ -420,9 +426,9 @@ export class IndexedSnapshotDb implements SnapshotDb {
   }
 }
 
-/** Why a thread is never written: incognito, or its page holds a secret card. */
-function snapshotAllowed(thread: Pick<Thread, 'incognito' | 'messages'>): boolean {
-  if (thread.incognito) return false;
+/** Why a thread is never written: incognito or below an incognito conversation, or its page holds a secret card. */
+function snapshotAllowed(thread: Pick<Thread, 'incognito' | 'incognitoParent' | 'messages'>): boolean {
+  if (thread.incognito || thread.incognitoParent) return false;
   return !thread.messages.some(message => message.parts.some(part => part.type === 'secret_request'));
 }
 
@@ -676,8 +682,9 @@ export class ThreadSnapshots {
    */
   read(machine: string, threadId: string, scope?: string): Promise<ThreadSnapshot | undefined> {
     const key = transcriptKey(threadId, scope);
+    // A page an earlier build kept of an incognito conversation, or of one below it, is not shown: it is dropped.
     return this.#read<ThreadSnapshot>(machine, key, parsed =>
-      parsed?.thread?.id === threadId && Array.isArray(parsed.thread.messages));
+      parsed?.thread?.id === threadId && Array.isArray(parsed.thread.messages) && !parsed.thread.incognito && !parsed.thread.incognitoParent);
   }
 
   /** The authenticated endpoint can locate its record before hello reports a core id. */

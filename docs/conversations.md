@@ -68,6 +68,10 @@ then sit in a compact bar at the foot of the sidebar. The two arrows at the star
 list's head go back and forward through the conversations and pages you opened,
 as a mouse's side buttons do.
 
+When you reopen Boite on a device you have used before, your projects, pinned
+threads and last conversation can appear while it connects. Boite updates them
+when the machine answers.
+
 If a machine's conversation list is incomplete, press Try again in the list.
 The conversations already loaded stay available while Boite reloads it.
 

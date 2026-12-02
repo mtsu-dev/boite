@@ -69,7 +69,9 @@ export class Projects {
    */
   #foldsKey(): string {
     const s = this.ctx.store;
-    return 'boite.foldedProjects.v1:' + JSON.stringify([s.localCore ? 'local' : s.machineId || s.endpointUrl, s.core?.hostname, s.core?.dataDir]);
+    // Before hello, the identity the startup list was written under: a fold made then is the one hello reads back.
+    const core = s.core ?? s.startupProjectIdentity;
+    return 'boite.foldedProjects.v1:' + JSON.stringify([s.localCore ? 'local' : s.machineId || s.endpointUrl, core?.hostname, core?.dataDir]);
   }
 
   #fold(ids: string[]): void {
@@ -489,7 +491,7 @@ export class Projects {
     const index = this.projects.findIndex((p) => p.id === project.id);
     if (index >= 0) this.projects[index] = project;
     else this.projects = [...this.projects, project];
-    this.ctx.connection.startup.changed();
+    this.ctx.connection.startup.heard('projects', project.id);
   }
 
   /** Whether a thread's project is put away, so the landing never picks it. */

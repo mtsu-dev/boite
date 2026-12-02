@@ -846,7 +846,7 @@ export class Threads {
     const row = this.rowOf(summary.id);
     if (row) patchRow(row, keepArchived(row, summary));
     else this.#rowIndex.push(this.threads, summary);
-    this.ctx.connection.startup.changed();
+    this.ctx.connection.startup.heard('threads', summary.id);
   }
 
   /** Drops reading state. An archived conversation keeps its draft for restoration. */

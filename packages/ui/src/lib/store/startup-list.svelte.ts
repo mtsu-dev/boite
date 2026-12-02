@@ -5,18 +5,13 @@ import type { Endpoint } from '../endpoint-storage';
 import { whenIdle } from '../idle';
 import { projectThreadView, type ProjectGroupLayout } from '../project-thread-view.svelte';
 import { projectKey } from '../project-view.svelte';
-import { deviceScope, SNAPSHOT_READ_WAIT_MS, STARTUP_LIST_BYTES, threadSnapshots, type StartupList } from '../thread-snapshots';
+import { deviceScope, SNAPSHOT_READ_WAIT_MS, STARTUP_LIST_BYTES, threadSnapshots, tokenScope, type StartupList } from '../thread-snapshots';
 import { summaryOf } from '../thread-rows';
 import type { StoreContext } from './context';
 
 const encoder = new TextEncoder();
 
 const scopeUrl = (endpoint: Endpoint) => endpoint.local ? 'local' : withoutTrailingSlashes(endpoint.url);
-
-async function tokenScope(url: string, token: string): Promise<string> {
-  const hash = await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify([url, token])));
-  return 'token:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-}
 
 /** Match only the credential already held by this installation. Pairing grants and tickets are not identities. */
 async function endpointScope(endpoint: Endpoint): Promise<string | undefined> {
@@ -96,7 +91,18 @@ export class StartupListState {
   #liveHistory = false;
   /** The thread the copy showed before hello, at the open generation it did. */
   #shownOpen: { id: string; generation: number } | null = null;
-  #preview: { machine: string; principal: StartupList['principal']; keys: Set<string>; folds: boolean } | null = null;
+  /**
+   * What the copy put on screen and no live answer has replaced yet: a purge takes off these parts and no others. The
+   * projects (with their groups and folds) until `projects.list`, the rows until the thread list, the folded projects until
+   * hello reads this device's own, the open thread until its reopen lands on the live socket (`pages`: the threads whose
+   * page from this device may sit in memory, the copy's own or one the reopen painted from disk), the archived rows it added.
+   */
+  #preview: {
+    scope: string; machine: string; principal: StartupList['principal']; keys: Set<string>; folds: boolean; projects: boolean; threads: boolean;
+    collapsed: boolean; open: { id: string; generation: number } | null; pages: Set<string>; history: Set<string>;
+    /** The rows still the copy's: one the machine sent whole since (`heard`) is live, and a purge keeps it. */
+    rows: { projects: Set<string>; threads: Set<string> };
+  } | null = null;
   #projectsLoaded = false;
   #threadsLoaded = false;
   #listed: (() => void)[] = [];
@@ -117,7 +123,8 @@ export class StartupListState {
     this.#unlisten = snapshots.onPurge(({ machines, urls, all, scope }) => {
       const { store } = this.ctx;
       if (all || machines.includes(store.core?.coreId ?? this.#preview?.machine ?? '') ||
-        urls.includes(withoutTrailingSlashes(endpoint.url)) || (scope !== undefined && scope === this.scope)) this.discard();
+        urls.includes(withoutTrailingSlashes(endpoint.url)) ||
+        (scope !== undefined && (scope === this.scope || scope === this.#preview?.scope))) this.discard(true);
     });
   }
 
@@ -212,9 +219,14 @@ export class StartupListState {
       const keys = this.#projectKeys(endpoint, list.projects);
       if (!ready) projectThreadView.restore(keys, list.layout, store.visible);
       else this.#lateLayout(endpoint, keys, list.layout, layout);
-      if (!this.#liveHistory) this.history = list.history ?? [];
+      // After hello the machine's archived rows come with its lists: a copy read then adds none it could not take back.
+      if (!ready && !this.#liveHistory) this.history = list.history ?? [];
       if (!ready) {
-        this.#preview = { machine, principal: list.principal, keys, folds: store.visible && list.layout?.folds !== undefined };
+        this.#preview = {
+          scope, machine, principal: list.principal, keys, folds: store.visible && list.layout?.folds !== undefined,
+          projects: true, threads: true, collapsed: true, open: null, pages: new Set(), history: new Set(this.history.map(row => row.id)),
+          rows: { projects: new Set(list.projects.map(project => project.id)), threads: new Set(list.threads.map(row => row.id)) }
+        };
         store.projects = list.projects;
         store.collapsedProjects = list.collapsed;
         store.threads = list.threads;
@@ -224,12 +236,16 @@ export class StartupListState {
     const id = requested ?? list.open;
     if (id === null || threads.openGeneration !== navigation || !store.visible || store.page !== 'chat') return;
     if (ready) {
-      if (store.openThread?.id === id) return;
-      // Only the copy's own open goes quietly: a thread a link names that is gone says so.
-      await this.#landGone(store.open(id, false, { restored: requested === null }), current);
+      // A link's thread is the boot's to open, with its page and errors (`Connection.boot`): it waits for this read.
+      if (requested !== null || store.openThread?.id === id) return;
+      await this.#landGone(store.open(id, false, { restored: true }), current);
       return;
     }
     if (store.openThread?.id !== id && !threads.restoreStartup(id)) return;
+    if (this.#preview) {
+      this.#preview.open = { id, generation: threads.openGeneration };
+      this.#preview.pages.add(id);
+    }
     if (requested === null) this.#shownOpen = { id, generation: threads.openGeneration };
     const page = await snapshots.read(machine, id, scope);
     if (page && current() && !live() && store.visible && store.page === 'chat' &&
@@ -271,10 +287,24 @@ export class StartupListState {
 
   /** The hello's reopen of the open thread. The one the copy showed, no open since, leaves quietly if the machine no longer has it. */
   reopen(threadId: string): Promise<void> {
-    const shown = this.#shownOpen?.id === threadId && this.#shownOpen.generation === this.ctx.threads.openGeneration;
+    const { threads } = this.ctx;
+    const shown = this.#shownOpen?.id === threadId && this.#shownOpen.generation === threads.openGeneration;
     this.#shownOpen = null;
+    // The copy's thread (its row, archived or not, or its page still the copy's): its page, or one this open paints from disk, stays the
+    // copy's until the answer lands live. A thread already live is not, if the copy lasts only for its archived rows.
+    const preview = this.#preview, copied = preview && (preview.rows.threads.has(threadId) || preview.pages.has(threadId) || preview.history.has(threadId));
     const opening = this.ctx.store.open(threadId, false, { requests: false, listed: true, restored: shown });
     const client = this.ctx.client, generation = this.ctx.clientGeneration;
+    if (preview && copied) {
+      const open = preview.open = { id: threadId, generation: threads.openGeneration };
+      preview.pages.add(threadId);
+      void opening.then(() => {
+        if (this.#preview !== preview || preview.open !== open || threads.openGeneration !== open.generation || client?.state !== 'ready') return;
+        preview.open = null;
+        preview.pages.delete(threadId);
+        this.#settlePreview();
+      }, () => undefined);
+    }
     // The landing waits for the lists; the reopen, which the hello's other reads wait for, does not.
     if (shown && client) void this.#landGone(opening, () => this.ctx.currentClient(client, generation) && !this.#blocked).catch(() => undefined);
     return opening;
@@ -304,11 +334,21 @@ export class StartupListState {
 
   verify(client: Client): void {
     this.#verified = true;
-    if (this.#preview && (this.ctx.store.core?.coreId !== this.#preview.machine || client.principal !== this.#preview.principal)) {
+    if (!this.#preview) return;
+    if (this.ctx.store.core?.coreId !== this.#preview.machine || client.principal !== this.#preview.principal) {
       this.#clearPreview();
       this.history = [];
+      return;
     }
-    this.#preview = null;
+    // Hello reads this device's folded projects (`restoreFolds`); the other parts wait for their own answers.
+    this.#preview.collapsed = false;
+    this.#settlePreview();
+  }
+
+  /** Every part the copy showed was answered live: a purge has nothing of it left to take off. */
+  #settlePreview(): void {
+    const preview = this.#preview;
+    if (preview && this.#verified && !preview.projects && !preview.threads && !preview.collapsed && !preview.pages.size && !preview.history.size) this.#preview = null;
   }
 
   #projectKeys(endpoint: Endpoint, projects: StartupList['projects']): Set<string> {
@@ -316,14 +356,39 @@ export class StartupListState {
     return new Set(projects.map(project => projectKey({ machine, project })));
   }
 
-  projectsLoaded(): void { this.#projectsLoaded = true; this.#flushListed(); this.changed(); }
-  threadsLoaded(): void { this.#threadsLoaded = true; this.#flushListed(); this.changed(); }
+  projectsLoaded(): void {
+    this.#projectsLoaded = true;
+    if (this.#preview) { this.#preview.projects = false; this.#preview.rows.projects.clear(); }
+    this.#settlePreview();
+    this.#flushListed();
+    this.changed();
+  }
+  threadsLoaded(): void {
+    this.#threadsLoaded = true;
+    if (this.#preview) { this.#preview.threads = false; this.#preview.rows.threads.clear(); }
+    this.#settlePreview();
+    this.#flushListed();
+    this.changed();
+  }
 
   rememberHistory(projects: readonly string[], rows: ThreadSummary[]): void {
     if (!this.#endpoint || this.#blocked) return;
     const ids = new Set(projects);
     this.#liveHistory = true;
     this.history = this.history.filter(row => row.projectId !== null && !ids.has(row.projectId)).concat(rows);
+    const cached = this.#preview?.history;
+    if (cached) {
+      for (const row of rows) cached.delete(row.id);
+      const kept = new Set(this.history.map(row => row.id));
+      for (const id of cached) if (!kept.has(id)) cached.delete(id);
+      this.#settlePreview();
+    }
+    this.changed();
+  }
+
+  /** A whole row from the machine (an event, an answer): the copy's row of that id is now the machine's. Offline edits do not count. */
+  heard(kind: 'projects' | 'threads', id: string): void {
+    if (this.ctx.store.connection === 'ready') this.#preview?.rows[kind].delete(id);
     this.changed();
   }
 
@@ -372,6 +437,7 @@ export class StartupListState {
     this.#cancel = () => clearTimeout(timer);
   }
 
+  /** Everything the copy showed goes, as before hello: the machine or the account it answered with is another. */
   #clearPreview(): void {
     if (!this.#preview) return;
     const { store, threads } = this.ctx;
@@ -384,15 +450,48 @@ export class StartupListState {
     this.projectIdentity = undefined;
     this.painted = false;
     this.#shownOpen = null;
+    this.#preview = null;
   }
 
-  discard(): void {
+  /**
+   * Only the parts of the copy still on screen go (`#preview`); what the machine answered stays. The copy's open thread,
+   * its reopen still on the way with the copy's cursor, goes off screen and opens again from the machine alone.
+   */
+  #clearCached(reopen: boolean): void {
+    const preview = this.#preview;
+    if (!preview) return;
+    if (!this.#verified) { this.#clearPreview(); return; }
+    const { store, threads } = this.ctx;
+    if (preview.projects) {
+      projectThreadView.restore(preview.keys);
+      if (preview.folds && store.visible) projectThreadView.resetFolds();
+      store.projects = store.projects.filter(project => !preview.rows.projects.has(project.id));
+    }
+    if (preview.collapsed) store.collapsedProjects = [];
+    if (preview.threads) store.threads = store.threads.filter(row => !preview.rows.threads.has(row.id));
+    // Still on screen: no open since, a fresh thread the user picked included, has replaced it.
+    const open = preview.open, shown = open !== null && open.generation === threads.openGeneration && store.openThread?.id === open.id;
+    // Out of memory too: an open of it would send that page's cursor. On screen, the open on its way with it as a base retires.
+    for (const id of preview.pages) threads.readingThreads.forget(id);
+    if (shown) { threads.invalidateNavigation(false); threads.openThread = null; }
+    const client = this.ctx.client, generation = this.ctx.clientGeneration;
+    if (shown && reopen && client?.state === 'ready') {
+      const current = () => this.ctx.currentClient(client, generation);
+      void this.#landGone(store.automatic(() => store.open(open.id, false, { restored: true })), current).catch(() => undefined);
+    }
+    this.#shownOpen = null;
+  }
+
+  /** `reopen`: a purge while the machine is still here asks it again for the copy's thread on screen; a detach or a refusal does not. */
+  discard(reopen = false): void {
     this.#blocked = true;
     this.scope = undefined;
-    this.history = [];
+    // The archived rows the machine sent stay; those only the copy held go.
+    const cached = this.#preview?.history;
+    this.history = this.#liveHistory ? this.history.filter(row => !cached?.has(row.id)) : [];
     this.#cancel?.();
     this.#cancel = undefined;
-    this.#clearPreview();
+    this.#clearCached(reopen);
     this.#preview = null;
   }
 

@@ -122,7 +122,7 @@
     if (!inShell && narrow.current) mobileScreen = 'chat';
   });
   let waitForMobileNavigation = $state(!inShell && narrow.current);
-  const mobileRecovery = $derived(!inShell && (store.pairingRequired || (!store.startupListPainted && !store.core && store.connection !== 'ready'))
+  const mobileRecovery = $derived(!inShell && (store.pairingRequired || (!store.core && store.connection !== 'ready' && (!store.startupListPainted || store.connection === 'closed' || store.booted)))
     && !workspace.machines.some(machine => machine.store.connection === 'ready'));
   // A fresh phone uses the pairing controls before fetching the conversations navigation.
   // An already paired page or one opened from a link can fetch navigation while it connects.

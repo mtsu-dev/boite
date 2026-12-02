@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import type { Message, Thread } from '@boite/contracts';
 import { MemorySnapshotDb, SNAPSHOT_BYTES, SNAPSHOT_THREADS, SNAPSHOT_TOTAL, ThreadSnapshots, deviceScope, setThreadSnapshots, transcriptKey } from './thread-snapshots';
+import { snapshotPayload } from './store/snapshot-payload';
 import { readEnvironments, removeEnvironment, revokeDeviceKey, revokeEnvironment, upsertEnvironment } from './endpoint-env';
 import { deviceKey } from './device-key';
 import { storeEndpoint } from './endpoint-storage';
@@ -66,6 +67,26 @@ test('a startup list belongs to its credential and core, and forgetting the acti
   expect(await snapshots.writeList('core-a', 'device-a', pending, list, () => true)).toBe(false);
   expect(await snapshots.readList('device-a')).toBeUndefined();
   expect(await snapshots.read('core-a', 't1', 'device-a')).toBeUndefined();
+});
+
+test('forgetting an entry whose token another pairing replaced as the active one purges that token\'s copies, not the new one\'s', async () => {
+  const { snapshots } = setup();
+  setThreadSnapshots(snapshots);
+  const url = 'https://a.example', core = 'core-a';
+  const scope = async (token: string) => {
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([url, token])));
+    return 'token:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  };
+  const [old, fresh] = [await scope('old-key'), await scope('new-key')];
+  const list = { principal: 'session' as const, projects: [], threads: [thread('t1')], collapsed: [], open: 't1' };
+  for (const at of [old, fresh]) expect(await snapshots.writeList(core, at, snapshots.markList(core, at, url), list, () => true)).toBe(true);
+  // The list still names the old key; another window paired the machine anew and opens on the new one.
+  upsertEnvironment({ url, token: 'old-key', paired: true, coreId: core });
+  storeEndpoint({ url, token: 'new-key', paired: true });
+  removeEnvironment(url, 'old-key');
+  await vi.waitFor(async () => expect(await snapshots.readList(old, core)).toBeUndefined(), { timeout: 1000 });
+  expect((await snapshots.readList(fresh, core))?.list).toEqual(list);
+  expect(readEnvironments()).toEqual([]);
 });
 
 test('revoking a credential keeps another account at the same address and blocks pending writes', async () => {
@@ -155,6 +176,14 @@ test('an incognito thread or one with a secret card is never stored, and loses a
   expect(await snapshots.write('core-a', null, secret, null)).toBe(false);
   expect(db.records.size).toBe(0);
   expect(await snapshots.read('core-a', 't1')).toBeUndefined();
+  // Below an incognito conversation: neither written, nor built for the idle write, nor read back from an earlier build's record.
+  const child = thread('child', 'hidden', { incognitoParent: true });
+  expect(await snapshots.write('core-a', null, child, null)).toBe(false);
+  expect(await snapshotPayload(child, undefined, async () => true)).toBeNull();
+  expect(db.records.size).toBe(0);
+  await snapshots.writePrepared('core-a', 'child', snapshots.mark('core-a', 'child'), new TextEncoder().encode(JSON.stringify({ thread: child, after: null })), () => true);
+  expect(await snapshots.read('core-a', 'child')).toBeUndefined();
+  expect(db.records.size).toBe(0);
 });
 
 test('a rejected page built before a purge cannot delete a newer snapshot', async () => {
