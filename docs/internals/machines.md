@@ -370,7 +370,11 @@ the Contacts page says "<mochi> is on <machine>, offline for now"
 that one is connected, else on the window's machine. It makes none while any
 connected owner machine already lists one (`operatorHost`, `lib/operator.ts`).
 A change of the role moves the Contacts mochi to the new Mochis machine by itself,
-before its contact links ([contacts](contacts.md#group-to-group)). Other mochis
+before its contact links ([contacts](contacts.md#group-to-group)). When that
+machine already runs its own, a member's copy is a spare: it hands its contacts
+there, then archives itself, and its owner may archive it sooner from its menu
+([built-in mochis](mochis.md#built-in-mochis)). The Mochis machine's own and a
+group's last one keep Reset only. Other mochis
 made before stay where they are; each one moves from its settings
 ([moving a mochi](mochis.md#moving-a-mochi-to-another-machine)).
 
