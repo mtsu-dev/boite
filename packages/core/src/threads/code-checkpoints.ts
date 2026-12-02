@@ -180,8 +180,10 @@ export class CodeCheckpoints {
       const { checkpoint, threadId } = active;
       const signal = active.afterSignal;
       if (!checkpoint.reason) {
-        // Check the Git authority before launching either promise: revocation can throw synchronously.
-        const scope = checkpoint.git ? gitScope(this.#core, threadId) : undefined;
+        // Check the Git authority before launching either promise: revocation can throw synchronously. A folder
+        // that was no repository keeps its rewind without it, as before Git was read at all.
+        let scope: string | undefined;
+        try { scope = gitScope(this.#core, threadId); } catch (error) { if (checkpoint.git) throw error; }
         // HEAD is read beside the snapshot: the turn is over, nothing of its own moves it any more.
         const [after, head] = await Promise.allSettled([
           this.#cachedSnapshot(threadId, checkpoint.root, signal),
@@ -190,6 +192,10 @@ export class CodeCheckpoints {
         if (after.status === 'rejected') throw after.reason;
         checkpoint.after = after.value;
         signal?.throwIfAborted();
+        // A repository made during the turn (`git init`, then a pull; a clone into the folder) starts from no commit.
+        if (!checkpoint.git && head.status === 'fulfilled' && head.value?.head) {
+          checkpoint.git = { before: { head: '', branch: null, log: 0, ...(head.value.reftable ? { reftable: true as const } : {}) } };
+        }
         if (checkpoint.git) await this.#provenance(threadId, checkpoint, head, signal);
       }
       signal?.throwIfAborted();

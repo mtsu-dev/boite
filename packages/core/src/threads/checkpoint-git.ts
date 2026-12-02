@@ -33,6 +33,8 @@ const OWN_COMMIT = /^(?:commit|commit \(amend\)|commit \(initial\)|revert): /;
 const ORPHAN_COMMIT = /^commit \(initial\): /;
 /** The first entry of a rebase (`rebase`, `rebase -i`, `pull --rebase`): its prefix marks the entries of the same run. */
 const SEQUENCE_START = /^(.+) \(start\): /;
+/** An entry of a rebase run, under its own prefix or, once resumed after a stop (`--continue`, `--skip`), Git's plain one. */
+const REBASE_STEP = /^rebase(?: -i)? \(/;
 /** The last entry of a rebase run: the next entry, a new rebase included, is another operation. */
 const SEQUENCE_END = /^.+ \((?:finish|abort)\): /;
 /** Past this many moves of HEAD in one turn, the whole move counts as Git's. */
@@ -98,7 +100,7 @@ async function spans(core: Core, scope: string, root: string, before: GitHead, a
     if (start !== at || !OID.test(to)) break;
     const last = chained.at(-1);
     const started = SEQUENCE_START.exec(message)?.[1];
-    if (last && sequence && !started && message.startsWith(`${sequence} (`)) last.to = to;
+    if (last && sequence && !started && (message.startsWith(`${sequence} (`) || REBASE_STEP.test(message))) last.to = to;
     else {
       sequence = started;
       chained.push({ from: start, to, own: OWN_COMMIT.test(message) });
@@ -136,7 +138,8 @@ async function fileMoves(before: GitHead, after: ReadHead): Promise<Move[] | und
  * The entries a reftable's HEAD reflog gained between the two heads, read
  * newest first through Git with one entry from before the turn. A reftable
  * entry gives no side before it here: each starts where the older one ended,
- * and the oldest must be the head the turn began on.
+ * and the oldest must be the head the turn began on, or the first entry of
+ * all when the turn began on a branch with no commit.
  */
 async function reftableMoves(core: Core, scope: string, root: string, before: GitHead, after: GitHead): Promise<Move[] | undefined> {
   const count = after.log - before.log;
@@ -147,9 +150,9 @@ async function reftableMoves(core: Core, scope: string, root: string, before: Gi
     const tab = line.indexOf('\t');
     return { oid: tab < 0 ? line : line.slice(0, tab), message: tab < 0 ? '' : line.slice(tab + 1) };
   });
-  if (entries.length !== count + 1 || entries[count]!.oid !== before.head) return undefined;
+  if (before.head ? entries.length !== count + 1 || entries[count]!.oid !== before.head : entries.length !== count) return undefined;
   const moves: Move[] = [];
-  for (let index = count - 1; index >= 0; index -= 1) moves.push({ from: entries[index + 1]!.oid, to: entries[index]!.oid, message: entries[index]!.message });
+  for (let index = count - 1; index >= 0; index -= 1) moves.push({ from: entries[index + 1]?.oid ?? '', to: entries[index]!.oid, message: entries[index]!.message });
   return moves;
 }
 

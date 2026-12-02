@@ -317,8 +317,8 @@ moves older layouts to this one and collects unlinked blobs
 In a repository each manifest also records HEAD and its branch beside both
 snapshots (`threads/checkpoint-git.ts`). When HEAD moved during the turn, even
 back to the same commit, each reflog entry written meanwhile is one move (the
-entries of one rebase, from its `(start)` to its `(finish)` or `(abort)`, make a
-single move; a branch with no commit yet starts from the empty tree), either one of the agent's own commits
+entries of one rebase, from its `(start)` to its `(finish)` or `(abort)`, resumed or not, make a
+single move; a branch with no commit yet, or a folder that became a repository during the turn, starts from the empty tree), either one of the agent's own commits
 (`commit`, `commit (amend)`, `commit (initial)`, `revert`) and other Git
 operations. They are read from `logs/HEAD` by byte offset, or through
 `git log --walk-reflogs` by entry count in a reftable repository, which has no

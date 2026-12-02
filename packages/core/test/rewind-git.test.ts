@@ -226,19 +226,52 @@ test('two rebases in a row are two Git operations, even when the second undoes t
   expect(rewound.files).toEqual({ status: 'unchanged', count: 0, git: { kept: 0, refused: 1, refusedPaths: ['shared.ts'] } });
 });
 
-test('a pull into a repository without a commit yet is kept, the agent\'s new file undone', async () => {
+for (const [when, initInTurn] of [['without a commit yet', false], ['made during the turn', true]] as const) {
+  test(`a pull into a repository ${when} is kept, the agent's new file undone`, async () => {
+    await rm(join(cwd, '.git'), { recursive: true });
+    for (const name of ['app.ts', 'shared.ts', 'gone.ts']) await rm(join(cwd, name));
+    if (!initInTurn) gitIn(cwd, 'init', '--quiet');
+    change = async () => {
+      if (initInTurn) gitIn(cwd, 'init', '--quiet');
+      gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+      await writeFile(join(cwd, 'notes.ts'), 'agent');
+    };
+    const rewound = await client.call('threads.rewind', { threadId, messageId: await run('first pull, then a new file') });
+    expect(await read('shared.ts')).toBe('v2');
+    expect(await read('added.ts')).toBe('new');
+    expect(await exists('notes.ts')).toBe(false);
+    expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 3, refused: 0, refusedPaths: [] } });
+  });
+}
+
+test('the first commit of a reftable repository without a commit yet is the agent\'s and is undone', async () => {
   await rm(join(cwd, '.git'), { recursive: true });
-  for (const name of ['app.ts', 'shared.ts', 'gone.ts']) await rm(join(cwd, name));
-  gitIn(cwd, 'init', '--quiet');
+  gitIn(cwd, 'init', '--quiet', '--ref-format=reftable');
   change = async () => {
-    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
-    await writeFile(join(cwd, 'notes.ts'), 'agent');
+    await writeFile(join(cwd, 'app.ts'), 'agent');
+    gitIn(cwd, 'add', '.');
+    gitIn(cwd, 'commit', '--quiet', '-m', 'first');
   };
-  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('first pull, then a new file') });
-  expect(await read('shared.ts')).toBe('v2');
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('first commit in a reftable') });
+  expect(await read('app.ts')).toBe('initial');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1 });
+});
+
+test('a pull with rebase resumed after a conflict is one Git operation: the agent\'s commit is undone', async () => {
+  change = async () => {
+    await writeFile(join(cwd, 'app.ts'), 'agent commit');
+    await writeFile(join(cwd, 'shared.ts'), 'agent');
+    gitIn(cwd, 'commit', '--quiet', '-am', 'agent');
+    expect(() => gitIn(cwd, 'pull', '--quiet', '--rebase', upstream, 'HEAD')).toThrow();
+    await writeFile(join(cwd, 'shared.ts'), 'resolved');
+    gitIn(cwd, 'add', 'shared.ts');
+    gitIn(cwd, '-c', 'core.editor=true', 'rebase', '--continue');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('commit, then pull with rebase and a conflict') });
+  expect(await read('app.ts')).toBe('initial');
+  expect(await read('shared.ts')).toBe('resolved');
   expect(await read('added.ts')).toBe('new');
-  expect(await exists('notes.ts')).toBe(false);
-  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 3, refused: 0, refusedPaths: [] } });
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 2, refused: 1, refusedPaths: ['shared.ts'] } });
 });
 
 test('a reset that discards an uncommitted edit is undone: the edit comes back, the commits it reset to stay', async () => {
