@@ -269,10 +269,21 @@ export class StartupListState {
       return;
     }
     if (store.openThread?.id !== id && !threads.restoreStartup(id)) return;
-    const generation = threads.openGeneration;
-    if (requested === null) this.#shownOpen = { id, generation };
-    const page = await snapshots.read(machine, id, scope);
-    if (page && current() && this.scope === scope && !live() && store.visible && store.page === 'chat' &&
+    if (requested === null) this.#shownOpen = { id, generation: threads.openGeneration };
+    await this.#restorePage(id, machine, scope, current);
+  }
+
+  /** An explicit tap can replace the automatic restore while its page is still loading. */
+  readSelectedPage(id: string): void {
+    const preview = this.#preview, { store } = this.ctx;
+    if (!preview || this.#verified || this.#summaryScope(id) === undefined || store.openThread?.id !== id || store.openThread.messages.length) return;
+    void this.#restorePage(id, preview.machine, preview.scope, () => this.#preview === preview);
+  }
+
+  async #restorePage(id: string, machine: string, scope: string, current: () => boolean): Promise<void> {
+    const { store, threads } = this.ctx, generation = threads.openGeneration;
+    const page = await threadSnapshots()?.read(machine, id, scope);
+    if (page && current() && this.scope === scope && !this.#verified && this.ctx.client?.state !== 'ready' && store.visible && store.page === 'chat' &&
       threads.openGeneration === generation && store.openThread?.id === id && threads.restoreStartup(id, page.thread)) this.provisionalPage(id, scope);
   }
 

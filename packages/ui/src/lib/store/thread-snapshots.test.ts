@@ -733,6 +733,29 @@ test('a project folded while hello is held stays folded across it', async () => 
   expect(store.isCollapsed(project.id)).toBe(true);
 });
 
+test('selecting a cached row before hello reads its saved transcript', async () => {
+  const { snapshots, backend, endpoint, scope, write, store } = await returning();
+  const threadId = 't-descriptors';
+  const machine = backend.core!.coreId!;
+  const thread = await backend.call('threads.get', { threadId });
+  const key = transcriptKey(threadId, scope);
+  expect(await snapshots.writePrepared(machine, key, snapshots.mark(machine, key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread, after: null })), () => true)).toBe(true);
+  await write({});
+
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.startupListPainted).toBe(true));
+    await store.open(threadId);
+    await vi.waitFor(() => expect(store.openThread?.messages.map(message => message.id)).toEqual(thread.messages.map(message => message.id)));
+  } finally {
+    hello = true;
+    await boot;
+  }
+});
+
 test.each(['said hello', 'before hello', 'transcript only', 'also open as another machine'] as const)('removing the shell machine after its port changed deletes every copy of its core and its key, no other machine\'s (%s)', async (moment) => {
   const { db, snapshots, endpoint, store, backend } = await returning({}, 'http://127.0.0.1:4101');
   const old = 'http://127.0.0.1:4100', core = 'core-fixture';

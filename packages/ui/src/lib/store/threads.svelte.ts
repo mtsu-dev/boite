@@ -321,7 +321,7 @@ export class Threads {
     const preview = this.#preview && this.#preview.generation === this.openGeneration && this.openThread?.id === this.#preview.threadId ? this.#preview : null;
     const generation = this.invalidateNavigation(navigate);
     this.#openTarget = threadId;
-    if (!client || s.connection !== 'ready') { this.loadingThreadId = null; this.#openOffline(threadId, navigate); return; }
+    if (!client || s.connection !== 'ready') { this.#openOffline(threadId, navigate); this.ctx.connection.startup.readSelectedPage(threadId); return; }
     // An answer that lands after the link dropped predates the gap: it does not catch the next connection up.
     const readEpoch = this.ctx.connection.readEpoch;
     const newest = (): boolean => this.ctx.currentNavigation(client, generation);
