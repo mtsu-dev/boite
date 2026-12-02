@@ -7,6 +7,7 @@ import {
   SECRET_MAX_BYTES,
   SECRET_NAME_PATTERN,
   SECRET_TRANSIT_TTL_MS,
+  parseSecretRef,
   type Message,
   type MessagePart,
   type RpcResult,
@@ -237,6 +238,7 @@ export function secretMethods(ctx: FakeContext) {
     },
     'secrets.revoke': async (params) => {
       ctx.thread(params.threadId);
+      if (typeof params.ref !== 'string' || parseSecretRef(params.ref) === null) throw refused('ref: expected secret:<id>', { field: 'ref', expected: 'secret:<id>' });
       const copy = ctx.secretTransits.get(params.ref);
       if (!copy || copy.threadId !== params.threadId) return { revoked: false };
       forget(ctx, params.ref);
