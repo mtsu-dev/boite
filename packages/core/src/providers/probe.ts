@@ -445,6 +445,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
           // A drop, a sign-in or another change while the version was read outdated that list: what is left replaces it.
           if (outdated()) lastList = probedModelsOf(protocol, providerId, accountId);
           unread = unreadNow(); // A sign-in may have left its list meanwhile.
+          // A refresh reads the agent: a list a sign-in left during the wait goes, the one held behind the refresh stays.
+          if (refresh && readModelsOf(protocol, providerId, accountId) !== null) discardProbes(protocol, providerId, accountId);
           startedAtRevision = revision;
           startedAtAccount = accountRevision(params.accountId);
           descriptor = descriptorAt(providerId);

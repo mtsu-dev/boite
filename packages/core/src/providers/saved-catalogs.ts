@@ -65,6 +65,7 @@ export function readSavedCatalog(core: Core, providerId: ProviderId, accountId: 
   try { stored = core.journal.getSetting(keyOf(providerId, accountId)) as Partial<Stored> | null | undefined; }
   catch { return null; }
   if (stored === null || typeof stored !== 'object' || !Array.isArray(stored.models) || !Number.isFinite(stored.probedAt)) return null;
+  if (undeletedBefore(core, providerId, stored.probedAt)) return null;
   const context = savedCatalogContext(core, providerId, accountId);
   if (context === null || stored.context !== context.key) return null;
   const provider = core.providers.require(providerId);
@@ -116,6 +117,13 @@ export function countCatalogDrop(core: Core, providerId: ProviderId): void {
  * list back. Clients hear it at once, before the program is read again, so no
  * look meanwhile answers the old list and no list read since is dropped late.
  */
+/** When each provider's saved lists could not be deleted, per core. */
+const undeleted = new WeakMap<Core, Map<ProviderId, number>>();
+function undeletedBefore(core: Core, providerId: ProviderId, probedAt: number | undefined): boolean {
+  const at = undeleted.get(core)?.get(providerId);
+  return at !== undefined && (probedAt ?? 0) <= at;
+}
+
 export function forgetReleaseCatalogs(core: Core, providerId: ProviderId): void {
   countCatalogDrop(core, providerId);
   forgetProbes({ providerId });
@@ -126,7 +134,13 @@ export function forgetReleaseCatalogs(core: Core, providerId: ProviderId): void 
     const forget = core.journal.db.query('DELETE FROM settings WHERE key GLOB ?');
     forget.run(`${PREFIX}[[]${id},*`);
     forget.run(`${PREFIX}native:[[]${id},*`);
-  } catch (error) { core.log('warn', `dropping the saved ${providerId} model lists: ${logMessageOf(error)}`); }
+  } catch (error) {
+    // Rows read before now answer nothing on this core, until a read replaces them.
+    let at = undeleted.get(core);
+    if (at === undefined) undeleted.set(core, at = new Map());
+    at.set(providerId, Date.now());
+    core.log('warn', `dropping the saved ${providerId} model lists: ${logMessageOf(error)}`);
+  }
   core.bus.emit('providers.catalogsDropped', { providerIds: [providerId] });
 }
 
@@ -148,6 +162,7 @@ export function readNativeList(core: Core, providerId: ProviderId, accountId: Ac
   try { stored = core.journal.getSetting(nativeKeyOf(providerId, accountId)) as Partial<Stored> | null | undefined; }
   catch { return null; }
   if (stored === null || typeof stored !== 'object' || !Array.isArray(stored.models)) return null;
+  if (undeletedBefore(core, providerId, stored.probedAt)) return null;
   const context = savedCatalogContext(core, providerId, accountId);
   return context !== null && stored.context === context.key ? stored.models : null;
 }

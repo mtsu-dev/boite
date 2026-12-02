@@ -18,6 +18,8 @@ import { markBlockedProviders, policyRefusal } from './policy';
  */
 export function announceProviders(ctx: FakeContext, dropped: readonly ProviderId[]): { loaded: ProviderSummary[]; rejected: [] } {
   for (const id of dropped) dropsOf(ctx).set(id, (dropsOf(ctx).get(id) ?? 0) + 1);
+  // The lists read before go too, as the core's probe cache drops them.
+  for (const key of [...ctx.modelCatalogs.keys()]) if (dropped.includes(key.split('::')[0]!)) ctx.modelCatalogs.delete(key);
   const result = { loaded: structuredClone(ctx.providers), rejected: [] as [] };
   ctx.emit('providers.updated', structuredClone(result));
   if (dropped.length > 0) ctx.emit('providers.catalogsDropped', { providerIds: [...dropped] });

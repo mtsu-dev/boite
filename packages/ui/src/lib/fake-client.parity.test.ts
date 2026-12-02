@@ -318,6 +318,17 @@ test('a read under way when its provider is switched off and on again is neither
   expect(published).toEqual([]);
 });
 
+test('a list read before its provider is switched off and on again is read again before a model it named is checked', async () => {
+  const client = await fake();
+  await client.call('providers.probe', { providerId: 'codex', accountId: 'a-codex' });
+  await client.call('providers.setEnabled', { providerId: 'codex', enabled: false });
+  await client.call('providers.setEnabled', { providerId: 'codex', enabled: true });
+  let reads = 0;
+  client.on('providers.probed', (event) => { if (event.accountId === 'a-codex') reads++; });
+  await client.call('threads.create', { projectId: 'p-boite', providerId: 'codex', accountId: 'a-codex', model: 'codex-demo', speed: 'fast' });
+  expect(reads).toBe(1);
+});
+
 test('both OpenCode versions are on by default and only the owner can turn them off', async () => {
   const client = await fake();
   const listed = (await client.call('providers.list', {})).loaded;

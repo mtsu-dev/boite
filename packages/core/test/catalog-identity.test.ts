@@ -290,6 +290,23 @@ test.skipIf(windows)('a list a sign-in leaves while the first look waits on a ve
   expect(reads.get(account.id)).toBe(1);
 }));
 
+test.skipIf(windows)('a refresh that waits on a version reads the agent, not a list a sign-in left meanwhile', () => withAgent(async ({ harness, client, dir, program, reads, ask, seed }) => {
+  writeFileSync(program, '#!/bin/sh\necho 2.0.0\n');
+  profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }];
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Signed in during a refresh' });
+  expect(await ask(account.id)).toEqual(first);
+  writeFileSync(program, `#!/bin/sh\ntouch '${join(dir, 'gated.asked')}'\nwhile [ ! -f '${join(dir, 'gated.open')}' ]; do sleep 0.02; done\necho 2.0.1\n`);
+  touchLater(program);
+  const answer = client.call('providers.probe', { providerId: 'echo', accountId: account.id, refresh: true });
+  await waitFor(() => existsSync(join(dir, 'gated.asked')));
+  // A sign-in to the release still running leaves its list after the refresh dropped the driver's.
+  seed(account.id, [{ id: 'old-release', name: 'Old release', default: true }]);
+  writeFileSync(join(dir, 'gated.open'), '');
+  expect((await answer).models).toEqual(second);
+  expect(await ask(account.id)).toEqual(second);
+  expect(reads.get(account.id)).toBe(2);
+}));
+
 test.skipIf(windows)('a release that becomes the agent while a read waits for its version is read and published', () => withAgent(async ({ harness, client, dir, program, reads, ask, fresh }) => {
   // The first candidate needs a major release the installed one is not yet: the fallback runs.
   const fallback = join(dir, 'fallback');

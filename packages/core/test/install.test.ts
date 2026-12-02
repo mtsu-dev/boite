@@ -883,8 +883,10 @@ describe('managed updates', () => {
     expect(entry).toMatchObject({ current: '1.1.0', latest: '1.1.0', pending: false, state: 'idle' });
   });
 
-  test('a release that landed reads as installed and drops its lists for clients, even when the saved ones cannot be deleted', async () => {
+  test('a release that landed reads as installed and drops its lists, even when the saved ones cannot be deleted', async () => {
     const { client, states } = await behind('/release-2.zip');
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'old-release-model', name: 'Old', default: true }], probedAt: Date.now() - 1 });
     const db = harness.core.journal.db;
     const query = db.query.bind(db);
     db.query = ((sql: string) => {
@@ -897,6 +899,8 @@ describe('managed updates', () => {
       await waitFor(() => states.some((state) => state.state === 'installed' || state.state === 'failed'));
       expect(states.map(state => state.state)).not.toContain('failed');
       await dropped;
+      // The rows left behind answer no look: the old release's list stays gone until a read replaces it.
+      expect(readSavedCatalog(harness.core, 'managed', account.id)).toBeNull();
     } finally {
       db.query = query;
     }
