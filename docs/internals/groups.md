@@ -642,10 +642,15 @@ carries the client to it no more, since a carrier picks the address it dials. A
 mark at one of the machine's addresses also lets go of an entry kept for that
 admission through a member, while one a later admission let in stays: at start
 before its key is sent when that key is held back over plain HTTP, otherwise at
-the first pass once the window has a roster. An entry made through a member
-keeps the admission that member lists, and a ticket asked under an admission
-that member no longer lists when it comes back is not sent. With no route
-left, the machine shows nothing, as a dropped one does. It ends when a new key
+the first pass once the window has a roster. A key saved with no admission, as
+the core a window opens on kept it before admissions were saved there, is held
+back by any mark. Letting go of an entry of one admission leaves the key another
+window saved at that route for a later one. An entry made through a member
+keeps the admission that member lists, a machine the group brings again at an
+address it still holds is held under the new admission, and a ticket asked
+under an admission that member no longer lists when it comes back is not sent.
+With no route left, even while its probes still run, the machine shows nothing,
+as a dropped one does. It ends when a new key
 is issued for the address: a pairing made by hand, a link the owner said yes
 to, or the machine admitted again, which a member lists under a later
 admission. A mark also ends ten minutes after it was made (`DROPPED_HOLD_MS`)

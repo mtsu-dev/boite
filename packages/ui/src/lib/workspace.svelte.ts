@@ -86,6 +86,15 @@ export function listedName(machine: Machine): string {
  */
 export type MachineHealth = 'ready' | 'connecting' | 'offline' | 'lost';
 
+/** What says a machine is the group's, for letting go of its saved key: the admission keeps a later one another window saved. */
+function broughtOf(coreId: string, machine: Machine): { coreId: string; groupId?: string; epoch?: number } {
+  return {
+    coreId,
+    ...(machine.groupId === undefined ? {} : { groupId: machine.groupId }),
+    ...(machine.epoch === undefined ? {} : { epoch: machine.epoch })
+  };
+}
+
 export function machineHealth(machine: Machine, primary: Store): MachineHealth {
   const s = machine.store;
   if (s.connection === 'ready') return 'ready';
@@ -527,6 +536,12 @@ export class Workspace {
       delete existing.epoch;
       forgetGroupOf(existing.id);
     }
+    // Brought again by the group under a later admission: the entry it reused is held under that one, or a mark
+    // of the admission it replaced would let it go.
+    if (existing && endpoint.ticket !== undefined && endpoint.coreId !== undefined) {
+      if (endpoint.groupId !== undefined) existing.groupId = endpoint.groupId;
+      if (endpoint.epoch !== undefined) existing.epoch = endpoint.epoch;
+    }
     this.#rememberConnected(machine, endpoint, label, host);
     if (!quiet) this.error = null;
     return true;
@@ -624,7 +639,7 @@ export class Workspace {
     machine.store.detach();
     this.machines = this.machines.filter((m) => m !== machine);
     if (machine.coreId === undefined) removeEnvironment(id);
-    else removeBrought(id, { coreId: machine.coreId, ...(machine.groupId === undefined ? {} : { groupId: machine.groupId }) }, dropped ? machine.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
+    else removeBrought(id, broughtOf(machine.coreId, machine), dropped ? machine.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
     if (this.active === machine.store) await this.select(store);
   }
 
@@ -640,7 +655,7 @@ export class Workspace {
     const next = byHand();
     if (next && next.url !== id) await store.switchEnvironment(next.url);
     const was = this.machines.find((m) => m.store === store);
-    const brought = was?.coreId === undefined ? undefined : { coreId: was.coreId, ...(was.groupId === undefined ? {} : { groupId: was.groupId }) };
+    const brought = was?.coreId === undefined ? undefined : broughtOf(was.coreId, was);
     await store.forgetEnvironment(id, brought, dropped ? was?.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
     // Nothing to fall back on: the window shows a machine paired by hand that is still connected, if there is one.
     const other = store.connection === 'ready' ? undefined : this.machines.find((m) => m.store !== store && m.coreId === undefined && m.store.connection === 'ready');

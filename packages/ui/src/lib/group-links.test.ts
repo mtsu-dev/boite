@@ -957,6 +957,24 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(added.map((entry) => entry.endpoint)).toEqual([{ url: RELAY, token: '', ticket: 'ticket-for-http://10.0.0.1:1', coreId: 'b', groupId: 'grp', epoch: 2 }]);
   }));
 
+  it('shows nothing once a mark another window wrote at its own address leaves it no route while its probes run', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT])]) });
+    const { workspace: ws, added } = workspace([a]);
+    const { reach, started } = racing({ direct: [300, null], relay: [1500, null] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(links.states).toEqual({ b: 'connecting' });
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(3000);
+    // The probes under way ran out, spending nothing, and the machine is not shown as one out of reach.
+    expect(started()).toEqual(['direct', 'relay']);
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+    expect(added).toEqual([]);
+    expect(links.states).toEqual({});
+  }));
+
   it.each([
     ['its own address answers at 1.5 s', 1500, null, 'http://100.64.0.2:1', 1500],
     ['the carrying member answers at 1.25 s', null, 50, RELAY, 1250]
@@ -1096,8 +1114,15 @@ describe('a member whose own addresses are slow to answer', () => {
     const entry = (epoch: number) => ({ url: groupRelayUrl(anchor.url, pc), label: 'PC', token: 'key', paired: true, coreId: pc, groupId: 'grp', epoch });
     const links = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!, core(pc, [DIRECT], 2)]) });
     expect(await links.vet([entry(1)], [anchor])).toEqual([]);
+    // A key saved with no admission, the core a window opens on as older versions kept it, is held back by any mark.
+    const { epoch: _unknown, ...bare } = entry(1);
+    expect(await links.vet([bare], [anchor])).toEqual([]);
     // One the later admission let in stands.
     expect(await links.vet([entry(2)], [anchor])).toEqual([entry(2)]);
+    // Another window saved that later key at the same route meanwhile: letting go of the older one leaves it.
+    rememberSession({ url: entry(2).url, token: '', ticket: 't', coreId: pc, groupId: 'grp', epoch: 2 }, 'key-2');
+    expect(await links.vet([entry(1)], [anchor])).toEqual([]);
+    expect(readEnvironments().find((saved) => saved.url === entry(2).url)).toMatchObject({ token: 'key-2', epoch: 2 });
   });
 
   it('spends the device key only on the route that won', () => race(async () => {

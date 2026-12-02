@@ -386,16 +386,34 @@ test('a stored core the group brought is still one when the list has no entry le
   a.localCore = false;
   a.endpointUrl = 'http://10.0.0.8:1';
   // Another window dropped the saved entry; this key, from an earlier ticket, stayed as the core the window opens on.
-  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'earlier', paired: true, coreId: 'c', groupId: 'grp' });
+  // The list is written first: a list never written would be seeded from that core, admission and all.
   upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'earlier', paired: true, coreId: 'c', groupId: 'grp', epoch: 2 });
   const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
   vi.spyOn(a, 'boot').mockResolvedValue();
   vi.spyOn(w, 'add').mockResolvedValue(true);
   await w.boot();
   // Asked about before its key is sent, and listed as the group's, so the group can drop it.
-  expect(vet.mock.calls[0]![0].map((env) => [env.url, env.coreId])).toEqual([['http://10.0.0.8:1', 'c']]);
-  expect(w.machines[0]).toMatchObject({ id: 'http://10.0.0.8:1', coreId: 'c', groupId: 'grp' });
-  expect(endpoints.readEnvironments().find((env) => env.url === 'http://10.0.0.8:1')).toMatchObject({ coreId: 'c', groupId: 'grp' });
+  // With the admission it was given for: a mark of that admission holds it back, one of an earlier admission does not.
+  expect(vet.mock.calls[0]![0].map((env) => [env.url, env.coreId, env.epoch])).toEqual([['http://10.0.0.8:1', 'c', 2]]);
+  expect(w.machines[0]).toMatchObject({ id: 'http://10.0.0.8:1', coreId: 'c', groupId: 'grp', epoch: 2 });
+  expect(endpoints.readEnvironments().find((env) => env.url === 'http://10.0.0.8:1')).toMatchObject({ coreId: 'c', groupId: 'grp', epoch: 2 });
+});
+
+test('a machine the group brings again under a later admission is held under that admission', async () => {
+  const { w } = await setup();
+  const pc = 'f'.repeat(64);
+  const url = `http://10.0.0.1:1/group/relay/${pc}`;
+  // Still listed from its first admission, its connection lost: the group's new ticket reaches it at the same route.
+  const held = new Store();
+  held.connection = 'closed';
+  w.machines = [...w.machines, { id: url, label: 'PC', store: held, coreId: pc, groupId: 'grp', epoch: 1 }];
+  vi.spyOn(Store.prototype, 'connectEndpoint').mockImplementation(async function (this: Store) {
+    this.connection = 'ready';
+  });
+  expect(await w.add({ url, token: '', ticket: 't', coreId: pc, groupId: 'grp', epoch: 2 }, 'PC', true)).toBe(true);
+  // A mark of the first admission then lets it be.
+  expect(w.machines.find((machine) => machine.id === url)).toMatchObject({ coreId: pc, groupId: 'grp', epoch: 2 });
 });
 
 test('a window whose machine the group dropped falls back on a machine paired by hand, never on the address it dropped', async () => {

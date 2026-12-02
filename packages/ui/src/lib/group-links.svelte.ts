@@ -253,17 +253,22 @@ export class GroupLinks {
       // A machine reached through a member stands while the group lists it: the member, not the address, is what the key went through.
       const relayed = parseGroupRelayUrl(entry.url) !== null;
       // Through a member, the admission the key was for must not be marked at an address of its own: the member may dial that one.
+      // A key saved with no admission may be for any: every mark holds it back.
       const stands = voices.every((voice) => {
         const core = voice.cores.find((listed) => listed.coreId === entry.coreId);
         return core !== undefined && (relayed
-          ? core.addresses.every((address) => this.#open(address, entry.epoch ?? Number.MAX_SAFE_INTEGER))
+          ? core.addresses.every((address) => this.#open(address, entry.epoch ?? 0))
           : usableAddresses(core.addresses, this.#secure()).includes(entry.url));
       });
       // Forgotten only while it is still the group's entry: the owner may have paired that machine by hand meanwhile.
       // No longer listed, the machine was dropped and its address is marked; listed elsewhere, it only moved.
       const delisted = voices.some((voice) => !voice.cores.some((listed) => listed.coreId === entry.coreId));
       if (!stands && entry.coreId !== undefined) {
-        removeBrought(entry.url, { coreId: entry.coreId, ...(entry.groupId === undefined ? {} : { groupId: entry.groupId }) }, delisted ? entry.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
+        removeBrought(entry.url, {
+          coreId: entry.coreId,
+          ...(entry.groupId === undefined ? {} : { groupId: entry.groupId }),
+          ...(entry.epoch === undefined ? {} : { epoch: entry.epoch })
+        }, delisted ? entry.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
       }
       return stands;
     });
@@ -442,7 +447,7 @@ export class GroupLinks {
         // addresses: it goes, its key was for that admission. One a later admission let in stays.
         for (const held of [...this.workspace.machines]) {
           if (held.coreId !== core.coreId || held.groupId !== group.id || addresses.includes(held.id)) continue;
-          if (this.#marked(core, held.epoch ?? Number.MAX_SAFE_INTEGER)) await this.#drop(held, false);
+          if (this.#marked(core, held.epoch ?? 0)) await this.#drop(held, false);
         }
         // A member whose roster lists an admission dropped at one of its addresses carries nothing new: the address it
         // dials may be that very one. A route where an entry still sits stands, its admission having passed the line above.
@@ -852,7 +857,8 @@ export class GroupLinks {
       if (settled) this.#failures.delete(coreId);
       else if (!moved && !unreached) this.#failures.set(coreId, Math.min((this.#failures.get(coreId) ?? 0) + 1, 16));
       if (unreached) this.#wake(coreId);
-      if (state === null) delete this.states[coreId];
+      // A member left with no route while this ran, a mark another window wrote say, is shown as nothing, as a dropped one is.
+      if (state === null || !this.#routes.has(coreId)) delete this.states[coreId];
       else this.states[coreId] = state;
       // The addresses changed under the attempt: the member is reached where they stand now, without
       // the minute's wait. Once a minute at most, or rosters made to flip would have tickets asked for without end.

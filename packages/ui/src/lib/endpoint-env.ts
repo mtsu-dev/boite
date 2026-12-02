@@ -205,10 +205,12 @@ export function removeEnvironment(url: string, token?: string): StoredEnvironmen
  * the group brought: paired by hand since, in this window or another, the
  * entry is the owner's and stays. `dropped` says the group dropped the
  * machine, and which admission of it: its address is then marked for every
- * window. Without it the machine only moved, and nothing is marked.
+ * window. Without it the machine only moved, and nothing is marked. With
+ * `machine.epoch`, a key another window saved there for a later admission
+ * of that machine is not the one let go of, and stays.
  */
-export function removeBrought(url: string, machine: { coreId: string; groupId?: string }, dropped?: number): StoredEnvironment[] {
-  const { coreId, groupId } = machine;
+export function removeBrought(url: string, machine: { coreId: string; groupId?: string; epoch?: number }, dropped?: number): StoredEnvironment[] {
+  const { coreId, groupId, epoch } = machine;
   // The machine is marked whatever is saved for this address: another window may hold it under another one.
   if (dropped !== undefined && groupId !== undefined) setMark(memberKey(groupId, coreId), dropped);
   const saved = readEnvironments().find((env) => env.url === withoutTrailingSlashes(url));
@@ -217,6 +219,8 @@ export function removeBrought(url: string, machine: { coreId: string; groupId?: 
   // that was only tried, is not one to touch: a key the owner holds for whoever really sits there stays.
   const mine = saved?.coreId === coreId || (stored?.url === withoutTrailingSlashes(url) && stored.coreId === coreId);
   if (!mine || (saved !== undefined && saved.coreId !== coreId)) return readEnvironments();
+  const later = (entry: { epoch?: number } | null | undefined): boolean => epoch !== undefined && entry?.epoch !== undefined && entry.epoch > epoch;
+  if (later(saved ?? (stored?.url === withoutTrailingSlashes(url) ? stored : undefined))) return readEnvironments();
   if (dropped === undefined) return removeEnvironment(url, saved?.token);
   // The address is marked first: a key another window left for that machine, in the list or as the core
   // it opens on, is not read again either.

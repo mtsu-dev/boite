@@ -117,7 +117,11 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   const kept = readStoredEndpoint();
   // The stored core counts as an entry even when the list no longer has one for it: its marks travel with it.
   const saved = kept?.coreId !== undefined && !readEnvironments().some((e) => e.url === kept.url)
-    ? [...readEnvironments(), { url: kept.url, label: '', token: kept.token, paired: true, coreId: kept.coreId, ...(kept.groupId === undefined ? {} : { groupId: kept.groupId }) }]
+    ? [...readEnvironments(), {
+      url: kept.url, label: '', token: kept.token, paired: true, coreId: kept.coreId,
+      ...(kept.groupId === undefined ? {} : { groupId: kept.groupId }),
+      ...(kept.epoch === undefined ? {} : { epoch: kept.epoch })
+    }]
     : readEnvironments();
   const stored = kept?.url;
   const gated = [linkedCore(), stored].filter((url): url is string => typeof url === 'string' && saved.some((e) => e.url === url && holdsBack(e)));
@@ -163,7 +167,8 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
       ...primaryEndpoint, paired: primaryEndpoint.paired ?? false, label: workspace.machines[0]!.label,
       ...(typedName(workspace.machines[0]!, readEnvironments().find((e) => e.url === primaryEndpoint.url) ?? was) ? { named: true as const } : {}),
       ...(was?.coreId === undefined ? {} : { coreId: was.coreId }),
-      ...(was?.groupId === undefined ? {} : { groupId: was.groupId })
+      ...(was?.groupId === undefined ? {} : { groupId: was.groupId }),
+      ...(was?.coreId === undefined || was.epoch === undefined ? {} : { epoch: was.epoch })
     });
   }
   const others = readEnvironments().filter((e) => e.url !== store.endpointUrl);

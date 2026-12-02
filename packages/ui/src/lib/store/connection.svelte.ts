@@ -669,7 +669,7 @@ export class Connection {
    * `brought` is the machine of a group it was: its entry goes only while it
    * is still that one, not once it was paired by hand.
    */
-  async forgetEnvironment(url: string, brought?: { coreId: string; groupId?: string }, dropped?: number): Promise<void> {
+  async forgetEnvironment(url: string, brought?: { coreId: string; groupId?: string; epoch?: number }, dropped?: number): Promise<void> {
     this.environments = brought === undefined ? removeEnvironment(url) : removeBrought(url, brought, dropped);
     if (this.endpointUrl === url) await this.ctx.store.useLocalCore(url);
   }
