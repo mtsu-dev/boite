@@ -128,7 +128,12 @@ only: the inviter keeps no address for it). Two things keep it current
   the desk checked the signature and seal. The link it holds stays; the next
   dial goes to the new origin. An origin it would not dial is ignored and the
   rest of the sync stands. An older inviter sends no `origin` and an older
-  invitee ignores it.
+  invitee ignores it. The invitee keeps the last origin announced
+  (`announced`, never shown) and acts only on another one: a host that
+  still names the origin the owner repaired away does not bring it back.
+- An inviter whose origins change with nothing else to tell (a new tailnet
+  name, Funnel up or down) compares them at each flush (every 30 s) with the
+  ones each linked guest last heard, and syncs those guests again.
 - A link already broken carries nothing: the inviter cannot reach its guest.
   The owner then gives the new origin with `contacts.update { coreId, url }`,
   checked like the join checks `invite.url` (http or https origin, plain HTTP

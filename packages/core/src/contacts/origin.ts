@@ -19,10 +19,12 @@ export async function hostOrigin(store: { selfUrl: (share: boolean, fresh?: bool
 }
 
 /**
- * The origin a guest dials from now on, of what its host announced, or
- * undefined to keep `current`. It stays on the same road: a guest that dials
- * Funnel (https) takes the host's Funnel origin, any other its tailnet one. An
- * origin this core would not dial is ignored: the rest of the sync stands.
+ * The origin its host announced for a guest that dials `current`, or undefined
+ * when it named none. It stays on the same road: a guest that dials Funnel
+ * (https) takes the host's Funnel origin, any other its tailnet one. An origin
+ * this core would not dial is ignored: the rest of the sync stands. The store
+ * takes it only when it differs from the last one announced, so the owner's
+ * repair holds until the host names yet another origin.
  */
 export function announcedOrigin(current: string | undefined, raw: unknown): string | undefined {
   if (current === undefined || !raw || typeof raw !== 'object') return undefined;
@@ -31,7 +33,7 @@ export function announcedOrigin(current: string | undefined, raw: unknown): stri
   if (wanted === undefined) return undefined;
   let url: string;
   try { url = contactUrl(wanted, 'sync.origin'); } catch { return undefined; }
-  return url === current ? undefined : url;
+  return url;
 }
 
 /** A host keeps no origin for its guest: only the guest can be told where its host answers. */

@@ -64,6 +64,8 @@ export interface StoredContact extends Omit<Contact, 'link'> {
   box: string;
   /** Bumped by every grant change; cleared once the contact heard this one. */
   syncPending?: number;
+  /** A guest's: the origin its host last announced, so a repeat of it never undoes the owner's repair (`origin.ts`). */
+  announced?: string;
 }
 export class ContactStore implements LinkedContacts {
   readonly tailscale: TailscaleClient;
@@ -108,6 +110,10 @@ export class ContactStore implements LinkedContacts {
   /** What `wantsTailnet` last told the group's listener. */
   #listening: boolean | null = null;
   #ticks = 0;
+  /** Every this many ticks, what waits to be told to a contact is offered again. Tests shorten it. */
+  flushEvery = FLUSH_TICKS;
+  /** The origins each guest of this core last heard on its link (`origin.ts`): another one now is told at the next flush. */
+  readonly #originTold = new Map<string, string>();
   /** Open invitations at the last tick: one that expires tells the clients. */
   #openSeen = 0;
   #started = false;
@@ -319,7 +325,7 @@ export class ContactStore implements LinkedContacts {
   }
 
   view(contact: StoredContact): Contact {
-    const { publicKey: _key, box: _box, syncPending: _sync, ...shown } = contact;
+    const { publicKey: _key, box: _box, syncPending: _sync, announced: _announced, ...shown } = contact;
     return { ...shown, link: this.#linkState(contact) };
   }
 
@@ -435,7 +441,7 @@ export class ContactStore implements LinkedContacts {
     const hosts = this.#core.coordination.card().coreId < coreId;
     const before = this.find(coreId)?.role;
     const contact = this.#mutate(coreId, entry => {
-      if (hosts) { entry.role = 'host'; delete entry.url; } else if (url !== undefined) { entry.role = 'guest'; entry.url = url; }
+      if (hosts) { entry.role = 'host'; delete entry.url; delete entry.announced; } else if (url !== undefined) { entry.role = 'guest'; entry.url = url; delete entry.announced; }
     });
     if (contact.role !== before) this.unlink(coreId);
     this.relisten();
@@ -472,7 +478,8 @@ export class ContactStore implements LinkedContacts {
       if (url !== undefined && entry.role !== 'guest') throw dialsThisCore();
       if (name !== undefined) entry.name = name;
       if (params.trusted !== undefined) entry.trusted = params.trusted;
-      if (url !== undefined) entry.url = url;
+      // The host may still announce the origin that failed: only another one replaces the owner's.
+      if (url !== undefined) { entry.announced ??= before.url; entry.url = url; }
     });
     // A link held at the same origin stays; any other is dialed again now, its failures' wait forgotten.
     if (url !== undefined && (url !== before.url || this.links.dialing(contact.coreId) !== 'connected')) {
@@ -650,10 +657,12 @@ export class ContactStore implements LinkedContacts {
       if (capabilities.groupLink === 1) this.groupLink.sweep(true);
     }
     // Only this core's host says where it answers: the link it keeps holds, the next dial goes there.
-    const moved = contact?.role === 'guest' ? announcedOrigin(contact.url, (payload as { origin?: unknown }).origin) : undefined;
-    if (moved !== undefined) {
-      this.#mutate(coreId, entry => { if (entry.role === 'guest') entry.url = moved; });
-      this.#core.log('info', `contacts: ${contact!.name} now answers at ${moved}`, { source: 'contacts' });
+    // An origin it announced already is no news: the owner may have repaired it since.
+    const announced = contact?.role === 'guest' ? announcedOrigin(contact.url, (payload as { origin?: unknown }).origin) : undefined;
+    if (announced !== undefined && announced !== contact!.announced) {
+      const moved = announced !== contact!.url;
+      this.#mutate(coreId, entry => { if (entry.role !== 'guest') return; entry.announced = announced; entry.url = announced; });
+      if (moved) this.#core.log('info', `contacts: ${contact!.name} now answers at ${announced}`, { source: 'contacts' });
     }
     return { ok: true };
   }
@@ -666,6 +675,22 @@ export class ContactStore implements LinkedContacts {
   /** Every contact hears this core's sync again: its Contacts bot came, went or changed. */
   announce(): void {
     for (const contact of this.list()) {
+      this.#mutate(contact.coreId, entry => { entry.syncPending = (entry.syncPending ?? 0) + 1; });
+      this.flush(contact.coreId);
+    }
+  }
+
+  /**
+   * A host whose origins changed with no other news (a new tailnet name, Funnel
+   * up or down) tells each linked guest that heard others: read from the
+   * minute-old tailnet answer, at the flush's pace.
+   */
+  async #retellOrigin(contacts: StoredContact[]): Promise<void> {
+    const told = contacts.filter(contact => contact.role === 'host' && this.#originTold.has(contact.coreId) && this.linked(contact.coreId));
+    if (told.length === 0) return;
+    const now = JSON.stringify(await hostOrigin(this));
+    for (const contact of told) {
+      if (this.#originTold.get(contact.coreId) === now || !this.find(contact.coreId)) continue;
       this.#mutate(contact.coreId, entry => { entry.syncPending = (entry.syncPending ?? 0) + 1; });
       this.flush(contact.coreId);
     }
@@ -693,8 +718,10 @@ export class ContactStore implements LinkedContacts {
       const own = bot ? { bot: { threadId: bot.threadId, title: this.#core.journal.getThread(bot.threadId)?.title.slice(0, 200) || bot.name } } : {};
       // A host tells its guest where it answers now (`origin.ts`): a guest dials the URL of its invitation otherwise.
       const origin = contact.role === 'host' ? { origin: await hostOrigin(this) } : {};
-      try { await this.#core.coordination.request(peer(), 'contact.sync', { offers: contactOffers(this.#core, contact), capabilities: { sharedProjects: 1, humanLetters: 1, contactsBot: 1, groupLink: 1, guestSeat: 1 }, ...own, ...origin, ...(groupFace(this.#core) ? { group: groupFace(this.#core) } : {}) }); }
-      catch (error) { if (!(error instanceof PeerRefusal)) throw error; }
+      try {
+        await this.#core.coordination.request(peer(), 'contact.sync', { offers: contactOffers(this.#core, contact), capabilities: { sharedProjects: 1, humanLetters: 1, contactsBot: 1, groupLink: 1, guestSeat: 1 }, ...own, ...origin, ...(groupFace(this.#core) ? { group: groupFace(this.#core) } : {}) });
+        if (origin.origin) this.#originTold.set(coreId, JSON.stringify(origin.origin));
+      } catch (error) { if (!(error instanceof PeerRefusal)) throw error; }
       if (this.find(coreId)?.syncPending === version) this.#mutate(coreId, entry => { delete entry.syncPending; });
     }
     await this.requests.tell(coreId, peer, () => this.#closed);
@@ -744,7 +771,7 @@ export class ContactStore implements LinkedContacts {
   heard(data: ContactSocketData['contact'], ping = false): void { this.links.heard(data, ping); }
   detach(data: ContactSocketData['contact']): void { this.links.detach(data); }
   dial(contact: StoredContact): void { this.links.dial(contact); }
-  unlink(coreId: string): void { this.links.unlink(coreId); }
+  unlink(coreId: string): void { this.#originTold.delete(coreId); this.links.unlink(coreId); }
   get started(): boolean { return this.#started; }
   seen(coreId: string): void { this.#mutate(coreId, entry => { entry.lastSeenAt = Date.now(); entry.syncPending = (entry.syncPending ?? 0) + 1; }); }
   background(job: Promise<unknown>): void { this.#background(job); }
@@ -790,9 +817,10 @@ export class ContactStore implements LinkedContacts {
     this.#ticks += 1;
     this.links.beat();
     for (const contact of contacts) if (contact.role === 'guest' && this.links.due(contact.coreId)) this.dial(contact);
-    if (this.#ticks % FLUSH_TICKS === 0) {
+    if (this.#ticks % this.flushEvery === 0) {
       this.requests.expire();
       for (const contact of contacts) this.flush(contact.coreId);
+      this.#background(this.#retellOrigin(contacts));
       this.members.push();
       this.groupLink.sweep();
       this.hostAsks.retry();

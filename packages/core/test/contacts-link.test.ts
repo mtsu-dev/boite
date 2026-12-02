@@ -231,6 +231,41 @@ test('a host that answers at another origin tells its guest on the link, which d
   await host.core.coordination.check(guestId);
 }, 20_000);
 
+test('a host whose origin changed with nothing else to tell says so at the next flush', async () => {
+  const { host, guest, hostId, guestId } = await linked();
+  await duplex(guest, hostId);
+  await waitFor(() => host.core.contacts.find(guestId)?.syncPending === undefined);
+  const renamed = badNetwork(host.url);
+  networks.push(renamed);
+  // No grant, no bot, no announce: only the flush's own pace, shortened here.
+  host.core.contacts.flushEvery = 2;
+  host.core.contacts.selfUrl = async () => renamed.url;
+  await waitFor(() => guest.core.contacts.find(hostId)?.url === renamed.url, 8000);
+}, 20_000);
+
+test('the owner\'s repair holds when the host repeats the origin it announced before, and yields to a new one', async () => {
+  const { host, guest, hostId, guestId, network, guestClient } = await linked();
+  await duplex(guest, hostId);
+  await waitFor(() => host.core.contacts.find(guestId)?.syncPending === undefined);
+  const moved = badNetwork(host.url);
+  networks.push(moved);
+  network.down = true;
+  network.cut();
+  await waitFor(() => !host.core.contacts.linked(guestId));
+  await guestClient.call('contacts.update', { coreId: hostId, url: moved.url });
+  await duplex(guest, hostId);
+  // The host still names the old origin: the sync after the repair must not bring it back.
+  host.core.contacts.announce();
+  await waitFor(() => host.core.contacts.find(guestId)?.syncPending === undefined);
+  expect(guest.core.contacts.find(hostId)?.url).toBe(moved.url);
+  // An origin it never announced before is news again.
+  const renamed = badNetwork(host.url);
+  networks.push(renamed);
+  host.core.contacts.selfUrl = async () => renamed.url;
+  host.core.contacts.announce();
+  await waitFor(() => guest.core.contacts.find(hostId)?.url === renamed.url);
+}, 20_000);
+
 test('the owner gives a guest its host\'s new origin: the link is dialed there at once; a host keeps none, and a bad origin is refused', async () => {
   const { host, guest, hostId, guestId, network, hostClient, guestClient } = await linked();
   await duplex(guest, hostId);
