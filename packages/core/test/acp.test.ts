@@ -1773,6 +1773,21 @@ describe('acp driver', () => {
     expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, window: 200, pending: true });
   });
 
+  test('a compaction a turn ends while the thread is on another account shows once the thread takes that session back', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[usage]');
+    const { finished } = await startTurn(client, threadId, '[usage] [child-usage] [compact-quiet]', 20000);
+    await waitFor(() => fakeLog().includes('child-measured'));
+    const { accountId, sessionId } = harness!.core.threads.require(threadId);
+    harness!.core.journal.putAccount({ ...harness!.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
+    await client.call('threads.update', { threadId, accountId: 'second-account' });
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
+    expect(harness!.core.journal.getThread(threadId)?.context).toBeNull();
+    const back = await client.call('threads.update', { threadId, accountId, requireSavedSession: true });
+    expect(back).toMatchObject({ sessionId, context: { tokens: 0, window: 200, pending: true } });
+  });
+
   test('a subagent session\'s reading does not fill the thread\'s pending meter', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
     expect((await (await startTurn(client, threadId, '[compact-quiet]', 20000)).finished).status).toBe('done');

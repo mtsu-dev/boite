@@ -25,6 +25,7 @@ import { plannedFileReference } from '../attachments.ts';
 import { switchGapFits, type TailAnchor } from '../continuation.ts';
 import type { Core } from '../core.ts';
 import { compactionTail } from './background-compact.ts';
+import { nextContext } from './agent-state.ts';
 
 /** The journal setting holding a thread's saved sessions, erased with the thread (`Journal.deleteThreads`). */
 const ACCOUNT_SESSIONS_PREFIX = 'account-sessions:';
@@ -92,6 +93,23 @@ export class AccountSessions {
   stillOn(thread: ThreadSummary, count: number): boolean {
     const left = this.#left.get(thread.id) ?? [];
     return left.length === count || (thread.sessionId !== null && left[count] === thread.sessionId);
+  }
+
+  /**
+   * A turn of `thread`'s account `accountId`, begun before the thread had
+   * changed account `count` times, read `use` on `model` after the thread
+   * left its session: the meter saved with that session moves, so a switch
+   * back shows it. Nothing moves once the session is no longer saved.
+   */
+  noteLeft(threadId: ThreadId, accountId: AccountId, count: number, model: string | null, use: Omit<ContextUse, 'at'>): void {
+    const sessionId = this.#left.get(threadId)?.[count];
+    const stored = this.#read(threadId);
+    const saved = stored.saved[accountId];
+    if (!sessionId || saved?.sessionId !== sessionId) return;
+    const context = nextContext(saved.context, saved.model !== undefined && saved.model !== model ? { ...use, window: null } : use);
+    if (context === undefined) return;
+    stored.saved[accountId] = { ...saved, context };
+    this.#write(threadId, stored);
   }
 
   constructor(core: Core) { this.#core = core; }
