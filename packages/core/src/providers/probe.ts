@@ -340,14 +340,17 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       throw invalidParams('model must be a non-empty string when given', { field: 'model', expected: 'a non-empty string' });
     }
     const lane = JSON.stringify([providerId, accountId]);
-    const key = JSON.stringify([providerId, accountId, model ?? null, behind ? 'behind' : refresh === true]);
+    // A read an update from Boite outdated is refused: a request made since joins none of them and reads behind it.
+    const release = releaseDropsOf(core, providerId);
+    const keyOf = (forModel: string | null, kind: boolean | 'behind') => JSON.stringify([providerId, accountId, forModel, kind, release]);
+    const key = keyOf(model ?? null, behind ? 'behind' : refresh === true);
     const due = () => Date.now() >= (nextReadAt.get(lane) ?? 0) || changedSinceRead(providerId, accountId, lane);
     if (!refresh && model === undefined) {
       const cached = cachedCatalog(providerId, accountId, lane);
       if (cached !== null) {
         // A stale list answers immediately while one background refresh reads the new one.
         // So does a list read under another program or configuration than stands now.
-        const refreshing = pending.has(JSON.stringify([providerId, accountId, null, true])) || pending.has(JSON.stringify([providerId, accountId, null, 'behind']));
+        const refreshing = pending.has(keyOf(null, true)) || pending.has(keyOf(null, 'behind'));
         if (!refreshing && due()) void read({ providerId, accountId, refresh: true }, true).catch(() => undefined);
         return Promise.resolve(cached);
       }
@@ -355,7 +358,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const existing = pending.get(key);
     if (existing) return existing;
     // A refresh asked while a look's refresh waits or reads joins it, and makes sure it reads.
-    const behindRead = refresh && !behind && model === undefined ? pending.get(JSON.stringify([providerId, accountId, null, 'behind'])) : undefined;
+    const behindRead = refresh && !behind && model === undefined ? pending.get(keyOf(null, 'behind')) : undefined;
     if (behindRead) {
       asked.add(lane);
       return behindRead;
@@ -411,6 +414,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       const isCurrent = () => releaseDropsOf(core, providerId) === releaseAt
         && ((revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount) || sameSetup());
       const outdated = () => !isCurrent();
+      // What an outdated read left with the driver is the old release's: the read behind it in the lane starts the agent again.
+      const forgetReleased = () => { if (releaseDropsOf(core, providerId) !== releaseAt) discardProbes(protocol, providerId, accountId); };
       let identity: string | null = null;
       // A request for one model that reads the agent after a change, before it
       // or while it answered, reads its whole list: that read stands for the
@@ -461,7 +466,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         }
       };
       return attempt(false).then(({ result, partial }) => {
-        if (!isCurrent()) return result;
+        if (!isCurrent()) { forgetReleased(); return result; }
         const completePiList = protocol === 'pi' && !partial;
         // A request for one model after a change read the agent's whole list: it stands for the read a look would start.
         const readAfterChange = (heldForModel !== undefined || wholeList) && readModelsOf(protocol, providerId, accountId) !== null;
@@ -477,6 +482,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         }
         return result;
       }, (error) => {
+        forgetReleased();
         if ((model === undefined || heldForModel !== undefined || wholeList) && isCurrent()) {
           nextReadAt.set(lane, Date.now() + RETRY_CATALOG_MS);
           failed.add(lane);

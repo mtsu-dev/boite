@@ -781,6 +781,24 @@ test('a read under way when an update from Boite drops its lists is neither publ
   expect(readSavedCatalog(harness.core, 'echo', account.id)).toBeNull();
 }));
 
+test('a look asked once an update from Boite dropped the lists reads the new release, not the read it outdated', () => withAgent(async ({ harness, client, reads, ask, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Look after an update' });
+  const open = hold();
+  const outdated = ask(account.id).catch(error => String(error));
+  await waitFor(() => reads.get(account.id) === 1);
+  forgetReleaseCatalogs(harness.core, 'echo');
+  harness.core.bus.emit('providers.updated', harness.core.providers.list());
+  harness.core.bus.emit('providers.catalogsDropped', { providerIds: ['echo'] });
+  // A second client asks once it heard the drop, while the old read still runs.
+  const after = ask(account.id).catch(error => String(error));
+  await settle();
+  open();
+  expect(await outdated).toMatch(/changed during discovery/);
+  // Neither joined to the old read nor answered what it left with the driver.
+  expect(await after).toEqual(second);
+  expect(reads.get(account.id)).toBe(2);
+}));
+
 test('a local agent added re-reads every descriptor: only its own lists drop, and a read under way is published', async () => {
   let reads = 0;
   let gate: Promise<void> | null = null;
