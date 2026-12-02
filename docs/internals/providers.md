@@ -1339,7 +1339,11 @@ refresh runs behind it. A thread's warm Codex or ACP host answers discovery
 only under the stamp it recorded when it started (`TurnContext.readCatalogIdentity`,
 read before the program is resolved): one started before an update still runs the old
 release, so every read after the update starts a disposable agent until the
-host is replaced. pi drops its own list as soon as its `models.json` changes;
+host is replaced. An idle ACP host under another stamp is replaced before the
+thread's next turn, never during one, and the new process loads the session:
+the old one would refuse a model the picker now lists. A command an earlier
+turn left running keeps it. Codex sends the model with every `turn/start` and
+keeps its host. pi drops its own list as soon as its `models.json` changes;
 the last list answered still answers looks while the read behind it runs, and
 after that read fails until a read succeeds, but model checks do not
 accept it meanwhile. A request for one model (its effort scale) after a change

@@ -49,6 +49,8 @@ async function withAgent(run: (agent: Agent) => Promise<void>): Promise<void> {
   chmodSync(program, 0o755);
   const reads = new Map<string, number>();
   const kept = new Map<string, ModelInfo[]>();
+  // Models whose effort scale was read with the list kept, as ACP's model probe keeps them.
+  const efforts = new Set<string>();
   let gate: Promise<void> | null = null;
   let failing = false;
   let action: (() => void) | null = null;
@@ -56,8 +58,10 @@ async function withAgent(run: (agent: Agent) => Promise<void>): Promise<void> {
     ...getDriver('echo'),
     probe: async (ctx) => {
       // What the driver keeps answers without starting the agent, as ACP's does.
+      // A request for one model not read yet starts the agent, as OpenCode's does.
       const held = kept.get(ctx.accountId);
-      if (held !== undefined) return { models: held, probedAt: Date.now() };
+      const effort = `${ctx.accountId}::${ctx.model ?? ''}`;
+      if (held !== undefined && (ctx.model === undefined || efforts.has(effort))) return { models: held, probedAt: Date.now() };
       const count = (reads.get(ctx.accountId) ?? 0) + 1;
       reads.set(ctx.accountId, count);
       action?.();
@@ -65,11 +69,13 @@ async function withAgent(run: (agent: Agent) => Promise<void>): Promise<void> {
       if (failing) throw new Error('the agent did not start');
       const models = count === 1 ? first : second;
       kept.set(ctx.accountId, models);
+      if (ctx.model !== undefined) efforts.add(effort);
       return { models, probedAt: Date.now() };
     },
     probedModels: (_providerId, accountId) => kept.get(accountId) ?? null,
     forgetProbes: (filter) => {
       for (const accountId of [...kept.keys()]) if (filter?.accountId === undefined || filter.accountId === accountId) kept.delete(accountId);
+      for (const effort of [...efforts]) if (filter?.accountId === undefined || effort.startsWith(`${filter.accountId}::`)) efforts.delete(effort);
     },
   });
   const harness = await startTestCore();
@@ -315,6 +321,22 @@ test('a request for one model after the agent changed reads the agent, not what 
   for (let i = 0; i < 3; i++) expect(await ask(account.id)).toEqual(second);
   await settle();
   expect(reads.get(account.id)).toBe(2);
+}));
+
+test('a request for one model whose read the agent changed under reads it again and stands for the read the change calls for', () => withAgent(async ({ client, program, reads, ask, during }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Changed during an effort read' });
+  expect(await ask(account.id)).toEqual(first);
+  during(() => {
+    during(null);
+    writeFileSync(program, '#!/bin/sh\necho 2.0.0 # updated while the agent answered\n');
+    touchLater(program);
+  });
+  const answer = await client.call('providers.probe', { providerId: 'echo', accountId: account.id, model: first[0]!.id });
+  expect(answer.models).toEqual(second);
+  expect(reads.get(account.id)).toBe(3);
+  for (let i = 0; i < 3; i++) expect(await ask(account.id)).toEqual(second);
+  await settle();
+  expect(reads.get(account.id)).toBe(3);
 }));
 
 test('a refresh asked while the read a look started after a change runs joins that read', () => withAgent(async ({ client, program, reads, ask, hold }) => {

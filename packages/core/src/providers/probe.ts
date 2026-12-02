@@ -376,6 +376,10 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         && proxyRevision === proxyAt && accountRevision(params.accountId) === startedAtAccount;
       const outdated = () => !isCurrent() && !sameSetup();
       let identity: string | null = null;
+      // A request for one model that reads the agent after a change, before it
+      // or while it answered, reads its whole list: that read stands for the
+      // refresh the change calls for. pi reads only part of its list then.
+      let wholeList = heldForModel !== undefined && protocol !== 'pi';
       // A read whose program or configuration moved while the agent answered
       // is dropped and read once more, from a new process. A second move drops
       // that read too and fails like any read: the list held behind it stays,
@@ -397,13 +401,14 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         const moved = startedWith === null ? undefined : () => identityOf(providerId, accountId) !== startedWith;
         try {
           return await probeProvider(core, params.providerId, params.accountId, isCurrent, cleanups, natives, params.model,
-            { moved, wholeList: heldForModel !== undefined && protocol !== 'pi', ...(startedWith === null ? {} : { identity: startedWith }) });
+            { moved, wholeList, ...(startedWith === null ? {} : { identity: startedWith }) });
         } catch (error) {
           // A driver may notice the change first and fail in its own words (pi's models.json).
           if (!(error instanceof CatalogMoved) && moved?.() !== true) throw error;
           // A read the account or the descriptors outdated meanwhile touches neither what replaced it nor the agent again.
           if (outdated()) throw refused('the provider or account changed during discovery; refresh models');
           discardProbes(protocol, providerId, accountId);
+          if (model !== undefined && protocol !== 'pi') wholeList = true;
           if (retry) {
             identity = identityOf(providerId, accountId);
             throw refused('the agent or its model configuration changed twice during discovery; refresh models');
@@ -418,7 +423,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         if (!isCurrent()) return result;
         const completePiList = protocol === 'pi' && !partial;
         // A request for one model after a change read the agent's whole list: it stands for the read a look would start.
-        const readAfterChange = heldForModel !== undefined && readModelsOf(protocol, providerId, accountId) !== null;
+        const readAfterChange = (heldForModel !== undefined || wholeList) && readModelsOf(protocol, providerId, accountId) !== null;
         if (refresh || completePiList || readAfterChange) settleRefresh(providerId, accountId);
         if (model === undefined || completePiList || readAfterChange) {
           answered.set(lane, result.probedAt);
@@ -431,7 +436,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         }
         return result;
       }, (error) => {
-        if ((model === undefined || heldForModel !== undefined) && isCurrent()) {
+        if ((model === undefined || heldForModel !== undefined || wholeList) && isCurrent()) {
           nextReadAt.set(lane, Date.now() + RETRY_CATALOG_MS);
           failed.add(lane);
           remember(lane, identity);

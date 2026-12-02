@@ -17,6 +17,7 @@ import { toolOutputText } from '../src/drivers/acp/turn.ts';
 import { sessionNotificationOf } from '../src/drivers/acp/updates.ts';
 import { stderrLines } from '../src/drivers/lines.ts';
 import { forgetProbes, getDriver, setDriver } from '../src/drivers/index.ts';
+import { profileFor } from '../src/providers/resolve.ts';
 import { withVacantCheckout } from '../src/checkout-removal.ts';
 import * as threadCwd from '../src/threads/cwd.ts';
 import { CAPACITY_CONTINUE_PROMPT, CAPACITY_RETRY, STOP_DEADLINE } from '../src/threads/turn-attempts.ts';
@@ -1164,6 +1165,27 @@ test('ACP takes an effort change while its prompt runs, as the same config optio
   expect(fakeLog().split('session/prompt').length - 1).toBe(1);
   await client.call('turns.stop', { threadId });
   await waitFor(() => harness!.core.journal.getTurn(turn.id)?.status === 'stopped');
+});
+
+test('ACP replaces an idle warm process before the next turn once its agent changed outside Boite', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+  // What the agent reads its models from: an edit or an update may add a model the running process does not know.
+  const models = join(harness!.dataDir, 'agent-models');
+  mkdirSync(models);
+  const provider = harness!.core.providers.require('acp-fake');
+  provider.modelSources = [{ variable: 'ACP_FAKE_MODELS', path: 'models.json' }];
+  profileFor(provider)!.env = { ...profileFor(provider)!.env, ACP_FAKE_MODELS: models };
+  await (await startTurn(client, threadId, 'Before the change')).finished;
+  await (await startTurn(client, threadId, 'Nothing changed')).finished;
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(1);
+  writeFileSync(join(models, 'models.json'), '{"models":["fake-new"]}');
+  await (await startTurn(client, threadId, 'After the change')).finished;
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(2);
+  // The new process carries on the same conversation.
+  expect(fakeLog()).toContain('loaded:');
+  expect(fakeLog().split('new:').length - 1).toBe(1);
+  await (await startTurn(client, threadId, 'Nothing changed since')).finished;
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(2);
 });
 
 test('ACP reads as waiting for the provider once its prompt is out, not as starting', async () => {

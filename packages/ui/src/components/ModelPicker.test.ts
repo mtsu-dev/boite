@@ -215,6 +215,31 @@ test('reopening the picker within five minutes asks the core without forcing a r
   expect(calls).toEqual([{ providerId: 'claude', accountId: 'a-claude-main' }]);
 });
 
+test('the open picker reads an account once it is signed in elsewhere', async () => {
+  const calls: { providerId: string; accountId: string }[] = [];
+  const original = FakeClient.prototype.call;
+  vi.spyOn(FakeClient.prototype, 'call').mockImplementation(async function (this: FakeClient, method, params) {
+    if (method === 'providers.probe') calls.push(params as { providerId: string; accountId: string });
+    return original.call(this, method, params) as never;
+  });
+  const client = await mountAt('landing');
+  // Not signed in: the picker asks nothing of it.
+  const [providerId, accountId] = ['claude', 'a-claude-side'];
+  const thread = await client.call('threads.create', { projectId: 'p-boite', providerId, accountId, title: 'Picker over a sign-in' });
+  await waitFor(() => store.threads.some((entry) => entry.id === thread.id));
+  await store.open(thread.id);
+  await waitFor(() => store.openThread?.id === thread.id);
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(calls.filter((call) => call.accountId === accountId)).toEqual([]);
+  // Signed in from another window while the picker stays open.
+  await client.call('accounts.login', { accountId });
+  await client.call('accounts.loginInput', { accountId, text: 'code' } as never);
+  await waitFor(() => store.accountOf(accountId)?.status === 'ok');
+  await waitFor(() => calls.some((call) => call.accountId === accountId));
+});
+
 test('opening the picker on the favorites asks the core about each of their agents it already listed', async () => {
   await mountAt('landing');
   await store.probeModels('claude', 'a-claude-main');
