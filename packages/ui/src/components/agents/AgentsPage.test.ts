@@ -420,3 +420,56 @@ test.for([
     document.body.innerHTML = '';
   }
 });
+
+test('on a phone, back from Settings opened during a reconnect, the mochi shown again is read again', async ({ ready }) => {
+  let page: ReturnType<typeof mount> | null = null;
+  const origMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: query.includes('max-width: 720px'), media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  try {
+    const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+    const view = AgentsView.of(store);
+    await view.refresh();
+    const mira = view.snapshot!.profiles.find(p => p.name === 'Mira')!;
+    store.showAgents();
+    page = mount(AgentsPage, { target: document.body, props: { store } });
+    flushSync();
+    document.querySelector<HTMLButtonElement>(`[data-testid="agent-entry-${mira.id}"]`)!.click();
+    flushSync();
+    await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
+    await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+    const threadId = store.openThread!.id;
+    document.querySelector<HTMLButtonElement>('.agent-mobile-back')!.click();
+    flushSync();
+    const rawCall = client.call.bind(client);
+    let answerReread: (() => void) | null = null;
+    let reads = 0;
+    vi.spyOn(client, 'call').mockImplementation(((method: string, params: { threadId?: string }) => {
+      if (method === 'threads.get' && params?.threadId === threadId && reads++ === 0) {
+        return rawCall(method as never, params as never).then(answer => new Promise(resolve => { answerReread = () => resolve(answer); }));
+      }
+      return rawCall(method as never, params as never);
+    }) as typeof client.call);
+    client.drop();
+    await client.restore();
+    await vi.waitFor(() => expect(answerReread).not.toBeNull());
+    // Settings open while the mochi's conversation is read again: that read no longer counts.
+    unmount(page); page = null;
+    store.showSettings();
+    answerReread!();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(store.caughtUp).toBe(false);
+    store.showAgents();
+    page = mount(AgentsPage, { target: document.body, props: { store } });
+    flushSync();
+    await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+    expect(reads).toBe(2);
+    expect(store.openThread?.id).toBe(threadId);
+  } finally {
+    if (page) unmount(page);
+    window.matchMedia = origMatchMedia;
+    document.body.innerHTML = '';
+  }
+});

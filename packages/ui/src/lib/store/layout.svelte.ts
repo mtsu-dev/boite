@@ -174,10 +174,8 @@ export class Layout {
   showChat(): void {
     this.ctx.threads.invalidateNavigation();
     this.page = 'chat';
+    if (this.#readAgain('chat')) return;
     const open = this.ctx.threads.openThread;
-    const s = this.ctx.store;
-    // A reread given up on the way (Settings opened during a reconnect) leaves a copy that may predate the gap: it is read now.
-    if (open && !open.agentSessionId && !open.teamId && s.connection === 'ready' && !s.caughtUp) { void s.open(open.id); return; }
     if (!open?.agentSessionId && !open?.teamId) return;
     const back = this.ctx.threads.lastChatThreadId;
     const row = back ? this.ctx.threads.threads.find(t => t.id === back && !t.archived) : undefined;
@@ -196,6 +194,19 @@ export class Layout {
     if (agentId) this.agentsTarget = { agentId, request: (this.agentsTarget?.request ?? 0) + 1, ...(pane ? { pane } : {}) };
     this.page = 'agents';
     this.sidebarOpen = false;
+    if (!agentId) this.#readAgain('agents');
+  }
+
+  /**
+   * A reread given up on the way (another page opened during a reconnect)
+   * leaves the conversation this page shows again a copy that may predate the
+   * gap: it is read again. True when this page's conversation is being read.
+   */
+  #readAgain(page: 'chat' | 'agents'): boolean {
+    const open = this.ctx.threads.openThread, s = this.ctx.store;
+    if (!open || this.ctx.threads.pageOf(open) !== page || s.connection !== 'ready' || s.caughtUp) return false;
+    void s.open(open.id, false);
+    return true;
   }
 
   /** The Contacts page: one contact, or with none the way to add one. An experiment too: with it off, nothing leads there. */
