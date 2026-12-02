@@ -1901,6 +1901,50 @@ same command on a prebuilt `--bundle` measures 51.3 MiB at minute 0, then 45.3
 to 47.2 MiB from minute 1 to 9 (46.8 at minute 9), 28 to 68 messages held and
 140 to 146 MiB private in the renderer.
 
+## Script text at launch
+
+Chrome keeps the text of every script a page ran, for V8 to compile lazy
+functions from (Blink's `parkable_strings`), and JavaScriptCore does the same.
+A string holding only Latin-1 takes one byte a character; one character past
+U+00FF (a curly quote, an arrow, `…`) makes the whole string two bytes a
+character. Before this, six chunks a cold start loads (the boot, the
+conversations, the settings, the right panel, the terminal and the English
+catalogue) each held a few such characters, in strings, patterns and a
+library's tables: 5.43 MiB of the 6.03 MiB of script text the page kept.
+
+`one-byte-scripts.ts` sets Rolldown's `charset: 'ascii'` on the app and on each
+worker bundle, so the bundler writes those characters as `\u` escapes: the
+same values in strings, templates, identifiers and patterns (a pattern's
+`.source` shows the escape, and no code reads one with such a character).
+What the bundler cannot escape, the text of a tagged template like
+`String.raw`, fails the build with the file and the character. The Latin-1
+letters of the French catalogue are escaped too, which grows the raw bundle
+0.4 % (30 KB) and the Brotli bundle 0.02 % (349 bytes).
+
+`bun bench/ui-script-memory.ts --bundle <dir> --runs 1 [--phone | --android <serial>]`,
+2026-12-02, base `2c6644ec8` and the same commit with this change, one run of
+each bundle in turn: six pairs on Linux x64 in chrome-headless-shell, five on
+an Android 16 emulator (x86_64, 2.4 GB) in Chrome 133 with low-end mode on,
+where each phase is a fresh page measured 25 s after it loads (the bench says
+why). Script text is what the page fetched, at the width the engine stores
+it; parkable is Blink's own count; private is the renderer's Private_Clean +
+Private_Dirty, median:
+
+| Where | Phase | Script text, MiB | Parkable strings, MiB | Renderer private, MiB |
+| --- | --- | ---: | ---: | ---: |
+| Desktop 1280x860 | cold | 6.03, then 3.32 | 5.85, then 3.13 | 82.54, then 80.07 |
+| Desktop 1280x860 | conversation open | 6.03, then 3.32 | 5.85, then 3.13 | 87.87, then 84.63 |
+| Phone 390x844, low-end mode | cold | 6.06, then 3.35 | 5.89, then 3.17 | 80.30, then 78.73 |
+| Phone 390x844, low-end mode | conversation open | 6.06, then 3.35 | 5.89, then 3.17 | 86.27, then 84.33 |
+| Android Chrome, low-end mode | cold | 3.47, then 1.85 | 3.42, then 1.79 | 59.20, then 55.12 |
+| Android Chrome, low-end mode | conversation open | 3.48, then 1.84 | 3.42, then 1.79 | 57.02, then 56.18 |
+
+A few runs of either build put the headless renderer near 40 MiB private
+instead of 80, so the medians sit among the 80 MiB runs. The French
+catalogue, the math renderer, the code highlighting and Markdown workers and
+the terminal's WebGL addon held 0.95 MiB more such text, loaded when used, now
+one byte a character too. Not measured in WebView2 or WKWebView.
+
 ## Browser tools and review bundle size
 
 Measured on Windows with Bun 1.4.2 on 2026-10-02, using `bun run build:ui`
@@ -2423,6 +2467,7 @@ BOITE_BENCH_HARNESS=1 bun run bench/harness-startup.ts --ab-titles   # first wor
 bun run bench/continuation.ts 100 1024 25 1100            # history a fresh session carries: messages, tool KiB, files, file KiB
 bun run bench/queue-admission.ts 1024 16                  # one scheduler pass over held child turns: turns, teams
 bun bench/ui-heap.ts --machines --load 4 --tick 25 --switch 0 --minutes 9   # heap, DOM and private bytes of a page left open on busy agents
+bun bench/ui-script-memory.ts --runs 5 --phone            # script text a cold start and an open conversation keep; --android <serial> on a device
 bun bench/process-log-replay.ts <logs directory>          # process records a log directory holds, and what this store writes of them
 bun run bench/checkpoint-store.ts --source <checkpoints>  # store passes and retention on a copy: bytes, inodes, 20 rewinds
 bun bench/pr-review-context.ts [commit ...]               # bytes of each pull request file page, from real commits, no network
