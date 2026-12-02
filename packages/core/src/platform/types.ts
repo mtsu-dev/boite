@@ -186,6 +186,12 @@ export interface ProcessPlatform {
     versionRefusal?: (reportFd: number, exitCode: number, stderr: string) => 'os' | 'osd' | null;
     /** A refusal from this component left the value undelivered and the next route avoids it: run the use again once. */
     retryOn?: 'os' | 'osd';
+    /**
+     * The recipient starts behind a gate that prints this word and the thread it
+     * landed in (empty on the host) as its first stdout line, then waits for `go`
+     * on stdin (linux-secret-pipe.ts). Stdin gets the go and the value only for a thread.
+     */
+    gate?: string;
   };
   serverUpdates?: ServerUpdatePlatform;
   /** Mounts of other processes still on the data directory moved aside or deleted; Linux only (`linux-mounts.ts`). */

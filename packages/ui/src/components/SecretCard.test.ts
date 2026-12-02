@@ -138,6 +138,21 @@ test('a key sent once keeps the one-use receipt, and Settings lists only what a 
   expect(document.body.innerHTML).not.toContain(SECRET);
 });
 
+test('a core older than lifetimes gets a card with no choice that says one use', async () => {
+  const { outcome, client } = await asked({ missing: ['secrets.held'] });
+  const sent: unknown[] = [];
+  const call = client.call.bind(client);
+  client.call = ((method: string, params: unknown) => { if (method === 'secrets.answer') sent.push(params); return call(method as never, params as never); }) as typeof client.call;
+  expect(document.querySelector('[data-testid=secret-lifetime]')).toBeNull();
+  expect(query('[data-testid=secret-transit]').textContent).toContain('10 minutes');
+  type(SECRET);
+  click('[data-testid=secret-save]');
+  expect(await outcome).toMatchObject({ outcome: 'saved', lifetime: 'once' });
+  expect(sent).toEqual([expect.not.objectContaining({ lifetime: expect.anything() })]);
+  await settle();
+  expect(query('[data-testid=secret-outcome]').textContent).toBe('OPENAI_API_KEY sent for one use');
+});
+
 test('typing, pasting and Escape in the field reach no window or document listener', async () => {
   const { store } = await asked();
   const heard: string[] = [];

@@ -28,7 +28,9 @@
 
   /** What is typed, held only until Save sends it. */
   let value = $state('');
-  let lifetime = $state<SecretLifetime>(SECRET_DEFAULT_LIFETIME);
+  let picked = $state<SecretLifetime>(SECRET_DEFAULT_LIFETIME);
+  /** A core older than lifetimes spends a key on its first use whatever is sent: its card offers no choice and says so. */
+  const lifetime = $derived<SecretLifetime>(store.secretLifetimes ? picked : 'once');
   let busy = $state(false);
   let error = $state<string | null>(null);
   /** Whether this connection may carry a value (`secrets.list`); null until it answers. */
@@ -85,7 +87,7 @@
     if (!open || plain || busy || value.length === 0 || !client) return;
     busy = true;
     error = null;
-    const sending = client.call('secrets.answer', { threadId, requestId: part.requestId, value, lifetime });
+    const sending = client.call('secrets.answer', { threadId, requestId: part.requestId, value, ...(store.secretLifetimes ? { lifetime } : {}) });
     value = '';
     try {
       await sending;
@@ -180,12 +182,14 @@
     {#if error}
       <p class="error note" role="alert" data-testid="secret-error">{error}</p>
     {/if}
-    <div class="segmented lifetime" role="group" aria-label={s.lifetimeLabel} data-testid="secret-lifetime">
-      {#each SECRET_LIFETIMES as step (step)}
-        <button type="button" class:on={lifetime === step} aria-pressed={lifetime === step} data-testid="secret-lifetime-{step}" disabled={busy}
-          onmousedown={keepFocus} onclick={() => (lifetime = step)}><span class="ui-label">{s.lifetimes[step]}</span></button>
-      {/each}
-    </div>
+    {#if store.secretLifetimes}
+      <div class="segmented lifetime" role="group" aria-label={s.lifetimeLabel} data-testid="secret-lifetime">
+        {#each SECRET_LIFETIMES as step (step)}
+          <button type="button" class:on={lifetime === step} aria-pressed={lifetime === step} data-testid="secret-lifetime-{step}" disabled={busy}
+            onmousedown={keepFocus} onclick={() => (picked = step)}><span class="ui-label">{s.lifetimes[step]}</span></button>
+        {/each}
+      </div>
+    {/if}
     <div class="actions">
       <p class="muted note" data-testid="secret-transit">{s.lifetimeNotes[lifetime]}</p>
       <button type="button" class="ghost" data-testid="secret-decline" disabled={busy} onmousedown={keepFocus} onclick={decline}

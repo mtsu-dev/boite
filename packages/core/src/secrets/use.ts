@@ -27,9 +27,10 @@ export class SecretLauncherVersionRefusal extends RpcFailure {
 /**
  * Set by a use at the moment the value leaves the core: the write starts, the
  * command is spawned with it, or stdin gets it. A refusal before then leaves a
- * single-use ref unspent.
+ * single-use ref unspent. `live` runs right before that moment and throws when
+ * the ref was revoked or expired during the checks and launches before it.
  */
-export interface SecretDelivery { delivered: boolean }
+export interface SecretDelivery { delivered: boolean; live?: () => void }
 
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);
@@ -121,6 +122,7 @@ export async function writeSecret(core: Core, threadId: ThreadId, cwd: string, u
     const secret = quoted = envValue(value);
     // The mode applies only to a new file: an existing one readable by others is narrowed too.
     if (process.platform !== 'win32') fchmodSync(fd, 0o600);
+    delivery?.live?.();
     ftruncateSync(fd, 0);
     if (delivery) delivery.delivered = true;
     let offset = 0;
@@ -133,6 +135,39 @@ export async function writeSecret(core: Core, threadId: ThreadId, cwd: string, u
     closeSync(fd);
     quoted?.fill(0);
   }
+}
+
+/** The first line of a stream, up to 4 KB, and a stream of everything after it. */
+async function firstLine(stream: ReadableStream<Uint8Array>): Promise<{ line: string | null; rest: ReadableStream<Uint8Array> }> {
+  const reader = stream.getReader();
+  let head = new Uint8Array(0);
+  let line: string | null = null;
+  for (;;) {
+    const newline = head.indexOf(10);
+    if (newline >= 0) {
+      line = new TextDecoder().decode(head.subarray(0, newline));
+      head = head.subarray(newline + 1);
+      break;
+    }
+    if (head.length > 4096) break;
+    const { done, value } = await reader.read();
+    if (done) break;
+    const next = new Uint8Array(head.length + value.length);
+    next.set(head);
+    next.set(value, head.length);
+    head = next;
+  }
+  let pending: Uint8Array | null = head.length > 0 ? head : null;
+  const rest = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (pending) { controller.enqueue(pending); pending = null; return; }
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel(reason) { return reader.cancel(reason); },
+  });
+  return { line, rest };
 }
 
 /** Reads a stream whole up to the cap, dropping the rest so the child never blocks on a full pipe. */
@@ -207,6 +242,7 @@ export async function execSecret(
   if (use.action === 'run' && value !== undefined) env[use.as!] = new TextDecoder().decode(value);
   let spawned;
   try {
+    if (use.action === 'run' && value !== undefined) delivery?.live?.();
     spawned = core.procs.spawnPiped(threadId, command, args, { cwd: use.cwd, env, agentRoot: false, extraPipes: recipient?.versionRefusal ? 1 : 0 });
     if (use.action === 'run' && value !== undefined && delivery) delivery.delivered = true;
   } finally { if (use.action === 'run') delete env[use.as!]; }
@@ -217,16 +253,35 @@ export async function execSecret(
   const reportFd = recipient?.versionRefusal ? spawned.proc.stdio[3] : null;
   let retry = false;
   try {
+    const stderrRead = capped(spawned.proc.stderr);
+    let stdoutStream: ReadableStream<Uint8Array> = spawned.proc.stdout;
+    // Behind a gate, nothing goes on stdin before the recipient says where it landed.
+    let gate: 'open' | 'host' | 'unstarted' = 'open';
+    if (recipient?.gate) {
+      const first = await firstLine(spawned.proc.stdout);
+      stdoutStream = first.rest;
+      const word = `${recipient.gate} `;
+      const landed = first.line?.startsWith(word) ? first.line.slice(word.length) : null;
+      gate = landed === null ? 'unstarted' : landed.length > 0 ? 'open' : 'host';
+    }
+    // A ref revoked or expired while the launcher started keeps its value.
+    let stale: unknown;
+    if (gate === 'open' && use.action === 'pipe' && value !== undefined) {
+      try { delivery?.live?.(); } catch (error) { stale = error; }
+    }
     const stdin = spawned.proc.stdin;
     let inputError: unknown;
     try {
-      if (use.action === 'pipe' && value !== undefined) {
-        if (delivery) delivery.delivered = true;
-        stdin.write(value);
+      if (gate === 'open' && stale === undefined) {
+        if (recipient?.gate) stdin.write('go\n');
+        if (use.action === 'pipe' && value !== undefined) {
+          if (delivery) delivery.delivered = true;
+          stdin.write(value);
+        }
       }
       await stdin.end();
     } catch (error) { inputError = error; }
-    const [stdout, stderr, exitCode] = await Promise.all([capped(spawned.proc.stdout), capped(spawned.proc.stderr), spawned.exited]);
+    const [stdout, stderr, exitCode] = await Promise.all([capped(stdoutStream), stderrRead, spawned.exited]);
     const decoder = new TextDecoder();
     const rawStderr = decoder.decode(stderr.bytes);
     const result = {
@@ -243,6 +298,15 @@ export async function execSecret(
       if (retried || refusal !== recipient?.retryOn) throw new SecretLauncherVersionRefusal(refusal, result.stderr);
       retry = true;
     } else {
+      if (stale !== undefined) throw stale;
+      if (gate === 'host') {
+        throw refused(`cwd: BoiteOS would run this recipient on the host, outside the conversation's sandbox, since ${use.cwd} is in no BoiteOS project; add the project (os project add) and retry. The ref was not used`, { field: 'cwd', expected: 'a folder BoiteOS maps to this conversation\'s thread' });
+      }
+      if (gate === 'unstarted') {
+        const why = timedOut ? 'timed out' : exitCode === null ? 'was stopped' : `exited with code ${exitCode}`;
+        const said = result.stderr.trim();
+        throw refused(`command: the recipient never started (its launcher ${why}${said ? `: ${said}` : ''}); the ref was not used`, { field: 'command', expected: 'a program the conversation can run' });
+      }
       if (inputError !== undefined) throw inputError;
       return result;
     }

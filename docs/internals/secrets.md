@@ -38,7 +38,9 @@ Names are uppercase letters, digits and `_`, starting with a letter, at most
 Every fresh request opens a card. `secrets.answer` carries a `lifetime`
 (`SecretLifetime` in `packages/contracts/src/secrets.ts`); the card offers all
 four and starts on `hour`. An answer without one, from an older client, is
-`once`; an unknown value is refused naming the field.
+`once`; an unknown value is refused naming the field. A client learns that
+its core keeps lifetimes from `secrets.held` answering; on an older core the
+card shows no picker and says one use.
 
 | Lifetime | Uses | Turn | Deadline |
 | --- | --- | --- | --- |
@@ -53,7 +55,8 @@ recipient: after the env file is truncated for a `write`, after the process
 spawned for a `run`, before the first byte is written to standard input for a
 `pipe`. A refusal before that point (a path or cwd outside the conversation's
 folder, a program that does not exist, a launcher refusal) leaves the ref as
-it was. A `once` ref cannot serve two operations at once, nor a second
+it was. Right before that point the ref is checked again, so a revoke or an
+expiry during the git checks or a slow launch keeps the value from leaving. A `once` ref cannot serve two operations at once, nor a second
 recipient after a failed `pipe` retry.
 
 Every value is wiped at its deadline, when a turn-bound ref's turn ends, on
@@ -122,7 +125,15 @@ paired devices can read pending metadata and answer cards, with the encrypted
 link requirement enforced by the real core.
 
 On a BoiteOS host, a pipe recipient runs through the checkout's registered
-route. An `os` launcher that does not know the delivery report flag
+route. Every BoiteOS pipe recipient starts behind a small `/bin/sh` gate: it
+refuses a program that is not there, prints `boite-secret-pipe <thread>` (the
+BoiteOS thread it landed in, empty on the host) and waits for `go` on stdin
+before it execs the recipient. The core writes `go` and the value only after a
+thread name: a launch osd sends to the host (`agents.outside_projects host`)
+or one that never starts gets nothing, ends, and leaves the ref unspent. The
+gate's line never reaches the result.
+
+An `os` launcher that does not know the delivery report flag
 (`os agent exec: usage: ...`) is detected once per core: the pipe falls back to
 plain `os agent exec -- /bin/sh -c 'exec "$@"'` from the recipient's
 directory, so the route still maps to the thread, and later pipes take that

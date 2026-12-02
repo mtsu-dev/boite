@@ -14,6 +14,8 @@ export class Requests {
   pendingSecrets = $state<SecretRequest[]>([]);
   /** The keys conversations hold on this machine (`secrets.held`): a card's receipt and Settings draw them. Never a value. */
   heldSecrets = $state<SecretHeld[]>([]);
+  /** The core keeps a key for the lifetime a card picks; an older one spends it on its first use, so its cards offer no choice. */
+  secretLifetimes = $state(false);
   pendingPermissions = $state<PermissionRequest[]>([]);
   /**
    * Kept after the answer so a resolved card still shows what was asked. Only
@@ -156,12 +158,13 @@ export class Requests {
     clearTimeout(this.#secretExpiry);
     this.pendingSecrets = [];
     this.heldSecrets = [];
+    this.secretLifetimes = false;
   }
 
-  /** A core older than lifetimes holds nothing past one use: an empty list. */
-  readHeldSecrets(client: Client): Promise<SecretHeld[]> {
+  /** Null from a core older than lifetimes, which holds nothing past one use. */
+  readHeldSecrets(client: Client): Promise<SecretHeld[] | null> {
     return client.call('secrets.held', {}).then(result => result.held, (error: unknown) => {
-      if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) return [];
+      if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) return null;
       throw error;
     });
   }
@@ -169,6 +172,7 @@ export class Requests {
   /** `secret.held` carries one conversation's whole list. */
   mergeHeldSecrets(threadId: ThreadId, held: SecretHeld[]): void {
     this.heldSecrets = [...this.heldSecrets.filter(row => row.threadId !== threadId), ...held];
+    this.secretLifetimes = true;
   }
 
   /** Erase a key a conversation holds. The row leaves at once; the core's `secret.held` confirms it. */

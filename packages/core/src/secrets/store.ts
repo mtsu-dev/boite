@@ -352,8 +352,9 @@ export class SecretStore {
     // Reserve synchronously: a second use of a once ref is refused above. Lifecycle events can still retire a reserved ref.
     entry.inUse += 1;
     const value = entry.value;
-    // Only a use that hands the value over counts, and spends a once ref (use.ts sets it).
-    const delivery: SecretDelivery = { delivered: false };
+    // Only a use that hands the value over counts, and spends a once ref (use.ts sets it). A revoke or
+    // an expiry during the checks and launches before that moment still stops the value there.
+    const delivery: SecretDelivery = { delivered: false, live: () => this.#assertLiveUse(entry) };
     try {
       if (execution?.checkArgs !== undefined) {
         await checkSecretRecipient(this.core, thread.id, execution, mask, connection);
