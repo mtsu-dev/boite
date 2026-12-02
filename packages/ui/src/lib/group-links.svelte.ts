@@ -76,7 +76,7 @@ export class GroupLinks {
   #started = 0;
   /** Per core id, the routes the last pass saw it at: a change brings the wait back to a minute. */
   #routes = new Map<string, { key: string; groupId: string }>();
-  /** The admission each member's last attempt was for: its waits are that one's, whoever lists another since, and go with its drop. */
+  /** The admission each member's last attempt was for: its waits are that one's, and end with its drop, or once every machine of its group answering lists a later one (`GroupCore.epoch`). */
   #admitted = new Map<string, { groupId: string; epoch: number }>();
   #movedAt = new Map<string, number>();
   #running = new Set<string>();
@@ -90,7 +90,7 @@ export class GroupLinks {
    * stay counted. With the burst of the focus, which that probe repeated is counted in once it does.
    */
   #follow = new Map<string, Set<string> | undefined>();
-  /** Members that left the rosters while their attempt ran (`#forget`). */
+  /** Attempts invalidated while their admission ended (`#forget`). */
   #gone = new Set<string>();
   #reach: (addresses: string[]) => Promise<string | null>;
   #secure: () => boolean;
@@ -393,7 +393,7 @@ export class GroupLinks {
   }
 
   async reconcile(request?: MemberRetry): Promise<void> {
-    for (const coreId of this.#admitted.keys()) this.#forgetIfDropped(coreId);
+    for (const coreId of this.#admitted.keys()) this.#forgetIfAdmissionEnded(coreId);
     // Told by another window that the group dropped a machine: it goes at once, whoever answers here and whatever this window still loads.
     // By its address or by what it is: the machine may be held here under another address than the one that was marked.
     for (const machine of [...this.workspace.machines]) {
@@ -725,11 +725,9 @@ export class GroupLinks {
     return this.#agreed(coreId, groupId, anchors);
   }
 
-  /**
-   * Whether an attempt may still use `url`: the rosters allow it now, and no mark of this admission or a later one, still
-   * in its hold, refuses the address or the member. One of an older admission does not: the machine was let in again since.
-   */
+  /** Whether an attempt may still use `url`: its admission stands, the rosters allow it now, and no mark of this admission or a later one, still in its hold, refuses the address. */
   #stillOpen(url: string, relayed: boolean, { coreId, epoch }: GroupCore, groupId: string): boolean {
+    this.#forgetIfAdmissionEnded(coreId);
     if (this.#gone.has(coreId)) return false;
     const routes = relayed ? this.#relays(coreId, groupId, this.#anchors(groupId)) : this.#allowed(coreId, groupId);
     if (!routes.includes(url)) return false;
@@ -744,9 +742,11 @@ export class GroupLinks {
     if (this.#running.has(coreId)) this.#gone.add(coreId);
   }
 
-  #forgetIfDropped(coreId: string): void {
-    const admission = this.#admitted.get(coreId);
-    if (admission && isMemberDropped(admission.groupId, coreId, admission.epoch) && !this.#outlived(memberDroppedAt(admission.groupId, coreId))) this.#forget(coreId);
+  #forgetIfAdmissionEnded(coreId: string): void {
+    const { groupId, epoch } = this.#admitted.get(coreId) ?? {}, witnesses = groupId === undefined ? [] : this.#anchors(groupId);
+    if (groupId === undefined || epoch === undefined) return;
+    if ((witnesses.length > 0 && witnesses.every((anchor) => anchor.store.group!.cores.some((listed) => listed.coreId === coreId && listed.epoch > epoch)))
+      || (isMemberDropped(groupId, coreId, epoch) && !this.#outlived(memberDroppedAt(groupId, coreId)))) this.#forget(coreId);
   }
 
   #cancelWake(coreId: string): void {
@@ -854,7 +854,7 @@ export class GroupLinks {
     } catch {
       // The machine that vouches went away, or the member refused: the next pass asks again.
     } finally {
-      this.#forgetIfDropped(coreId);
+      this.#forgetIfAdmissionEnded(coreId);
       this.#running.delete(coreId);
       this.#probing.delete(coreId);
       // The member left the rosters while this ran: what it found is of an admission gone. One let in since is tried now.

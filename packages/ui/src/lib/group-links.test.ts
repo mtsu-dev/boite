@@ -903,6 +903,50 @@ describe('group links', () => {
     expect(tickets).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['a refusal already in', 'a probe out', 'a ticket out'] as const)('takes a member let in again at the same addresses, no drop heard here, with %s for the admission before, as the new one', async (when) => {
+    const url = 'http://100.64.0.2:1';
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [url])]) });
+    const probe = deferred<string | null>();
+    let answer: ((value: { ticket: string }) => void) | undefined;
+    const tickets = vi.fn(async () => {
+      if (tickets.mock.calls.length > 1) return { ticket: 'ticket' };
+      if (when === 'a refusal already in') throw new Error('refused');
+      return when === 'a ticket out' ? new Promise<{ ticket: string }>((done) => { answer = done; }) : { ticket: 'ticket' };
+    });
+    storeOf(a).client!.call = tickets;
+    const { workspace: ws, added } = workspace([a]);
+    const reach = vi.fn(async (addresses: string[]): Promise<string | null> => (when === 'a probe out' && reach.mock.calls.length === 1 ? probe.promise : addresses.includes(url) ? url : null));
+    const links = new GroupLinks(ws, { reach, secure: () => false });
+    void links.reconcile();
+    await settle();
+    // The member answering lists the next admission, at the same addresses; nothing passes before what was out comes back.
+    storeOf(a).group = group('a', [members[0]!, core('b', [url], 2)]);
+    if (when === 'a probe out') probe.resolve(url);
+    else if (when === 'a ticket out') answer!({ ticket: 'old' });
+    else await links.reconcile();
+    await settle();
+    await settle();
+    expect(added.map((entry) => entry.endpoint.epoch)).toEqual([2]);
+  });
+
+  it('keeps the wait of a refused ticket while one member lists the next admission and another still the one refused', async () => {
+    const url = 'http://100.64.0.2:1';
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [url])]) });
+    const c = machine('http://10.0.0.3:1', { group: group('c', [members[0]!, core('b', [url]), core('c', ['http://10.0.0.3:1'])]) });
+    const tickets = vi.fn(async () => { throw new Error('refused'); });
+    storeOf(a).client!.call = tickets;
+    storeOf(c).client!.call = tickets;
+    const { workspace: ws } = workspace([a, c]);
+    const links = new GroupLinks(ws, { reach: async (addresses) => (addresses.includes(url) ? url : null), secure: () => false });
+    await links.reconcile();
+    await settle();
+    expect(tickets).toHaveBeenCalledTimes(1);
+    storeOf(a).group = group('a', [members[0]!, core('b', [url], 2)]);
+    await links.reconcile();
+    await settle();
+    expect(tickets).toHaveBeenCalledTimes(1);
+  });
+
   it('tries the admission let in since at once when the one a ticket out was for is dropped and the ticket refused', async () => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     let refuse!: (error: Error) => void;
