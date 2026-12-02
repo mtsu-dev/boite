@@ -84,8 +84,7 @@ export class AcpSession {
    * through `current`, or the list would be dropped between turns.
    */
   #ctx: SessionContext | null = null;
-  /** What the running agent's model list depended on when it started (`TurnContext.readCatalogIdentity`). */
-  #hostIdentity: string | null = null;
+  #hostIdentity: string | null = null; // What its model list depended on at start (`TurnContext.readCatalogIdentity`).
 
   #sessionId: string | null = null;
   #canLoad = false;
@@ -185,8 +184,7 @@ export class AcpSession {
     // still initializing. Share that work before deciding a probe is needed.
     try { await this.#starting; } catch { return null; }
     if (!this.#catalogValid || this.#ended || this.#closing || this.#sessionId === null) return null;
-    // Known once the agent started: one started before a change does not answer a read after it.
-    if (ctx.catalogIdentity !== undefined && ctx.catalogIdentity !== this.#hostIdentity) return null;
+    if (ctx.catalogIdentity !== undefined && ctx.catalogIdentity !== this.#hostIdentity) return null; // Started before a change: not for a read after it.
     return this.#controls.catalog(setup);
   }
 
@@ -279,18 +277,10 @@ export class AcpSession {
     return wantedCompactionBuffer(this.#memory, ctx) !== this.#compactionBuffer;
   }
 
-  /**
-   * An idle process started before its agent was updated or reconfigured
-   * outside Boite: the picker may now offer a model it does not know, so the
-   * driver replaces it before the next turn, never during one, and the new
-   * process loads the session. A command or a delegation an earlier turn left
-   * running keeps it, as it keeps a prompt from being cancelled: the records
-   * cannot prove that no Antigravity child is left, one not on disk yet or parked.
-   */
+  /** An idle process started before its agent changed outside Boite, replaced before the next turn (never during one) unless a command or a delegation an earlier turn left keeps it: Antigravity's records cannot prove no child is left. */
   programMoved(ctx: SessionContext): boolean {
     if (this.#hostIdentity === null || this.busy() || this.#ended || this.#closing || this.#commands.outlived() || this.#hasDetachedWork) return false;
-    const now = ctx.readCatalogIdentity?.() ?? null;
-    return now !== null && now !== this.#hostIdentity;
+    return (ctx.readCatalogIdentity?.() ?? this.#hostIdentity) !== this.#hostIdentity;
   }
 
   /** The model the process says the session runs and its window, for the next process on it. */
@@ -676,8 +666,7 @@ export class AcpSession {
     if (this.#ended) throw Object.assign(new Error('the acp session was closed before it started'), { abandoned: true });
     const current = () => this.#current;
     this.#mcp = sessionMcp(ctx);
-    // Taken before the start: a change landing in between makes the host look older, never newer.
-    this.#hostIdentity = ctx.readCatalogIdentity?.() ?? null;
+    this.#hostIdentity = ctx.readCatalogIdentity?.() ?? null; // Before the start: a change in between makes it look older, never newer.
     const transport = spawnTransport(ctx, this.#deps, this.#memory, current, this.#mcp);
     const child = transport.child;
     this.#geminiHome = isAntigravity(ctx.provider) ? transport.env['GEMINI_HOME'] ?? null : null;

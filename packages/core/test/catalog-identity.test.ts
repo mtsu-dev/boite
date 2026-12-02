@@ -863,7 +863,7 @@ test('a read under way when its agent is switched off and on again is neither pu
   expect(await ask(account.id)).toEqual(second);
 }));
 
-test.each([['an update from Boite dropped the lists', 'update', second, 2], ['the account was renamed', 'rename', first, 1]] as const)('a look asked once %s is not joined to the read it outdated', (_how, change, listed, read) => withAgent(async ({ harness, client, reads, ask, hold }) => {
+test.each([['an update from Boite dropped the lists', 'update', second, 2], ['the account was renamed', 'rename', first, 2]] as const)('a look asked once %s is not joined to the read it outdated', (_how, change, listed, read) => withAgent(async ({ harness, client, reads, ask, hold }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Look after an update' });
   const open = hold();
   const outdated = ask(account.id).catch(error => String(error));
@@ -879,8 +879,11 @@ test.each([['an update from Boite dropped the lists', 'update', second, 2], ['th
   open();
   expect(await outdated).toMatch(/changed during discovery/);
   // Not joined to the old read. A drop also forgets what that read left with the
-  // driver, so the agent starts again; a renamed account keeps its agent's list.
+  // driver, so the agent starts again; a renamed account is answered from its
+  // agent's list, and one read behind that answer says what the agent runs now.
   expect(await after).toEqual(listed);
+  await waitFor(() => reads.get(account.id) === read);
+  await settle();
   expect(reads.get(account.id)).toBe(read);
 }));
 
