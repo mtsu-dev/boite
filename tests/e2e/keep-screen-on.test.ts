@@ -132,6 +132,33 @@ test('a phone keeps its screen on while the open conversation works, and lets it
     await page.evaluate('history.back()');
     await page.waitFor(`!document.querySelector('${id('thread-export-dialog')}')`);
     await page.waitFor('window.__wake.held === 1');
+    // Linked threads, picked in the panel: the panel shuts and its dialog takes the screen, nothing is held behind it.
+    await page.click(id('panel-toggle'));
+    await page.waitFor(`document.querySelector('${id('panel-add')}')`);
+    await page.waitFor('window.__wake.held === 0');
+    const covered = (await wake(page)).requests;
+    await page.click(id('panel-add'));
+    await page.waitFor(`document.querySelector('${id('panel-add-menu')}:not(.closing) [data-value="coordination"]')`);
+    await page.click(`${id('panel-add-menu')}:not(.closing) [data-value="coordination"]`);
+    await page.waitFor(`document.querySelector('${id('coordination-dialog')}')?.open && !document.querySelector('${id('right-panel')}')`);
+    await Bun.sleep(500);
+    expect(await wake(page)).toMatchObject({ requests: covered, held: 0 });
+    await page.evaluate('history.back()');
+    await page.waitFor(`!document.querySelector('${id('coordination-dialog')}')`);
+    await page.waitFor('window.__wake.held === 1');
+    // Move to project: its picker waits on the user, the same.
+    await page.click(id('thread-menu-trigger'));
+    const menu = `${id('thread-menu-trigger-menu')}:not(.closing)`;
+    await page.waitFor(`document.querySelector('${menu} [data-value=move], ${menu} [data-value=more]')`);
+    if (!await page.evaluate<boolean>(`!!document.querySelector('${menu} [data-value=move]')`)) await page.click(`${menu} [data-value=more]`);
+    await page.waitFor(`document.querySelector('${menu} [data-value=move]')`);
+    await page.click(`${menu} [data-value=move]`);
+    await page.waitFor(`document.querySelector('${id('move-project-menu')}')`);
+    await page.waitFor('window.__wake.held === 0');
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await page.waitFor(`!document.querySelector('${id('move-project-menu')}')`);
+    await page.waitFor('window.__wake.held === 1');
 
     // The connection drops: given back at once; it returns with the turn still running: held again.
     const before = await wake(page);

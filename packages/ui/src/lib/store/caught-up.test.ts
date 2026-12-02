@@ -34,3 +34,48 @@ test('a reconnect whose reopen of the conversation in sight fails is not caught 
   await store.open('t-trace');
   expect(store.caughtUp).toBe(true);
 });
+
+test('a reconnect whose thread list read fails is not caught up: the delegated agents it counts may have ended in the gap', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  const call = client.call.bind(client);
+  let failing = true;
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: unknown) => {
+    if ((method === 'threads.list' || method === 'threads.listChanges') && failing) {
+      return Promise.reject(new RpcFailure({ code: RpcErrorCode.Internal, message: `${method}: the core is busy` }));
+    }
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  client.drop();
+  await client.restore();
+  await vi.waitFor(() => expect(store.threadListIssue).toBe('failed'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(store.connection).toBe('ready');
+  // The conversation itself was read again, its children's rows were not.
+  expect(store.openThread?.id).toBe('t-trace');
+  expect(store.caughtUp).toBe(false);
+  failing = false;
+  await store.retryThreadList();
+  expect(store.threadListIssue).toBeNull();
+  expect(store.caughtUp).toBe(true);
+});
+
+test('a machine out of sight that reconnects is not caught up until its conversation is read again on its return', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  // Another machine is in front: this one's reload reads its lists but not the conversation it had open.
+  store.visible = false;
+  client.drop();
+  await client.restore();
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(store.openThread?.id).toBe('t-trace');
+  expect(store.caughtUp).toBe(false);
+  store.visible = true;
+  await store.open('t-trace');
+  expect(store.caughtUp).toBe(true);
+});

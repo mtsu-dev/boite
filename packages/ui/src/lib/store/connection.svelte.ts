@@ -16,6 +16,7 @@ import { heardBuild } from '../experiments';
 import { SETTINGS_TABS, type SettingsTab } from '../settings-tabs';
 import { retainRows } from './snapshot-reads';
 import { applyThreadChanges, readThreadList } from './thread-list';
+import { CaughtUp } from './caught-up.svelte';
 import { desktopShell, mobileApp } from '../shell-platform';
 
 /**
@@ -63,15 +64,9 @@ export class Connection {
   connection = $state<ClientState>('idle');
   /** Times this client was ready again after it had been ready: the link came back. */
   returns = $state(0);
-  /**
-   * The lists and the open thread were read again since the link last came up: until then what the app shows may predate a gap.
-   * A reopen of the conversation in sight that failed keeps it false until a conversation is read again (`opened`).
-   */
-  caughtUp = $state(false);
-  /** The reload of this connection landed its essential reads. */
-  #landed = false;
-  /** A conversation was read on this connection (`Threads.open`). */
-  #readOne = false;
+  readonly #caughtUp = new CaughtUp();
+  /** The lists and the open thread were read again since the link last came up (`store/caught-up.svelte.ts`). */
+  get caughtUp(): boolean { return this.#caughtUp.current; }
   core = $state<CoreInfo | null>(null);
   /** How far the core's clock runs ahead of this device's (`Client.clockOffset`). */
   clockOffset = $state(0);
@@ -720,16 +715,13 @@ export class Connection {
 
   /** A conversation was read on this connection: once its reload landed, what is in sight is current again. */
   opened(): void {
-    this.#readOne = true;
-    if (this.#landed) this.caughtUp = true;
+    this.#caughtUp.opened();
   }
 
   /** Retire leases when a connection ends, including a reconnect on the same client. */
   invalidateReads(): void {
     this.#readEpoch++;
-    this.caughtUp = false;
-    this.#landed = false;
-    this.#readOne = false;
+    this.#caughtUp.reset();
     this.ctx.shared?.disconnected();
     this.reloading?.release();
     this.ctx.requests.cancelReads();
@@ -781,6 +773,7 @@ export class Connection {
       this.#threadList = kept ? { client, generation, cursor: answer.cursor! } : null;
       if (!kept) this.#listDrops += 1;
       this.threadListIssue = null;
+      this.#caughtUp.listed();
       const read = reopened && s.openThread?.unread === false ? s.threads.find(t => t.id === s.openThread?.id) : undefined;
       if (read) read.unread = false;
       const listed = new Set(s.threads.map(t => s.threadKey(t.id)));
@@ -863,9 +856,8 @@ export class Connection {
     const essential = Promise.all(primary).then(() => {
       ready();
       if (!current()) return;
-      this.#landed = true;
       // `open` reports its own failures: a reopen that read nothing leaves the conversation as it was before the gap.
-      this.caughtUp = reopened === null || this.#readOne;
+      this.#caughtUp.landed(open !== null);
       try {
         if (typeof performance !== 'undefined' && performance.getEntriesByName?.('boite:ready')?.length === 0) performance.mark?.('boite:ready');
       } catch { /* Diagnostic timing cannot hold a working connection in its loading state. */ }

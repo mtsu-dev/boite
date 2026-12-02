@@ -12,6 +12,8 @@
   import UndoToast from './components/UndoToast.svelte';
   import FileLinkToast from './components/FileLinkToast.svelte';
   import { closeThreadExport, threadExport } from './lib/thread-export-request.svelte';
+  import { coordinationRequest } from './lib/coordination-request.svelte';
+  import { movePicker } from './lib/thread-move.svelte';
   import ErrorToast from './components/ErrorToast.svelte';
   import Notice from './components/Notice.svelte';
   import { CircleAlert } from '@lucide/svelte';
@@ -391,7 +393,7 @@
     if (panelSlot.open) return mobileOverlay(() => store.panel.hide());
   });
   // This device's screen stays lit while the conversation in sight works, the app in front and connected (`lib/keep-screen-on.svelte.ts`).
-  // A dialog over it (`modal`: export, a confirmation, the project picker) waits on the user, who has the turn.
+  // A dialog over it (`modal`: export, linked threads, a confirmation, a project picker) waits on the user, who has the turn.
   const panelCovers = $derived(narrow.current ? panelSlot.open : rightPanel.maximized && !rightPanel.floating && store.panelOpen);
   $effect(() => keepScreenOn.want(documentVisible && store.connection === 'ready' && store.caughtUp && !modal && !panelCovers && fullScreenViews.open === 0 && (store.page === 'chat' ? !chatCovered : store.page === 'agents' && agentsChat.shown) && openConversationWorks(store)));
 
@@ -553,7 +555,7 @@
    * it. The tour counts once it is drawn: offline with a cold cache it never is,
    * and the keyboard must not stay held for it.
    */
-  let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || store.projectPickerOpen || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
+  let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || coordinationRequest.threadId !== null || store.projectPickerOpen || movePicker.popover.open || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
 
   /**
    * Every app chord goes through the keyboard table (`lib/keybindings.ts`,
