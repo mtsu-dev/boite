@@ -117,9 +117,9 @@
     if (!expanded) stage?.removeAttribute('popover');
   }
 
-  // Full screen hides the conversation, so the screen it kept lit may sleep (`lib/keep-screen-on.svelte.ts`).
+  // Full screen hides the conversation, so the screen it kept lit may sleep (`lib/keep-screen-on.svelte.ts`); the file card that replaces a failed page hides nothing.
   $effect(() => {
-    if (!expanded) return;
+    if (!expanded || failed) return;
     untrack(() => { fullScreenViews.open++; });
     return () => { untrack(() => { fullScreenViews.open--; }); };
   });
