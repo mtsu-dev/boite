@@ -592,8 +592,8 @@ test('two stash entries on the same commit, one popped during the turn, keep wha
   expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 0, refused: 1, refusedPaths: ['app.ts'] } });
 });
 
-for (const always of [false, true]) {
-  test(`a stash list that fails at the start${always ? ' and at the end' : ''} leaves a pop during the turn without a file rewind`, async () => {
+for (const [how, always, stops] of [['fails at the start', false, false], ['fails at the start and at the end', true, false], ['never answers, at the start and at the end', true, true]] as const) {
+  test(`a stash list that ${how} leaves a pop during the turn without a file rewind`, async () => {
     await writeFile(join(cwd, 'app.ts'), 'stashed');
     gitIn(cwd, 'stash', 'push', '--quiet');
     const procs = h.core.procs;
@@ -602,6 +602,8 @@ for (const always of [false, true]) {
     procs.spawn = ((scope, command, args, options) => {
       if (failing && command === 'git' && args.includes('stash') && args.includes('list')) {
         failing = always;
+        // A read that times out rejects rather than exiting.
+        if (stops) throw new Error('injected: git stash list timed out');
         // A list that fails even with no stash left, which `stash list --bogus` would not.
         return spawn.call(procs, scope, command, args.map(arg => arg === 'list' ? 'no-such-command' : arg), options);
       }

@@ -64,10 +64,12 @@ export const MAX_STASH = 64;
  */
 export async function readHead(core: Core, scope: string, root: string): Promise<ReadHead | undefined> {
   // `--show-ref-format` is Git 2.45's; an older Git echoes it back, which reads as the files format it only has.
+  // The stash read settles on its own: a list that fails or times out in a repository HEAD confirms is `StashUnreadable`.
   const [run, stash] = await Promise.all([
     git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', '--show-ref-format', 'HEAD', '--symbolic-full-name', 'HEAD'], 5000),
     // No signature check: `log.showSignature` would run the repository's `gpg.program` in the core's scope.
-    git(core, scope, root, ['stash', 'list', '--no-show-signature', '--date=raw', '--format=%H%x09%gd%x09%gs'], 5000),
+    git(core, scope, root, ['stash', 'list', '--no-show-signature', '--date=raw', '--format=%H%x09%gd%x09%gs'], 5000)
+      .catch((error: unknown) => ({ code: -1, stdout: '', stderr: error instanceof Error ? error.message : String(error) })),
   ]);
   const [path, format, head, ref] = run.stdout.split(/\r?\n/);
   // Outside a repository nothing is printed; on a branch with no commit yet, the path and format are, then HEAD fails.
