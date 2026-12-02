@@ -927,6 +927,44 @@ describe('claude driver', () => {
     expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 20_000, window: null });
   });
 
+  test('a compaction a turn ends on the account the thread left keeps that session\'s window, not the shown account\'s', async () => {
+    const { client, threadId } = await openClaudeThread();
+    let session = 'sess-first';
+    let compacting: FakeQuery | null = null;
+    scripted(() => undefined, (fake, prompt) => {
+      fake.emit(init(session));
+      if (prompt.includes('/compact')) { compacting = fake; return; }
+      const window = session === 'sess-first' ? 200_000 : 1_000_000;
+      fake.emit(sdk({ type: 'assistant', session_id: session, parent_tool_use_id: null,
+        message: { id: `msg_${session}`, role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 95_000 } } }));
+      const result = success(session) as SDKMessage & { modelUsage: Record<string, unknown> };
+      result.modelUsage = { 'claude-opus-5-20260401': { contextWindow: window } };
+      fake.emit(result);
+    });
+    expect(await runTurn(client, threadId, 'fill it')).toBe('done');
+    const { accountId } = harness.core.threads.require(threadId);
+    harness.core.journal.putAccount({ ...harness.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
+    session = 'sess-second';
+    await client.call('threads.update', { threadId, accountId: 'second-account' });
+    expect(await runTurn(client, threadId, 'fill the other')).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ window: 1_000_000 });
+    session = 'sess-first';
+    await client.call('threads.update', { threadId, accountId, requireSavedSession: true });
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 10000);
+    await client.call('turns.start', { threadId, prompt: '/compact' });
+    await waitFor(() => compacting !== null);
+    await client.call('threads.update', { threadId, accountId: 'second-account', requireSavedSession: true });
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ window: 1_000_000 });
+    (compacting as FakeQuery | null)?.emit(sdk({
+      type: 'system', subtype: 'compact_boundary', session_id: 'sess-first', uuid: 'uuid-left-cut',
+      compact_metadata: { trigger: 'manual', pre_tokens: 95_000 },
+    }));
+    (compacting as FakeQuery | null)?.emit(success('sess-first'));
+    await finished;
+    const back = await client.call('threads.update', { threadId, accountId, requireSavedSession: true });
+    expect(back.context).toMatchObject({ tokens: 0, window: 200_000, pending: true });
+  });
+
   test('a compaction that names no size leaves the meter pending, and the next request\'s reading shows at once, in that turn or the next', async () => {
     const { client, threadId } = await openClaudeThread();
     const reading = (sessionId: string, tokens: number): SDKMessage => sdk({

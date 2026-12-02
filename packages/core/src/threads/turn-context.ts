@@ -397,9 +397,9 @@ export class TurnContexts {
           // The meter drops with the divider, once per divider: what the agent says is left, or pending until it measures.
           if (!compacted.has(`${messageId}:${partIndex}`)) {
             compacted.add(`${messageId}:${partIndex}`);
-            const window = this.#core.journal.getThread(threadId)?.context?.window ?? null;
-            publishContext(part.postTokens !== null ? { tokens: part.postTokens, window }
-              : { tokens: 0, window, pending: true, ...(typeof part.preTokens === 'number' ? { before: part.preTokens } : {}) });
+            // No window: the meter it reaches, live or saved with a session the thread left, keeps its own.
+            publishContext(part.postTokens !== null ? { tokens: part.postTokens, window: null }
+              : { tokens: 0, window: null, pending: true, ...(typeof part.preTokens === 'number' ? { before: part.preTokens } : {}) });
           }
         }
         if (boundary) this.#core.bus.emit('turn.toolCompleted', { threadId, turnId: turn.id, boundary: `${messageId}:${partIndex}` });
