@@ -783,7 +783,7 @@ test('a switch while the first reset is read owns the resume, which the late rea
   } finally { restore(); await h.stop(); }
 });
 
-for (const ingress of ['desktop send', 'terminal send', 'draft'] as const) {
+for (const ingress of ['desktop send', 'terminal send', 'direct start', 'draft'] as const) {
   test(`a user prompt in the outbox during its folder check takes precedence over a switched resume (${ingress})`, async () => {
     const h = await startTestCore();
     const { contexts, restore } = limitedOnce(Date.now() + 60_000);
@@ -791,6 +791,7 @@ for (const ingress of ['desktop send', 'terminal send', 'draft'] as const) {
     const quota = Promise.withResolvers<AccountQuota>();
     const entered = Promise.withResolvers<void>();
     let check: ReturnType<typeof spyOn> | undefined;
+    let direct: Promise<unknown> | undefined;
     try {
       const client = await h.connect();
       const { threadId } = await echoThread(h, client);
@@ -807,6 +808,10 @@ for (const ingress of ['desktop send', 'terminal send', 'draft'] as const) {
         expect(put.accepted).toBe(true);
       } else if (ingress === 'terminal send') {
         expect(await client.call('composer.enqueue', { threadId, prompt: 'Use the new figures instead', clientRequestId: 'terminal-follow-up' })).toMatchObject({ status: 'queued' });
+      } else if (ingress === 'direct start') {
+        // A client that starts the turn itself, with no outbox: its folder check is the wait.
+        direct = client.call('turns.start', { threadId, prompt: 'Use the new figures instead' });
+        direct.catch(() => undefined);
       } else {
         // Text the user is still typing is no send.
         const put = await client.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0,
@@ -825,6 +830,7 @@ for (const ingress of ['desktop send', 'terminal send', 'draft'] as const) {
       expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)).toBeNull();
       expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
       folder.resolve(true);
+      await direct;
       await waitFor(() => h.core.journal.listTurns(threadId)[1]?.status === 'done');
       const turns = h.core.journal.listTurns(threadId);
       expect(turns).toHaveLength(2);
@@ -834,6 +840,24 @@ for (const ingress of ['desktop send', 'terminal send', 'draft'] as const) {
     } finally { folder.resolve(true); quota.resolve(availableQuota('none', 0)); check?.mockRestore(); restore(); await h.stop(); }
   });
 }
+
+test('a direct start refused while it prepares its uploads leaves a later switched resume free', async () => {
+  const h = await startTestCore();
+  const { contexts, restore } = limitedOnce(Date.now() + 60_000);
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const other = h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+    const first = await client.call('turns.start', { threadId, prompt: 'Finish the report' });
+    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+    const refusal = await client.call('turns.start', { threadId, prompt: 'Use the new figures instead', attachments: [], attachmentIds: ['upl_unknown'] }).catch(error => error);
+    expect(String(refusal)).toContain('attachment upload IDs must align');
+    spyOn(h.core.quotas, 'readAccount').mockResolvedValue(availableQuota(other.id, Date.now() + 60_000));
+    await client.call('threads.update', { threadId, accountId: other.id });
+    await waitFor(() => contexts.length === 2, 1_000);
+    expect(h.core.journal.listTurns(threadId)[1]?.execution).toMatchObject({ operation: 'resume', accountId: other.id });
+  } finally { restore(); await h.stop(); }
+});
 
 test('a quota read that a sign-in as someone else overtook is read again before it confirms room', async () => {
   const h = await startTestCore();
@@ -1002,7 +1026,8 @@ test('a resume on a restored session that takes images sends the request and eac
   } finally { restoreClaude(); restore(); await h.stop(); }
 });
 
-test('a resume on a restored session keeps its request\'s image when newer missed images fill the turn', async () => {
+// A fresh session, and a restored one whose native load fails, read the request from history: it goes first there too.
+for (const session of ['restored', 'fresh', 'restored, native load failed'] as const) test(`a resume on a ${session} session keeps its request's image when newer missed images fill the turn`, async () => {
   const h = await startTestCore();
   let limited = false;
   // The limited turn took screenshots before the limit: as many images as one turn carries, newer than the request.
@@ -1018,9 +1043,10 @@ test('a resume on a restored session keeps its request\'s image when newer misse
       ? { status: 'error' as const, sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit' as const, resetsAt: Date.now() + 60_000 } }
       : { status: 'done' as const, sessionId: 'native', usage: null }) };
   } });
-  const claudeContexts: TurnContext[] = [];
+  const sent: Promise<{ prompt: string; attachments: { name?: string | null | undefined }[] }>[] = [];
   const restoreClaude = setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
-    claudeContexts.push(ctx);
+    const fallback = session === 'restored, native load failed' && ctx.prompt.includes('Describe the chart');
+    sent.push(Promise.resolve(fallback ? ctx.continuation!() : ctx));
     return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'claude-native', usage: null }) };
   } });
   try {
@@ -1028,15 +1054,23 @@ test('a resume on a restored session keeps its request\'s image when newer misse
     const { threadId, accountId } = await echoThread(h, client);
     spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000, h.core.accounts.require(id).providerId));
     const seat = textOnlyClaude(h, true);
-    await client.call('threads.update', { threadId, accountId: seat });
-    const outline = await client.call('turns.start', { threadId, prompt: 'Outline the report' });
-    await waitFor(() => h.core.journal.getTurn(outline.id)?.status === 'done');
-    await client.call('threads.update', { threadId, accountId });
+    if (session !== 'fresh') {
+      await client.call('threads.update', { threadId, accountId: seat });
+      const outline = await client.call('turns.start', { threadId, prompt: 'Outline the report' });
+      await waitFor(() => h.core.journal.getTurn(outline.id)?.status === 'done');
+      await client.call('threads.update', { threadId, accountId });
+    }
     const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
     await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
-    await client.call('threads.update', { threadId, accountId: seat });
-    await waitFor(() => claudeContexts.length === 2, 1_000);
-    const names = claudeContexts[1]!.attachments.map(attachment => attachment.name);
+    const back = await client.call('threads.update', { threadId, accountId: seat });
+    expect(back.sessionId).toBe(session === 'fresh' ? null : 'claude-native');
+    const turns = session === 'fresh' ? 1 : 2;
+    await waitFor(() => sent.length === turns, 1_000);
+    const resumed = await sent[turns - 1]!;
+    expect(resumed.prompt).toContain('Describe the chart');
+    if (session !== 'restored') expect(resumed.prompt).toContain('<conversation-history>');
+    if (session === 'restored, native load failed') expect(resumed.prompt).toContain('Outline the report');
+    const names = resumed.attachments.map(attachment => attachment.name);
     expect(names.filter(name => name === 'chart.png')).toEqual(['chart.png']);
     expect(names).toHaveLength(ATTACHMENTS_PER_TURN);
   } finally { restoreClaude(); restoreEcho(); await h.stop(); }

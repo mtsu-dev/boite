@@ -302,7 +302,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     if (params.threadId !== null) core.threads.autoCompact.shown(params.threadId);
     return { ok: true } as const;
   });
-  core.router.register('turns.start', async (params, ctx) => {
+  core.router.register('turns.start', (params, ctx) => core.threads.resumes.starting(params.threadId, async () => {
     await requireCwd(core, params.threadId);
     const attachments = await core.attachmentUploads.resolve(ctx.connection.id, params.attachments ?? [], params.attachmentIds);
     // A subagent put away as done takes a new prompt, as it takes a letter from its parent.
@@ -311,7 +311,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     const autoGoal = startsAutoGoal(params.prompt, core.settings.get()) ? params.prompt : undefined;
     const start = () => core.threads.startTurn(params.threadId, { prompt: params.prompt, attachments, previews: params.previewReferences ?? [] }, { kind: 'user', requestId: params.clientRequestId, sentFrom: promptOrigin(ctx.connection, preferences), plugin: pluginActor(core, ctx.connection.identity) }, { expectedSelectionVersion: params.expectedSelectionVersion, autoGoal });
     return core.delegation.retirements.revivable(thread) ? core.delegation.retirements.revive(thread, start) : start();
-  });
+  }));
   core.router.register('turns.stop', async (params, ctx) => {
     if (params.expectedTurnId !== undefined) {
       core.threads.require(params.threadId);

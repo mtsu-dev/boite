@@ -24,6 +24,7 @@ import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider }
 import { thrown } from './settle.ts';
 
 /** The fake Codex app-server: a real ndjson JSON-RPC process over stdio, run by bun. */
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
 const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION'];
@@ -416,6 +417,56 @@ describe('codex driver', () => {
     expect(await quotas.hasQuota({ ...thread, model: 'gpt-5.3-codex-spark' })).toBe(false);
     expect(await quotas.hasQuota({ ...thread, model: 'gpt-5.3-codex' })).toBe(true);
     expect(reads()).toBe(before);
+  });
+  // A model the descriptor knows takes no image refuses the request's own image before the receipt, as a direct start on it would.
+  for (const image of [false, true]) test(`a resume on Codex's own model runs the model its quota check confirmed, on a saved thread that ran Spark, the selection kept${image ? ', and refuses images that model does not take' : ''}`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true });
+    const { projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const provider = core.providers.require('codex-fake');
+    for (const profile of Object.values(provider.profiles)) if (profile) profile.isolation = { CODEX_HOME: '{isolationDir}' };
+    if (image) provider.models.push({ id: 'gpt-5.3-codex', name: 'GPT-5.3-Codex', images: false });
+    const spare = await client.call('accounts.add', { providerId: 'codex-fake', label: 'Spare' });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId: spare.id, title: 'own model', model: 'default' });
+    await keepTitle(client, threadId);
+    await client.call('threads.subscribe', { threadId });
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    const window = (usedPercent: number) => ({ usedPercent, windowDurationMins: 300, resetsAt });
+    // The general bucket has room, Spark's is spent.
+    spyOn(core.quotas, 'readCurrent').mockImplementation(async id => ({
+      accountId: id, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+      status: 'ready', checkedAt: Date.now(), error: null, ...codexQuotaReading({
+        rateLimits: { limitId: 'codex', limitName: null, primary: window(25), secondary: null, credits: null, planType: 'pro' },
+        rateLimitsByLimitId: {
+          codex: { limitId: 'codex', limitName: null, primary: window(25), secondary: null, credits: null, planType: 'pro' },
+          codex_bengalfox: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: window(100), secondary: null, credits: null, planType: 'pro' },
+        },
+      }),
+    }));
+    // The spare account's session ran Spark, from Codex's config at the time.
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex-spark' });
+    expect((await (await startTurn(client, threadId, 'Draft the plan')).finished).status).toBe('done');
+    await client.call('threads.update', { threadId, accountId, model: 'default' });
+    const limited = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+    await client.call('turns.start', { threadId, prompt: 'Go on [usage-limited]', attachments: image ? [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] : [] });
+    const failed = await limited;
+    expect(failed.status).toBe('error');
+    await waitFor(() => core.threads.list({}).find(thread => thread.id === threadId)?.retry !== undefined);
+    // Codex is configured on the general model now: the resume on the spare account's saved session checks and runs it.
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex' });
+    const starts = () => fakeLog().split('\n').filter(line => line.startsWith('turn/start '));
+    await client.call('threads.update', { threadId, accountId: spare.id, model: 'default' });
+    if (image) {
+      await waitFor(() => core.threads.resumes.entry(threadId)?.recovery?.detail?.includes('GPT-5.3-Codex') === true, 10_000);
+      expect(core.journal.turnRequest(threadId, `limit-resume_${failed.id}`)).toBeNull();
+      expect(starts()).toHaveLength(2);
+      expect(core.threads.require(threadId).model).toBe('default');
+      return;
+    }
+    await waitFor(() => starts().length === 3, 10_000);
+    expect(fakeLog()).toContain(`thread/resume ${core.threads.require(threadId).sessionId}`);
+    expect(starts()[2]).toStartWith('turn/start model=gpt-5.3-codex ');
+    expect(core.threads.require(threadId).model).toBe('default');
   });
   test('viewing prepares one session without a turn and reuses it with retention disabled', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });

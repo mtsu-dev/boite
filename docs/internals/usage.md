@@ -634,6 +634,9 @@ admitting the continuation. A check with no confirmed quota drops the plan.
 A conversation keeps manual recovery and can resume on a later switch. A
 delegated assignment reports the interruption to its parent. The reading must
 cover the selected route, such as the Codex Spark bucket or OpenCode Go models.
+When Codex is set to its own model, Boite reads the configured model for the
+quota check and passes it to the resumed turn. The thread keeps its default
+selection.
 The switch can also continue an interrupted conversation whose reset time is unknown.
 The resume is a `resume` turn with the request id `limit-resume_<turnId>`,
 whose prompt asks the agent to continue without repeating work.

@@ -412,7 +412,10 @@ export class TurnContexts {
       const last = this.#core.journal.db.query('SELECT rowid FROM messages WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1').get(threadId) as { rowid: number } | null;
       resume.before = (last?.rowid ?? 0) + 1;
     }
-    const carry = carrier(this.#core, this.#files, threadId, resume?.before ?? turn.id, carryInput, provider, turn);
+    // The request a resume carries, its own (`resume`) or the stopped turn's: a fresh session reads its images from history first.
+    const source = resumePrompt !== undefined ? turn : kind === 'resume' ? this.#core.journal.statedTurn(threadId, turn.id) : null;
+    const requestIds = source === null ? new Set<string>() : this.#threads.handoff.requestMessageIds(source);
+    const carry = carrier(this.#core, this.#files, threadId, resume?.before ?? turn.id, carryInput, provider, turn, requestIds);
     const fresh = thread.sessionId === null && ((thread.sessionGeneration ?? 0) > 0 || kind === 'resume' || resumePrompt !== undefined);
     // A session resumed by a switch back to its account: what it missed goes with its first prompt (`threads/account-sessions.ts`).
     // A resume carries it too, since the cut turn may have stopped before the session saved its prompt, but not a restart inside the turn that carried it.
@@ -775,12 +778,12 @@ type TurnInput = Parameters<typeof continuationInput>[3];
  * `makeContext`, so that only the context's `continuation` holds the input,
  * not every callback of the context.
  */
-function carrier(core: Core, files: FileReferences, threadId: ThreadId, upTo: TurnId | number, input: TurnInput, provider: ProviderDescriptor, turn: Turn): () => HistoryInput {
+function carrier(core: Core, files: FileReferences, threadId: ThreadId, upTo: TurnId | number, input: TurnInput, provider: ProviderDescriptor, turn: Turn, request: ReadonlySet<string>): () => HistoryInput {
   return () => {
     const result = continuationInput(core.journal, threadId, upTo, input, provider, (part, place) => {
       core.sharedAccess.uploads(threadId, [part]);
       return files.of(threadId, part, place);
-    }, turn.id);
+    }, turn.id, request);
     core.sharedAccess.uploads(threadId, result.attachments);
     const { carried, ...fresh } = result;
     // Said on the turn's divider when the session is new because the account changed (`threads/switch-notice.ts`).

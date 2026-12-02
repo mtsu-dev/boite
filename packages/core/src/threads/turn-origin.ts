@@ -48,6 +48,11 @@ export interface StartTurnOptions {
   persistAdmission?: () => (() => void);
   /** The agent selection the input was queued with, which the turn keeps. */
   choice?: ComposerChoice;
+  /**
+   * The model this turn runs, the thread's selection kept: the one Codex's
+   * configuration named when a resume's quota check read it for its own model.
+   */
+  model?: string;
   /** The prompt as typed, when it may start an automatic goal (`docs/internals/goals.md`). */
   autoGoal?: string;
 }

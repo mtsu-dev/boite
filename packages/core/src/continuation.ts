@@ -207,10 +207,10 @@ export interface PartPlace { messageId: string; partIndex: number }
  * first pass reads the stored parts without their large values (`part_blobs`)
  * to count the messages in between, find the move notes and place the
  * historical images; a forward walk then builds the opening and a backward
- * walk the recent end. Only the kept images are read: the newest ones, as
- * many as the current attachments leave of `ATTACHMENTS_PER_TURN` and of
- * `ATTACHMENTS_TOTAL_MAX_BYTES`, so the request stays within what one turn
- * may carry. Tool output goes within its own budget (`TOOL_LIMIT`), with
+ * walk the recent end. Only the kept images are read: those of the messages
+ * in `request` first, then the newest ones, as many as the current attachments
+ * leave of `ATTACHMENTS_PER_TURN` and of `ATTACHMENTS_TOTAL_MAX_BYTES`, so the
+ * request stays within what one turn may carry. Tool output goes within its own budget (`TOOL_LIMIT`), with
  * the command that reads a cut one whole, so the text of the conversation
  * keeps the room. `fileReference` must
  * return a non-empty line: the first pass counts every file part as text.
@@ -223,9 +223,13 @@ export function continuationInput(
   provider: ProviderDescriptor,
   fileReference: (file: Extract<MessagePart, { type: 'file' }>, place: PartPlace) => string = file => `[File: ${file.name ?? 'attachment'}]`,
   currentTurnId?: string,
+  request: ReadonlySet<string> = new Set(),
 ): HistoryInput {
   const keep = ATTACHMENTS_PER_TURN - input.attachments.length;
-  const kept: (PartPlace & { turnId: string })[] = [];
+  type Place = PartPlace & { turnId: string; order: number };
+  const kept: Place[] = [];
+  // The images of `request`, the messages of the request a resume carries: they go first, whatever came after them.
+  const own: Place[] = [];
   let imageCount = 0;
   let moved = input.moved === true;
   let entries = 0;
@@ -239,8 +243,12 @@ export function continuationInput(
     message.parts.forEach((part, partIndex) => {
       if (part.type !== 'image') return;
       imageCount += 1;
-      kept.push({ messageId: message.id, partIndex, turnId: message.turnId });
-      if (kept.length > keep) kept.shift();
+      const place = { messageId: message.id, partIndex, turnId: message.turnId, order: imageCount };
+      if (request.has(message.id)) own.push(place);
+      else {
+        kept.push(place);
+        if (kept.length > keep) kept.shift();
+      }
     });
     if (carried(message)) entries += 1;
   }
@@ -295,18 +303,24 @@ export function continuationInput(
     throw refused(`${provider.name} cannot continue this conversation with its historical images; choose an image-capable model`, { threadId });
   }
   if (first.length === 0 && recent.length === 0) return input;
-  // Newest first within what the current attachments leave of the turn's byte total, then oldest to newest.
-  const images: ImageAttachment[] = [];
-  const historicalImages: ImageAttachment[] = [];
+  // The request's images, then the others newest first, within what the current attachments leave of the turn's
+  // count and byte total, then oldest to newest.
+  const chosen: { order: number; image: ImageAttachment; historical: boolean }[] = [];
   let room = ATTACHMENTS_TOTAL_MAX_BYTES - input.attachments.reduce((sum, attachment) => sum + decodedBytes(attachment.data), 0);
-  for (const { messageId, partIndex, turnId } of kept.toReversed()) {
+  const choose = ({ messageId, partIndex, turnId, order }: Place, stop: boolean): boolean => {
+    if (chosen.length >= keep) return false;
     const part = journal.messagePart(messageId, partIndex)?.part as Extract<MessagePart, { type: 'image' }>;
-    room -= decodedBytes(part.data);
-    if (room < 0) break;
-    const image: ImageAttachment = { kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt };
-    images.unshift(image);
-    if (turnId !== currentTurnId) historicalImages.unshift(image);
-  }
+    const bytes = decodedBytes(part.data);
+    if (bytes > room) return !stop;
+    room -= bytes;
+    chosen.push({ order, image: { kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt }, historical: turnId !== currentTurnId });
+    return true;
+  };
+  for (const place of own.toReversed()) if (!choose(place, false)) break;
+  for (const place of kept.toReversed()) if (!choose(place, true)) break;
+  chosen.sort((a, b) => a.order - b.order);
+  const images = chosen.map(({ image }) => image);
+  const historicalImages = chosen.filter(({ historical }) => historical).map(({ image }) => image);
   const gap = omitted ? `\n${omittedNote(threadId, omitted, 'older messages omitted between the opening and recent exchanges', left)}\n` : '\n';
   const imageNote = imageCount > 0
     ? `\n${images.length} of ${imageCount} historical images follow, oldest to newest, then the current prompt's attachments. Other image placeholders are references only.\n`

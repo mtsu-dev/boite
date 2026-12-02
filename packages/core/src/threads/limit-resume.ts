@@ -83,10 +83,20 @@ export class LimitResumes {
 
   /** Only a fresh, ready reading of the selected route with usable subscription windows can confirm room. */
   async hasQuota(thread: ThreadSummary): Promise<boolean> {
+    return await this.roomOn(thread) !== null;
+  }
+
+  /**
+   * As `hasQuota`, null without room. Codex left to its own model gets the
+   * model its configuration named as `model`: the resume must run that one,
+   * since a saved session would keep the model it last ran.
+   */
+  async roomOn(thread: ThreadSummary): Promise<{ model?: string } | null> {
     const provider = this.core.providers.get(thread.providerId);
-    if (!provider) return false;
+    if (!provider) return null;
     const model = await this.#effectiveModel(thread, provider);
-    if (model === undefined) return false;
+    if (model === undefined) return null;
+    const own = model !== null && codexOwn(thread, provider) ? { model } : {};
     // A gateway refresh can start or stop serving Muse natively: the room counts only for the route still in force after the read.
     for (let attempt = 0; attempt < ROUTE_READS; attempt++) {
       const proxy = this.core.settings.get().subscriptionProxy;
@@ -96,9 +106,9 @@ export class LimitResumes {
         ? await this.core.quotas.gateway.read(true).catch(() => null) : undefined;
       const served = activeSubscriptionProxy(this.core, provider)?.kind ?? null;
       const room = await this.#routeHasRoom(thread, provider, model, refreshed);
-      if ((activeSubscriptionProxy(this.core, provider)?.kind ?? null) === served) return room;
+      if ((activeSubscriptionProxy(this.core, provider)?.kind ?? null) === served) return room ? own : null;
     }
-    return false;
+    return null;
   }
 
   /**
@@ -107,7 +117,7 @@ export class LimitResumes {
    * the one to check, and undefined when Codex cannot say.
    */
   async #effectiveModel(thread: ThreadSummary, provider: ProviderDescriptor): Promise<string | null | undefined> {
-    if (provider.protocol !== 'codex-appserver' || (thread.model !== null && thread.model !== AGENT_OWN_MODEL)) return thread.model ?? defaultModel(provider);
+    if (!codexOwn(thread, provider)) return thread.model ?? defaultModel(provider);
     const account = this.core.journal.getAccount(thread.accountId);
     return account === null ? undefined : await codexOwnModel(this.core, account, thread.cwd) ?? undefined;
   }
@@ -233,4 +243,9 @@ function gatewayPoolReset(provider: GatewayQuotaProvider, failedAt: number, appl
     if (blocking !== null && (earliest === null || blocking < earliest)) earliest = blocking;
   }
   return earliest;
+}
+
+/** Codex left to its own model: it runs what its configuration names. */
+function codexOwn(thread: ThreadSummary, provider: ProviderDescriptor): boolean {
+  return provider.protocol === 'codex-appserver' && (thread.model === null || thread.model === AGENT_OWN_MODEL);
 }

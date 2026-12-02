@@ -84,6 +84,8 @@ export class ResumePlanner {
   readonly #timers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
   readonly #confirming = new Map<ThreadId, Plan>();
   readonly #checkingQuota = new Map<ThreadId, Plan>();
+  /** Starts of a new turn still preparing the thread's folder or uploads, by thread. */
+  readonly #starting = new Map<ThreadId, number>();
   #closed = false;
   #cached: Record_ | null = null;
 
@@ -161,6 +163,22 @@ export class ResumePlanner {
     this.#closed = true;
     for (const timer of this.#timers.values()) clearTimeout(timer);
     this.#timers.clear();
+  }
+
+  /**
+   * Runs a start of a new turn on the thread, `turns.start`, while it prepares
+   * the folder and uploads: a resume that fires meanwhile gives way to it, as
+   * to a send in the outbox.
+   */
+  async starting<T>(threadId: ThreadId, start: () => Promise<T>): Promise<T> {
+    this.#starting.set(threadId, (this.#starting.get(threadId) ?? 0) + 1);
+    try {
+      return await start();
+    } finally {
+      const left = (this.#starting.get(threadId) ?? 1) - 1;
+      if (left > 0) this.#starting.set(threadId, left);
+      else this.#starting.delete(threadId);
+    }
   }
 
   /** The thread's row of resumes, a copy. */
@@ -352,7 +370,8 @@ export class ResumePlanner {
     this.#timers.delete(threadId);
   }
 
-  #fire(threadId: ThreadId, expected?: Plan, stepped = false, confirmed = false, quotaConfirmed = false): void {
+  /** `room`: what the quota check confirmed, with the model it read when Codex runs its own (`LimitResumes.roomOn`). */
+  #fire(threadId: ThreadId, expected?: Plan, stepped = false, confirmed = false, room?: { model?: string }): void {
     if (this.#closed || this.#core.stopping || this.#core.journal.isClosed()) return;
     const record = this.#load();
     const entry = record[threadId];
@@ -372,7 +391,7 @@ export class ResumePlanner {
       void version.then(retry, retry);
       return;
     }
-    if (plan.afterSwitch && !quotaConfirmed) {
+    if (plan.afterSwitch && !room) {
       if (this.#checkingQuota.get(threadId) !== plan) {
         this.#checkingQuota.set(threadId, plan);
         void this.#checkQuota(thread, plan, confirmed);
@@ -396,10 +415,12 @@ export class ResumePlanner {
       const limit = plan.reason === 'limit';
       const source = this.#core.journal.getTurn(plan.turnId);
       const input = source ? this.threads.handoff.continuation(source, plan.prompt, { includeSystemOpening: limit }) : { prompt: plan.prompt };
-      if (limit) this.#historyImagesFit(thread, input.attachments ?? []);
+      // The model the quota check confirmed is the one the turn runs: its images are checked on it.
+      if (limit) this.#historyImagesFit(room?.model === undefined ? thread : { ...thread, model: room.model }, input.attachments ?? []);
       const label = plan.afterSwitch ? RESUME_TEXT.limitSwitch.label : RESUME_TEXT[plan.reason].label;
       const turn = this.threads.startTurn(threadId, { ...input, display: label },
-        { kind: 'resume', reason: limit ? 'limit' : 'carry-on', requestId: requestId(plan.turnId, limit) });
+        { kind: 'resume', reason: limit ? 'limit' : 'carry-on', requestId: requestId(plan.turnId, limit) },
+        room?.model === undefined ? {} : { model: room.model });
       sent = turn.id;
       this.log('info', threadId, `Turn ${turn.id} resumes the thread after turn ${plan.turnId} stopped (${plan.reason})`, 'started', plan);
     } catch (error) {
@@ -447,10 +468,10 @@ export class ResumePlanner {
   /** `confirmed`: the parent already accepted, so the reading taken now is the one admission relies on. */
   async #checkQuota(thread: ThreadSummary, plan: Plan, confirmed: boolean): Promise<void> {
     const { id } = thread;
-    const available = await this.threads.limitResumes.hasQuota(thread).catch(() => false);
+    const room = await this.threads.limitResumes.roomOn(thread).catch(() => null);
     if (this.#checkingQuota.get(id) === plan) this.#checkingQuota.delete(id);
     if (this.#closed || this.#core.stopping || this.#load()[id]?.plan !== plan) return;
-    if (available) this.#fire(id, plan, false, confirmed, true);
+    if (room) this.#fire(id, plan, false, confirmed, room);
     else this.cancel(id, LIMIT_SWITCH_NO_QUOTA, true);
   }
 
@@ -486,8 +507,8 @@ export class ResumePlanner {
     }
     if (this.threads.isBusy(threadId)) return 'the thread is busy';
     if (this.lastTurn(threadId)?.id !== plan.turnId) return 'the thread was answered since';
-    // Sent but not yet admitted, its folder still being checked: the user's prompt goes first, and the resume gives way to it.
-    if (this.#core.composer.hasPendingSend(threadId)) return 'the user sent a new prompt';
+    // Sent but not yet admitted, its folder or uploads still being prepared: the user's prompt goes first, and the resume gives way to it.
+    if (this.#starting.has(threadId) || this.#core.composer.hasPendingSend(threadId)) return 'the user sent a new prompt';
     if (limit && this.#core.journal.getTurn(plan.turnId)?.status !== 'error') return 'the turn is no longer the failed one';
     const selection = plan.selection;
     if (selection && (thread.providerId !== selection.providerId || thread.accountId !== selection.accountId || thread.model !== selection.model || (thread.sessionGeneration ?? 0) !== selection.sessionGeneration)) {

@@ -622,7 +622,8 @@ export class ThreadStore {
     // A signed-out or removed account hands the thread to another of its agent (`threads/account-fallback.ts`).
     let accountLeft: ReturnType<typeof followedAgent>[1];
     if (!executionChoice) [thread, accountLeft] = followedAgent(this.#core, thread);
-    thread = prepareTurnExecution(this.#core, thread, attachments, executionChoice);
+    // A per-turn model is checked as the turn runs it; the thread's selection is not saved from here.
+    thread = prepareTurnExecution(this.#core, options.model === undefined ? thread : { ...thread, model: options.model }, attachments, executionChoice);
     const resumeSourceTurnId = typeof input !== 'string' && origin.kind === 'resume' && input.resumeSourceTurnId !== undefined
       && this.#core.providers.require(thread.providerId).protocol === 'acp' ? input.resumeSourceTurnId : undefined;
 

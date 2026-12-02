@@ -398,12 +398,7 @@ export class RestartHandoff {
    */
   continuation(turn: Turn, lead: string = RESUME_TEXT.handoff.prompt, options?: { includeSystemOpening: boolean }): TurnInput {
     const journal = this.#core.journal;
-    const messages = [...journal.walkTurnMessages(turn.threadId, turn.id, { blobs: false })];
-    const operation = turn.execution?.operation;
-    // A usage limit resume keeps the delegation, routine or event that opened the turn: it is the request.
-    const opening = operation === 'resume' || (options?.includeSystemOpening && (operation === 'delegation' || operation === 'routine' || operation === 'event'))
-      ? messages.find(message => message.role === 'system') : undefined;
-    const requests = messages.filter(message => message.role === 'user');
+    const { opening, requests, resumeSourceTurnId, attachmentMessages } = this.#request(turn, options?.includeSystemOpening === true);
     const previous = opening?.parts.find(part => part.type === 'text')?.text;
     const kept = previous?.includes(REQUEST_START) && previous.endsWith(REQUEST_END)
       ? previous.slice(previous.indexOf(REQUEST_START) + REQUEST_START.length, -REQUEST_END.length)
@@ -419,18 +414,10 @@ export class RestartHandoff {
       ? `\n\nThe thread's task list at resume:\n${tasks.map(task => `- [${task.status}] ${task.text}`).join('\n')}`
       : '';
     const prompt = `${lead}${checklist}${text ? `${REQUEST_START}${text}${REQUEST_END}` : ''}`;
-    const resumeSourceTurnId = turn.status === 'done' ? undefined
-      : turn.execution?.resumeSourceTurnId ?? (turn.execution?.operation === undefined ? turn.id : undefined);
     const input: TurnInput = { prompt, ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }) };
     const thread = journal.getThread(turn.threadId);
     // A fresh session reads these messages through conversation history.
     if (!thread?.sessionId) return input;
-    const attachmentMessages = opening ? [opening, ...requests] : requests;
-    // The previous resume may have loaded its attachments from history when it opened a fresh session.
-    if (resumeSourceTurnId !== undefined && opening && !opening.parts.some(part => part.type === 'file' || part.type === 'image')) {
-      const original = [...journal.walkTurnMessages(turn.threadId, resumeSourceTurnId, { blobs: false })];
-      attachmentMessages.unshift(...original.filter(message => message.role === 'user'));
-    }
     const provider = this.#core.providers.require(thread.providerId);
     const images = provider.capabilities.images;
     let selected: { key: string; attachment: Attachment }[] = [];
@@ -464,6 +451,33 @@ export class RestartHandoff {
       }
     }
     return { ...input, attachments: selected.map(({ attachment }) => attachment) };
+  }
+
+  /**
+   * The messages whose attachments a resume of `turn` carries: what a fresh
+   * session reading the history must send first, ahead of newer images.
+   */
+  requestMessageIds(turn: Turn): Set<string> {
+    return new Set(this.#request(turn, true).attachmentMessages.map(message => message.id));
+  }
+
+  #request(turn: Turn, includeSystemOpening: boolean) {
+    const journal = this.#core.journal;
+    const messages = [...journal.walkTurnMessages(turn.threadId, turn.id, { blobs: false })];
+    const operation = turn.execution?.operation;
+    // A usage limit resume keeps the delegation, routine or event that opened the turn: it is the request.
+    const opening = operation === 'resume' || (includeSystemOpening && (operation === 'delegation' || operation === 'routine' || operation === 'event'))
+      ? messages.find(message => message.role === 'system') : undefined;
+    const requests = messages.filter(message => message.role === 'user');
+    const resumeSourceTurnId = turn.status === 'done' ? undefined
+      : turn.execution?.resumeSourceTurnId ?? (turn.execution?.operation === undefined ? turn.id : undefined);
+    const attachmentMessages = opening ? [opening, ...requests] : requests;
+    // The previous resume may have loaded its attachments from history when it opened a fresh session.
+    if (resumeSourceTurnId !== undefined && opening && !opening.parts.some(part => part.type === 'file' || part.type === 'image')) {
+      const original = [...journal.walkTurnMessages(turn.threadId, resumeSourceTurnId, { blobs: false })];
+      attachmentMessages.unshift(...original.filter(message => message.role === 'user'));
+    }
+    return { opening, requests, resumeSourceTurnId, attachmentMessages };
   }
 
   /**
