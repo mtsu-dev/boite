@@ -629,6 +629,7 @@ export class ThreadStore {
     const resumeSourceTurnId = typeof input !== 'string' && origin.kind === 'resume' && input.resumeSourceTurnId !== undefined
       && this.#core.providers.require(thread.providerId).protocol === 'acp' ? input.resumeSourceTurnId : undefined;
     const requestTurnId = typeof input !== 'string' && origin.kind === 'resume' ? input.requestTurnId : undefined;
+    const quotaResume = origin.kind === 'resume' && (origin.reason === 'limit' || options.quotaResume === true);
 
     if (!operation && !activity && !startedBy) {
       const expanded = expandSlashPrompt(this.#core, prompt, this.agentState.commands.get(threadId));
@@ -665,6 +666,7 @@ export class ThreadStore {
         ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }),
         ...(requestTurnId === undefined ? {} : { requestTurnId }),
         ...(effectiveModel === undefined || effectiveModel === thread.model ? {} : { effectiveModel }),
+        ...(quotaResume ? { quotaResume: true as const } : {}),
         ...(origin.kind === 'delegation' && origin.workflowSummary ? { workflowSummary: true as const } : {}),
         ...(originAgentWrites(origin) && threadAtRest(this.#core, thread) ? { opensRequest: true as const } : {}),
         ...(accountLeft ? { accountLeft } : {}),

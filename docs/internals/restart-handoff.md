@@ -44,6 +44,11 @@ server listens, each eligible entry is handled separately:
   provider's capabilities and the usual per-turn limits.
 - A turn left running when the old core was killed is closed as stopped, without
   an error part, then gets the same continuation.
+- A cut usage-limit resume keeps the model confirmed for its original selection.
+  If the account, model or provider changed, the continuation checks the new
+  selection's quota before admission. A new send takes precedence, a paused
+  team stays paused, and the continuation checks whether the selected model
+  can accept the images it needs to send. The same rules apply to cut subagents.
 - If an ACP attempt ended after a queued-input cancellation was requested, the
   handoff keeps the outcome when the terminal write misses the deadline.
   Recovery records the reported usage and restores the session if the thread

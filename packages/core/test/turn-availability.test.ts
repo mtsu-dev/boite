@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ATTACHMENTS_PER_TURN, effectiveSetting, type AccountQuota, type Message, type QuotaReading, type ThreadRetry } from '@boite/contracts';
+import { ATTACHMENTS_PER_TURN, effectiveSetting, LIMIT_SWITCH_NO_QUOTA, type AccountQuota, type Attachment, type Message, type QuotaReading, type ThreadRetry } from '@boite/contracts';
 import { Core } from '../src/core.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -1315,6 +1315,259 @@ test('a restart handoff whose native load fails sends once the request\'s image 
     expect(resumed.attachments.map(attachment => attachment.name)).toEqual(['chart.png', 'shot-0.png', 'shot-1.png']);
   } finally {
     restoreEcho();
+    if (next) { await next.close(); await removeDir(h.dataDir); } else await h.stop();
+  }
+});
+
+// Two images the user sent with the request have the same bytes under two names; the limited turn then took a turn's worth of screenshots.
+test('a restart handoff whose native load fails keeps two request images with the same bytes when newer images fill the turn', async () => {
+  const h = await startTestCore();
+  const contexts: TurnContext[] = [];
+  const sent: Promise<{ attachments: { name?: string | null | undefined }[] }>[] = [];
+  const restoreEcho = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    contexts.push(ctx);
+    if (contexts.length === 1) {
+      const id = ctx.emit.startMessage('assistant');
+      for (let index = 0; index < ATTACHMENTS_PER_TURN; index++) ctx.emit.part(id, index, { type: 'image', mimeType: 'image/png', data: PIXEL, alt: `shot-${index}.png` });
+      ctx.emit.complete(id, 'complete');
+      return { stop() {}, done: Promise.resolve({ status: 'error' as const, sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit' as const, resetsAt: Date.now() + 200 } }) };
+    }
+    if (contexts.length === 2) {
+      const stopped = Promise.withResolvers<TurnResult>();
+      return { stop() { stopped.resolve({ status: 'stopped', sessionId: 'native', usage: null }); }, done: stopped.promise };
+    }
+    sent.push(Promise.resolve(contexts.length === 3 ? ctx.continuation!() : ctx));
+    return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'native', usage: null }) };
+  } });
+  let next: Core | undefined;
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    await client.call('turns.start', { threadId, prompt: 'Compare the charts', attachments: [
+      { kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' },
+      { kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart-copy.png' },
+    ] });
+    await waitFor(() => contexts.length === 2, 5_000);
+    const cut = h.core.journal.listTurns(threadId).at(-1)!;
+    expect(contexts[1]!.attachments.map(attachment => attachment.name)).toEqual(['chart.png', 'chart-copy.png']);
+    h.core.scheduler.stop(threadId);
+    await waitFor(() => h.core.journal.getTurn(cut.id)?.status === 'stopped');
+    h.core.journal.setSetting('restart-handoff', { at: Date.now(), turns: [{ turnId: cut.id, threadId, was: 'running' }] });
+    client.close();
+    await h.server.stop();
+    await h.core.close();
+
+    next = new Core({ dataDir: h.dataDir, token: h.token });
+    next.threads.handoff.resume();
+    await waitFor(() => sent.length === 1, 5_000);
+    const names = (await sent[0]!).attachments.map(attachment => attachment.name);
+    expect(names.filter(name => name === 'chart.png' || name === 'chart-copy.png')).toEqual(['chart.png', 'chart-copy.png']);
+    expect(names).toHaveLength(ATTACHMENTS_PER_TURN);
+  } finally {
+    restoreEcho();
+    if (next) { await next.close(); await removeDir(h.dataDir); } else await h.stop();
+  }
+});
+
+/**
+ * A usage limit resume on a second seat, cut by a restart: the request hits the limit on the thread's own seat, the
+ * switch to the second resumes it there until the restart stops it, and the handoff record carries it. A resume
+ * runs until stopped; a prompt of the user's answers at once.
+ */
+async function cutQuotaResume(h: TestCore, images: Attachment[] = []) {
+  const contexts: TurnContext[] = [];
+  const restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    contexts.push(ctx);
+    if (contexts.length === 1) return { stop() {}, done: Promise.resolve({ status: 'error' as const, sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit' as const, resetsAt: Date.now() + 60_000 } }) };
+    if (ctx.turn.execution?.operation === undefined) return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'native', usage: null }) };
+    const stopped = Promise.withResolvers<TurnResult>();
+    return { stop() { stopped.resolve({ status: 'stopped', sessionId: 'native', usage: null }); }, done: stopped.promise };
+  } });
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  const seat = h.core.accounts.add({ providerId: 'echo', label: 'Second seat' });
+  const room = spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000));
+  const first = await client.call('turns.start', { threadId, prompt: 'Finish the report', attachments: images });
+  await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+  await client.call('threads.update', { threadId, accountId: seat.id });
+  await waitFor(() => contexts.length === 2 && h.core.journal.listTurns(threadId)[1]?.status === 'running', 1_000);
+  room.mockRestore();
+  const cut = h.core.journal.listTurns(threadId)[1]!;
+  expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)?.turn_id).toBe(cut.id);
+  h.core.scheduler.stop(threadId);
+  await waitFor(() => h.core.journal.getTurn(cut.id)?.status === 'stopped');
+  h.core.journal.setSetting('restart-handoff', { at: Date.now(), turns: [{ turnId: cut.id, threadId, was: 'running' }] });
+  return { client, contexts, restore, threadId, seat, first, cut };
+}
+
+async function closeCore(h: TestCore, client: { close(): void }): Promise<void> {
+  client.close();
+  await h.server.stop();
+  await h.core.close();
+}
+
+function spentQuota(accountId: string): AccountQuota {
+  const row = availableQuota(accountId, Date.now() + 60_000);
+  row.windows[0]!.usedPercent = 100;
+  return row;
+}
+
+// The first handoff continues the quota resume on the selection it ran: a later one still knows it as one.
+for (const record of ['recorded', 'older'] as const) test(`a second restart handoff of a quota resume checks the quota of the selection the thread moved to (origin ${record})`, async () => {
+  const h = await startTestCore();
+  const { client, restore, threadId, cut } = await cutQuotaResume(h);
+  const spent = h.core.accounts.add({ providerId: 'echo', label: 'Spent seat' });
+  const reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(async id => id === spent.id ? spentQuota(id) : availableQuota(id, Date.now() + 60_000));
+  let middle: TestCore | undefined;
+  let last: Core | undefined;
+  try {
+    await closeCore(h, client);
+    // The next core continues it on the same seat, and that continuation is cut again.
+    middle = await startTestCore({ dataDir: h.dataDir });
+    const core = middle.core;
+    await waitFor(() => core.journal.listTurns(threadId)[2]?.status === 'running', 5_000);
+    const handed = core.journal.listTurns(threadId)[2]!;
+    expect(core.journal.turnRequest(threadId, `restart_${cut.id}`)?.turn_id).toBe(handed.id);
+    expect(handed.execution?.effectiveModel).toBeUndefined();
+    expect(reads).not.toHaveBeenCalled();
+    core.scheduler.stop(threadId);
+    await waitFor(() => core.journal.getTurn(handed.id)?.status === 'stopped');
+    const second = await middle.connect();
+    await second.call('threads.update', { threadId, accountId: spent.id });
+    // A core from before quota origins were recorded left the continuation without one.
+    if (record === 'older') {
+      const { quotaResume: _, ...execution } = core.journal.getTurn(handed.id)!.execution!;
+      core.journal.putTurn({ ...core.journal.getTurn(handed.id)!, execution });
+    } else expect(core.journal.getTurn(handed.id)!.execution?.quotaResume).toBe(true);
+    core.journal.setSetting('restart-handoff', { at: Date.now(), turns: [{ turnId: handed.id, threadId, was: 'running' }] });
+    await closeCore(middle, second);
+
+    last = new Core({ dataDir: h.dataDir, token: h.token });
+    const reopened = last;
+    reopened.threads.handoff.resume();
+    await waitFor(() => reopened.threads.resumes.entry(threadId)?.recovery?.detail === LIMIT_SWITCH_NO_QUOTA, 5_000);
+    expect(reads.mock.calls.map(([id]) => id)).toContain(spent.id);
+    expect(reopened.journal.turnRequest(threadId, `restart_${handed.id}`)).toBeNull();
+    expect(reopened.journal.listTurns(threadId)).toHaveLength(3);
+  } finally {
+    reads.mockRestore();
+    restore();
+    if (last) { await last.close(); await removeDir(h.dataDir); } else if (middle) await middle.stop(); else await h.stop();
+  }
+});
+
+// The user's prompt, still checking its folder when the restart's quota check confirms room, goes first; refused, it leaves the continuation to go.
+for (const outcome of ['admitted', 'refused', 'outbox'] as const) test(`a user send preparing while a restart's quota check reads takes precedence over a cut quota resume (${outcome})`, async () => {
+  const h = await startTestCore();
+  const { client, contexts, restore, threadId, cut } = await cutQuotaResume(h);
+  const target = h.core.accounts.add({ providerId: 'echo', label: 'Third seat' });
+  await client.call('threads.update', { threadId, accountId: target.id });
+  const quota = Promise.withResolvers<AccountQuota>();
+  const reading = Promise.withResolvers<void>();
+  const reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(id => {
+    reading.resolve();
+    return reads.mock.calls.length > 1 ? Promise.resolve(availableQuota(id, Date.now() + 60_000)) : quota.promise;
+  });
+  const folder = Promise.withResolvers<boolean>();
+  let check: ReturnType<typeof spyOn> | undefined;
+  let next: TestCore | undefined;
+  try {
+    await closeCore(h, client);
+    next = await startTestCore({ dataDir: h.dataDir });
+    const core = next.core;
+    const user = await next.connect();
+    await reading.promise;
+    check = spyOn(threadCwd, 'folderPresent').mockImplementationOnce(() => folder.promise);
+    const prompt = 'Use the new figures instead';
+    const direct = outcome === 'outbox' ? undefined : user.call('turns.start', outcome === 'admitted'
+      ? { threadId, prompt }
+      : { threadId, prompt, attachments: [], attachmentIds: ['upl_unknown'] }).catch(error => error);
+    if (outcome === 'outbox') {
+      expect(await user.call('composer.enqueue', { threadId, prompt, clientRequestId: 'restart-follow-up' })).toMatchObject({ status: 'queued' });
+    }
+    await waitFor(() => check!.mock.calls.length === 1);
+    quota.resolve(availableQuota(target.id, Date.now() + 60_000));
+    await Bun.sleep(50);
+    expect(core.journal.turnRequest(threadId, `restart_${cut.id}`)).toBeNull();
+    expect(core.journal.listTurns(threadId)).toHaveLength(2);
+    folder.resolve(true);
+    const answer = await direct;
+    if (outcome !== 'refused') {
+      await waitFor(() => core.journal.listTurns(threadId)[2]?.status === 'done');
+      await Bun.sleep(50);
+      expect(core.journal.listTurns(threadId).map(turn => turn.execution?.operation)).toEqual([undefined, 'resume', undefined]);
+      expect(core.journal.turnRequest(threadId, `restart_${cut.id}`)).toBeNull();
+      expect(core.journal.getSetting('restart-handoff')).toBeFalsy();
+      return;
+    }
+    expect(String(answer)).toContain('attachment upload IDs must align');
+    await waitFor(() => core.journal.turnRequest(threadId, `restart_${cut.id}`) !== null, 2_000);
+    expect(core.journal.listTurns(threadId).at(-1)!.execution).toMatchObject({ operation: 'resume', accountId: target.id });
+    // Room read before the wait is read again before the continuation goes.
+    expect(reads.mock.calls.length).toBe(2);
+    expect(contexts).toHaveLength(3);
+  } finally {
+    folder.resolve(true);
+    quota.resolve(availableQuota('none', 0));
+    check?.mockRestore();
+    reads.mockRestore();
+    restore();
+    if (next) await next.stop(); else await h.stop();
+  }
+});
+
+test('an owner pause of the team while a restart\'s quota check reads holds the continuation of a cut quota resume', async () => {
+  const h = await startTestCore();
+  const { client, restore, threadId, cut } = await cutQuotaResume(h);
+  const target = h.core.accounts.add({ providerId: 'echo', label: 'Third seat' });
+  await client.call('threads.update', { threadId, accountId: target.id });
+  const quota = Promise.withResolvers<AccountQuota>();
+  const reading = Promise.withResolvers<void>();
+  const reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(() => { reading.resolve(); return quota.promise; });
+  let next: Core | undefined;
+  try {
+    await closeCore(h, client);
+    next = new Core({ dataDir: h.dataDir, token: h.token });
+    const core = next;
+    core.threads.handoff.resume();
+    await reading.promise;
+    core.delegation.configure(threadId, { ...core.delegation.config(threadId), paused: true });
+    quota.resolve(availableQuota(target.id, Date.now() + 60_000));
+    await waitFor(() => core.threads.resumes.entry(threadId)?.recovery?.detail === 'the user paused its subagent team', 2_000);
+    expect(core.journal.turnRequest(threadId, `restart_${cut.id}`)).toBeNull();
+    expect(core.journal.listTurns(threadId)).toHaveLength(2);
+    expect(core.journal.getSetting('restart-handoff')).toBeFalsy();
+  } finally {
+    quota.resolve(availableQuota('none', 0));
+    reads.mockRestore();
+    restore();
+    if (next) { await next.close(); await removeDir(h.dataDir); } else await h.stop();
+  }
+});
+
+// The continuation goes to a fresh session on a model without images: the history's images would refuse it once it ran.
+test('a restart handoff of a quota resume onto a fresh text-only model refuses the historical images before its receipt', async () => {
+  const h = await startTestCore();
+  const textOnly = { id: 'echo-text', name: 'Text Echo', images: false as const };
+  h.core.providers.require('echo').models.push(textOnly);
+  const { client, restore, threadId, cut } = await cutQuotaResume(h, [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }]);
+  const target = h.core.accounts.add({ providerId: 'echo', label: 'Third seat' });
+  expect((await client.call('threads.update', { threadId, accountId: target.id, model: textOnly.id })).sessionId).toBeNull();
+  const reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000));
+  let next: Core | undefined;
+  try {
+    await closeCore(h, client);
+    next = new Core({ dataDir: h.dataDir, token: h.token });
+    const core = next;
+    core.providers.require('echo').models.push(textOnly);
+    core.threads.handoff.resume();
+    await waitFor(() => core.threads.resumes.entry(threadId)?.recovery?.detail?.includes('historical images') === true, 2_000);
+    expect(reads.mock.calls.map(([id]) => id)).toEqual([target.id]);
+    expect(core.journal.turnRequest(threadId, `restart_${cut.id}`)).toBeNull();
+    expect(core.journal.listTurns(threadId)).toHaveLength(2);
+  } finally {
+    reads.mockRestore();
+    restore();
     if (next) { await next.close(); await removeDir(h.dataDir); } else await h.stop();
   }
 });

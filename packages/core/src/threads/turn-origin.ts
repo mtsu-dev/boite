@@ -55,6 +55,8 @@ export interface StartTurnOptions {
    * configuration named when a resume's quota check read it for its own model.
    */
   model?: string;
+  /** A restart's continuation of a usage limit resume (`TurnExecution.quotaResume`); a usage limit resume is one by its origin. */
+  quotaResume?: true;
   /** The prompt as typed, when it may start an automatic goal (`docs/internals/goals.md`). */
   autoGoal?: string;
 }

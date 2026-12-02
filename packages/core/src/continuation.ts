@@ -1,4 +1,5 @@
 import { ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, decodedBytes, type Attachment, type ImageAttachment, type Message, type MessagePart, type ProviderDescriptor } from '@boite/contracts';
+import { createHash } from 'node:crypto';
 import type { Journal } from './journal.ts';
 import { refused } from './errors.ts';
 
@@ -200,22 +201,26 @@ export interface PartPlace { messageId: string; partIndex: number }
 /**
  * The images a resume's note copied from the request it carries
  * (`ThreadHandoff.continuation`), told apart from images sent on their own: a
- * copy is an image of a resume turn's note with the bytes of an image the
- * user sent with that request, the turn its execution names
- * (`requestTurnId`, or ACP's `resumeSourceTurnId`). Only those bytes are
- * read. Images sent apart stay, however alike.
+ * copy is an image of a resume turn's note with the type, name and bytes of an
+ * image the user sent with that request, the turn its execution names
+ * (`requestTurnId`, or ACP's `resumeSourceTurnId`). Each copy stands for one
+ * original, so two images sent alike under two names stay two. Only those
+ * images are read, and each is kept as a digest. Images sent apart stay,
+ * however alike.
  */
 function resumeCopies<P extends PartPlace & { turnId: string }>(journal: Journal) {
   const sent = new Map<string, P[]>();
   const requests = new Map<string, string | null>();
-  const bytes = new Map<string, string | null>();
-  const data = (place: PartPlace): string | null => {
+  const prints = new Map<string, string | null>();
+  /** The originals each note's copies already stand for. */
+  const claimed = new Map<string, Set<P>>();
+  const print = (place: PartPlace): string | null => {
     const key = `${place.messageId}:${place.partIndex}`;
-    if (!bytes.has(key)) {
+    if (!prints.has(key)) {
       const part = journal.messagePart(place.messageId, place.partIndex)?.part;
-      bytes.set(key, part?.type === 'image' ? `${part.mimeType}:${part.data}` : null);
+      prints.set(key, part?.type === 'image' ? JSON.stringify([part.mimeType, part.alt ?? null, createHash('sha256').update(part.data).digest('base64')]) : null);
     }
-    return bytes.get(key)!;
+    return prints.get(key)!;
   };
   return {
     /** An image the user sent, in history order. */
@@ -234,8 +239,14 @@ function resumeCopies<P extends PartPlace & { turnId: string }>(journal: Journal
       const request = requests.get(message.turnId);
       const originals = request ? sent.get(request) : undefined;
       if (!originals) return undefined;
-      const copy = data({ messageId: message.id, partIndex });
-      return copy === null ? undefined : originals.find(original => data(original) === copy);
+      const copy = print({ messageId: message.id, partIndex });
+      if (copy === null) return undefined;
+      const taken = claimed.get(message.id) ?? new Set<P>();
+      const original = originals.find(place => !taken.has(place) && print(place) === copy);
+      if (original === undefined) return undefined;
+      taken.add(original);
+      claimed.set(message.id, taken);
+      return original;
     },
   };
 }

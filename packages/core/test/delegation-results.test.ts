@@ -6,6 +6,7 @@ import { refused } from '../src/errors.ts';
 import { CONVERSATION_PROFILE_ID, DEFAULT_DELEGATION_CONFIG, type AccountQuota, type DelegationResultPage, type DelegationWaitResult, type RpcEvents } from '@boite/contracts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
+import { QuotaStore } from '../src/quotas.ts';
 import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -145,6 +146,67 @@ test('a delegated child still resumes after the core restarts during its quota w
   } finally {
     LIMIT_RESUME.marginMs = marginMs;
     LIMIT_RESUME.startDelayMs = startDelayMs;
+    await recovered?.stop();
+    await s.stop();
+  }
+});
+
+// A restart cuts the child's quota resume after its seat changed: the next core checks that seat's quota first, as it does for a conversation.
+test.each(['with room', 'without room', 'paused while it reads'] as const)('a restart continues a delegated quota resume on a changed seat only after its quota check (%s)', async outcome => {
+  const s = await setup();
+  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  const quota = Promise.withResolvers<AccountQuota>();
+  let reads: ReturnType<typeof spyOn> | undefined;
+  let recovered: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  try {
+    const agentId = s.child.thread.id;
+    const first = s.pending.get(agentId)!;
+    first.limit(Date.now() + 300);
+    await waitFor(() => s.pending.get(agentId) !== first);
+    const cut = s.h.core.journal.listTurns(agentId)[1]!;
+    expect(s.h.core.journal.turnRequest(agentId, `limit-resume_${s.h.core.journal.listTurns(agentId)[0]!.id}`)?.turn_id).toBe(cut.id);
+    await s.h.core.threads.handoff.begin(0);
+    expect(s.h.core.journal.getTurn(cut.id)?.status).toBe('stopped');
+    const seat = s.h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+    await s.client.call('threads.update', { threadId: agentId, accountId: seat.id });
+    s.client.close();
+    await s.h.server.stop();
+    await s.h.core.close();
+
+    const window = (usedPercent: number): AccountQuota => ({
+      accountId: seat.id, providerId: 'echo', providerName: 'Fixture', label: 'Fixture', enabled: true, status: 'ready', checkedAt: Date.now(), error: null,
+      windows: [{ id: 'weekly', label: 'Weekly', usedPercent, resetsAt: Date.now() + 60_000 }],
+    });
+    reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(() =>
+      outcome === 'paused while it reads' ? quota.promise : Promise.resolve(window(outcome === 'with room' ? 25 : 100)));
+    recovered = await startTestCore({ dataDir: s.h.dataDir });
+    const core = recovered.core;
+    if (outcome === 'paused while it reads') {
+      await waitFor(() => reads!.mock.calls.length > 0, 5_000);
+      core.delegation.configure(s.threadId, { ...core.delegation.config(s.threadId), paused: true });
+      quota.resolve(window(25));
+    }
+    if (outcome === 'with room') {
+      await waitFor(() => core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, 5_000);
+      expect((reads.mock.calls as unknown[][]).map(call => call[0])).toEqual([seat.id]);
+      expect(core.journal.listTurns(agentId).at(-1)!.execution).toMatchObject({ operation: 'resume', accountId: seat.id, quotaResume: true });
+      return;
+    }
+    await waitFor(() => reads!.mock.calls.length > 0 && core.journal.getSetting('delegation-restart-cut') === undefined, 5_000);
+    await Bun.sleep(50);
+    expect(core.journal.turnRequest(agentId, `restart_${cut.id}`)).toBeNull();
+    expect(core.journal.listTurns(agentId)).toHaveLength(2);
+    // Without room, the stop is the child's result: its parent is not left waiting.
+    if (outcome === 'without room') {
+      const client = await recovered.connect();
+      expect(await client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 5000 })).toMatchObject({ state: 'result_available' });
+    }
+  } finally {
+    LIMIT_RESUME.marginMs = marginMs;
+    LIMIT_RESUME.startDelayMs = startDelayMs;
+    quota.resolve(null as unknown as AccountQuota);
+    reads?.mockRestore();
     await recovered?.stop();
     await s.stop();
   }

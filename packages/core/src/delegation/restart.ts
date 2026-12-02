@@ -2,6 +2,7 @@
 import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
+import { RESTART_REQUEST } from '../threads/handoff-admission.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
 
 /** Children a restart handoff cut, by the turn it cut: the next core sends each a continuation. */
@@ -54,18 +55,23 @@ export function dropRestartCuts(core: Core): string[] {
  * Once the server listens after a restart handoff: each child the handoff
  * cut gets the continuation its parent's cut turn gets. A new instruction,
  * a Stop or an archive since then decides instead, and so does a pause of its
- * team. Returns how many went on.
+ * team. A cut quota resume goes through the same admission as a conversation's
+ * (`RestartHandoff.admission`): until it decides, the cut stays recorded, and
+ * this runs again once it waited. Without room, the stop is the child's result.
+ * Returns how many went on.
  */
 export function resumeRestartCuts(core: Core): number {
   const cut = (core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? [];
   if (!cut.length) return 0;
-  core.journal.deleteSetting(RESTART_CUT);
   let resumed = 0;
-  for (const { childId, turnId } of cut) {
+  const waiting: RestartCut[] = [];
+  const ended: Turn[] = [];
+  for (const entry of cut) {
+    const { childId, turnId } = entry;
     const child = core.journal.getThread(childId);
     const last = core.journal.db.query('SELECT id FROM turns WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1').get(childId) as { id: string } | null;
     const turn = last ? core.journal.getTurn(last.id) : null;
-    if (!child || child.archived || turn?.id !== turnId || turn.status !== 'stopped' || composerOwnsFollowUp(turn)) continue;
+    if (!child || !turn || child.archived || turn.id !== turnId || turn.status !== 'stopped' || composerOwnsFollowUp(turn)) continue;
     if (!child.parentThreadId) {
       // A child for a parent on another machine: that machine holds its team, and a Stop or an archive there reaches it as a stop.
       if (!core.delegation.remote.parentOf(childId)) continue;
@@ -74,17 +80,38 @@ export function resumeRestartCuts(core: Core): number {
       const root = core.journal.getThread(child.parentThreadId), config = core.delegation.config(child.parentThreadId);
       if (!root || root.archived || !config.enabled || config.paused) continue;
     }
-    // Its turns open with the parent's brief or letters, not a prompt of the user's: the brief goes along.
-    const task = (core.journal.db.query('SELECT task FROM delegated_agents WHERE thread_id = ?').get(childId) as { task: string } | null)?.task;
-    const continuation = core.threads.handoff.continuation(turn);
-    const prompt = `${continuation.prompt}${task ? `\n\nYour task from the parent agent, supplied as JSON data:\n${JSON.stringify(task)}` : ''}`;
     try {
-      core.threads.startTurn(childId, { ...continuation, prompt }, { kind: 'resume', reason: 'delegation-restart', requestId: `restart_${turnId}` });
+      // Its turns open with the parent's brief or letters, not a prompt of the user's: the brief goes along.
+      const decision = core.threads.handoff.admission.decide(turn, child, () => {
+        const task = (core.journal.db.query('SELECT task FROM delegated_agents WHERE thread_id = ?').get(childId) as { task: string } | null)?.task;
+        const continuation = core.threads.handoff.continuation(turn);
+        return { ...continuation, prompt: `${continuation.prompt}${task ? `\n\nYour task from the parent agent, supplied as JSON data:\n${JSON.stringify(task)}` : ''}` };
+      }, () => wake(core));
+      if (decision.kind === 'wait') { waiting.push(entry); continue; }
+      if (decision.kind === 'refuse') {
+        core.log('info', `subagent ${childId} was not resumed after the restart: ${decision.reason}`);
+        ended.push(turn);
+        continue;
+      }
+      core.threads.startTurn(childId, decision.input, { kind: 'resume', reason: 'delegation-restart', requestId: `${RESTART_REQUEST}${turnId}` }, decision.options);
       resumed += 1;
     } catch (error) {
       core.log('warn', `subagent ${childId} was not resumed after the restart: ${messageOf(error)}`);
     }
   }
+  // Cuts recorded meanwhile stay, beside those still waiting.
+  const now = (core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? [];
+  const kept = [...now.filter(entry => !cut.some(done => done.childId === entry.childId && done.turnId === entry.turnId)), ...waiting];
+  if (kept.length) core.journal.setSetting(RESTART_CUT, kept);
+  else core.journal.deleteSetting(RESTART_CUT);
+  for (const turn of ended) core.delegation.quotaResumeEnded(turn);
   if (resumed > 0) core.log('info', `restart handoff: resumed ${resumed} subagents`);
   return resumed;
+}
+
+/** A cut whose continuation waited, for a quota read or a start of the user's: the cuts go on again, and a parent elsewhere hears what became of them. */
+function wake(core: Core): void {
+  if (core.stopping || core.journal.isClosed()) return;
+  resumeRestartCuts(core);
+  core.delegation.remote.restate();
 }

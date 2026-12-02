@@ -1,4 +1,4 @@
-import { ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, decodedBytes, LIMIT_SWITCH_NO_QUOTA, type Attachment, type RpcEventName, type RpcEvents, type ThreadId, type ThreadSummary, type Turn, type TurnId, type Usage } from '@boite/contracts';
+import { ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, decodedBytes, type Attachment, type RpcEventName, type RpcEvents, type ThreadId, type ThreadSummary, type Turn, type TurnId, type Usage } from '@boite/contracts';
 import { admittedComposerTurn } from '../composer-storage.ts';
 import { plannedFileReference } from '../attachments.ts';
 import { messageExcerpt, switchBackImageParts } from '../continuation.ts';
@@ -6,7 +6,7 @@ import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { waitForVersion } from '../providers/versions.ts';
 import type { ThreadStore } from '../threads.ts';
-import { LIMIT_RESUME_REQUEST } from './resume.ts';
+import { HandoffAdmission, RESTART_REQUEST } from './handoff-admission.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { composerOwnsFollowUp } from './stopped-input.ts';
 import type { TurnInput } from './turn-origin.ts';
@@ -50,8 +50,6 @@ interface Entry {
 }
 interface LiveEntry extends Entry { composerOnly?: true }
 interface HandoffRecord { at: number; turns: Entry[] }
-/** `room`: undefined while the read runs, null when it found none. */
-interface RoomRead { key: string; room: { model?: string } | null | undefined }
 
 function readUsage(value: unknown): Usage | null {
   if (typeof value !== 'object' || value === null) return null;
@@ -120,8 +118,8 @@ export class RestartHandoff {
   /** Each inherited entry stays durable until its continuation starts or is explicitly excluded. */
   #inherited: HandoffRecord | null = null;
   readonly #versionReads = new Set<Promise<void>>();
-  /** The quota of a cut quota resume's new selection, by cut turn (`#room`). */
-  readonly #roomReads = new Map<TurnId, RoomRead>();
+  /** Whether and how a continuation goes, for the threads this handoff carries and the subagents it cut. */
+  readonly admission: HandoffAdmission;
   /**
    * The previous core stopped through a handoff this core carries on, rather
    * than dying: what delegation and workflows cut then resumes too.
@@ -133,6 +131,7 @@ export class RestartHandoff {
 
   constructor(core: Core, threads: ThreadStore) {
     this.#core = core; this.#threads = threads;
+    this.admission = new HandoffAdmission(core, threads);
     const stored = core.journal.getSetting(KEY);
     if (stored !== undefined && stored !== null) {
       if (isRecord(stored) && Date.now() - stored.at <= HANDOFF.maxAgeMs) this.#inherited = stored;
@@ -348,18 +347,18 @@ export class RestartHandoff {
           }
           const read = this.#core.providers.pendingVersion(thread.providerId);
           if (waitForVersion(read, this.#versionReads, () => this.resume())) continue;
-          const room = this.#room(turn, thread);
-          // The read of the new selection's quota runs this again once it ended.
-          if (room === undefined) continue;
-          if (room === null) {
+          // What it waits for runs this again once it ended.
+          const decision = this.admission.decide(turn, thread, () => this.continuation(turn), () => this.resume());
+          if (decision.kind === 'wait') continue;
+          if (decision.kind === 'refuse') {
             this.#consume(entry);
-            this.#threads.resumes.offer(turn, { kind: 'interrupted', detail: LIMIT_SWITCH_NO_QUOTA });
-            this.#core.log('info', `thread ${thread.id} was not resumed after the restart: ${LIMIT_SWITCH_NO_QUOTA}`);
+            this.#threads.resumes.offer(turn, { kind: 'interrupted', detail: decision.reason });
+            this.#core.log('info', `thread ${thread.id} was not resumed after the restart: ${decision.reason}`);
             continue;
           }
-          const continuation = this.#threads.startTurn(thread.id, this.continuation(turn), {
+          const continuation = this.#threads.startTurn(thread.id, decision.input, {
             kind: 'resume', reason: 'handoff', requestId: this.#requestId(entry),
-          }, room.model === undefined ? {} : { model: room.model });
+          }, decision.options);
           this.#remember(entry, continuation.id);
           resumed += 1;
         } else this.#consume(entry);
@@ -376,47 +375,7 @@ export class RestartHandoff {
     return resumed;
   }
 
-  #requestId(entry: Entry): string { return `restart_${entry.turnId}`; }
-
-  /**
-   * What the continuation of `turn` runs on, as `ResumePlanner` would send a
-   * quota resume. On the selection the cut turn ran, the model its quota check
-   * confirmed. A quota resume whose thread moved to another selection since
-   * confirms that one's room first, as a switch does (`LimitResumes.roomOn`),
-   * and runs the model that check read: undefined while it reads, null
-   * without room. A read the selection changed under is read again.
-   */
-  #room(turn: Turn, thread: ThreadSummary): { model?: string } | null | undefined {
-    const execution = turn.execution;
-    if (execution === undefined) return {};
-    if (execution.providerId === thread.providerId && execution.accountId === thread.accountId && execution.model === thread.model) {
-      return execution.effectiveModel === undefined ? {} : { model: execution.effectiveModel };
-    }
-    if (!this.#quotaResume(turn)) return {};
-    const key = JSON.stringify([thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0]);
-    const read = this.#roomReads.get(turn.id);
-    if (read?.key === key) {
-      if (read.room === undefined) return undefined;
-      this.#roomReads.delete(turn.id);
-      return read.room;
-    }
-    const reading: RoomRead = { key, room: undefined };
-    this.#roomReads.set(turn.id, reading);
-    void this.#threads.limitResumes.roomOn(thread).catch(() => null).then(room => {
-      if (this.#roomReads.get(turn.id) !== reading) return;
-      reading.room = room;
-      this.resume();
-    });
-    return undefined;
-  }
-
-  /** A usage limit resume, or a continuation of one, that ran the model its quota check confirmed. */
-  #quotaResume(turn: Turn): boolean {
-    if (turn.execution?.operation !== 'resume') return false;
-    if (turn.execution.effectiveModel !== undefined) return true;
-    return this.#core.journal.db.query("SELECT 1 FROM turn_requests WHERE thread_id = ? AND turn_id = ? AND substr(request_id, 1, ?) = ?")
-      .get(turn.threadId, turn.id, LIMIT_RESUME_REQUEST.length, LIMIT_RESUME_REQUEST) !== null;
-  }
+  #requestId(entry: Entry): string { return `${RESTART_REQUEST}${entry.turnId}`; }
 
   #admitted(entry: Entry): TurnId | null {
     return entry.admittedTurnId ?? (entry.was === 'running' ? this.#core.journal.turnRequest(entry.threadId, this.#requestId(entry))?.turn_id : undefined) ?? null;

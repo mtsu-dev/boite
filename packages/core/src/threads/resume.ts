@@ -88,8 +88,8 @@ export class ResumePlanner {
   readonly #checkingQuota = new Map<ThreadId, Plan>();
   /** Starts of a new turn still preparing the thread's folder or uploads, by thread. */
   readonly #starting = new Map<ThreadId, number>();
-  /** A plan due while such a start prepared: it fires again once the last one ended, admitted or refused. */
-  readonly #deferred = new Map<ThreadId, Plan>();
+  /** What waits for such a start, by thread and key: a plan due meanwhile, a restart's continuation. Each runs once the last one ended, admitted or refused. */
+  readonly #afterStart = new Map<ThreadId, Map<string, () => void>>();
   #closed = false;
   #cached: Record_ | null = null;
 
@@ -167,7 +167,7 @@ export class ResumePlanner {
     this.#closed = true;
     for (const timer of this.#timers.values()) clearTimeout(timer);
     this.#timers.clear();
-    this.#deferred.clear();
+    this.#afterStart.clear();
   }
 
   /**
@@ -186,12 +186,24 @@ export class ResumePlanner {
       if (left > 0) this.#starting.set(threadId, left);
       else {
         this.#starting.delete(threadId);
-        const plan = this.#deferred.get(threadId);
-        this.#deferred.delete(threadId);
+        const waiting = this.#afterStart.get(threadId);
+        this.#afterStart.delete(threadId);
         // After the start's own commit and its events.
-        if (plan !== undefined) setTimeout(() => this.#fire(threadId, plan), 0).unref?.();
+        if (waiting !== undefined) setTimeout(() => { for (const wake of waiting.values()) wake(); }, 0).unref?.();
       }
     }
+  }
+
+  /**
+   * Whether a start of a new turn still prepares on the thread (`starting`):
+   * then `wake`, the one under `key`, runs once the last one ended.
+   */
+  awaitStart(threadId: ThreadId, key: string, wake: () => void): boolean {
+    if (!this.#starting.has(threadId) || this.#closed) return false;
+    const waiting = this.#afterStart.get(threadId) ?? new Map<string, () => void>();
+    waiting.set(key, wake);
+    this.#afterStart.set(threadId, waiting);
+    return true;
   }
 
   /** The thread's row of resumes, a copy. */
@@ -403,7 +415,7 @@ export class ResumePlanner {
     const refusal = this.#refusal(thread, plan);
     if (refusal !== null) { this.cancel(threadId, refusal); return; }
     // A prompt still preparing its folder or uploads goes first, if it is admitted: the resume waits for it, and confirms nothing before.
-    if (this.#starting.has(threadId)) { this.#deferred.set(threadId, plan); return; }
+    if (this.awaitStart(threadId, 'plan', () => this.#fire(threadId, plan))) return;
     const version = this.#core.providers.pendingVersion(thread.providerId);
     if (version !== undefined) {
       const retry = (): void => this.#fire(threadId, plan);
@@ -438,7 +450,7 @@ export class ResumePlanner {
       const input = source ? this.threads.handoff.continuation(source, plan.prompt, { includeSystemOpening: limit }) : { prompt: plan.prompt };
       // The model the quota check confirmed, else the one whose reset the plan waited for, is the one the turn runs: its images are checked on it.
       const model = room?.model ?? (plan.afterSwitch ? undefined : plan.selection?.effectiveModel);
-      if (limit) this.#historyImagesFit(model === undefined ? thread : { ...thread, model }, input.attachments ?? []);
+      if (limit) this.historyImagesFit(model === undefined ? thread : { ...thread, model }, input.attachments ?? []);
       const label = plan.afterSwitch ? RESUME_TEXT.limitSwitch.label : RESUME_TEXT[plan.reason].label;
       const turn = this.threads.startTurn(threadId, { ...input, display: label },
         { kind: 'resume', reason: limit ? 'limit' : 'carry-on', requestId: requestId(plan.turnId, limit) },
@@ -467,9 +479,10 @@ export class ResumePlanner {
    * switched back to the exchanges it missed (`switchBackInput`). A selection
    * that cannot take their images refuses here, before the resume's receipt,
    * as the turn would once it ran, so a later switch to one that can still
-   * resumes.
+   * resumes. A restart's continuation of a quota resume checks the same
+   * (`threads/handoff-admission.ts`).
    */
-  #historyImagesFit(thread: ThreadSummary, attachments: Attachment[]): void {
+  historyImagesFit(thread: ThreadSummary, attachments: Attachment[]): void {
     const provider = this.#core.providers.require(thread.providerId);
     const blocker = imageAttachmentBlocker(provider, imageInputModel(this.#core, provider, thread));
     if (blocker === null) return;
@@ -540,10 +553,7 @@ export class ResumePlanner {
       if (account === null || account.providerId !== thread.providerId || account.status === 'unauthenticated') return 'the selected account is no longer available';
     }
     if (this.threads.cards.listPermissions(threadId).length > 0 || this.threads.cards.listQuestions(threadId).some(question => !question.async)) return 'a card waits for the user';
-    const team = this.#core.delegation.config(threadId);
-    // A team the user paused or stopped is his to restart; one a crash held is the agent's to resume.
-    if (team.paused && (team.pausedBy === undefined || team.pausedBy === 'owner' || team.pausedBy === 'stop')) return 'the user paused its subagent team';
-    return null;
+    return userPausedTeam(this.#core, threadId);
   }
 
   /** A turn of the user's, or any other, opened on the thread: the resume is no longer the next thing. */
@@ -620,6 +630,15 @@ export class ResumePlanner {
     const thread = this.#core.journal.getThread(threadId);
     if (thread !== null) this.#core.bus.emit('thread.updated', withLoad(this.#core, thread));
   }
+}
+
+/**
+ * Why a resume the core sends by itself waits for the user: a team the user
+ * paused or stopped is his to restart; one a crash held is the agent's to resume.
+ */
+export function userPausedTeam(core: Core, threadId: ThreadId): string | null {
+  const team = core.delegation.config(threadId);
+  return team.paused && (team.pausedBy === undefined || team.pausedBy === 'owner' || team.pausedBy === 'stop') ? 'the user paused its subagent team' : null;
 }
 
 interface LegacyLimitEntry {

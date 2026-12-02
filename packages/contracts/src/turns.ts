@@ -43,6 +43,12 @@ export type TurnExecution = Pick<ThreadSummary,
    */
   effectiveModel?: string;
   /**
+   * A usage limit resume, or a restart's continuation of one: what a later
+   * restart continues on another selection checks that selection's quota
+   * first (`threads/handoff-admission.ts`), whatever model it ran.
+   */
+  quotaResume?: true;
+  /**
    * `background`: the agent resumed on its own after background work it
    * started finished; the turn carries no prompt of the user's.
    * `resume`: the core restarted over a running turn and opened this one so
