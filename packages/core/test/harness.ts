@@ -201,6 +201,20 @@ export async function startTurn(
   return { finished };
 }
 
+/**
+ * The context gauge as the clients see it, one entry per change: the token
+ * count, or `'pending'` while the agent has compacted and measured nothing yet.
+ */
+export function recordReadings(client: CoreClient, threadId: string): (number | 'pending')[] {
+  const readings: (number | 'pending')[] = [];
+  client.on('thread.updated', (thread) => {
+    if (thread.id !== threadId || thread.context == null) return;
+    const reading = thread.context.pending === true ? 'pending' : thread.context.tokens;
+    if (readings.at(-1) !== reading) readings.push(reading);
+  });
+  return readings;
+}
+
 /** How many test cores have stopped. A wait that outlives a stop was abandoned by its test. */
 let stops = 0;
 

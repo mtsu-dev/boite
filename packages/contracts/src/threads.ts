@@ -1,6 +1,7 @@
 import type { AgentTask, AgentTaskChange } from './agent-tasks';
 import type { WorkingChildren } from './activity';
 import type { ContextPreset, ContextRequest, ThreadContextMode } from './context-mode';
+import type { ContextUse } from './context-use';
 import type { AgentLetter } from './coordination';
 import type { AccountId, MessageId, ProjectId, ProviderId, ThreadId, Timestamp, TurnId } from './ids';
 import type { AgentShape } from './imports';
@@ -20,6 +21,7 @@ import type { MessageSync } from './thread-sync';
 import type { ThreadRecovery, Turn } from './turns';
 
 export * from './journal-inspection';
+export * from './context-use';
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'yolo' | 'plan' | 'dontAsk';
 
@@ -45,20 +47,6 @@ export interface ThreadLoad {
  * `threads.update` with a title, after which nothing rewrites it unasked.
  */
 export type TitleSource = 'prompt' | 'agent' | 'user';
-
-/**
- * How full the agent's context is, as of the last request it made: `tokens`
- * is what that request carried (input plus cache reads and writes), `window`
- * the model's context window when the agent says it, null when it does not.
- * Null on a thread whose agent never reported it.
- */
-export interface ContextUse {
-  /** Disjoint counts from the last request, when the provider reports them. */
-  breakdown?: { input: number; cache: number; output: number };
-  tokens: number;
-  window: number | null;
-  at: Timestamp;
-}
 
 /**
  * How long the provider keeps the conversation's prompt prefix cached after the

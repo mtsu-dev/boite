@@ -68,6 +68,12 @@ export class CodexTurn extends DecidedTurnParts {
   /** The thread's cumulative `total` at this turn's latest usage update. */
   usageTotal: CodexTokenCounts | null = null;
   usageLast: CodexTokenCounts | null = null;
+  /**
+   * The `contextCompaction` item running: the size reported before it began,
+   * and what Codex counted as left, a reading that adds no usage, sent before
+   * the item completes (Codex 0.172).
+   */
+  compaction: { reading: number | null; before: number | null } | null = null;
   /** The published prompt cache lifetime of the model this turn ran on. */
   cacheLife: PromptCacheLife | null = null;
   /** `thread/resume` said the Codex thread is gone. */

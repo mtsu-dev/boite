@@ -6,6 +6,8 @@ describe('contextPercent', () => {
     expect(contextPercent({ tokens: 84_000, window: 200_000, at: 0 })).toBe(42);
     expect(contextPercent({ tokens: 250_000, window: 200_000, at: 0 })).toBe(100);
     expect(contextPercent({ tokens: 84_000, window: null, at: 0 })).toBeNull();
+    // Compacted and not measured since: no share, whatever the window.
+    expect(contextPercent({ tokens: 0, window: 200_000, pending: true, at: 0 })).toBeNull();
   });
 
   test('the level turns high at three quarters and full at nine tenths', () => {

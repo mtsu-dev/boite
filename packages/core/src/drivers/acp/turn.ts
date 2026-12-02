@@ -112,6 +112,10 @@ export function commandsOf(list: AvailableCommand[]): AgentCommand[] {
  * other driver draws them: one text part the chunks append to, one part per
  * tool call, one part per permission question.
  */
+/** The meter between turns: the last turn's writer, its window and whether a compaction left it unmeasured. */
+/** `model` is the one the window was read for: a turn on another model keeps none of it. */
+export interface BetweenTurns { write: TurnContext['context']; window: number | null; pending: boolean; model: string | null }
+
 export class AcpTurn extends TurnParts {
   readonly #tools = new Map<string, ToolEntry>();
   readonly #unannouncedTools = new Set<string>();
@@ -137,6 +141,15 @@ export class AcpTurn extends TurnParts {
   /** `used` and `size` of the last `usage_update`, reported once when the turn ends. */
   contextUse: { tokens: number; window: number | null } | null = null;
   /**
+   * Set while the meter is pending, from a compaction in this turn or an
+   * earlier one, until the next reading: the window the meter keeps.
+   */
+  #compactedWindow: number | null | undefined = undefined;
+  /** The window the meter knew between turns, which the thread's last write may not hold yet. */
+  #knownWindow: number | null = null;
+  /** Compactions this session already ended, shared by its turns: a later patch of one ends nothing. */
+  endedCompactions = new Set<string>();
+  /**
    * The agent refused to load the thread's session in a way that says it no
    * longer has it: the thread's next turn starts a new session and carries the
    * conversation so far in its prompt.
@@ -153,6 +166,7 @@ export class AcpTurn extends TurnParts {
     super(ctx);
     this.antigravity = ctx.provider.quirks?.includes('antigravity') === true;
     this.sessionId = ctx.sessionId;
+    if (ctx.thread.context?.pending === true) this.#compactedWindow = ctx.thread.context.window;
   }
 
   noteSession(sessionId: string): void {
@@ -236,10 +250,51 @@ export class AcpTurn extends TurnParts {
     this.#status = 'stopped';
   }
 
-  /** `usage_update`: only the latest reading counts, and it is reported once, at the end. */
+  /**
+   * `usage_update`: only the latest reading counts, and it is reported once, at
+   * the end, except the first after a compaction, which the meter waits for.
+   */
   noteContext(used: number, size: number): void {
     if (!Number.isFinite(used) || used < 0) return;
-    this.contextUse = { tokens: used, window: Number.isFinite(size) && size > 0 ? size : null };
+    this.contextUse = { tokens: used, window: Number.isFinite(size) && size > 0 ? size : this.#lastWindow() };
+    if (this.#compactedWindow === undefined) return;
+    this.#compactedWindow = undefined;
+    this.ctx.context(this.contextUse);
+  }
+
+  /**
+   * What the meter learned between the previous turn and this prompt: the
+   * window a reading there named, and, when a compaction left it pending,
+   * that this turn's first reading is written at once.
+   */
+  followBetween(between: Pick<BetweenTurns, 'window' | 'pending' | 'model'>): void {
+    if (this.contextUse !== null) return;
+    const window = between.model === this.ctx.thread.model ? between.window : null;
+    this.#knownWindow = window;
+    // The latest window wins over the one the turn was created with.
+    if (between.pending || this.#compactedWindow !== undefined) this.#compactedWindow = window;
+  }
+
+  /** The last window known, for a reading that names none: the agent keeps its window until it names another. */
+  #lastWindow(): number | null {
+    return this.#compactedWindow ?? this.contextUse?.window ?? this.#knownWindow ?? this.ctx.thread.context?.window ?? null;
+  }
+
+  /** The meter as this turn left it, for a compaction or a reading the agent sends once no turn runs. */
+  betweenTurns(): BetweenTurns {
+    const window = this.contextUse?.window ?? this.#compactedWindow ?? this.#knownWindow ?? this.ctx.thread.context?.window ?? null;
+    return { write: this.ctx.context, window, pending: this.contextUse === null && this.#compactedWindow !== undefined, model: this.ctx.thread.model };
+  }
+
+  /**
+   * The agent compacted its context. A reading taken before is of the old
+   * conversation, so it goes, and the meter shows pending until the agent's
+   * next reading, written as soon as it comes.
+   */
+  compacted(): void {
+    this.#compactedWindow = this.contextUse?.window ?? this.#knownWindow ?? this.ctx.thread.context?.window ?? null;
+    this.contextUse = null;
+    this.ctx.context({ tokens: 0, window: this.#compactedWindow, pending: true });
   }
 
   settle(): void {
