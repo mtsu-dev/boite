@@ -758,20 +758,20 @@ export class AcpSession {
 
   /**
    * Its last notifications, in the stdio pipe or OpenCode 2's event stream, can end work it would
-   * report lost: the loss is read once that reader ended or `EXIT_GRACE_MS` passed, then the session drops.
+   * report lost or announce children to check. Drain the reader first, then reconcile those children with their inbox.
    */
   async #drain(code: number | null, closed: Promise<void>): Promise<void> {
     const turn = this.#holding ?? this.#active;
-    const detached = this.#geminiHome !== null && this.#sessionId !== null && turn?.antigravity
-      ? refreshDetachedOnExit(this.#geminiHome, this.#sessionId, turn.toolCallIds(), this.#detached)
-      : this.#detached;
+    const detached = this.#detached;
     const connection = this.#connection;
     await settleWithin(EXIT_GRACE_MS, connection instanceof OpenCodeConnection ? connection.ended : closed);
     await new Promise(resolve => setTimeout(resolve, 0)); // what the reader's last tick handed over
-    const workers = await detached;
+    const workers = !this.#ended && !this.#closing && this.#geminiHome !== null && this.#sessionId !== null && turn?.antigravity && !turn.isStopped
+      ? await refreshDetachedOnExit(this.#geminiHome, this.#sessionId, turn.toolCallIds(), detached)
+      : detached;
     if (this.#ended) return;
     // A Stop or a close asked for before or during the wait ended it on purpose.
-    if (!this.#closing && this.#active?.isStopped !== true) {
+    if (!this.#closing && turn?.isStopped !== true) {
       const work = connection instanceof OpenCodeConnection ? connection.lostWork() : this.#commands.lost();
       this.#ctx?.backgroundLost?.([...work, ...workers]);
     }

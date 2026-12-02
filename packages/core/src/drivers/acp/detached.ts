@@ -179,7 +179,7 @@ export async function readDetachedWork(home: string, session: string, launches: 
   return { launched, atWork };
 }
 
-/** Recheck the inbox for results written after the last poll, within the same grace as the stdio drain. */
+/** Give the final inbox read its own bounded grace, after stdio has delivered any late launches. */
 export async function refreshDetachedOnExit(home: string, session: string, launches: ReadonlySet<string>, lastKnown: string[]): Promise<string[]> {
   let atWork = lastKnown;
   await settleWithin(EXIT_GRACE_MS, readDetachedWork(home, session, launches).then(work => {

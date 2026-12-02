@@ -27,8 +27,6 @@ interface LostBatch {
   retryFingerprint?: string;
 }
 
-type LossRewind = { failed: TurnId } & ({ previous: TurnId } | { fingerprint: string });
-
 export interface BackgroundLossNotice {
   text: string;
   /** The batches the text carries, cleared once a turn that received them settles done. */
@@ -142,7 +140,7 @@ export class BackgroundLosses {
     const pending = this.#pending(threadId);
     let batches = pending.filter(batch => batch.retryFingerprint === undefined);
     if (regular && batches.length !== pending.length) {
-      // When the cut left no earlier turn, only resending the same request takes its loss.
+      // Only resending the cut request restores its crash notice.
       const message = journal.lastUserMessage(threadId, turnId);
       if (message === null) return;
       const { prompt, attachments, previewReferences } = promptContent(message);
@@ -183,18 +181,14 @@ export class BackgroundLosses {
    * Inside a rewind's transaction, once the cut messages are gone: a batch
    * whose line went with them goes too, and one still shown stays owed. A
    * batch recorded before it shared its line's id cannot be placed, so it goes.
-   * Retrying the latest failed prompt keeps notices from its process crash
-   * and moves their lines to the preceding turn, or to the retry itself when
-   * the cut leaves no earlier turn.
-   * The user took the thread back: the next prompt carries what stays, and the
-   * wake goes once the rewind commits.
+   * Reserve notices from the latest prompt's crash for an identical retry,
+   * which restores their lines on the new turn. Cancel the wake on commit.
    */
-  forgetCut(threadId: ThreadId, retry?: LossRewind): void {
+  forgetCut(threadId: ThreadId, retry?: { failed: TurnId; fingerprint: string }): void {
     this.#keep(threadId, batch => {
       if (this.core.journal.getMessage(batch.id)?.threadId === threadId) return true;
       if (retry === undefined || batch.interruptedTurnId !== retry.failed) return false;
-      if ('previous' in retry) this.threads.noteSystem(threadId, retry.previous, batch.line, batch.line, 'thread.background.lost', batch.id);
-      else batch.retryFingerprint = retry.fingerprint;
+      batch.retryFingerprint = retry.fingerprint;
       return true;
     });
     this.core.bus.whenCommitted(() => this.cancelWake(threadId));

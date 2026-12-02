@@ -106,11 +106,10 @@ export async function expectBackgroundRecovery(client: CoreClient, threadId: str
 }
 
 /**
- * Hold the stdout chunk carrying `marker` (the turn's final result) and kill the agent. Its exit reaches the driver
- * first, then that chunk; the pipes' close waits for the returned call, as when a CLI ends right after its last
- * frame and a tool it started still holds the pipes.
+ * Hold stdout from the chunk carrying `marker`. The process can exit on its own or be killed at the marker.
+ * The driver sees the exit before the held output, and the returned call releases the pipes' close.
  */
-function holdFinalResultUntilExit(child: SpawnedChild, marker: string): () => void {
+export function holdStdoutUntilExit(child: SpawnedChild, marker: string, killOnMatch = true): () => void {
   const outEmit = child.stdout.emit.bind(child.stdout), childEmit = child.emit.bind(child);
   const held: [string | symbol, unknown[]][] = [];
   const closes = (event: string | symbol): boolean => event === 'end' || event === 'close';
@@ -125,7 +124,10 @@ function holdFinalResultUntilExit(child: SpawnedChild, marker: string): () => vo
   child.stdout.emit = (name: string | symbol, ...args: unknown[]) => {
     if (state === 'reading' && !(name === 'data' && String(args[0]).includes(marker))) return outEmit(name, ...args);
     if (state === 'closed' || (state === 'exited' && !closes(name))) return outEmit(name, ...args);
-    if (state === 'reading') { state = 'holding'; process.kill(child.pid!, 'SIGKILL'); }
+    if (state === 'reading') {
+      state = 'holding';
+      if (killOnMatch) process.kill(child.pid!, 'SIGKILL');
+    }
     held.push([name, args]);
     return true;
   };
@@ -154,7 +156,7 @@ export async function expectLossAfterFinalResult(h: TestCore, client: CoreClient
   let closePipes: (() => void) | undefined;
   const intercepted = spyOn(procs, 'spawnChild').mockImplementation((...args) => {
     const child = spawn(...args);
-    if (!closePipes && args[0] === threadId) closePipes = holdFinalResultUntilExit(child, marker);
+    if (!closePipes && args[0] === threadId) closePipes = holdStdoutUntilExit(child, marker);
     return child;
   });
   try {

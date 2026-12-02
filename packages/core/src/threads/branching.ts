@@ -177,16 +177,12 @@ export class ThreadBranching {
           const last = this.#core.journal.lastTurn(threadId, true);
           const retry = last?.id === message.turnId
             && last.status === 'error' && !last.execution?.operation && !last.execution?.automatic
-            ? {
-              failed: last.id,
-              ...(kept !== null && kept.turnId !== last.id ? { previous: kept.turnId }
-                : { fingerprint: turnInputFingerprint(content.prompt, content.attachments, content.previewReferences) }),
-            } : undefined;
+            ? { failed: last.id, fingerprint: turnInputFingerprint(content.prompt, content.attachments, content.previewReferences) }
+            : undefined;
           this.#core.journal.truncateMessages(threadId, rowid);
           this.#core.journal.putThread(next);
           if (note) this.#core.journal.setSetting(`${MOVE_NOTE_PREFIX}${threadId}`, note);
           else if (note === null) this.#core.journal.deleteSetting(`${MOVE_NOTE_PREFIX}${threadId}`);
-          // Tell clients about the cut before publishing any retained loss lines again.
           this.#core.bus.emit('message.truncated', { threadId, messageId });
           this.#threads.backgroundLosses.forgetCut(threadId, retry);
         },

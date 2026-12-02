@@ -428,12 +428,14 @@ test('retrying the latest prompt that crashed carries its lost work into the ret
   await t.client.call('threads.rewind', { threadId: t.threadId, messageId: prompt.id });
   await truncated;
   expect(t.owed()).toBe(true);
+  expect(observed).toEqual(['cut']);
+  const retried = await t.run('check test results');
+  expect(retried.status).toBe('done');
   expect(observed).toEqual(['cut', 'notice']);
   const history = h.core.journal.listMessages(t.threadId).filter(message =>
     message.role === 'system' && message.parts.some(part => part.type === 'text' && part.text === LINE));
   expect(history).toHaveLength(1);
-  expect(history[0]?.turnId).not.toBe(failed.id);
-  expect((await t.run('check test results')).status).toBe('done');
+  expect(history[0]?.turnId).toBe(retried.id);
   expect(t.prompts.at(-1)).toContain(LINE);
   expect(t.owed()).toBe(false);
 });
@@ -455,15 +457,20 @@ test('retrying the first prompt that crashed carries its lost work once', async 
   expect(t.owed()).toBe(false);
 });
 
-test('editing the first prompt that crashed drops its lost work', async () => {
-  const t = await open([(ctx, done) => {
+test.each([false, true])('editing a prompt that crashed drops its lost work (earlier turn: %s)', async (earlierTurn) => {
+  const crash: Step = (ctx, done) => {
     ctx.backgroundLost?.(['watch CI']);
     done.resolve({ status: 'error', sessionId: 'native-1', usage: null, error: 'process exited' });
-  }]);
-  expect((await t.run('start the build monitor')).status).toBe('error');
-  const prompt = h.core.journal.listMessages(t.threadId).find(message => message.role === 'user')!;
+  };
+  const t = await open(earlierTurn ? [undefined, crash] : [crash]);
+  if (earlierTurn) expect((await t.run('check the build queue')).status).toBe('done');
+  const failed = await t.run('start the build monitor');
+  expect(failed.status).toBe('error');
+  const prompt = h.core.journal.listMessages(t.threadId).find(message => message.turnId === failed.id && message.role === 'user')!;
   await t.client.call('threads.rewind', { threadId: t.threadId, messageId: prompt.id });
   expect((await t.run('write the release notes')).status).toBe('done');
   expect(t.prompts.at(-1)).not.toContain(LINE);
   expect(t.owed()).toBe(false);
+  expect(h.core.journal.listMessages(t.threadId).some(message =>
+    message.parts.some(part => part.type === 'text' && part.text === LINE))).toBe(false);
 });
