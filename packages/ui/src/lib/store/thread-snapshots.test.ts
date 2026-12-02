@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { RpcErrorCode, type Thread, type ThreadSummary } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
+import { Workspace } from '../workspace.svelte';
 import { deviceScope, IndexedSnapshotDb, MemorySnapshotDb, SNAPSHOT_READ_WAIT_MS, SNAPSHOT_WRITE_DELAY_MS, ThreadSnapshots, setThreadSnapshots, transcriptKey } from '../thread-snapshots';
 import { deviceKey, dropDeviceKey } from '../device-key';
 import { removeEnvironment, upsertEnvironment } from '../endpoint-env';
@@ -136,7 +137,7 @@ test('a write still waiting for its page to settle is dropped when the machine i
   await until(() => db.records.size === 1, SNAPSHOT_WRITE_DELAY_MS + 3000);
   // Leaving schedules the left page and the new one; the device then loses its key there.
   await first.store.open('t-trace');
-  removeEnvironment(url, 'key-a');
+  removeEnvironment(url);
   await snapshots.purgeMachine('none');
   expect([db.keys.size, db.records.size]).toEqual([0, 0]);
   await new Promise(resolve => setTimeout(resolve, SNAPSHOT_WRITE_DELAY_MS + 1500));
@@ -168,7 +169,7 @@ test('a page left before a drop in another window is not written once this windo
   const page = (id: string, ids: string[]) => ({ id, projectId: 'p', title: id, status: 'idle', createdAt: 1, messages: ids.map(mid => ({ id: mid, threadId: id, turnId: `turn-${mid}`, role: 'assistant', createdAt: 1, parts: [{ type: 'text', text: mid }] })), turns: [], commands: [], messagesBefore: null }) as unknown as Thread;
   const left = page('t1', ['m1', 'removed-message']);
   const memory = new Map<string, Thread>([['t1', left]]);
-  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null, startup: {} } } as unknown as StoreContext;
+  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null, startup: { hasProvisionalPage: () => false } } } as unknown as StoreContext;
   const device = new DeviceSnapshots(ctx, { openThread: null, readingThreads: { get: id => memory.get(id) }, readingPositions: new Map() }, new Set());
   // Another write holds this window's queue: the leave's generations are read behind it.
   const clog = one.write('core-a', null, page('t0', ['a']), null);
@@ -217,7 +218,7 @@ test('a slow snapshot mark cannot start history projection outside a new idle tu
     get parts() { read.add(index); return [{ type: 'text', text: 'History' }]; },
   }));
   const page = { id: 't1', messages, turns: [] } as unknown as Thread;
-  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null, startup: {} } } as unknown as StoreContext;
+  const ctx = { store: { core: { coreId: 'core-a' }, principal: 'owner' }, connection: { endpointUrl: null, startup: { hasProvisionalPage: () => false } } } as unknown as StoreContext;
   const device = new DeviceSnapshots(ctx, { openThread: page, readingThreads: new Map(), readingPositions: new Map() }, new Set());
   const runIdle = () => {
     for (const [id, callback] of [...idle]) {
@@ -370,6 +371,7 @@ function startupHarness(core: string) {
   const threads = { openGeneration: 0, clearStartup() {}, restoreStartup: vi.fn(() => true) };
   const store = {
     visible: true, page: 'chat', openThread: null, draft: null, principal: 'owner', core: null as { coreId: string } | null,
+    get connection() { return client.state; },
     projects: [] as unknown[], threads: [] as unknown[], collapsedProjects: [] as string[],
     open: vi.fn(async () => undefined), openLanding: vi.fn(async () => undefined), automatic: <T>(move: () => T) => move(),
   };
@@ -427,8 +429,10 @@ test('purging a startup copy after key handover removes the rows painted under t
   const byToken = await tokenScope(url, endpoint.token);
   const key = await deviceKey();
   const byDevice = deviceScope(url, core, key.id);
-  const projects = [{ id: 'p', name: 'Cached project' }];
-  const list = { principal: 'owner' as const, projects, threads: [], collapsed: [], open: null };
+  const projects = [{ id: 'p', name: 'Cached project' }, { id: 'confirmed', name: 'Project answered by the core' }];
+  const groups = projects.map(project => JSON.stringify([url, project.id]));
+  const list = { principal: 'owner' as const, projects, threads: [], collapsed: [], open: null,
+    layout: { groups: { working: groups, done: [], archived: [], quiet: [] } } };
   for (const scope of [byToken, byDevice]) {
     expect(await snapshots.writeList(core, scope, snapshots.markList(core, scope, url), list as never, () => true)).toBe(true);
   }
@@ -438,14 +442,18 @@ test('purging a startup copy after key handover removes the rows painted under t
     await vi.waitFor(() => expect(store.projects).toEqual(projects));
     hello();
     startup.verify(client as never);
+    startup.heard('projects', 'confirmed');
     startup.credential({ url, token: '', paired: true, signs: core }, client as never);
     await vi.waitFor(() => expect(startup.scope).toBe(byDevice));
 
     await snapshots.purgeScope(byToken);
 
-    expect(store.projects).toEqual([]);
+    expect(store.projects).toEqual([projects[1]]);
+    expect(projectThreadView.working.filter(group => groups.includes(group))).toEqual([groups[1]]);
+    expect(startup.scope).toBe(byDevice);
     expect(await snapshots.readList(byDevice, core)).toBeDefined();
   } finally {
+    projectThreadView.restore(new Set(groups));
     startup.stop();
   }
 });
@@ -655,7 +663,7 @@ test.each([false, true])('a thread a link names is never opened as the copy\'s o
 
 /** The page's socket, answered by `backend`; a frame waits while `held` says so. Answers the methods answered; `asked` gets each frame sent. */
 function stubSocket(backend: FakeClient, held: (method: string, params: Record<string, unknown>) => boolean, asked: { method: string; params: Record<string, unknown> }[] = [],
-  pushed: { event?: (method: string, params: unknown) => void } = {}): string[] {
+  pushed: { event?: (method: string, params: unknown) => void } = {}, principal: 'owner' | 'session' = 'owner'): string[] {
   const answered: string[] = [];
   class BootSocket {
     onopen: (() => void) | null = null;
@@ -671,7 +679,7 @@ function stubSocket(backend: FakeClient, held: (method: string, params: Record<s
       asked.push(frame);
       const reply = () => void backend.call(frame.method as never, frame.params as never).then((result) => {
         answered.push(frame.method);
-        const answer = frame.method === 'hello' ? { core: backend.core, principal: 'owner' } : result;
+        const answer = frame.method === 'hello' ? { core: backend.core, principal } : result;
         this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: answer }) });
       }, (error: { code?: number; message?: string }) => {
         this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: error.code ?? RpcErrorCode.Internal, message: String(error.message) } }) });
@@ -697,10 +705,10 @@ async function returning(options: ConstructorParameters<typeof FakeClient>[0] = 
   const projects = await backend.call('projects.list', {});
   const listed = await backend.call('threads.list', {});
   const threads = Array.isArray(listed) ? listed : (listed as { threads: ThreadSummary[] }).threads;
-  const { hostname, dataDir, channel } = backend.core!;
+  const { coreId, hostname, dataDir, channel } = backend.core!;
   const write = async (list: Record<string, unknown>) => {
     const full = { principal: 'owner', projectIdentity: { hostname, dataDir, channel }, projects, threads, collapsed: [], open: null, ...list };
-    expect(await snapshots.writeList('core-fixture', scope, snapshots.markList('core-fixture', scope, endpoint.url), full as never, () => true)).toBe(true);
+    expect(await snapshots.writeList(coreId!, scope, snapshots.markList(coreId!, scope, endpoint.url), full as never, () => true)).toBe(true);
   };
   storeEndpoint(endpoint);
   const store = new Store();
@@ -723,6 +731,76 @@ test('a project folded while hello is held stays folded across it', async () => 
   expect(store.connection).toBe('ready');
   expect(store.isCollapsed(project.id)).toBe(true);
 });
+
+test('removing the shell machine deletes its startup copy even after its port changed', async () => {
+  const { snapshots, endpoint, store, backend } = await returning({}, 'http://127.0.0.1:4101');
+  const scope = await tokenScope('local', endpoint.token);
+  const list = { principal: 'owner' as const, projects: [], threads: [], collapsed: [], open: null };
+  expect(await snapshots.writeList('core-fixture', scope, snapshots.markList('core-fixture', scope, 'http://127.0.0.1:4100'), list, () => true)).toBe(true);
+  stubSocket(backend, () => false);
+  await store.connectEndpoint({ ...endpoint, local: true });
+  const workspace = new Workspace();
+  workspace.machines = [{ id: endpoint.url, label: 'This computer', store }];
+  await workspace.remove(endpoint.url);
+  expect(workspace.machines).toEqual([]);
+  await vi.waitFor(async () => expect(await snapshots.readList(scope)).toBeUndefined());
+});
+
+test.each(['navigation', 'handover'] as const)('a revoked transcript painted during %s cannot survive or be written under a new key', async mode => {
+  const coreId = 'c'.repeat(64), principal = mode === 'handover' ? 'session' : 'owner';
+  const { write, store, backend, snapshots, endpoint, scope } = await returning({ coreId });
+  const threadId = 't-descriptors';
+  const thread = await backend.call('threads.get', { threadId, sync: true });
+  const cached = { ...thread, messages: thread.messages.map(message => ({ ...message, parts: [{ type: 'text', text: 'Cached transcript' }] })) };
+  const key = transcriptKey(threadId, scope);
+  await snapshots.writePrepared(coreId, key, snapshots.mark(coreId, key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread: cached, after: thread.messagesSync!.from })), () => true);
+  await write({ principal, open: mode === 'handover' ? threadId : null });
+  let release = false;
+  let hello = mode !== 'handover';
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  if (mode === 'handover') {
+    upsertEnvironment(endpoint);
+    const call = backend.call.bind(backend) as FakeClient['call'];
+    vi.spyOn(backend, 'call').mockImplementation((method, params) => method === 'group.enrollDevice' ? Promise.resolve({}) as never : call(method, params as never));
+  }
+  stubSocket(backend, (method, params) => method === 'hello' ? !hello : !release && method === 'threads.get' && params.threadId === threadId, asked, {}, principal);
+  const boot = store.boot();
+  let opening: Promise<void> | undefined;
+  const byDevice = mode === 'handover' ? deviceScope(endpoint.url, coreId, (await deviceKey()).id) : undefined;
+  const provisional = () => JSON.stringify(store.openThread?.messages ?? []).includes('Cached transcript');
+  try {
+    if (mode === 'navigation') {
+      await boot;
+      opening = store.open(threadId);
+    }
+    await vi.waitFor(() => expect(provisional()).toBe(true));
+    hello = true;
+    if (byDevice) {
+      await vi.waitFor(() => expect(store.environments.find(env => env.url === endpoint.url)?.signs).toBe(coreId));
+      await new Promise(resolve => setTimeout(resolve, SNAPSHOT_WRITE_DELAY_MS + 300));
+      expect(await snapshots.read(coreId, threadId, byDevice)).toBeUndefined();
+    }
+    await snapshots.purgeScope(scope);
+    expect(provisional()).toBe(false);
+    await vi.waitFor(() => {
+      const gets = asked.filter(frame => frame.method === 'threads.get' && frame.params.threadId === threadId);
+      expect(gets).toHaveLength(2);
+      expect(gets[1]!.params.after).toBeUndefined();
+    });
+    release = true;
+    await boot;
+    await opening;
+    await vi.waitFor(() => expect(store.openThread?.messages.length).toBe(thread.messages.length));
+    expect(provisional()).toBe(false);
+    if (byDevice) await vi.waitFor(async () => expect(await snapshots.read(coreId, threadId, byDevice)).toBeDefined(), { timeout: 3500 });
+  } finally {
+    hello = true;
+    release = true;
+    await boot;
+    await opening;
+  }
+}, 10_000);
 
 test.each(['early', 'late'] as const)('a link to a mochi\'s thread opens it on its page, whenever the copy is read (%s cache)', async (cache) => {
   setExperiment('resident-agents', true);

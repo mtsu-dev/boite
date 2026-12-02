@@ -616,6 +616,7 @@ export class Workspace {
     if (!machine || machine.store === store) return;
     ++this.#generation;
     this.settingsSync.forget(machine);
+    void machine.store.purgeLocalSnapshots();
     machine.store.client?.close();
     machine.store.detach();
     this.machines = this.machines.filter((m) => m !== machine);

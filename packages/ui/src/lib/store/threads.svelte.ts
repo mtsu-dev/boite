@@ -328,12 +328,14 @@ export class Threads {
     const newest = (): boolean => this.ctx.currentNavigation(client, generation);
     const retire = () => retireThreadOpen(this.ctx, client, threadId, newest);
     const previousThread = preview ? preview.previous : this.openThread;
+    const previousAllowed = preview?.previousAllowed ?? this.ctx.connection.startup.pageStillAllowed(previousThread?.id);
     // A search hit needs the page around its message; other opens can take over a press's page or held copy.
     const memory = options.match ? undefined : this.preloads.held(threadId);
     const preloaded = options.match ? null : this.preloads.claim(threadId, client, memory);
-    let snapshot = !memory ? preloaded?.snapshot?.page : undefined;
-    let held = memory ?? snapshot;
     const ready = preloaded?.thread;
+    let snapshot = !memory && !ready ? preloaded?.snapshot?.page : undefined;
+    if (snapshot && !this.snapshots.accept(snapshot)) snapshot = undefined;
+    let held = memory ?? snapshot;
     const deselect = this.openThread?.id !== threadId && s.delegationSelectedAgentId && s.delegationSelectedAgentId !== threadId;
     // Paint a recent visit in this task. Its revalidation and subscription can
     // take a whole network round trip without holding the reader's text back.
@@ -364,11 +366,11 @@ export class Threads {
         { ...(previous && previous !== threadId && previous !== delegation.delegationSubscribedThreadId ? { previous } : {}), ...(options.requests === false ? { requests: false } : {}), markRead: true }, newest, undefined, options.match?.messageId);
       const { subscribed, fetched } = ask;
       paintWhileFetching(local, fetched, newest, page => {
+        if (!this.snapshots.accept(page)) return false;
         snapshot = page;
         this.#unloaded.delete(threadId);
         held = this.#showHeld(page, navigate, this.rowOf(threadId));
-        this.loadingThreadId = null;
-        this.loadingBytes = null;
+        this.loadingThreadId = null; this.loadingBytes = null; return true;
       }, () => {
         if (loaded) return;
         this.loadingThreadId = threadId;
@@ -401,21 +403,20 @@ export class Threads {
       this.ctx.composer.settle(threadId);
       // The proof only vouches for the base actually sent with the request.
       const base = preloaded ? preloaded.base : snapshot ? undefined : held;
-      const repair = this.preloads.revalidate(client, thread, base, snapshot !== undefined, ask.around, ask.proofFirst, newest, previousThread?.id !== threadId);
+      const repair = this.preloads.revalidate(client, thread, base, snapshot !== undefined || this.ctx.connection.startup.hasProvisionalPage(threadId), ask.around, ask.proofFirst, newest, previousThread?.id !== threadId);
       if (repair) {
         if (!await repair) { if (!newest()) await retire(); return; }
         // Events heard while the history was repaired (a turn stopped elsewhere) reached the row, newer than this answer.
         const heard = this.rowOf(threadId);
         if (heard) patchFields(thread, heard);
       }
-      // A window that now reaches the end says so, over the cursor a held copy had.
-
       if (options.liveCreation && this.openThread?.id === threadId) mergeCreationSnapshot(thread, this.openThread);
       this.#unloaded.delete(threadId);
       if (options.match) publishSearchJump(s, thread, options.match);
       const shown = this.openThread?.id === threadId && (ready || held) ? this.openThread : held;
       if (shown && thread.messagesAfter === undefined) delete shown.messagesAfter;
       this.#show(shown ? reconcileThread(shown, thread) : thread, navigate, true);
+      this.ctx.connection.startup.confirmedPage(threadId);
       this.preloads.done(preloaded);
       loaded = true;
       this.ctx.connection.opened(readEpoch);
@@ -432,7 +433,7 @@ export class Threads {
     } catch (error) {
       if (newest()) {
         if (!loaded && threadGone(error)) {
-          if (previousThread && previousThread.id !== threadId && summaryRead.changes.get(previousThread.id) !== null) {
+          if (previousThread && previousAllowed() && previousThread.id !== threadId && summaryRead.changes.get(previousThread.id) !== null) {
             this.#show(previousThread, preview ? false : navigate);
             if (preview) s.page = preview.page;
           } else {
@@ -456,37 +457,36 @@ export class Threads {
       await deselected;
     }
   }
-
   /** A plain visit becomes a new proxy on screen that does not write through to it: later changes go to what this answers. */
   previewAgentThread(threadId: ThreadId): (() => void) | undefined {
     const held = this.preloads.held(threadId);
     const previous = this.openThread;
     if (!held?.agentSessionId || previous?.id === threadId) return undefined;
+    const previousAllowed = this.ctx.connection.startup.pageStillAllowed(previous?.id);
     const s = this.ctx.store;
     const page = s.page;
     const draft = s.draft;
     const generation = this.invalidateNavigation();
-    this.#preview = { threadId, generation, previous, page, draft };
+    this.#preview = { threadId, generation, previous, page, draft, previousAllowed };
     const shown = this.#showHeld(held, true, this.rowOf(threadId));
     this.preloads.replaceHeld(threadId, held, shown);
     return () => {
       if (this.openGeneration !== generation || this.openThread?.id !== threadId) return;
       if (this.#preview?.generation === generation) this.#preview = null;
       this.rememberReadingThread();
-      if (previous) this.#show(previous, false);
+      if (previous && previousAllowed()) this.#show(previous, false);
       else { this.openThread = null; s.draft = draft; }
       s.page = page;
     };
   }
 
   #showHeld(held: Thread, navigate: boolean, row?: ThreadSummary): Thread {
-    this.#show(row ? patchFields(held, row) : held, navigate);
+    this.#show(row && this.ctx.connection.startup.canOverlaySummary(held.id) ? patchFields(held, row) : held, navigate);
     const shown = this.openThread;
     if (!shown || Object.is(shown, held) || shown.id !== held.id) return held; // Object.is: a proxy of `held` is another object, without `===`'s dev warning.
     this.readingThreads.replace(held.id, held, shown);
     return shown;
   }
-
   /** Select the history synchronously; network work never owns navigation. */
   #show(thread: Thread, navigate: boolean, refreshTrace = false): void {
     const s = this.ctx.store;
@@ -505,6 +505,7 @@ export class Threads {
   }
 
   #showSummary(row: ThreadSummary, navigate: boolean): void {
+    this.ctx.connection.startup.provisionalSummary(row.id);
     this.#unloaded.add(row.id);
     this.#show({ ...row, messages: [], turns: [], commands: [], messagesBefore: null }, navigate);
   }
@@ -556,8 +557,8 @@ export class Threads {
       if (!row && !held) return;
       this.#leaveFor(threadId);
       // A bare row has no messages in hand and says so: nothing above it to page in.
-      if (!held) this.#unloaded.add(threadId);
-      this.openThread = held ? { ...held, ...row } : { ...row!, messages: [], turns: [], commands: [], messagesBefore: null };
+      if (!held && row) { this.#unloaded.add(threadId); this.ctx.connection.startup.provisionalSummary(row.id); }
+      this.openThread = held ? { ...held, ...(this.ctx.connection.startup.canOverlaySummary(threadId) ? row : undefined) } : { ...row!, messages: [], turns: [], commands: [], messagesBefore: null };
     }
     showThreadTrace(this.ctx, threadId, false);
     if (navigate) {

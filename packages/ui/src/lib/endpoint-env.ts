@@ -202,13 +202,16 @@ export function revokeDeviceKey(id: string): ReturnType<typeof heldDeviceKey> {
  * goes: another window may have paired the machine anew since.
  */
 export function removeEnvironment(url: string, token?: string): StoredEnvironment[] {
-  const { list, purges, removed } = dropEnvironment(url, token);
+  const { list, credential, keptActive } = dropEnvironment(url, token);
   const address = withoutTrailingSlashes(url);
-  if (purges) void threadSnapshots()?.purgeUrl(address);
-  // The address opens on a key paired since: only the forgotten key's copies go, the new key keeps its own.
-  else if (removed?.token) {
-    const snapshots = threadSnapshots();
-    if (snapshots) void tokenScope(address, removed.token).then(scope => snapshots.purgeScope(scope)).catch(() => undefined);
+  const snapshots = threadSnapshots();
+  if (token === undefined && !keptActive) void snapshots?.purgeUrl(address);
+  else if (snapshots && credential) {
+    if (credential.token) void tokenScope(address, credential.token).then(scope => snapshots.purgeScope(scope)).catch(() => undefined);
+    else {
+      const key = heldDeviceKey();
+      if (credential.signs && key) void snapshots.purgeScope(deviceScope(address, credential.signs, key.id));
+    }
   }
   return list;
 }
@@ -222,7 +225,7 @@ export function revokeEnvironment(url: string, token: string): StoredEnvironment
   return dropEnvironment(url, token).list;
 }
 
-function dropEnvironment(url: string, token?: string): { list: StoredEnvironment[]; purges: boolean; removed: StoredEnvironment | undefined } {
+function dropEnvironment(url: string, token?: string): { list: StoredEnvironment[]; credential: Endpoint | undefined; keptActive: boolean } {
   const address = withoutTrailingSlashes(url);
   const all = readEnvironments();
   const list = all.filter((env) => env.url !== address || (token !== undefined && env.token !== token));
@@ -232,7 +235,7 @@ function dropEnvironment(url: string, token?: string): { list: StoredEnvironment
   const dropsActive = stored?.url === address && (token ?? removed?.token ?? stored.token) === stored.token;
   if (dropsActive) clearStoredEndpoint();
   // The active key can be the only entry, before the remembered environments were written.
-  return { list, removed, purges: (stored?.url !== address || dropsActive) && (token === undefined || removed !== undefined || dropsActive) };
+  return { list, credential: removed ?? (dropsActive ? stored : undefined), keptActive: stored?.url === address && !dropsActive };
 }
 
 /**
@@ -252,7 +255,7 @@ export function removeBrought(url: string, machine: { coreId: string; groupId?: 
   // that was only tried, is not one to touch: a key the owner holds for whoever really sits there stays.
   const mine = saved?.coreId === coreId || (stored?.url === withoutTrailingSlashes(url) && stored.coreId === coreId);
   if (!mine || (saved !== undefined && saved.coreId !== coreId)) return readEnvironments();
-  if (dropped === undefined) return removeEnvironment(url, saved?.token);
+  if (dropped === undefined) return removeEnvironment(url, (saved ?? stored)?.token);
   // The address is marked first: a key another window left for that machine, in the list or as the core
   // it opens on, is not read again either.
   setDropped(url, dropped);
