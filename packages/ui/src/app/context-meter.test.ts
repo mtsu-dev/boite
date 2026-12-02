@@ -58,7 +58,7 @@ test('the composer keeps the context ring and adds its reading from the threshol
   expect(query('[data-testid=composer-picker]').querySelector('.label')).not.toBeNull();
 });
 
-test('a compaction that names no size leaves the ring empty and dotted until the next answer measures it', async ({ app: _app }) => {
+test('a compaction that names no size leaves the ring empty and broken until the next answer measures it', async ({ app: _app }) => {
   await waitFor(() => store.openThread?.id === 't-descriptors');
   const bar = () => document.querySelector<HTMLElement>('[data-testid=composer] .bar [data-testid=context-meter]');
   const send = async (text: string) => {

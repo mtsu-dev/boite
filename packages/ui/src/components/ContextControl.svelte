@@ -105,8 +105,9 @@
   .ring { flex: none; transform: rotate(-90deg); }
   .ring circle { fill: none; stroke: currentColor; stroke-width: 2; }
   .ring .track { opacity: .28; }
-  /* Pending: a dotted track, nothing filled, until the agent measures the compacted context. */
-  [data-pending] .ring .track { opacity: .5; stroke-dasharray: 1.5 2.62; }
+  /* Pending: the empty track broken in four still quarters, nothing filled, until the agent measures the compacted context.
+     Four long arcs read as a value missing; a ring of small dots read as a spinner. */
+  [data-pending] .ring .track { opacity: .45; stroke-dasharray: 5.75 2.5; stroke-dashoffset: -1.25; }
   .ring .used { stroke-linecap: round; }
   .percent { font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   [data-level='full'] .trigger { color: var(--color-caution); }

@@ -45,8 +45,8 @@ compaction still waits for a selected moment, as described below.
   without this detail show used and available capacity only.
 - `pending: true` means the agent compacted and has not measured what is left.
   `tokens` is then 0 and measures nothing; read the count through
-  `contextTokens`, which returns null. The window stays. The ring draws a dotted
-  track with nothing filled, shows no percentage, and its name and the popup say
+  `contextTokens`, which returns null. The window stays. The ring draws a broken
+  track (four arcs) with nothing filled, shows no percentage, and its name and the popup say
   the new size is not measured yet. Automatic compaction and background copies
   treat a pending thread as unmeasured, never as full.
 
