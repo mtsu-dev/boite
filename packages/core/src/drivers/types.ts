@@ -619,6 +619,12 @@ export interface Driver {
   /** Keep a viewed session resident; releasing the last viewer starts its idle grace. */
   setViewed?(threadId: ThreadId, viewed: boolean): void;
   /**
+   * The thread's agent process exited on its own and its last output is still
+   * being read, within a bounded grace: settles once the work it lost was
+   * reported (`backgroundLost`), so the next prompt can carry that loss.
+   */
+  exiting?(threadId: ThreadId): Promise<void> | undefined;
+  /**
    * The models the agent itself lists, for a protocol whose descriptor cannot
    * know them. Cached per provider and account; two callers at once share one
    * agent process.

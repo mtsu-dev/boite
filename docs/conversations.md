@@ -36,8 +36,9 @@ check time.
 
 If an agent process exits unexpectedly, the conversation names the background
 jobs it last reported as unfinished. An idle conversation gives the agent one
-chance to check that work. If the check cannot run, the notice goes with the
-next message to the agent.
+chance to check that work. If the check cannot run, or the work it restarted
+is lost again before another message arrives, the notice goes with the next
+message to the agent.
 
 An agent can warn that something went wrong beside its work while it carries
 on: the disk was full and part of the conversation was not saved, attached

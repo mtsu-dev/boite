@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnHandle, TurnResult } from '../src/drivers/types.ts';
+import { newId } from '../src/ids.ts';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import { userStopKey } from '../src/threads/turn-settlement.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -125,7 +126,7 @@ test('a scheduled wake does not consume the notice; the next regular prompt carr
   expect(t.owed()).toBe(false);
 });
 
-test('a crash after an explicit Stop still reports work that survived it, and a successful recovery allows the next one', async () => {
+test('a crash after an explicit Stop still reports work that survived it, and only an ordinary prompt allows the next recovery', async () => {
   const t = await open([undefined, () => undefined]);
   expect((await t.run('first')).status).toBe('done');
   const stopping = t.client.next('turn.finished', turn => turn.threadId === t.threadId, 5000);
@@ -145,25 +146,78 @@ test('a crash after an explicit Stop still reports work that survived it, and a 
   t.lose();
   expect((await first).status).toBe('done');
   expect(t.owed()).toBe(false);
-  const second = t.recovered();
+  // The recovery relaunched work that crashes again: its own line, no second recovery.
+  const recoveries = t.prompts.length;
   t.lose(['nightly build']);
-  expect((await second).status).toBe('done');
+  expect(t.owed()).toBe(true);
+  await Bun.sleep(400);
+  expect(t.prompts).toHaveLength(recoveries);
+  // A wake the agent scheduled is no ordinary prompt either: a crash under it starts nothing.
+  const woke = t.client.next('turn.finished', turn => turn.threadId === t.threadId, 5000);
+  h.core.threads.startTurn(t.threadId, { prompt: 'wake up and check', display: 'Wake' }, { kind: 'resume', reason: 'wake' });
+  const wake = await woke;
+  expect(wake.status).toBe('done');
+  // A long run of scheduled wakes must not erase the recovery from consideration.
+  for (let offset = 1; offset <= 50; offset += 1) {
+    h.core.journal.putTurn({
+      ...wake, id: newId('trn_'), queuedAt: wake.queuedAt + offset,
+      startedAt: wake.startedAt! + offset, finishedAt: wake.finishedAt! + offset,
+    });
+  }
+  t.lose(['nightly build']);
+  await Bun.sleep(400);
+  expect(t.prompts).toHaveLength(recoveries + 1);
+  // The user's next prompt carries both lines, and a later crash may start a recovery again.
+  expect((await t.run('regular again')).status).toBe('done');
   expect(t.prompts.at(-1)).toContain('"nightly build"');
+  expect(t.owed()).toBe(false);
+  const second = t.recovered();
+  t.lose(['release build']);
+  expect((await second).status).toBe('done');
+  expect(t.prompts.at(-1)).toContain('"release build"');
 });
 
-test('an exit while Stop is pending or the core drains is not reported', async () => {
+test('a new session carries a lost-work line once, and not at all once acknowledged', async () => {
+  const t = await open();
+  expect((await t.run('first')).status).toBe('done');
+  const fresh = () => {
+    const thread = h.core.journal.getThread(t.threadId)!;
+    h.core.journal.putThread({ ...thread, sessionId: null, sessionGeneration: (thread.sessionGeneration ?? 0) + 1 });
+  };
+  fresh();
+  const recovered = t.recovered();
+  h.core.threads.backgroundLosses.report(t.threadId, { providerId: 'echo', sessionGeneration: 1, parentTurnId: null }, ['watch CI']);
+  expect((await recovered).status).toBe('done');
+  const recovery = t.prompts.at(-1)!;
+  expect(recovery).toContain('<conversation-history>');
+  expect(recovery.split(LINE).length - 1).toBe(1);
+  expect(t.owed()).toBe(false);
+  fresh();
+  expect((await t.run('later')).status).toBe('done');
+  expect(t.prompts.at(-1)).toContain('<conversation-history>');
+  expect(t.prompts.at(-1)).not.toContain(LINE);
+  // The transcript still shows it.
+  const { messages } = await t.client.call('threads.get', { threadId: t.threadId });
+  expect(messages.some(message => message.role === 'system' && message.parts.some(part => part.type === 'text' && part.displayText === LINE))).toBe(true);
+});
+
+test('Stop suppresses the active process exit, and draining suppresses all loss reports', async () => {
   const t = await open([undefined, () => undefined]);
   expect((await t.run('first')).status).toBe('done');
   await t.client.call('turns.start', { threadId: t.threadId, prompt: 'long work' });
   await waitFor(() => t.prompts.length === 2);
   const running = h.core.journal.lastTurn(t.threadId)!;
   h.core.journal.setSetting(userStopKey(running.id), true);
-  t.lose();
+  t.contexts[1]!.backgroundLost?.(['work stopped with the active CLI']);
   expect(t.owed()).toBe(false);
+  // The earlier process already exited and is finishing its report while the next prompt waits.
+  t.contexts[0]!.backgroundLost?.(['work lost before Stop']);
+  const notice = h.core.threads.backgroundLosses.notice(t.threadId);
+  expect(notice?.text).toContain('work lost before Stop');
   h.core.journal.deleteSetting(userStopKey(running.id));
   void h.core.drain(1000);
   t.lose();
-  expect(t.owed()).toBe(false);
+  expect(h.core.threads.backgroundLosses.notice(t.threadId)).toEqual(notice);
 });
 
 test('a keepalive ping does not take the line, and a delegated child gets no automatic recovery', async () => {

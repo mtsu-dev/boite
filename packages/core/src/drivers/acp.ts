@@ -54,9 +54,9 @@ export function createAcpDriver(deps: AcpDeps, memory: AcpMemory = { costPerProc
     const sameSetup = session?.key === key;
     noteWarmSession(ctx, `${ctx.provider.id} ACP`, { kept: session !== null, usable, sameSetup: sameSetup && !compaction, setupChange: sameSetup ? 'the compaction limit changed' : changed });
     if (session !== null && !usable) {
-      sessions.current.delete(threadId);
       if (sameSetup && compaction) ctx.log('info', 'acp session: OpenCode 2 restarts with the compaction limit of the thread');
-      session.close(sameSetup ? null : changed, ctx);
+      const replaced = session;
+      void sessions.retire(threadId, replaced, () => replaced.close(sameSetup ? null : changed, ctx));
       session = null;
     }
     const probeKey = keyOf(ctx.provider.id, ctx.account.id);
@@ -105,6 +105,7 @@ export function createAcpDriver(deps: AcpDeps, memory: AcpMemory = { costPerProc
   return {
     prepare: (ctx, options) => acquire(ctx, options?.forTurn === true).prepare(ctx, options?.forTurn),
     setViewed: sessions.setViewed,
+    exiting: threadId => sessions.exiting(threadId),
     protocol: 'acp',
 
     async probe(ctx: ProbeContext): Promise<ProbeResult> {

@@ -1416,8 +1416,9 @@ const LATE_FRAME_MS = 100;
 /**
  * Hold the next agent process's stdout open past its exit and inject the `async-child` completion.
  * A grandchild inheriting the pipe delivered that frame on Linux, but the Windows runner never saw it.
+ * `afterExit` runs once the exit is seen and the real pipe ended, while the driver still waits for the held one.
  */
-function completeAfterExit(h: TestCore, threadId: string): void {
+function completeAfterExit(h: TestCore, threadId: string, afterExit: () => Promise<unknown> = async () => undefined): void {
   const procs = h.core.procs;
   const launch = procs.spawnChild;
   procs.spawnChild = (scope, cmd, args, opts) => {
@@ -1434,7 +1435,7 @@ function completeAfterExit(h: TestCore, threadId: string): void {
     real.pipe(held, { end: false });
     const exited = new Promise(resolve => child.once('exit', resolve));
     const drained = new Promise(resolve => real.once('end', resolve));
-    void Promise.all([exited, drained]).then(() => setTimeout(() => {
+    void Promise.all([exited, drained]).then(afterExit).then(() => setTimeout(() => {
       const frame = { jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'async-child', status: 'completed' } } };
       held.end(`${JSON.stringify(frame)}\n`);
     }, LATE_FRAME_MS));
@@ -1455,6 +1456,34 @@ function completeAfterExit(h: TestCore, threadId: string): void {
     return child;
   };
 }
+
+test('a prompt sent while an idle ACP process drains its exit carries the work that exit lost', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await client.call('threads.subscribe', { threadId });
+  const processes = countProcesses(client, threadId);
+  const lost = (text: string) => text.startsWith('Background work did not finish');
+  // The fake agent answers what follows a `User request:` delimiter, which the short-answer rule adds.
+  await client.call('settings.set', { shortAnswers: true });
+  harness!.core.journal.setSetting('brain', { path: null, enabled: false, boiteGuide: true });
+  // The user's prompt reaches the core while the dead process's last frames are still being read.
+  const sent = Promise.withResolvers<RpcEvents['turn.finished']>();
+  completeAfterExit(harness!, threadId, async () => sent.resolve((await startTurn(client, threadId, 'carry on', 20_000)).finished));
+  expect((await (await startTurn(client, threadId, '[background-work]')).finished).status).toBe('done');
+  expect(processes.started).toHaveLength(1);
+  process.kill(processes.started[0]!.pid, 'SIGKILL');
+  const next = await sent.promise;
+  expect(next.status).toBe('done');
+  expect(next.execution?.backgroundRecovery).toBeUndefined();
+  const { messages } = await client.call('threads.get', { threadId });
+  expect(messages.filter(message => message.role === 'system' && message.parts.some(part => part.type === 'text' && lost(part.text)))
+    .map(message => message.parts)).toEqual([[expect.objectContaining({
+    type: 'text', text: 'Background work did not finish before the agent process exited: "Watch the build".',
+  })]]);
+  // That prompt, not a recovery after it, tells the agent what the exit cut.
+  const reply = JSON.stringify(messages.filter(message => message.turnId === next.id && message.role === 'assistant'));
+  expect(reply).toContain('Watch the build');
+  expect(reply).not.toContain('Review the async parser');
+});
 
 test('an ACP process dying during its prompt reports the background work its last notifications left running', async () => {
   const { client, threadId } = await startThread({ warmProcessMinutes: 0 });

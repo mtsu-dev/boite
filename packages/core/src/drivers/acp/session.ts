@@ -257,6 +257,8 @@ export class AcpSession {
     }
   }
 
+  exiting(): Promise<void> | null { return this.#ended ? null : this.#drained; }
+
   busy(): boolean {
     return this.#turns.busy;
   }

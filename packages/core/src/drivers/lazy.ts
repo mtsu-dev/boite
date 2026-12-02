@@ -125,6 +125,8 @@ export function lazyDriver(
       };
     },
     probe: ctx => defer({ probe: ctx }, driver => driver.probe?.(ctx) ?? { models: ctx.provider.models, probedAt: Date.now() }).result,
+    // A driver not loaded yet ran no process that could still be exiting.
+    exiting: threadId => loaded?.exiting?.(threadId),
     probedModels(providerId: ProviderId, accountId: AccountId): ModelInfo[] | null {
       return loaded?.probedModels?.(providerId, accountId) ?? null;
     },

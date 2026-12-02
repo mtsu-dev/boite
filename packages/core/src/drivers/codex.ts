@@ -37,7 +37,8 @@ export function createCodexDriver(): Driver {
     const setupChange = 'the thread changed mode, account, folder or compaction limit';
     noteWarmSession(ctx, 'Codex app-server', { kept: session !== null, usable, sameSetup: session?.key === key, setupChange });
     if (session !== null && !usable) {
-      previousClosed = session.close(session.key === key ? null : setupChange, ctx);
+      const replaced = session;
+      previousClosed = sessions.retire(threadId, replaced, () => replaced.close(replaced.key === key ? null : setupChange, ctx));
       session = null;
     }
     if (session === null) {
@@ -59,6 +60,7 @@ export function createCodexDriver(): Driver {
 
     prepare: (ctx, options) => acquire(ctx).prepare(ctx, options?.forTurn),
     setViewed: sessions.setViewed,
+    exiting: threadId => sessions.exiting(threadId),
 
     startTurn(ctx: TurnContext): TurnHandle {
       const warmMs = Math.max(0, ctx.warmProcessMinutes) * MINUTE_MS;

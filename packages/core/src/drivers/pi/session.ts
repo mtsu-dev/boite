@@ -7,7 +7,7 @@ import type { SpawnedChild } from '../../procs.ts';
 import { PiBackground } from './background.ts';
 import { profileFor, resolveLaunch } from '../../providers/resolve.ts';
 import type { LiveTurnSettings, PiModelsFile, SessionContext, TurnContext } from '../types.ts';
-import { afterProcessExit, exitSentence, exitWithin } from '../exit.ts';
+import { afterProcessExit, type ExitReport, exitSentence, exitWithin } from '../exit.ts';
 import { IdleTimer } from '../idle-timer.ts';
 import { SessionTurns } from '../session-turns.ts';
 import { stderrLines } from '../lines.ts';
@@ -82,6 +82,7 @@ export class PiSession {
   /** An ordinary reopen keeps its tools with this session, even after their original parent exits. */
   readonly #previousTools: (() => Promise<void>)[] = [];
   #markGone: () => void = () => {};
+  #exitReport: ExitReport | null = null;
   /** Settles once this session has closed and its pi processes and every one before them have exited. */
   readonly gone = new Promise<void>((resolve) => { this.#markGone = resolve; });
   /**
@@ -168,6 +169,8 @@ export class PiSession {
       if (!this.#ended && !this.busy() && !this.#retention.viewed) this.#armIdle();
     }
   }
+
+  exiting(): Promise<void> | null { return this.#ended ? null : this.#exitReport?.pending ?? null; }
 
   busy(): boolean {
     return this.#turns.busy;
@@ -699,7 +702,7 @@ export class PiSession {
   }
 
   #watch(child: SpawnedChild, ctx: SessionContext, peer: PiPeer): void {
-    afterProcessExit(child, () => { if (this.#child === child) this.#background.processExited(this.#current?.ctx ?? ctx, this.#current?.isStopped === true); });
+    this.#exitReport = afterProcessExit(child, () => { if (this.#child === child) this.#background.processExited(this.#current?.ctx ?? ctx, this.#current?.isStopped === true); });
     // Refuse warm reuse immediately, without interrupting stdout drainage.
     child.stdin.once('close', () => { if (this.#child === child) this.#closing = true; });
     let closed = (): void => undefined;
@@ -741,6 +744,7 @@ export class PiSession {
   async #transportFault(child: SpawnedChild, ctx: SessionContext, reason: string): Promise<void> {
     if (this.#child !== child) return;
     this.#closing = true;
+    this.#exitReport?.begin();
     this.#protection?.close(this.#exited ?? this.#processClosed);
     const code = await exitWithin(this.#exited, EXIT_GRACE_MS, this.#processClosed);
     if (this.#child !== child) return;
@@ -759,12 +763,7 @@ export class PiSession {
     return exitSentence('pi agent', code, this.#lastStderr, diagnostic);
   }
 
-  /**
-   * The one teardown: the pipes go, then the child and whatever its tools
-   * started, through the registry. A turn still in flight ends here, while the
-   * journal is still open, rather than from the child's `close`, which can
-   * land after core shutdown closed it.
-   */
+  /** Settle the turn while the journal is open, then close the pipes, child and tools. */
   #drop(): void {
     if (this.#ended) return;
     this.#ended = true;

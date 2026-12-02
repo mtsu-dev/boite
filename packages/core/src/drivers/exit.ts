@@ -3,17 +3,38 @@ import type { SpawnedChild } from '../procs.ts';
 /** Grace for a terminating child's final pipe records and exit diagnostic. */
 export const EXIT_GRACE_MS = 500;
 
+/** The wait for the remaining frames once the child can no longer accept a prompt. */
+export interface ExitReport {
+  /** Settles once the report ran; null before the wait and after the report. */
+  readonly pending: Promise<void> | null;
+  begin(): void;
+}
+
 /** Give final frames time to arrive, even when a grandchild keeps the pipes open. */
-export function afterProcessExit(child: SpawnedChild, report: () => void): void {
+export function afterProcessExit(child: SpawnedChild, report: () => void): ExitReport {
   let deadline: ReturnType<typeof setTimeout> | undefined;
+  let pending: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+  let reported = false;
   const finish = (): void => {
     if (deadline === undefined) return;
     clearTimeout(deadline);
     deadline = undefined;
-    report();
+    reported = true;
+    try { report(); } finally {
+      pending?.resolve();
+      pending = null;
+    }
   };
-  child.once('exit', () => { deadline = setTimeout(finish, EXIT_GRACE_MS); deadline.unref?.(); });
+  const begin = (): void => {
+    if (pending || reported) return;
+    pending = Promise.withResolvers<void>();
+    deadline = setTimeout(finish, EXIT_GRACE_MS);
+    deadline.unref?.();
+  };
+  child.stdin.once('close', begin);
+  child.once('exit', begin);
   child.once('close', finish);
+  return { begin, get pending() { return pending?.promise ?? null; } };
 }
 
 /** Wait for the first of the signals or let the deadline elapse. */

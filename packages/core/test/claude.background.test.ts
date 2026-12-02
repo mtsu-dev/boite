@@ -492,7 +492,7 @@ describe('claude driver: questions and background work', () => {
     queries[0]!.end();
     await cleared;
     const line = 'Background work did not finish before the agent process exited: "gh run watch", "watch test CI", "review test patch".';
-    expect((await notice).parts).toEqual([{ type: 'text', text: line, displayText: line }]);
+    expect((await notice).parts).toEqual([{ type: 'text', text: line, displayText: line, backgroundLost: true }]);
     expect((await woke).status).toBe('done');
     const elapsed = performance.now() - before;
     expect(calls[1]!.prompts[0]).toContain(line);

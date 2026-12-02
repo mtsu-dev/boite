@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect } from 'bun:test';
+import { expect, spyOn } from 'bun:test';
 import type { OsProfile, ProviderDescriptor, RpcEvents } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import type { SpawnedChild } from '../src/procs.ts';
-import { startTurn } from './harness.ts';
+import { startTurn, type TestCore } from './harness.ts';
 
 /** Deliver the captured child's final stderr after exit, before its delayed close. */
 export function delayStderrAfterExit(child: SpawnedChild, ms: number, holdClose = false): () => void {
@@ -102,4 +102,49 @@ export async function expectBackgroundRecovery(client: CoreClient, threadId: str
     message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')))).toHaveLength(1);
   const reply = messages.filter(message => message.turnId === recovered.id && message.role === 'assistant');
   for (const name of names) expect(JSON.stringify(reply)).toContain(name);
+}
+
+/**
+ * Kill the idle agent and send a prompt after stdin closed and before the process exit reached
+ * the driver. That prompt carries the loss once the driver sees the exit and drains its pipes.
+ */
+export async function expectLossInNextPrompt(h: TestCore, client: CoreClient, threadId: string, names: string[], prompt = '[background-work]'): Promise<void> {
+  await client.call('threads.subscribe', { threadId });
+  const procs = h.core.procs;
+  const spawn = procs.spawnChild.bind(procs);
+  let release: (() => void) | undefined;
+  const sent = Promise.withResolvers<RpcEvents['turn.finished']>();
+  const intercepted = spyOn(procs, 'spawnChild').mockImplementation((...args) => {
+    const child = spawn(...args);
+    if (release || args[0] !== threadId) return child;
+    release = delayStderrAfterExit(child, 0);
+    const emit = child.emit.bind(child);
+    child.emit = ((event: string | symbol, ...values: unknown[]) => {
+      if (event !== 'exit') return emit(event, ...values);
+      child.stdin.emit('close');
+      setTimeout(() => emit(event, ...values), 100);
+      startTurn(client, threadId, 'carry on', 20_000).then(turn => sent.resolve(turn.finished), sent.reject);
+      return true;
+    }) as typeof child.emit;
+    return child;
+  });
+  try {
+    const processes = countProcesses(client, threadId);
+    expect((await (await startTurn(client, threadId, prompt)).finished).status).toBe('done');
+    expect(processes.started).toHaveLength(1);
+    process.kill(processes.started[0]!.pid, 'SIGKILL');
+    const next = await sent.promise;
+    expect(next.status).toBe('done');
+    expect(next.execution?.backgroundRecovery).toBeUndefined();
+    const { messages } = await client.call('threads.get', { threadId });
+    expect(messages.filter(message => message.role === 'system' && message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')))
+      .map(message => message.parts)).toEqual([[expect.objectContaining({
+      type: 'text', text: `Background work did not finish before the agent process exited: ${names.map(name => JSON.stringify(name)).join(', ')}.`,
+    })]]);
+    const reply = JSON.stringify(messages.filter(message => message.turnId === next.id && message.role === 'assistant'));
+    for (const name of names) expect(reply).toContain(name);
+  } finally {
+    release?.();
+    intercepted.mockRestore();
+  }
 }

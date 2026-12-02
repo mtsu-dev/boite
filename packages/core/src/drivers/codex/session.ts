@@ -9,7 +9,7 @@ import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
 import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import type { LiveTurnSettings, ProbeContext, QuestionAsk, SessionContext, TurnContext } from '../types.ts';
 import { preparedModels } from './models.ts';
-import { afterProcessExit, exitSentence, exitWithin, settleWithin } from '../exit.ts';
+import { afterProcessExit, type ExitReport, exitSentence, exitWithin, settleWithin } from '../exit.ts';
 import {
   answerTextOf,
   imageInputsOf,
@@ -86,6 +86,7 @@ export class CodexSession {
   #exitCode: number | null = null;
   #exited: Promise<number | null> | null = null;
   #processClosed: Promise<void> = Promise.resolve();
+  #exitReport: ExitReport | null = null;
   readonly #writer: CodexWriter;
   #mcp: ReturnType<typeof sessionMcp> = null;
   readonly #idle = new IdleTimer(() => this.#drop());
@@ -154,6 +155,8 @@ export class CodexSession {
     if (!this.#threadId || this.#ended || this.#closing || this.#initializing || this.busy()) return null;
     return preparedModels(ctx, this.#opener, this.#rpc);
   }
+
+  exiting(): Promise<void> | null { return this.#ended ? null : this.#exitReport?.pending ?? null; }
 
   busy(): boolean {
     return this.#turns.busy;
@@ -470,7 +473,7 @@ export class CodexSession {
   }
 
   #watch(child: SpawnedChild, ctx: SessionContext, rpc: CodexRpc): void {
-    afterProcessExit(child, () => {
+    this.#exitReport = afterProcessExit(child, () => {
       if (this.#child === child && !this.#initializing) this.#reportLoss(ctx);
     });
     // Refuse warm reuse without interrupting drainage; initialize owns SQLite retries.
@@ -522,6 +525,7 @@ export class CodexSession {
     // initialize owns SQLite failures and can replace this child before a late close.
     if (this.#child !== child || this.#initializing) return;
     this.#closing = true;
+    this.#exitReport?.begin();
     const code = await exitWithin(this.#exited, EXIT_GRACE_MS, this.#processClosed);
     if (this.#child !== child) return;
     this.#reportLoss(this.#opener);
@@ -529,11 +533,7 @@ export class CodexSession {
     this.#drop();
   }
 
-  /**
-   * The process is gone with the work it ran. A release that drains usage and
-   * a Stop of the running turn end it on purpose; a Stop of an earlier turn
-   * leaves later work reported.
-   */
+  /** Usage drain and a Stop of the active turn end the process on purpose. */
   #reportLoss(ctx: SessionContext | null): void {
     const work = this.#background.take();
     if (this.#drainingUsage || this.#current?.isStopped === true) return;

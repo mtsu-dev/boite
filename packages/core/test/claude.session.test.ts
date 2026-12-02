@@ -667,6 +667,42 @@ describe('claude driver', () => {
     expect(harness.core.wakes.of(threadId)).toEqual(cancelled ? null : scheduled);
   });
 
+  test('a wake an earlier CLI process scheduled and Boite cancelled does not hide the next process\'s job with its prompt', async () => {
+    const { client, threadId } = await openClaudeThread();
+    const sessionId = 'sess-wake-next-day';
+    const prompt = 'Check the nightly job.';
+    const wakeAt = Math.ceil((Date.now() + 240_000) / 60_000) * 60_000;
+    const schedule = `${new Date(wakeAt).getMinutes()} ${new Date(wakeAt).getHours()} * * *`;
+    scripted(() => undefined, (fake, request, index) => {
+      if (request.endsWith('schedule a wake')) {
+        fake.emit(init(sessionId));
+        fake.emit(assistant(sessionId, [{ type: 'tool_use', id: 'toolu_wake', name: 'ScheduleWakeup', input: { delaySeconds: 240, prompt } }]));
+        fake.emit(toolResult(sessionId, 'toolu_wake', `Next wakeup scheduled for ${new Date(wakeAt).toTimeString().slice(0, 8)} (in ${Math.round((wakeAt - Date.now()) / 1000)}s)`));
+        void stopHook(fake, sessionId, [{ id: 'wake-1', schedule, prompt, recurring: false }]).then(() => fake.emit(success(sessionId)));
+      } else if (request.endsWith('schedule the job for tomorrow')) {
+        // Same minute of the day, same prompt: a cron line carries no date.
+        fake.emit(init(sessionId));
+        fake.emit(assistant(sessionId, [{ type: 'tool_use', id: 'toolu_cron', name: 'CronCreate', input: { cron: schedule, prompt, recurring: false } }]));
+        fake.emit(sdk({ ...toolResult(sessionId, 'toolu_cron', 'Scheduled one-shot job cron-2'), tool_use_result: { id: 'cron-2', durable: false, recurring: false } }));
+        void stopHook(fake, sessionId, [{ id: 'cron-2', schedule, prompt, recurring: false }]).then(() => fake.emit(success(sessionId)));
+      } else answerEach(sessionId)(fake, request, index);
+    });
+
+    expect(await runTurn(client, threadId, 'schedule a wake')).toBe('done');
+    expect(harness.core.wakes.cancel(threadId, 'the test cancelled it')).toBe(true);
+    // The first CLI goes, and its one-shot job with it.
+    queries[0]!.end();
+    await waitFor(() => ended(0));
+    expect(await runTurn(client, threadId, 'schedule the job for tomorrow')).toBe('done');
+    expect(queries).toHaveLength(2);
+    const notice = client.next('message.started', message => message.threadId === threadId && message.role === 'system'
+      && message.parts.some(part => part.type === 'text' && part.text.includes('did not finish')), 2500);
+    queries[1]!.exitError = 'Claude Code process exited with code 137';
+    queries[1]!.end();
+    expect((await notice).parts[0]).toMatchObject({ type: 'text',
+      text: `Background work did not finish before the agent process exited: "scheduled job: ${prompt}".` });
+  });
+
   test('a session cron the CLI reports at Stop keeps it past the idle window, until a Stop reports none', async () => {
     const { client, threadId } = await openClaudeThread();
     await client.call('settings.set', { warmProcessMinutes: 0.002 });

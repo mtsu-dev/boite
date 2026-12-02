@@ -185,6 +185,17 @@ function carried(message: Message): boolean {
   return message.parts.some(part => part.type === 'file' || part.type === 'tool' || textPart(part) !== '');
 }
 
+/**
+ * `message` as a new session's history reads it: Boite's lost-work line goes
+ * with the next prompt until a turn answers it (`threads/background-loss.ts`),
+ * never in the history too. Parts keep their indexes. A move's excerpts
+ * (`messageExcerpt`) keep the line, since the pending notice stays behind.
+ */
+function historyMessage(message: Message): Message {
+  if (!message.parts.some(part => part.type === 'text' && part.backgroundLost)) return message;
+  return { ...message, parts: message.parts.map(part => part.type === 'text' && part.backgroundLost ? { type: 'text', text: '' } : part) };
+}
+
 /** Where a file part sits, so a caller can reuse what it made for the same part before. */
 export interface PartPlace { messageId: string; partIndex: number }
 
@@ -233,13 +244,13 @@ export function continuationInput(
       kept.push({ messageId: message.id, partIndex, turnId: message.turnId });
       if (kept.length > keep) kept.shift();
     });
-    if (carried(message)) entries += 1;
+    if (carried(historyMessage(message))) entries += 1;
   }
   const pointer = toolPointer(threadId);
   const mark: CutMark = { cut: false };
   const entry = (message: Message): string | null => {
     mark.cut = false;
-    const text = messageExcerpt(message, fileReference, pointer, mark);
+    const text = messageExcerpt(historyMessage(message), fileReference, pointer, mark);
     return text ? `[${message.role}, ${message.state}]\n${text}` : null;
   };
   const first: string[] = [];
@@ -276,7 +287,7 @@ export function continuationInput(
     // The newest of the messages in between, read without their large values, as the count above read them.
     if (entries > first.length + recent.length) {
       for (const message of journal.walkMessages(threadId, { after, before: journal.messageRowid(threadId, oldest)!, newestFirst: true, blobs: false })) {
-        if (carried(message) && !start.before(message)) left.push({ id: message.id, role: message.role });
+        if (carried(historyMessage(message)) && !start.before(message)) left.push({ id: message.id, role: message.role });
         if (left.length === OMITTED_IDS) break;
       }
     }
@@ -381,7 +392,7 @@ function collectTail(
   for (const { message, from } of afterAnchor(journal, threadId, anchor, end)) {
     if (upTo !== null && message.turnId === upTo) continue;
     mark.cut = false;
-    const next = render(message, from, fileReference, pointer, mark);
+    const next = render(historyMessage(message), from, fileReference, pointer, mark);
     if (!next) continue;
     const nextSize = size + next.length + (entries.length > 0 ? 2 : 0);
     if (omitted > 0 || nextSize > RECENT_ROOM) {

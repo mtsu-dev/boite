@@ -255,6 +255,10 @@ export class TurnAttempts {
         : !beforeDispatch && note ? { prompt: note.prompt } : undefined);
       retryContinuation = undefined;
       afterCapacity = false;
+      // A process that exited on its own is still reading its last frames: the prompt waits, within that bounded drain,
+      // for the work it lost, which `makeContext` reads into the prompt. A Stop still ends the wait.
+      const exiting = driver.exiting?.(threadId);
+      if (exiting) await abortable(exiting, signal);
       const prepared = this.threads.contexts.makeContext(
         state.thread, provider, this.#core.accounts.require(accountId), state.running,
         resume !== undefined || continuing ? { memory: '', deferred: '', letters: '' } : carried,
