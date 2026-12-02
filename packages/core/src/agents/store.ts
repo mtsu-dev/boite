@@ -310,7 +310,7 @@ export class AgentStore {
       ...(kind === undefined ? {} : { builtin: kind }),
       ...(pinned ? { pinned: true } : {}),
     };
-    // A built-in bot's text is Boite's (builtin.ts) and it is never put away: only reset.
+    // A built-in bot's text is Boite's (builtin.ts). It is never put away, only reset, except a spare Contacts copy that `BuiltinBots.archive` retires (`retire`).
     if (previous?.builtin !== undefined) {
       if (value.domain !== previous.domain) throw refused(builtinSettingRefusal(previous, 'domain', value.domain)!, { field: 'domain', expected: previous.domain });
       if (value.instructions !== previous.instructions) throw refused(builtinSettingRefusal(previous, 'instructions', value.instructions)!, { field: 'instructions' });

@@ -614,7 +614,7 @@ window's machine ([machines](machines.md)). It is the switchboard: the
 one thread that sends, receives and settles requests. Its domain and
 instructions are Boite's; the owner renames it, picks its robot, model,
 effort and permission mode, pauses it or resets it. The group's own is never
-archived; a copy on another member is
+archived; a copy on another member is a spare the owner may archive
 ([built-in mochis](mochis.md#built-in-mochis)).
 
 ```mermaid
