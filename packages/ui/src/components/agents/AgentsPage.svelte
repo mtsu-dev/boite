@@ -184,7 +184,10 @@
     const token = ++openToken;
     openingAgentId = id;
     return openAgent(store, id).finally(() => {
-      if (openToken === token) openingAgentId = null;
+      if (openToken !== token) return;
+      openingAgentId = null;
+      // The agent on screen was read again under the same IDs, so the effect that hands over `wanted` does not run: its pane opens here.
+      if (wanted?.agentId === id && agentId === id) { pane = wanted.pane; wanted = null; }
     });
   }
   // A link from elsewhere (a thread an agent runs, a settings card) names the agent to open.

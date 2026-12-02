@@ -365,7 +365,10 @@ test('re-selecting the already open mochi cancels an in-flight open for a differ
   }
 });
 
-test('on a phone, retapping the mochi whose reread failed after a reconnect reads its conversation again', async ({ ready }) => {
+test.for([
+  { how: 'retapping its row', settings: false },
+  { how: 'following a link to its settings', settings: true },
+])('on a phone, $how after the mochi\'s reread failed on a reconnect reads its conversation again', async ({ settings }, { ready }) => {
   let page: ReturnType<typeof mount> | null = null;
   const origMatchMedia = window.matchMedia;
   window.matchMedia = vi.fn((query: string) => ({
@@ -405,10 +408,12 @@ test('on a phone, retapping the mochi whose reread failed after a reconnect read
     await new Promise(resolve => setTimeout(resolve, 40));
     expect(store.connection).toBe('ready');
     expect(store.caughtUp).toBe(false);
-    row().click();
+    if (settings) store.showAgents(mira.id, 'settings');
+    else row().click();
     flushSync();
     await vi.waitFor(() => expect(store.caughtUp).toBe(true));
     expect(reads.length).toBe(2);
+    if (settings) await vi.waitFor(() => expect(document.querySelector('[data-testid="agent-sheet"]')).not.toBeNull());
   } finally {
     if (page) unmount(page);
     window.matchMedia = origMatchMedia;
