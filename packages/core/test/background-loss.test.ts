@@ -126,11 +126,14 @@ test('a scheduled wake does not consume the notice; the next regular prompt carr
   expect(t.owed()).toBe(false);
 });
 
-test('Stop holds later losses through a routine when coordination is off', async () => {
+test.each(['pending notice', 'idle work'])('Stop holds later losses through a routine when coordination is off (%s)', async (beforeStop) => {
   const t = await open();
   h.core.coordination.configure(t.threadId, { mode: 'off', resources: '', remote: false, paused: false });
   await t.run('first');
-  t.lose();
+  if (beforeStop === 'pending notice') t.lose();
+  else h.core.threads.agentState.noteBackground(t.threadId, [
+    { id: 'bg-ci', kind: 'shell', description: 'watch CI', toolId: null, startedAt: Date.now() },
+  ]);
   expect((await t.client.call('turns.stop', { threadId: t.threadId })).stopped).toBe(true);
   const routine = t.client.next('turn.finished', turn => turn.threadId === t.threadId, 5000);
   h.core.threads.startTurn(t.threadId, { prompt: 'Check the calendar' }, { kind: 'routine' });
@@ -140,7 +143,7 @@ test('Stop holds later losses through a routine when coordination is off', async
   expect(t.prompts).toHaveLength(2);
   expect(t.owed()).toBe(true);
   await t.run('continue');
-  expect(t.prompts.at(-1)).toContain(LINE);
+  if (beforeStop === 'pending notice') expect(t.prompts.at(-1)).toContain(LINE);
   expect(t.prompts.at(-1)).toContain('"nightly build"');
   expect(t.owed()).toBe(false);
   const recovered = t.recovered();
@@ -398,6 +401,9 @@ test('a rewind of a failed prompt keeps a loss whose line stays in the kept hist
   const failed = h.core.journal.listMessages(t.threadId).filter(message => message.role === 'user').at(-1)!;
   await t.client.call('threads.rewind', { threadId: t.threadId, messageId: failed.id });
   expect(t.owed()).toBe(true);
+  expect((await t.run('/status')).status).toBe('done');
+  expect(t.prompts.at(-1)).not.toContain(LINE);
+  expect(t.owed()).toBe(true);
   expect((await t.run('second again')).status).toBe('done');
   expect(t.prompts.at(-1)).toContain(LINE);
   expect(t.prompts.at(-1)).not.toContain('"nightly build"');
@@ -446,5 +452,18 @@ test('retrying the first prompt that crashed carries its lost work once', async 
   const notices = h.core.journal.listMessages(t.threadId).filter(message =>
     message.parts.some(part => part.type === 'text' && part.text === LINE));
   expect(notices).toHaveLength(1);
+  expect(t.owed()).toBe(false);
+});
+
+test('editing the first prompt that crashed drops its lost work', async () => {
+  const t = await open([(ctx, done) => {
+    ctx.backgroundLost?.(['watch CI']);
+    done.resolve({ status: 'error', sessionId: 'native-1', usage: null, error: 'process exited' });
+  }]);
+  expect((await t.run('start the build monitor')).status).toBe('error');
+  const prompt = h.core.journal.listMessages(t.threadId).find(message => message.role === 'user')!;
+  await t.client.call('threads.rewind', { threadId: t.threadId, messageId: prompt.id });
+  expect((await t.run('write the release notes')).status).toBe('done');
+  expect(t.prompts.at(-1)).not.toContain(LINE);
   expect(t.owed()).toBe(false);
 });

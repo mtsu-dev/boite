@@ -5,6 +5,7 @@ import { messageOf } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
 import type { BackgroundOwner } from './background-history.ts';
 import { newId } from '../ids.ts';
+import { promptContent, turnInputFingerprint } from './inputs.ts';
 import { nativeCommandPrompt } from './operations.ts';
 import { userStopKey } from './turn-settlement.ts';
 
@@ -23,7 +24,10 @@ interface LostBatch {
   id: string;
   line: string;
   interruptedTurnId?: TurnId;
+  retryFingerprint?: string;
 }
+
+type LossRewind = { failed: TurnId } & ({ previous: TurnId } | { fingerprint: string });
 
 export interface BackgroundLossNotice {
   text: string;
@@ -135,18 +139,27 @@ export class BackgroundLosses {
     if (regular && journal.getSetting(userStopKey(turnId)) !== true && journal.getSetting(HOLD_KEY + threadId) === true) {
       journal.deleteSetting(HOLD_KEY + threadId);
     }
-    const batches = this.#pending(threadId);
+    const pending = this.#pending(threadId);
+    let batches = pending.filter(batch => batch.retryFingerprint === undefined);
+    if (regular && batches.length !== pending.length) {
+      // When the cut left no earlier turn, only resending the same request takes its loss.
+      const message = journal.lastUserMessage(threadId, turnId);
+      if (message === null) return;
+      const { prompt, attachments, previewReferences } = promptContent(message);
+      const fingerprint = turnInputFingerprint(prompt, attachments, previewReferences);
+      batches = pending.filter(batch => batch.retryFingerprint === undefined || batch.retryFingerprint === fingerprint);
+      bus.afterCommit(() => journal.db.transaction(() => {
+        for (const batch of batches) {
+          if (batch.retryFingerprint === undefined) continue;
+          this.threads.noteSystem(threadId, turnId, batch.line, batch.line, 'thread.background.lost', batch.id);
+          batch.interruptedTurnId = turnId;
+          delete batch.retryFingerprint;
+        }
+        this.#save(threadId, batches);
+      })());
+    }
     if (batches.length === 0) return;
     this.cancelWake(threadId);
-    // Retrying the first turn left no earlier turn to show the crash line on.
-    const unplaced = batches.filter(batch => batch.interruptedTurnId !== undefined && journal.getMessage(batch.id) === null);
-    if (unplaced.length > 0) bus.afterCommit(() => journal.db.transaction(() => {
-      for (const batch of unplaced) {
-        this.threads.noteSystem(threadId, turnId, batch.line, batch.line, 'thread.background.lost', batch.id);
-        batch.interruptedTurnId = turnId;
-      }
-      journal.setSetting(KEY + threadId, batches);
-    })());
     return {
       text: `[Boite: ${batches.map(batch => batch.line).join('\n')} Check the work before rerunning it.]\n\n`,
       ids: batches.map(batch => batch.id),
@@ -176,19 +189,23 @@ export class BackgroundLosses {
    * The user took the thread back: the next prompt carries what stays, and the
    * wake goes once the rewind commits.
    */
-  forgetCut(threadId: ThreadId, retry?: { failed: TurnId; previous: TurnId | null }): void {
+  forgetCut(threadId: ThreadId, retry?: LossRewind): void {
     this.#keep(threadId, batch => {
       if (this.core.journal.getMessage(batch.id)?.threadId === threadId) return true;
       if (retry === undefined || batch.interruptedTurnId !== retry.failed) return false;
-      if (retry.previous !== null) this.threads.noteSystem(threadId, retry.previous, batch.line, batch.line, 'thread.background.lost', batch.id);
+      if ('previous' in retry) this.threads.noteSystem(threadId, retry.previous, batch.line, batch.line, 'thread.background.lost', batch.id);
+      else batch.retryFingerprint = retry.fingerprint;
       return true;
     });
     this.core.bus.whenCommitted(() => this.cancelWake(threadId));
   }
 
   #keep(threadId: ThreadId, kept: (batch: LostBatch) => boolean): void {
-    const left = this.#pending(threadId).filter(kept);
-    if (left.length > 0) this.core.journal.setSetting(KEY + threadId, left);
+    this.#save(threadId, this.#pending(threadId).filter(kept));
+  }
+
+  #save(threadId: ThreadId, batches: readonly LostBatch[]): void {
+    if (batches.length > 0) this.core.journal.setSetting(KEY + threadId, batches);
     else this.core.journal.deleteSetting(KEY + threadId);
   }
 

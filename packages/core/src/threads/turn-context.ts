@@ -522,7 +522,7 @@ export class TurnContexts {
       const compose = (body: string, sessionId: string | null, requestBody = preparedPrompt): string => {
         // The recovery and the next prompt the agent works on carry it: the user's, or a delegated agent's task.
         // Boite's own wakes, resumes and pings, and another agent's letters, do not.
-        const regular = operation === undefined && !turn.execution?.automatic && !nativeCommandPrompt(requestBody);
+        const regular = operation === undefined && !turn.execution?.automatic && !nativeCommandPrompt(input.prompt);
         const delegated = operation === 'delegation' && (thread.parentThreadId != null || this.#core.delegation.remote.parentOf(threadId) !== undefined);
         const carriesLoss = regular || delegated || (operation === 'resume' && turn.execution?.backgroundRecovery === true);
         backgroundLoss = !carriesLoss || nativeCommandPrompt(body) ? undefined : this.#threads.backgroundLosses.notice(threadId, turn.id, regular);
