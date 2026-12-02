@@ -622,10 +622,13 @@ export class ThreadStore {
     // A signed-out or removed account hands the thread to another of its agent (`threads/account-fallback.ts`).
     let accountLeft: ReturnType<typeof followedAgent>[1];
     if (!executionChoice) [thread, accountLeft] = followedAgent(this.#core, thread);
-    // A per-turn model is checked as the turn runs it; the thread's selection is not saved from here.
-    thread = prepareTurnExecution(this.#core, options.model === undefined ? thread : { ...thread, model: options.model }, attachments, executionChoice);
+    // A per-turn model is checked as the turn runs it. The turn keeps the thread's selection as its `model` and runs this one as `effectiveModel`.
+    const effectiveModel = options.model;
+    if (effectiveModel === undefined) thread = prepareTurnExecution(this.#core, thread, attachments, executionChoice);
+    else thread = { ...prepareTurnExecution(this.#core, { ...thread, model: effectiveModel }, attachments, executionChoice), model: thread.model };
     const resumeSourceTurnId = typeof input !== 'string' && origin.kind === 'resume' && input.resumeSourceTurnId !== undefined
       && this.#core.providers.require(thread.providerId).protocol === 'acp' ? input.resumeSourceTurnId : undefined;
+    const requestTurnId = typeof input !== 'string' && origin.kind === 'resume' ? input.requestTurnId : undefined;
 
     if (!operation && !activity && !startedBy) {
       const expanded = expandSlashPrompt(this.#core, prompt, this.agentState.commands.get(threadId));
@@ -660,6 +663,8 @@ export class ThreadStore {
         ...(executionChoice ? { frozenSelection: true as const } : {}),
         ...(operation ? { operation } : {}), ...(automatic ? { automatic: true as const } : {}),
         ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }),
+        ...(requestTurnId === undefined ? {} : { requestTurnId }),
+        ...(effectiveModel === undefined || effectiveModel === thread.model ? {} : { effectiveModel }),
         ...(origin.kind === 'delegation' && origin.workflowSummary ? { workflowSummary: true as const } : {}),
         ...(originAgentWrites(origin) && threadAtRest(this.#core, thread) ? { opensRequest: true as const } : {}),
         ...(accountLeft ? { accountLeft } : {}),

@@ -398,7 +398,7 @@ export class RestartHandoff {
    */
   continuation(turn: Turn, lead: string = RESUME_TEXT.handoff.prompt, options?: { includeSystemOpening: boolean }): TurnInput {
     const journal = this.#core.journal;
-    const { opening, requests, resumeSourceTurnId, attachmentMessages } = this.#request(turn, options?.includeSystemOpening === true);
+    const { opening, requests, resumeSourceTurnId, requestTurnId, attachmentMessages } = this.#request(turn, options?.includeSystemOpening === true);
     const previous = opening?.parts.find(part => part.type === 'text')?.text;
     const kept = previous?.includes(REQUEST_START) && previous.endsWith(REQUEST_END)
       ? previous.slice(previous.indexOf(REQUEST_START) + REQUEST_START.length, -REQUEST_END.length)
@@ -414,7 +414,7 @@ export class RestartHandoff {
       ? `\n\nThe thread's task list at resume:\n${tasks.map(task => `- [${task.status}] ${task.text}`).join('\n')}`
       : '';
     const prompt = `${lead}${checklist}${text ? `${REQUEST_START}${text}${REQUEST_END}` : ''}`;
-    const input: TurnInput = { prompt, ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }) };
+    const input: TurnInput = { prompt, ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }), ...(requestTurnId === undefined ? {} : { requestTurnId }) };
     const thread = journal.getThread(turn.threadId);
     // A fresh session reads these messages through conversation history.
     if (!thread?.sessionId) return input;
@@ -469,15 +469,18 @@ export class RestartHandoff {
     const opening = operation === 'resume' || (includeSystemOpening && (operation === 'delegation' || operation === 'routine' || operation === 'event'))
       ? messages.find(message => message.role === 'system') : undefined;
     const requests = messages.filter(message => message.role === 'user');
-    const resumeSourceTurnId = turn.status === 'done' ? undefined
-      : turn.execution?.resumeSourceTurnId ?? (turn.execution?.operation === undefined ? turn.id : undefined);
+    const own = turn.execution?.operation === undefined ? turn.id : undefined;
+    // ACP's: where its stopped input and switch-back images start.
+    const resumeSourceTurnId = turn.status === 'done' ? undefined : turn.execution?.resumeSourceTurnId ?? own;
+    // Any provider's: the user turn whose request the continuation carries, through any number of resumes.
+    const requestTurnId = turn.status === 'done' ? undefined : turn.execution?.resumeSourceTurnId ?? turn.execution?.requestTurnId ?? own;
     const attachmentMessages = opening ? [opening, ...requests] : requests;
     // The previous resume may have loaded its attachments from history when it opened a fresh session.
-    if (resumeSourceTurnId !== undefined && opening && !opening.parts.some(part => part.type === 'file' || part.type === 'image')) {
-      const original = [...journal.walkTurnMessages(turn.threadId, resumeSourceTurnId, { blobs: false })];
+    if (requestTurnId !== undefined && opening && !opening.parts.some(part => part.type === 'file' || part.type === 'image')) {
+      const original = [...journal.walkTurnMessages(turn.threadId, requestTurnId, { blobs: false })];
       attachmentMessages.unshift(...original.filter(message => message.role === 'user'));
     }
-    return { opening, requests, resumeSourceTurnId, attachmentMessages };
+    return { opening, requests, resumeSourceTurnId, requestTurnId, attachmentMessages };
   }
 
   /**

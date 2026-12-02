@@ -158,7 +158,8 @@ export class LimitResumes {
     if (reported !== null && reported > failedAt) return reported;
     const providerId = turn.execution?.providerId ?? thread.providerId;
     const accountId = turn.execution?.accountId ?? thread.accountId;
-    const model = turn.execution ? turn.execution.model : thread.model;
+    // The bucket of the model the turn ran, which a resume on Codex's own model read from its configuration.
+    const model = turn.execution ? turn.execution.effectiveModel ?? turn.execution.model : thread.model;
     return await this.spentWindowReset(providerId, accountId, model, failedAt) ?? reported;
   }
 
@@ -193,6 +194,8 @@ export class LimitResumes {
         providerId: turn.execution?.providerId ?? thread.providerId,
         accountId: turn.execution?.accountId ?? thread.accountId,
         model: turn.execution ? turn.execution.model : thread.model,
+        // The resume runs again the model whose window it waits for.
+        ...(turn.execution?.effectiveModel === undefined ? {} : { effectiveModel: turn.execution.effectiveModel }),
         sessionGeneration: thread.sessionGeneration ?? 0,
       },
     }, `Turn ${turn.id} failed on a usage limit; the thread resumes at ${new Date(at).toISOString()}`);

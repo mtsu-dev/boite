@@ -825,7 +825,11 @@ for (const ingress of ['desktop send', 'terminal send', 'direct start', 'draft']
         expect(h.core.journal.listTurns(threadId)[1]?.execution).toMatchObject({ operation: 'resume', accountId: other.id });
         return;
       }
-      await waitFor(() => retryOf(h, threadId) === null);
+      // An outbox send cancels the resume at once; a direct start, which may still be refused, holds it until it is admitted.
+      if (ingress === 'direct start') {
+        await Bun.sleep(50);
+        expect(retryOf(h, threadId)?.turnId).toBe(first.id);
+      } else await waitFor(() => retryOf(h, threadId) === null);
       await Bun.sleep(20);
       expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)).toBeNull();
       expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
@@ -837,6 +841,9 @@ for (const ingress of ['desktop send', 'terminal send', 'direct start', 'draft']
       expect(turns[1]!.execution?.operation).toBeUndefined();
       expect(contexts.map(ctx => ctx.prompt.includes('Use the new figures instead'))).toEqual([false, true]);
       expect(h.core.threads.resumes.entry(threadId)?.plan).toBeUndefined();
+      await Bun.sleep(20);
+      expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)).toBeNull();
+      expect(h.core.journal.listTurns(threadId)).toHaveLength(2);
     } finally { folder.resolve(true); quota.resolve(availableQuota('none', 0)); check?.mockRestore(); restore(); await h.stop(); }
   });
 }
@@ -858,6 +865,69 @@ test('a direct start refused while it prepares its uploads leaves a later switch
     expect(h.core.journal.listTurns(threadId)[1]?.execution).toMatchObject({ operation: 'resume', accountId: other.id });
   } finally { restore(); await h.stop(); }
 });
+
+// A start may fail on its upload after the switch's check confirmed room, or before that check could begin.
+for (const order of ['quota read first', 'start first', 'Stop while it waits'] as const) {
+  test(`a direct start whose upload fails while a switched resume is due leaves that same resume to go out (${order})`, async () => {
+    const h = await startTestCore();
+    const { contexts, restore } = limitedOnce(Date.now() + 60_000);
+    const upload = Promise.withResolvers<void>();
+    const uploading = Promise.withResolvers<void>();
+    const quota = Promise.withResolvers<AccountQuota>();
+    const reading = Promise.withResolvers<void>();
+    try {
+      const client = await h.connect();
+      const { threadId } = await echoThread(h, client);
+      const other = h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+      const first = await client.call('turns.start', { threadId, prompt: 'Finish the report' });
+      await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+      const reads = spyOn(h.core.quotas, 'readAccount').mockImplementation(() => { reading.resolve(); return quota.promise; });
+      const uploads = h.core.attachmentUploads;
+      const resolve = uploads.resolve.bind(uploads);
+      spyOn(uploads, 'resolve').mockImplementationOnce(async (...args) => { uploading.resolve(); await upload.promise; return await resolve(...args); });
+      // A client starts a turn itself, with an upload that turns out unknown.
+      const start = async () => {
+        const direct = client.call('turns.start', { threadId, prompt: 'Use the new figures instead', attachments: [], attachmentIds: ['upl_unknown'] }).catch(error => error);
+        await uploading.promise;
+        return { direct };
+      };
+      let direct: Promise<unknown>;
+      if (order === 'quota read first') {
+        await client.call('threads.update', { threadId, accountId: other.id });
+        await reading.promise;
+        ({ direct } = await start());
+        quota.resolve(availableQuota(other.id, Date.now() + 60_000));
+      } else {
+        ({ direct } = await start());
+        quota.resolve(availableQuota(other.id, Date.now() + 60_000));
+        await client.call('threads.update', { threadId, accountId: other.id });
+      }
+      await Bun.sleep(50);
+      // The resume waits for the start rather than giving way to a prompt that may never be admitted.
+      expect(retryOf(h, threadId)?.turnId).toBe(first.id);
+      expect(contexts).toHaveLength(1);
+      const confirmed = reads.mock.calls.length;
+      // A Stop meanwhile still ends it.
+      if (order === 'Stop while it waits') await client.call('turns.stop', { threadId });
+      upload.resolve();
+      expect(String(await direct)).toContain('attachment upload IDs must align');
+      if (order === 'Stop while it waits') {
+        await Bun.sleep(50);
+        expect(retryOf(h, threadId)).toBeNull();
+        expect(contexts).toHaveLength(1);
+        expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)).toBeNull();
+        return;
+      }
+      await waitFor(() => contexts.length === 2, 1_000);
+      const turns = h.core.journal.listTurns(threadId);
+      expect(turns).toHaveLength(2);
+      expect(turns[1]!.execution).toMatchObject({ operation: 'resume', accountId: other.id });
+      expect(h.core.journal.turnRequest(threadId, `limit-resume_${first.id}`)?.turn_id).toBe(turns[1]!.id);
+      // Room found before the wait is read again before the resume goes.
+      expect(reads.mock.calls.length).toBeGreaterThan(confirmed);
+    } finally { upload.resolve(); quota.resolve(availableQuota('none', 0)); restore(); await h.stop(); }
+  });
+}
 
 test('a quota read that a sign-in as someone else overtook is read again before it confirms room', async () => {
   const h = await startTestCore();
@@ -1074,6 +1144,114 @@ for (const session of ['restored', 'fresh', 'restored, native load failed'] as c
     expect(names.filter(name => name === 'chart.png')).toEqual(['chart.png']);
     expect(names).toHaveLength(ATTACHMENTS_PER_TURN);
   } finally { restoreClaude(); restoreEcho(); await h.stop(); }
+});
+
+// The first resume opened a fresh session, so its own note carries no image: a second resume still finds the request's.
+for (const session of ['restored', 'fresh'] as const) test(`a second resume, on a ${session} session after a first one that hit the limit too, keeps the request's image once when newer images fill the turn`, async () => {
+  const h = await startTestCore();
+  let limited = false;
+  const echoContexts: TurnContext[] = [];
+  // The limited turn took screenshots before the limit: as many images as one turn carries, newer than the request.
+  const restoreEcho = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    echoContexts.push(ctx);
+    const limit = !limited && ctx.prompt.includes('Describe the chart');
+    limited ||= limit;
+    if (limit) {
+      const id = ctx.emit.startMessage('assistant');
+      for (let index = 0; index < ATTACHMENTS_PER_TURN; index++) ctx.emit.part(id, index, { type: 'image', mimeType: 'image/png', data: PIXEL, alt: `shot-${index}.png` });
+      ctx.emit.complete(id, 'complete');
+    }
+    return { stop() {}, done: Promise.resolve(limit
+      ? { status: 'error' as const, sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit' as const, resetsAt: Date.now() + 60_000 } }
+      : { status: 'done' as const, sessionId: 'native', usage: null }) };
+  } });
+  // The first resume, on a Claude seat that never ran the thread, hits a limit of its own.
+  const claudeContexts: TurnContext[] = [];
+  const restoreClaude = setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn(ctx) {
+    claudeContexts.push(ctx);
+    const limit = claudeContexts.length === 1;
+    return { stop() {}, done: Promise.resolve(limit
+      ? { status: 'error' as const, sessionId: 'claude-native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit' as const, resetsAt: Date.now() + 120_000 } }
+      : { status: 'done' as const, sessionId: 'claude-native', usage: null }) };
+  } });
+  try {
+    const client = await h.connect();
+    const { threadId, accountId } = await echoThread(h, client);
+    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000, h.core.accounts.require(id).providerId));
+    const seat = textOnlyClaude(h, true);
+    const spare = h.core.accounts.add({ providerId: 'echo', label: 'Spare seat' });
+    const outline = await client.call('turns.start', { threadId, prompt: 'Outline the report' });
+    await waitFor(() => h.core.journal.getTurn(outline.id)?.status === 'done');
+    const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
+    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+    expect((await client.call('threads.update', { threadId, accountId: seat })).sessionId).toBeNull();
+    await waitFor(() => claudeContexts.length === 1 && h.core.journal.listTurns(threadId)[2]?.status === 'error', 1_000);
+    const second = h.core.journal.listTurns(threadId)[2]!;
+    expect(second.execution?.operation).toBe('resume');
+    expect(claudeContexts[0]!.attachments.filter(attachment => attachment.name === 'chart.png')).toHaveLength(1);
+    await waitFor(() => retryOf(h, threadId)?.turnId === second.id);
+    const back = await client.call('threads.update', { threadId, accountId: session === 'restored' ? accountId : spare.id });
+    expect(back.sessionId).toBe(session === 'restored' ? 'native' : null);
+    await waitFor(() => echoContexts.length === 3, 1_000);
+    const resumed = echoContexts[2]!;
+    expect(h.core.journal.turnRequest(threadId, `limit-resume_${second.id}`)).not.toBeNull();
+    expect(resumed.prompt).toContain('Describe the chart');
+    const names = resumed.attachments.map(attachment => attachment.name);
+    expect(names.filter(name => name === 'chart.png')).toEqual(['chart.png']);
+    expect(names).toHaveLength(ATTACHMENTS_PER_TURN);
+  } finally { restoreClaude(); restoreEcho(); await h.stop(); }
+});
+
+// A restart cuts the first resume, which opened a fresh session: the handoff that continues it still sends the request's image, once.
+test('a restart handoff of a resume that opened a fresh session sends the request\'s image once', async () => {
+  const h = await startTestCore();
+  // The limited turn took screenshots before the limit; the resume on the spare seat runs until the restart stops it.
+  const contexts: TurnContext[] = [];
+  const restoreEcho = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    contexts.push(ctx);
+    if (contexts.length === 1) {
+      const id = ctx.emit.startMessage('assistant');
+      for (let index = 0; index < ATTACHMENTS_PER_TURN; index++) ctx.emit.part(id, index, { type: 'image', mimeType: 'image/png', data: PIXEL, alt: `shot-${index}.png` });
+      ctx.emit.complete(id, 'complete');
+      return { stop() {}, done: Promise.resolve({ status: 'error' as const, sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit' as const, resetsAt: Date.now() + 60_000 } }) };
+    }
+    if (contexts.length > 2) return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'spare-native', usage: null }) };
+    const stopped = Promise.withResolvers<TurnResult>();
+    return { stop() { stopped.resolve({ status: 'stopped', sessionId: 'spare-native', usage: null }); }, done: stopped.promise };
+  } });
+  let next: Core | undefined;
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    spyOn(h.core.quotas, 'readAccount').mockImplementation(async id => availableQuota(id, Date.now() + 60_000));
+    const spare = h.core.accounts.add({ providerId: 'echo', label: 'Spare seat' });
+    const first = await client.call('turns.start', { threadId, prompt: 'Describe the chart', attachments: [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] });
+    await waitFor(() => retryOf(h, threadId)?.turnId === first.id);
+    expect((await client.call('threads.update', { threadId, accountId: spare.id })).sessionId).toBeNull();
+    await waitFor(() => contexts.length === 2, 1_000);
+    const cut = h.core.journal.listTurns(threadId)[1]!;
+    expect(cut.execution?.operation).toBe('resume');
+    // What the restart does to a running turn: stop it, and hand it to the next core.
+    h.core.scheduler.stop(threadId);
+    await waitFor(() => h.core.journal.getTurn(cut.id)?.status === 'stopped');
+    h.core.journal.setSetting('restart-handoff', { at: Date.now(), turns: [{ turnId: cut.id, threadId, was: 'running' }] });
+    client.close();
+    await h.server.stop();
+    await h.core.close();
+
+    next = new Core({ dataDir: h.dataDir, token: h.token });
+    // As the server does once it listens.
+    next.threads.handoff.resume();
+    await waitFor(() => contexts.length === 3, 5_000);
+    const resumed = contexts[2]!;
+    expect(resumed.turn.execution?.operation).toBe('resume');
+    expect(resumed.prompt).toContain('Describe the chart');
+    const names = resumed.attachments.map(attachment => attachment.name);
+    expect(names.filter(name => name === 'chart.png')).toEqual(['chart.png']);
+  } finally {
+    restoreEcho();
+    if (next) { await next.close(); await removeDir(h.dataDir); } else await h.stop();
+  }
 });
 
 test('a restored session receives a steered image once when it uses room needed by an earlier file', async () => {

@@ -1,4 +1,4 @@
-import type { Account, MessageId, ProviderDescriptor, ProviderId, RpcEvents, ThreadId, ThreadRetry, ThreadSummary, Turn, TurnId, Usage } from '@boite/contracts';
+import { ranModel, type Account, type MessageId, type ProviderDescriptor, type ProviderId, type RpcEvents, type ThreadId, type ThreadRetry, type ThreadSummary, type Turn, type TurnId, type Usage } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { assertDriverRunnable, releaseThread } from '../drivers/index.ts';
 import type { Driver, PiCatalog, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
@@ -348,7 +348,7 @@ export class TurnAttempts {
         context.prompt = modeRestartPrompt(permissions.mode, context.prompt);
       }
       // A later attempt resumes a session that already holds the earlier ones, refused or not.
-      if (attempt > 1 && state.thread.sessionId !== null) context.sessionBefore = sessionAfter(context.sessionBefore, usage, totals, state.running.execution?.model ?? null);
+      if (attempt > 1 && state.thread.sessionId !== null) context.sessionBefore = sessionAfter(context.sessionBefore, usage, totals, ranModel(state.running));
       if (state.running.execution) state.running.execution = { ...state.running.execution, permissionMode: permissions.mode };
       this.#core.journal.putTurn(state.running);
       const attemptAt = performance.now();
@@ -492,7 +492,7 @@ export class TurnAttempts {
       because = 'after a permission mode change';
     }
     // The drivers hand over canonical buckets: the turn records that it holds them.
-    const spent = guardCost(this.#core, threadId, turnId, provider.protocol, state.running.execution?.model ?? null, sumAttempts(usage, result.usage));
+    const spent = guardCost(this.#core, threadId, turnId, provider.protocol, ranModel(state.running), sumAttempts(usage, result.usage));
     result = { ...result, usage: spent === null ? null : { ...spent, buckets: 1 }, ...(totals ? { agentTotals: totals } : {}) };
     if (state.running.execution) state.running.execution = { ...state.running.execution, permissionMode: state.thread.permissionMode };
     return result;

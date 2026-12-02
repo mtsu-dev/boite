@@ -27,6 +27,22 @@ export type TurnExecution = Pick<ThreadSummary,
   /** The original user turn whose request the resume note already includes. */
   resumeSourceTurnId?: TurnId;
   /**
+   * A resume's: the user turn whose request it carries, on any provider. A
+   * later resume or handoff of this turn, whose note may hold none of that
+   * request's attachments since a fresh session read them from history, finds
+   * them there (`ThreadHandoff.continuation`). Unlike `resumeSourceTurnId`,
+   * it moves no ACP cutoff and stops no carry of stopped input.
+   */
+  requestTurnId?: TurnId;
+  /**
+   * The model the agent runs this turn when it is not `model`, the selection
+   * the turn keeps: a usage limit resume of Codex left to its own model runs
+   * the model its quota check read from Codex's configuration. Quota readings
+   * and the driver use this one; the divider, a mochi's policy and the plans
+   * that guard the selection use `model`.
+   */
+  effectiveModel?: string;
+  /**
    * `background`: the agent resumed on its own after background work it
    * started finished; the turn carries no prompt of the user's.
    * `resume`: the core restarted over a running turn and opened this one so
@@ -113,6 +129,11 @@ export function statedSelection(execution: TurnExecution): Pick<SwitchSide, 'pro
     effort: execution.startedOn ? execution.startedOn.effort : execution.effort,
     speed: (execution.startedOn ? execution.startedOn.speed : execution.speed) ?? null,
   };
+}
+
+/** The model a turn ran, for its quota and price: its `effectiveModel` when it ran one, else its selection's. */
+export function ranModel(turn: Pick<Turn, 'execution'>): string | null {
+  return turn.execution ? turn.execution.effectiveModel ?? turn.execution.model : null;
 }
 
 /** Whether two selections read differently in the transcript. */

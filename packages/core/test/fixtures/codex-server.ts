@@ -313,8 +313,11 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
     return;
   }
+  // `[usage-limited-once]`: as `[usage-limited]` the first time only, so a resume that carries the request does not hit it again.
+  const limitedOnce = instructions.includes('[usage-limited-once]') && !readFileSync(process.env['CODEX_FAKE_LOG']!, 'utf8').includes('usage limited once\n');
+  if (limitedOnce) log('usage limited once');
   // A spent five-hour window, reported the way the app-server does before the turn fails on it.
-  if (instructions.includes('[usage-limited]')) {
+  if (instructions.includes('[usage-limited]') || limitedOnce) {
     notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 4_102_444_800 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 4_102_444_000 } } });
     const error = { message: 'You\'ve hit your usage limit. Try again at 3:45 PM.', codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
@@ -329,6 +332,12 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     const expiredSec = Math.floor(Date.now() / 1000) - 3600;
     notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: expiredSec } } });
     const error = { message: "You've hit your usage limit. Try again in 3 hours.", codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
+    notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
+    return;
+  }
+  // A limit that names no reset: the core reads the reset from the account's quota.
+  if (instructions.includes('[usage-limited-no-reset]')) {
+    const error = { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
     return;
   }
@@ -869,8 +878,13 @@ function handle(method: string, raw: unknown): unknown {
       }
       // After the response is written, never before: a real server answers the
       // request and streams the turn afterwards.
+      // `CODEX_FAKE_LIMITED_MODEL`: the first turn sent on that model fails on a usage limit that names no reset.
+      const limitedModel = process.env['CODEX_FAKE_LIMITED_MODEL'];
+      const limitedNow = limitedModel !== undefined && params['model'] === limitedModel
+        && !readFileSync(process.env['CODEX_FAKE_LOG']!, 'utf8').includes(`limited model ${limitedModel}\n`);
+      if (limitedNow) log(`limited model ${limitedModel}`);
       setTimeout(() => {
-        void runTurn(turnId, promptOf(params)).finally(() => activeTurns.delete(turnId));
+        void runTurn(turnId, limitedNow ? `${promptOf(params)}\n[usage-limited-no-reset]` : promptOf(params)).finally(() => activeTurns.delete(turnId));
       }, 0);
       return { turn: turnRecord(turnId, 'inProgress') };
     }

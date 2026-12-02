@@ -9,6 +9,8 @@ export interface TurnInput {
   display?: string;
   /** The original user turn whose request a continuation already carries. */
   resumeSourceTurnId?: TurnId;
+  /** The user turn whose request, and attachments, a continuation carries (`TurnExecution.requestTurnId`). */
+  requestTurnId?: TurnId;
 }
 
 /**

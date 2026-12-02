@@ -37,6 +37,8 @@ interface LimitSelection {
   providerId: string;
   accountId: string;
   model: string | null;
+  /** The model the failed turn ran instead of `model`, Codex's own as its configuration named it: the reset is that model's. */
+  effectiveModel?: string;
   sessionGeneration: number;
 }
 
@@ -86,6 +88,8 @@ export class ResumePlanner {
   readonly #checkingQuota = new Map<ThreadId, Plan>();
   /** Starts of a new turn still preparing the thread's folder or uploads, by thread. */
   readonly #starting = new Map<ThreadId, number>();
+  /** A plan due while such a start prepared: it fires again once the last one ended, admitted or refused. */
+  readonly #deferred = new Map<ThreadId, Plan>();
   #closed = false;
   #cached: Record_ | null = null;
 
@@ -163,12 +167,15 @@ export class ResumePlanner {
     this.#closed = true;
     for (const timer of this.#timers.values()) clearTimeout(timer);
     this.#timers.clear();
+    this.#deferred.clear();
   }
 
   /**
    * Runs a start of a new turn on the thread, `turns.start`, while it prepares
-   * the folder and uploads: a resume that fires meanwhile gives way to it, as
-   * to a send in the outbox.
+   * the folder and uploads: a resume that fires meanwhile waits for it. Once
+   * the last start ended, the resume fires again: a prompt it admitted
+   * answered the thread and cancels the resume, one it refused leaves the
+   * resume to go, its quota and its parent asked again.
    */
   async starting<T>(threadId: ThreadId, start: () => Promise<T>): Promise<T> {
     this.#starting.set(threadId, (this.#starting.get(threadId) ?? 0) + 1);
@@ -177,7 +184,13 @@ export class ResumePlanner {
     } finally {
       const left = (this.#starting.get(threadId) ?? 1) - 1;
       if (left > 0) this.#starting.set(threadId, left);
-      else this.#starting.delete(threadId);
+      else {
+        this.#starting.delete(threadId);
+        const plan = this.#deferred.get(threadId);
+        this.#deferred.delete(threadId);
+        // After the start's own commit and its events.
+        if (plan !== undefined) setTimeout(() => this.#fire(threadId, plan), 0).unref?.();
+      }
     }
   }
 
@@ -385,6 +398,8 @@ export class ResumePlanner {
     if (thread === null) { this.cancel(threadId, 'the thread is gone'); return; }
     const refusal = this.#refusal(thread, plan);
     if (refusal !== null) { this.cancel(threadId, refusal); return; }
+    // A prompt still preparing its folder or uploads goes first, if it is admitted: the resume waits for it, and confirms nothing before.
+    if (this.#starting.has(threadId)) { this.#deferred.set(threadId, plan); return; }
     const version = this.#core.providers.pendingVersion(thread.providerId);
     if (version !== undefined) {
       const retry = (): void => this.#fire(threadId, plan);
@@ -415,12 +430,13 @@ export class ResumePlanner {
       const limit = plan.reason === 'limit';
       const source = this.#core.journal.getTurn(plan.turnId);
       const input = source ? this.threads.handoff.continuation(source, plan.prompt, { includeSystemOpening: limit }) : { prompt: plan.prompt };
-      // The model the quota check confirmed is the one the turn runs: its images are checked on it.
-      if (limit) this.#historyImagesFit(room?.model === undefined ? thread : { ...thread, model: room.model }, input.attachments ?? []);
+      // The model the quota check confirmed, else the one whose reset the plan waited for, is the one the turn runs: its images are checked on it.
+      const model = room?.model ?? (plan.afterSwitch ? undefined : plan.selection?.effectiveModel);
+      if (limit) this.#historyImagesFit(model === undefined ? thread : { ...thread, model }, input.attachments ?? []);
       const label = plan.afterSwitch ? RESUME_TEXT.limitSwitch.label : RESUME_TEXT[plan.reason].label;
       const turn = this.threads.startTurn(threadId, { ...input, display: label },
         { kind: 'resume', reason: limit ? 'limit' : 'carry-on', requestId: requestId(plan.turnId, limit) },
-        room?.model === undefined ? {} : { model: room.model });
+        model === undefined ? {} : { model });
       sent = turn.id;
       this.log('info', threadId, `Turn ${turn.id} resumes the thread after turn ${plan.turnId} stopped (${plan.reason})`, 'started', plan);
     } catch (error) {
@@ -507,8 +523,8 @@ export class ResumePlanner {
     }
     if (this.threads.isBusy(threadId)) return 'the thread is busy';
     if (this.lastTurn(threadId)?.id !== plan.turnId) return 'the thread was answered since';
-    // Sent but not yet admitted, its folder or uploads still being prepared: the user's prompt goes first, and the resume gives way to it.
-    if (this.#starting.has(threadId) || this.#core.composer.hasPendingSend(threadId)) return 'the user sent a new prompt';
+    // Sent through the outbox but not yet admitted: the user's prompt goes first, and the resume gives way to it.
+    if (this.#core.composer.hasPendingSend(threadId)) return 'the user sent a new prompt';
     if (limit && this.#core.journal.getTurn(plan.turnId)?.status !== 'error') return 'the turn is no longer the failed one';
     const selection = plan.selection;
     if (selection && (thread.providerId !== selection.providerId || thread.accountId !== selection.accountId || thread.model !== selection.model || (thread.sessionGeneration ?? 0) !== selection.sessionGeneration)) {
