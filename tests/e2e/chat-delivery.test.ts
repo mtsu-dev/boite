@@ -139,6 +139,46 @@ test('an edited prompt replaces the old one on screen before the core rewinds', 
   expect(page.errors()).toEqual([]);
 }, 30000);
 
+test('an edit that left files a Git pull and the agent both changed names them on desktop and phone', async () => {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1300, height: 850, deviceScaleFactor: 1, mobile: false });
+  await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread.status === 'idle'`);
+  await page.type(id('composer-input'), 'Pull main and fix the parser');
+  await page.click(id('composer-send'));
+  await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread.status === 'idle' && document.querySelectorAll('${id('message-edit')}').length > 0`);
+  // The core's answer, as it gives it after a turn that pulled four files and edited one of them too.
+  await update(`
+    const client = store.client;
+    globalThis.__plainCall = client.call;
+    const call = client.call.bind(client);
+    client.call = async (method, params) => {
+      const result = await call(method, params);
+      return method === 'threads.rewind' ? { ...result, files: { status: 'restored', count: 2, git: { kept: 3, refused: 1, refusedPaths: ['src/parser.ts'] } } } : result;
+    };
+  `);
+  await page.evaluate(`(() => { const rows = document.querySelectorAll('${id('message')}[data-role=user]'); rows[rows.length - 1].querySelector('${id('message-edit')}').click(); return null; })()`);
+  await page.waitFor(`document.querySelector('${id('composer-input')}').value === 'Pull main and fix the parser'`);
+  await page.type(id('composer-input'), 'Fix the parser only');
+  await page.click(id('composer-send'));
+  await page.waitFor(`document.querySelector('${id('rewind-toast')}')?.textContent.includes('src/parser.ts')`);
+  expect(await page.text(id('rewind-toast'))).toContain('src/parser.ts may hold work from a Git operation');
+  expect(await page.evaluate(`document.querySelector('${id('error-toast')}') === null`)).toBe(true);
+  // The seed's other notices (a contact's request, a memory stop) say nothing of this rewind: dismissed before the capture.
+  const others = `[...document.querySelectorAll('.toast-slot .dismiss, .notify-corner .dismiss')].filter(button => !button.closest('${id('rewind-toast')}'))`;
+  for (const width of [1300, 390]) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height: 850, deviceScaleFactor: 1, mobile: width < 720 });
+    // A phone layout mounts its own copy of a contact's card.
+    await page.evaluate(`(() => { for (const button of ${others}) button.click(); return null; })()`);
+    await page.waitFor(`${others}.length === 0 && document.querySelectorAll('.notice').length === 1`);
+    await capture(`chat-delivery-rewind-git-${width < 720 ? 'phone' : 'desktop'}`);
+    expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
+  }
+  await page.click(id('rewind-toast-dismiss'));
+  await page.waitFor(`document.querySelector('${id('rewind-toast')}') === null`);
+  await update(`store.client.call = globalThis.__plainCall;`);
+  await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread.status === 'idle'`);
+  expect(page.errors()).toEqual([]);
+}, 30000);
+
 test('a sent prompt is on screen, unticked, before the core answers, then is one message', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1300, height: 850, deviceScaleFactor: 1, mobile: false });
   // The core's answer to `turns.start` waits on the test: what the page shows meanwhile is the client's own doing.

@@ -95,7 +95,7 @@ null until the next answer, so the driver does not ask it after a compaction.
 
 | Provider | The reading | The window | The divider |
 |---|---|---|---|
-| Claude | `usage` on each `assistant` message of the SDK stream, the last one wins; `conversation_reset` (`/clear`) sets it to 0 at once, keeping the window; a compaction follows [After a compaction](#after-a-compaction) | `modelUsage[<model>].contextWindow` on the result message, the thread's model first, else the one model the turn ran on | the `compact_boundary` system message, with `pre_tokens` and `post_tokens` |
+| Claude | `usage` on the last SDK `assistant` message. The last `message` in `usage.iterations` supplies the main-model reading when present, including in the final `message_delta`. `conversation_reset` (`/clear`) sets the reading to 0 at once, keeping the window. See [After a compaction](#after-a-compaction) for the next reading. | `modelUsage[<model>].contextWindow` on the result message, the thread's model first, else the one model the turn ran on | the `compact_boundary` system message, with `pre_tokens` and `post_tokens` |
 | echo | 100 plus one token per character of the prompt | 2000 | `[compact]` in the prompt draws one, 1800 to 300 tokens, and lowers the reading to 300; `[compact-unmeasured]` draws one with no size after |
 | Codex | `tokenUsage.last.totalTokens` in `thread/tokenUsage/updated` | `tokenUsage.modelContextWindow` when reported | completed `contextCompaction` items, with the last reading before the item and Codex's recount inside it |
 | Muse Code | `usedTokens` in `session/contextUsage` | `windowTokens` when reported | completed `compaction` items, with `tokensBefore` and `tokensAfter` |
@@ -110,6 +110,11 @@ uncached input segment. Counts remain the last
 reported reading, not a prediction of the next request. An ACP turn whose
 agent sent no `usage_update` leaves the meter as it was; an unknown reading
 never becomes a guessed percentage.
+
+OpenCode 1 supplies its own context count through ACP. Its Anthropic adapter
+can sum several model passes before OpenCode computes `used` and checks its
+native compaction threshold. ACP exposes the resulting count without the
+individual passes, so correcting it requires a change in OpenCode.
 
 ## Manual compaction
 
@@ -409,6 +414,11 @@ thrown away. Compaction and keepalive turns have no step boundary. While a
 turn runs, the context it is judged by, for growth or shrink, is the one its
 last step boundary reported, since Claude reports the thread's own only with
 the turn's final result.
+
+When Claude reports per-pass usage, its step check adds the final main-model
+pass's output and an estimate of the following tool results to the input
+count. It estimates the assistant output from its content when the pass has
+no output count.
 
 An idle moment that is due (the token limit, `turn-end`, `background`,
 `cache-expiry` or a mochi's cold wake) uses a copy when the setting is on and

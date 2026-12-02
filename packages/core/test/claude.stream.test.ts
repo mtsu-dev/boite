@@ -822,6 +822,101 @@ describe('claude driver', () => {
     ]);
   });
 
+  test.each([
+    ['assistant', 544_000], ['message_delta', 544_000], ['late snapshot', 544_000], ['late snapshot with first-pass iterations', 544_000],
+    ['unnamed start with named snapshots', 544_000], ['delta before its snapshot', 544_000],
+    ['anonymous late snapshot', 544_000], ['anonymous snapshot after a tool result', 550_000],
+  ] as const)('the context meter uses the last main-model pass from %s', async (source, tokens) => {
+    const { client, threadId } = await openClaudeThread();
+    const first = { input_tokens: 3_000, cache_read_input_tokens: 530_000, cache_creation_input_tokens: 7_000, output_tokens: 100 };
+    const usage = {
+      input_tokens: 14_000, cache_read_input_tokens: 1_060_000, cache_creation_input_tokens: 16_000,
+      output_tokens: 450,
+      iterations: [
+        { type: 'message', ...first },
+        { type: 'advisor_message', input_tokens: 6_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 200 },
+        { type: 'message', input_tokens: 5_000, cache_read_input_tokens: 530_000, cache_creation_input_tokens: 9_000, output_tokens: 150 },
+        { type: 'compaction', input_tokens: 1_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 50 },
+      ],
+    };
+    scripted(() => undefined, (fake) => {
+      const sessionId = 'sess-multipass';
+      // Without an ID, the stream's message_start is what ties the snapshots and the delta together.
+      const id = source.startsWith('anonymous') ? undefined : 'msg_multipass';
+      // A start without an ID whose snapshots name the message.
+      const unnamedStart = source.startsWith('unnamed');
+      const deltaFirst = source === 'delta before its snapshot';
+      const call = { type: 'tool_use', id: 'tool-after', name: 'Bash', input: { command: 'ls' } };
+      const snapshot = (text: string, snapshotUsage: object, extra: object[] = []): void => fake.emit(sdk({
+        ...assistant(sessionId, []), message: { id, content: [{ type: 'text', text }, ...extra], usage: snapshotUsage },
+      }));
+      fake.emit(init(sessionId));
+      const streams = source !== 'assistant';
+      if (streams) fake.emit(streamEvent(sessionId, { type: 'message_start', message: { id: unnamedStart ? undefined : id, usage: first } }));
+      if (!deltaFirst) snapshot('done', streams ? first : usage, source.endsWith('tool result') ? [call] : []);
+      if (streams) {
+        fake.emit(streamEvent(sessionId, { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage }));
+        fake.emit(streamEvent(sessionId, { type: 'message_stop' }));
+      }
+      if (deltaFirst) snapshot('done', first);
+      // A snapshot of the same message after its delta still carries the first pass's usage, its iterations included.
+      if (source.includes('late snapshot') || unnamedStart) {
+        snapshot(' here', source.endsWith('iterations') ? { ...first, iterations: [{ type: 'message', ...first }] } : first);
+      }
+      if (source.endsWith('tool result')) {
+        // A standalone snapshot without an ID after the tool result is the next request, not the streamed one.
+        fake.emit(toolResult(sessionId, 'tool-after', 'a.ts'));
+        fake.emit(sdk({ ...assistant(sessionId, []), message: { content: [{ type: 'text', text: 'listed' }],
+          usage: { input_tokens: 2_000, cache_read_input_tokens: 548_000, cache_creation_input_tokens: 0, output_tokens: 20 } } }));
+      }
+      fake.emit(sdk({ ...success(sessionId), usage }));
+    });
+
+    expect(await runTurn(client, threadId, 'measure')).toBe('done');
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.context?.tokens).toBe(tokens);
+    expect(thread.turns.at(-1)?.usage).toMatchObject({
+      inputTokens: 14_000, cacheReadTokens: 1_060_000, cacheWriteTokens: 16_000, outputTokens: 450,
+    });
+  });
+
+  test.each([
+    ['the streamed tool call', 'tool-read', 544_000, false],
+    ['a call of its own', 'tool-next', 550_000, false],
+    // The CLI yields a snapshot per block: a text block of that message comes before the call that names it.
+    ['the streamed tool call after a text block', 'tool-read', 544_000, true],
+    ['a call of its own after a text block', 'tool-next', 550_000, true],
+  ] as const)(
+    'a named snapshot after an unnamed stream and its tool result is that message when it carries %s',
+    async (_name, toolId, tokens, textFirst) => {
+      const { client, threadId } = await openClaudeThread();
+      const first = { input_tokens: 3_000, cache_read_input_tokens: 530_000, cache_creation_input_tokens: 7_000, output_tokens: 100 };
+      const usage = { input_tokens: 8_000, cache_read_input_tokens: 1_060_000, cache_creation_input_tokens: 16_000, output_tokens: 250, iterations: [
+        { type: 'message', ...first },
+        { type: 'message', input_tokens: 5_000, cache_read_input_tokens: 530_000, cache_creation_input_tokens: 9_000, output_tokens: 150 },
+      ] };
+      scripted(() => undefined, (fake) => {
+        const sessionId = 'sess-unnamed';
+        fake.emit(init(sessionId));
+        fake.emit(streamEvent(sessionId, { type: 'message_start', message: { usage: first } }));
+        fake.emit(streamEvent(sessionId, { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'tool-read', name: 'Read', input: {} } }));
+        fake.emit(streamEvent(sessionId, { type: 'content_block_stop', index: 0 }));
+        fake.emit(streamEvent(sessionId, { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage }));
+        fake.emit(streamEvent(sessionId, { type: 'message_stop' }));
+        fake.emit(toolResult(sessionId, 'tool-read', 'fixture'));
+        // The first snapshot names the message only now, with the usage of its first pass or of its own request.
+        const named = (content: unknown[]): SDKMessage => sdk({ ...assistant(sessionId, []), message: { id: 'msg_named', content,
+          usage: { input_tokens: 2_000, cache_read_input_tokens: 548_000, cache_creation_input_tokens: 0, output_tokens: 20 } } });
+        if (textFirst) fake.emit(named([{ type: 'text', text: 'Reading a.ts' }]));
+        fake.emit(named([{ type: 'tool_use', id: toolId, name: 'Read', input: { file_path: 'a.ts' } }]));
+        fake.emit(sdk({ ...success(sessionId), usage }));
+      });
+
+      expect(await runTurn(client, threadId, 'measure')).toBe('done');
+      expect((await client.call('threads.get', { threadId })).context?.tokens).toBe(tokens);
+    },
+  );
+
   test('a cleared conversation empties the context meter at once', async () => {
     const { client, threadId } = await openClaudeThread();
 

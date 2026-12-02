@@ -3,6 +3,7 @@ import { RpcErrorCode, type HarnessUpdate, type ProviderInstallState, type Provi
 import { RpcFailure } from '../client';
 import { INSTALL_STEP_MS, INSTALL_STEPS, MANAGED_ARCHIVE_BYTES, MANAGED_EXE, MANAGED_ID, MANAGED_VERSION, RELEASES } from './providers';
 import { DATA_DIR } from './shared';
+import { announceProviders } from './provider-catalog';
 import type { FakeContext, FakeMethods } from './context';
 
 /** Keep update notices out of ordinary demo fixtures. */
@@ -52,6 +53,8 @@ export function updateHarness(ctx: FakeContext, providerId: string): RpcResult<'
     // An updater that checks by itself names its newest release by running: the one it reports now.
     if (update.route === 'self') update.latest = update.current;
     update.checkedAt = Date.now();
+    // As the core: the update dropped the agent's model lists, then the row settles.
+    announceProviders(ctx, [providerId]);
     ctx.emit('providers.updatesChanged', structuredClone(ctx.harnessUpdates));
   }, running > 0 ? 8000 : 1200);
   return structuredClone(update);
@@ -159,7 +162,7 @@ async function runInstall(
     available: release.version
   };
   provider.install = installed;
-  ctx.emit('providers.updated', { loaded: structuredClone(ctx.providers), rejected: [] });
+  announceProviders(ctx, [provider.id]);
   setInstall(ctx, provider, installed);
 }
 
@@ -201,7 +204,7 @@ function uninstall(ctx: FakeContext, providerId: string): ProviderInstallState {
     archiveBytes: release.archiveBytes
   };
   setInstall(ctx, provider, state);
-  ctx.emit('providers.updated', { loaded: structuredClone(ctx.providers), rejected: [] });
+  announceProviders(ctx, [providerId]);
   return state;
 }
 

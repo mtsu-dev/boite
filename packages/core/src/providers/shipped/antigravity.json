@@ -151,6 +151,9 @@
   "seedFiles": { "antigravity-acp/settings.json": "{\"auth\":{\"type\":\"oauth-personal\"}}" },
   "shared": [{ "variable": "GEMINI_HOME", "paths": ["config/skills", "antigravity-cli/skills"] }],
   "quirks": ["antigravity"],
+  "modelSources": [
+    {"variable": "GEMINI_HOME", "path": "antigravity-acp/settings.json"}
+  ],
   "models": [{ "id": "default", "name": "Antigravity default", "default": true }],
   "capabilities": {
     "approvals": true,

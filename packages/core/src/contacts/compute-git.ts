@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { refused } from '../errors.ts';
 import { gitRemoteOf } from './git-remote.ts';
 import { logGit } from '../git/git-log.ts';
+import { noFilterConfig } from '../git/filters.ts';
 
 /** Fixed argv only; caller data is restricted to full object ids or core-captured refs. */
 export async function computeGit(core: Core, threadId: string, cwd: string, args: string[]): Promise<string> {
@@ -18,11 +19,7 @@ export async function computeChangedFiles(core: Core, threadId: string, cwd: str
 export async function sharedGitConfig(core: Core, threadId: string, cwd: string): Promise<string[]> {
   const emptyHooks = join(core.dataDir, 'shared-compute-empty-hooks'); mkdirSync(emptyHooks, {recursive: true});
   const keys = await rawGit(core, threadId, cwd, ['config', '--null', '--name-only', '--list']);
-  const filters = new Set(keys.split('\0').flatMap(key => {
-    const found = /^(filter\..+)\.(?:process|smudge|clean|required)$/is.exec(key);
-    return found ? [found[1]!] : [];
-  }));
-  return ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false', ...[...filters].flatMap(key => ['-c', `${key}.process=`, '-c', `${key}.smudge=`, '-c', `${key}.clean=`, '-c', `${key}.required=false`])];
+  return ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false', ...noFilterConfig(keys.split('\0'))];
 }
 async function rawGit(core: Core, threadId: string, cwd: string, args: string[], trim = true): Promise<string> {
   core.sharedCompute?.assertGit(threadId);

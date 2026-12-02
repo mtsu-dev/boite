@@ -20,8 +20,9 @@ The numbers come from the agent itself: Boite never estimates them. The ring
 stays empty until the agent sends a first measurement. After a compaction, on
 every agent, the ring drops at once to what the agent reports is left. An agent
 that reports nothing yet leaves the ring empty, its outline broken in four, saying the
-new size is not measured yet, until its next answer measures it. On a Claude
-thread, `/clear` empties it at once, and What the agent sees opens the system
+new size is not measured yet, until its next answer measures it. When Claude uses
+a server tool such as its advisor, the meter shows what the main model saw on
+its last pass. On a Claude thread, `/clear` empties it at once, and What the agent sees opens the system
 prompt and tool definitions of the last request, with an estimated size.
 
 ## Compact the conversation
@@ -135,6 +136,12 @@ Edit a message you sent to replace it and everything after it. Boite also
 restores the files the removed turns changed, unless something else edited
 them since or another agent still works in the folder. File backups cover the
 newest 50 turns of a conversation.
+
+A Git operation that moved HEAD during the removed turns, such as a pull, a
+merge, a rebase or a checkout, is not undone. The files it changed stay as it
+left them, and Boite restores only the agent's own edits, including commits the
+agent made. A file that both the Git operation and another edit changed is left
+as it is, and a "Files left as they are" notice names it.
 
 Claude Code, Codex and pi can resume their saved sessions when the edit keeps
 a completed turn with its session history. Other edits carry the retained

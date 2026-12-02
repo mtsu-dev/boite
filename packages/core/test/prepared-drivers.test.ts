@@ -190,7 +190,7 @@ test('ACP prepared options supply the selected model efforts without mutating th
   expect(fixture.core.procs.liveCount(fixture.ctx.thread.id)).toBe(1);
 });
 
-for (const mismatch of ['unscoped', 'thread', 'cwd', 'context', 'environment', 'launch'] as const) {
+for (const mismatch of ['unscoped', 'thread', 'cwd', 'context', 'environment', 'launch', 'identity'] as const) {
   test(`ACP ${mismatch} catalog requests use an isolated probe without changing the prepared session`, async () => {
     const fixture = await setup(cases[0]!);
     await driver!.prepare!(fixture.ctx);
@@ -202,6 +202,8 @@ for (const mismatch of ['unscoped', 'thread', 'cwd', 'context', 'environment', '
     else if (mismatch === 'cwd') probe.catalogThread = { ...scope, cwd: join(fixture.core.dataDir, 'other-workspace') };
     else if (mismatch === 'context') probe.catalogThread = { ...scope, contextMode: { label: 'neutral', instructions: false, guides: false, mcp: false, hooks: false, tools: null, rules: null } };
     else if (mismatch === 'environment') probe.accountEnv = { ...probe.accountEnv, FAKE_SCOPE: 'other' };
+    // The agent's program or model configuration changed after the host started.
+    else if (mismatch === 'identity') probe.catalogIdentity = 'read after a change';
     else {
       const profiles = structuredClone(probe.provider.profiles);
       for (const profile of Object.values(profiles)) if (profile?.launch) profile.launch.args = [...(profile.launch.args ?? []), '--catalog-fixture-change'];
@@ -234,7 +236,8 @@ test('ACP a refresh asked while the draft session opens takes its catalog instea
   // The composer refreshes the cached list as the app opens, while the draft's own process starts.
   const preparation = driver!.prepare!(fixture.ctx);
   driver!.forgetProbes!({ providerId: fixture.probe.provider.id, accountId: fixture.probe.accountId, refresh: true });
-  const catalog = await driver!.probe!(fixture.probe);
+  // Read under what the opening session starts from: known only once it started.
+  const catalog = await driver!.probe!({ ...fixture.probe, catalogIdentity: fixture.ctx.readCatalogIdentity!()! });
   await preparation;
   expect(catalog.models.length).toBeGreaterThan(1);
   expect(fixture.log().split('initialize').length - 1).toBe(1);
