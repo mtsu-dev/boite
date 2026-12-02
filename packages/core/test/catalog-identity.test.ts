@@ -10,6 +10,7 @@ import { profileFor, resolveCommand } from '../src/providers/resolve.ts';
 import { versionsSettled } from '../src/providers/versions.ts';
 import type { CoreClient } from '../src/client.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 const first: ModelInfo[] = [{ id: 'first', name: 'First', default: true }];
 const second: ModelInfo[] = [{ id: 'second', name: 'Second', default: true }];
@@ -339,7 +340,20 @@ test('a request for one model whose read the agent changed under reads it again 
   expect(reads.get(account.id)).toBe(3);
 }));
 
-test('a refresh asked while the read a look started after a change runs joins that read', () => withAgent(async ({ client, program, reads, ask, hold }) => {
+test('the list read before a change during a request for one model answers model checks once its second read fails', () => withAgent(async ({ client, program, ask, during, fail }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Retry fails after a change' });
+  expect(await ask(account.id)).toEqual(first);
+  during(() => {
+    during(null);
+    writeFileSync(program, '#!/bin/sh\necho 2.0.0 # updated while the agent answered\n');
+    touchLater(program);
+    fail(true);
+  });
+  expect(await thrown(client.call('providers.probe', { providerId: 'echo', accountId: account.id, model: first[0]!.id }))).toThrow();
+  expect(probedModelsOf('echo', 'echo', account.id)).toEqual(first);
+}));
+
+test('a refresh asked while the read a look started after a change runs joins that read',() => withAgent(async ({ client, program, reads, ask, hold }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Refresh during a look' });
   expect(await ask(account.id)).toEqual(first);
   writeFileSync(program, '#!/bin/sh\necho 2.0.0 # updated outside Boite\n');
@@ -518,14 +532,23 @@ test.skipIf(windows)('the program a wrapper first on PATH runs counts, not only 
     mkdirSync(programs);
     // A launcher that caps agents runs the next program of its name on PATH.
     writeFileSync(join(shims, 'wrapped-agent'), '#!/bin/sh\nexec next-on-path "$@"\n', { mode: 0o755 });
-    writeFileSync(join(programs, 'wrapped-agent'), '#!/bin/sh\necho 1.0.0\n', { mode: 0o755 });
-    process.env.PATH = [shims, programs, path].join(':');
+    // A native build, so no wrapper of its own: the copies after it on PATH still count.
+    writeFileSync(join(programs, 'wrapped-agent'), '\x7fELF agent 1.0.0\n', { mode: 0o755 });
+    // A second install further down PATH, which the wrapper may pick instead.
+    const others = join(dir, 'others');
+    mkdirSync(others);
+    writeFileSync(join(others, 'wrapped-agent'), '#!/bin/sh\necho 1.0.0 # another install\n', { mode: 0o755 });
+    process.env.PATH = [shims, programs, others, path].join(':');
     const profile = { detect: {}, executable: [{ kind: 'path', value: 'wrapped-agent' }], env: {} };
     const provider = { id: 'wrapped', protocol: 'acp', profiles: { linux: profile, macos: profile, windows: profile } } as unknown as ProviderDescriptor;
     const before = catalogIdentity(provider, {}, false);
-    writeFileSync(join(programs, 'wrapped-agent'), '#!/bin/sh\necho 2.0.0 # updated\n');
+    writeFileSync(join(programs, 'wrapped-agent'), '\x7fELF agent 2.0.0 updated\n');
     touchLater(join(programs, 'wrapped-agent'));
-    expect(catalogIdentity(provider, {}, false)).not.toBe(before);
+    const updated = catalogIdentity(provider, {}, false);
+    expect(updated).not.toBe(before);
+    writeFileSync(join(others, 'wrapped-agent'), '#!/bin/sh\necho 2.0.0 # the other install updated\n');
+    touchLater(join(others, 'wrapped-agent'));
+    expect(catalogIdentity(provider, {}, false)).not.toBe(updated);
   } finally {
     process.env.PATH = path;
     await removeDir(dir);

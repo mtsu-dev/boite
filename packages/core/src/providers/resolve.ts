@@ -163,8 +163,10 @@ export function programBehindWrappers(found: string): string {
  * Every copy `programBehindWrappers` passes on its way, the last one included:
  * a wrapper's text is not read, so any of them may be the one it runs, and an
  * update of any of them may change what answers. Empty when `found` is no wrapper.
+ * With `every`, the copies after the first program that is no wrapper count too:
+ * the wrapper may pick any install of its name further down PATH.
  */
-export function wrapperChain(found: string): string[] {
+export function wrapperChain(found: string, every = false): string[] {
   if (process.platform === 'win32') return [];
   const wraps = (path: string): boolean => startsWithShebang(path) && !realpathOr(path).includes(`${sep}node_modules${sep}`) && prefixPackageOf(path) === null;
   if (!wraps(found)) return [];
@@ -185,7 +187,7 @@ export function wrapperChain(found: string): string[] {
     if (realpathOr(hit) === realpathOr(copy)) continue;
     copy = hit;
     chain.push(copy);
-    if (!wraps(copy)) return chain;
+    if (!every && !wraps(copy)) return chain;
   }
   return chain;
 }

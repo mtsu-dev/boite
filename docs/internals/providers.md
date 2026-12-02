@@ -1305,7 +1305,8 @@ binary copied over the same path) or a configuration edited in a terminal
 changes neither the descriptor, the path nor the account.
 `providers/catalog-identity.ts` stamps the file PATH resolved, the program
 spawned, an npm candidate's bin script, every copy of the program a wrapper
-first on PATH may run behind it (`wrapperChain`, whose last entry is
+first on PATH may run behind it, the installs past the first program that is
+no wrapper included (`wrapperChain` with `every`; without it, its last entry is
 `programBehindWrappers`) and, for Codex, the native binary
 npm's launcher starts behind that wrapper, for a Windows `.cmd`, `.bat` or
 `.ps1` launcher its folder, for Muse the `.muse-version` record and the binary
@@ -1325,7 +1326,8 @@ the core on every opening for that reason, with `refresh` only after five
 minutes. A read is checked again before it is published: when the stamp moved
 while the agent answered, or the agent failed after it moved (pi refusing a
 `models.json` edited under it), the list is dropped from the driver's cache,
-never saved or sent, and the agent is read once more. When that second read
+never saved or sent, and the agent is read once more; the list it replaces
+answers model checks meanwhile and after a failed second read. When that second read
 moves too it is dropped as well and fails like any read, recorded under the
 stamp found when it ends, so an agent that rewrites its own configuration
 costs one extra read, not a loop; such an agent keeps the last list it gave
@@ -1361,7 +1363,8 @@ generic `.exe` with its `.shim` file) leaves the update unseen until the
 six-hour refresh. On Windows the npm folder holds every global package's launcher,
 so a `npm i -g` of anything reads each npm-installed agent once. On Linux a
 new hard link (Bun's cache, pnpm's store) moves the change time and costs one
-read. Credentials (`auth.json` of OpenCode and pi, refreshed with every token)
+read. Either also replaces each idle warm ACP process of that agent before its
+thread's next turn, which loads its session again. Credentials (`auth.json` of OpenCode and pi, refreshed with every token)
 and Claude's managed settings are not sources: a sign-in in a terminal is
 read at the next refresh.
 Cleanup starts the registry's bounded stop before waiting for process pipes to

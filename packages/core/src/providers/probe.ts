@@ -380,6 +380,9 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // or while it answered, reads its whole list: that read stands for the
       // refresh the change calls for. pi reads only part of its list then.
       let wholeList = heldForModel !== undefined && protocol !== 'pi';
+      // The list this read replaces answers model checks while a read the agent moved under is read again, and after it fails.
+      const lastList = heldForModel ?? probedModelsOf(protocol, providerId, accountId);
+      let heldOnMove = false;
       // A read whose program or configuration moved while the agent answered
       // is dropped and read once more, from a new process. A second move drops
       // that read too and fails like any read: the list held behind it stays,
@@ -408,6 +411,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
           // A read the account or the descriptors outdated meanwhile touches neither what replaced it nor the agent again.
           if (outdated()) throw refused('the provider or account changed during discovery; refresh models');
           discardProbes(protocol, providerId, accountId);
+          if (lastList !== null) { holdModels(providerId, accountId, lastList); heldOnMove = true; }
           if (model !== undefined && protocol !== 'pi') wholeList = true;
           if (retry) {
             identity = identityOf(providerId, accountId);
@@ -424,7 +428,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         const completePiList = protocol === 'pi' && !partial;
         // A request for one model after a change read the agent's whole list: it stands for the read a look would start.
         const readAfterChange = (heldForModel !== undefined || wholeList) && readModelsOf(protocol, providerId, accountId) !== null;
-        if (refresh || completePiList || readAfterChange) settleRefresh(providerId, accountId);
+        if (refresh || completePiList || readAfterChange || (heldOnMove && readModelsOf(protocol, providerId, accountId) !== null)) settleRefresh(providerId, accountId);
         if (model === undefined || completePiList || readAfterChange) {
           answered.set(lane, result.probedAt);
           shown.set(lane, result.models);
