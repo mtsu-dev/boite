@@ -9,9 +9,7 @@
   import { watchDevices } from './lib/device-watch';
   import { watchWindows } from './lib/window-watch';
   import { browserProfiles } from './lib/browser-profiles.svelte';
-  import UndoToast from './components/UndoToast.svelte';
-  import FileLinkToast from './components/FileLinkToast.svelte';
-  import RewindToast from './components/RewindToast.svelte';
+  import Toasts from './components/Toasts.svelte';
   import { closeThreadExport, threadExport } from './lib/thread-export-request.svelte';
   import { coordinationRequest } from './lib/coordination-request.svelte';
   import { movePicker } from './lib/thread-move.svelte';
@@ -714,9 +712,7 @@
       </Notice>
     </div>
   {/if}
-  <UndoToast onerror={(error) => (store.error = errorText(error))} />
-  <FileLinkToast />
-  <RewindToast />
+  <Toasts onerror={(error) => (store.error = errorText(error))} />
   {#if (store.page === 'chat' || store.memoryStop) && appViews.MemoryCorner.current}{@const MemoryCorner = appViews.MemoryCorner.current}<MemoryCorner {store} chat={store.page === 'chat'} />{/if}
   {#if store.booted && featureOn('whip') && whipEntry.overlay}{@const WhipOverlay = whipEntry.overlay}
     <WhipOverlay onerror={(error) => (store.error = errorText(error))} />
