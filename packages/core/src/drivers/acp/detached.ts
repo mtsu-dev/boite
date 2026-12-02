@@ -45,8 +45,9 @@ export interface DetachedWork {
   ended: number;
   /**
    * Every child of the session was read and each one launched is gone for
-   * good. A record past the bound, or an inbox or swarm roster the read cannot
-   * parse, may hide one at work or parked, so any of them leaves it false.
+   * good. A record past the bound, a child inbox missing, empty or unparsable,
+   * or a swarm roster without a member map may hide one at work or parked, so
+   * any of them leaves it false.
    */
   allEnded: boolean;
 }
@@ -141,13 +142,16 @@ function launchOf(message: Json, parent: string): string | undefined {
 /**
  * Swarm workers that will not report on their own: killed, or parked until a
  * message mentions them. `whole` is false when the roster exists but the read
- * cannot parse it, caught mid-write for one, so it may hide a parked worker.
+ * finds no member map in it, caught mid-write for one, so it may hide a parked
+ * worker.
  */
 async function silentWorkers(root: string, session: string): Promise<{ killed: Set<string>; parked: Set<string>; whole: boolean }> {
   const path = generated(session, 'swarm', 'members.json');
   const roster = await readJson(root, path);
-  const whole = roster !== undefined || (await lstat(join(root, ...path)).catch(() => undefined)) === undefined;
   const members = object(object(roster)?.['members']);
+  // Absent means no swarm. Present, it must parse to a member map: an empty
+  // reset or another shape no longer says who is parked.
+  const whole = members !== null || (roster === undefined && (await lstat(join(root, ...path)).catch(() => undefined)) === undefined);
   const killed = new Set<string>();
   const parked = new Set<string>();
   for (const value of Object.values(members ?? {})) {
@@ -184,7 +188,9 @@ export async function readDetachedWork(home: string, session: string, launches: 
   for (const child of children) {
     // The launching call is the first message a child receives.
     const inbox = await readInbox(root, child, false);
-    if (inbox === null) whole = false;
+    // Every child gets its launch before anything else: an inbox with no
+    // message, or none on disk yet, hides which call launched it.
+    if (inbox === null || inbox.length === 0) whole = false;
     if (inbox === null || !inbox.some((message) => launches.has(launchOf(message.body, session) ?? ''))) continue;
     launched += 1;
     // A parked worker waits in the process for a message that mentions it, its report sent or not.

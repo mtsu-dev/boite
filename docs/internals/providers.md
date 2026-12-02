@@ -1354,8 +1354,8 @@ turn left running keeps it, and so does a delegation an earlier turn launched:
 Hermes says nothing of its end, so its process stays until it closes.
 Antigravity frees it once the records showed every child of the turn reported
 or killed before the turn ended; a parked worker keeps it, and so does a read
-that could not see every child: a record past the 64 newest, an inbox or a swarm
-roster it cannot parse, or a child an earlier read of the turn counted. Codex sends the model with every `turn/start` and
+that could not see every child: a record past the 64 newest, a child inbox missing,
+empty or unparsable, a swarm roster without a member map, or a child an earlier read of the turn counted. Codex sends the model with every `turn/start` and
 keeps its host. pi drops its own list as soon as its `models.json` changes;
 the last list answered still answers looks while the read behind it runs, and
 after that read fails until a read succeeds, but model checks do not

@@ -59,6 +59,12 @@ describe('detached children', () => {
     write(root, 'unread', ['messages', 'note.json'], '{"partial": tr');
     const work = await readDetachedWork(root, 'session', new Set(['call']));
     expect(work).toMatchObject({ launched: 1, ended: 1, allEnded: false });
+    // A record written before its child's inbox: the launch is not on disk yet.
+    const early = home();
+    child(early, 'session', 'done', 'call', 2_000);
+    write(early, 'session', ['messages', 'report.json'], { sender: 'done', priority: 'MESSAGE_PRIORITY_HIGH' });
+    write(early, 'session', ['subagents', 'starting.json'], { state: 'SUBAGENT_STATE_RUNNING' });
+    expect(await readDetachedWork(early, 'session', new Set(['call']))).toMatchObject({ launched: 1, ended: 1, allEnded: false });
     // Past the 64 newest records, a child at work is not read at all.
     const many = home();
     child(many, 'session', 'oldest', 'call', 1_000);
@@ -80,6 +86,11 @@ describe('detached children', () => {
     // Caught mid-write, the roster no longer says the reader is parked.
     write(root, 'session', ['swarm', 'members.json'], JSON.stringify(roster).slice(0, 40));
     expect(await readDetachedWork(root, 'session', new Set(['call']))).toMatchObject({ launched: 1, allEnded: false });
+    // Parsed, but with no member map to say who is parked.
+    for (const shape of [{}, { members: [] }]) {
+      write(root, 'session', ['swarm', 'members.json'], shape);
+      expect(await readDetachedWork(root, 'session', new Set(['call']))).toMatchObject({ launched: 1, allEnded: false });
+    }
   });
 
   test('an unreadable read receipt proves no report is unread', async () => {
