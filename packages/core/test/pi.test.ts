@@ -698,29 +698,30 @@ test('a pi refresh whose models.json changes mid-read and whose second read fail
   expect(probedModelsOf('pi', providerId, accountId)).toBeNull();
 });
 
-test('a pi model read after an update holds the last list only while its models.json stays, through a failed second read', async () => {
+test('a pi model read after a change holds the last list only while its models.json stays, through a failed second read', async () => {
   process.env['PI_FAKE_LITERAL'] = '1';
   const client = await startCore();
-  const dataDir = harness!.dataDir;
-  // A launcher script stands for the pi program, so an update of it is an update of pi.
-  const launcher = join(dataDir, 'pi-launcher');
-  writeFileSync(launcher, `#!/bin/sh\nexec bun "${FAKE_AGENT}" "$@"\n`, { mode: 0o755 });
   const { accountId } = await piAccount(client);
   const providerId = 'pi-fake';
-  const descriptorFile = join(dataDir, 'providers', 'pi-fake.json');
-  const descriptor = JSON.parse(readFileSync(descriptorFile, 'utf8')) as { profiles: Record<string, { executable: unknown; launch?: unknown }> };
-  for (const profile of Object.values(descriptor.profiles)) { profile.executable = [{ kind: 'file', value: launcher }]; delete profile.launch; }
-  writeFileSync(descriptorFile, JSON.stringify(descriptor));
+  // A second model source beside models.json: its edit moves the stamp while pi keeps its list.
+  const descriptorFile = join(harness!.dataDir, 'providers', 'pi-fake.json');
+  const extraHome = join(harness!.dataDir, 'extra-home');
+  mkdirSync(extraHome);
+  const descriptor = JSON.parse(readFileSync(descriptorFile, 'utf8')) as { profiles: Record<string, { env?: Record<string, string>; isolation?: Record<string, string> }> };
+  for (const profile of Object.values(descriptor.profiles)) {
+    profile.env = { ...profile.env, PI_FAKE_EXTRA: extraHome };
+    profile.isolation = { ...profile.isolation, PI_FAKE_EXTRA: '{isolationDir}' };
+  }
+  writeFileSync(descriptorFile, JSON.stringify({ ...descriptor, modelSources: [{ variable: 'PI_FAKE_EXTRA', path: 'extra.json' }] }));
   expect((await client.call('providers.reload', {})).rejected).toEqual([]);
   const modelsFile = join(process.env['PI_CODING_AGENT_DIR']!, 'models.json');
+  const extra = join(extraHome, 'extra.json');
   mkdirSync(dirname(modelsFile), { recursive: true });
   writeFileSync(modelsFile, '{}');
   await client.call('providers.probe', { providerId, accountId });
   expect(probedModelsOf('pi', providerId, accountId)).not.toBeNull();
-  // pi is updated; the read of one model behind it sees models.json removed mid-read, and its second read fails.
-  writeFileSync(launcher, `#!/bin/sh\n# 2.0\nexec bun "${FAKE_AGENT}" "$@"\n`);
-  const later = new Date(Date.now() + 5000);
-  utimesSync(launcher, later, later);
+  // The source changes; the read of one model behind it sees models.json removed mid-read, and its second read fails.
+  writeFileSync(extra, '{}');
   process.env['PI_FAKE_STATE_REMOVES'] = modelsFile;
   const driver = getDriver('pi');
   const real = driver.probe!.bind(driver);
