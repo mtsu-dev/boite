@@ -91,6 +91,11 @@ test('a rewind says nothing of files only a Git pull changed, and names those an
   // Nothing failed: the files were left as they are on purpose, which a notice says, not an error.
   expect(store.error).toBeNull();
   expect(rewindNotice.current?.text).toBe(strings.composer.filesGitRefusedMany.replace('{count}', '5').replace('{paths}', `a.ts, b.ts, c.ts ${strings.composer.filesGitMore.replace('{count}', '2')}`));
+  // The next rewind replaces it, with nothing when it left no file.
+  const [, next] = await twoTurns(client, 't-trace');
+  git = { kept: 1, refused: 0, refusedPaths: [] };
+  await store.rewind(next);
+  expect(rewindNotice.current).toBeNull();
 });
 
 test('the fake forks a copy that leaves the source whole', async ({ createClient }) => {

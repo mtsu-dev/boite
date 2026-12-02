@@ -471,3 +471,86 @@ test('without a reflog to tell them apart, a commit of the turn counts as Git\'s
   expect(rewound.files).toEqual({ status: 'unchanged', count: 0, git: { kept: 0, refused: 1, refusedPaths: ['app.ts'] } });
   expect(await read('app.ts')).toBe('agent commit, then edited');
 });
+
+test('a rebase on a detached HEAD, which writes no finish entry, ends before the agent\'s next commit', async () => {
+  gitIn(cwd, 'checkout', '--quiet', '--detach');
+  change = async () => {
+    gitIn(cwd, 'fetch', '--quiet', upstream, 'HEAD');
+    gitIn(cwd, 'rebase', '--quiet', 'FETCH_HEAD');
+    await writeFile(join(cwd, 'app.ts'), 'agent commit');
+    gitIn(cwd, 'commit', '--quiet', '-am', 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('detached rebase, then commit') });
+  expect(await read('shared.ts')).toBe('v2');
+  expect(await read('app.ts')).toBe('initial');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 3, refused: 0, refusedPaths: [] } });
+});
+
+test('a picked commit whose subject reads like a rebase marker opens no rebase run', async () => {
+  gitIn(upstream, 'commit', '--quiet', '--amend', '-m', 'Service (start): log state');
+  change = async () => {
+    gitIn(cwd, 'fetch', '--quiet', upstream, 'HEAD');
+    gitIn(cwd, 'cherry-pick', 'FETCH_HEAD');
+    await writeFile(join(cwd, 'app.ts'), 'agent commit');
+    gitIn(cwd, 'commit', '--quiet', '-am', 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('cherry-pick, then commit') });
+  expect(await read('shared.ts')).toBe('v2');
+  expect(await read('app.ts')).toBe('initial');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 3, refused: 0, refusedPaths: [] } });
+});
+
+test('a repository made during the turn whose .git is broken at its end is not read as no repository', async () => {
+  await rm(join(cwd, '.git'), { recursive: true });
+  for (const name of ['app.ts', 'shared.ts', 'gone.ts']) await rm(join(cwd, name));
+  change = async () => {
+    gitIn(cwd, 'init', '--quiet');
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    await rm(join(cwd, '.git'), { recursive: true });
+    await writeFile(join(cwd, '.git'), `gitdir: ${join(h.dataDir, 'missing')}\n`);
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('first pull, then a broken .git') });
+  expect(rewound.files?.status).toBe('unavailable');
+  expect(await read('shared.ts')).toBe('v2');
+});
+
+test.skipIf(process.platform === 'win32')('reading the stash runs no signature program of the repository\'s', async () => {
+  const marker = join(h.dataDir, 'gpg-ran');
+  const program = join(h.dataDir, 'fake-gpg');
+  await writeFile(program, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+  await writeFile(join(cwd, 'app.ts'), 'stashed');
+  gitIn(cwd, 'stash', 'push', '--quiet');
+  const stashed = gitIn(cwd, 'cat-file', 'commit', 'refs/stash');
+  const signed = stashed.replace(/^(committer .*)$/m, '$1\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEz\n -----END PGP SIGNATURE-----');
+  const object = join(h.dataDir, 'signed-stash');
+  await writeFile(object, `${signed}\n`);
+  gitIn(cwd, 'update-ref', '-m', 'signed', 'refs/stash', gitIn(cwd, 'hash-object', '-w', '-t', 'commit', object));
+  gitIn(cwd, 'config', 'log.showSignature', 'true');
+  gitIn(cwd, 'config', 'gpg.program', program);
+  change = async () => { await writeFile(join(cwd, 'notes.md'), 'agent'); };
+  await client.call('threads.rewind', { threadId, messageId: await run('a plain turn') });
+  expect(await Bun.file(marker).exists()).toBe(false);
+});
+
+test('in a project inside a repository, a pull that changes an ignore file above it keeps the files it surfaced', async () => {
+  await mkdir(join(cwd, 'sub'));
+  await writeFile(join(cwd, 'sub', 'app.ts'), 'initial');
+  await writeFile(join(cwd, '.gitignore'), '*.env\n');
+  gitIn(cwd, 'add', '.');
+  gitIn(cwd, 'commit', '--quiet', '-m', 'sub project, ignore env files');
+  gitIn(upstream, 'pull', '--quiet', '--rebase', cwd, 'HEAD');
+  await writeFile(join(upstream, '.gitignore'), '*.log\n');
+  gitIn(upstream, 'commit', '--quiet', '-am', 'stop ignoring env files');
+  await writeFile(join(cwd, 'sub', 'local.env'), 'secret');
+  const project = await client.call('projects.add', { path: join(cwd, 'sub'), name: 'sub' });
+  const account = (await client.call('accounts.list', {})).find(account => account.providerId === 'echo')!;
+  threadId = (await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id })).id;
+  change = async () => {
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    await writeFile(join(cwd, 'sub', 'app.ts'), 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull new ignore rules above, then edit') });
+  expect(await read('sub/local.env')).toBe('secret');
+  expect(await read('sub/app.ts')).toBe('initial');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 0, refused: 1, refusedPaths: ['local.env'] } });
+});

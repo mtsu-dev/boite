@@ -206,7 +206,7 @@ export class Threads {
       const filesError = rewoundFilesError(rewound.files);
       if (filesError) this.ctx.store.error = filesError;
       const filesNotice = rewoundFilesNotice(rewound.files);
-      if (filesNotice) rewindNotice.show(filesNotice);
+      if (filesNotice) rewindNotice.show(filesNotice); else rewindNotice.dismiss();
       return rewound;
     } catch (error) {
       if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);

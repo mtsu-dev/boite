@@ -28,19 +28,25 @@ export interface ReadHead extends GitHead { logPath: string }
 export interface GitProvenance { incoming: string[]; mixed: string[] }
 
 const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
-/** Git's answer in a folder outside any repository (reads run with `LANGUAGE=en`). */
-const OUTSIDE = /not a git repository/i;
+/**
+ * Git's answer in a folder outside any repository (reads run with `LANGUAGE=en`). A `.git` that points nowhere
+ * says `not a git repository: <path>` instead: a repository is there, which Git cannot read.
+ */
+const OUTSIDE = /not a git repository \(or any/i;
 const ZERO = /^0+$/;
 /** Reflog messages of a commit authored here: its changes are the turn's own edits, which a rewind undoes. */
 const OWN_COMMIT = /^(?:commit|commit \(amend\)|commit \(initial\)|revert): /;
 /** The first commit of an orphan branch: its reflog side is all zeros, yet it follows the head before it. */
 const ORPHAN_COMMIT = /^commit \(initial\): /;
-/** The first entry of a rebase (`rebase`, `rebase -i`, `pull --rebase`): its prefix marks the entries of the same run. */
-const SEQUENCE_START = /^(.+) \(start\): /;
+/**
+ * The first entry of a rebase (`rebase`, `rebase -i`, `pull --rebase`): its prefix marks the entries of the same run.
+ * Markers sit in Git's action, before the first `: `; after it comes a commit's subject, which may read like one.
+ */
+const SEQUENCE_START = /^((?:(?!: ).)+?) \(start\): /;
 /** An entry of a rebase resumed after a stop (`--continue`, `--skip`), which may have begun in an earlier turn. */
 const REBASE_STEP = /^rebase(?: -i)? \(/;
 /** The last entry of a rebase run: the next entry, a new rebase included, is another operation. */
-const SEQUENCE_END = /^.+ \((?:finish|abort)\): /;
+const SEQUENCE_END = /^(?:(?!: ).)+? \((?:finish|abort)\): /;
 /** Past this many moves of HEAD in one turn, the whole move counts as Git's. */
 const MAX_MOVES = 64;
 /** A reflog written in one turn larger than this is not read; the whole move counts as Git's. */
@@ -57,7 +63,8 @@ export async function readHead(core: Core, scope: string, root: string): Promise
   // `--show-ref-format` is Git 2.45's; an older Git echoes it back, which reads as the files format it only has.
   const [run, stash] = await Promise.all([
     git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', '--show-ref-format', 'HEAD', '--symbolic-full-name', 'HEAD'], 5000),
-    git(core, scope, root, ['stash', 'list', '--format=%H'], 5000),
+    // No signature check: `log.showSignature` would run the repository's `gpg.program` in the core's scope.
+    git(core, scope, root, ['stash', 'list', '--no-show-signature', '--format=%H'], 5000),
   ]);
   const [path, format, head, ref] = run.stdout.split(/\r?\n/);
   // Outside a repository nothing is printed; on a branch with no commit yet, the path and format are, then HEAD fails.
@@ -111,7 +118,17 @@ async function spans(core: Core, scope: string, root: string, before: GitHead, a
   let at = before.head;
   let end = 0;
   let sequence: string | undefined;
-  for (const { from, to, message } of moves) {
+  // An entry of the rebase run itself, after its start: a rebase on a detached HEAD writes no finish entry.
+  const step = (message: string, run: string) => !OWN_COMMIT.test(message) && !SEQUENCE_START.test(message) && (message.startsWith(`${run} (`) || REBASE_STEP.test(message));
+  // Whether the run goes on after the entry at `index` (a commit that resolves a stop), rather than ended before it.
+  const resumes = (index: number, run: string) => {
+    for (const { message } of moves.slice(index + 1)) {
+      if (step(message, run)) return true;
+      if (!OWN_COMMIT.test(message) && SEQUENCE_START.test(message)) return false;
+    }
+    return false;
+  };
+  for (const [index, { from, to, message }] of moves.entries()) {
     // A branch's first commit or pull, and an orphan branch's first commit, have no side before them in the
     // reflog: they follow the head the turn was on.
     const start = ZERO.test(from) && (!at || ORPHAN_COMMIT.test(message)) ? at : from;
@@ -120,8 +137,8 @@ async function spans(core: Core, scope: string, root: string, before: GitHead, a
     // A commit's own subject may read like a marker (`Service (start): ...`): only Git's actions open or close a run.
     const own = OWN_COMMIT.test(message);
     const started = own ? undefined : SEQUENCE_START.exec(message)?.[1] ?? (!sequence && REBASE_STEP.test(message) ? 'rebase' : undefined);
-    // An open rebase run takes every entry until it ends, a commit that resolves a stop included.
-    if (last && sequence && !started) last.to = to;
+    // An open rebase run takes its own entries and a commit that resolves a stop, which a step of the run follows.
+    if (last && sequence && !started && (step(message, sequence) || resumes(index, sequence))) last.to = to;
     else {
       sequence = started;
       chained.push({ from: start, to, own });
@@ -200,18 +217,28 @@ export async function provenance(core: Core, scope: string, root: string, before
   if (!read && before.head === after.head) throw new Error('HEAD moved and came back, and its reflog cannot say through which commits');
   if (!after.head) throw new Error('HEAD no longer points to a commit');
   const moves = read ?? [{ from: before.head, to: after.head, own: false }];
+  // Paths from the repository's top, so that an ignore file above the snapshot's root is seen too.
+  const prefixed = await git(core, scope, root, ['rev-parse', '--show-prefix']);
+  if (prefixed.code !== 0) throw new Error(`git rev-parse failed: ${prefixed.stderr.trim() || `exit ${prefixed.code}`}`);
+  const prefix = prefixed.stdout.trim();
   // From a branch with no commit yet, every file of the commit reached is new.
   const touched = await Promise.all(moves.filter(span => span.from !== span.to).map(async span =>
     ({ span, names: await listed(core, scope, root, span.from
-      ? ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--relative', span.from, span.to]
-      : ['ls-tree', '-r', '-z', '--name-only', span.to]) })));
-  for (const { span, names } of touched) for (const name of names) (span.own ? fromOwn : fromGit).add(name);
+      ? ['diff-tree', '-r', '-z', '--name-only', '--no-renames', span.from, span.to]
+      : ['ls-tree', '-r', '-z', '--name-only', '--full-tree', span.to]) })));
+  let ignores = false;
+  for (const { span, names } of touched) for (const name of names) {
+    if (name === '.gitignore' || name.endsWith('/.gitignore')) {
+      const folder = name.slice(0, -'.gitignore'.length);
+      if (!span.own && (prefix.startsWith(folder) || folder.startsWith(prefix))) ignores = true;
+    }
+    if (name.startsWith(prefix)) (span.own ? fromOwn : fromGit).add(name.slice(prefix.length));
+  }
   const candidates = [...fromGit].filter(name => !same(start[name], end[name]));
   // A move that changes an ignore file can show a file that sat ignored before the turn, or hide one that is still
   // there: the first reads as made in the turn and a rewind would delete it, the second as deleted and a rewind
   // would stop on it. A file that appeared and that the new HEAD does not hold, or that vanished from the listing
   // only, is refused instead.
-  const ignores = [...fromGit].some(name => name === '.gitignore' || name.endsWith('/.gitignore'));
   const surfaced = ignores ? Object.keys(end).filter(name => !Object.hasOwn(start, name) && !fromGit.has(name)) : [];
   const hidden = ignores ? (await Promise.all(Object.keys(start).filter(name => !Object.hasOwn(end, name) && !fromGit.has(name))
     .map(async name => await lstat(join(root, name)).then(() => name, () => '')))).filter(Boolean) : [];
