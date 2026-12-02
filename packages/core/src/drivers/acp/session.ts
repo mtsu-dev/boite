@@ -278,10 +278,11 @@ export class AcpSession {
    * An idle process started before its agent was updated or reconfigured
    * outside Boite: the picker may now offer a model it does not know, so the
    * driver replaces it before the next turn, never during one, and the new
-   * process loads the session. A command an earlier turn left running keeps it.
+   * process loads the session. A command or a delegation an earlier turn left
+   * running keeps it, as it keeps a prompt from being cancelled.
    */
   programMoved(ctx: SessionContext): boolean {
-    if (this.#hostIdentity === null || this.busy() || this.#ended || this.#closing || this.#commands.outlived()) return false;
+    if (this.#hostIdentity === null || this.busy() || this.#ended || this.#closing || this.#commands.outlived() || this.#hasDetachedWork) return false;
     const now = ctx.readCatalogIdentity?.() ?? null;
     return now !== null && now !== this.#hostIdentity;
   }

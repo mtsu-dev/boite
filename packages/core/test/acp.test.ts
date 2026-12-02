@@ -1188,6 +1188,29 @@ test('ACP replaces an idle warm process before the next turn once its agent chan
   expect(countLogLines(fakeLog(), 'initialize')).toBe(2);
 });
 
+test('ACP keeps an idle process whose earlier prompt left a delegation working, even once its agent changed', async () => {
+  const client = await startCore({ warmProcessMinutes: 5 });
+  const core = harness!.core;
+  const models = join(harness!.dataDir, 'agent-models');
+  mkdirSync(models);
+  const profile = { detect: {}, isolation: {}, env: { ACP_FAKE_MODELS: models }, executable: [{ kind: 'file' as const, value: process.execPath }], launch: { args: [FAKE_AGENT] } };
+  Object.assign(core.providers.require('hermes'), { auth: { kind: 'none' }, env: {}, seedFiles: undefined, profiles: { windows: profile, linux: profile, macos: profile },
+    modelSources: [{ variable: 'ACP_FAKE_MODELS', path: 'models.json' }] });
+  await client.call('providers.setEnabled', { providerId: 'hermes', enabled: true });
+  const account = await client.call('accounts.add', { providerId: 'hermes', label: 'Fixture' });
+  const project = await client.call('projects.add', { path: harness!.dataDir });
+  const threadId = (await client.call('threads.create', { projectId: project.id, providerId: 'hermes', accountId: account.id })).id;
+  await client.call('threads.subscribe', { threadId });
+  // Hermes ends its prompt with a delegation still running in the process.
+  for (const gate of ['first', 'second', 'end']) writeFileSync(`${logFile}.${gate}`, '');
+  expect((await (await startTurn(client, threadId, '[parallel-tools] [detached-delegation]')).finished).status).toBe('done');
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(1);
+  writeFileSync(join(models, 'models.json'), '{"models":["fake-new"]}');
+  await (await startTurn(client, threadId, 'After the change')).finished;
+  // Replacing the process would end the delegation with it.
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(1);
+});
+
 test('ACP reads as waiting for the provider once its prompt is out, not as starting', async () => {
   const { client, threadId } = await startThread();
   const turn = await client.call('turns.start', { threadId, prompt: '[slow]' });
