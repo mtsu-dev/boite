@@ -84,7 +84,7 @@ export class StartupListState {
    * machine off at launch still opens its conversations from this device, read-only (`offlineCopy`).
    */
   identity = $state.raw<{ machine: string; principal: StartupList['principal'] } | null>(null);
-  /** The conversations whose page this Store read from the copy: each stays read-only, after the hello too, until the machine's own page replaces it (`fromCopy`). */
+  /** The conversations this Store showed from the copy: each stays read-only, after the hello too, until the machine's own page replaces it (`fromCopy`). */
   copied = $state.raw<ReadonlySet<string>>(new Set());
   /** Notes a page read from the copy, or, with `copied` false, the machine's page that replaced it. */
   note(threadId: string, copied: boolean): void {
@@ -268,7 +268,7 @@ export class StartupListState {
     if (requested === null) this.#shownOpen = { id, generation: threads.openGeneration };
     const page = await snapshots.read(machine, id, scope);
     if (page && current() && !live() && store.visible && store.page === 'chat' &&
-      store.openThread?.id === id && threads.restoreStartup(id, page.thread)) this.note(id, true);
+      store.openThread?.id === id) threads.restoreStartup(id, page.thread);
   }
 
   /**
@@ -425,7 +425,8 @@ export class StartupListState {
   }
 
   discard(): void {
-    // A page read from the copy goes with it, even after the hello, while the machine's own is on its way.
+    // A page read from the copy goes with it, even after the hello, while the machine's own is on its way: on screen and kept.
+    for (const id of this.copied) this.ctx.threads.readingThreads.forget(id);
     if (this.ctx.store.openThread && this.copied.has(this.ctx.store.openThread.id)) this.ctx.threads.clearStartup();
     this.copied = new Set();
     this.#blocked = true;

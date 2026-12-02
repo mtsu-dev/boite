@@ -84,8 +84,8 @@ test('the desktop app whose own core does not start keeps the saved copy read-on
   expect(store.offlineCopy).toBe(true);
 });
 
-/** The shell starts the core again, on port 4200 unless `url` says, and a socket reaches it; its hello waits for `opened`, a conversation's page for `pages`. */
-async function coreOnNewPort(machine: string, opened: Promise<void> = Promise.resolve(), { url = 'http://127.0.0.1:4200', pages = Promise.resolve() } = {}) {
+/** The shell starts the core again, on port 4200 unless `url` says, and a socket reaches it; its hello waits for `opened`, a conversation's page (`slowId`'s alone if named) for `pages`. */
+async function coreOnNewPort(machine: string, opened: Promise<void> = Promise.resolve(), { url = 'http://127.0.0.1:4200', pages = Promise.resolve(), slowId = '' } = {}) {
   const core = new FakeClient({ delayMs: 0, coreId: machine });
   await core.connect();
   shell.next = { url, token: 'local-key', local: true };
@@ -99,7 +99,8 @@ async function coreOnNewPort(machine: string, opened: Promise<void> = Promise.re
     send(raw: string) {
       const frame = JSON.parse(raw) as { id: number; method: RpcMethodName; params: RpcParams<RpcMethodName> };
       const answer = (body: object) => this.onmessage?.({ data: JSON.stringify({ id: frame.id, ...body }) });
-      void (frame.method === 'threads.get' ? pages : Promise.resolve()).then(() => core.call(frame.method, frame.params)).then(result => answer({ result }), (error: { code: number; message: string }) => answer({ error: { code: error.code, message: error.message } }));
+      const slow = frame.method === 'threads.get' && (!slowId || (frame.params as { threadId?: string }).threadId === slowId);
+      void (slow ? pages : Promise.resolve()).then(() => core.call(frame.method, frame.params)).then(result => answer({ result }), (error: { code: number; message: string }) => answer({ error: { code: error.code, message: error.message } }));
     }
     close() {}
   });
@@ -180,4 +181,42 @@ test('a purge while the machine\'s page is on its way takes the copy\'s page off
   expect(store.fromCopy(older.id)).toBe(false);
   release();
   await connecting;
+});
+
+test('a purge while another conversation is on screen takes the copy\'s kept pages too', async () => {
+  const { machine, older, store } = await readOlderFromCopy();
+  const live = store.threads.find(thread => thread.id !== older.id)!;
+  let release!: () => void;
+  await coreOnNewPort(machine, undefined, { url: 'http://127.0.0.1:4100', slowId: older.id, pages: new Promise<void>(resolve => { release = resolve; }) });
+  const connecting = store.connect();
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  await store.open(live.id);
+  expect(store.fromCopy(older.id)).toBe(true);
+  await threadSnapshots()!.purgeMachine(machine);
+  // Opened again before the machine's page: nothing of the purged copy shows.
+  const reopening = store.open(older.id);
+  expect(store.openThread?.messages ?? []).toEqual([]);
+  release();
+  await Promise.all([connecting, reopening]);
+});
+
+test('a copy read still decrypting when the machine\'s page lands leaves that page sendable', async () => {
+  const { machine, threads } = await seedCopy(['t-trace', 't-scheduler']);
+  const older = [...threads].sort((a, b) => a.updatedAt - b.updatedAt)[0]!;
+  const store = new Store();
+  stores.push(store);
+  store.visible = true;
+  await store.boot();
+  const snapshots = threadSnapshots()!, read = snapshots.read.bind(snapshots);
+  let release!: () => void, decrypted = false;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(snapshots, 'read').mockImplementationOnce(async (...args) => { const page = await read(...args); decrypted = page !== undefined; await gate; return page; });
+  await store.open(older.id);
+  await vi.waitFor(() => expect(decrypted).toBe(true));
+  await coreOnNewPort(machine, undefined, { url: 'http://127.0.0.1:4100' });
+  await store.connect();
+  await vi.waitFor(() => expect(store.openThread?.messages.length).toBeGreaterThan(0));
+  release();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  expect(store.fromCopy(older.id)).toBe(false);
 });

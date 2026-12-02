@@ -379,8 +379,7 @@ export class Threads {
         snapshot = page;
         this.#unloaded.delete(threadId);
         held = this.#showHeld(page, navigate, this.rowOf(threadId));
-        this.loadingThreadId = null;
-        this.loadingBytes = null;
+        this.loadingThreadId = null; this.loadingBytes = null;
       }, () => {
         if (loaded) return;
         this.loadingThreadId = threadId;
@@ -482,6 +481,7 @@ export class Threads {
 
   #showHeld(held: Thread, navigate: boolean, row?: ThreadSummary): Thread {
     this.#show(row ? patchFields(held, row) : held, navigate);
+    if (this.ctx.store.offlineCopy) this.ctx.connection.startup.note(held.id, true); // Painted from the copy: read-only until the machine's page.
     const shown = this.openThread;
     if (!shown || Object.is(shown, held) || shown.id !== held.id) return held; // Object.is: a proxy of `held` is another object, without `===`'s dev warning.
     this.readingThreads.replace(held.id, held, shown);
