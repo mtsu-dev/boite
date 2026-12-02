@@ -1,6 +1,7 @@
 import { open } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { Core } from '../core.ts';
+import { noFilterConfig } from '../git/filters.ts';
 import { git } from '../git/read.ts';
 import type { FileSnapshot } from './checkpoint-files.ts';
 import { same } from './checkpoint-files.ts';
@@ -26,6 +27,8 @@ export interface ReadHead extends GitHead { logPath: string }
 export interface GitProvenance { incoming: string[]; mixed: string[] }
 
 const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+/** Git's answer in a folder outside any repository (reads run with `LANGUAGE=en`). */
+const OUTSIDE = /not a git repository/i;
 const ZERO = /^0+$/;
 /** Reflog messages of a commit authored here: its changes are the turn's own edits, which a rewind undoes. */
 const OWN_COMMIT = /^(?:commit|commit \(amend\)|commit \(initial\)|revert): /;
@@ -33,7 +36,7 @@ const OWN_COMMIT = /^(?:commit|commit \(amend\)|commit \(initial\)|revert): /;
 const ORPHAN_COMMIT = /^commit \(initial\): /;
 /** The first entry of a rebase (`rebase`, `rebase -i`, `pull --rebase`): its prefix marks the entries of the same run. */
 const SEQUENCE_START = /^(.+) \(start\): /;
-/** An entry of a rebase run, under its own prefix or, once resumed after a stop (`--continue`, `--skip`), Git's plain one. */
+/** An entry of a rebase resumed after a stop (`--continue`, `--skip`), which may have begun in an earlier turn. */
 const REBASE_STEP = /^rebase(?: -i)? \(/;
 /** The last entry of a rebase run: the next entry, a new rebase included, is another operation. */
 const SEQUENCE_END = /^.+ \((?:finish|abort)\): /;
@@ -43,22 +46,28 @@ const MAX_MOVES = 64;
 const MAX_LOG_BYTES = 4 * 1024 * 1024;
 const MAX_LOG_ENTRIES = 4096;
 
-/** HEAD in `root`, or undefined outside a repository. */
+/**
+ * HEAD in `root`, or undefined when Git confirms `root` is in no repository.
+ * Throws when Git cannot say (a timeout, a refused ownership, a broken HEAD).
+ */
 export async function readHead(core: Core, scope: string, root: string): Promise<ReadHead | undefined> {
   // `--show-ref-format` is Git 2.45's; an older Git echoes it back, which reads as the files format it only has.
   const run = await git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', '--show-ref-format', 'HEAD', '--symbolic-full-name', 'HEAD'], 5000);
   const [path, format, head, ref] = run.stdout.split(/\r?\n/);
   // Outside a repository nothing is printed; on a branch with no commit yet, the path and format are, then HEAD fails.
-  if (!path || !format) return undefined;
+  if (!path || !format) {
+    if (OUTSIDE.test(run.stderr)) return undefined;
+    throw new Error(`git rev-parse failed: ${run.stderr.trim() || `exit ${run.code}`}`);
+  }
   const logPath = resolve(root, path);
   let current: { head: string; branch: string | null };
   if (run.code === 0) {
-    if (!head || !OID.test(head)) return undefined;
+    if (!head || !OID.test(head)) throw new Error(`HEAD reads as ${JSON.stringify(head ?? '')}, not a commit`);
     current = { head, branch: ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null };
   } else {
     const unborn = await git(core, scope, root, ['symbolic-ref', '-q', 'HEAD'], 5000);
     const name = unborn.stdout.trim();
-    if (unborn.code !== 0 || !name.startsWith('refs/heads/')) return undefined;
+    if (unborn.code !== 0 || !name.startsWith('refs/heads/')) throw new Error(`HEAD names no commit and no branch: ${run.stderr.trim() || `exit ${run.code}`}`);
     current = { head: '', branch: name.slice('refs/heads/'.length) };
   }
   if (format === 'reftable') {
@@ -99,11 +108,12 @@ async function spans(core: Core, scope: string, root: string, before: GitHead, a
     const start = ZERO.test(from) && (!at || ORPHAN_COMMIT.test(message)) ? at : from;
     if (start !== at || !OID.test(to)) break;
     const last = chained.at(-1);
-    const started = SEQUENCE_START.exec(message)?.[1];
-    if (last && sequence && !started && (message.startsWith(`${sequence} (`) || REBASE_STEP.test(message))) last.to = to;
+    const started = SEQUENCE_START.exec(message)?.[1] ?? (!sequence && REBASE_STEP.test(message) ? 'rebase' : undefined);
+    // An open rebase run takes every entry until it ends, a commit that resolves a stop included.
+    if (last && sequence && !started) last.to = to;
     else {
       sequence = started;
-      chained.push({ from: start, to, own: OWN_COMMIT.test(message) });
+      chained.push({ from: start, to, own: !started && OWN_COMMIT.test(message) });
     }
     if (SEQUENCE_END.test(message)) sequence = undefined;
     at = to;
@@ -186,12 +196,19 @@ export async function provenance(core: Core, scope: string, root: string, before
       : ['ls-tree', '-r', '-z', '--name-only', span.to]) })));
   for (const { span, names } of touched) for (const name of names) (span.own ? fromOwn : fromGit).add(name);
   const candidates = [...fromGit].filter(name => !same(start[name], end[name]));
-  if (!candidates.length) return { incoming: [], mixed: [] };
+  // A move that changes an ignore file can show a file that sat ignored before the turn: it reads as made in the
+  // turn, so a rewind would delete it. A file that appeared and that the new HEAD does not hold is refused instead.
+  const ignores = [...fromGit].some(name => name === '.gitignore' || name.endsWith('/.gitignore'));
+  const surfaced = ignores ? Object.keys(end).filter(name => !Object.hasOwn(start, name) && !fromGit.has(name)) : [];
+  if (!candidates.length && !surfaced.length) return { incoming: [], mixed: [] };
   // What HEAD holds now, which of its files the working tree no longer matches, and which ones Git is told not to
-  // compare (assume-unchanged, skip-worktree), whose match therefore proves nothing.
+  // compare (assume-unchanged, skip-worktree), whose match therefore proves nothing. The comparison runs no filter
+  // command of the repository's (`filter.<driver>.clean`, `.process`): Git runs them in the core's scope, not the
+  // agent's. A file such a filter converts (Git LFS) then differs from HEAD, and is refused rather than kept.
+  const neutral = noFilterConfig(await listed(core, scope, root, ['config', '--null', '--name-only', '--list']));
   const [tracked, differs, unchecked] = await Promise.all([
     listed(core, scope, root, ['ls-tree', '-r', '-z', '--name-only', after.head]).then(list => new Set(list)),
-    listed(core, scope, root, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--ignore-submodules=all', '--relative', after.head]).then(list => new Set(list)),
+    listed(core, scope, root, [...neutral, 'diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '--relative', after.head]).then(list => new Set(list)),
     listed(core, scope, root, ['ls-files', '-v', '-z']).then(list => new Set(list.filter(entry => /^[a-zS]/.test(entry)).map(entry => entry.slice(2)))),
   ]);
   const incoming: string[] = [];
@@ -200,5 +217,6 @@ export async function provenance(core: Core, scope: string, root: string, before
     const asGitLeftIt = !fromOwn.has(name) && !differs.has(name) && !unchecked.has(name) && tracked.has(name) === Object.hasOwn(end, name);
     (asGitLeftIt ? incoming : mixed).push(name);
   }
+  for (const name of surfaced) if (!tracked.has(name)) mixed.push(name);
   return { incoming, mixed };
 }

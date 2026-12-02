@@ -318,7 +318,7 @@ In a repository each manifest also records HEAD and its branch beside both
 snapshots (`threads/checkpoint-git.ts`). When HEAD moved during the turn, even
 back to the same commit, each reflog entry written meanwhile is one move (the
 entries of one rebase, from its `(start)` to its `(finish)` or `(abort)`, resumed or not, make a
-single move; a branch with no commit yet, or a folder that became a repository during the turn, starts from the empty tree), either one of the agent's own commits
+single move, a commit that resolves a stop included; a branch with no commit yet, or a folder that became a repository during the turn, starts from the empty tree), either one of the agent's own commits
 (`commit`, `commit (amend)`, `commit (initial)`, `revert`) and other Git
 operations. They are read from `logs/HEAD` by byte offset, or through
 `git log --walk-reflogs` by entry count in a reftable repository, which has no
@@ -326,15 +326,25 @@ such file. A reflog that does not chain from one head to the other counts as
 one Git operation. A changed file that only Git operations touched and that
 ends as the new HEAD holds it is `incoming`, any other file those operations
 touched is `mixed`, as is a file Git is told not to compare (assume-unchanged,
-skip-worktree). A squash merge committed by the agent is the agent's commit:
+skip-worktree). That comparison runs none of the repository's filter commands
+(`filter.<driver>.clean`, `.process`), so a file such a filter converts (Git LFS)
+is `mixed`. When a Git operation changed a `.gitignore`, a file that appeared
+during the turn and that the new HEAD does not hold is `mixed` too: it may have
+sat ignored before the turn, and a rewind would delete it. A squash merge committed by the agent is the agent's commit:
 nothing records where its content came from. A file that the two commits of
 a move hold alike is not Git's: a `reset --hard` that discarded an uncommitted
 edit is undone and the edit comes back, which leaves the working tree differing
 from the new HEAD by that edit only. Without a reflog, a move that comes back
 to the commit it left leaves no trace, so its files count as the agent's edits.
+An agent's commit that a `pull --rebase` drops because upstream made the same
+change is the agent's: its file goes back, and the new HEAD keeps the upstream copy.
+A rebase that a turn leaves stopped and the next one resumes is seen in halves:
+the agent's commits it replayed are refused rather than undone.
 A rewind leaves `incoming` and `mixed` files as they are and reports them in
-`ThreadRewind.files.git`; Git that cannot answer at the end of the turn leaves
-that turn without a file rewind.
+`ThreadRewind.files.git`. Git that cannot answer at the end of the turn, or
+that only answers at the end, leaves that turn without a file rewind; one that
+answers at neither (a folder with a dubious owner) keeps the rewind of the
+files, as before Git was read.
 
 ## The scheduler tracks independent turns
 

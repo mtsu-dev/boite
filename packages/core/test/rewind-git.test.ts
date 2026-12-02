@@ -244,6 +244,91 @@ for (const [when, initInTurn] of [['without a commit yet', false], ['made during
   });
 }
 
+test('a repository made during the turn that Git cannot read at its end leaves the turn without a file rewind', async () => {
+  await rm(join(cwd, '.git'), { recursive: true });
+  for (const name of ['app.ts', 'shared.ts', 'gone.ts']) await rm(join(cwd, name));
+  const procs = h.core.procs;
+  const spawn = procs.spawn;
+  change = async () => {
+    gitIn(cwd, 'init', '--quiet');
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    procs.spawn = ((scope, command, args, options) => {
+      if (command === 'git' && args.includes('--show-ref-format')) throw new Error('injected: git did not start');
+      return spawn.call(procs, scope, command, args, options);
+    }) as typeof spawn;
+  };
+  let messageId: string;
+  try { messageId = await run('first pull, then Git fails'); } finally { procs.spawn = spawn; }
+  const rewound = await client.call('threads.rewind', { threadId, messageId });
+  expect(rewound.files?.status).toBe('unavailable');
+  expect(await read('shared.ts')).toBe('v2');
+});
+
+test('a Git that cannot read HEAD at the start but can at the end leaves the turn without a file rewind', async () => {
+  const procs = h.core.procs;
+  const spawn = procs.spawn;
+  procs.spawn = ((scope, command, args, options) => {
+    if (command === 'git' && args.includes('--show-ref-format')) throw new Error('injected: git did not start');
+    return spawn.call(procs, scope, command, args, options);
+  }) as typeof spawn;
+  change = async () => {
+    procs.spawn = spawn;
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+  };
+  let messageId: string;
+  try { messageId = await run('Git fails, then a pull'); } finally { procs.spawn = spawn; }
+  const rewound = await client.call('threads.rewind', { threadId, messageId });
+  expect(rewound.files?.status).toBe('unavailable');
+  expect(await read('shared.ts')).toBe('v2');
+});
+
+test('a Git that never answers (a dubious owner) keeps the rewind of the files', async () => {
+  const procs = h.core.procs;
+  const spawn = procs.spawn;
+  procs.spawn = ((scope, command, args, options) => {
+    if (command === 'git' && args.includes('--show-ref-format')) throw new Error('injected: git did not start');
+    return spawn.call(procs, scope, command, args, options);
+  }) as typeof spawn;
+  change = async () => { await writeFile(join(cwd, 'app.ts'), 'agent'); };
+  let messageId: string;
+  try { messageId = await run('edit while Git cannot answer'); } finally { procs.spawn = spawn; }
+  const rewound = await client.call('threads.rewind', { threadId, messageId });
+  expect(rewound.files).toEqual({ status: 'restored', count: 1 });
+  expect(await read('app.ts')).toBe('initial');
+});
+
+test('a file that sat ignored until a pull changed the ignore rules is left as it is, not deleted', async () => {
+  await writeFile(join(cwd, '.gitignore'), '*.env\n');
+  gitIn(cwd, 'add', '.gitignore');
+  gitIn(cwd, 'commit', '--quiet', '-m', 'ignore env files');
+  gitIn(upstream, 'pull', '--quiet', '--rebase', cwd, 'HEAD');
+  await writeFile(join(upstream, '.gitignore'), '*.log\n');
+  gitIn(upstream, 'commit', '--quiet', '-am', 'stop ignoring env files');
+  await writeFile(join(cwd, 'local.env'), 'secret');
+  change = async () => {
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    await writeFile(join(cwd, 'app.ts'), 'agent');
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull new ignore rules, then edit') });
+  expect(await read('local.env')).toBe('secret');
+  expect(await read('.gitignore')).toBe('*.log\n');
+  expect(await read('app.ts')).toBe('initial');
+  expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 4, refused: 1, refusedPaths: ['local.env'] } });
+});
+
+test('reading what Git changed runs no filter command of the repository\'s', async () => {
+  const marker = join(h.dataDir, 'filter-ran');
+  await writeFile(join(cwd, '.gitattributes'), '* filter=mark\n');
+  change = async () => {
+    gitIn(cwd, 'pull', '--quiet', '--ff-only', upstream, 'HEAD');
+    await writeFile(join(cwd, 'shared.ts'), 'v2 then agent');
+    gitIn(cwd, 'config', 'filter.mark.clean', `touch '${marker}'; cat`);
+  };
+  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pull, edit, then a filter') });
+  expect(await Bun.file(marker).exists()).toBe(false);
+  expect(rewound.files?.git?.refusedPaths).toContain('shared.ts');
+});
+
 test('the first commit of a reftable repository without a commit yet is the agent\'s and is undone', async () => {
   await rm(join(cwd, '.git'), { recursive: true });
   gitIn(cwd, 'init', '--quiet', '--ref-format=reftable');
@@ -257,20 +342,35 @@ test('the first commit of a reftable repository without a commit yet is the agen
   expect(rewound.files).toEqual({ status: 'restored', count: 1 });
 });
 
-test('a pull with rebase resumed after a conflict is one Git operation: the agent\'s commit is undone', async () => {
+for (const [resolve, later] of [['continue', false], ['commit', false], ['commit', true]] as const) test(`a pull with rebase resumed after a conflict (${resolve}${later ? ', in the next turn' : ''}) ${later ? 'leaves the agent\'s commit, named' : 'is one Git operation: the agent\'s commit is undone'}`, async () => {
+  const resume = async () => {
+    await writeFile(join(cwd, 'shared.ts'), 'resolved');
+    gitIn(cwd, 'add', 'shared.ts');
+    if (resolve === 'commit') gitIn(cwd, 'commit', '--quiet', '--no-edit');
+    gitIn(cwd, '-c', 'core.editor=true', 'rebase', '--continue');
+  };
   change = async () => {
     await writeFile(join(cwd, 'app.ts'), 'agent commit');
     await writeFile(join(cwd, 'shared.ts'), 'agent');
     gitIn(cwd, 'commit', '--quiet', '-am', 'agent');
     expect(() => gitIn(cwd, 'pull', '--quiet', '--rebase', upstream, 'HEAD')).toThrow();
-    await writeFile(join(cwd, 'shared.ts'), 'resolved');
-    gitIn(cwd, 'add', 'shared.ts');
-    gitIn(cwd, '-c', 'core.editor=true', 'rebase', '--continue');
+    if (!later) await resume();
   };
-  const rewound = await client.call('threads.rewind', { threadId, messageId: await run('commit, then pull with rebase and a conflict') });
-  expect(await read('app.ts')).toBe('initial');
+  const messageId = await run('commit, then pull with rebase and a conflict');
+  if (later) {
+    change = resume;
+    await run('resolve the conflict');
+  }
+  const rewound = await client.call('threads.rewind', { threadId, messageId });
   expect(await read('shared.ts')).toBe('resolved');
   expect(await read('added.ts')).toBe('new');
+  if (later) {
+    // A turn that ends inside a rebase sees half of it: the agent's commit, replayed by Git, is refused rather than guessed.
+    expect(await read('app.ts')).toBe('agent commit');
+    expect(rewound.files).toEqual({ status: 'unchanged', count: 0, git: { kept: 2, refused: 2, refusedPaths: ['app.ts', 'shared.ts'] } });
+    return;
+  }
+  expect(await read('app.ts')).toBe('initial');
   expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 2, refused: 1, refusedPaths: ['shared.ts'] } });
 });
 

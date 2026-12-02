@@ -17,7 +17,11 @@ interface Checkpoint { root: string; messages?: string[]; before?: FileSnapshot;
 interface CheckpointGit { before: GitHead; after?: GitHead; moved?: GitProvenance }
 /** How the removed turns changed one file: by the agent alone, by a Git operation alone, or both. */
 type Origin = 'agent' | 'incoming' | 'mixed';
-interface Active { threadId: string; turnId: string; checkpoint: Checkpoint; beforeReady: boolean; beforeSignal?: AbortSignal; afterSignal?: AbortSignal }
+interface Active {
+  threadId: string; turnId: string; checkpoint: Checkpoint; beforeReady: boolean; beforeSignal?: AbortSignal; afterSignal?: AbortSignal;
+  /** Without `checkpoint.git`, what Git said at the start: the folder was in no repository, or nothing it could stand by. */
+  start?: 'outside' | 'unknown';
+}
 
 function saving(active: Active): boolean {
   return (active.beforeReady || !active.beforeSignal?.aborted) && !active.afterSignal?.aborted;
@@ -153,8 +157,14 @@ export class CodeCheckpoints {
       await this.#pruned;
       await this.#trims.get(thread.id);
       // HEAD is read beside the snapshot: nothing moves it before the turn starts.
-      const [head, before] = await Promise.all([readHead(this.#core, gitScope(this.#core, thread.id), root), this.#cachedSnapshot(thread.id, root, signal)]);
-      if (head) checkpoint.git = { before: storedHead(head) };
+      // A Git that cannot answer here (a dubious owner, a broken HEAD) keeps the rewind it had before Git was read,
+      // unless the end reads a repository that the start could not see.
+      const [head, before] = await Promise.all([
+        readHead(this.#core, gitScope(this.#core, thread.id), root).then(read => read ?? 'outside' as const, () => 'unknown' as const),
+        this.#cachedSnapshot(thread.id, root, signal),
+      ]);
+      if (typeof head === 'string') active.start = head;
+      else checkpoint.git = { before: storedHead(head) };
       checkpoint.before = before;
       signal?.throwIfAborted();
       await this.#save(thread.id, turnId, checkpoint);
@@ -180,10 +190,10 @@ export class CodeCheckpoints {
       const { checkpoint, threadId } = active;
       const signal = active.afterSignal;
       if (!checkpoint.reason) {
-        // Check the Git authority before launching either promise: revocation can throw synchronously. A folder
-        // that was no repository keeps its rewind without it, as before Git was read at all.
+        // Check the Git authority before launching either promise: revocation can throw synchronously. A folder whose
+        // Git could not answer at the start either keeps its rewind without it, as before Git was read at all.
         let scope: string | undefined;
-        try { scope = gitScope(this.#core, threadId); } catch (error) { if (checkpoint.git) throw error; }
+        try { scope = gitScope(this.#core, threadId); } catch (error) { if (active.start !== 'unknown') throw error; }
         // HEAD is read beside the snapshot: the turn is over, nothing of its own moves it any more.
         const [after, head] = await Promise.allSettled([
           this.#cachedSnapshot(threadId, checkpoint.root, signal),
@@ -192,8 +202,15 @@ export class CodeCheckpoints {
         if (after.status === 'rejected') throw after.reason;
         checkpoint.after = after.value;
         signal?.throwIfAborted();
-        // A repository made during the turn (`git init`, then a pull; a clone into the folder) starts from no commit.
-        if (!checkpoint.git && head.status === 'fulfilled' && head.value?.head) {
+        // A repository made during the turn (`git init`, then a pull; a clone into the folder) starts from no commit;
+        // a folder that was in none and that Git can no longer read may hold one.
+        if (active.start === 'outside' && head.status === 'rejected') {
+          throw new Error(`Git could not say whether a repository was made during this turn: ${messageOf(head.reason)}`);
+        }
+        if (active.start === 'unknown' && head.status === 'fulfilled' && head.value) {
+          throw new Error('Git could not read HEAD when the turn began, so what Git changed during it is unknown');
+        }
+        if (active.start === 'outside' && head.status === 'fulfilled' && head.value?.head) {
           checkpoint.git = { before: { head: '', branch: null, log: 0, ...(head.value.reftable ? { reftable: true as const } : {}) } };
         }
         if (checkpoint.git) await this.#provenance(threadId, checkpoint, head, signal);
