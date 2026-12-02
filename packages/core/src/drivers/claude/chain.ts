@@ -25,6 +25,7 @@ export class Chain {
 
   get last(): string | null { return this.#last; }
   get before(): ChainEntry { return this.#before; }
+  get current(): ChainEntry { return [this.#last, this.#isResult]; }
 
   /** The last entry is a tool result, and the turn read one for each call of `toolIds`. */
   atResult(toolIds: readonly string[] | null): boolean {

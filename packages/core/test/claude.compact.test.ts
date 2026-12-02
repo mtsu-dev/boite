@@ -621,8 +621,8 @@ function lateTurn(): { turn: ClaudeTurn; stream: (event: object) => void; meter:
 }
 
 const lateTool = (id: string): object => ({ type: 'tool_use', id, name: 'Read', input: { file_path: `${id}.txt` } });
-const lateSnapshot = (turn: ClaudeTurn, uuid: string, content: object[]): void => turn.handle(sdk({
-  type: 'assistant', uuid, session_id: 'fixture-session', parent_tool_use_id: null, message: { id: 'msg_named', content, usage: { input_tokens: 190_000 } },
+const lateSnapshot = (turn: ClaudeTurn, uuid: string, content: object[], id = 'msg_named'): void => turn.handle(sdk({
+  type: 'assistant', uuid, session_id: 'fixture-session', parent_tool_use_id: null, message: { id, content, usage: { input_tokens: 190_000 } },
 }));
 const lateResult = (turn: ClaudeTurn, uuid: string, id: string, output: string): void => turn.handle(sdk({
   type: 'user', uuid, session_id: 'fixture-session', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: output }] },
@@ -663,4 +663,52 @@ test('a late snapshot of a batch with a call still running hands no step boundar
   lateResult(turn, 'entry-b', 'tool-b', 'b'.repeat(4_000));
   expect(turn.boundary(['tool-a', 'tool-b'], 0)).toMatchObject({ checkpoint: { entry: 'entry-b' }, tokens: 199_000 + 100 + 5_000 });
   expect(meter()).toBe(199_000);
+});
+
+/** An unnamed stream that opened `calls`, its final pass 199,000 tokens in and 100 out, and its stop. */
+function lateStream(stream: (event: object) => void, calls: string[]): void {
+  stream({ type: 'message_start', message: {} });
+  calls.forEach((id, index) => stream({ type: 'content_block_start', index, content_block: lateTool(id) }));
+  stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { iterations: [{ type: 'message', input_tokens: 199_000, output_tokens: 100 }] } });
+  stream({ type: 'message_stop' });
+}
+
+test('a result of the stream between its late text and tool snapshots moves the step boundary to it', () => {
+  const { turn, stream, meter } = lateTurn();
+  lateStream(stream, ['tool-a', 'tool-b']);
+  lateResult(turn, 'entry-a', 'tool-a', 'a'.repeat(16_000));
+  lateSnapshot(turn, 'entry-text', [{ type: 'text', text: 'Read both fixtures' }]);
+  lateResult(turn, 'entry-b', 'tool-b', 'b'.repeat(4_000));
+  // The call the stream opened names the text's message only now: both results are that message's.
+  lateSnapshot(turn, 'entry-snapshot', [lateTool('tool-b')]);
+  expect(turn.boundary(['tool-a', 'tool-b'], 0)).toMatchObject({ checkpoint: { entry: 'entry-b' }, tokens: 199_000 + 100 + 5_000 });
+  expect(meter()).toBe(199_000);
+});
+
+test.each([
+  ['a result of another call', (turn: ClaudeTurn): void => lateResult(turn, 'entry-x', 'tool-x', 'x'.repeat(4_000))],
+  ['a new request', (_turn: ClaudeTurn, stream: (event: object) => void): void => stream({ type: 'message_start', message: {} })],
+  ['a compaction', (turn: ClaudeTurn): void => turn.handle(sdk({ type: 'system', subtype: 'compact_boundary', uuid: 'entry-compact', session_id: 'fixture-session',
+    compact_metadata: { trigger: 'auto', pre_tokens: 199_000 } }))],
+] as const)('%s after a late named text snapshot leaves it its own message', (_name, between) => {
+  const { turn, stream, meter } = lateTurn();
+  lateStream(stream, ['tool-a']);
+  lateResult(turn, 'entry-a', 'tool-a', 'a'.repeat(16_000));
+  lateSnapshot(turn, 'entry-text', [{ type: 'text', text: 'Read the fixture' }]);
+  between(turn, stream);
+  lateSnapshot(turn, 'entry-snapshot', [lateTool('tool-a')]);
+  expect(turn.boundary(['tool-a'], 0)?.checkpoint?.entry).not.toBe('entry-a');
+  expect(meter()).not.toBe(199_000);
+});
+
+test('a late text snapshot with the ID a tool snapshot gave the stream keeps the step boundary, another ID ends it', () => {
+  const { turn, stream, meter } = lateTurn();
+  lateStream(stream, ['tool-a']);
+  lateResult(turn, 'entry-a', 'tool-a', 'a'.repeat(16_000));
+  lateSnapshot(turn, 'entry-snapshot', [lateTool('tool-a')]);
+  lateSnapshot(turn, 'entry-text', [{ type: 'text', text: 'Read the fixture' }]);
+  expect(turn.boundary(['tool-a'], 0)).toEqual({ checkpoint: { sessionId: 'fixture-session', entry: 'entry-a' }, tokens: 199_000 + 100 + 4_000, window: null });
+  lateSnapshot(turn, 'entry-other', [{ type: 'text', text: 'Something else' }], 'msg_other');
+  expect(turn.boundary(['tool-a'], 0)).toBeNull();
+  expect(meter()).toBe(190_000);
 });

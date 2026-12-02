@@ -111,10 +111,10 @@ export class ClaudeTurn extends TurnParts {
   #stream: 'open' | 'stopped' | 'passed' = 'passed';
   /**
    * A named snapshot with no tool call after that message passed with no ID: its own message, unless a
-   * snapshot with its ID and a streamed call claims it as a late block. The chain entry and the readings
-   * before it, and what it carried.
+   * snapshot with its ID and a streamed call claims it as a late block. The readings before it, what it
+   * carried and the results of the stream's calls after it, and the chain entry the claim stands at.
    */
-  #detour: { id: string; entry: ChainEntry; undo: () => void; snapshots: [unknown, unknown][] } | null = null;
+  #detour: { id: string; entry: ChainEntry; undo: () => void; snapshots: [unknown, unknown][]; results: [string, number][] } | null = null;
   /** Parts of the current API attempt, until a message_delta confirms its completion. */
   #attemptStart: number | null = null;
   readonly #tools = new Map<string, ToolEntry>();
@@ -382,6 +382,7 @@ export class ClaudeTurn extends TurnParts {
         preTokens: meta.pre_tokens,
         postTokens: typeof meta.post_tokens === 'number' ? meta.post_tokens : null,
       });
+      this.#detour = null;
       if (typeof meta.post_tokens === 'number') this.#compacted(meta.post_tokens);
     }
   }
@@ -421,7 +422,8 @@ export class ClaudeTurn extends TurnParts {
 
   /**
    * The key of the API message a snapshot names `id`, empty when nothing names it. A late copy of the
-   * passed message, its calls answered, is no new entry: the chain holds it before their results.
+   * passed message, by its ID or a streamed call, its calls answered, is no new entry: the chain holds it
+   * before their results.
    */
   #messageKey(id: string, content: unknown, usage: unknown): string {
     const calls = contentBlocks(content).flatMap(block => block.type === 'tool_use' ? [block.id ?? ''] : []);
@@ -431,13 +433,14 @@ export class ClaudeTurn extends TurnParts {
     const key = id === '' ? (joins ? this.#apiMessageId : '') : id === this.#streamId ? this.#apiMessageId : id;
     const detour = id !== '' && this.#detour?.id === id ? this.#detour : null;
     this.#detour = null;
-    if (joins && key === this.#apiMessageId && this.#stream === 'passed') {
+    if (key !== '' && key === this.#apiMessageId && this.#stream === 'passed') {
       // Its streamed calls name the detour's message, answered or not; only answered ones were chained before.
       detour?.undo();
       for (const [before, blocks] of detour?.snapshots ?? []) this.#context.noteSnapshot(key, before, blocks);
+      for (const [output, images] of detour?.results ?? []) this.#context.noteToolResult(output, images);
       if (calls.every(call => this.#chain.answered(call))) this.#chain.restore(detour?.entry ?? this.#chain.before);
     } else if (key === id && id !== '' && calls.length === 0 && this.#stream === 'passed' && this.#streamId === null && this.#apiMessageId !== '') {
-      this.#detour = detour ?? { id, entry: this.#chain.before, undo: this.#context.mark(), snapshots: [] };
+      this.#detour = detour ?? { id, entry: this.#chain.before, undo: this.#context.mark(), snapshots: [], results: [] };
       this.#detour.snapshots.push([usage, content]);
     }
     return key;
@@ -627,14 +630,18 @@ export class ClaudeTurn extends TurnParts {
   #handleUser(message: UserMessage): void {
     // After its stop the chain moved past the streamed message; before, the tool ran while it streamed.
     if (this.#stream === 'stopped') this.#stream = 'passed';
-    // A result after a detour is no copy of what came before it: the detour stands.
-    this.#detour = null;
     const body = message.message as { content?: unknown } | undefined;
-    for (const block of contentBlocks(body?.content)) {
-      if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') continue;
+    const results = contentBlocks(body?.content).filter(block => block.type === 'tool_result' && typeof block.tool_use_id === 'string');
+    // Results of the stream's own calls are steps of a detour's claim; any other frame makes it a message of its own.
+    const streamed = [...this.#toolBlocks.values()];
+    if (results.length === 0 || results.some(block => !streamed.includes(block.tool_use_id ?? ''))) this.#detour = null;
+    else if (this.#detour !== null) this.#detour.entry = this.#chain.current;
+    for (const block of results) {
+      if (typeof block.tool_use_id !== 'string') continue;
       const { output, images } = toolResultOf(block.content);
       this.#chain.answer(block.tool_use_id);
       this.#context.noteToolResult(output, images.length);
+      this.#detour?.results.push([output, images.length]);
       this.finishTool(block.tool_use_id, output, block.is_error === true ? 'error' : 'done', images);
     }
   }
