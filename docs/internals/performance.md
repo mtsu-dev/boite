@@ -192,6 +192,36 @@ command printing a line every 5 ms, `bench/codex-live-output.ts` measured 25
 redraws carrying 381,400 characters before, 7 carrying 28,000 now
 ([results](../../bench/results/2026-10-15-perf-drivers.md)).
 
+## Event loop stalls
+
+One thread runs every request, event and timer of the core. While a
+synchronous read or pass holds it, a thread the user clicks waits too,
+whatever its own cost. On 2026-12-02, with about 40 agents running on a
+16-thread Linux box (CPU pressure about 90%), a client calling the
+synchronous `delegation.get` every 50 ms for 4 minutes saw a p99 of 236 ms,
+about 30 waits over 0.5 s and one of 17.6 s. `rpc.slow` named some of them
+(`delegation.get` 3.3 s, `agents.snapshot` 2.0 s); most, the 17.6 s one
+included, matched no request.
+
+The core now logs each stall of a second or more as `core.stall` (`info`, a
+warning from 5 s, `loop-watch.ts`): how late a 250 ms tick came, the CPU the
+process spent meanwhile and the labelled work that ran in it, an RPC's
+handler up to its first await or the deletion retention pass. CPU close to
+the stall's length with no label means unlabelled JavaScript or SQL; CPU far
+below it means the core was not running at all (a starved CPU, swap, a
+blocking system call).
+
+`EXPLAIN QUERY PLAN` over the 1,060 distinct statements the core test suites
+run, captured that day, found one full scan of `turns` on the event loop:
+`sessionReferenced`, asked before each provider session file is removed
+(deleted threads, a dropped background compaction, the transcript passes).
+The deletion purge asked it for every session of an expired family in one
+synchronous loop. Indexes on the session each turn's `execution` and
+`checkpoint` name replace that scan: `bun bench/session-referenced.ts 200000 20`
+went from a median of 193.5 ms (max 324 ms, 4.1 s for the 20 asks) to under
+0.2 ms. Building both indexes on those 200,000 turns took 750 ms, once, at the
+first start of a core that has them.
+
 ## Concurrent agent stress
 
 ```sh

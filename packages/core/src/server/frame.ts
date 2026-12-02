@@ -78,6 +78,8 @@ export async function handleFrame(core: Core, connection: ServerConnection, raw:
     // A synchronous read must leave before the next frame in the pump can
     // change the state and deliver its event ahead of this snapshot.
     const reply = core.router.dispatch(method, frame.params, { connection, ...(signal ? { signal } : {}) });
+    // The handler's part up to its first await held the loop: a stall names it.
+    core.loopWatch.note(`rpc ${clientField(method, 100)}`, performance.now() - startedAt);
     const result = reply instanceof Promise ? await reply : reply;
     logRpcTiming(core, connection, method, String(id), performance.now() - startedAt, null);
     // A client that counts what it receives gets a long answer in slices it can count.

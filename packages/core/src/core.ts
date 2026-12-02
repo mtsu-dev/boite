@@ -42,6 +42,7 @@ import { DraftPreparations } from './threads/draft-preparations.ts';
 import { ScheduledWakes } from './threads/scheduled-wakes.ts';
 import { AttachmentUploads } from './attachment-uploads.ts';
 import { scheduleThreadDeletionRetention } from './threads/deletion-retention.ts';
+import { describeStall, LoopWatch } from './loop-watch.ts';
 import { Transcripts } from './transcripts/engine.ts';
 import { scheduleDoneRetention } from './threads/done-retention.ts';
 import { WorktreeCleanup } from './worktree-cleanup.ts';
@@ -177,6 +178,8 @@ export class Core {
 
   readonly bus: Bus;
   readonly logs: DiagnosticLogs;
+  /** Names what held the event loop when a stall happens (`loop-watch.ts`). */
+  readonly loopWatch: LoopWatch;
   /** The administrator's policy file, read before anything it locks starts. */
   readonly policy: PolicyStore;
   readonly diagnostics: Diagnostics;
@@ -393,6 +396,10 @@ export class Core {
 
     this.bus = new Bus();
     this.logs = new DiagnosticLogs(this.dataDir, [this.token]);
+    this.loopWatch = new LoopWatch(stall => {
+      const { level, message } = describeStall(stall);
+      this.logs.record(level, message, { source: 'core', event: 'core.stall', durationMs: stall.ms, data: { cpuMs: stall.cpuMs, held: stall.held.map(entry => `${entry.label} ${entry.ms} ms`).join(', ') || null } });
+    });
     this.logs.attach(this.bus);
     this.bus.onError = (message) => this.log('error', message);
     this.policy = new PolicyStore(policyFileFor(options.policyFile), {
@@ -520,6 +527,7 @@ export class Core {
     dropRetiredAccounts(this);
     this.accounts.ensureDefaults();
     this.accounts.recheckSignedOut();
+    this.loopWatch.start();
     this.#stopDeletionRetention = scheduleThreadDeletionRetention(this, options.retentionPassMs);
     this.#stopDoneRetention = scheduleDoneRetention(this);
     // A sandbox started before a rollback may still hold the data it moved aside (`stale-binds.ts`).
@@ -759,6 +767,7 @@ export class Core {
     this.#stopMoves();
     this.#stopSearchBackfill();
     this.#stopDeletionRetention();
+    this.loopWatch.stop();
     await this.stopArtifactRetention();
     if (!this.journal.isClosed()) {
       // Incognito conversations end with the core. Their rows go now, while the
