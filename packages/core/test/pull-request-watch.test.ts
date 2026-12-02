@@ -927,6 +927,43 @@ test('a rate limit pauses every read until it passes, an unreachable GitHub only
   expect(github.calls).toEqual([]);
 });
 
+test('watches of one pull request share its reads across passes, and each still wakes with its own news', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const threads = [first];
+  for (const title of ['Parent', 'Follower']) {
+    const { threadId } = await echoThread(harness!, owner, title);
+    harness!.core.journal.setSetting(`linked-pull-requests:${threadId}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+    threads.push(threadId as ThreadId);
+  }
+  const count = (call: string) => github.calls.filter(entry => entry === call).length;
+  const start = Date.now();
+  // Three conversations start watching #7 twenty seconds apart: each first read is its own, never an older one.
+  for (const [index, threadId] of threads.entries()) {
+    github.calls = [];
+    await pinned(start + index * 20_000, () => owner.call('threads.watchPullRequest', { threadId }));
+    expect([count('fingerprint'), count('detail')]).toEqual([1, 1]);
+  }
+  // Three quiet minutes, a pass each second: the staggered watches fall into one schedule, one fingerprint a minute.
+  github.calls = [];
+  let at = start + 40_000;
+  const run = async (seconds: number) => { for (let second = 0; second < seconds; second++) await pinned(at += 1_000, () => watches.pass()); };
+  await run(180);
+  expect(count('fingerprint')).toBe(3);
+  // A reviewer comments: one detail and one read of each list of remarks serve all three, and each watch wakes once with it.
+  const said = new Date(Math.floor(at / 1_000) * 1_000 + 1_000).toISOString().replace('.000Z', 'Z');
+  github.comments = [comment(1, 'reviewer', said)];
+  github.updatedAt = said;
+  github.calls = [];
+  await run(70);
+  // The read that saw it, and the one a second later that found the burst over.
+  expect([count('fingerprint'), count('detail'), count('issues/7/comments?per_page=100&page=1'), count('pulls/7/reviews?per_page=100&page=1')]).toEqual([2, 1, 1, 1]);
+  for (const threadId of threads) {
+    await settled(threadId);
+    expect(wakes(threadId)).toHaveLength(1);
+    expect(wakeText(threadId, wakes(threadId)[0]!.id)).toContain('reviewer: "comment 1"');
+  }
+});
+
 test('Stop ends every watch of the thread, and the refusals name what is wrong', async () => {
   const { owner, threadId, github } = await watchedThread();
   expect(await thrown(owner.call('threads.watchPullRequest', { threadId, url: '8' }))).toThrow('no linked pull request is #8');

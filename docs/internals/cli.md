@@ -364,8 +364,24 @@ alone say which checks are required, so a context they drop stops counting at
 once; each check's own `isRequired` stands only while they never answered. The rules are not in the
 fingerprint: when they expire, the next pass reads them even if the
 fingerprint stood still and judges the checks it last read against them, with
-no detail read (one detail read after a restart, which keeps no checks). A
-failed read is logged, keeps the last answer (or the checks' own `isRequired`
+no detail read (one detail read after a restart, which keeps no checks).
+
+These reads cost the same however many threads watch the pull request. A
+read of one kind (fingerprint, detail with its check pages, the three remark
+lists, who merged or closed it) serves every watch of that PR: a watch joins
+one still running and takes a finished one when it is newer than the last it
+took and less than a minute old, then reads again a minute after that read
+began, so watches started at different times fall into one schedule within a
+minute. No watch sees GitHub later than its own minute would allow. A
+watch's first read is always its own, begun after Watch was pressed; the read
+that ends a 20 second burst takes only a read begun once the burst was over;
+the detail and remarks that follow a fingerprint take only reads begun no
+earlier than it. A failed read serves only the pass that made it. Each watch
+still compares what it read with its own memory, so each wakes with its own
+news, and the reads by other surfaces (the PR badge, linked PRs, merge
+proofs) keep their own caches.
+
+A failed read is logged, keeps the last answer (or the checks' own `isRequired`
 when there is none), is tried again after two minutes and neither pauses nor
 ends the watch; a rate-limited one pauses every read like any other. GitHub's rate limit pauses
 every read, from two minutes doubling up to 15; an unreachable GitHub or a
