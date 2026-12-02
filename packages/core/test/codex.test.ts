@@ -996,7 +996,7 @@ describe('codex driver', () => {
     client.close();
   });
 
-  test.each(['silent', 'summary'])('a compaction Codex does not count (%s) leaves the gauge pending until the next reading', async (mode) => {
+  test.each(['silent', 'summary', 'billed-zero'])('a compaction Codex does not count (%s) leaves the gauge pending until the next reading', async (mode) => {
     process.env['CODEX_FAKE_COMPACT'] = mode;
     const { client, threadId } = await startThread();
     expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');

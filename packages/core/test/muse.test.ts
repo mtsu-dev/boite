@@ -630,6 +630,16 @@ describe('muse driver', () => {
       .toContainEqual({ type: 'compaction', trigger: 'manual', preTokens: 90000, postTokens: null });
   });
 
+  test('a completed compaction item sent again as a later revision draws no second divider and keeps the measure', async () => {
+    const { client, threadId } = await startThread();
+    const readings = recordReadings(client, threadId);
+    expect((await runTurn(client, threadId, 'go [compact-revised]')).status).toBe('done');
+    expect(readings).toEqual(['pending', 32000]);
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.context).toMatchObject({ tokens: 32000, window: 200000 });
+    expect(thread.messages.flatMap((message) => message.parts).filter((part) => part.type === 'compaction')).toHaveLength(1);
+  });
+
   test('a warm host takes a model switch and a new approval mode without restarting', async () => {
     const client = await startCore({ warmProcessMinutes: 5 });
     const { projectId, accountId } = await museAccount(client);

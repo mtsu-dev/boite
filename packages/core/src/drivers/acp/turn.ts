@@ -259,6 +259,11 @@ export class AcpTurn extends TurnParts {
     this.ctx.context(this.contextUse);
   }
 
+  /** The meter went pending before this turn's prompt: its first reading is written at once. */
+  awaitReading(window: number | null): void {
+    if (this.contextUse === null) this.#compactedWindow ??= window;
+  }
+
   /** The meter as this turn left it, for a compaction or a reading the agent sends once no turn runs. */
   betweenTurns(): BetweenTurns {
     const window = this.contextUse?.window ?? this.#compactedWindow ?? this.ctx.thread.context?.window ?? null;

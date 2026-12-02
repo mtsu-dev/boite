@@ -19,12 +19,13 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { instructionsOf } from './history.ts';
 
 const DIRECTIVE =
-  /\[(agents|command|approve|edit|edit-out|edit-link|thought|foreign|usage|quota|tasks|slow|steer|crash|input|auth|server-request|close-idle)\]/g;
+  /\[(agents|command|approve|edit|edit-out|edit-link|thought|foreign|usage|quota|tasks|slow|steer|crash|input|auth|server-request|close-idle|compact-revised)\]/g;
 const CHUNKS = 3;
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Directive =
   | 'agents'
+  | 'compact-revised'
   | 'command'
   | 'approve'
   | 'edit'
@@ -240,6 +241,17 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         const item = { itemId: 'native-muse', kind: 'subagent', turnId, revision: 1, status: 'inProgress', objective: 'Review parser boundaries', role: 'reviewer' };
         notify('item/started', { item });
         notify('item/completed', { item: { ...item, revision: 2, status: 'completed', result: { summary: 'Parser checked' } } });
+        break;
+      }
+      case 'compact-revised': {
+        // An automatic compaction that names no size, the host's measure, then
+        // the same item sent again as a later revision of its completed state.
+        const itemId = nextItemId();
+        notify('item/started', { item: { itemId, kind: 'compaction', turnId, revision: 1, status: 'inProgress', trigger: 'auto' } });
+        const done = { itemId, kind: 'compaction', turnId, revision: 2, status: 'completed', trigger: 'auto', outcome: 'completed', tokensBefore: 90000 };
+        notify('item/completed', { item: done });
+        notify('session/contextUsage', { usedTokens: 32000, windowTokens: 200000 });
+        notify('item/updated', { item: { ...done, revision: 3 } });
         break;
       }
       case 'command': {

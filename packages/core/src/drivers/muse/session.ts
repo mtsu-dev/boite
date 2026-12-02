@@ -112,7 +112,7 @@ export class MuseSession {
    * Item ids are per turn: the map is emptied when a turn ends, and an item of
    * another turn is never recorded, so its deltas find nothing.
    */
-  readonly #items = new Map<string, { kind: string; revision: number }>();
+  readonly #items = new Map<string, { kind: string; revision: number; ended?: boolean }>();
   readonly #approvals = new Map<string, OpenApproval>();
   readonly #questions = new Map<string, OpenQuestion>();
   readonly #turns = new SessionTurns<MuseTurn>(turn => this.#runTurn(turn), (turn, error) => {
@@ -656,7 +656,9 @@ export class MuseSession {
     const terminal = item.status !== undefined && item.status !== 'inProgress';
 
     if (item.kind === 'compaction') {
-      this.#items.set(item.itemId, { kind: item.kind, revision });
+      // A completed item sent again (a later revision) is the same compaction: one divider, and the meter measured since stays.
+      if (seen?.ended === true) return;
+      this.#items.set(item.itemId, { kind: item.kind, revision, ended: terminal });
       if (!terminal) return;
       if (item.outcome === 'failed') {
         const reason = item.reason ?? item.failureReason ?? 'Muse could not compact the context';

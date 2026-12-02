@@ -848,7 +848,8 @@ function handle(method: string, raw: unknown): unknown {
       // only its total holds the estimate.
       // `CODEX_FAKE_COMPACT=silent` sends no reading inside the item; `summary`
       // sends only the summary request's own reading; `cold` sends that one
-      // alone, with no reading before it.
+      // alone, with no reading before it; `billed-zero` sends a reading shaped
+      // like the recount whose cumulative total grew.
       const mode = process.env['CODEX_FAKE_COMPACT'];
       setTimeout(() => {
         const item = { id: 'compact-item', type: 'contextCompaction' };
@@ -860,6 +861,10 @@ function handle(method: string, raw: unknown): unknown {
           const summary = { inputTokens: 95000, cachedInputTokens: 0, outputTokens: 3000, totalTokens: 98000 };
           const total = { inputTokens: 185000, cachedInputTokens: 0, outputTokens: 8000, totalTokens: 193000 };
           notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total, last: summary } });
+        } else if (mode === 'billed-zero') {
+          // Shaped like the recount, but the thread's total grew: a request was billed, so it is no recount.
+          const total = { ...before, inputTokens: 122000, totalTokens: 127000 };
+          notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } } });
         } else if (mode !== 'silent') {
           notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } } });
         }

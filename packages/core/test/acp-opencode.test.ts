@@ -119,6 +119,26 @@ test('OpenCode empties the context meter at a compaction and takes the next step
   expect(readings).toEqual(['pending', 4200]);
 }, 12_000);
 
+test('OpenCode empties the context meter at a compaction between runs and takes the next step\'s tokens', async () => {
+  const { owner, threadId, trace } = await loopbackThread();
+  await owner.call('settings.set', { warmProcessMinutes: 5 });
+  const traceFile = join(harness!.dataDir, 'native-trace.txt');
+  const finished = owner.next('turn.finished', event => event.threadId === threadId, 10_000);
+  await owner.call('turns.start', { threadId, prompt: '[idle-compact]' });
+  expect((await finished).status).toBe('done');
+  const context = () => harness!.core.journal.getThread(threadId)?.context;
+  expect(context()).toMatchObject({ tokens: 25500 });
+  const readings = recordReadings(owner, threadId);
+  appendFileSync(traceFile, 'later\n');
+  await waitFor(() => trace().includes('idle-compacted'));
+  await waitFor(() => context()?.pending === true);
+  appendFileSync(traceFile, 'later-measure\n');
+  await waitFor(() => trace().includes('idle-measured'));
+  await waitFor(() => context()?.pending !== true);
+  expect(context()).toMatchObject({ tokens: 4200 });
+  expect(readings.slice(readings.indexOf('pending'))).toEqual(['pending', 4200]);
+}, 12_000);
+
 test('OpenCode keeps the terminal result and tokens when the cost read fails', async () => {
   const { owner, threadId } = await loopbackThread();
   process.env['OPENCODE_FIXTURE_COST_ERROR'] = '1';

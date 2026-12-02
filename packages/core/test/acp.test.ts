@@ -1715,6 +1715,42 @@ describe('acp driver', () => {
     expect((await finished).status).toBe('done');
   });
 
+  test('a compaction ending while the next turn is prepared lets that turn\'s first reading fill the meter at once', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[mode-switch yolo] [usage]');
+    expect(harness!.core.journal.getThread(threadId)?.context?.pending).toBeUndefined();
+    // The next turn puts the mode back first; the agent compacts before it answers.
+    writeFileSync(`${logFile}.compact-on-mode`, 'ready');
+    const { finished } = await startTurn(client, threadId, '[usage-held]', 20000);
+    await waitFor(() => fakeLog().includes('measured-held'));
+    expect(fakeLog()).toContain('mode-compacted');
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.tokens === 60);
+    expect(harness!.core.journal.lastTurn(threadId)?.status).toBe('running');
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
+  });
+
+  test('a compaction just after a failed prompt is not undone when that turn settles', async () => {
+    const { client, threadId } = await startThread();
+    const { finished } = await startTurn(client, threadId, '[fail-compact]', 20000);
+    expect((await finished).status).toBe('error');
+    expect(fakeLog()).toContain('raced');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, window: 200, pending: true });
+  });
+
+  test('a reading between turns on a new window is the window a later compaction keeps', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[usage] [idle-window]');
+    const context = () => harness!.core.journal.getThread(threadId)?.context;
+    expect(context()).toMatchObject({ window: 200 });
+    writeFileSync(`${logFile}.later`, 'ready');
+    await waitFor(() => fakeLog().includes('window-noted'));
+    writeFileSync(`${logFile}.later-compact`, 'ready');
+    await waitFor(() => fakeLog().includes('window-compacted'));
+    await waitFor(() => context()?.pending === true);
+    expect(context()).toMatchObject({ tokens: 0, window: 400 });
+  });
+
   test("the session's running cost is split into what each turn added", async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
     const costs: number[] = [];

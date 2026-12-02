@@ -14,11 +14,11 @@ interface Tally {
 }
 
 /**
- * Codex's recount of a compacted history (`recompute_token_usage`): every
- * component of `last` is zero and only `totalTokens` holds the estimate. A
- * request's usage, the summary one included, always counts its input.
+ * Shaped like Codex's recount of a compacted history (`recompute_token_usage`):
+ * every component of `last` is zero and only `totalTokens` holds the estimate.
+ * A request's usage, the summary one included, always counts its input.
  */
-function isRecount(last: CodexTokenUsage): boolean {
+function recountShape(last: CodexTokenUsage): boolean {
   return (last.totalTokens ?? 0) > 0 && !last.inputTokens && !last.cachedInputTokens && !last.outputTokens && !last.cacheWriteInputTokens;
 }
 
@@ -83,27 +83,34 @@ export class CodexUsageReports {
    * still bills that turn, but measured the old conversation: the meter skips it.
    */
   update(params: Record<string, unknown>, current: CodexTurn | null): Omit<ContextUse, 'at'> | null {
-    const { use, startedAt } = this.#read(params, current);
+    const { use, startedAt, recount } = this.#read(params, current);
     if (!use) return null;
     if (startedAt !== null && this.#cutAt !== null && startedAt < this.#cutAt) return null;
-    const last = (params['tokenUsage'] as { last: CodexTokenUsage }).last;
     if (current?.compaction) {
       // The summary request is billed above but measured the old context: the meter skips it.
-      if (!isRecount(last)) return null;
+      if (!recount) return null;
       current.compaction.reading = use.tokens;
     }
     this.#lastReading = use.tokens;
     return use;
   }
 
-  #read(params: Record<string, unknown>, current: CodexTurn | null): { use: Omit<ContextUse, 'at'> | null; startedAt: number | null } {
+  /**
+   * The reading, the start of the turn it belongs to, and whether it is the
+   * recount: shaped like one and, when Codex sends the thread's cumulative
+   * total, adding nothing to it, since a recount bills no request.
+   */
+  #read(params: Record<string, unknown>, current: CodexTurn | null): { use: Omit<ContextUse, 'at'> | null; startedAt: number | null; recount: boolean } {
     const usage = params['tokenUsage'] as { total?: CodexTokenUsage; last?: CodexTokenUsage; modelContextWindow?: number } | undefined;
-    if (!usage?.last) return { use: null, startedAt: null };
+    if (!usage?.last) return { use: null, startedAt: null, recount: false };
     const { last, total } = usage;
     const turnId = typeof params['turnId'] === 'string' ? params['turnId'] : null;
     const turn = turnId !== null && turnId === current?.turnId ? current : null;
     const finished = turnId !== null && !turn ? this.#finished?.load(turnId) : undefined;
     const tally = turn ?? finished?.tally;
+    // A total that grew since the last one billed a request; with nothing to compare, the shape alone tells.
+    const billed = tally?.usageTotal != null && total !== undefined && !sameCounts(tally.usageTotal, countsOf(total));
+    const recount = recountShape(last) && !billed;
     if (tally) {
       const latest = countsOf(last);
       const cumulative = total ? countsOf(total) : null;
@@ -120,10 +127,10 @@ export class CodexUsageReports {
       }
     }
     const cache = last.cachedInputTokens ?? 0;
-    const breakdown = typeof last.inputTokens === 'number' && typeof last.outputTokens === 'number' && !isRecount(last)
+    const breakdown = typeof last.inputTokens === 'number' && typeof last.outputTokens === 'number' && !recount
       ? { input: last.inputTokens - cache, cache, output: last.outputTokens } : undefined;
     const tokens = last.totalTokens ?? (breakdown ? breakdown.input + cache + breakdown.output : null);
     const startedAt = finished?.startedAt ?? null;
-    return { use: tokens === null ? null : { tokens, window: usage.modelContextWindow ?? null, ...(breakdown ? { breakdown } : {}) }, startedAt };
+    return { use: tokens === null ? null : { tokens, window: usage.modelContextWindow ?? null, ...(breakdown ? { breakdown } : {}) }, startedAt, recount };
   }
 }

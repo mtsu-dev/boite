@@ -23,7 +23,7 @@ import { failureText, loadRefusal, LoadRefused, rpcReason, rpcRefusal } from './
 import { AGENT_OWN_MODEL, agentModelsOf } from './models.ts';
 import { EXIT_GRACE_MS, isGrok, STDERR_MAX, type AcpDeps, type Timer } from './protocol.ts';
 import { commandsOf, imageBlocksOf, usdCostOf, type AcpTurn, type BetweenTurns } from './turn.ts';
-import { drawBetweenTurns, drawUpdate } from './updates.ts';
+import { drawBetweenTurns, drawUnsettled, drawUpdate } from './updates.ts';
 import { noteReady } from '../driver-log.ts';
 import { SessionRetention } from '../session-retention.ts';
 import { releaseChild } from '../session-close.ts';
@@ -456,6 +456,8 @@ export class AcpSession {
     } else judged = this.#costBaseline(turn);
     if (this.#stopBeforePrompt(turn)) return;
     this.#current = turn;
+    // A compaction that ended while this turn was being prepared: its first reading fills the meter at once.
+    if (this.#between?.pending === true) turn.awaitReading(this.#between.window);
     this.#last = turn;
     this.#between = null;
     let response: PromptResponse;
@@ -844,8 +846,13 @@ export class AcpSession {
     }
     const turn = this.#current;
     if (turn === null) {
-      if (this.#last === null || params.sessionId !== this.#sessionId) return;
-      this.#between ??= this.#last.betweenTurns();
+      const last = this.#last;
+      if (last === null || params.sessionId !== this.#sessionId) return;
+      if (!last.settled) {
+        drawUnsettled(last, update);
+        return;
+      }
+      this.#between ??= last.betweenTurns();
       drawBetweenTurns(this.#between, this.#endedCompactions, update);
       return;
     }
