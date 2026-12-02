@@ -1690,6 +1690,32 @@ describe('acp driver', () => {
     expect(context()).toMatchObject({ tokens: 70, window: 200 });
   });
 
+  test('a compaction between turns still moves the meter after a permission mode change', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    expect((await (await startTurn(client, threadId, '[usage] [idle-compact]', 20000)).finished).status).toBe('done');
+    const context = () => harness!.core.journal.getThread(threadId)?.context;
+    expect(context()?.pending).toBeUndefined();
+    // Same agent, same conversation: the mode is no reason to drop what it reports.
+    await client.call('threads.update', { threadId, permissionMode: 'plan' });
+    writeFileSync(`${logFile}.later`, 'ready');
+    await waitFor(() => fakeLog().includes('idle-compacted'));
+    await waitFor(() => context()?.pending === true);
+    expect(context()).toMatchObject({ tokens: 0, window: 200 });
+  });
+
+  test('a model change while the meter is pending keeps no window of the old model on a warm session', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-fast');
+    // The agent compacts between turns: the session keeps that window for the next turn's first reading.
+    await runTurn(client, threadId, '[usage] [idle-compact]');
+    writeFileSync(`${logFile}.later`, 'ready');
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending === true);
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ pending: true, window: 200 });
+    await client.call('threads.update', { threadId, model: 'fake-smart' });
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ pending: true, window: null });
+    await runTurn(client, threadId, '[usage-nosize]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: null });
+  });
+
   test('a subagent session\'s reading does not fill the thread\'s pending meter', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
     expect((await (await startTurn(client, threadId, '[compact-quiet]', 20000)).finished).status).toBe('done');

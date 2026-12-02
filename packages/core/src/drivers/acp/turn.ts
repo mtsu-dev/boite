@@ -113,7 +113,8 @@ export function commandsOf(list: AvailableCommand[]): AgentCommand[] {
  * tool call, one part per permission question.
  */
 /** The meter between turns: the last turn's writer, its window and whether a compaction left it unmeasured. */
-export interface BetweenTurns { write: TurnContext['context']; window: number | null; pending: boolean }
+/** `model` is the one the window was read for: a turn on another model keeps none of it. */
+export interface BetweenTurns { write: TurnContext['context']; window: number | null; pending: boolean; model: string | null }
 
 export class AcpTurn extends TurnParts {
   readonly #tools = new Map<string, ToolEntry>();
@@ -266,11 +267,12 @@ export class AcpTurn extends TurnParts {
    * window a reading there named, and, when a compaction left it pending,
    * that this turn's first reading is written at once.
    */
-  followBetween(between: Pick<BetweenTurns, 'window' | 'pending'>): void {
+  followBetween(between: Pick<BetweenTurns, 'window' | 'pending' | 'model'>): void {
     if (this.contextUse !== null) return;
-    this.#knownWindow = between.window;
+    const window = between.model === this.ctx.thread.model ? between.window : null;
+    this.#knownWindow = window;
     // The latest window wins over the one the turn was created with.
-    if (between.pending || this.#compactedWindow !== undefined) this.#compactedWindow = between.window;
+    if (between.pending || this.#compactedWindow !== undefined) this.#compactedWindow = window;
   }
 
   /** The last window known, for a reading that names none: the agent keeps its window until it names another. */
@@ -281,7 +283,7 @@ export class AcpTurn extends TurnParts {
   /** The meter as this turn left it, for a compaction or a reading the agent sends once no turn runs. */
   betweenTurns(): BetweenTurns {
     const window = this.contextUse?.window ?? this.#compactedWindow ?? this.#knownWindow ?? this.ctx.thread.context?.window ?? null;
-    return { write: this.ctx.context, window, pending: this.contextUse === null && this.#compactedWindow !== undefined };
+    return { write: this.ctx.context, window, pending: this.contextUse === null && this.#compactedWindow !== undefined, model: this.ctx.thread.model };
   }
 
   /**
