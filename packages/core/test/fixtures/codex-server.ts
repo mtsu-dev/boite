@@ -37,11 +37,11 @@ import { codexReplay, replayPause } from './replay.ts';
 
 /** The last token info a compaction sent, which `replay-last` sends again. */
 let lastTokenUsage: Record<string, unknown> | null = null;
-const DIRECTIVE = /\[(agents|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut|replay-last)\]/g;
+const DIRECTIVE = /\[(agents|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut|replay-last|usage-big)\]/g;
 const CHUNKS = 3;
 
 type Directive =
-  | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'replay-last' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
+  | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'replay-last' | 'usage-big' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
   | 'elicit' | 'elicit-url' | 'permissions' | 'time' | 'hook-block' | 'agents' | 'limits' | 'flood' | 'cut';
 
 let threadCounter = 0;
@@ -590,6 +590,12 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         }
         await Bun.sleep(1_300);
         notify('item/completed', { item: commandItem(itemId, 'completed', 'flood done'), threadId, turnId, completedAtMs: Date.now() });
+        break;
+      }
+      case 'usage-big': {
+        // One request billed after a cut whose reading is above the count before it (a large attachment).
+        const last = { inputTokens: 105000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 110000 };
+        notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { modelContextWindow: 200000, total: { inputTokens: 400000, cachedInputTokens: 0, outputTokens: 20000, totalTokens: 420000 }, last } });
         break;
       }
       case 'replay-last':

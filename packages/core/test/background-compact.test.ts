@@ -562,6 +562,7 @@ describe('background compaction', () => {
 
   test.each(['nothing', 'a small reading before the cut'])('a copy whose agent named no size after the cut (%s) leaves the meter pending, and starts nothing until a reading comes', async (before) => {
     const copies: string[] = [];
+    let copyBefore: number | null | undefined;
     const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {
       if (!isCopy(ctx)) return echoDriver.startTurn(ctx);
       copies.push(ctx.prompt);
@@ -570,7 +571,7 @@ describe('background compaction', () => {
       if (before !== 'nothing') ctx.context({ tokens: 1, window: ctx.thread.context?.window ?? null });
       const emit = Object.assign(Object.create(ctx.emit) as typeof ctx.emit, {
         part: (messageId: Parameters<typeof ctx.emit.part>[0], index: number, part: Parameters<typeof ctx.emit.part>[2]) =>
-          ctx.emit.part(messageId, index, part.type === 'compaction' ? { ...part, postTokens: null } : part),
+          ctx.emit.part(messageId, index, part.type === 'compaction' ? (copyBefore = part.preTokens, { ...part, postTokens: null }) : part),
       });
       return echoDriver.startTurn({ ...ctx, emit, context: () => undefined });
     } });
@@ -584,6 +585,9 @@ describe('background compaction', () => {
       await waitFor(() => (h.core.journal.getThread(threadId)!.sessionGeneration ?? 0) === (source.sessionGeneration ?? 0) + 1);
       const swapped = await client.call('threads.get', { threadId });
       expect(swapped.context).toMatchObject({ tokens: 0, window, pending: true });
+      // The copy's count before its cut, which its agent may send again before measuring the compacted session.
+      expect(typeof copyBefore).toBe('number');
+      expect(swapped.context?.before).toBe(copyBefore!);
       expect(swapped.messages.flatMap(m => m.parts).filter(p => p.type === 'compaction')).toEqual([
         expect.objectContaining({ trigger: 'auto', background: true, postTokens: null }),
       ]);

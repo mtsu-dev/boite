@@ -177,7 +177,9 @@ export class AgentState {
     if (thread === null) return;
     if (use.pending === true) {
       const window = use.window !== null && Number.isFinite(use.window) && use.window > 0 ? Math.round(use.window) : thread.context?.window ?? null;
-      const before = use.before !== undefined && Number.isFinite(use.before) && use.before >= 0 ? Math.round(use.before) : undefined;
+      // A second cut with no reading between keeps the count from before the first.
+      const before = use.before !== undefined && Number.isFinite(use.before) && use.before >= 0 ? Math.round(use.before)
+        : thread.context?.pending === true ? thread.context.before : undefined;
       if (thread.context?.pending === true && thread.context.window === window && thread.context.before === before) return;
       saveThread(this.core, { ...thread, context: { tokens: 0, window, pending: true, ...(before !== undefined ? { before } : {}), at: Date.now() } }, 'thread.context');
       return;

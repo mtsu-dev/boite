@@ -81,7 +81,7 @@ interface Copy {
   /** Set when the copy is no longer wanted; a running one is stopped. */
   dropped: boolean;
   /** The compacted session, once the copy finished. */
-  ready: { sessionId: string; postTokens: number | null; window: number | null; totals: AgentTotals | null } | null;
+  ready: { sessionId: string; preTokens: number | null; postTokens: number | null; window: number | null; totals: AgentTotals | null } | null;
   /** Settles once the copy's run ended, whatever it gave. */
   settled: Promise<void>;
   /** Settles once the copy is dropped, so a step waiting for it goes on at once. */
@@ -556,7 +556,7 @@ export class BackgroundCompaction {
     // A reading of the compaction request itself is the old context, not the new one.
     const postTokens = done.postTokens ?? (reading !== null && reading.tokens < copy.source.tokens ? reading.tokens : null);
     // The compacted session's transcript ends on these totals, which an agent resuming it restores.
-    copy.ready = { sessionId: made, postTokens, window: reading?.window ?? seen.window, totals: result.agentTotals ?? null };
+    copy.ready = { sessionId: made, preTokens: done.preTokens, postTokens, window: reading?.window ?? seen.window, totals: result.agentTotals ?? null };
     copy.handle = null;
     const current = this.#core.journal.getThread(thread.id);
     const stale = current === null ? 'the thread is gone' : !this.enabled(current) ? 'the setting is off' : this.#stale(current, copy, this.limit(current));
@@ -713,7 +713,9 @@ export class BackgroundCompaction {
   #swapped(thread: ThreadSummary, ready: NonNullable<Copy['ready']>, generation: number, now: number): ThreadSummary {
     // A copy that named no size leaves the meter pending until the compacted session's first request measures it.
     const window = ready.window ?? thread.context?.window ?? null;
-    const context: ContextUse = ready.postTokens === null ? { tokens: 0, window, pending: true, at: now } : { tokens: ready.postTokens, window, at: now };
+    // The copy's own count before its cut is what its agent may send again before measuring anything.
+    const before = ready.preTokens !== null ? { before: ready.preTokens } : {};
+    const context: ContextUse = ready.postTokens === null ? { tokens: 0, window, pending: true, ...before, at: now } : { tokens: ready.postTokens, window, at: now };
     return { ...thread, sessionId: ready.sessionId, sessionResumeAt: null, sessionGeneration: generation, context, promptCache: null, updatedAt: now };
   }
 
