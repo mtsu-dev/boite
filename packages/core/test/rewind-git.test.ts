@@ -621,6 +621,29 @@ for (const [how, always, stops] of [['fails at the start', false, false], ['fail
   });
 }
 
+test('HEAD unreadable at the start, then a stash list that fails at the end, leaves a pop during the turn without a file rewind', async () => {
+  await writeFile(join(cwd, 'scratch.ts'), 'draft');
+  gitIn(cwd, 'stash', 'push', '--quiet', '--include-untracked');
+  const procs = h.core.procs;
+  const spawn = procs.spawn;
+  let phase: 'head' | 'stash' = 'head';
+  procs.spawn = ((scope, command, args, options) => {
+    if (command === 'git' && phase === 'head' && args.includes('--show-ref-format')) throw new Error('injected: HEAD timed out');
+    if (command === 'git' && phase === 'stash' && args.includes('stash') && args.includes('list')) throw new Error('injected: git stash list timed out');
+    return spawn.call(procs, scope, command, args, options);
+  }) as typeof spawn;
+  change = async () => {
+    phase = 'stash';
+    gitIn(cwd, 'stash', 'pop', '--quiet');
+    await writeFile(join(cwd, 'notes.md'), 'agent');
+  };
+  let messageId: string;
+  try { messageId = await run('HEAD fails, then a pop, then the stash list fails'); } finally { procs.spawn = spawn; }
+  const rewound = await client.call('threads.rewind', { threadId, messageId });
+  expect(rewound.files?.status).toBe('unavailable');
+  expect(await read('scratch.ts')).toBe('draft');
+});
+
 for (const [where, below] of [['on top of the other', true], ['where it was', false]] as const) {
   test(`a stash entry popped and stored again ${where} keeps what the pop brought back`, async () => {
     await writeFile(join(cwd, 'app.ts'), 'stashed');

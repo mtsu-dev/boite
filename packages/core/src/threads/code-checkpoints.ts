@@ -221,7 +221,8 @@ export class CodeCheckpoints {
         if (active.start === 'outside' && head.status === 'rejected') {
           throw new Error(`Git could not say whether a repository was made during this turn: ${messageOf(head.reason)}`);
         }
-        if (active.start === 'unknown' && head.status === 'fulfilled' && head.value) {
+        // A stash Git cannot list is in a repository HEAD confirms, as much as a HEAD that reads.
+        if (active.start === 'unknown' && (head.status === 'fulfilled' ? head.value : head.reason instanceof StashUnreadable)) {
           throw new Error('Git could not read HEAD when the turn began, so what Git changed during it is unknown');
         }
         if (active.start === 'outside' && head.status === 'fulfilled' && head.value?.head) {
