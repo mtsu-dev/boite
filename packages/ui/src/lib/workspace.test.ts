@@ -173,6 +173,43 @@ test.each(['primary', 'secondary'] as const)('a %s pairing persists its reload e
   }
 });
 
+test.each([true, false])('a machine reached by a ticket keeps the key its hello hands only while the admission stands (%s)', async (stands) => {
+  const { w } = await setup();
+  const url = 'https://member.test';
+  const backend = new FakeClient({ delayMs: 0, coreName: 'Member' });
+  await backend.connect();
+  class TicketSocket {
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: ((event: { code: number }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor() { queueMicrotask(() => this.onopen?.()); }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as { id: number; method: RpcMethodName; params: never };
+      void backend.call(frame.method, frame.params).then(result => {
+        const answer = frame.method === 'hello'
+          ? { core: { ...backend.core, coreId: 'b'.repeat(64) }, principal: 'session', session: { id: 'fixture-session', token: 'fixture-key' } } : result;
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: answer }) });
+      }, () => undefined);
+    }
+    close() { this.onclose?.({ code: 1000 }); }
+  }
+  vi.stubGlobal('WebSocket', TicketSocket);
+  // Asked as the hello answers, after the ticket was spent: every member answering may list a later admission by then.
+  const check = vi.fn(() => stands);
+  try {
+    const added = await w.add({ url, token: '', ticket: 'fixture-ticket', coreId: 'b'.repeat(64), groupId: 'grp', epoch: 1 }, 'Member', true, check);
+    // Refused, the key is written nowhere: neither the remembered machines nor the one the page opens on.
+    if (!stands) expect(JSON.stringify({ ...localStorage })).not.toContain('fixture-key');
+    expect(added).toBe(stands);
+    expect(w.machines.some(machine => machine.id === url)).toBe(stands);
+    expect(check).toHaveBeenCalled();
+  } finally {
+    w.close(); backend.close();
+    vi.unstubAllGlobals();
+  }
+});
+
 test('in the Android app the first machine added is the page\'s, even after a first add that failed left it detached', async () => {
   const { w, a } = await setup();
   vi.spyOn(shellPlatform, 'mobileApp').mockReturnValue(true);

@@ -47,6 +47,14 @@ export function routeKey({ core, addresses, relays }: Wanted): string {
   return JSON.stringify([core.epoch, sorted(core.addresses), sorted(addresses), sorted(relays)]);
 }
 
+/**
+ * Whether the machines answering for the group, at least one, all list the member at a later admission than `epoch`
+ * (`GroupCore.epoch`): that one ended, its mark heard here or not. One still listing it, or none answering, says nothing.
+ */
+export function readmitted(witnesses: readonly Machine[], coreId: string, epoch: number): boolean {
+  return witnesses.length > 0 && witnesses.every((machine) => machine.store.group?.cores.some((listed) => listed.coreId === coreId && listed.epoch > epoch) === true);
+}
+
 /** A key the group brought for a plain HTTP address: at start it waits for a hand-paired machine to have its say. */
 export function holdsBack(entry: StoredEnvironment): boolean {
   return entry.coreId !== undefined && entry.url.startsWith('http://');

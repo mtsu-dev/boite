@@ -7,7 +7,7 @@ import { machineKey } from '../test/machine-key';
 import { ENVIRONMENTS_STORAGE_KEY } from './endpoint-env';
 import { DROPPED_STORAGE_KEY, isDropped, isMemberDropped, keepDropped, readEnvironments, rememberSession, removeBrought, setDropped, type Endpoint } from './endpoint';
 import { GroupLinks, usableAddresses } from './group-links.svelte';
-import type { Machine, Workspace } from './workspace.svelte';
+import { Workspace, type Machine } from './workspace.svelte';
 import { FakeClient } from './fake-client';
 import { Store } from './store.svelte';
 import { networkChanged } from './network-change';
@@ -927,6 +927,84 @@ describe('group links', () => {
     await settle();
     await settle();
     expect(added.map((entry) => entry.endpoint.epoch)).toEqual([2]);
+  });
+
+  it('refuses the key a ticket of the admission before brings once every member answering lists the next before the hello, and takes the next one', async () => {
+    const url = 'http://100.64.0.2:1';
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [url])]) });
+    const { stub, workspace: ws, added } = workspace([a]);
+    // The ticket is spent; the next admission is listed before the machine's hello answers, and nothing passes in between.
+    stub.add.mockImplementation(async (endpoint: Endpoint, label?: string, quiet = false, stands?: () => boolean) => {
+      storeOf(a).group = group('a', [members[0]!, core('b', [url], 2)]);
+      if (stands?.() === false) return false;
+      added.push({ endpoint, label, quiet });
+      return true;
+    });
+    const links = new GroupLinks(ws, { reach: async (addresses) => (addresses.includes(url) ? url : null), secure: () => false });
+    void links.reconcile();
+    await settle();
+    await settle();
+    expect(added.map((entry) => entry.endpoint.epoch)).toEqual([2]);
+  });
+
+  const hows = ['direct', 'relayed', 'relayed, another member still listing the admission before'] as const;
+  // How the owner or the page asks: the member opened (`retry`), Reconnect as MachineReconnect.svelte runs it, the network back (`resumeMachines`, then `retry`).
+  it.each(hows.flatMap((how) => (['retry', 'Reconnect', 'resumeMachines'] as const).map((by) => [how, by] as const)))('lets a %s key of the admission before go, unmarked, instead of waking it on %s once every member answering lists the next', async (how, by) => {
+    // Relayed, this page is secure: none of the member's own addresses may be dialled, and the member answering carries it.
+    const listed = { ...members[1]!, coreId: 'b'.repeat(64) };
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, listed]) });
+    const url = how === 'direct' ? 'http://100.64.0.2:1' : groupRelayUrl(a.id, listed.coreId);
+    const saved = url;
+    const b = machine(saved, { connection: 'connecting' }, { coreId: listed.coreId });
+    const client = new WsClient({ url: saved, token: '' });
+    const wake = vi.spyOn(client, 'wake').mockResolvedValue();
+    const connect = vi.fn(async () => undefined);
+    Object.assign(b.store, { client, connect });
+    const diverging = how === 'relayed, another member still listing the admission before';
+    const c = machine('http://10.0.0.3:1', { group: group('c', [members[0]!, listed, core('c', ['http://10.0.0.3:1'])]) });
+    const { stub, workspace: ws, added, removed } = workspace(diverging ? [a, b, c] : [a, b]);
+    const links = new GroupLinks(ws, { reach: async (addresses) => (addresses.includes(url) ? url : null), secure: () => how !== 'direct' });
+    storeOf(a).group = group('a', [members[0]!, { ...listed, epoch: 2 }]);
+    if (by === 'retry') links.retry(listed.coreId);
+    else if (by === 'Reconnect') { if (!links.reconnectProbing(b.store)) await client.wake(); }
+    else {
+      Workspace.prototype.resumeMachines.call(Object.assign(stub, { groups: links }) as unknown as Workspace);
+      links.retry();
+    }
+    await settle();
+    await settle();
+    if (diverging) {
+      // One member still at the admission the key is of: the key stands, and is woken as before.
+      expect(removed).toEqual([]);
+      expect(wake).toHaveBeenCalled();
+      return;
+    }
+    expect([wake.mock.calls.length, connect.mock.calls.length]).toEqual([0, 0]);
+    expect(removed).toEqual([saved]);
+    expect([isDropped(saved), isMemberDropped('grp', listed.coreId)]).toEqual([false, false]);
+    expect(added.map((entry) => entry.endpoint.epoch)).toEqual([2]);
+  });
+
+  it('wakes no saved key of the admission before for Reconnect when the next one is listed while the pass awaited', async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const b = machine('http://100.64.0.2:1', { connection: 'connecting' }, { coreId: 'b' });
+    const client = new WsClient({ url: b.id, token: '' });
+    const wake = vi.spyOn(client, 'wake').mockResolvedValue();
+    const connect = vi.fn(async () => undefined);
+    Object.assign(b.store, { client, connect });
+    // A machine nobody lists any more is let go first: the next admission of the member is listed during that wait.
+    const left = machine('http://10.0.0.9:1', { connection: 'closed' }, { coreId: 'z' });
+    const { stub, workspace: ws } = workspace([a, b, left]);
+    const remove = stub.remove.getMockImplementation()!;
+    stub.remove.mockImplementation(async (id: string, dropped?: boolean) => {
+      storeOf(a).group = group('a', [members[0]!, { ...members[1]!, epoch: 2 }]);
+      await remove(id, dropped);
+    });
+    const links = new GroupLinks(ws, { reach: async () => null, secure: () => false });
+    await links.reconcile({ coreId: 'b', reconnect: b.store });
+    await settle();
+    expect(stub.remove).toHaveBeenCalledWith(left.id, true);
+    expect([wake.mock.calls.length, connect.mock.calls.length]).toEqual([0, 0]);
   });
 
   it('keeps the wait of a refused ticket while one member lists the next admission and another still the one refused', async () => {

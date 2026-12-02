@@ -2,7 +2,7 @@ import { untrack } from 'svelte';
 import { groupRelayUrl, parseGroupRelayUrl, withoutTrailingSlashes, type Group, type GroupCore } from '@boite/contracts';
 import { WsClient, type SocketFactory } from './client';
 import { browserSocket } from './ws-client-utils';
-import { askGroup, FAST_PROBE_MS, firstReachable, holdsBack, offlineProbeDelay, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
+import { askGroup, FAST_PROBE_MS, firstReachable, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
 import { clearMemberDropped, DROPPED_HOLD_MS, DROPPED_STORAGE_KEY, droppedAt, isDropped, isMemberDropped, keepDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
 import { onLinkRecovered, onNetworkChange } from './network-change';
@@ -42,18 +42,14 @@ export { holdsBack, usableAddresses };
 /**
  * The machines of a group, connected without a pairing link each.
  *
- * A machine this client holds a key for says which group it is in. For every
- * other member, that machine is asked for a ticket, the member exchanges it for
- * a key of its own, and the key is kept like any pairing's: the member is then
+ * A machine this client holds a key for says which group it is in. For every other member, that machine is asked for
+ * a ticket, the member exchanges it for a key of its own, and the key is kept like any pairing's: the member is then
  * reached directly, whether or not the machine that vouched is on.
  *
- * Who is in a group is read off the machines this client was paired with by
- * hand, the one it opened on included: they are what it trusts to begin with.
- * A machine the group brought vouches for nothing and lists nothing here, or a
- * removed one, still connected and still listing itself and its friends, would
- * keep them all in place. Such a machine goes when one of those hand-paired
- * machines, in the same group, no longer lists it. A machine paired by hand is
- * never touched.
+ * Who is in a group is read off the machines this client was paired with by hand, the one it opened on included: they
+ * are what it trusts to begin with. A machine the group brought vouches for nothing and lists nothing here, or a
+ * removed one, still connected and still listing itself and its friends, would keep them all in place. Such a machine
+ * goes when one of those hand-paired machines, in the same group, no longer lists it. One paired by hand, never.
  */
 export class GroupLinks {
   /** Per core id, for the machines of the group this client is not connected to. */
@@ -108,12 +104,10 @@ export class GroupLinks {
   }
 
   /**
-   * At start, before a key the group brought over plain HTTP is sent anywhere:
-   * the machines paired by hand are asked, each on a socket made for the
-   * question, what their group lists. A key for an address its machine no
-   * longer gives, or for a machine the group dropped, is forgotten unsent, and
-   * `reconcile` reaches that machine anew. With nobody of that group
-   * answering, the machine that vouched being off, the key is used as it was left.
+   * At start, before a key the group brought over plain HTTP is sent anywhere: the machines paired by hand are asked,
+   * each on a socket made for the question, what their group lists. A key for an address its machine no longer gives,
+   * or for a machine the group dropped, is forgotten unsent, and `reconcile` reaches that machine anew. With nobody
+   * of that group answering, the machine that vouched being off, the key is used as it was left.
    */
   async vet(held: StoredEnvironment[], anchors: Endpoint[]): Promise<StoredEnvironment[]> {
     if (held.length === 0) return [];
@@ -164,6 +158,8 @@ export class GroupLinks {
    */
   reconnectProbing(store: Machine['store']): boolean {
     const machine = this.workspace.machines.find((entry) => entry.store === store);
+    // A saved key of an admission that ended: never woken, the pass lets it go and reaches the member's next admission.
+    if (machine !== undefined && this.superseded(machine)) { this.retry(machine.coreId!); return true; }
     const coreId = machine === undefined ? undefined : GroupLinks.coreOf(machine);
     const looking = coreId !== undefined && (this.#unreached.has(coreId) || this.#probing.has(coreId));
     if (machine === undefined || coreId === undefined || !looking && !this.#running.has(coreId)) return false;
@@ -173,6 +169,12 @@ export class GroupLinks {
     this.#wakeOffline(coreId, 'coalesce');
     void this.reconcile({ coreId, reconnect: store });
     return true;
+  }
+
+  /** A saved key out of reach whose admission ended (`readmitted`): nothing wakes it (Reconnect, `Workspace.resumeMachines`), the next pass lets it go. */
+  superseded(machine: Machine): boolean {
+    return machine.coreId !== undefined && machine.groupId !== undefined && machine.epoch !== undefined
+      && machine.store.connection !== 'ready' && readmitted(this.#anchors(machine.groupId), machine.coreId, machine.epoch);
   }
 
   /** The groups that speak for a saved route to a member, and whether a drop mark or one of their rosters refuses it. */
@@ -539,7 +541,7 @@ export class GroupLinks {
     // unwritten, any mark (as `reconcile` reads a saved machine). A machine paired by hand has only the roster's.
     const marked = (epoch?: number): boolean => isDropped(machine.id, epoch) || isMemberDropped(groupId, core.coreId, epoch);
     if (groupId === undefined || !this.workspace.machines.includes(machine) || machine.id !== machine.store.endpointUrl
-      || marked(core.epoch) || machine.coreId !== undefined && marked(machine.epoch)) return;
+      || marked(core.epoch) || machine.coreId !== undefined && marked(machine.epoch) || this.superseded(machine)) return;
     // Reconciliation can yield before getting here. Recheck the current rosters before sending credentials.
     const routes = parseGroupRelayUrl(machine.id) === null ? this.#allowed(core.coreId, groupId)
       : this.#relays(core.coreId, groupId, this.#anchors(groupId));
@@ -654,17 +656,16 @@ export class GroupLinks {
       // Its key was taken away and nobody it could be vouched by is in that group any more: nothing left to reconnect with.
       const orphaned = machine.store.connection === 'closed' && !this.#holdsKey(machine)
         && !informed.some((other) => other !== machine && other.coreId === undefined && other.store.group?.id === machine.groupId);
-      if (!delisted && !orphaned) continue;
+      // Also one out of reach with a key of an admission that ended since: it opens nothing now, and goes unmarked.
+      if (!delisted && !orphaned && !this.superseded(machine)) continue;
       await this.#drop(machine, delisted);
     }
   }
 
   /**
-   * A machine this device's key opens that its group no longer lists: another
-   * machine the key opens, in that group, has the last word, as for a machine
-   * the group brought. Nothing is marked: the key itself opens nothing there
-   * once that machine heard of its own removal, and a machine let back in is
-   * listed again.
+   * A machine this device's key opens that its group no longer lists: another machine the key opens, in that group,
+   * has the last word, as for a machine the group brought. Nothing is marked: the key itself opens nothing there once
+   * that machine heard of its own removal, and a machine let back in is listed again.
    */
   async #pruneSigned(anchors: readonly Machine[]): Promise<void> {
     const signed = anchors.filter((other) => signsFor(other.id) !== undefined && other.store.group != null);
@@ -743,10 +744,9 @@ export class GroupLinks {
   }
 
   #forgetIfAdmissionEnded(coreId: string): void {
-    const { groupId, epoch } = this.#admitted.get(coreId) ?? {}, witnesses = groupId === undefined ? [] : this.#anchors(groupId);
+    const { groupId, epoch } = this.#admitted.get(coreId) ?? {};
     if (groupId === undefined || epoch === undefined) return;
-    if ((witnesses.length > 0 && witnesses.every((anchor) => anchor.store.group!.cores.some((listed) => listed.coreId === coreId && listed.epoch > epoch)))
-      || (isMemberDropped(groupId, coreId, epoch) && !this.#outlived(memberDroppedAt(groupId, coreId)))) this.#forget(coreId);
+    if (readmitted(this.#anchors(groupId), coreId, epoch) || (isMemberDropped(groupId, coreId, epoch) && !this.#outlived(memberDroppedAt(groupId, coreId)))) this.#forget(coreId);
   }
 
   #cancelWake(coreId: string): void {
@@ -845,7 +845,7 @@ export class GroupLinks {
       const { ticket } = await client.call('group.ticket', relay === null ? { coreId, url } : { coreId });
       // Asked again now that the ticket is here: the next line sends it.
       if (!this.#stillOpen(url, relay !== null, core, groupId)) { moved = true; return; }
-      if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true)) {
+      if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true, () => !readmitted(this.#anchors(groupId), coreId, core.epoch))) {
         state = null;
         settled = true;
         // A direct route found for a machine a member carried: the carried one goes once the direct one is in, never before.

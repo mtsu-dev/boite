@@ -458,7 +458,8 @@ export class Workspace {
    * names: a failure writes no error under the add form, and a machine that
    * was only tried is not left in the list.
    */
-  async add(endpoint: Endpoint, label?: string, quiet = false): Promise<boolean> {
+  /** `acceptTicketSession`: for a ticket, asked as the hello hands the key, whether the admission it was issued for still stands (`Connection.attachEndpoint`). */
+  async add(endpoint: Endpoint, label?: string, quiet = false, acceptTicketSession?: () => boolean): Promise<boolean> {
     const lifecycle = this.#lifecycle;
     const identity = endpointIdentity(endpoint);
     const fail = (message: string): false => {
@@ -496,7 +497,7 @@ export class Workspace {
     // reactive entry, or a card already drawn under the address keeps showing it.
     const machine = existing ?? this.machines.find((m) => m.store === target)!;
     // The primary pairing must survive reload before draft hydration finishes.
-    const connecting = target.connectEndpoint({ ...endpoint, url: id }, target === store);
+    const connecting = target.connectEndpoint({ ...endpoint, url: id }, target === store, ...(acceptTicketSession === undefined ? [] : [acceptTicketSession]));
     const client = target.client;
     await connecting;
     // A later add replaced this attempt's client: the outcome is that one's to report.
@@ -615,7 +616,8 @@ export class Workspace {
   resumeMachines(): void {
     for (const machine of this.machines) {
       const client = machine.store.client;
-      if (client instanceof WsClient) void client.wake().catch(() => undefined);
+      // Not a saved key of an admission that ended: the group's next pass lets it go instead.
+      if (client instanceof WsClient && !this.groups.superseded(machine)) void client.wake().catch(() => undefined);
     }
   }
 

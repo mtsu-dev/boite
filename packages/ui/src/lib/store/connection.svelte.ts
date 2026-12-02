@@ -145,10 +145,10 @@ export class Connection {
     await this.ctx.threads.unsubscribe();
   }
 
-  async connectEndpoint(endpoint: Endpoint, rememberActive = false): Promise<void> {
+  async connectEndpoint(endpoint: Endpoint, rememberActive = false, acceptTicketSession?: () => boolean): Promise<void> {
     const s = this.ctx.store;
     s.closeDeviceInvite();
-    this.attachEndpoint(endpoint, rememberActive);
+    this.attachEndpoint(endpoint, rememberActive, acceptTicketSession);
     const client = this.ctx.client;
     const generation = this.ctx.clientGeneration;
     // Only a handshake that never finished stops holding the caller. Once the
@@ -307,7 +307,8 @@ export class Connection {
     this.ctx.off.push(off);
   }
 
-  attachEndpoint(endpoint: Endpoint, rememberActive = true): void {
+  /** `acceptTicketSession`: a ticket's key is kept only while the admission it was issued for stands (`Workspace.add`). */
+  attachEndpoint(endpoint: Endpoint, rememberActive = true, acceptTicketSession?: () => boolean): void {
     const url = endpoint.url;
     const repairing = this.pairingRequired && this.endpointUrl === url;
     this.ctx.store.machineId = endpoint.local ? 'local' : url;
@@ -357,8 +358,8 @@ export class Connection {
       onSession: (session) => {
         key = session.token;
         if (this.ctx.client !== client) return;
-        // The group dropped this machine while its ticket was being exchanged: the key is refused, and the connection ends there.
-        if (endpoint.grant === undefined && droppedSince(url, began, endpoint)) return false;
+        // The group dropped this machine, or let it in again, while its ticket was being exchanged: the key is refused, and the connection ends there.
+        if (endpoint.grant === undefined && (droppedSince(url, began, endpoint) || (endpoint.ticket !== undefined && acceptTicketSession?.() === false))) return false;
         // A ticket leaves the machine the group's; a grant makes it the owner's.
         if (rememberActive) storeEndpoint({ url, token: session.token, paired: true, ...(endpoint.grant === undefined ? { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch } : {}) });
         this.environments = rememberSession(endpoint, session.token);
