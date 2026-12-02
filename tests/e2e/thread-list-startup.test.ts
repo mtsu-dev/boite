@@ -70,6 +70,9 @@ test.each([false, true])('a returning window draws its list and conversation bef
     if (phone) await page.click(active);
     await page.waitFor(`document.querySelector('${message}')`, 3000);
     expect(await page.evaluate(ready)).not.toBe(true);
+    expect(await page.evaluate(`document.querySelector('[data-testid="composer-input"]').placeholder`)).toBe('Connecting');
+    expect(await page.evaluate(`document.querySelector('[data-testid="composer-picker"]').textContent.trim()`)).toBe('Model');
+    expect(await page.evaluate(`document.querySelector('[data-testid="composer-picker"]').disabled`)).toBe(true);
     // While the app first connects, a row takes no line it would lose at hello.
     if (!phone) await page.evaluate(`window.heldHeights = ${rowHeights(false)}`);
 
@@ -88,6 +91,7 @@ test.each([false, true])('a returning window draws its list and conversation bef
     await page.evaluate('window.releaseHello()');
     await page.waitFor(ready);
     await page.waitFor(`document.querySelector('[data-testid="thread-title"]')?.textContent.includes('Updated conversation')`);
+    await page.waitFor(`document.querySelector('[data-testid="composer-picker"]:not(:disabled)')?.textContent.includes('Echo')`);
     if (phone) await toMobileList(page);
     await page.waitFor(`${row}?.textContent.includes('Updated conversation')`);
     expect(await page.evaluate(`window.cachedRow === ${row}`)).toBe(true);

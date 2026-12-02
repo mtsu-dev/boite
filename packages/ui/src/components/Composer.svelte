@@ -20,6 +20,7 @@
   import { isLoading, unresolvedAssetId } from '../lib/draft-attachments';
   import { focusInitial, focusWithin } from '../lib/focus';
   import { touchScreen } from '../lib/device';
+  import { machineAway } from '../lib/machine-away';
   import { noteTyping, pickOption, repliesOf, replyTarget, sendAnswer } from '../lib/question-reply.svelte';
   import { emptyBox, returnPrompt, sendNowAction, sentPrompts, type ComposerState, type SentPrompt } from '../lib/composer-queue';
   import { rankItems, type PaletteItem } from '../lib/palette';
@@ -138,14 +139,13 @@
     }
   });
   /**
-   * A thread whose machine dropped still takes prompts: they wait in its queue on the device and go out
-   * once the machine is back. The core starts a draft's conversation from its queue; an
-   * incognito draft is never kept on the device, so it waits for the machine.
+   * A thread whose machine dropped still takes prompts: they wait in its queue on the device and go out once the machine
+   * is back. The core starts a draft's conversation from its queue; an incognito draft is never kept, so it waits for it.
    */
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
-  /** Out of reach past its first hello: the notice over the box says so once, with Reconnect. */
-  let away = $derived(offline && !!thread && (store.connection === 'closed' || store.booted || store.offlineCopyNotice));
+  let away = $derived(offline && !!thread && (machineAway(store) || store.offlineCopyNotice));
   let copy = $derived(offline && store.offlineCopy); // No hello yet: a saved copy shows, possibly stale; nothing sends, not even queued.
+  let connecting = $derived(offline && !!thread && store.startupListPainted && !away);
   let machineLabel = $derived.by(() => { const found = workspace.machines.find((machine) => machine.store === store); return found ? machineName(found) : strings.machines.local; });
   /**
    * A question waiting for a written answer makes the box its free field: Send
@@ -210,7 +210,7 @@
 
   // What Send does to the question at the top of the box (composerPlaceholder's `answer`) or to a waiting permission.
   let answer = $derived(reply ? (reply.options.length ? 'options' as const : 'text' as const) : docked && docked.threadId === thread?.id && !docked.async && store.busy ? 'after' as const : null);
-  let placeholder = $derived(composerPlaceholder({ replying: !!thread && store.busy, answer, permission: !reply ? permission : null, bot, offline, away, copy, accountGone, onThread: !!thread, machine: machineLabel, provider: provider?.name ?? null }));
+  let placeholder = $derived(connecting ? strings.machines.adding : composerPlaceholder({ replying: !!thread && store.busy, answer, permission: !reply ? permission : null, bot, offline, away, copy, accountGone, onThread: !!thread, machine: machineLabel, provider: provider?.name ?? null }));
 
   // -- the slash menu -----------------------------------------------------------
   // `/` on an empty box, then the word being typed: nothing else opens it, and a
