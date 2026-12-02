@@ -774,7 +774,13 @@ export class Connection {
       this.#threadList = kept ? { client, generation, cursor: answer.cursor! } : null;
       if (!kept) this.#listDrops += 1;
       this.threadListIssue = null;
-      this.#caughtUp.listed();
+      // Rows a newer read owns (a press) are still the held ones until it lands them; given up, the list is read again.
+      if (!threadRead.leftRows) this.#caughtUp.listed();
+      else void threadRead.leftRows.then(complete => {
+        if (!current()) return;
+        if (complete) this.#caughtUp.listed();
+        else void this.#loadThreads(client, generation, epoch, null);
+      });
       const read = reopened && s.openThread?.unread === false ? s.threads.find(t => t.id === s.openThread?.id) : undefined;
       if (read) read.unread = false;
       const listed = new Set(s.threads.map(t => s.threadKey(t.id)));

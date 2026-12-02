@@ -125,3 +125,32 @@ test('a press read before the link dropped on a machine out of sight is not what
   expect(reads.filter(id => id === 't-descriptors').length).toBe(before + 1);
   expect(store.openThread?.id).toBe('t-descriptors');
 });
+
+test('a press given up during a reconnect list read does not leave its row from before the gap: the list is read again before the store is caught up', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  const call = client.call.bind(client);
+  let answerList: (() => void) | null = null;
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: unknown) => {
+    const answer = call(method as never, params as never);
+    if ((method === 'threads.list' || method === 'threads.listChanges') && answerList === null) {
+      return new Promise(resolve => { answerList = () => resolve(answer); });
+    }
+    return answer;
+  }) as typeof client.call);
+  client.drop();
+  // The row changes while this socket is down: only the reconnect's list can say so.
+  await client.elsewhere('threads.pin', { threadId: 't-descriptors', pinned: true });
+  await client.restore();
+  await vi.waitFor(() => expect(answerList).not.toBeNull());
+  // A press on that row while the list is read owns the row, then is given up before any click.
+  const giveUp = store.preload('t-descriptors');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  answerList!();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  giveUp();
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  expect(store.threads.find(t => t.id === 't-descriptors')?.pinned).toBe(true);
+});
