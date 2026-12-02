@@ -350,8 +350,9 @@ export class AgentStore {
       // Letters it wrote to threads it no longer looks after go nowhere.
       this.core.coordination.residentRevoked(thread.id);
     }
-    if (saved.status === 'archived') this.core.agentRuntime.forget(saved.id);
-    if (previous.status !== saved.status) this.resident.enforce();
+    // What runs in memory waits for the write: inside a transaction (`ContactBotHome.commit`), a failed commit leaves it as it was.
+    if (saved.status === 'archived') this.core.bus.whenCommitted(() => this.core.agentRuntime.forget(saved.id));
+    if (previous.status !== saved.status) this.core.bus.whenCommitted(() => this.resident.enforce());
     if (previous.status !== saved.status || JSON.stringify(previous.projectIds ?? []) !== JSON.stringify(saved.projectIds ?? [])) {
       this.core.bus.whenCommitted(() => this.triggers.syncWatches(saved.id));
     }

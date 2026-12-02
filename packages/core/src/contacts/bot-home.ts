@@ -18,9 +18,12 @@
  * spare is archived (`retire`): by the owner from its menu, or by this core
  * once its last contact link went to the host and its thread is idle. Before
  * it goes, every contact it serves is handed to the host and the asks still
- * waiting for it are offered there (`host-asks.ts`); a contact that cannot
- * move keeps it. With no Mochis role, a copy goes only while another member
- * holds a live one and this core holds no contact and no request.
+ * waiting for it are offered there (`host-asks.ts`), its own threads' from
+ * here and other members' by their member (`reoffer`); a contact or an ask
+ * that cannot move keeps it. With no Mochis role, a copy goes only while
+ * another member holds a live one and this core holds no contact and no
+ * request. Once archived, it stays away while the member that runs the
+ * group's stays in the group (`away`).
  */
 import type { AgentProfile, CoordinationPeer } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -28,6 +31,8 @@ import { messageOf, refused } from '../errors.ts';
 import { contactsBot } from './bot.ts';
 import { contactsOff, contactsRefusal } from './switch.ts';
 
+/** `<group id> <member core id>`: this core's copy was put away while that member runs the group's Contacts bot. */
+const AWAY = 'contacts:bot-away';
 /** The member whose Contacts bot is on its way to this Bots host. */
 const COMING = 'contacts:bot-coming';
 /** A move that failed is sent again this long after, or at the next forced sweep. */
@@ -52,6 +57,8 @@ export class ContactBotHome {
   #spare: string | null = null;
   /** A spare being put away, by the owner or by `tidy`. */
   #retiring: Promise<unknown> | null = null;
+  /** The thread of a spare `tidy` found at work: its end sweeps again. */
+  #idleWait: string | null = null;
   #job: Promise<void> | null = null;
   #next = 0;
   #closed = false;
@@ -62,6 +69,14 @@ export class ContactBotHome {
     this.#core = core;
     this.#resweep = resweep;
     this.#handAll = handAll;
+    // A spare left at work by `tidy`: its thread's end sweeps again.
+    core.bus.onAny((name, payload) => {
+      if (name !== 'thread.updated' || this.#idleWait === null || this.#closed) return;
+      const thread = payload as { id?: string };
+      if (thread.id !== this.#idleWait || core.threads.isBusy(thread.id)) return;
+      this.#idleWait = null;
+      this.#resweep();
+    });
   }
 
   #revision(): number { return this.#core.group.roster?.botsHomeRev ?? 0; }
@@ -115,34 +130,121 @@ export class ContactBotHome {
   tidy(host: CoordinationPeer, holding: boolean): void {
     const bot = contactsBot(this.#core);
     if (bot === null || holding || this.#retiring !== null || this.#closed) return;
-    if (this.#spare !== `${host.coreId}:${this.#revision()}` || this.#core.threads.isBusy(bot.threadId)) return;
+    if (this.#spare !== `${host.coreId}:${this.#revision()}`) return;
+    // At work now: the sweep comes again once its thread is idle, since no timer runs without a contact.
+    if (this.#core.threads.isBusy(bot.threadId)) { this.#idleWait = bot.threadId; return; }
     const agent = this.#core.workforce.records.find('profile', bot.agentId);
     if (agent === null) return;
     const { id, revision, createdAt: _createdAt, updatedAt: _updatedAt, ...value } = agent;
-    void this.#core.workforce.builtins.archive({ id, expectedRevision: revision, value: { ...value, status: 'archived' } })
+    void this.#core.workforce.builtins.archive({ id, expectedRevision: revision, value: { ...value, status: 'archived' } }, true)
       .then(() => this.#core.log('info', `contacts: ${host.name} runs the group's Contacts mochi; ${agent.name} here was archived`, { source: 'contacts' }))
       .catch(error => { if (!this.#closed) this.#core.log('info', `contacts: ${agent.name} stays here for now (${messageOf(error)})`, { source: 'contacts' }); });
   }
 
   /**
-   * Before `agent`, this core's live Contacts bot, is archived: refuses while
-   * it is the group's live one, else hands its contacts to the Mochis host
-   * and refuses while one stays here. The asks waiting for it go to the host
-   * once it is archived (`retired`).
+   * Archives `agent`, this core's live Contacts bot, with `save`: refuses
+   * while it is the group's live one, else hands its contacts to the Mochis
+   * host and refuses while one stays here. Every check runs again right
+   * before the write, since the role, the contacts and the asks may change
+   * while it waits. The asks waiting for it go to the host after (`retired`).
+   * `auto` is `tidy`, which never cuts a turn.
    */
-  async retire(agent: AgentProfile): Promise<void> {
+  retire(agent: AgentProfile, auto: boolean, save: () => AgentProfile): Promise<AgentProfile> {
     if (this.#retiring !== null) stays(`${agent.name} is being put away already; wait for it`);
-    const job = this.#retire(agent);
+    const job = this.#retire(agent, auto, save);
+    // Until the write, this core answers `holds` with no bot: two members never put away each other's last one.
     this.#retiring = job.catch(() => {}).finally(() => { this.#retiring = null; });
     return job;
   }
 
-  async #retire(agent: AgentProfile): Promise<void> {
+  async #retire(agent: AgentProfile, auto: boolean, save: () => AgentProfile): Promise<AgentProfile> {
+    const self = this.#core.coordination.card().coreId;
+    const group = this.#core.group.roster?.id ?? null;
+    const home = this.#core.group.roleOf('botsHome');
+    const revision = this.#revision();
+    const only = `${agent.name} is the group's Contacts mochi`;
+    if (group === null) stays(`${only}: this machine is in no group`);
+    if (home === self) stays(`${only} on its Mochis machine; pause or reset it`);
+    let runners: string[];
+    if (home === null) runners = await this.#alone(agent, only);
+    else {
+      await this.#handOff(agent, home);
+      await this.#reoffer();
+      runners = [home];
+    }
+    // Nothing changed while it waited: the same group and role, a member that runs one still in it, the same bot, nothing new held or asked here.
+    if (this.#core.group.roster?.id !== group || this.#core.group.roleOf('botsHome') !== home || this.#revision() !== revision) stays(`the group or its Mochis machine changed while ${agent.name} was being put away; try again`);
+    const runner = runners.find(coreId => this.#core.group.peers().some(peer => peer.coreId === coreId));
+    if (runner === undefined) stays(`the machine that runs the group's Contacts mochi left the group while ${agent.name} was being put away; it stays`);
+    const bot = contactsBot(this.#core);
+    if (bot?.agentId !== agent.id) stays(`${agent.name} is no longer this machine's Contacts mochi`);
+    if (auto && this.#core.threads.isBusy(bot!.threadId)) { this.#idleWait = bot!.threadId; stays(`${agent.name} is at work; it goes once its turn ended`); }
+    this.#othersWait(agent);
+    if (home === null) this.#idle(agent);
+    else this.#left(agent, home);
+    return this.#commit(save, `${group} ${runner}`);
+  }
+
+  /**
+   * The archive and what follows it, at once: the mark that keeps the copy
+   * away (`away`), the asks of this core's threads that waited for it, set to
+   * go to the host, the profile and its thread. All or none is written.
+   */
+  #commit(save: () => AgentProfile, away: string): AgentProfile {
+    const self = this.#core.coordination.card().coreId;
+    let moved = 0;
+    // One SQLite transaction: a stop or a failed write anywhere in it, the thread's archive included, leaves none of it.
+    const saved = this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => {
+      this.#core.journal.setSetting(AWAY, away);
+      const requests = this.#core.contacts.requests.list();
+      if (this.#core.group.roleOf('botsHome') !== null) {
+        for (const request of requests) {
+          if (request.direction !== 'out' || request.status !== 'pending' || request.stage !== 'bot' || request.coreId !== '' || request.pendingHost !== undefined || request.from.coreId !== self) continue;
+          Object.assign(request, { stage: 'host', pendingHost: {} });
+          moved += 1;
+        }
+      }
+      if (moved > 0) this.#core.contacts.requests.save(requests);
+      return save();
+    })());
+    if (moved > 0) {
+      this.#core.contacts.changed();
+      this.#core.contacts.arm();
+      this.#core.contacts.hostAsks.retry();
+    }
+    return saved;
+  }
+
+  /**
+   * `agents.builtin.ensure` with this core's copy archived: the name of the
+   * member that runs the group's Contacts bot instead, so the copy stays away.
+   * The mark `commit` left holds while that member stays in the same group,
+   * reachable or not; without one, a member that answers it runs one counts.
+   */
+  async away(): Promise<string | null> {
+    const roster = this.#core.group.roster;
     const self = this.#core.coordination.card().coreId;
     const home = this.#core.group.roleOf('botsHome');
-    const only = `${agent.name} is the group's Contacts mochi`;
-    if (home === self) stays(`${only} on its Mochis machine; pause or reset it`);
-    if (home === null) return this.#alone(agent, only);
+    const peers = this.#core.group.peers();
+    const mark = (this.#core.journal.getSetting(AWAY) as string | undefined)?.split(' ');
+    if (roster !== null && home !== self && mark?.[0] === roster.id) {
+      const runner = peers.find(peer => peer.coreId === (home ?? mark[1]));
+      if (runner) return runner.name;
+    }
+    if (roster !== null && home !== self) {
+      const asked = peers.filter(peer => home === null || peer.coreId === home);
+      const answers = await Promise.all(asked.map(peer => this.#core.coordination.request(peer, 'contact.hand', { action: 'holds' })
+        .then(answer => (answer as { bot?: unknown } | null)?.bot === true ? peer.name : null, () => null)));
+      const runner = answers.find(name => name !== null);
+      if (runner) return runner;
+    }
+    // Brought back: the mark is over.
+    if (mark !== undefined) this.#core.journal.deleteSetting(AWAY);
+    return null;
+  }
+
+  /** With a Mochis role: the host must run its own, then every contact here is handed to it. */
+  async #handOff(agent: AgentProfile, home: string): Promise<void> {
     const host = this.#core.group.peers().find(peer => peer.coreId === home);
     if (!host) stays(`the group's Mochis machine is not listed here yet; try again in a moment`);
     let holds: boolean;
@@ -154,43 +256,96 @@ export class ContactBotHome {
     this.#ready = key;
     this.#spare = key;
     await this.#handAll(HAND_MS);
+  }
+
+  /** A contact still here keeps the copy, with the reason its hand failed. */
+  #left(agent: AgentProfile, home: string): void {
     const left = this.#core.contacts.list();
-    if (left.length > 0) {
-      const why = left.map(contact => { const stuck = this.#core.contacts.groupLink.stuck(contact.coreId); return stuck ? `${contact.name} (${stuck})` : contact.name; });
-      stays(`${agent.name} still serves ${why.join(', ')}, which did not move to ${host!.name} yet; it stays until they do`);
-    }
+    if (left.length === 0) return;
+    const host = this.#core.group.peers().find(peer => peer.coreId === home)?.name ?? home;
+    const why = left.map(contact => { const stuck = this.#core.contacts.groupLink.stuck(contact.coreId); return stuck ? `${contact.name} (${stuck})` : contact.name; });
+    stays(`${agent.name} still serves ${why.join(', ')}, which did not move to ${host} yet; it stays until they do`);
   }
 
   /** With no Mochis role: a copy goes only while another member runs one, and nothing here needs this one. */
-  async #alone(agent: AgentProfile, only: string): Promise<void> {
-    const contacts = this.#core.contacts.list();
-    if (contacts.length > 0) stays(`${agent.name} serves ${contacts.map(contact => contact.name).join(', ')} here, and with no Mochis machine they stay on this machine; pause or reset it`);
-    if (this.#core.contacts.requests.list().some(request => request.status === 'pending')) stays(`requests still wait on ${agent.name}; let them end first`);
+  async #alone(agent: AgentProfile, only: string): Promise<string[]> {
+    this.#othersWait(agent);
+    this.#idle(agent);
+    // A member putting its own away answers no (`holds`), so two copies never both go.
     const answers = await Promise.all(this.#core.group.peers().map(peer => this.#core.coordination.request(peer, 'contact.hand', { action: 'holds' })
-      .then(answer => (answer as { bot?: unknown } | null)?.bot === true, () => false)));
-    if (!answers.some(Boolean)) stays(`${only}: no other machine of the group that answers runs one; pause or reset it`);
+      .then(answer => (answer as { bot?: unknown } | null)?.bot === true ? peer.coreId : null, () => null)));
+    const runners = answers.filter(coreId => coreId !== null);
+    if (runners.length === 0) stays(`${only}: no other machine of the group that answers runs one; pause or reset it`);
+    return runners;
   }
 
-  /** Once the spare is archived: the asks of this core's threads that waited for it go to the host's bot. */
-  retired(): void {
+  /**
+   * Asks another member filed here while this machine was the Mochis machine,
+   * still waiting for this bot to pick a contact: their member offers each
+   * again to the host under the same id (`contact.hand` `reoffer`), then it
+   * leaves here. One whose member does not take it back keeps the copy.
+   */
+  async #reoffer(): Promise<void> {
+    const self = this.#core.coordination.card().coreId;
     const home = this.#core.group.roleOf('botsHome');
-    if (home === null || contactsBot(this.#core) !== null) return;
+    const revision = this.#revision();
+    const peers = this.#core.group.peers();
+    const asks = this.#core.contacts.requests.list().filter(request => request.direction === 'out' && request.status === 'pending' && request.stage === 'bot' && request.coreId === '' && request.from.coreId !== self);
+    const taken = await Promise.all(asks.map(async request => {
+      const member = peers.find(peer => peer.coreId === request.from.coreId);
+      if (!member) return null;
+      try {
+        const answer = await this.#core.coordination.request(member, 'contact.hand', { action: 'reoffer', id: request.id });
+        return (answer as { ok?: unknown } | null)?.ok === true ? request.id : null;
+      } catch (error) {
+        this.#core.log('info', `contacts: ${member.name} did not take back ask ${request.id} (${messageOf(error)})`, { source: 'contacts' });
+        return null;
+      }
+    }));
+    const gone = new Set(taken.filter(id => id !== null));
+    // The role moved meanwhile, back here maybe: the member may offer its ask here again, so the copy stays until the next try.
+    if (gone.size === 0 || this.#core.group.roleOf('botsHome') !== home || this.#revision() !== revision) return;
     const requests = this.#core.contacts.requests.list();
-    let moved = 0;
-    for (const request of requests) {
-      if (request.direction !== 'out' || request.status !== 'pending' || request.stage !== 'bot' || request.coreId !== '' || request.pendingHost !== undefined) continue;
-      Object.assign(request, { stage: 'host', pendingHost: {} });
-      moved += 1;
-    }
-    if (moved === 0) return;
+    this.#core.contacts.requests.save(requests.filter(request => !(gone.has(request.id) && request.direction === 'out' && request.from.coreId !== self && request.stage === 'bot' && request.status === 'pending')));
+    this.#core.contacts.changed();
+  }
+
+  /** `contact.hand` `reoffer` from a member: an ask of a thread here it filed for its bot, which is being put away, goes again to the group's Mochis host. */
+  reoffered(peer: CoordinationPeer, id: string): { ok: true } {
+    const self = this.#core.coordination.card().coreId;
+    const home = this.#core.group.roleOf('botsHome');
+    // Here, the asker is still the Mochis machine, or none is: the ask stays with it.
+    if (home === null || home === self || home === peer.coreId) throw refused(`contact.hand: ${peer.name} is ${home === peer.coreId ? 'still' : 'not'} the group's Mochis machine here; the ask stays there`);
+    const requests = this.#core.contacts.requests.list();
+    const request = requests.find(entry => entry.id === id && entry.direction === 'out' && entry.from.coreId === self);
+    // Answered meanwhile, or never asked here: nothing waits on that member.
+    if (!request || request.status !== 'pending' || request.pendingHost !== undefined || request.coreId !== '') return { ok: true };
+    Object.assign(request, { stage: 'host', pendingHost: {}, contact: '' });
     this.#core.contacts.requests.save(requests);
     this.#core.contacts.changed();
     this.#core.contacts.arm();
     this.#core.contacts.hostAsks.retry();
+    this.#core.log('info', `contacts: ${peer.name} put its Contacts mochi away; ask ${id} goes to the group's Mochis machine`, { source: 'contacts' });
+    return { ok: true };
   }
 
-  /** `contact.hand` `holds`: whether this core runs a live Contacts bot, with nothing kept. */
-  holds(): { bot: boolean } { return { bot: contactsBot(this.#core) !== null }; }
+  /** With no Mochis role, contacts and asks stay on this machine: the copy stays while one is here. */
+  #idle(agent: AgentProfile): void {
+    const contacts = this.#core.contacts.list();
+    if (contacts.length > 0) stays(`${agent.name} serves ${contacts.map(contact => contact.name).join(', ')} here, and with no Mochis machine they stay on this machine; pause or reset it`);
+    if (this.#core.contacts.requests.list().some(request => request.status === 'pending')) stays(`requests still wait on ${agent.name}; let them end first`);
+  }
+
+  /** Asks another member filed here, from when this machine was the Mochis machine: their member cannot take them back, so the copy stays until they end. */
+  #othersWait(agent: AgentProfile): void {
+    const self = this.#core.coordination.card().coreId;
+    const members = new Set(this.#core.group.peers().map(peer => peer.coreId));
+    const waiting = this.#core.contacts.requests.list().filter(request => request.direction === 'out' && request.status === 'pending' && members.has(request.from.coreId) && request.from.coreId !== self);
+    if (waiting.length > 0) stays(`${waiting.length} ask${waiting.length === 1 ? '' : 's'} another machine of the group filed here still wait${waiting.length === 1 ? 's' : ''} on ${agent.name}; let them end first`);
+  }
+
+  /** `contact.hand` `holds`: whether this core runs a live Contacts bot it keeps, with nothing kept. */
+  holds(): { bot: boolean } { return { bot: contactsBot(this.#core) !== null && this.#retiring === null }; }
 
   // -- The Bots host.
 

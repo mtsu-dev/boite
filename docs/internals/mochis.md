@@ -1388,14 +1388,28 @@ its waiting asks to the Mochis machine ([contacts](contacts.md#group-to-group)),
 waiting up to 15 seconds for them; a contact that cannot follow yet (an older
 Boite, a hand that failed) keeps the spare, and the refusal names it with its
 reason. With no Mochis machine, a spare that still holds a contact or a waiting
-ask stays. Once archived, an ask a thread here left for it is offered to the
-Mochis machine (`ContactBotHome.retired`). Nothing makes a spare again:
-`agents.builtin.ensure` returns the live one before an archived one, the UI
-makes one only on the Mochis machine (`operatorHost`) and the core's own start
-on the host only (`ContactBotHome.hosting`). Setting cards still refuse the
-archive. A member whose Mochis machine runs its own also archives its spare by
-itself once its last contact moved there and its thread is idle
-(`ContactBotHome.tidy`, at the end of each sweep).
+ask stays, and a member putting its own away answers `holds` with no bot, so
+two owners archiving at once never remove both. An ask another member filed
+here while this machine was the Mochis machine, still waiting for this bot to
+pick a contact, goes back to that member, which offers it to the new Mochis
+machine under the same id (`contact.hand` `reoffer`); one its member does not
+take back keeps the copy, and so does a role change during that hand-back,
+while a member refuses it from the machine it still sees as the Mochis machine. Every check runs again right before the write, so a
+change of group or role, the runner leaving, a new ask or a turn started during
+the wait refuses the archive. The write is one SQLite transaction: the mark
+that keeps the copy away, the asks a thread here left for it set to go to the
+Mochis machine, the profile and its thread, all or none
+(`ContactBotHome.commit`). Nothing makes a spare again:
+`agents.builtin.ensure` returns the live one before an archived one, and
+refuses to bring an archived copy back while the member that runs the group's
+stays in the same group, reachable or not, or while the Mochis machine, or with
+no role another member, answers that it runs one (`ContactBotHome.away`); the
+UI makes one only on the Mochis machine (`operatorHost`) and the core's own
+start on the host only (`ContactBotHome.hosting`). Setting cards still refuse
+the archive. A member whose Mochis machine runs its own also archives its spare
+by itself once its last contact moved there (`ContactBotHome.tidy`, at the end
+of the sweep that follows the last hand); never during a turn: a spare at work
+goes when its thread is idle again.
 
 ## Migration
 

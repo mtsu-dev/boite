@@ -103,6 +103,7 @@ import { applyPolicy, policyGate } from './fake-client/policy';
 import { seedSuggestion } from './fake-client/prompt-suggestions';
 
 export type { FakeClientOptions } from './fake-client/context';
+export { spareBots } from './fake-client/spare-bots';
 
 /**
  * What the core's chunk frames would have told `onProgress` about `result`:

@@ -408,7 +408,9 @@ sequenceDiagram
    requests, which the host's mochi reads from then on, and once none is left
    and its thread is idle the member archives it (`ContactBotHome.tidy`). An ask
    a thread here left for it is then offered to the host like any ask of a
-   member without a mochi. The owner may archive it sooner from its menu, which
+   member without a mochi; an ask another member filed there while it was the
+   host goes back to that member, which offers it to the new host under the
+   same id (`contact.hand` `reoffer`). The owner may archive it sooner from its menu, which
    hands the contacts first and keeps it while one cannot follow
    ([built-in mochis](mochis.md#built-in-mochis)). If the member that
    announced its mochi leaves the group before the mochi arrived, the Mochis host

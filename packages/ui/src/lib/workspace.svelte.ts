@@ -250,7 +250,7 @@ export class Workspace {
 
   async #addFakeMachine(lifecycle: number): Promise<void> {
     const store = this.primary;
-    const { FakeClient } = await import('./fake-client');
+    const { FakeClient, spareBots } = await import('./fake-client');
     if (!this.#current(lifecycle)) return;
     const remote = new Store();
     remote.machineId = 'http://builder.test';
@@ -279,13 +279,7 @@ export class Workspace {
       await remote.client.call('group.join', { invite });
       await Promise.all([store.loadGroup(), remote.loadGroup()]);
     }
-    // `&spare=1`: each machine made its own Contacts mochi before the group picked this window's machine as its Mochis machine; Builder's is a spare.
-    if (params.get('spare') === '1' && store.client && remote.client) {
-      await Promise.all([store.client.call('agents.builtin.ensure', { kind: 'contacts' }), remote.client.call('agents.builtin.ensure', { kind: 'contacts' })]);
-      const group = await store.client.call('group.get', {});
-      if (group?.self) await store.client.call('group.botsHome', { coreId: group.self });
-      await Promise.all([store.loadGroup(), remote.loadGroup()]);
-    }
+    if (params.get('spare') === '1') await spareBots(store, remote);
     // `&remote=1` gives the open conversation a subagent on this machine; `&remote=away` then closes this machine's connection.
     const subagent = params.get('remote');
     if ((subagent === '1' || subagent === 'away') && store.client && remote.client) {

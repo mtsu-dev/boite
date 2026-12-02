@@ -142,10 +142,10 @@ export class ContactGroupLink {
   }
 
   /** Before this core's Contacts bot is archived: refused while it is the group's live one, else its contacts go to the Mochis host first (`bot-home.ts`). */
-  retireBot(agent: AgentProfile): Promise<void> { return this.#bot.retire(agent); }
+  retireBot(agent: AgentProfile, auto: boolean, save: () => AgentProfile): Promise<AgentProfile> { return this.#bot.retire(agent, auto, save); }
 
-  /** The Contacts bot here was archived: the asks that waited for it go to the Mochis host. */
-  botRetired(): void { this.#bot.retired(); }
+  /** The member that runs the group's Contacts bot while this core's own copy is archived, or null when it may come back (`bot-home.ts`). */
+  botElsewhere(): Promise<string | null> { return this.#bot.away(); }
 
   /** A forced sweep, then every hand in flight ended, or `ms` went by. */
   async #handAll(ms: number): Promise<void> {
@@ -187,7 +187,11 @@ export class ContactGroupLink {
       });
       this.#pending.add(job);
       void job.catch(error => { if (!this.#closed) this.#core.log('info', `contacts: ${contact.name} stays here for now (${messageOf(error)})`, { source: 'contacts' }); })
-        .finally(() => this.#pending.delete(job));
+        .finally(() => {
+          this.#pending.delete(job);
+          // The last hand ended with nothing left here: sweep once more so a spare bot goes, as no timer runs without a contact.
+          if (this.#pending.size === 0 && this.#store.list().length === 0) queueMicrotask(() => this.sweep());
+        });
     }
     // A copy of the bot the host does not need goes once nothing here waits on it.
     this.#bot.tidy(host, this.#store.list().length > 0 || this.#busy.size > 0);
@@ -391,6 +395,7 @@ export class ContactGroupLink {
     if (action === 'forwarded') return this.forwardedHere(peer, payload);
     if (action === 'bot') return this.#bot.coming(peer);
     if (action === 'holds') return this.#bot.holds();
+    if (action === 'reoffer') return this.#bot.reoffered(peer, text((payload as { id?: unknown } | null)?.id, 'hand.id', 100));
     if (action === 'dial') return this.#take(peer, payload);
     if (action === 'cancel') return this.#cancel(peer, payload);
     // A Bots host asks before it dials a seat again: this member still holds the contact at the admission it handed.
@@ -400,7 +405,7 @@ export class ContactGroupLink {
       if (!Number.isSafeInteger(raw.admission)) throw invalidParams('hand.admission: expected the addedAt of the handed contact');
       return { handing: this.#store.find(coreId)?.addedAt === raw.admission };
     }
-    if (action !== 'hand') throw invalidParams('hand.action: expected hand, answer, forwarded, bot, holds, dial, cancel or pending');
+    if (action !== 'hand') throw invalidParams('hand.action: expected hand, answer, forwarded, bot, holds, reoffer, dial, cancel or pending');
     const self = this.#self();
     if (this.#core.group.roleOf('botsHome') !== self) throw refused('contact.hand: this machine is not the group\'s Mochis host');
     const raw = payload as { contact?: Partial<StoredContact>; requests?: unknown; relations?: unknown; seat?: { url?: unknown } | null };

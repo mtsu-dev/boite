@@ -132,7 +132,13 @@ export class BuiltinBots {
     const name = params.name === undefined ? undefined : text(params.name, 'name', 100);
     if (params.selection !== undefined) object(params.selection, 'selection');
     // Only a new bot takes this route, chosen once so the save runs on the account the read listed; one made before keeps its own.
-    if (this.#store.records.list('profile').some(agent => agent.builtin === kind)) return this.#ensure(kind, name, null);
+    const made = this.#store.records.list('profile').filter(agent => agent.builtin === kind);
+    // This machine's copy was put away while another member runs the group's: it stays away.
+    if (kind === 'contacts' && made.length > 0 && this.live(kind) === null && this.#core.group.roster !== null) {
+      const elsewhere = await this.#core.contacts.groupLink.botElsewhere();
+      if (elsewhere !== null) throw refused(`agents.builtin.ensure: ${elsewhere} runs the group's Contacts mochi; the copy here stays archived`, { field: 'kind', expected: `a machine of the group with no Contacts mochi elsewhere` });
+    }
+    if (made.length > 0) return this.#ensure(kind, name, null);
     const selection = params.selection ?? this.#defaultSelection(kind);
     await this.#readModels(selection);
     return this.#ensure(kind, name, selection);
@@ -171,15 +177,12 @@ export class BuiltinBots {
    * (`contacts/bot-home.ts`); the asks that waited for it go there after. The
    * last one of a kind keeps Reset.
    */
-  async archive(params: AgentSave<AgentProfile>): Promise<AgentProfile> {
+  async archive(params: AgentSave<AgentProfile>, auto = false): Promise<AgentProfile> {
     const agent = this.#store.records.get('profile', text(params.id, 'id', 160));
     // Alone, a machine's built-in bot is its only one: reset, never put away.
     if (agent.builtin !== 'contacts' || agent.status === 'archived' || this.#core.group.roster === null) throw refused(builtinSettingRefusal(agent, 'status', 'archived') ?? `agents.profile.save: ${agent.name} is no live built-in mochi`, { field: 'status', expected: ['active', 'paused'] });
-    // Called at once, so the bot's home knows it is being put away before anything waits.
-    await this.#core.contacts.groupLink.retireBot(agent);
-    const saved = this.#store.saveProfile(params, undefined, true);
-    this.#core.contacts.groupLink.botRetired();
-    return saved;
+    // The write runs inside the bot's home's checks, so nothing changes between the last one and the save.
+    return this.#core.contacts.groupLink.retireBot(agent, auto, () => this.#store.saveProfile(params, undefined, true));
   }
 
   /**
