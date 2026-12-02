@@ -9,7 +9,7 @@ import { invalidParams, refused } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
 import { catalogIdentity } from './catalog-identity.ts';
 import { candidatePrograms, pendingCommandVersion, profileFor } from './resolve.ts';
-import { forgetSavedCatalog, readLegacyNativeList, releaseDropsOf, readNativeList, readSavedCatalog, saveCatalog, saveNativeList, savedCatalogContext } from './saved-catalogs.ts';
+import { catalogDropsOf, countCatalogDrop, forgetSavedCatalog, readLegacyNativeList, readNativeList, readSavedCatalog, saveCatalog, saveNativeList, savedCatalogContext } from './saved-catalogs.ts';
 
 /** The synthetic thread a probe process runs under, so the trace shows it like a login. */
 export function probeThreadId(providerId: ProviderId, accountId: AccountId): ThreadId {
@@ -204,6 +204,12 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     accountRevisions.set(accountId, accountRevision(accountId) + 1);
   };
   const pending = new Map<string, Promise<RpcResult<'providers.probe'>>>();
+  // Whether a read under way was outdated since it started: the core refuses it, so a request made since joins none.
+  const outdatedReads = new WeakMap<Promise<RpcResult<'providers.probe'>>, () => boolean>();
+  const joinable = (key: string) => {
+    const request = pending.get(key);
+    return request === undefined || outdatedReads.get(request)?.() === true ? undefined : request;
+  };
   /** When each account's list was last read, for an answer served from the cache. Dropped with the catalog. */
   const answered = new Map<string, number>();
   /** When each account's list is next read in the background, by this core's clock: an agent's `probedAt` may be its own. */
@@ -309,8 +315,9 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const provider = core.providers.require(providerId);
     const profile = profileFor(provider);
     if (profile !== undefined && core.providers.enabled(providerId)) {
-      // A read can pass the profile on to a candidate not read yet: that one is waited for too, once per program at most.
-      for (let left = candidatePrograms(profile), read = pendingCommandVersion(profile); read !== undefined && left > 0; left--, read = pendingCommandVersion(profile)) {
+      // A read can pass the profile on to a candidate not read yet, or find its program replaced while it ran:
+      // that read is waited for too, twice per program at most: one rewritten on every read never holds the probe for ever.
+      for (let left = 2 * candidatePrograms(profile), read = pendingCommandVersion(profile); read !== undefined && left > 0; left--, read = pendingCommandVersion(profile)) {
         await read.catch(() => undefined);
       }
       const account = core.journal.getAccount(accountId);
@@ -340,9 +347,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       throw invalidParams('model must be a non-empty string when given', { field: 'model', expected: 'a non-empty string' });
     }
     const lane = JSON.stringify([providerId, accountId]);
-    // A read an update from Boite outdated is refused: a request made since joins none of them and reads behind it.
-    const release = releaseDropsOf(core, providerId);
-    const keyOf = (forModel: string | null, kind: boolean | 'behind') => JSON.stringify([providerId, accountId, forModel, kind, release]);
+    const keyOf = (forModel: string | null, kind: boolean | 'behind') => JSON.stringify([providerId, accountId, forModel, kind]);
     const key = keyOf(model ?? null, behind ? 'behind' : refresh === true);
     const due = () => Date.now() >= (nextReadAt.get(lane) ?? 0) || changedSinceRead(providerId, accountId, lane);
     if (!refresh && model === undefined) {
@@ -350,15 +355,16 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       if (cached !== null) {
         // A stale list answers immediately while one background refresh reads the new one.
         // So does a list read under another program or configuration than stands now.
-        const refreshing = pending.has(keyOf(null, true)) || pending.has(keyOf(null, 'behind'));
+        const refreshing = joinable(keyOf(null, true)) !== undefined || joinable(keyOf(null, 'behind')) !== undefined;
         if (!refreshing && due()) void read({ providerId, accountId, refresh: true }, true).catch(() => undefined);
         return Promise.resolve(cached);
       }
     }
-    const existing = pending.get(key);
+    // A request made after a change waits behind the read that change outdated, in the account's lane, and reads again.
+    const existing = joinable(key);
     if (existing) return existing;
     // A refresh asked while a look's refresh waits or reads joins it, and makes sure it reads.
-    const behindRead = refresh && !behind && model === undefined ? pending.get(keyOf(null, 'behind')) : undefined;
+    const behindRead = refresh && !behind && model === undefined ? joinable(keyOf(null, 'behind')) : undefined;
     if (behindRead) {
       asked.add(lane);
       return behindRead;
@@ -407,15 +413,16 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // program or configuration is caught by its identity instead.
       let descriptor = descriptorAt(providerId);
       let proxyAt = proxyRevision;
-      // An update from Boite keeps the descriptor and may keep every stamp: a read started before it describes the old release.
-      let releaseAt = releaseDropsOf(core, providerId);
+      // A drop of this provider's lists, by an update from Boite or a switch turned off and on again, may leave every stamp as it was: a read started before it is outdated.
+      let dropsAt = catalogDropsOf(core, providerId);
       const sameSetup = () => sameDescriptor(descriptor, descriptorAt(providerId)) && core.providers.enabled(providerId)
         && proxyRevision === proxyAt && accountRevision(params.accountId) === startedAtAccount;
-      const isCurrent = () => releaseDropsOf(core, providerId) === releaseAt
+      const isCurrent = () => catalogDropsOf(core, providerId) === dropsAt
         && ((revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount) || sameSetup());
       const outdated = () => !isCurrent();
-      // What an outdated read left with the driver is the old release's: the read behind it in the lane starts the agent again.
-      const forgetReleased = () => { if (releaseDropsOf(core, providerId) !== releaseAt) discardProbes(protocol, providerId, accountId); };
+      outdatedReads.set(request, outdated);
+      // What an outdated read left with the driver describes a setup gone: the read behind it in the lane starts the agent again.
+      const forgetOutdated = () => { if (outdated()) discardProbes(protocol, providerId, accountId); };
       let identity: string | null = null;
       // A request for one model that reads the agent after a change, before it
       // or while it answered, reads its whole list: that read stands for the
@@ -437,7 +444,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
           startedAtAccount = accountRevision(params.accountId);
           descriptor = descriptorAt(providerId);
           proxyAt = proxyRevision;
-          releaseAt = releaseDropsOf(core, providerId);
+          dropsAt = catalogDropsOf(core, providerId);
         } else {
           if (outdated()) throw refused('the provider or account changed during discovery; refresh models');
           startedAtRevision = revision;
@@ -466,7 +473,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         }
       };
       return attempt(false).then(({ result, partial }) => {
-        if (!isCurrent()) { forgetReleased(); return result; }
+        if (!isCurrent()) { forgetOutdated(); return result; }
         const completePiList = protocol === 'pi' && !partial;
         // A request for one model after a change read the agent's whole list: it stands for the read a look would start.
         const readAfterChange = (heldForModel !== undefined || wholeList) && readModelsOf(protocol, providerId, accountId) !== null;
@@ -482,7 +489,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         }
         return result;
       }, (error) => {
-        forgetReleased();
+        forgetOutdated();
         if ((model === undefined || heldForModel !== undefined || wholeList) && isCurrent()) {
           nextReadAt.set(lane, Date.now() + RETRY_CATALOG_MS);
           failed.add(lane);
@@ -491,7 +498,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         throw error;
       });
     }).finally(() => {
-      pending.delete(key);
+      if (pending.get(key) === request) pending.delete(key);
       if (behind) asked.delete(lane);
     });
     pending.set(key, request);
@@ -534,6 +541,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       const dropped: ProviderId[] = [];
       for (const id of new Set([...announcedSetups.keys(), ...next.keys()])) {
         if (sameSetupAs(announcedSetups.get(id), next.get(id))) continue;
+        countCatalogDrop(core, id);
         forgetProbes({ providerId: id });
         forgetAnswered(undefined, id);
         dropped.push(id);

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
@@ -412,6 +412,30 @@ test.skipIf(windows)('a read that waits on two versions in turn records the prog
   expect(reads.get(account.id) ?? 0).toBe(before);
 }));
 
+test.skipIf(windows)('a program replaced while its version is read is waited for again, and the read starts the agent', () => withAgent(async ({ harness, client, dir, program, reads, ask, during }) => {
+  // Each release answers its version only once its gate opens, and marks that it was asked.
+  const release = (name: string) => `#!/bin/sh\ntouch '${join(dir, `${name}.asked`)}'\nwhile [ ! -f '${join(dir, `${name}.open`)}' ]; do sleep 0.02; done\necho 2.0.0\n`;
+  writeFileSync(program, release('old'));
+  profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }];
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Replaced while read' });
+  // What a real driver spawns: the program the profile resolves when the agent starts.
+  let started: unknown;
+  during(() => { started = resolveCommand(profileFor(harness.core.providers.require('echo'))!, false)?.executable ?? null; });
+  const answer = ask(account.id).catch(error => String(error));
+  await waitFor(() => existsSync(join(dir, 'old.asked')));
+  // An installer swaps the file in one rename while the old release still answers.
+  const swapped = join(dir, 'swapped');
+  writeFileSync(swapped, release('new'), { mode: 0o755 });
+  renameSync(swapped, program);
+  writeFileSync(join(dir, 'old.open'), '');
+  await waitFor(() => existsSync(join(dir, 'new.asked')));
+  await settle();
+  writeFileSync(join(dir, 'new.open'), '');
+  expect(await answer).toEqual(first);
+  expect(started).toBe(program);
+  expect(reads.get(account.id)).toBe(1);
+}));
+
 test.skipIf(windows)('a read that waits on the versions of one candidate found in two npm roots records the program that answers', () => withAgent(async ({ harness, client, dir, reads, ask }) => {
   // `{npmRoot}` stands for every global root: the first holds a release too old, the second the right one.
   const roots = [join(dir, 'npm-prefix', 'lib', 'node_modules'), join(dir, 'pnpm', 'global', '5', 'node_modules')];
@@ -781,15 +805,37 @@ test('a read under way when an update from Boite drops its lists is neither publ
   expect(readSavedCatalog(harness.core, 'echo', account.id)).toBeNull();
 }));
 
-test('a look asked once an update from Boite dropped the lists reads the new release, not the read it outdated', () => withAgent(async ({ harness, client, reads, ask, hold }) => {
+test('a read under way when its agent is switched off and on again is neither published nor saved', () => withAgent(async ({ harness, client, reads, ask, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Read across a switch' });
+  const published: ModelInfo[][] = [];
+  client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models); });
+  const open = hold();
+  const answer = ask(account.id).catch(error => String(error));
+  await waitFor(() => reads.get(account.id) === 1);
+  // The setup comes back as it was: the lists dropped meanwhile stay dropped.
+  await client.call('providers.setEnabled', { providerId: 'echo', enabled: false });
+  await client.call('providers.setEnabled', { providerId: 'echo', enabled: true });
+  open();
+  expect(await answer).toMatch(/changed during discovery/);
+  await settle();
+  expect(published).toEqual([]);
+  expect(readSavedCatalog(harness.core, 'echo', account.id)).toBeNull();
+  // The next look starts the agent again.
+  expect(await ask(account.id)).toEqual(second);
+}));
+
+test.each([['an update from Boite dropped the lists', 'update'], ['the account was renamed', 'rename']] as const)('a look asked once %s reads again, not joined to the read that outdated', (_how, change) => withAgent(async ({ harness, client, reads, ask, hold }) => {
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Look after an update' });
   const open = hold();
   const outdated = ask(account.id).catch(error => String(error));
   await waitFor(() => reads.get(account.id) === 1);
-  forgetReleaseCatalogs(harness.core, 'echo');
-  harness.core.bus.emit('providers.updated', harness.core.providers.list());
-  harness.core.bus.emit('providers.catalogsDropped', { providerIds: ['echo'] });
-  // A second client asks once it heard the drop, while the old read still runs.
+  if (change === 'rename') await client.call('accounts.rename', { accountId: account.id, label: 'Renamed meanwhile' });
+  else {
+    forgetReleaseCatalogs(harness.core, 'echo');
+    harness.core.bus.emit('providers.updated', harness.core.providers.list());
+    harness.core.bus.emit('providers.catalogsDropped', { providerIds: ['echo'] });
+  }
+  // A second client asks once it heard the change, while the old read still runs.
   const after = ask(account.id).catch(error => String(error));
   await settle();
   open();

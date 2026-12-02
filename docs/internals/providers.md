@@ -1355,10 +1355,15 @@ agent whose list stands. An update run from Boite leaves the descriptor as
 it was but drops the agent's lists itself: it sends the same event after its
 `providers.updated`, and the core forgets what that agent answered and the
 lists it saved, since the program keeps its path and the saved key would take
-the old release's list back. A read of that agent under way when the update
-dropped its lists is outdated: it is neither published nor saved, and what it
-left with the driver is forgotten. A look asked after the drop joins no such
-read: it waits behind it and starts the new release. A read or a draft's model check under way in a client
+the old release's list back. A read of an agent under way when its lists were
+dropped, by an update or by its switch turned off and on again, is outdated
+even when the setup came back as it was: it is neither published nor saved.
+Any read the core outdated, by such a drop, the account or the descriptors,
+leaves nothing with the driver, and a look asked after the change joins no such
+read: it waits behind it in the account's lane and starts the agent again.
+Before a read starts, it waits for a version read of the program under way,
+twice per program at most, so a program replaced while its version was read
+is read again rather than failing the request. A read or a draft's model check under way in a client
 is outdated only by a drop of its own provider or account, or a new
 connection; a look asked after such a drop joins no read under way from before
 it and asks the core again.

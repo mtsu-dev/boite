@@ -91,11 +91,21 @@ export function forgetSavedCatalog(core: Core, accountId: AccountId): void {
   core.journal.db.query('DELETE FROM settings WHERE key GLOB ?').run(`${PREFIX}*${JSON.stringify(accountId)}]`);
 }
 
-/** How many times a new release dropped each provider's lists, per core: a read started before the last one is outdated. */
-const releaseDrops = new WeakMap<Core, Map<ProviderId, number>>();
+/**
+ * How many times each provider's lists were dropped, per core: by a new
+ * release, or by a change of its descriptor, switch or policy. A read started
+ * before the last drop is outdated, even when the setup came back since.
+ */
+const catalogDrops = new WeakMap<Core, Map<ProviderId, number>>();
 
-export function releaseDropsOf(core: Core, providerId: ProviderId): number {
-  return releaseDrops.get(core)?.get(providerId) ?? 0;
+export function catalogDropsOf(core: Core, providerId: ProviderId): number {
+  return catalogDrops.get(core)?.get(providerId) ?? 0;
+}
+
+export function countCatalogDrop(core: Core, providerId: ProviderId): void {
+  let drops = catalogDrops.get(core);
+  if (drops === undefined) catalogDrops.set(core, drops = new Map());
+  drops.set(providerId, (drops.get(providerId) ?? 0) + 1);
 }
 
 /**
@@ -104,9 +114,7 @@ export function releaseDropsOf(core: Core, providerId: ProviderId): number {
  * keeps the program's path and the saved key would take the old list back.
  */
 export function forgetReleaseCatalogs(core: Core, providerId: ProviderId): void {
-  let drops = releaseDrops.get(core);
-  if (drops === undefined) releaseDrops.set(core, drops = new Map());
-  drops.set(providerId, (drops.get(providerId) ?? 0) + 1);
+  countCatalogDrop(core, providerId);
   forgetProbes({ providerId });
   // `[[]` is a literal `[` in a GLOB.
   const id = JSON.stringify(providerId).replace(/[[\]*?]/g, char => `[${char}]`);
