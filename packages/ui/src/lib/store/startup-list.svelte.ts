@@ -134,12 +134,13 @@ export class StartupListState {
     });
   }
 
-  previewLocal(endpoint: Endpoint, requested: string | null): void {
+  /** Settles once the copy painted, or found nothing to paint. */
+  previewLocal(endpoint: Endpoint, requested: string | null): Promise<void> {
     this.#watch(endpoint);
     const current = () => !this.#blocked && !this.#verified && this.ctx.client?.state !== 'ready' &&
       (this.#endpoint === endpoint || (this.painted && this.#endpoint?.local === true && this.#endpoint.token === endpoint.token));
     const navigation = this.ctx.threads.openGeneration;
-    void this.#counted(endpointScope(endpoint).then(scope => {
+    return this.#counted(endpointScope(endpoint).then(scope => {
       if (scope && current()) return this.#paintFrom(endpoint, scope, requested, navigation, current);
     })).catch(() => undefined);
   }

@@ -88,11 +88,10 @@ export class Connection {
   #composerSync: { client: Client; generation: number; promise: Promise<void> } | null = null;
   #readEpoch = 0;
   /**
-   * Where the last thread list applied here left this client: the next load
-   * on the same client, a reconnect, reads only what changed since. A new
-   * client or `detach` (a new generation) reads whole again, and so does the
-   * load after a list that left rows to newer reads: those may give them up,
-   * and are rare enough that a whole list costs less than following them.
+   * Where the last thread list applied here left this client: the next load on the same client, a reconnect, reads only
+   * what changed since. A new client or `detach` (a new generation) reads whole again, and so does the load after a list
+   * that left rows to newer reads: those may give them up, and are rare enough that a whole list costs less than
+   * following them.
    */
   #threadList: { client: Client; generation: number; cursor: ListCursor } | null = null;
   /** Moves each time a list keeps no cursor, so a list asked before then keeps none either. */
@@ -114,29 +113,26 @@ export class Connection {
   constructor(private readonly ctx: StoreContext) { this.startup = new StartupListState(ctx); }
 
   /**
-   * What this client may ask of the core. A paired device reaches the list in
-   * `packages/core/src/access.ts` and nothing else, so everything outside it
-   * comes off its screen rather than throwing under a finger. The `null` of a
-   * `hello` still in flight counts as the owner: the desktop must not blink its
-   * own controls away, and a phone showing one for a frame is the cheaper miss; before it, the saved copy's word.
+   * What this client may ask of the core. A paired device reaches the list in `packages/core/src/access.ts` and nothing
+   * else, so everything outside it comes off its screen rather than throwing under a finger. The `null` of a `hello`
+   * still in flight counts as the owner: the desktop must not blink its own controls away, and a phone showing one for a
+   * frame is the cheaper miss; before it, the saved copy's word.
    */
   get owner(): boolean {
     return (this.principal ?? this.startup.identity?.principal) !== 'session';
   }
 
   /**
-   * The Add a project form works here: always for the owner, and for a paired
-   * device once its core lets one browse and add (`deviceProjects`). An older
-   * core refuses a device, so the form stays off its screen there.
+   * The Add a project form works here: always for the owner, and for a paired device once its core lets one browse and
+   * add (`deviceProjects`). An older core refuses a device, so the form stays off its screen there.
    */
   get addsProjects(): boolean {
     return this.owner || this.core?.features?.deviceProjects === true;
   }
 
   /**
-   * The native folder dialog names a path on this computer, which is only a
-   * path the core can open when the core runs here too. A shell paired with a
-   * core on a server types the server's path instead.
+   * The native folder dialog names a path on this computer, which is only a path the core can open when the core runs
+   * here too. A shell paired with a core on a server types the server's path instead.
    */
   get pickerAvailable(): boolean {
     return desktopShell() && this.localCore;
@@ -155,8 +151,7 @@ export class Connection {
     this.attachEndpoint(endpoint, rememberActive, restoreList ? null : undefined);
     const client = this.ctx.client;
     const generation = this.ctx.clientGeneration;
-    // Only a handshake that never finished stops holding the caller. Once the
-    // machine said hello, a slow link still loading the lists is waited for.
+    // Only a handshake that never finished stops holding the caller: after hello, a slow link loading the lists is waited for.
     // The client is never closed here: it keeps trying, and its first ready clears the message.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<'late'>((resolve) => {
@@ -233,21 +228,27 @@ export class Connection {
         );
       } else {
         const generation = this.ctx.clientGeneration;
-        let drawn = null as Endpoint | null;
+        let drawing: Promise<Endpoint | null> = Promise.resolve(null);
         const endpoint = await resolveEndpoint(preferLocal, askToFollowLink, async () => {
-          let resolving = true;
-          void recordedShellEndpoint().then(recorded => {
-            if (!recorded || !resolving || generation !== this.ctx.clientGeneration) return;
-            this.endpointUrl = (drawn = recorded).url;
+          let live = false;
+          // Drawn before the start answers, or after it failed: never over a core that answered.
+          drawing = recordedShellEndpoint().then(async recorded => {
+            if (!recorded || live || generation !== this.ctx.clientGeneration) return null;
+            this.endpointUrl = recorded.url;
             this.localCore = true;
-            this.startup.previewLocal(recorded, requested);
-          });
-          try { return await fromTauri(); }
-          finally { resolving = false; }
+            await this.startup.previewLocal(recorded, requested);
+            return recorded;
+          }).catch(() => null);
+          const found = await fromTauri();
+          live = found !== null;
+          return found;
         });
         if (generation !== this.ctx.clientGeneration) return;
+        // No core, but its last address drew a saved copy, even after a start that failed at once: it stays
+        // read-only there, and Reconnect asks the shell again.
+        const drawn = endpoint ? null : await drawing;
+        if (generation !== this.ctx.clientGeneration) return;
         if (!endpoint) {
-          // No core, but its last address drew a saved copy: it stays read-only there, and Reconnect asks the shell again.
           if (drawn && this.startup.identity) this.attachEndpoint(drawn, true, requested);
           else this.startup.stop();
           this.connection = 'closed';
@@ -460,12 +461,10 @@ export class Connection {
   }
 
   /**
-   * The core this shell started, lost for `LOCAL_RECOVERY_MS`: the shell is
-   * asked for it again, which starts a new core when the old one exited (a
-   * crash, a kill), and the store follows it if it moved. A start that fails
-   * (a full disk, #596) is asked again, twice as late each time up to
-   * `LOCAL_RECOVERY_MAX_MS`, until a core answers. A client closed on
-   * purpose ("Stop this core") is not watched: that stop is meant to hold.
+   * The core this shell started, lost for `LOCAL_RECOVERY_MS`: the shell is asked for it again, which starts a new core
+   * when the old one exited (a crash, a kill), and the store follows it if it moved. A start that fails (a full disk,
+   * #596) is asked again, twice as late each time up to `LOCAL_RECOVERY_MAX_MS`, until a core answers. A client closed
+   * on purpose ("Stop this core") is not watched: that stop is meant to hold.
    */
   watchLocalCore(client: Client, state: ClientState): void {
     if (state !== 'connecting' || !this.localCore) {
@@ -583,9 +582,10 @@ export class Connection {
     const client = this.ctx.client;
     if (!client) return;
     const generation = this.ctx.clientGeneration;
-    // A closed client of the shell's own core: its core may be gone, and the
-    // shell starts another on this ask, maybe on a new port.
-    if (client.state === 'closed' && await this.#followLocalCore(client) !== 'same') return;
+    // A closed client of the shell's own core, or the unopened one a saved copy kept when it did not start (`boot`):
+    // its core may be gone, and the shell starts another on this ask, maybe on a new port.
+    const lost = client.state === 'closed' || client.state === 'idle' && this.connection === 'closed';
+    if (lost && await this.#followLocalCore(client) !== 'same') return;
     try {
       s.error = null;
       const core = await client.connect();

@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { Endpoint } from '../endpoint';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
@@ -12,8 +12,8 @@ vi.mock('../endpoint', async (original) => ({
   ...(await original<typeof import('../endpoint')>()),
   resolveEndpoint: async (_preferLocal: boolean, _approve: unknown, local: () => Promise<Endpoint | null>) => local(),
   recordedShellEndpoint: async () => shell.recorded,
-  // A start that gives up once the copy is on screen, as a core that exits does after a few seconds.
-  fromTauri: async () => { shell.asked += 1; await new Promise(resolve => setTimeout(resolve, 500)); return null; },
+  // A start that gives up at once, before the saved copy is even decrypted.
+  fromTauri: async () => { shell.asked += 1; return null; },
   shellEndpointError: () => 'the core exited'
 }));
 
@@ -56,9 +56,16 @@ test('the desktop app whose own core does not start keeps the saved copy read-on
   expect(store.threads.map(t => t.id)).toEqual([thread.id]);
   await store.open(thread.id);
   await vi.waitFor(() => expect(store.openThread?.messages.map(m => m.id)).toEqual(thread.messages.map(m => m.id)));
-  // Reconnect has a client to work on: while it cannot reach the old address, the recovery asks the shell for its core again.
+  // Reconnect has a client to work on, and asks the shell for its core before any socket to the old address.
   expect(store.client).not.toBeNull();
-  const asked = shell.asked;
-  void store.connect().catch(() => undefined);
-  await vi.waitFor(() => expect(shell.asked).toBeGreaterThan(asked), { timeout: 8000 });
-}, 15_000);
+  const asked = shell.asked, sockets: number[] = [];
+  const Socket = globalThis.WebSocket;
+  vi.stubGlobal('WebSocket', class extends Socket {
+    constructor(url: string | URL, protocols?: string | string[]) { super(url, protocols); sockets.push(shell.asked - asked); }
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  await store.connect().catch(() => undefined);
+  expect(shell.asked).toBe(asked + 1);
+  expect(sockets).toEqual([]);
+  expect(store.offlineCopy).toBe(true);
+});
