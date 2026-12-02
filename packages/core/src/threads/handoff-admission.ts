@@ -8,15 +8,20 @@ import type { ThreadStore } from '../threads.ts';
 import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
 import { LIMIT_RESUME_REQUEST, RESUME_TIMING, userPausedTeam } from './resume.ts';
 import type { StartTurnOptions, TurnInput } from './turn-origin.ts';
-import { userStopKey } from './turn-settlement.ts';
 
 /** How many restarts back an older continuation is followed to the quota resume it continues. */
 const ORIGIN_DEPTH = 16;
 
-/** `room`: undefined while the read runs, null when it found none. */
-interface RoomRead { key: string; room: { model?: string } | null | undefined }
-/** `allowed`: undefined while the parent is asked or away until the next ask, else its answer. */
+/** What the continuation runs on: the model the check confirmed, when it names one. */
+type Room = { model?: string };
+/** `allowed`: undefined while the parent is asked, else its answer. `key`: the parent's assignment and the Stops applied here it was asked for. */
 interface Confirmation { key: string; allowed: boolean | undefined }
+/**
+ * One cut's check: the room for a snapshot of its selection, account and
+ * route (`LimitResumes.snapshot`), undefined while it is read and null without
+ * any, then the parent's answer asked after it for the same snapshot.
+ */
+interface Check { snapshot: string; room: Room | null | undefined; confirmation?: Confirmation }
 
 /**
  * Whether a restart's continuation of a cut turn goes now: `start` with its
@@ -32,18 +37,24 @@ export type HandoffDecision =
  * handoff carries (`RestartHandoff.resume`) and for a subagent it cut
  * (`delegation/restart.ts`). Only a usage limit resume's, or a continuation of
  * one, meets the guards the planner's resume meets when it goes
- * (`ResumePlanner`): a team the user paused refuses it, and so does an
- * account gone or signed out, which no other account stands in for; a start
- * of the user's still preparing goes first; a parent on another machine
- * confirms it for its current assignment and Stops; and a selection other
- * than the one it ran must have room, read after that confirmation as a
- * switch reads it, before the continuation runs the model that check
- * confirmed, its history's images checked on it. Each guard is checked again
- * whenever the caller runs after a wait.
+ * (`ResumePlanner`): automatic resume turned off or a team the user paused
+ * refuses it, and so does an account gone or signed out, which no other
+ * account stands in for; a start of the user's still preparing goes first; a
+ * selection other than the one it ran must have room, read as a switch reads
+ * it; and a parent on another machine confirms it last, after that read, for
+ * its current assignment, Stops and selection. The read and that answer hold
+ * only while the selection, its account's readings and its route stay as they
+ * were (`LimitResumes.snapshot`), checked once the read landed and again once
+ * the answer did: otherwise both go, and the room is read and the parent
+ * asked again, the room of the selection the cut ran included. The
+ * continuation runs the model that check confirmed, its history's images
+ * checked on it. Each guard is checked again whenever the caller runs after a
+ * wait; a Stop committed here after the parent's answer still refuses it.
  */
 export class HandoffAdmission {
-  readonly #reads = new Map<TurnId, RoomRead>();
-  readonly #confirmations = new Map<TurnId, Confirmation>();
+  readonly #checks = new Map<TurnId, Check>();
+  /** Cuts on the selection they ran whose check went stale: their room is read, not taken from the cut. */
+  readonly #stale = new Set<TurnId>();
   readonly #core: Core;
   readonly #threads: ThreadStore;
 
@@ -54,8 +65,9 @@ export class HandoffAdmission {
   /** `build`: the continuation's input, built only when it may start. `wake`: runs the caller again once a wait ended. */
   decide(cut: Turn, thread: ThreadSummary, build: () => TurnInput, wake: () => void): HandoffDecision {
     // A Stop committed with its result policy (`stageChildStop`) decides, even when clearing the cut failed after it.
-    if (this.#core.journal.getSetting(userStopKey(cut.id)) === true) return this.#refuse(cut, 'the subagent was stopped');
+    if (this.#core.journal.stopRequested(cut.id)) return this.#refuse(cut, 'the subagent was stopped');
     if (!this.quotaOrigin(cut)) return { kind: 'start', input: build(), options: {} };
+    if (this.#core.settings.get().autoResumeLimitedThreads === false) return this.#refuse(cut, 'automatic resume was turned off');
     const paused = userPausedTeam(this.#core, thread.id);
     if (paused !== null) return this.#refuse(cut, paused);
     // Checked here, the start does not move the thread to another account (`followedAgent`), whose room nobody read.
@@ -63,16 +75,17 @@ export class HandoffAdmission {
     if (this.#core.composer.hasPendingSend(thread.id)) return this.#refuse(cut, 'the user sent a new prompt');
     // The user's prompt goes first if it is admitted. Refused, it leaves the continuation to go, asked and read again.
     if (this.#threads.resumes.awaitStart(thread.id, `handoff:${cut.id}`, wake)) {
-      this.#forget(cut);
+      this.#checks.delete(cut.id);
       return { kind: 'wait' };
     }
+    const room = this.#room(cut, thread, wake);
+    if (room === undefined) return { kind: 'wait' };
+    if (room === null) return this.#refuse(cut, LIMIT_SWITCH_NO_QUOTA);
+    // Asked last, for the check that read: a Stop or a change of the parent's during the read still refuses it.
     const link = this.#core.delegation.remote.parentOf(thread.id);
     const allowed = link === undefined ? true : this.#confirmed(cut, thread, link, wake);
     if (allowed === undefined) return { kind: 'wait' };
     if (!allowed) return this.#refuse(cut, PARENT_REFUSED_RESUME);
-    const room = this.#room(cut, thread, wake);
-    if (room === undefined) return { kind: 'wait' };
-    if (room === null) return this.#refuse(cut, LIMIT_SWITCH_NO_QUOTA);
     const input = build();
     // Refused before any receipt, as without room: the caller ends the cut turn the same way.
     try { this.#threads.resumes.historyImagesFit(room.model === undefined ? thread : { ...thread, model: room.model }, input.attachments ?? []); }
@@ -106,31 +119,33 @@ export class HandoffAdmission {
   }
 
   #forget(cut: Turn): void {
-    this.#reads.delete(cut.id);
-    this.#confirmations.delete(cut.id);
+    this.#checks.delete(cut.id);
+    this.#stale.delete(cut.id);
   }
 
   /**
    * The answer of a parent on another machine (`confirmQuotaResume`), asked
-   * for this child's assignment, the Stops applied here and the selection:
-   * undefined while it is asked, and while that parent is away until the
-   * planner's next step asks again. An answer given for another of them is
-   * asked again, and a room read taken before it is read again after it.
+   * once the room was read, for that check, this child's assignment and the
+   * Stops applied here: undefined while it is asked. An answer given for
+   * another assignment or Stops is asked again. A parent away drops the check,
+   * its room too: after `maxStepMs`, the room is read and the parent asked
+   * again, so no reading outlives its absence.
    */
   #confirmed(cut: Turn, thread: ThreadSummary, link: ParentLink, wake: () => void): boolean | undefined {
-    const key = JSON.stringify([link.coreId, link.parentId, link.requestId, appliedStop(link), thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0]);
-    const asked = this.#confirmations.get(cut.id);
-    if (asked?.key === key) return asked.allowed;
+    const check = this.#checks.get(cut.id)!;
+    const key = JSON.stringify([link.coreId, link.parentId, link.requestId, appliedStop(link)]);
+    if (check.confirmation?.key === key) return check.confirmation.allowed;
     const asking: Confirmation = { key, allowed: undefined };
-    this.#confirmations.set(cut.id, asking);
-    this.#reads.delete(cut.id);
-    const current = () => this.#confirmations.get(cut.id) === asking && !this.#core.stopping && !this.#core.journal.isClosed();
+    check.confirmation = asking;
+    const current = () => this.#checks.get(cut.id) === check && check.confirmation === asking && !this.#core.stopping && !this.#core.journal.isClosed();
     void confirmQuotaResume(this.#core, link, thread.id).then(allowed => {
       if (!current()) return;
       if (allowed !== null) { asking.allowed = allowed; wake(); return; }
       setTimeout(() => {
         if (!current()) return;
-        this.#confirmations.delete(cut.id);
+        const now = this.#core.journal.getThread(thread.id);
+        if (now === null || this.#threads.limitResumes.snapshot(now) !== check.snapshot) this.#stale.add(cut.id);
+        this.#checks.delete(cut.id);
         wake();
       }, RESUME_TIMING.limit.maxStepMs).unref?.();
     });
@@ -138,27 +153,29 @@ export class HandoffAdmission {
   }
 
   /**
-   * What the continuation runs on. On the selection the cut turn ran, the
-   * model its check confirmed. On another, what that one's check confirms
-   * (`LimitResumes.roomOn`): undefined while it reads, null without room. A
-   * read the selection changed under is read again.
+   * What the continuation runs on, for the current snapshot (`LimitResumes.snapshot`).
+   * On the selection the cut turn ran, the model its check confirmed. On
+   * another, what that one's check confirms (`LimitResumes.roomOn`): undefined
+   * while it reads, null without room. A check taken under another snapshot,
+   * the parent's answer with it, is dropped and the room read, even on the
+   * selection the cut ran: its account may have signed in again.
    */
-  #room(cut: Turn, thread: ThreadSummary, wake: () => void): { model?: string } | null | undefined {
+  #room(cut: Turn, thread: ThreadSummary, wake: () => void): Room | null | undefined {
+    const limits = this.#threads.limitResumes;
+    const snapshot = limits.snapshot(thread);
+    const check = this.#checks.get(cut.id);
+    if (check?.snapshot === snapshot) return check.room;
+    if (check !== undefined) this.#stale.add(cut.id);
     const execution = cut.execution!;
-    if (execution.providerId === thread.providerId && execution.accountId === thread.accountId && execution.model === thread.model) {
-      return execution.effectiveModel === undefined ? {} : { model: execution.effectiveModel };
+    if (!this.#stale.has(cut.id) && execution.providerId === thread.providerId && execution.accountId === thread.accountId && execution.model === thread.model) {
+      const room: Room = execution.effectiveModel === undefined ? {} : { model: execution.effectiveModel };
+      this.#checks.set(cut.id, { snapshot, room });
+      return room;
     }
-    const key = JSON.stringify([thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0]);
-    const read = this.#reads.get(cut.id);
-    if (read?.key === key) {
-      if (read.room === undefined) return undefined;
-      this.#reads.delete(cut.id);
-      return read.room;
-    }
-    const reading: RoomRead = { key, room: undefined };
-    this.#reads.set(cut.id, reading);
-    void this.#threads.limitResumes.roomOn(thread).catch(() => null).then(room => {
-      if (this.#reads.get(cut.id) !== reading || this.#core.stopping || this.#core.journal.isClosed()) return;
+    const reading: Check = { snapshot, room: undefined };
+    this.#checks.set(cut.id, reading);
+    void limits.roomOn(thread).catch(() => null).then(room => {
+      if (this.#checks.get(cut.id) !== reading || this.#core.stopping || this.#core.journal.isClosed()) return;
       reading.room = room;
       wake();
     });

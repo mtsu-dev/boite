@@ -4,14 +4,13 @@ import { plannedFileReference } from '../attachments.ts';
 import { historyHasImages, switchBackImages } from '../continuation.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { confirmQuotaResume, PARENT_REFUSED_RESUME } from '../delegation/quota-resume.ts';
-import type { ParentLink } from '../delegation/remote-wire.ts';
+import { appliedStop, type ParentLink } from '../delegation/remote-wire.ts';
 import { messageOf, refused } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
 import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
 import { withLoad } from './records.ts';
 import { CARRY_ON, RESUME_TEXT, type PlannedReason } from './resume-text.ts';
 import { imageInputModel, modelsFor } from './selection.ts';
-import { userStopKey } from './turn-settlement.ts';
 
 /**
  * Mutable so a test can shorten them. `limit`: how long after a window's reset
@@ -42,6 +41,15 @@ interface LimitSelection {
   effectiveModel?: string;
   sessionGeneration: number;
 }
+
+/**
+ * A plan's check as it goes out (`ResumePlanner.#fire`): the room read under
+ * `snapshot` (`LimitResumes.snapshot`), undefined until read and null without
+ * any, then the parent's answer for that snapshot and the assignment and Stops
+ * `confirmed` names. `read`: the room must be read, after a switch or since a
+ * check went stale; otherwise the plan runs the model it waited for.
+ */
+interface PlanCheck { snapshot: string; read: boolean; room?: { model?: string } | null; confirmed?: string }
 
 export interface Plan {
   reason: PlannedReason;
@@ -87,6 +95,8 @@ export class ResumePlanner {
   readonly #timers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
   readonly #confirming = new Map<ThreadId, Plan>();
   readonly #checkingQuota = new Map<ThreadId, Plan>();
+  /** Plans whose check went stale while their parent was away: the next step reads the room, on the selection they waited for too. */
+  readonly #stale = new Map<ThreadId, Plan>();
   /** Starts of a new turn still preparing the thread's folder or uploads, by thread. */
   readonly #starting = new Map<ThreadId, number>();
   /** What waits for such a start, by thread and key: a plan due meanwhile, a restart's continuation. Each runs once the last one ended, admitted or refused. */
@@ -397,11 +407,15 @@ export class ResumePlanner {
   }
 
   /**
-   * `room`: what the quota check confirmed, with the model it read when Codex
-   * runs its own (`LimitResumes.roomOn`); null when it found none, undefined
-   * before it ran. Either outcome goes through the same guards as the plan.
+   * `check`: the plan's quota read and its parent's answer so far
+   * (`PlanCheck`). Either outcome goes through the same guards as the plan.
+   * Both hold only under the snapshot they were taken for: compared here once
+   * the read landed and again once the parent answered, another one drops
+   * them, and the room is read, on the selection the plan waited for too,
+   * before the parent is asked again. A Stop committed here after that answer
+   * still refuses the plan (`#refusal`).
    */
-  #fire(threadId: ThreadId, expected?: Plan, stepped = false, confirmed = false, room?: { model?: string } | null): void {
+  #fire(threadId: ThreadId, expected?: Plan, stepped = false, check?: PlanCheck): void {
     if (this.#closed || this.#core.stopping || this.#core.journal.isClosed()) return;
     const record = this.#load();
     const entry = record[threadId];
@@ -423,23 +437,30 @@ export class ResumePlanner {
       void version.then(retry, retry);
       return;
     }
+    const snapshot = this.threads.limitResumes.snapshot(thread);
+    if (check !== undefined && check.snapshot !== snapshot) check = { snapshot, read: true };
+    check ??= { snapshot, read: plan.afterSwitch === true || this.#stale.get(threadId) === plan };
     // No room on the new selection, once nothing holds the plan back: a later switch may still resume it.
-    if (plan.afterSwitch && room === null) { this.cancel(threadId, LIMIT_SWITCH_NO_QUOTA, true); return; }
-    if (plan.afterSwitch && room === undefined) {
+    if (check.read && check.room === null) { this.cancel(threadId, LIMIT_SWITCH_NO_QUOTA, true); return; }
+    if (check.read && check.room === undefined) {
       if (this.#checkingQuota.get(threadId) !== plan) {
         this.#checkingQuota.set(threadId, plan);
-        void this.#checkQuota(thread, plan, confirmed);
+        void this.#checkQuota(thread, plan, check);
       }
       return;
     }
+    // Asked last, for this check: a Stop the parent filed during the read refuses it there.
     const link = plan.delegated ? this.#core.delegation.remote.parentOf(threadId) : undefined;
-    if (link && !confirmed) {
+    const assignment = link && JSON.stringify([link.coreId, link.parentId, link.requestId, appliedStop(link)]);
+    if (link && assignment !== check.confirmed) {
       if (this.#confirming.get(threadId) !== plan) {
         this.#confirming.set(threadId, plan);
-        void this.#confirm(threadId, plan, link);
+        void this.#confirm(threadId, plan, link, { ...check, confirmed: assignment });
       }
       return;
     }
+    const { room } = check;
+    this.#stale.delete(threadId);
     record[threadId] = { ...entry, plan: { ...plan, dispatching: true } };
     this.#save(record);
     let sent: TurnId | null = null;
@@ -501,33 +522,39 @@ export class ResumePlanner {
     });
   }
 
-  /** `confirmed`: the parent already accepted, so the reading taken now is the one admission relies on. */
-  async #checkQuota(thread: ThreadSummary, plan: Plan, confirmed: boolean): Promise<void> {
+  /** Reads the room under `check.snapshot`, taken just before: `#fire` compares it once the read landed. */
+  async #checkQuota(thread: ThreadSummary, plan: Plan, check: PlanCheck): Promise<void> {
     const { id } = thread;
     const room = await this.threads.limitResumes.roomOn(thread).catch(() => null);
     if (this.#checkingQuota.get(id) === plan) this.#checkingQuota.delete(id);
     if (this.#closed || this.#core.stopping || this.#load()[id]?.plan !== plan) return;
-    this.#fire(id, plan, false, confirmed, room);
+    this.#fire(id, plan, false, { ...check, room });
   }
 
-  async #confirm(threadId: ThreadId, plan: Plan, link: ParentLink): Promise<void> {
+  /**
+   * Asks the parent for `check.confirmed`, its assignment and Stops. An
+   * accepting answer goes back to `#fire`, which compares the snapshot and the
+   * assignment once more before anything starts. A parent away leaves no
+   * reading behind: the next step reads and asks again.
+   */
+  async #confirm(threadId: ThreadId, plan: Plan, link: ParentLink, check: PlanCheck): Promise<void> {
     const allowed = await confirmQuotaResume(this.#core, link, threadId);
     if (this.#confirming.get(threadId) === plan) this.#confirming.delete(threadId);
     if (this.#closed || this.#core.stopping || this.#load()[threadId]?.plan !== plan) return;
-    if (allowed === null) this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
-    else if (!allowed) this.cancel(threadId, PARENT_REFUSED_RESUME);
-    // A sign-in during the parent's answer may change whose quota the switch relies on: read it again.
-    else this.#fire(threadId, plan, false, true);
+    if (allowed === null) {
+      const thread = this.#core.journal.getThread(threadId);
+      if (thread === null || this.threads.limitResumes.snapshot(thread) !== check.snapshot) this.#stale.set(threadId, plan);
+      this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
+    } else if (!allowed) this.cancel(threadId, PARENT_REFUSED_RESUME);
+    else this.#fire(threadId, plan, false, check);
   }
 
   /** A replaced turn has a later result. A cancelled or refused resume leaves the failure as the result. */
   #settleChildLimit(threadId: ThreadId, plan: Plan): void {
     if (!plan.delegated) return;
     const turn = this.lastTurn(threadId);
-    if (turn?.id === plan.turnId && turn.status === 'error') {
-      this.#core.journal.deleteSetting(userStopKey(turn.id));
-      this.#core.delegation.quotaResumeEnded(turn);
-    }
+    // A Stop the turn holds stays its decision (`Journal.requestStop`).
+    if (turn?.id === plan.turnId && turn.status === 'error') this.#core.delegation.quotaResumeEnded(turn);
   }
 
   /** Why the plan must not go out now, or null. */
@@ -537,7 +564,7 @@ export class ResumePlanner {
     if (limit && this.#core.settings.get().autoResumeLimitedThreads === false) return 'automatic resume was turned off';
     if (thread.archived) return 'the thread was archived';
     if (plan.delegated) {
-      if (this.#core.journal.getSetting(userStopKey(plan.turnId)) === true) return 'the subagent was stopped';
+      if (this.#core.journal.stopRequested(plan.turnId)) return 'the subagent was stopped';
       if (!childMayRetry(this.#core, thread)) return 'the subagent team no longer accepts work';
     }
     if (this.threads.isBusy(threadId)) return 'the thread is busy';

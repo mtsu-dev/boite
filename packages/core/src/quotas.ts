@@ -233,6 +233,15 @@ export class QuotaStore {
     this.#cache.delete(accountId);
     this.#observations.delete(accountId);
   }
+  /**
+   * Which readings of this account are current, as counters only: every
+   * invalidation, one of the account (any update, a reconnect under the same
+   * identity included) and a dropped reading change it. A room read taken
+   * under another proves nothing (`LimitResumes.snapshot`).
+   */
+  generation(accountId: string): string {
+    return `${this.#generation}.${this.#accountGenerations.get(accountId) ?? 0}.${this.#epochs.get(accountId) ?? 0}`;
+  }
   /** Drops the readings of these accounts, for a login that now belongs to someone else. */
   forget(matches: (accountId: string) => boolean): void {
     // A read still in flight is dropped too: its account may be switched off before it lands.

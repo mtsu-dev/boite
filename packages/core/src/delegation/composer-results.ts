@@ -1,7 +1,6 @@
 import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { followUpEndKey, maintenanceTurn, pendingComposerFollowUp, pendingQuotaResume, taskTurn } from './completion.ts';
-import { userStopKey } from '../threads/turn-settlement.ts';
 import { RESTART_REQUEST, restartContinues } from './restart-cut.ts';
 import { sentBack } from '../workflows/follow-up.ts';
 
@@ -48,16 +47,16 @@ function unscheduledRestartTurn(core: Core, threadId: string): Turn | null {
   return row ? core.journal.getTurn(row.id) : null;
 }
 
-/** A Stop of a conversation commits on that continuation before any cleanup, as on a running turn; a subagent's commits through `stageChildStop`. */
-export function recordUnscheduledStop(core: Core, threadId: string): void {
-  const turn = unscheduledRestartTurn(core, threadId);
-  if (turn) core.threads.handoff.recordUserStop(turn.id);
+/** A Stop of a conversation commits on its target before any cleanup, as on a running turn; a subagent's commits through `stageChildStop`. */
+export function recordStopTarget(core: Core, threadId: string): void {
+  const target = stopTarget(core, threadId);
+  if (target !== undefined) core.threads.handoff.recordUserStop(target);
 }
 
 /** Settles that continuation once its Stop committed: no queue holds it, so no scheduler stop does. Its `turn.finished` delivers the result once. */
 export function stopUnscheduled(core: Core, threadId: string): boolean {
   const turn = unscheduledRestartTurn(core, threadId);
-  if (turn === null || core.journal.getSetting(userStopKey(turn.id)) !== true) return false;
+  if (turn === null || !core.journal.stopRequested(turn.id)) return false;
   core.threads.markQueuedStopped(turn.id);
   return true;
 }

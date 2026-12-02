@@ -87,6 +87,21 @@ export class LimitResumes {
   }
 
   /**
+   * What a room read (`roomOn`) and a parent's answer given after it stand
+   * for: the thread's selection, the generation of its account's readings
+   * (`QuotaStore.generation`, which a reconnect as the same login changes)
+   * and the route its provider is served by. Taken before the read and
+   * compared after it and after that answer (`HandoffAdmission`,
+   * `ResumePlanner`): another one means a fresh read and a fresh answer. Ids
+   * and counters only, no credential.
+   */
+  snapshot(thread: ThreadSummary): string {
+    const provider = this.core.providers.get(thread.providerId);
+    const served = provider ? activeSubscriptionProxy(this.core, provider)?.kind ?? null : null;
+    return JSON.stringify([thread.providerId, thread.accountId, thread.model, thread.selectionVersion ?? 0, this.core.quotas.generation(thread.accountId), served]);
+  }
+
+  /**
    * As `hasQuota`, null without room. Codex left to its own model gets the
    * model its configuration named as `model`: the resume must run that one,
    * since a saved session would keep the model it last ran.

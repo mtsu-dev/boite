@@ -7,7 +7,7 @@ import { requireAgent } from './agentless.ts';
 import { HANDOFF, type HandoffResult } from './handoff.ts';
 import { markQueued, settleStatus } from './lifecycle.ts';
 import { checkStoredEffort, checkStoredSpeed } from './selection.ts';
-import { announceFinished, finishProviderTurn, finishTurn, matchesProviderSession, userStopKey } from './turn-settlement.ts';
+import { announceFinished, finishProviderTurn, finishTurn, matchesProviderSession } from './turn-settlement.ts';
 import { addErrorPart, closeAsError, openTurnMessage } from './turn-error.ts';
 
 /** What a turn a dead core left behind says, once the next core has closed it. */
@@ -46,7 +46,7 @@ export class ThreadRecovery {
     const counts = { requeued: 0, held: 0, handedOver: 0, stopped: 0, failed: 0 };
     for (const turn of stuck) {
       const previous = turn.status;
-      if (this.#core.journal.getSetting(userStopKey(turn.id)) === true) {
+      if (this.#core.journal.stopRequested(turn.id)) {
         const result = handoff.stoppedResult(turn.id);
         this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => {
           handoff.forget(turn.threadId);

@@ -3,12 +3,14 @@ import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
+import { stageComposerResult } from './composer-results.ts';
 import { RESTART_CUT, RESTART_REQUEST, restartCuts, type RestartCut } from './restart-cut.ts';
 
 /** A stopped child has more work after the handoff, so its parent receives no final result. */
 export function carryChildTurn(core: Core, turn: Turn): boolean {
   const handoff = core.threads.handoff;
-  if (!handoff.active || composerOwnsFollowUp(turn)) return false;
+  // A turn the user stopped is final, even one whose handoff entry a failed write left behind.
+  if (!handoff.active || composerOwnsFollowUp(turn) || core.journal.stopRequested(turn.id)) return false;
   if (!handoff.carries(turn.id)) {
     // The handoff already carries a remote child's own turns without its parent's letters.
     const cut = restartCuts(core);
@@ -19,12 +21,15 @@ export function carryChildTurn(core: Core, turn: Turn): boolean {
 
 /** A child stopped for good: no restart continues its cut turn, from this core's handoff, the previous one's or a cut kept here. */
 export function endRestart(core: Core, childId: string): void {
-  core.threads.handoff.forget(childId);
-  const cut = restartCuts(core);
-  const rest = cut.filter(entry => entry.childId !== childId);
-  if (rest.length === cut.length) return;
-  if (rest.length) core.journal.setSetting(RESTART_CUT, rest);
-  else core.journal.deleteSetting(RESTART_CUT);
+  // The Stop committed first decides (`stageChildStop`, `RestartHandoff.forget`): a record left by a failed write continues nothing, and the Stop goes on to settle.
+  try {
+    core.threads.handoff.forget(childId);
+    const cut = restartCuts(core);
+    const rest = cut.filter(entry => entry.childId !== childId);
+    if (rest.length === cut.length) return;
+    if (rest.length) core.journal.setSetting(RESTART_CUT, rest);
+    else core.journal.deleteSetting(RESTART_CUT);
+  } catch (error) { core.log('warn', `subagent ${childId}: its restart records were not cleared: ${messageOf(error)}`); }
 }
 
 /**
@@ -46,7 +51,8 @@ export function dropRestartCuts(core: Core): string[] {
  * team. A cut quota resume goes through the same admission as a conversation's
  * (`RestartHandoff.admission`): until it decides, the cut stays recorded, and
  * a completed check wakes it. A quota continuation refused before admission
- * leaves the stop as the child's result. Returns how many went on.
+ * leaves the stop as the child's result, owed in the commit that clears its
+ * cut. Returns how many went on.
  */
 export function resumeRestartCuts(core: Core): number {
   const cut = restartCuts(core);
@@ -92,12 +98,19 @@ export function resumeRestartCuts(core: Core): number {
   // Cuts recorded meanwhile stay, beside those still waiting.
   const now = restartCuts(core);
   const kept = [...now.filter(entry => !cut.some(done => done.childId === entry.childId && done.turnId === entry.turnId)), ...waiting];
+  // A refused cut's result is owed in the commit that clears it, and sent once that landed: a failed write leaves the
+  // cut to decide again and sends nothing. A committed Stop owns its result policy already.
+  let committed = false;
   try {
-    if (kept.length) core.journal.setSetting(RESTART_CUT, kept);
-    else core.journal.deleteSetting(RESTART_CUT);
+    core.journal.db.transaction(() => {
+      for (const turn of ended) if (!core.journal.stopRequested(turn.id)) stageComposerResult(core, turn);
+      if (kept.length) core.journal.setSetting(RESTART_CUT, kept);
+      else core.journal.deleteSetting(RESTART_CUT);
+    })();
+    committed = true;
   } finally {
-    // Their results go even if clearing failed: a cut kept by mistake is refused again, and a result is sent once.
-    for (const turn of ended) core.delegation.quotaResumeEnded(turn);
+    // A stopped cut's result goes even then: no admission continues it.
+    for (const turn of ended) if (committed || core.journal.stopRequested(turn.id)) core.delegation.quotaResumeEnded(turn);
   }
   if (resumed > 0) core.log('info', `restart handoff: resumed ${resumed} subagents`);
   return resumed;

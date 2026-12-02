@@ -6,13 +6,14 @@ import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { waitForVersion } from '../providers/versions.ts';
 import type { ThreadStore } from '../threads.ts';
+import { stageComposerResult } from '../delegation/composer-results.ts';
 import { RESTART_REQUEST } from '../delegation/restart-cut.ts';
 import { HandoffAdmission } from './handoff-admission.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { composerOwnsFollowUp } from './stopped-input.ts';
 import type { TurnInput } from './turn-origin.ts';
 import { STOP_DEADLINE } from './turn-runner.ts';
-import { reportSettlementError, userStopKey, userStopResultKey } from './turn-settlement.ts';
+import { reportSettlementError, userStopResultKey } from './turn-settlement.ts';
 
 /**
  * `graceMs`: how long a running tool call may take to finish before its turn is
@@ -184,12 +185,16 @@ export class RestartHandoff {
     this.#queuedInputOutcomes.delete(turnId);
   }
 
-  /** Cancel the continuation while preserving a known result's session and accounting. */
+  /**
+   * Cancel the continuation while preserving a known result's session and
+   * accounting. The Stop is a decision on the turn's row (`Journal.requestStop`):
+   * no settlement, stale write or failed cleanup after it takes it back.
+   */
   recordUserStop(turnId: TurnId): void {
     const { journal } = this.#core;
     const outcome = this.#queuedInputOutcomes.get(turnId) ?? this.#entries?.get(turnId)?.queuedInput;
     journal.db.transaction(() => {
-      journal.setSetting(userStopKey(turnId), true);
+      journal.requestStop(turnId);
       if (outcome) journal.setSetting(userStopResultKey(turnId), outcome);
     })();
   }
@@ -199,7 +204,8 @@ export class RestartHandoff {
     const { journal } = this.#core;
     if (journal.isClosed() || (result.sessionId === undefined && result.usage === null)) return;
     try {
-      if (journal.getSetting(userStopKey(turn.id)) === true) journal.setSetting(userStopResultKey(turn.id), result);
+      // Until its settlement, which reads the result once: a Stop outlives it, and a later result is no one's.
+      if (journal.stopRequested(turn.id) && journal.getTurn(turn.id)?.finishedAt === null) journal.setSetting(userStopResultKey(turn.id), result);
     } catch (error) {
       reportSettlementError(this.#core, turn.threadId, turn.id, 'user stop result', error);
     }
@@ -221,8 +227,14 @@ export class RestartHandoff {
     }
   }
 
-  /** The user stopped the thread himself: that turn is his to send again. */
+  /**
+   * The user stopped the thread himself: that turn is his to send again. Its
+   * Stop commits first, so a record a failed write below leaves continues none.
+   */
   forget(threadId: ThreadId): boolean {
+    const dropped = [...this.#entries?.values() ?? []].filter(entry => entry.threadId === threadId).map(entry => entry.turnId);
+    for (const entry of this.#inherited?.turns ?? []) if (entry.threadId === threadId) dropped.push(entry.turnId, ...[this.#admitted(entry) ?? []].flat());
+    if (dropped.length > 0) this.#core.journal.db.transaction(() => { for (const turnId of new Set(dropped)) this.recordUserStop(turnId); })();
     let changed = false;
     for (const entry of this.#entries?.values() ?? []) {
       if (entry.threadId !== threadId) continue;
@@ -267,7 +279,7 @@ export class RestartHandoff {
     // A continuation a restart admitted (`resumeRestartCuts` for a subagent) whose dispatch then failed waits in no queue: it goes on as the same turn too.
     const scheduled = new Set([...state.running, ...state.queued].map(entry => entry.turnId));
     for (const turn of this.#core.journal.unfinishedTurns()) {
-      if (turn.status !== 'queued' || turn.queueHold || scheduled.has(turn.id) || this.#entries.has(turn.id) || this.#core.journal.getSetting(userStopKey(turn.id)) === true
+      if (turn.status !== 'queued' || turn.queueHold || scheduled.has(turn.id) || this.#entries.has(turn.id) || this.#core.journal.stopRequested(turn.id)
         || this.#core.journal.db.query('SELECT 1 FROM turn_requests WHERE thread_id = ? AND turn_id = ? AND instr(request_id, ?) = 1').get(turn.threadId, turn.id, RESTART_REQUEST) === null) continue;
       if (this.#handoffMode(turn.id, turn.threadId, 'queued') === 'resume') this.#entries.set(turn.id, { turnId: turn.id, threadId: turn.threadId, was: 'queued' });
     }
@@ -359,8 +371,13 @@ export class RestartHandoff {
           const decision = this.admission.decide(turn, thread, () => this.continuation(turn), () => this.resume());
           if (decision.kind === 'wait') continue;
           if (decision.kind === 'refuse') {
-            this.#consume(entry);
+            // A remote parent's child reports the stop as its result, once, as a cut here does (`resumeRestartCuts`).
+            // The result is owed in the commit that consumes the entry: a failed write leaves neither, and the entry to decide again.
+            // A committed Stop owns its result policy already.
+            const remote = this.#core.delegation.remote.parentOf(thread.id) !== undefined && !this.#core.journal.stopRequested(turn.id);
+            this.#consume(entry, remote ? () => stageComposerResult(this.#core, turn) : undefined);
             this.#threads.resumes.offer(turn, { kind: 'interrupted', detail: decision.reason });
+            if (remote) this.#core.delegation.quotaResumeEnded(turn);
             this.#core.log('info', `thread ${thread.id} was not resumed after the restart: ${decision.reason}`);
             continue;
           }
@@ -395,10 +412,25 @@ export class RestartHandoff {
     this.#saveInherited();
   }
 
-  #consume(entry: Entry): void {
-    if (!this.#inherited?.turns.includes(entry)) return;
-    this.#inherited.turns = this.#inherited.turns.filter(item => item !== entry);
-    this.#saveInherited();
+  /**
+   * Drops the entry, in one commit with `alongside`. A failed write commits
+   * neither and keeps the entry here too, as the journal still has it.
+   */
+  #consume(entry: Entry, alongside?: () => void): void {
+    const record = this.#inherited;
+    if (!record?.turns.includes(entry)) return;
+    const turns = record.turns;
+    record.turns = turns.filter(item => item !== entry);
+    try {
+      this.#core.journal.db.transaction(() => {
+        alongside?.();
+        this.#saveInherited();
+      })();
+    } catch (error) {
+      record.turns = turns;
+      this.#inherited ??= record;
+      throw error;
+    }
   }
 
   #saveInherited(): void {
@@ -515,7 +547,8 @@ export class RestartHandoff {
     const turn = this.#core.journal.getTurn(turnId);
     const thread: ThreadSummary | null = this.#core.journal.getThread(threadId);
     if (turn === null || thread === null || thread.archived) return null;
-    if (was === 'running' && this.#core.journal.getSetting(userStopKey(turnId)) === true) return null;
+    // A turn the user stopped goes on in neither mode, whatever a failed clearing left recorded.
+    if (this.#core.journal.stopRequested(turnId)) return null;
     const operation = turn.execution?.operation;
     if (thread.parentThreadId) {
       // A subagent's quota continuation admitted but still queued goes back in line as it is, not again; a workflow's or council's step stays theirs.

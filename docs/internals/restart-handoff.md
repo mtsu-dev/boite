@@ -27,9 +27,16 @@ then lets the next core continue that work. The journal owns the record;
 3. Exit after draining. Eligible queued turns remain queued in the journal.
 
 RPC stays open during the grace so tool calls to `boite` and permission answers
-can complete. An explicit user Stop cancels that thread's pending handoff. A
-recorded Stop still blocks recovery and dispatch if clearing the handoff fails.
-A turn that finishes or fails during the grace needs no continuation.
+can complete. An explicit user Stop cancels that thread's pending handoff. It
+is recorded on the turn it names, and on each turn the handoff drops, before
+the handoff is cleared. The journal keeps it on the turn's row
+(`turns.stop_requested`, never sent to clients): settlement and a later write
+of the turn leave it, and removing the turn removes it. A recorded Stop still
+blocks recovery, dispatch, either handoff mode, a cut of the turn and its
+continuation if clearing the handoff fails, on this core and every later one.
+Schema 55 moves the `turn-user-stop:<id>` settings of older journals there.
+A subagent's Stop still settles and reports its result when that clearing
+fails. A turn that finishes or fails during the grace needs no continuation.
 
 ## What the next core does
 
@@ -47,10 +54,23 @@ server listens, each eligible entry is handled separately:
 - A cut usage-limit resume keeps the model confirmed for its original selection.
   If the account, model or provider changed, the continuation checks the new
   selection's quota before admission. A new send takes precedence, a paused
-  team stays paused, and the continuation checks whether the selected model
-  can accept the images it needs to send. A missing or signed-out account
-  requires a new selection. A remote subagent also waits for its parent's
-  confirmation, which checks for pending Stops. While the continuation is
+  team stays paused, automatic resume turned off refuses it, and the
+  continuation checks whether the selected model can accept the images it needs
+  to send. A missing or signed-out account requires a new selection. A remote
+  subagent also waits for its parent's confirmation, asked last, after that
+  quota check and for the current selection, so a Stop filed during the check
+  still refuses it. The check and the parent's answer hold only while the
+  selection, its account's quota readings (a sign-in again as the same login
+  included) and its provider route stay as they were. That is compared once
+  the read lands and again once the parent answers. Otherwise both are
+  dropped, and the quota is read and the parent asked again, even on the
+  selection the turn ran. A parent that cannot be reached leaves no reading
+  behind: the next attempt reads again. A Stop committed here after the
+  parent's answer still refuses the continuation. A refused continuation of a
+  remote subagent reports the stopped turn to its parent once, as a local one
+  does. The owed result commits with the clearing of its handoff entry or cut,
+  in one write: a failed write owes nothing and leaves the cut to be decided
+  again, and the results recovery sends a committed one. While the continuation is
   being decided, the cut turn remains pending for the parent. A targeted Stop
   ends that wait and reports the stopped turn to the parent, including across
   machines. The Stop is recorded with the result policy before clearing the

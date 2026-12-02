@@ -34,7 +34,8 @@ export function pendingComposerFollowUp(core: Core, turn: Turn): boolean {
 
 /** The failed turn is a checkpoint while its quota plan is still due. */
 export function pendingQuotaResume(core: Core, turn: Turn): boolean {
-  if (turn.status !== 'error') return false;
+  // A Stop committed on it ends the wait even while cancelling its plan is still to come or failed.
+  if (turn.status !== 'error' || core.journal.stopRequested(turn.id)) return false;
   const plan = core.threads.resumes.entry(turn.threadId)?.plan;
   return plan?.delegated === true && plan.turnId === turn.id;
 }

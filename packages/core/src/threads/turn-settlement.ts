@@ -24,7 +24,6 @@ interface Completion { next: ThreadSummary | null; sameSession: boolean; threadO
 export type TurnClose = 'settled' | 'never-started' | 'crashed' | 'handed-over' | 'user-stop';
 
 /** Explicit Stop survives the gap between its acknowledgement and native settlement. */
-export function userStopKey(turnId: TurnId): string { return `turn-user-stop:${turnId}`; }
 export function userStopResultKey(turnId: TurnId): string { return `turn-user-stop-result:${turnId}`; }
 
 interface Finished { thread: ThreadSummary | null; owned: boolean; toolsClosed: number }
@@ -42,7 +41,7 @@ export function finishTurn(core: Core, finished: Turn, cause: TurnClose, patch?:
   const toolsClosed = finished.status !== 'done' ? closeTools(core, threadId, finished.id) : 0;
   const type = cause !== 'settled' && finished.status === 'stopped' ? 'turn.stopped' : 'turn.finished';
   core.journal.append({ type, threadId, version: 1, payload: finished }, () => core.journal.putTurn(finished));
-  core.journal.deleteSetting(userStopKey(finished.id));
+  // A Stop stays on the turn (`Journal.requestStop`): a handoff or a cut a failed write left continues none of it.
   if (finished.status === 'stopped' && finished.startedAt !== null) core.journal.deleteSetting(userStopResultKey(finished.id));
   // In the same transaction: the next turn knows whether the brain's instructions go again.
   brainContextEnded(core, finished);
@@ -180,7 +179,7 @@ export async function settleTurn(core: Core, state: Settlement): Promise<Complet
           return null;
         }
         // Stop can arrive after the driver has returned, even between persistence attempts.
-        if (core.journal.getSetting(userStopKey(running.id)) === true) {
+        if (core.journal.stopRequested(running.id)) {
           const error = state.result.status === 'stopped' ? state.result.error : undefined;
           state.result = {
             ...state.result,

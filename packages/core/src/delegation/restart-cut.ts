@@ -5,7 +5,6 @@
 import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
-import { userStopKey } from '../threads/turn-settlement.ts';
 
 /** Children a restart handoff cut, by the turn it cut: the next core sends each a continuation. */
 export const RESTART_CUT = 'delegation-restart-cut';
@@ -24,13 +23,14 @@ export function restartCuts(core: Core): RestartCut[] {
  */
 export function awaitingRestart(core: Core, turn: Turn): boolean {
   // A committed Stop decided already, even while a failed clearing leaves its record for the next wake or core.
-  return turn.status === 'stopped' && core.journal.getSetting(userStopKey(turn.id)) !== true
+  return turn.status === 'stopped' && !core.journal.stopRequested(turn.id)
     && restartCuts(core).some(cut => cut.childId === turn.threadId && cut.turnId === turn.id);
 }
 
 /** Whether a restart continues this cut turn: this core hands it on, or the next one has yet to continue it. */
 export function restartContinues(core: Core, turn: Turn): boolean {
-  if (composerOwnsFollowUp(turn)) return false;
+  // A committed Stop decided already, as for `awaitingRestart`.
+  if (composerOwnsFollowUp(turn) || core.journal.stopRequested(turn.id)) return false;
   const handoff = core.threads.handoff;
   if (handoff.carries(turn.id) || handoff.inheritedTurns().has(turn.id)) return true;
   return restartCuts(core).some(cut => cut.childId === turn.threadId && cut.turnId === turn.id);

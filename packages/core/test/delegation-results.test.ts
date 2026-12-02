@@ -693,7 +693,8 @@ test.each(['the child', 'the team'] as const)('a committed Stop of %s keeps the 
     await Bun.sleep(200);
     const letters = core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length;
     expect({ failed, cutPending, owedBefore: owed, receipt: core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, turns: core.journal.listTurns(agentId).length, owedAfter: hasComposerResult(core, cut.id), letters, cutAfter: core.journal.getSetting('delegation-restart-cut') ?? null })
-      .toEqual({ failed: true, cutPending: true, owedBefore: target === 'the child', receipt: false, turns: 2, owedAfter: false, letters: target === 'the child' ? 1 : 0, cutAfter: null });
+      // The child's Stop settles its result at once, its failed clearing contained: nothing stays owed for the quota read.
+      .toEqual({ failed: true, cutPending: true, owedBefore: false, receipt: false, turns: 2, owedAfter: false, letters: target === 'the child' ? 1 : 0, cutAfter: null });
   } finally {
     LIMIT_RESUME.marginMs = marginMs;
     LIMIT_RESUME.startDelayMs = startDelayMs;
@@ -776,10 +777,58 @@ test('a Stop and the quota wake both failing to clear a cut leak no rejection an
     await waitFor(() => failures === 2, 5_000).catch(() => undefined);
     await Bun.sleep(300);
     const waited = await client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 0 });
-    expect({ failures, unhandled: unhandled.length, marker: core.journal.getSetting(`turn-user-stop:${cut.id}`), receipt: core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, turns: core.journal.listTurns(agentId).length, owed: hasComposerResult(core, cut.id), letters: core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length, state: waited.state })
+    expect({ failures, unhandled: unhandled.length, marker: core.journal.stopRequested(cut.id), receipt: core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null, turns: core.journal.listTurns(agentId).length, owed: hasComposerResult(core, cut.id), letters: core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length, state: waited.state })
       .toEqual({ failures: 2, unhandled: 0, marker: true, receipt: false, turns: 2, owed: false, letters: 1, state: 'result_available' });
   } finally {
     process.off('unhandledRejection', onUnhandled);
+    LIMIT_RESUME.marginMs = marginMs;
+    LIMIT_RESUME.startDelayMs = startDelayMs;
+    quota.resolve(roomOn('none'));
+    reads?.mockRestore();
+    await recovered?.stop();
+    await s.stop();
+  }
+});
+
+// Before, a refused cut whose clearing failed sent its parent the stopped turn and stayed recorded: a later wake that found room continued it too.
+test('a delegated cut refused for no room whose clearing fails sends no result, and a later wake that finds room continues it', async () => {
+  const s = await setup();
+  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  const quota = Promise.withResolvers<AccountQuota>();
+  let reads: ReturnType<typeof spyOn> | undefined;
+  let recovered: Awaited<ReturnType<typeof startTestCore>> | undefined;
+  try {
+    const { agentId, cut } = await cutChildResume(s);
+    const seat = s.h.core.accounts.add({ providerId: 'echo', label: 'Other seat' });
+    await s.client.call('threads.update', { threadId: agentId, accountId: seat.id });
+    await closeSetup(s);
+    reads = spyOn(QuotaStore.prototype, 'readAccount').mockImplementation(() => quota.promise);
+    recovered = await startTestCore({ dataDir: s.h.dataDir });
+    const core = recovered.core;
+    await waitFor(() => reads!.mock.calls.length > 0, 5_000);
+    const clear = core.journal.deleteSetting.bind(core.journal);
+    let failed = 0;
+    core.journal.deleteSetting = ((key: string) => {
+      if (key === 'delegation-restart-cut') { failed++; throw new Error('injected cut clearing failure'); }
+      return clear(key);
+    }) as typeof core.journal.deleteSetting;
+    quota.resolve(roomOn(seat.id, 100));
+    await waitFor(() => failed > 0, 5_000).catch(() => undefined);
+    await Bun.sleep(300);
+    const letters = (of: typeof core) => of.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length;
+    const refused = { failed: failed > 0, letters: letters(core), owed: hasComposerResult(core, cut.id), cut: core.journal.getSetting('delegation-restart-cut') !== undefined };
+    core.journal.deleteSetting = clear;
+    // The next wake of the cuts, as another cut's read landing gives, reads room this time.
+    reads.mockImplementation(async () => roomOn(seat.id));
+    const first = s.pending.get(agentId);
+    core.delegation.resumeAfterRestart();
+    const receipt = () => core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null;
+    await waitFor(() => receipt() && s.pending.get(agentId) !== first, 5_000).catch(() => undefined);
+    await Bun.sleep(300);
+    expect({ refused, receipt: receipt(), dispatched: s.pending.get(agentId) !== first, letters: letters(core) })
+      .toEqual({ refused: { failed: true, letters: 0, owed: false, cut: true }, receipt: true, dispatched: true, letters: 0 });
+  } finally {
     LIMIT_RESUME.marginMs = marginMs;
     LIMIT_RESUME.startDelayMs = startDelayMs;
     quota.resolve(roomOn('none'));
