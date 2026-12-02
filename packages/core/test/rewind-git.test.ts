@@ -592,29 +592,54 @@ test('two stash entries on the same commit, one popped during the turn, keep wha
   expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 0, refused: 1, refusedPaths: ['app.ts'] } });
 });
 
-test('a stash list that fails at the start leaves a pop during the turn without a file rewind', async () => {
-  await writeFile(join(cwd, 'app.ts'), 'stashed');
-  gitIn(cwd, 'stash', 'push', '--quiet');
-  const procs = h.core.procs;
-  const spawn = procs.spawn;
-  let failing = true;
-  procs.spawn = ((scope, command, args, options) => {
-    if (failing && command === 'git' && args.includes('stash') && args.includes('list')) {
-      failing = false;
-      return spawn.call(procs, scope, command, [...args, '--no-such-option'], options);
+for (const always of [false, true]) {
+  test(`a stash list that fails at the start${always ? ' and at the end' : ''} leaves a pop during the turn without a file rewind`, async () => {
+    await writeFile(join(cwd, 'app.ts'), 'stashed');
+    gitIn(cwd, 'stash', 'push', '--quiet');
+    const procs = h.core.procs;
+    const spawn = procs.spawn;
+    let failing = true;
+    procs.spawn = ((scope, command, args, options) => {
+      if (failing && command === 'git' && args.includes('stash') && args.includes('list')) {
+        failing = always;
+        // A list that fails even with no stash left, which `stash list --bogus` would not.
+        return spawn.call(procs, scope, command, args.map(arg => arg === 'list' ? 'no-such-command' : arg), options);
+      }
+      return spawn.call(procs, scope, command, args, options);
+    }) as typeof spawn;
+    change = async () => {
+      gitIn(cwd, 'stash', 'pop', '--quiet');
+      await writeFile(join(cwd, 'notes.md'), 'agent');
+    };
+    let messageId: string;
+    try { messageId = await run('the stash list fails, then a pop'); } finally { procs.spawn = spawn; }
+    const rewound = await client.call('threads.rewind', { threadId, messageId });
+    expect(rewound.files?.status).toBe('unavailable');
+    expect(await read('app.ts')).toBe('stashed');
+  });
+}
+
+for (const [where, below] of [['on top of the other', true], ['where it was', false]] as const) {
+  test(`a stash entry popped and stored again ${where} keeps what the pop brought back`, async () => {
+    await writeFile(join(cwd, 'app.ts'), 'stashed');
+    gitIn(cwd, 'stash', 'push', '--quiet');
+    if (below) {
+      await writeFile(join(cwd, 'shared.ts'), 'other');
+      gitIn(cwd, 'stash', 'push', '--quiet');
     }
-    return spawn.call(procs, scope, command, args, options);
-  }) as typeof spawn;
-  change = async () => {
-    gitIn(cwd, 'stash', 'pop', '--quiet');
-    await writeFile(join(cwd, 'notes.md'), 'agent');
-  };
-  let messageId: string;
-  try { messageId = await run('the stash list fails, then a pop'); } finally { procs.spawn = spawn; }
-  const rewound = await client.call('threads.rewind', { threadId, messageId });
-  expect(rewound.files?.status).toBe('unavailable');
-  expect(await read('app.ts')).toBe('stashed');
-});
+    const entry = below ? 'stash@{1}' : 'stash@{0}';
+    const popped = gitIn(cwd, 'rev-parse', entry);
+    change = async () => {
+      gitIn(cwd, 'stash', 'pop', '--quiet', entry);
+      gitIn(cwd, 'stash', 'store', '--quiet', '-m', 'kept for later', popped);
+      await writeFile(join(cwd, 'notes.md'), 'agent');
+    };
+    const rewound = await client.call('threads.rewind', { threadId, messageId: await run('pop a stash, store it again') });
+    expect(await read('app.ts')).toBe('stashed');
+    expect(await exists('notes.md')).toBe(false);
+    expect(rewound.files).toEqual({ status: 'restored', count: 1, git: { kept: 0, refused: 1, refusedPaths: ['app.ts'] } });
+  });
+}
 
 for (const [many, moves] of [
   ['63 empty commits', () => { for (let index = 0; index < 63; index += 1) gitIn(cwd, 'commit', '--quiet', '--allow-empty', '-m', `empty ${index}`); }],

@@ -5,7 +5,7 @@ import type { Core } from '../core.ts';
 import type { FileView } from '../file-view.ts';
 import { messageOf, refused } from '../errors.ts';
 import { collectSharedBlobs, contains, diskView, gitScope, overlap, restoredView, restoreFiles, same, snapshot, workspaceRoot, type FileChange, type FileSnapshot, type SnapshotCache } from './checkpoint-files.ts';
-import { provenance, readHead, stashDropped, unstashed, type GitHead, type GitProvenance, type ReadHead } from './checkpoint-git.ts';
+import { provenance, readHead, StashUnreadable, stashDropped, unstashed, type GitHead, type GitProvenance, type ReadHead } from './checkpoint-git.ts';
 import { decodeManifest, encodeManifest, StoreMigration, trimFolder } from './checkpoint-store.ts';
 
 type FileResult = NonNullable<ThreadRewind['files']>;
@@ -160,9 +160,13 @@ export class CodeCheckpoints {
       await this.#trims.get(thread.id);
       // HEAD is read beside the snapshot: nothing moves it before the turn starts.
       // A Git that cannot answer here (a dubious owner, a broken HEAD) keeps the rewind it had before Git was read,
-      // unless the end reads a repository that the start could not see.
+      // unless the end reads a repository that the start could not see. A repository whose stash Git cannot list
+      // keeps none: a pop during the turn would go unseen whatever the end reads.
       const [head, before] = await Promise.all([
-        readHead(this.#core, gitScope(this.#core, thread.id), root).then(read => read ?? 'outside' as const, () => 'unknown' as const),
+        readHead(this.#core, gitScope(this.#core, thread.id), root).then(read => read ?? 'outside' as const, error => {
+          if (error instanceof StashUnreadable) throw error;
+          return 'unknown' as const;
+        }),
         this.#cachedSnapshot(thread.id, root, signal),
       ]);
       if (typeof head === 'string') active.start = head;

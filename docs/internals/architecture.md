@@ -335,9 +335,11 @@ sat ignored before the turn, and a rewind would delete it. So is a file that lef
 the listing but is still on disk, which the new rules hide. Each head also keeps
 the stash entries; a file that an entry dropped during the turn (`stash pop`,
 `stash branch`) had put aside, untracked files included, is `mixed`, whether HEAD
-moved or not: it is work from before the turn. Entries are counted with repeats, since one commit may be
-stored twice. A head keeps the newest 64 entries and a digest of the older ones; a turn that drops an
-older one gets no file rewind, nor does a turn whose stash Git could not list at its start. A file that a
+moved or not: it is work from before the turn. An entry is its commit and its reflog entry's time and
+message, so the same commit stored again after a pop is another entry; the entries that stay are matched in
+order from the bottom of the list, where new ones never go. A head keeps the newest 64 entries and a digest
+of the older ones; a turn that drops an older one gets no file rewind, nor does a turn in a repository whose
+stash Git cannot list at either end. A file that a
 stash entry dropped without a pop (`stash drop`, `stash clear`) had put aside is `mixed` too, as nothing
 tells the two apart. HEAD is read before and after the turn's last files, in a folder outside any
 repository too, and a Git operation that lands in between (left running in the background, a clone)

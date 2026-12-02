@@ -11,7 +11,8 @@ import { same } from './checkpoint-files.ts';
  * Where HEAD stood beside a snapshot: its commit (empty on a branch with no
  * commit yet), its branch (null when detached) and the length of HEAD's reflog then, where the moves made after
  * it begin: bytes of `logs/HEAD`, or entries when the refs are a reftable
- * (`reftable`), which keeps no such file. `stash`: the newest stash entries then,
+ * (`reftable`), which keeps no such file. `stash`: the newest stash entries then, each its commit and a digest of
+ * its reflog entry's time and message (`stashKey`),
  * newest first, absent when there are none; `stashTotal`: how many there were, when more than those kept, and
  * `stashTail`: a digest of the entries past those kept.
  */
@@ -66,7 +67,7 @@ export async function readHead(core: Core, scope: string, root: string): Promise
   const [run, stash] = await Promise.all([
     git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', '--show-ref-format', 'HEAD', '--symbolic-full-name', 'HEAD'], 5000),
     // No signature check: `log.showSignature` would run the repository's `gpg.program` in the core's scope.
-    git(core, scope, root, ['stash', 'list', '--no-show-signature', '--format=%H'], 5000),
+    git(core, scope, root, ['stash', 'list', '--no-show-signature', '--date=raw', '--format=%H%x09%gd%x09%gs'], 5000),
   ]);
   const [path, format, head, ref] = run.stdout.split(/\r?\n/);
   // Outside a repository nothing is printed; on a branch with no commit yet, the path and format are, then HEAD fails.
@@ -86,8 +87,8 @@ export async function readHead(core: Core, scope: string, root: string): Promise
     current = { head: '', branch: name.slice('refs/heads/'.length) };
   }
   // A branch with no commit yet lists no stash and succeeds; a list Git cannot give would hide a pop of the turn.
-  if (stash.code !== 0) throw new Error(`git stash list failed: ${stash.stderr.trim() || `exit ${stash.code}`}`);
-  const all = names(stash.stdout.replaceAll('\n', '\0')).filter(oid => OID.test(oid));
+  if (stash.code !== 0) throw new StashUnreadable(`Git could not list the stash, so what a pop brings back is unknown: ${stash.stderr.trim() || `exit ${stash.code}`}`);
+  const all = stash.stdout.split(/\r?\n/).filter(Boolean).map(stashKey).filter(key => key !== undefined);
   if (all.length) Object.assign(current, { stash: all.slice(0, MAX_STASH) }, all.length > MAX_STASH ? { stashTotal: all.length, stashTail: digest(all.slice(MAX_STASH)) } : {});
   Object.assign(current, { stashAll: all });
   if (format === 'reftable') {
@@ -101,14 +102,27 @@ export async function readHead(core: Core, scope: string, root: string): Promise
   return { ...current, stashAll: current.stashAll ?? [], log, logPath };
 }
 
-function digest(oids: string[]): string {
-  return createHash('sha256').update(oids.join('\n')).digest('hex');
+/** A stash list Git could not give in a repository it read: unlike a Git that cannot answer at all, never a guess. */
+export class StashUnreadable extends Error {}
+
+function digest(lines: string[]): string {
+  return createHash('sha256').update(lines.join('\n')).digest('hex');
 }
 
 /**
- * The stash entries `before` kept that `after` dropped (`stash pop`, `drop`, `branch`), counted with repeats: one
- * commit may be stored twice. New entries go on top, so while none of the entries past the kept ones is dropped
- * they stay, in order, at the bottom of the list; one dropped among them throws, since what it held is unknown.
+ * One stash entry: its commit, then a digest of when and how its reflog entry was written. The same commit stored
+ * again after a pop (`stash store`) is then another entry, which the pop does not hide.
+ */
+function stashKey(line: string): string | undefined {
+  const [oid = '', ...entry] = line.split('\t');
+  return OID.test(oid) ? `${oid}:${digest(entry).slice(0, 16)}` : undefined;
+}
+
+/**
+ * The commits of the stash entries `before` kept that `after` dropped (`stash pop`, `drop`, `branch`). New entries go
+ * on top, so the entries that stay keep their order at the bottom of the list: matched from the bottom up, a kept
+ * entry that misses its place was dropped. While none of the entries past the kept ones is dropped they stay, in
+ * order, at the very bottom; one dropped among them throws, since what it held is unknown.
  */
 export function stashDropped(before: GitHead, after: ReadHead): string[] {
   const kept = before.stash ?? [];
@@ -117,13 +131,14 @@ export function stashDropped(before: GitHead, after: ReadHead): string[] {
   if (unkept && (tail.length < unkept || digest(tail) !== before.stashTail)) {
     throw new Error(`a stash entry older than the newest ${MAX_STASH} was dropped, and what it held is unknown`);
   }
-  const left = new Map<string, number>();
-  for (const oid of after.stashAll.slice(0, after.stashAll.length - unkept)) left.set(oid, (left.get(oid) ?? 0) + 1);
-  return kept.filter(oid => {
-    const count = left.get(oid) ?? 0;
-    if (count) left.set(oid, count - 1);
-    return !count;
-  });
+  const rest = after.stashAll.slice(0, after.stashAll.length - unkept);
+  const dropped = new Set<string>();
+  let at = rest.length - 1;
+  for (const key of kept.toReversed()) {
+    if (at >= 0 && rest[at] === key) at -= 1;
+    else dropped.add(key.slice(0, key.indexOf(':')));
+  }
+  return [...dropped];
 }
 
 /** One move of HEAD, and whether it was a commit authored here. */
