@@ -223,6 +223,57 @@ test('a drag that ends off the box leaves the message as it was', async () => {
   expect(input().value).toBe('keep');
 });
 
+test('a maximized panel steps back while a drag is on its way to the box, and comes back unless the box took it', async () => {
+  await openWorkbench();
+  store.panel.openFiles();
+  await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
+  const row = () => query('[data-testid=files-row][data-path="README.md"]');
+  const drag = () => {
+    under(() => row());
+    row().dispatchEvent(pointer('pointerdown', 10, 10));
+    window.dispatchEvent(pointer('pointermove', 60, 60));
+  };
+  rightPanel.maximized = true;
+  try {
+    // Let go off the box: the panel is maximized again, the message untouched.
+    drag();
+    expect(rightPanel.maximized).toBe(false);
+    window.dispatchEvent(pointer('pointerup', 60, 60));
+    expect(rightPanel.maximized).toBe(true);
+    // Escape: the same.
+    drag();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(rightPanel.maximized).toBe(true);
+    window.dispatchEvent(pointer('pointerup', 60, 60));
+    // Onto the box: the mention, and the chat keeps its column.
+    drag();
+    under(() => input());
+    window.dispatchEvent(pointer('pointermove', 400, 500));
+    window.dispatchEvent(pointer('pointerup', 400, 500));
+    await waitFor(() => input().value === '@README.md ');
+    expect(rightPanel.maximized).toBe(false);
+  } finally { rightPanel.maximized = false; }
+});
+
+test('a drag whose conversation changes on the way gives the new one nothing: its file names a path of the old one', async () => {
+  await openWorkbench();
+  store.panel.openFiles();
+  await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
+  const row = query('[data-testid=files-row][data-path="README.md"]');
+  under(() => row);
+  row.dispatchEvent(pointer('pointerdown', 10, 10));
+  window.dispatchEvent(pointer('pointermove', 60, 60));
+  const other = [...document.querySelectorAll<HTMLElement>('[data-testid=thread-row]')].find(r => r.dataset.threadId !== 't-trace')!.dataset.threadId!;
+  await store.open(other);
+  await waitFor(() => store.openThread?.id === other && document.querySelector('[data-testid=composer-input]') !== null);
+  under(() => input());
+  window.dispatchEvent(pointer('pointermove', 400, 500));
+  window.dispatchEvent(pointer('pointerup', 400, 500));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(input().value).toBe('');
+  expect(store.composerStates[other]?.text ?? '').toBe('');
+});
+
 test('an open file joins the message from its tab, its tab menu and its own button', async () => {
   await openWorkbench();
   store.panel.openFile('docs/panel.md');

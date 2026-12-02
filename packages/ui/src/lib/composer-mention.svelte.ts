@@ -177,11 +177,16 @@ export function mentionDropTarget(store: Store, key: () => string | null): Attac
  */
 export function startMentionDrag(event: PointerEvent, target: Store, source: MentionSource, look: Pick<MentionGhost, 'label' | 'kind'>): void {
   if (mentionText(source, target) === null) return;
+  // A file's path is the open conversation's: another one opened on the way takes nothing.
+  const opened = target.openThread?.id;
+  // A maximized panel leaves the chat no room: it steps back for the drag, and comes back unless the box takes it.
+  let unmaximized = false;
   startPointerDrag(event, {
     rootClass: 'mention-dragging',
     begin: (grip) => {
       mentionDrag.current = { ...look, ...grip };
       mentionDrag.awaited = true;
+      if (rightPanel.maximized) { rightPanel.maximized = false; unmaximized = true; }
     },
     aim: (x, y) => {
       mentionDrag.x = x;
@@ -192,7 +197,8 @@ export function startMentionDrag(event: PointerEvent, target: Store, source: Men
       mentionDrag.current = null;
       mentionDrag.awaited = false;
       mentionDrag.armed = false;
-      if (drop && composerAt(drop.x, drop.y)) addMention(target, source);
+      const added = drop !== null && target.openThread?.id === opened && composerAt(drop.x, drop.y) && addMention(target, source);
+      if (unmaximized && !added) rightPanel.maximized = true;
     },
   });
 }
