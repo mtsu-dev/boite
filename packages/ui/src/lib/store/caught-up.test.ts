@@ -154,3 +154,38 @@ test('a press given up during a reconnect list read does not leave its row from 
   await vi.waitFor(() => expect(store.caughtUp).toBe(true));
   expect(store.threads.find(t => t.id === 't-descriptors')?.pinned).toBe(true);
 });
+
+test('a conversation read that lands after the link dropped does not vouch for the reconnect: a failed reopen keeps the store behind', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  const call = client.call.bind(client);
+  let answerOpen: (() => void) | null = null;
+  let asked = false;
+  let reopenFails = false;
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: { threadId?: string }) => {
+    if (method === 'threads.get' && params?.threadId === 't-descriptors') {
+      if (reopenFails) { reopenFails = false; return Promise.reject(new RpcFailure({ code: RpcErrorCode.Internal, message: 'threads.get: the core is busy' })); }
+      if (!asked) {
+        asked = true;
+        // The core answered before the drop; the answer reaches the app after it.
+        return call(method as never, params as never).then(answer => new Promise(resolve => { answerOpen = () => resolve(answer); }));
+      }
+    }
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  // The conversation is read before the link drops; its answer only lands after.
+  const opening = store.open('t-descriptors');
+  await vi.waitFor(() => expect(answerOpen).not.toBeNull());
+  client.drop();
+  answerOpen!();
+  await opening;
+  reopenFails = true;
+  await client.restore();
+  await vi.waitFor(() => expect(reopenFails).toBe(false));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(store.connection).toBe('ready');
+  expect(store.openThread?.id).toBe('t-descriptors');
+  expect(store.caughtUp).toBe(false);
+});

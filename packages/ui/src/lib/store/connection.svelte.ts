@@ -713,9 +713,12 @@ export class Connection {
     await this.#switchTo(endpoint);
   }
 
-  /** A conversation was read on this connection: once its reload landed, what is in sight is current again. */
-  opened(): void {
-    this.#caughtUp.opened();
+  /** Names this connection's reads: a read begun under another one does not speak for it (`opened`). */
+  get readEpoch(): number { return this.#readEpoch; }
+
+  /** A conversation read under `epoch` landed: on this connection, once its reload landed, what is in sight is current again. */
+  opened(epoch: number): void {
+    if (epoch === this.#readEpoch) this.#caughtUp.opened();
   }
 
   /** Retire leases when a connection ends, including a reconnect on the same client. */

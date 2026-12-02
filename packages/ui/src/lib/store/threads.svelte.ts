@@ -339,6 +339,8 @@ export class Threads {
     const generation = this.invalidateNavigation(navigate);
     this.#openTarget = threadId;
     if (s.connection !== 'ready') { this.loadingThreadId = null; this.#openOffline(threadId, navigate); return; }
+    // An answer that lands after the link dropped predates the gap: it does not catch the next connection up.
+    const readEpoch = this.ctx.connection.readEpoch;
     const newest = (): boolean => this.ctx.currentNavigation(client, generation);
     const retire = () => retireThreadOpen(this.ctx, client, threadId, newest);
     const previousThread = preview ? preview.previous : this.openThread;
@@ -430,7 +432,7 @@ export class Threads {
       this.#show(shown ? reconcileThread(shown, thread) : thread, navigate, true);
       this.preloads.done(preloaded);
       loaded = true;
-      this.ctx.connection.opened();
+      this.ctx.connection.opened(readEpoch);
       this.loadingThreadId = null;
       this.loadingBytes = null;
       this.snapshots.schedule(threadId);
