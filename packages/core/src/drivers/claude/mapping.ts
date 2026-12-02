@@ -27,7 +27,8 @@ interface ContentBlock {
 export interface StreamEvent {
   type: string;
   index?: number;
-  message?: { id?: string; model?: string };
+  message?: { id?: string; model?: string; usage?: unknown };
+  usage?: unknown;
   content_block?: ContentBlock;
   delta?: { type?: string; text?: string; thinking?: string; partial_json?: string; stop_reason?: string | null };
 }
@@ -290,8 +291,26 @@ export function cacheLifeOf(usage: unknown): PromptCacheLife | null {
   return null;
 }
 
-/** What one API request carried: its input, plus what it read from and wrote to the cache. */
-export function requestTokens(usage: unknown): number | null {
+/** One main-model pass: its input, including cache reads and writes, and its output when reported. */
+export interface PassTokens {
+  input: number;
+  output: number | null;
+}
+
+/** The final main-model pass when the API reports per-pass usage and that pass names its input. */
+export function lastMessagePass(usage: unknown): PassTokens | null {
+  if (usage === null || typeof usage !== 'object' || !('iterations' in usage) || !Array.isArray(usage.iterations)) return null;
+  // Top-level usage can sum several passes when Claude runs a server tool.
+  const last: unknown = usage.iterations.findLast((entry: unknown) =>
+    entry !== null && typeof entry === 'object' && 'type' in entry && entry.type === 'message');
+  const input = inputTokensOf(last);
+  if (input === null) return null;
+  const output = (last as Record<string, unknown>).output_tokens;
+  return { input, output: typeof output === 'number' && Number.isFinite(output) && output >= 0 ? output : null };
+}
+
+/** What one API request carried, with its cache reads and writes, from top-level usage. */
+export function inputTokensOf(usage: unknown): number | null {
   if (usage === null || typeof usage !== 'object') return null;
   const fields = usage as Record<string, unknown>;
   const input = fields.input_tokens;
