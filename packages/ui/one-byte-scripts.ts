@@ -9,7 +9,8 @@ import type { Plugin } from 'vite';
  * emoji in a string or a pattern). The bundler writes those characters as
  * `\u` escapes, which mean the same in strings, templates, patterns and names
  * (docs/internals/performance.md#script-text-at-launch). What it cannot escape,
- * the text of a tagged template such as `String.raw`, fails the build here.
+ * the text of a tagged template such as `String.raw`, fails the build here:
+ * the tag reads that text as written, so an escape typed there changes it.
  * Add this plugin to the app's plugins and to the workers' plugins.
  */
 export function oneByteScripts(): Plugin {
@@ -30,7 +31,7 @@ export function oneByteScripts(): Plugin {
         const code = char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
         const near = chars.slice(Math.max(0, at - 40), at + 40).join('');
         this.error(`${file.fileName} holds ${JSON.stringify(char)} (U+${code}), which keeps the whole file at two bytes a character in the engine: ` +
-          `write it as a \\u escape where the bundler cannot (a tagged template), near: ${near}`);
+          `move it out of the tagged template's text into a \${} expression, such as \${'\\u{${code}}'}, which keeps its value, near: ${near}`);
       }
     },
   };

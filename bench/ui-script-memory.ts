@@ -7,7 +7,7 @@
  * megabyte chunk keeps two megabytes where one would do.
  * docs/internals/performance.md, "Script text at launch".
  *
- * Run: bun bench/ui-script-memory.ts [--bundle packages/ui/dist] [--runs 5] [--phone | --android [serial]] [--json <out.json>] [--shots <dir>]
+ * Run: bun bench/ui-script-memory.ts [--bundle packages/ui/dist] [--runs 5] [--phone | --android <emulator serial>] [--json <out.json>] [--shots <dir>]
  *
  * Each run starts a real core on a fresh data directory that serves the bundle,
  * gives it one echo conversation with a finished turn (Markdown, a list and a
@@ -28,9 +28,10 @@
  *
  * `--phone` emulates a 390 x 844 touch screen at 3x and starts Chrome with
  * `--enable-low-end-device-mode`, as Android runs on a phone with 1 GB or less.
- * `--android` drives Chrome on the device `adb` reaches (`ADB` names the
+ * `--android emulator-5554` drives Chrome on that emulator (`ADB` names the
  * executable), low-end mode on, its profile cleared before each run: see
- * `androidBrowser`.
+ * `androidBrowser`. It refuses any other device, whose Chrome data it would
+ * erase.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,8 +52,11 @@ const RUNS = Number(option('runs') ?? 5);
 const PHONE = argv.includes('--phone');
 const JSON_OUT = option('json');
 const SHOTS = option('shots');
-/** `--android [serial]`: Chrome on the device `adb` reaches instead of a headless Chrome here. */
-const ANDROID = argv.includes('--android') ? (option('android')?.startsWith('--') ? '' : option('android') ?? '') : undefined;
+/** `--android <serial>`: Chrome on that emulator instead of a headless Chrome here. */
+const ANDROID = argv.includes('--android') ? option('android') ?? '' : undefined;
+if (ANDROID !== undefined && !/^emulator-\d+$/.test(ANDROID)) {
+  throw new Error(`--android: expected an emulator's serial such as emulator-5554, got ${JSON.stringify(ANDROID)}: the bench clears Chrome's data on it`);
+}
 const ADB = process.env.ADB ?? 'adb';
 const CHROME = 'com.android.chrome';
 /** How long an Android page gets to boot before it is measured, in ms. */
@@ -164,16 +168,20 @@ async function desktopBrowser(): Promise<Browser> {
 }
 
 /**
- * Chrome on an Android device or emulator that `adb` reaches, debuggable and
- * rootable (an emulator's `google_apis` image): its profile cleared, low-end
- * mode on, the core reached through `adb reverse`.
+ * Chrome on the Android emulator `ANDROID` names, debuggable and rootable (a
+ * `google_apis` image): its profile cleared, low-end mode on, the core reached
+ * through `adb reverse`. The device must say it is an emulator before
+ * anything on it changes.
  */
 async function androidBrowser(corePort: number): Promise<Browser> {
   const adb = (...args: string[]): string => {
-    const answer = Bun.spawnSync({ cmd: [ADB, ...(ANDROID ? ['-s', ANDROID] : []), ...args], stdout: 'pipe', stderr: 'pipe', windowsHide: true });
+    const answer = Bun.spawnSync({ cmd: [ADB, '-s', ANDROID!, ...args], stdout: 'pipe', stderr: 'pipe', windowsHide: true });
     if (answer.exitCode !== 0) throw new Error(`adb ${args.join(' ')}: ${answer.stderr.toString().trim()}`);
     return answer.stdout.toString();
   };
+  if (adb('shell', 'getprop', 'ro.boot.qemu').trim() !== '1' && adb('shell', 'getprop', 'ro.kernel.qemu').trim() !== '1') {
+    throw new Error(`--android ${ANDROID}: not an emulator (ro.boot.qemu and ro.kernel.qemu are not 1), its Chrome data stays untouched`);
+  }
   adb('root');
   adb('wait-for-device');
   // A screen that turns off sends Chrome to the background, where it freezes the page.
@@ -197,7 +205,7 @@ async function androidBrowser(corePort: number): Promise<Browser> {
     },
     // The device's screen: devtools captures a stale frame once the page lost its context.
     screenshot() {
-      return Bun.spawnSync({ cmd: [ADB, ...(ANDROID ? ['-s', ANDROID] : []), 'exec-out', 'screencap', '-p'], stdout: 'pipe', stderr: 'ignore', windowsHide: true }).stdout;
+      return Bun.spawnSync({ cmd: [ADB, '-s', ANDROID!, 'exec-out', 'screencap', '-p'], stdout: 'pipe', stderr: 'ignore', windowsHide: true }).stdout;
     },
     async close() {
       adb('shell', 'am', 'force-stop', CHROME);

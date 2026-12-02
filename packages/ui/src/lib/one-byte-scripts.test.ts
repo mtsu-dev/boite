@@ -58,7 +58,11 @@ test('every emitted script holds Latin-1 only, and its strings and patterns mean
 test('a character the bundler cannot escape fails the build with its file', async () => {
   // A tagged template's text reaches its tag raw, so the bundler leaves it as written.
   await expect(bundle('raw', { 'main.ts': 'export const label = String.raw`a → b`;' }))
-    .rejects.toThrow(/main\.js holds "→" \(U\+2192\)/);
+    .rejects.toThrow(/main\.js holds "→" \(U\+2192\).*such as \$\{'\\u\{2192\}'\}/);
+  // The rewrite the message names keeps the value and builds.
+  const out = await bundle('raw-fixed', { 'main.ts': "globalThis.oneByteRaw = String.raw`a ${'\\u{2192}'} b`;" });
+  new Function(readFileSync(join(out, 'main.js'), 'utf8'))();
+  expect((globalThis as unknown as { oneByteRaw: string }).oneByteRaw).toBe('a → b');
 });
 
 test('the app build and its workers keep every script one byte a character', async () => {
