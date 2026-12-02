@@ -505,6 +505,21 @@ uses up to 2 MiB per list and 4 MiB across lists. The saved credential selects
 the list before hello. The core's identity and principal are checked when it
 answers, and live rows replace the cached data in place.
 
+Until that hello, the list's core id and principal stand in for the live ones
+(`StartupListState.identity`): `DeviceSnapshots` reads (`mayHold`, `read`, never
+`schedule` or `drop`) take them when `store.core` is still unset, so any of the
+machine's recent pages opens from the device while the machine is unreachable at
+launch, not only the list's own open thread. `store.offlineCopy` is set while
+that identity stands and the connection is not ready: the composer shows the
+saved-copy notice (`composer-offline` with `data-kind="copy"`) and sends nothing,
+not even into the outbox, since the page may be stale. A socket that never
+reached the machine fails as `unreachable` (`lib/rpc-error.ts`), and its error is
+minor and toast-free while the copy shows or is still being read. The hello clears the identity; the
+reconnect reopens the thread and resumes it from the snapshot's cursor. A purge
+of the machine, its address or the credential's scope discards the list, the
+identity and every page, so an unlinked machine or a revoked device leaves
+nothing readable.
+
 The client does keep the last page of each machine's 8 most recently opened
 threads (`lib/thread-snapshots.ts`), so that one opened after a reload paints
 at once. A thread with nothing in memory opens from that snapshot, read from
