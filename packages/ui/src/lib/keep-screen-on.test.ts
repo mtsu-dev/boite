@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { mergeWorkingChildren, workingChildren, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import {
-  androidScreenLock, conversationWorks, openConversationWorks, KEEP_SCREEN_ON_STORAGE_KEY, KeepScreenOn, readKeepScreenOn, webScreenLock, type ScreenLock, type ScreenLoss
+  androidScreenLock, chatCovers, conversationWorks, coverOnFullscreen, openConversationWorks, KEEP_SCREEN_ON_STORAGE_KEY, KeepScreenOn, readKeepScreenOn, webScreenLock, type ScreenLock, type ScreenLoss
 } from './keep-screen-on.svelte';
 
 afterEach(() => localStorage.clear());
@@ -264,4 +264,33 @@ test('a web lock reports the browser letting it go, but not its own release', as
   wakeLock.request.mockRejectedValueOnce(new DOMException('battery saver', 'NotAllowedError'));
   await expect(lock.acquire(lost)).rejects.toThrow('battery saver');
   flushSync();
+});
+
+test('a page element the browser shows full screen, as a video by its own button, covers the chat until it leaves', () => {
+  const stop = coverOnFullscreen();
+  const video = document.body.appendChild(document.createElement('video'));
+  let shown: Element | null = null;
+  const descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'fullscreenElement');
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => shown });
+  try {
+    shown = video;
+    document.dispatchEvent(new Event('fullscreenchange'));
+    expect(chatCovers.open).toBe(1);
+    shown = null;
+    document.dispatchEvent(new Event('fullscreenchange'));
+    expect(chatCovers.open).toBe(0);
+    // Safari on an iPhone plays it full screen through its own events, which do not bubble.
+    video.dispatchEvent(new Event('webkitbeginfullscreen'));
+    expect(chatCovers.open).toBe(1);
+    video.dispatchEvent(new Event('webkitendfullscreen'));
+    expect(chatCovers.open).toBe(0);
+    shown = video;
+    document.dispatchEvent(new Event('fullscreenchange'));
+  } finally {
+    stop();
+    delete (document as { fullscreenElement?: unknown }).fullscreenElement;
+    if (descriptor) Object.defineProperty(Document.prototype, 'fullscreenElement', descriptor);
+    video.remove();
+  }
+  expect(chatCovers.open).toBe(0);
 });

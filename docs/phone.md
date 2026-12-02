@@ -85,7 +85,7 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
   when the work ends, when its turn stops on your answer (a permission or a
   plan), when something covers the conversation (the thread list, Settings,
   the panel, search, a dialog such as Export, Linked threads, Move to project
-  or What the agent sees, a page or picture of the chat opened full screen), when Boite goes to the
+  or What the agent sees, a page, picture or video of the chat opened full screen), when Boite goes to the
   background or loses its machine; it comes back on when you return to work
   still running. After a lost connection it waits until Boite has read the
   conversation and the thread list again. The Android app holds it itself; the web app needs

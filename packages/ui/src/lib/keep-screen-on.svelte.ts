@@ -120,6 +120,32 @@ export function coverChat(): () => void {
   return () => { if (!done) { done = true; chatCovers.open--; } };
 }
 
+/**
+ * A page element the browser shows full screen, a video by its own button or
+ * Safari's player on an iPhone, covers the chat like a viewer of the app does.
+ * The page itself full screen (`documentElement`) still shows the chat.
+ */
+export function coverOnFullscreen(doc: Document = document): () => void {
+  let uncover: (() => void) | null = null;
+  const cover = (covered: boolean) => {
+    if (covered && !uncover) uncover = coverChat();
+    else if (!covered && uncover) { uncover(); uncover = null; }
+  };
+  const changed = () => cover(doc.fullscreenElement != null && doc.fullscreenElement !== doc.documentElement);
+  const begin = () => cover(true);
+  const end = () => cover(false);
+  doc.addEventListener('fullscreenchange', changed);
+  // Safari's video events do not bubble: the capture phase still reaches the document.
+  doc.addEventListener('webkitbeginfullscreen', begin, true);
+  doc.addEventListener('webkitendfullscreen', end, true);
+  return () => {
+    doc.removeEventListener('fullscreenchange', changed);
+    doc.removeEventListener('webkitbeginfullscreen', begin, true);
+    doc.removeEventListener('webkitendfullscreen', end, true);
+    cover(false);
+  };
+}
+
 /** The stored switch: off when nothing is stored or storage is refused. */
 export function readKeepScreenOn(): boolean {
   try {

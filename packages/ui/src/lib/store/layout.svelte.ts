@@ -175,6 +175,9 @@ export class Layout {
     this.ctx.threads.invalidateNavigation();
     this.page = 'chat';
     const open = this.ctx.threads.openThread;
+    const s = this.ctx.store;
+    // A reread given up on the way (Settings opened during a reconnect) leaves a copy that may predate the gap: it is read now.
+    if (open && !open.agentSessionId && !open.teamId && s.connection === 'ready' && !s.caughtUp) { void s.open(open.id); return; }
     if (!open?.agentSessionId && !open?.teamId) return;
     const back = this.ctx.threads.lastChatThreadId;
     const row = back ? this.ctx.threads.threads.find(t => t.id === back && !t.archived) : undefined;

@@ -89,7 +89,7 @@
   import { contactsShownAnywhere } from './lib/contacts-anywhere';
   import { contactsParts } from './lib/contacts-entry';
   import { isMac } from './lib/keybindings';
-  import { agentsChat, chatCovers, keepScreenOn, openConversationWorks } from './lib/keep-screen-on.svelte';
+  import { agentsChat, chatCovers, coverOnFullscreen, keepScreenOn, openConversationWorks } from './lib/keep-screen-on.svelte';
 
   let store = $derived(workspace.active);
   const inShell = desktopShell();
@@ -280,7 +280,7 @@
   $effect(() => { appUpdater.autoInstall = workspace.machines.find((machine) => machine.store.localCore)?.store.settings?.autoInstallUpdates === true; });
 
   onMount(() => {
-    const stopViewport = startViewport();
+    const stopViewport = startViewport(), stopFullscreen = coverOnFullscreen();
     const stopRest = watchRest();
     const stopLoopPhase = watchLoopPhase();
     const stopInstall = listenForInstall();
@@ -309,7 +309,7 @@
     const notification = (event: MessageEvent) => { if (workspace.workerMessage(event.data)) mobileScreen = 'chat'; };
     navigator.serviceWorker?.addEventListener('message', notification);
     return () => {
-      stopViewport();
+      stopViewport(); stopFullscreen();
       stopRest();
       stopLoopPhase();
       stopAutoLink();

@@ -218,3 +218,32 @@ test('a turn that stops while a reopened conversation repairs its history stays 
   expect(store.openThread?.id).toBe('t-long');
   expect(store.openThread?.status).toBe('idle');
 });
+
+test('leaving Settings opened during a reconnect reads the conversation its reread gave up', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  const call = client.call.bind(client);
+  let answerReread: (() => void) | null = null;
+  let asked = false;
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: { threadId?: string }) => {
+    if (method === 'threads.get' && params?.threadId === 't-trace' && !asked) {
+      asked = true;
+      return call(method as never, params as never).then(answer => new Promise(resolve => { answerReread = () => resolve(answer); }));
+    }
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  client.drop();
+  await client.restore();
+  await vi.waitFor(() => expect(answerReread).not.toBeNull());
+  // Settings open while the conversation is read again: that read is no longer the one to show.
+  store.showSettings();
+  answerReread!();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(store.connection).toBe('ready');
+  expect(store.caughtUp).toBe(false);
+  store.showChat();
+  await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+  expect(store.openThread?.id).toBe('t-trace');
+});
