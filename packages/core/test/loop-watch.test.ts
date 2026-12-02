@@ -17,7 +17,9 @@ test('a held event loop is reported with the labelled work that held it, and a s
     await Bun.sleep(60);
     expect(stalls).toEqual([]);
     watch.run('rpc delegation.get', () => hold(200));
-    watch.note('rpc threads.get', 10);
+    // A handler that holds the loop then throws is named too.
+    expect(() => watch.run('rpc threads.get', () => { hold(60); throw new Error('refused'); })).toThrow('refused');
+    watch.note('rpc agents.snapshot', 10);
     hold(120);
     await Bun.sleep(60);
     expect(stalls).toHaveLength(1);
@@ -26,7 +28,7 @@ test('a held event loop is reported with the labelled work that held it, and a s
     // Busy JavaScript spends CPU; how much depends on the machine's load.
     expect(stall!.cpuMs).toBeGreaterThan(0);
     // Named work only: the 120 ms nobody labelled and the 10 ms read below the floor are left out.
-    expect(stall!.held.map(entry => entry.label)).toEqual(['rpc delegation.get']);
+    expect(stall!.held.map(entry => entry.label)).toEqual(['rpc delegation.get', 'rpc threads.get']);
     expect(describeStall(stall!).message).toContain('it ran rpc delegation.get (0.2 s)');
   } finally { watch.stop(); }
 });

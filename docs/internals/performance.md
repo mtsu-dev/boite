@@ -206,10 +206,11 @@ included, matched no request.
 The core now logs each stall of a second or more as `core.stall` (`info`, a
 warning from 5 s, `loop-watch.ts`): how late a 250 ms tick came, the CPU the
 process spent meanwhile and the labelled work that ran in it, an RPC's
-handler up to its first await or the deletion retention pass. CPU close to
-the stall's length with no label means unlabelled JavaScript or SQL; CPU far
-below it means the core was not running at all (a starved CPU, swap, a
-blocking system call).
+handler up to its first await or its throw, or the deletion retention pass.
+The CPU counts every thread of the process, Workers included, so it hints at
+the cause without settling it: far below the stall's length suggests the core
+was not running (a starved CPU, swap, a blocking system call); close to it,
+unlabelled JavaScript or SQL, or a Worker busy while the main thread waited.
 
 `EXPLAIN QUERY PLAN` over the 1,060 distinct statements the core test suites
 run, captured that day, found one full scan of `turns` on the event loop:

@@ -4,9 +4,11 @@
  * user clicks waits too, whatever its own cost. A tick that comes a second or
  * more late is a stall, reported with how long, the CPU the process spent
  * meanwhile and the labelled work that ran in it: an RPC's handler up to its
- * first await, a background pass. CPU close to the stall's length with no
- * label means unlabelled JavaScript or SQL; CPU far below it means the core
- * was not running (a starved CPU, swap, a blocking system call).
+ * first await, a background pass. The CPU counts every thread of the process,
+ * Workers included: it hints at the cause, never settles it. CPU far below
+ * the stall's length suggests the core was not running (a starved CPU, swap,
+ * a blocking system call); close to it, unlabelled JavaScript or SQL, or a
+ * Worker busy while the main thread waited on it.
  */
 
 /** How often the watch ticks; a tick later than its period plus `MIN_STALL_MS` is a stall. */
