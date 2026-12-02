@@ -171,7 +171,10 @@ when a drop mark or the current witness rosters refuse its route or admission.
 A page return can open a fresh socket even if the old one still appears ready,
 so the same check applies in that state. Explicit reconnects check the key
 again before sending the first hello, including on retries before a socket
-has become ready.
+has become ready. Only a key the group brought, or one this device's key signs
+for that member, carries that check into the socket's retries. A machine paired
+by hand at a member's address is checked once before it is woken; its socket
+then keeps its own key while it retries.
 
 A prompt whose socket went while it was being sent is not reported as an
 error at once. The failure carries `data.transport: 'dropped'`, the store waits

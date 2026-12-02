@@ -3,6 +3,7 @@ import { parseGroupRelayUrl, RPC_PATH, type Group, type GroupCore } from '@boite
 import { WsClient, type SocketFactory, type SocketLike } from './client';
 import { deviceKey } from './device-key';
 import { relayKeyFor, type Endpoint, type StoredEnvironment } from './endpoint';
+import { usableAddresses } from './group-addresses';
 import type { Machine } from './workspace.svelte';
 
 /** A machine that answered and then failed is asked again no sooner than this; each failure in a row doubles it, up to `RETRY_MAX_MS`. */
@@ -45,6 +46,17 @@ export type Pending = 'follow' | 'coalesce';
 export function routeKey({ core, addresses, relays }: Wanted): string {
   const sorted = (list: readonly string[]) => [...list].sort();
   return JSON.stringify([core.epoch, sorted(core.addresses), sorted(addresses), sorted(relays)]);
+}
+
+type Routes = [epoch: number, advertised: string[], direct: string[], relays: string[]];
+
+/** Whether the member has another admission or a new route that the client or a relay can try. */
+export function gainsRoute(before: string, after: string): boolean {
+  const [oldEpoch, oldAdvertised, oldDirect, oldRelays] = JSON.parse(before) as Routes;
+  const [epoch, advertised, direct, relays] = JSON.parse(after) as Routes;
+  const adds = (previous: string[], current: string[]) => current.some((route) => !previous.includes(route));
+  return epoch !== oldEpoch || adds(oldDirect, direct) || adds(oldRelays, relays)
+    || (relays.length > 0 && adds(usableAddresses(oldAdvertised, false), usableAddresses(advertised, false)));
 }
 
 /**

@@ -561,13 +561,15 @@ and every 10 minutes after that. Those rounds spend no tickets. A network
 change, the hidden page shown, or its window focused again after another app
 had the focus restarts that schedule and probes now; focus moving into one of
 the page's own frames does not. Opening a member or one of its threads, an
-advancing last-seen timestamp from another member, a relayed notification or a
-new set of routes (the same routes reordered is not one) does the same for
-that member while nothing connects it. A newer last-seen timestamp or a relayed
-notification also wakes a saved route that is still reconnecting. The current
-rosters must allow that route, and removal marks must allow both the saved and
-current admissions. A probe still waiting is repeated as soon as it answers
-nothing after a network change, a new set of routes or a
+advancing last-seen timestamp from another member, a relayed notification, a
+route that the client or a relay can now try, or another admission does the same
+for that member while nothing connects it. A relay coming back provides a route.
+Reordering routes, losing routes, or adding unusable addresses leaves the
+schedule where it was. A newer last-seen
+timestamp or a relayed notification also wakes a saved route that is still
+reconnecting. The current rosters must allow that route, and removal marks must
+allow both the saved and current admissions. A probe still waiting is repeated
+as soon as it answers nothing after a network change, such a new route or a
 return to the foreground; other requests join it, and one click wakes a member
 once. A member a relay already carries is looked for at its own addresses
 every 30 seconds, outside that schedule. Reconnect on a member being looked
@@ -577,10 +579,10 @@ that route. That refusal also holds once another route of the member answered
 and its key is on its way, for a machine the group brought or one this
 device's key opens; a machine paired by hand then reconnects as usual. An
 attempt that reached the member and then failed is tried again a minute later,
-then after 2, 4, 8 and at most 15 minutes. A new set of routes starts that
-wait over from a minute, and so do a network change and the hidden page shown,
-which also try at once. Window focus, opening the member, a sign of its life
-and a relayed notification leave the wait in force, even when they come while
+then after 2, 4, 8 and at most 15 minutes. Any change of its routes, a loss
+included, starts that wait over from a minute, and so do a network change and
+the hidden page shown, which also try at once. Window focus, opening the
+member, a sign of its life and a relayed notification leave the wait in force, even when they come while
 a probe runs and the member then answers, that probe or the one a window focus
 repeats. Nothing is tried by the clock while the page is hidden. A device
 signs its own way in there and is done: what a member lists is all it needs,

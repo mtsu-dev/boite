@@ -2,7 +2,7 @@ import { untrack } from 'svelte';
 import { groupRelayUrl, parseGroupRelayUrl, withoutTrailingSlashes, type Group, type GroupCore } from '@boite/contracts';
 import { WsClient, type SocketFactory } from './client';
 import { browserSocket } from './ws-client-utils';
-import { askGroup, FAST_PROBE_MS, firstReachable, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
+import { askGroup, FAST_PROBE_MS, firstReachable, gainsRoute, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
 import { clearMemberDropped, DROPPED_HOLD_MS, DROPPED_STORAGE_KEY, droppedAt, isDropped, isMemberDropped, keepDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
 import { onLinkRecovered, onNetworkChange } from './network-change';
@@ -467,12 +467,12 @@ export class GroupLinks {
     const heard = this.#hearMembers(informed, wanted);
     for (const [coreId, want] of wanted) {
       const { addresses, relays } = want;
-      // Other routes: a refused ticket waits a minute again, and routes that answered nothing are probed now,
-      // or as soon as a probe still waiting answers nothing. A probe that answers is checked against them (`moved`).
-      const routes = routeKey(want);
-      if (this.#routes.has(coreId) && this.#routes.get(coreId)!.key !== routes) {
+      // Other routes: a refused ticket waits a minute again. A route not there before, or another admission, has a member nothing answered for
+      // probed now, or as soon as a probe still waiting answers nothing; routes only lost keep its offline pace. A probe that answers is checked against them (`moved`).
+      const routes = routeKey(want), before = this.#routes.get(coreId)?.key;
+      if (before !== undefined && before !== routes) {
         this.#failures.delete(coreId);
-        this.#wakeOffline(coreId, 'follow');
+        if (gainsRoute(before, routes)) this.#wakeOffline(coreId, 'follow');
       }
       this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id, urls: [...addresses, ...relays] });
       // Back in sight before its turn: the wake put to sleep while nobody spoke for it is set again, from the same attempt.
@@ -546,9 +546,10 @@ export class GroupLinks {
       return (parseGroupRelayUrl(machine.id) === null ? this.#allowed(core.coreId, groupId) : this.#relays(core.coreId, groupId, anchors)).includes(machine.id);
     };
     if (!admit()) return;
-    const { client, connection } = machine.store;
-    if (reconnect && (connection === 'closed' || !(client instanceof WsClient))) void machine.store.connect(admit).catch(() => undefined);
-    else if (client instanceof WsClient) void client.wake(admit).catch(() => undefined);
+    // Asked again before each hello only for a key the group handed out or one signed for that member: one paired by hand keeps its own.
+    const { client, connection } = machine.store, asked = machine.coreId !== undefined || signsFor(machine.id) === core.coreId ? admit : undefined;
+    if (reconnect && (connection === 'closed' || !(client instanceof WsClient))) void machine.store.connect(asked).catch(() => undefined);
+    else if (client instanceof WsClient) void client.wake(asked).catch(() => undefined);
   }
 
   /** Wake the members `#waking` holds for that a connected witness heard from since its previous roster. */

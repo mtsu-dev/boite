@@ -563,6 +563,42 @@ describe('group links', () => {
   });
 
   it.each([
+    ['on request', 'paired by hand', false], ['on a newer last-seen', 'paired by hand', false],
+    ['on request', 'paired by hand, its hellos signed for the member', true], ['on a newer last-seen', 'paired by hand, its hellos signed for the member', true],
+  ] as const)('wakes a saved route %s, %s, and hands its socket the group check: %s', async (signal, form, carried) => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    // It answered once as that member: the list holds it as the member's route, but its key is its own, not the group's.
+    const b = machine('http://100.64.0.2:1', { connection: 'connecting', group: group('b', members) });
+    localStorage.setItem(ENVIRONMENTS_STORAGE_KEY, JSON.stringify([{ url: b.id, label: 'B', token: 'key', paired: true, ...(carried ? { signs: 'b' } : {}) }]));
+    const client = new WsClient({ url: b.id, token: '' });
+    const wake = vi.spyOn(client, 'wake').mockResolvedValue();
+    Object.assign(b.store, { client });
+    const { workspace: ws } = workspace([a, b]);
+    const links = new GroupLinks(ws, { reach: async () => null, secure: () => false });
+    const woken = async (lastSeenAt: number): Promise<void> => {
+      if (signal === 'on request') links.retry('b');
+      else {
+        storeOf(a).group = group('a', [members[0]!, { ...members[1]!, lastSeenAt }]);
+        await links.reconcile();
+      }
+      await settle();
+    };
+    await links.reconcile();
+    await woken(5);
+    expect(wake).toHaveBeenCalledTimes(1);
+    const admit = wake.mock.calls[0]![0];
+    expect(admit !== undefined).toBe(carried);
+    // A roster giving it another address while its socket waits to retry: the client keeps it, the next pass reaches the member anew.
+    storeOf(a).group = group('a', [members[0]!, core('b', ['https://b.example'])]);
+    if (admit !== undefined) expect(admit()).toBe(false);
+    // Still checked before it is woken at all: a drop mark of the member's admission keeps it asleep.
+    storeOf(a).group = group('a', members);
+    setDropped(b.id, 1);
+    await woken(6);
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
     ['its address', 'admission 1'], ['the member', 'admission 1'],
     ['its address', 'no admission written'], ['the member', 'no admission written'],
   ] as const)('wakes no saved route whose own admission another window drops, %s, during the pass, saved with %s, and reaches the member at its newer one', async (dropped, saved) => {
@@ -2150,6 +2186,88 @@ describe('waking a member that answered nothing', () => {
       expect(tickets).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1_000);
       expect(tickets).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it.each([
+    ['stops answering', false],
+    ['no longer knows its group', false],
+    ['stops answering while the other lists an unusable HTTP name', true],
+  ] as const)('a member offline for 7 hours keeps its pace when one of two machines that carry it %s, and is looked for at once when it is back', async (lost, unusable) => {
+    const cAddress = 'http://10.0.0.3:1';
+    const roster = [...members, core('c', [cAddress])];
+    const a = machine('http://10.0.0.1:1', { group: group('a', roster) });
+    const c = machine(cAddress, { group: group('c', roster) });
+    const { workspace: ws } = workspace([a, c]);
+    const times: number[] = [];
+    const reach = vi.fn(async (addresses: string[]): Promise<string | null> => {
+      if (isB(addresses)) times.push(Date.now());
+      return null;
+    });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await started(links, async () => {
+      // Seven hours of misses: the member is looked for every 5 minutes now, through both carriers too.
+      await vi.advanceTimersByTimeAsync(7 * 60 * 60_000 + 1);
+      expect(reach.mock.calls.at(-1)![0]).toEqual([groupRelayUrl(a.id, 'b'), groupRelayUrl(c.id, 'b')]);
+      const probedAt = times.at(-1)!, before = times.length;
+      await vi.advanceTimersByTimeAsync(1_000);
+      // A route lost, none gained: nothing new to try, the member keeps its offline pace.
+      if (lost.startsWith('stops answering')) storeOf(c).connection = 'connecting';
+      else storeOf(c).groupKnown = false;
+      if (unusable) storeOf(a).group = group('a', [members[0]!, core('b', [...members[1]!.addresses, 'http://new-name.test:1']), roster[2]!]);
+      await links.reconcile();
+      await vi.advanceTimersByTimeAsync(probedAt + 5 * 60_000 - Date.now() - 1);
+      expect(times).toHaveLength(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(times).toHaveLength(before + 1);
+      expect(reach.mock.calls.at(-1)![0]).toEqual([groupRelayUrl(a.id, 'b')]);
+      await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+      expect(times).toHaveLength(before + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(times).toHaveLength(before + 2);
+      // Its carrier back: a route that was not there to try, so the member is looked for now.
+      await vi.advanceTimersByTimeAsync(1_000);
+      storeOf(c).connection = 'ready';
+      storeOf(c).groupKnown = true;
+      await links.reconcile();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(times).toHaveLength(before + 3);
+      expect(reach.mock.calls.at(-1)![0]).toEqual([groupRelayUrl(a.id, 'b'), groupRelayUrl(c.id, 'b')]);
+    });
+  });
+
+  it.each([
+    ['gives up one of its addresses', false, ['http://b.tail:1', bAddress], 1, false],
+    ['gives a new address', true, [...members[1]!.addresses, 'http://100.64.0.9:1'], 1, false],
+    ['gives an HTTP address only its relay can use', true, [...members[1]!.addresses, 'http://100.64.0.9:1'], 1, true],
+    ['is let in again at the same addresses', true, members[1]!.addresses, 2, false],
+  ] as const)('a member offline for 7 hours that %s is looked for at once: %s', async (_change, now, addresses, epoch, secure) => {
+    const aAddress = secure ? 'https://a.example' : 'http://10.0.0.1:1';
+    const anchor = core('a', [aAddress]);
+    const a = machine(aAddress, { group: group('a', [anchor, members[1]!]) });
+    const { workspace: ws } = workspace([a]);
+    const times: number[] = [];
+    const probe = secure ? groupRelayUrl(aAddress, 'b') : bAddress;
+    const reach = vi.fn(async (list: string[]): Promise<string | null> => {
+      if (list.includes(probe)) times.push(Date.now());
+      return null;
+    });
+    const links = new GroupLinks(ws, { reach, secure: () => secure, now: () => Date.now() });
+    await started(links, async () => {
+      await vi.advanceTimersByTimeAsync(7 * 60 * 60_000 + 1);
+      const probedAt = times.at(-1)!, before = times.length;
+      await vi.advanceTimersByTimeAsync(1_000);
+      storeOf(a).group = group('a', [anchor, core('b', [...addresses], epoch)]);
+      await links.reconcile();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(times).toHaveLength(now ? before + 1 : before);
+      // Looked for anew, the member starts over at 30 seconds; otherwise its 5 minute pace stands.
+      await vi.advanceTimersByTimeAsync(now ? 30_000 : probedAt + 5 * 60_000 - Date.now() - 1);
+      expect(times).toHaveLength(now ? before + 2 : before);
+      if (!now) {
+        await vi.advanceTimersByTimeAsync(1);
+        expect(times).toHaveLength(before + 1);
+      }
     });
   });
 
