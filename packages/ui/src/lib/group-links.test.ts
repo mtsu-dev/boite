@@ -929,22 +929,31 @@ describe('group links', () => {
     expect(added.map((entry) => entry.endpoint.epoch)).toEqual([2]);
   });
 
-  it('refuses the key a ticket of the admission before brings once every member answering lists the next before the hello, and takes the next one', async () => {
+  it.each([
+    ['every member answering lists the next admission', [['http://100.64.0.2:1', 2]]],
+    ['the next admission was heard, then every member went quiet', []],
+    ['the member gave that address up for another', [['http://100.64.0.3:1', 1]]]
+  ] as const)('refuses the ticket, and the key it brings, once %s before the hello, and reaches the member as it stands now', async (change, expected) => {
     const url = 'http://100.64.0.2:1';
     const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [url])]) });
     const { stub, workspace: ws, added } = workspace([a]);
-    // The ticket is spent; the next admission is listed before the machine's hello answers, and nothing passes in between.
-    stub.add.mockImplementation(async (endpoint: Endpoint, label?: string, quiet = false, stands?: () => boolean) => {
-      storeOf(a).group = group('a', [members[0]!, core('b', [url], 2)]);
-      if (stands?.() === false) return false;
+    const links = new GroupLinks(ws, { reach: async (addresses) => addresses[0] ?? null, secure: () => false });
+    // The ticket is here; the change comes before the machine's hello is sent or answered, and nothing passes in between.
+    stub.add.mockImplementation(async (endpoint: Endpoint, label?: string, quiet = false, accept?: () => boolean) => {
+      if (endpoint.epoch === 1 && endpoint.url === url) {
+        storeOf(a).group = group('a', [members[0]!, change.endsWith('another') ? core('b', ['http://100.64.0.3:1']) : core('b', [url], 2)]);
+        if (change.includes('quiet')) {
+          await links.reconcile();
+          storeOf(a).connection = 'closed';
+        }
+      }
+      if (accept?.() === false) return false;
       added.push({ endpoint, label, quiet });
       return true;
     });
-    const links = new GroupLinks(ws, { reach: async (addresses) => (addresses.includes(url) ? url : null), secure: () => false });
     void links.reconcile();
-    await settle();
-    await settle();
-    expect(added.map((entry) => entry.endpoint.epoch)).toEqual([2]);
+    for (let turn = 0; turn < 4; turn++) await settle();
+    expect(added.map(({ endpoint }) => [endpoint.url, endpoint.epoch])).toEqual(expected);
   });
 
   const hows = ['direct', 'relayed', 'relayed, another member still listing the admission before'] as const;

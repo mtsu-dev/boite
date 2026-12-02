@@ -524,7 +524,9 @@ the session are one write in the journal, so a restart does not make a used
 ticket good again. A ticket is refused one minute after its date, plus one
 more for the difference between two clocks. From then on
 the client holds one key per machine, as with pairing links, and the ticket is
-spent. The desktop app of a member is vouched for as the machine itself and
+spent. The client checks that current rosters and removal marks still allow
+the ticket's admission and route before sending it and again before keeping
+the returned key. The desktop app of a member is vouched for as the machine itself and
 gets the owner role; a paired client keeps the role of its pairing and is
 listed in the roster as a device.
 

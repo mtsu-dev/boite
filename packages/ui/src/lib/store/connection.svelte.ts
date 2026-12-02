@@ -307,7 +307,7 @@ export class Connection {
     this.ctx.off.push(off);
   }
 
-  /** `acceptTicketSession`: a ticket's key is kept only while the admission it was issued for stands (`Workspace.add`). */
+  /** `acceptTicketSession`: a ticket is sent, and its key kept, only while the admission and route it was issued for stand (`Workspace.add`). */
   attachEndpoint(endpoint: Endpoint, rememberActive = true, acceptTicketSession?: () => boolean): void {
     const url = endpoint.url;
     const repairing = this.pairingRequired && this.endpointUrl === url;
@@ -347,7 +347,7 @@ export class Connection {
         return true;
       },
       ...(endpoint.grant === undefined ? {} : { grant: endpoint.grant }),
-      ...(endpoint.ticket === undefined ? {} : { ticket: endpoint.ticket }),
+      ...(endpoint.ticket === undefined ? {} : { ticket: endpoint.ticket, ...(acceptTicketSession === undefined ? {} : { acceptTicket: acceptTicketSession }) }),
       // Reached through another member: the key for that member, as it stands at each connection.
       ...(parseGroupRelayUrl(url) === null ? {} : { relay: () => relayKeyFor(url) }),
       paired,

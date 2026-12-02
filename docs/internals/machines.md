@@ -148,8 +148,9 @@ a page restored from the back/forward cache also send the `hello` first, and
 replace the socket only if it stays silent for 4 seconds, so a tab switch no
 longer drops a healthy connection or reloads the lists. After 8 seconds or more
 out of sight, a remote socket is not waited on: `App.svelte` passes how long the
-page was hidden to `WsClient.resume`, which opens a new socket at once beside
-the `hello` of the old one. The first to prove alive is kept. An answer on the
+page was hidden through `Workspace.resumeMachines` to `WsClient.resume`,
+which opens a new socket at once beside the `hello` of the old one. The first
+to prove alive is kept. An answer on the
 old socket closes the new one quietly and nothing changes; the new socket's
 hello first replaces the old one as any reconnect does (its calls fail as
 dropped, the threads are subscribed again, the clock offset comes from the new
@@ -164,6 +165,11 @@ checked. With the page in sight, one timer for the whole app compares how far
 means the system slept, a laptop closed on the app, and every remote client is
 resumed as after that long away (`watchWake` in `ws-client-utils.ts`). The
 timer stops while the page is hidden.
+
+On an app-triggered wake or resume, the workspace skips a saved group key
+when a drop mark or the current witness rosters refuse its route or admission.
+A page return can open a fresh socket even if the old one still appears ready,
+so the same check applies in that state.
 
 A prompt whose socket went while it was being sent is not reported as an
 error at once. The failure carries `data.transport: 'dropped'`, the store waits

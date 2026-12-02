@@ -33,7 +33,7 @@ const NO_HANDLERS = new Map<string, Set<(payload: unknown) => void>>();
 const RESUMED = 'connection resumed; check the conversation before resending';
 
 export class WsClient implements ObservableClient {
-  #options: Required<Omit<WsClientOptions, 'clientName' | 'version' | 'device' | 'grant' | 'ticket' | 'paired' | 'relay' | 'signer' | 'onDevice' | 'onSession' | 'onRevoked' | 'onUnauthorized' | 'onUngrouped'>> & {
+  #options: Required<Omit<WsClientOptions, 'clientName' | 'version' | 'device' | 'grant' | 'ticket' | 'acceptTicket' | 'paired' | 'relay' | 'signer' | 'onDevice' | 'onSession' | 'onRevoked' | 'onUnauthorized' | 'onUngrouped'>> & {
     clientName: ClientName;
     version: string;
     device: () => string | null;
@@ -42,11 +42,8 @@ export class WsClient implements ObservableClient {
   #grant: string | null;
   /** Spent like the grant. A ticket the core refused is asked for again from the member that vouches. */
   #ticket: string | null;
-  /**
-   * Repeated on every grant hello, retries included, so a retry after an
-   * answer lost on the way gets the session the core already made for it.
-   * Memory only, like the grant.
-   */
+  #acceptTicket: (() => boolean) | null;
+  /** Repeated on every grant hello, retries included, so a retry after an answer lost on the way gets the session the core already made for it. Memory only, like the grant. */
   #nonce: string;
   /** The token is a pairing's session key, so a hello it no longer opens is a revoke. */
   #paired: boolean;
@@ -110,6 +107,7 @@ export class WsClient implements ObservableClient {
     };
     this.#grant = options.grant ?? null;
     this.#ticket = options.ticket ?? null;
+    this.#acceptTicket = options.acceptTicket ?? null;
     this.#nonce = this.#grant === null ? '' : secureId();
     this.#signer = null;
     if (options.signer !== undefined) {
@@ -516,10 +514,13 @@ export class WsClient implements ObservableClient {
         // The relay's key goes on the hello that opens the socket only: the member takes it out there,
         // and a liveness hello later would carry it to the machine at the end.
         const relay = this.#relay?.() ?? null;
-        if (this.#relay !== null && relay === null) {
-          if (aside()) { dropAside('this device is no longer paired with the machine that carried it there'); return; }
+        // No key left for the machine that carried it, or a ticket of an admission that ended, or for a route given up, since it was asked for.
+        const refused = this.#relay !== null && relay === null ? 'this device is no longer paired with the machine that carried it there'
+          : this.#ticket !== null && this.#acceptTicket?.() === false ? 'the machine left its group while it was being reached' : null;
+        if (refused !== null) {
+          if (aside()) { dropAside(refused); return; }
           this.#manuallyClosed = true;
-          fail('this device is no longer paired with the machine that carried it there');
+          fail(refused);
           socket.close();
           return;
         }

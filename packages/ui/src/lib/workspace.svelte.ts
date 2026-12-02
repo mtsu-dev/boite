@@ -458,7 +458,7 @@ export class Workspace {
    * names: a failure writes no error under the add form, and a machine that
    * was only tried is not left in the list.
    */
-  /** `acceptTicketSession`: for a ticket, asked as the hello hands the key, whether the admission it was issued for still stands (`Connection.attachEndpoint`). */
+  /** `acceptTicketSession`: for a ticket, asked before its hello and as the hello hands the key, whether what it was issued for still stands (`Connection.attachEndpoint`). */
   async add(endpoint: Endpoint, label?: string, quiet = false, acceptTicketSession?: () => boolean): Promise<boolean> {
     const lifecycle = this.#lifecycle;
     const identity = endpointIdentity(endpoint);
@@ -612,12 +612,16 @@ export class Workspace {
     await this.select(local, undefined, local.draft?.projectId ?? undefined);
   }
 
-  /** Wake the saved connections. A handshake already under way keeps its socket. */
-  resumeMachines(): void {
+  /**
+   * Wake saved connections with keys their group still allows. A handshake in flight keeps its socket. On a
+   * page return, check each live socket as after `away` ms gone (`WsClient.resume`). With `remoteOnly`, skip
+   * the shell's own core and a page on its machine.
+   */
+  resumeMachines(back?: { away: number; remoteOnly: boolean }): void {
     for (const machine of this.machines) {
       const client = machine.store.client;
-      // Not a saved key of an admission that ended: the group's next pass lets it go instead.
-      if (client instanceof WsClient && !this.groups.superseded(machine)) void client.wake().catch(() => undefined);
+      if (!(client instanceof WsClient) || back?.remoteOnly === true && !client.remote || !this.groups.mayWake(machine)) continue;
+      void (back === undefined ? client.wake() : client.resume(back.away)).catch(() => undefined);
     }
   }
 

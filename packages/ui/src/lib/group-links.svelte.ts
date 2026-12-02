@@ -104,10 +104,9 @@ export class GroupLinks {
   }
 
   /**
-   * At start, before a key the group brought over plain HTTP is sent anywhere: the machines paired by hand are asked,
-   * each on a socket made for the question, what their group lists. A key for an address its machine no longer gives,
-   * or for a machine the group dropped, is forgotten unsent, and `reconcile` reaches that machine anew. With nobody
-   * of that group answering, the machine that vouched being off, the key is used as it was left.
+   * At start, before a key the group brought over plain HTTP is sent anywhere: the machines paired by hand are asked, each on a socket made for the
+   * question, what their group lists. A key for an address its machine no longer gives, or for a machine the group dropped, is forgotten unsent, and
+   * `reconcile` reaches that machine anew. With nobody of that group answering, the machine that vouched being off, the key is used as it was left.
    */
   async vet(held: StoredEnvironment[], anchors: Endpoint[]): Promise<StoredEnvironment[]> {
     if (held.length === 0) return [];
@@ -132,10 +131,9 @@ export class GroupLinks {
   }
 
   /**
-   * Without a member, the network or the page came back: every member is tried now, the wait after a refused
-   * ticket included, and an attempt under way tries again as soon as it fails. With one, the owner opened that
-   * member or one of its threads: if no route of it answered, it is probed now on the fast pace, and its saved
-   * route wakes. A member that answered keeps its wait, and a probe already waiting stands for the request.
+   * Without a member, the network or the page came back: every member is tried now, the wait after a refused ticket included, and an attempt under
+   * way tries again as soon as it fails. With one, the owner opened that member or one of its threads: if no route of it answered, it is probed now
+   * on the fast pace, and its saved route wakes. A member that answered keeps its wait, and a probe already waiting stands for the request.
    */
   retry(coreId?: string): void {
     if (coreId === undefined) this.#wakeAll();
@@ -151,15 +149,14 @@ export class GroupLinks {
   }
 
   /**
-   * Reconnect on a member being looked for, or whose key another route that answered is fetching: true once handled here.
-   * Discovery reconnects one looked for when it can run, the remembered machines added and a hand-paired machine of its group
-   * answering. Otherwise the saved client reconnects as usual (false), unless a drop mark or a roster known now refuses that
-   * route (one paired by hand, only while it is looked for): nothing then.
+   * Reconnect on a member being looked for, or whose key another route that answered is fetching: true once handled here. Discovery reconnects one
+   * looked for when it can run, the remembered machines added and a hand-paired machine of its group answering. Otherwise the saved client reconnects
+   * as usual (false), unless a drop mark or a roster known now refuses that route (one paired by hand, only while it is looked for): nothing then.
    */
   reconnectProbing(store: Machine['store']): boolean {
     const machine = this.workspace.machines.find((entry) => entry.store === store);
     // A saved key of an admission that ended: never woken, the pass lets it go and reaches the member's next admission.
-    if (machine !== undefined && this.superseded(machine)) { this.retry(machine.coreId!); return true; }
+    if (machine !== undefined && this.#superseded(machine)) { this.retry(machine.coreId!); return true; }
     const coreId = machine === undefined ? undefined : GroupLinks.coreOf(machine);
     const looking = coreId !== undefined && (this.#unreached.has(coreId) || this.#probing.has(coreId));
     if (machine === undefined || coreId === undefined || !looking && !this.#running.has(coreId)) return false;
@@ -171,10 +168,15 @@ export class GroupLinks {
     return true;
   }
 
-  /** A saved key out of reach whose admission ended (`readmitted`): nothing wakes it (Reconnect, `Workspace.resumeMachines`), the next pass lets it go. */
-  superseded(machine: Machine): boolean {
+  /** A saved key for an admission that the current rosters have superseded. */
+  #superseded(machine: Machine): boolean {
     return machine.coreId !== undefined && machine.groupId !== undefined && machine.epoch !== undefined
-      && machine.store.connection !== 'ready' && readmitted(this.#anchors(machine.groupId), machine.coreId, machine.epoch);
+      && readmitted(this.#anchors(machine.groupId), machine.coreId, machine.epoch);
+  }
+
+  /** A page return can open a fresh socket even for a ready machine, so check the saved key in either state. */
+  mayWake(machine: Machine): boolean {
+    return machine.coreId === undefined || !this.#superseded(machine) && !this.#savedRoute(machine, machine.coreId).refused;
   }
 
   /** The groups that speak for a saved route to a member, and whether a drop mark or one of their rosters refuses it. */
@@ -541,7 +543,7 @@ export class GroupLinks {
     // unwritten, any mark (as `reconcile` reads a saved machine). A machine paired by hand has only the roster's.
     const marked = (epoch?: number): boolean => isDropped(machine.id, epoch) || isMemberDropped(groupId, core.coreId, epoch);
     if (groupId === undefined || !this.workspace.machines.includes(machine) || machine.id !== machine.store.endpointUrl
-      || marked(core.epoch) || machine.coreId !== undefined && marked(machine.epoch) || this.superseded(machine)) return;
+      || marked(core.epoch) || machine.coreId !== undefined && marked(machine.epoch) || this.#superseded(machine)) return;
     // Reconciliation can yield before getting here. Recheck the current rosters before sending credentials.
     const routes = parseGroupRelayUrl(machine.id) === null ? this.#allowed(core.coreId, groupId)
       : this.#relays(core.coreId, groupId, this.#anchors(groupId));
@@ -585,12 +587,11 @@ export class GroupLinks {
   }
 
   /**
-   * Whether an entry this device's key opens, saved for a member the group lists, leads nowhere. At an address the
-   * roster no longer gives, or none this page may open, or a route through a machine long gone, its client retries
-   * that one way for good, and nothing else looks for the machine. At one still given, once closed: its client tries
-   * no more (no key left for the machine that carried it, say), and the way may have opened since. A machine that
-   * refused this device is `#pruneSigned`'s. One that answers and the window's own stay; a machine the group brought
-   * is dropped above when it moves, and a machine paired by hand is not touched.
+   * Whether an entry this device's key opens, saved for a member the group lists, leads nowhere. At an address the roster no longer gives, or none
+   * this page may open, or a route through a machine long gone, its client retries that one way for good, and nothing else looks for the machine. At
+   * one still given, once closed: its client tries no more (no key left for the machine that carried it, say), and the way may have opened since. A
+   * machine that refused this device is `#pruneSigned`'s. One that answers and the window's own stay; a machine the group brought is dropped above
+   * when it moves, and a machine paired by hand is not touched.
    */
   #strayed(existing: Machine, coreId: string, routes: readonly string[]): boolean {
     const { connection, pairingRequired } = existing.store;
@@ -610,9 +611,8 @@ export class GroupLinks {
   }
 
   /**
-   * Where a member that gives no address this client may use, or none that answers, is reached instead: through a
-   * machine this client was paired with by hand that lists it. They are tried all at once and the first that answers
-   * carries it. None once one of those machines no longer lists it.
+   * Where a member that gives no address this client may use, or none that answers, is reached instead: through a machine this client was paired with
+   * by hand that lists it. They are tried all at once and the first that answers carries it. None once one of those machines no longer lists it.
    */
   #relays(coreId: string, groupId: string, anchors: readonly Machine[]): string[] {
     const listing = anchors.filter((machine) => machine.store.group?.id === groupId);
@@ -629,10 +629,9 @@ export class GroupLinks {
   }
 
   /**
-   * Where a key for this member may be sent: the addresses every hand-paired machine of that group that lists it
-   * allows. One of them holding an older roster must not have a ticket sent to an address the member gave up; until
-   * they agree, the member waits. The member itself is the last word: a ticket names its address, and a machine refuses
-   * one made for an address it no longer gives.
+   * Where a key for this member may be sent: the addresses every hand-paired machine of that group that lists it allows. One of them holding an older
+   * roster must not have a ticket sent to an address the member gave up; until they agree, the member waits. The member itself is the last word: a
+   * ticket names its address, and a machine refuses one made for an address it no longer gives.
    */
   #agreed(coreId: string, groupId: string, anchors: readonly Machine[]): string[] {
     const lists = anchors.flatMap((machine) => {
@@ -657,7 +656,7 @@ export class GroupLinks {
       const orphaned = machine.store.connection === 'closed' && !this.#holdsKey(machine)
         && !informed.some((other) => other !== machine && other.coreId === undefined && other.store.group?.id === machine.groupId);
       // Also one out of reach with a key of an admission that ended since: it opens nothing now, and goes unmarked.
-      if (!delisted && !orphaned && !this.superseded(machine)) continue;
+      if (!delisted && !orphaned && (machine.store.connection === 'ready' || !this.#superseded(machine))) continue;
       await this.#drop(machine, delisted);
     }
   }
@@ -843,14 +842,15 @@ export class GroupLinks {
       // Asked for last: a ticket is good for a minute and for one socket. It names this address, and the member refuses one
       // made for an address it no longer gives. Through a member, it names an address the member chooses to reach the machine at.
       const { ticket } = await client.call('group.ticket', relay === null ? { coreId, url } : { coreId });
-      // Asked again now that the ticket is here: the next line sends it.
+      // Asked again now that the ticket is here, then just before its hello and as the key comes back (`open`): refused there, it is reached where it stands now.
       if (!this.#stillOpen(url, relay !== null, core, groupId)) { moved = true; return; }
-      if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true, () => !readmitted(this.#anchors(groupId), coreId, core.epoch))) {
+      let open = true;
+      if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true, () => (open = this.#stillOpen(url, relay !== null, core, groupId)))) {
         state = null;
         settled = true;
         // A direct route found for a machine a member carried: the carried one goes once the direct one is in, never before.
         await letGo();
-      }
+      } else if (!open) moved = true;
     } catch {
       // The machine that vouches went away, or the member refused: the next pass asks again.
     } finally {

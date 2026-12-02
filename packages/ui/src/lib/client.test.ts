@@ -1085,6 +1085,27 @@ describe('WsClient', () => {
     expect(sockets).toHaveLength(1);
   });
 
+  test('a ticket the caller no longer accepts is never sent: the hello does not go, and the client closes', async () => {
+    const sockets: FakeSocket[] = [];
+    let accepted = true;
+    const client = new WsClient({
+      url: 'http://192.0.2.1:8777',
+      token: '',
+      ticket: 'one-time',
+      // The admission or the route the ticket was issued for ended while the socket opened.
+      acceptTicket: () => accepted,
+      socketFactory: collect(sockets)
+    });
+    const connecting = client.connect();
+    const socket = take(sockets, 0);
+    accepted = false;
+    socket.open();
+    await expect(connecting).rejects.toThrow('left its group');
+    expect([socket.sent, socket.closed]).toEqual([[], true]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(sockets).toHaveLength(1);
+  });
+
   test('a grant hello whose answer is lost is retried with the same grant and nonce', async () => {
     const sockets: FakeSocket[] = [];
     const stored: { id: string; token: string }[] = [];

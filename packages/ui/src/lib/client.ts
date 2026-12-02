@@ -102,6 +102,8 @@ export interface WsClientOptions {
    * is stored the same way.
    */
   ticket?: string;
+  /** Asked just before the hello that carries `ticket`: false, and the ticket goes nowhere and the client closes. */
+  acceptTicket?: () => boolean;
   /**
    * When `url` is another member's relay route (`groupRelayUrl`), this
    * client's key for that member, read at every connection: the member checks
