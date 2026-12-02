@@ -76,12 +76,22 @@ export class AccountSessions {
   readonly #core: Core;
   /** The turn whose prompt carries the missed exchanges, per thread. */
   readonly #carrying = new Map<ThreadId, TurnId>();
-  /** Account switches by thread since this core started: a turn's reading after one is of a session the thread left. */
-  readonly #switches = new Map<ThreadId, number>();
+  /** By thread, the session each account switch since this core started left, in order. */
+  readonly #left = new Map<ThreadId, (string | null)[]>();
 
   /** How many times the thread changed account since this core started. */
   switches(threadId: ThreadId): number {
-    return this.#switches.get(threadId) ?? 0;
+    return this.#left.get(threadId)?.length ?? 0;
+  }
+
+  /**
+   * Whether the thread runs, now, the session it ran when it had changed
+   * account `count` times: true when it never changed since, or took that
+   * same session back.
+   */
+  stillOn(thread: ThreadSummary, count: number): boolean {
+    const left = this.#left.get(thread.id) ?? [];
+    return left.length === count || (thread.sessionId !== null && left[count] === thread.sessionId);
   }
 
   constructor(core: Core) { this.#core = core; }
@@ -140,7 +150,7 @@ export class AccountSessions {
    */
   switched(thread: ThreadSummary, next: ThreadSummary, save: () => ThreadSummary): ThreadSummary {
     const threads = this.#core.threads;
-    this.#switches.set(thread.id, this.switches(thread.id) + 1);
+    this.#left.set(thread.id, [...this.#left.get(thread.id) ?? [], thread.sessionId]);
     threads.agentState.cancelBackground(thread.id);
     if (!threadActive(thread.status)) {
       threads.releaseAgent(thread.id);
