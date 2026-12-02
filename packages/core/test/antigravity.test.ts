@@ -633,6 +633,23 @@ describe('antigravity', () => {
     expect(parts.filter((part) => part.type === 'text').map((part) => part.text).join('')).toContain('synthesis: the disk filled up');
   }, 30000);
 
+  test('an idle process whose turn launched workers is kept once its agent changed, even after they all reported', async () => {
+    const client = await startCore({ warmProcessMinutes: 5 });
+    const models = join(harness!.dataDir, 'agent-models');
+    mkdirSync(models);
+    const { threadId } = await agyThread(client);
+    const provider = harness!.core.providers.require('agy-fake');
+    const profiles = Object.fromEntries(Object.entries(provider.profiles).map(([os, profile]) => [os, { ...profile, env: { ...profile.env, AGY_FAKE_MODELS: models } }]));
+    Object.assign(provider, { profiles, modelSources: [{ variable: 'AGY_FAKE_MODELS', path: 'models.json' }] });
+    const before = fakeLog().split('\n').filter((line) => line === 'initialize').length;
+    await runTurn(client, threadId, 'investigate scenario:swarm');
+    expect(fakeLog().split('\n')).toEqual(expect.arrayContaining(['worker reported', 'synthesized']));
+    writeFileSync(join(models, 'models.json'), '{"models":["fake-new"]}');
+    await runTurn(client, threadId, 'after the update');
+    // The records cannot say for sure that no child is left: one not on disk yet, or parked, would die with the old process.
+    expect(fakeLog().split('\n').filter((line) => line === 'initialize').length - before).toBe(1);
+  }, 40000);
+
   test('a permission the woken reply asks keeps the turn open past the answer', async () => {
     const client = await startCore({ warmProcessMinutes: 0 });
     const { threadId } = await agyThread(client);

@@ -8,7 +8,7 @@ import type { SpawnedChild } from '../../procs.ts';
 import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
 import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import type { LiveTurnSettings, ProbeContext, QuestionAsk, SessionContext, TurnContext } from '../types.ts';
-import { preparedModels } from './models.ts';
+import { noteOpening, preparedModels } from './models.ts';
 import { afterProcessExit, afterReport, type ExitReport, exitSentence, exitWithin, settleWithin } from '../exit.ts';
 import {
   answerTextOf,
@@ -360,9 +360,9 @@ export class CodexSession {
     // A closing app-server still owns its rollout writer until its pipes close.
     await this.#writer.wait(this.#active?.stopped);
     if (this.#closing || this.#active?.isStopped) throw new Error('the codex startup was stopped');
-    // thread/resume cannot replace dynamicTools. Replaying through the core's
-    // existing session-loss retry installs them on thread/start before any prompt.
+    // thread/resume cannot replace dynamicTools. Replaying through the core's existing session-loss retry installs them on thread/start before any prompt.
     if (ctx.protectedExecution && ctx.sessionId !== null) throw new ThreadLostError('Protected Codex tools require thread/start; replay the captured conversation');
+    noteOpening(ctx);
     const profile = profileFor(ctx.provider);
     const executable = profile === undefined ? null : resolveExecutable(profile);
     if (executable === null) {

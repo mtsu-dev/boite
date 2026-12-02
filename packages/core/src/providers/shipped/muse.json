@@ -55,6 +55,9 @@
   },
   "auth": { "kind": "oauth-cli", "session": ["muse/auth.json"] },
   "login": { "command": ["muse", "login"] },
+  "modelSources": [
+    {"variable": "XDG_CONFIG_HOME", "path": "muse/settings.json"}
+  ],
   "models": [{ "id": "default", "name": "Muse default", "default": true }],
   "capabilities": {
     "approvals": true,

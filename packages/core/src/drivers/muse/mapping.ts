@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { messageOf, unavailable } from '../../errors.ts';
 import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
+import { museBinary, museRecordedVersion } from './launcher.ts';
 import type { SessionContext } from '../types.ts';
 import type {
   ApprovalChoice,
@@ -47,15 +48,10 @@ export function museExecutable(provider: ProviderDescriptor): string {
     throw unavailable(`no ${provider.id} executable on this machine`, { providerId: provider.id });
   }
   if (!executable.toLowerCase().endsWith('.cmd')) return executable;
-  const dir = dirname(executable);
-  let version = '';
-  try {
-    version = readFileSync(join(dir, '.muse-version'), 'utf8').trim();
-  } catch {
-    // no launcher record: the shim is all there is
-  }
-  if (/^[\w.-]+$/.test(version)) {
-    const binary = join(dir, `muse-bin-${version}.exe`);
+  // No launcher record: the shim is all there is.
+  const version = museRecordedVersion(executable);
+  if (version !== null) {
+    const binary = museBinary(executable, version, true);
     if (existsSync(binary)) return binary;
   }
   throw unavailable(

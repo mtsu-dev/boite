@@ -1,5 +1,5 @@
 import { inspectJournal } from '../src/journal/integrity.ts';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
@@ -233,7 +233,7 @@ function fakeLog(): string {
 }
 
 /** A user descriptor for the fake server: `protocol: "codex-appserver"`, launched as `bun <fixture>`. */
-function writeDescriptor(dataDir: string): void {
+function writeDescriptor(dataDir: string, launcher?: string): void {
   writeScriptedProvider(dataDir, FAKE_SERVER, {
     id: 'codex-fake',
     schemaVersion: 1,
@@ -268,11 +268,20 @@ function writeDescriptor(dataDir: string): void {
       resume: true,
     },
   });
+  if (launcher === undefined) return;
+  // Started through a launcher file of its own, which an update can rewrite.
+  const file = join(dataDir, 'providers', 'codex-fake.json');
+  const descriptor = JSON.parse(readFileSync(file, 'utf8')) as { profiles: Record<string, { executable: unknown; launch: unknown }> };
+  for (const profile of Object.values(descriptor.profiles)) {
+    profile.executable = [{ kind: 'file', value: launcher }];
+    profile.launch = { args: [] };
+  }
+  writeFileSync(file, JSON.stringify(descriptor), 'utf8');
 }
 
-async function codexAccount(client: CoreClient): Promise<{ dataDir: string; projectId: string; accountId: string }> {
+async function codexAccount(client: CoreClient, launcher?: string): Promise<{ dataDir: string; projectId: string; accountId: string }> {
   const dataDir = harness?.dataDir ?? '';
-  writeDescriptor(dataDir);
+  writeDescriptor(dataDir, launcher);
   const loaded = await client.call('providers.reload', {});
   expect(loaded.rejected).toEqual([]);
   expect(loaded.loaded.some((provider) => provider.id === 'codex-fake' && provider.available)).toBe(true);
@@ -2083,6 +2092,35 @@ describe('codex driver', () => {
       expect(harness!.core.procs.liveCount(threadId)).toBe(1);
       expect(harness!.core.procs.liveCount(`probe:${thread.providerId}:${thread.accountId}`)).toBe(0);
       expect(fakeLog()).not.toContain('turn/start');
+    } finally {
+      diagnostics.mockRestore();
+    }
+  });
+
+  test.skipIf(process.platform === 'win32')('a warm host started before its program changed answers no catalog read', async () => {
+    const client = await startCore({ warmProcessMinutes: 0 });
+    const launcher = join(harness!.dataDir, 'codex-launcher');
+    const script = (release: string): string => `#!/bin/sh\n# ${release}\nexec "${process.execPath}" "${FAKE_SERVER}" "$@"\n`;
+    writeFileSync(launcher, script('old release'), { mode: 0o755 });
+    const { projectId, accountId } = await codexAccount(client, launcher);
+    const thread = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'warm host', model: 'fake-codex' });
+    await keepTitle(client, thread.id);
+    const diagnostics = spyOn(harness!.core.logs, 'record');
+    try {
+      await client.call('threads.focus', { threadId: thread.id });
+      await waitFor(() => diagnostics.mock.calls.some(([, , context]) =>
+        context?.threadId === thread.id && context.event === 'driver.session.ready'));
+      const refresh = () => client.call('providers.probe', { providerId: 'codex-fake', accountId, refresh: true });
+      // Nothing changed since the host started: it answers.
+      expect((await refresh()).models.map(model => model.id)).toContain('fake-smart');
+      expect(countLines('initialize')).toBe(1);
+      writeFileSync(launcher, script('a new, longer release'));
+      // The host still runs the old release: every read starts the new one, the second included.
+      for (const initialized of [2, 3]) {
+        expect((await refresh()).models.map(model => model.id)).toContain('fake-smart');
+        expect(countLines('initialize')).toBe(initialized);
+      }
+      expect(harness!.core.procs.liveCount(thread.id)).toBe(1);
     } finally {
       diagnostics.mockRestore();
     }

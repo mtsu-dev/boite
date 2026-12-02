@@ -59,9 +59,18 @@ async function listModels(rpc: CodexRpc, provider: ProviderDescriptor): Promise<
   return modelsFrom(provider, data);
 }
 
+/** What the server each opening context started read its model list from (`TurnContext.readCatalogIdentity`). */
+const openedUnder = new WeakMap<SessionContext, string | null>();
+
+/** Called before the program is resolved: a change landing before the spawn makes the server look older, never newer. */
+export function noteOpening(ctx: SessionContext): void {
+  openedUnder.set(ctx, ctx.readCatalogIdentity?.() ?? null);
+}
+
 export function preparedModels(ctx: ProbeContext, opener: SessionContext | null, rpc: CodexRpc | null): Promise<ModelInfo[] | null> {
   const scope = ctx.catalogThread;
-  if (!opener || !scope || !rpc || opener.provider.id !== ctx.provider.id || opener.account.id !== ctx.accountId
+  // A server started before the agent changed still runs it as it was.
+  if (!opener || !scope || !rpc || (ctx.catalogIdentity !== undefined && ctx.catalogIdentity !== (openedUnder.get(opener) ?? null)) || opener.provider.id !== ctx.provider.id || opener.account.id !== ctx.accountId
     || opener.thread.cwd !== scope.cwd || JSON.stringify(opener.thread.contextMode ?? null) !== JSON.stringify(scope.contextMode ?? null)
     || JSON.stringify(opener.accountEnv) !== JSON.stringify(ctx.accountEnv)
     || JSON.stringify(opener.provider) !== JSON.stringify(ctx.provider)) return Promise.resolve(null);
