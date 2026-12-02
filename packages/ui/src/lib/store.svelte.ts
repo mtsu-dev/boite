@@ -280,8 +280,8 @@ export class Store {
   get startupListPainted() { return this.#ctx.connection.startup.painted; }
   /** What shows of this machine is the copy kept on this device, under its cached identity, with no hello yet: read-only. */
   get offlineCopy() { return this.#ctx.connection.startup.identity !== null && this.#ctx.connection.connection !== 'ready'; }
-  /** The conversation still shown from the copy after its machine answered, until the machine's page replaces it: read-only too. */
-  get copyPage() { return this.#ctx.connection.startup.stale; }
+  /** A page read from the copy, still shown after the hello until the machine's page replaces it: read-only too. */
+  fromCopy(threadId: string): boolean { return this.#ctx.connection.startup.copied.has(threadId); }
   get offlineCopyNotice() { return this.offlineCopy && this.#ctx.connection.startup.overdue; } // Shown past `COPY_NOTICE_MS`: the notice says so.
   get startupProjectIdentity() { return this.#ctx.connection.startup.projectIdentity; }
   get startupHistory() { return this.#ctx.connection.startup.history; }

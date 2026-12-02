@@ -4,7 +4,7 @@ import type { SocketLike } from '../client';
 import { FakeClient } from '../fake-client';
 import type { RpcMethodName, RpcParams } from '@boite/contracts';
 import { Store } from '../store.svelte';
-import { MemorySnapshotDb, ThreadSnapshots, setThreadSnapshots, transcriptKey } from '../thread-snapshots';
+import { MemorySnapshotDb, ThreadSnapshots, setThreadSnapshots, threadSnapshots, transcriptKey } from '../thread-snapshots';
 import { summaryOf } from '../thread-rows';
 
 // The desktop shell whose own core does not start: it still knows the address that core last had.
@@ -145,20 +145,39 @@ test('the shell core back on another port leaves a page the user opened during i
   expect(store.page).toBe('settings');
 });
 
-test('the machine answering leaves the conversation read-only until its own page replaces the copy', async () => {
+test('every page read from the copy stays read-only after its machine answers, until the machine\'s own replaces it', async () => {
   const { machine, older, store } = await readOlderFromCopy();
+  // A second conversation read from the copy: on screen when the machine answers, the older one back after.
+  const other = store.threads.find(thread => thread.id !== older.id)!;
+  await store.open(other.id);
+  await vi.waitFor(() => expect(store.openThread?.messages.length).toBeGreaterThan(0));
   let release!: () => void;
-  // The same port: the client reconnects where it was, and the conversation's page is slow to come.
+  // The same port: the client reconnects where it was, and the conversations' pages are slow to come.
   await coreOnNewPort(machine, undefined, { url: 'http://127.0.0.1:4100', pages: new Promise<void>(resolve => { release = resolve; }) });
   const connecting = store.connect();
   await vi.waitFor(() => expect(store.connection).toBe('ready'));
   expect(store.offlineCopy).toBe(false);
-  expect(store.openThread?.id).toBe(older.id);
-  expect(store.queuePrompt(older.id, { text: 'Not against a stale page', attachments: [] }, { choice: null })).toBe(false);
+  expect(store.queuePrompt(other.id, { text: 'Not against a stale page', attachments: [] }, { choice: null })).toBe(false);
   expect(store.error).toContain('saved copy');
-  expect(store.copyPage).toBe(older.id);
+  const back = store.open(older.id);
+  await vi.waitFor(() => expect(store.openThread?.messages.map(m => m.id)).toEqual(older.messages.map(m => m.id)));
+  expect(store.queuePrompt(older.id, { text: 'Not against a stale page', attachments: [] }, { choice: null })).toBe(false);
+  release();
+  await Promise.all([connecting, back]);
+  await vi.waitFor(() => expect(store.fromCopy(older.id)).toBe(false));
+  expect(store.openThread?.id).toBe(older.id);
+});
+
+test('a purge while the machine\'s page is on its way takes the copy\'s page off screen', async () => {
+  const { machine, older, store } = await readOlderFromCopy();
+  let release!: () => void;
+  await coreOnNewPort(machine, undefined, { url: 'http://127.0.0.1:4100', pages: new Promise<void>(resolve => { release = resolve; }) });
+  const connecting = store.connect();
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  expect(store.fromCopy(older.id)).toBe(true);
+  await threadSnapshots()!.purgeMachine(machine);
+  expect(store.openThread?.messages ?? []).toEqual([]);
+  expect(store.fromCopy(older.id)).toBe(false);
   release();
   await connecting;
-  await vi.waitFor(() => expect(store.copyPage).toBeNull());
-  expect(store.openThread?.id).toBe(older.id);
 });

@@ -144,7 +144,7 @@
    */
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
   let away = $derived(offline && !!thread && (machineAway(store) || store.offlineCopyNotice));
-  let copy = $derived(offline && store.offlineCopy || !!thread && store.copyPage === thread.id); // A saved copy shows, possibly stale, until the machine's page replaces it: nothing sends, not even queued.
+  let copy = $derived(offline && store.offlineCopy || !!thread && store.fromCopy(thread.id)); // A saved copy shows, possibly stale, until the machine's page replaces it: nothing sends, not even queued.
   let connecting = $derived(offline && store.startupListPainted && (thread ? !away : copy && !store.offlineCopyNotice));
   let machineLabel = $derived.by(() => { const found = workspace.machines.find((machine) => machine.store === store); return found ? machineName(found) : strings.machines.local; });
   /**

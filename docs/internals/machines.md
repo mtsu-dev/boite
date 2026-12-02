@@ -529,8 +529,9 @@ opens again once the same machine answers, archived there meanwhile included,
 unless the user opened another page during the hello. A socket that never
 reached the machine fails as `unreachable` (`lib/rpc-error.ts`), and its error is
 minor and toast-free while the copy shows or is still being read. The hello clears the identity; the
-reconnect reopens the thread and resumes it from the snapshot's cursor. Until that page applies, the
-conversation the copy showed stays read-only (`startup.stale`, `copyPage`): Send and the queue wait. A purge
+reconnect reopens the thread and resumes it from the snapshot's cursor. Until the machine's page applies, every
+conversation whose page was read from the copy stays read-only (`startup.copied`, `fromCopy`): Send and the
+queue wait, and a purge meanwhile takes that page off screen. A purge
 of the machine, its address or the credential's scope discards the list, the
 identity and every page, so an unlinked machine or a revoked device leaves
 nothing readable.

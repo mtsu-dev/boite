@@ -107,7 +107,10 @@ export class DeviceSnapshots {
     let late: ReturnType<typeof setTimeout> | undefined;
     const waited = new Promise<undefined>(resolve => { if (bounded) late = setTimeout(() => resolve(undefined), SNAPSHOT_READ_WAIT_MS); });
     // A read that fails (the database blocked by another tab) is no snapshot: the open goes to the machine.
+    const copy = !this.ctx.store.core && this.ctx.connection.startup.identity !== null;
     const read = await Promise.race([target.snapshots.read(target.machine, threadId, target.scope).catch(() => undefined), waited]).finally(() => clearTimeout(late));
+    // Read under the copy's identity, before any hello: it stays the copy until the machine's page replaces it.
+    if (read && copy) this.ctx.connection.startup.note(threadId, true);
     return read?.thread;
   }
 

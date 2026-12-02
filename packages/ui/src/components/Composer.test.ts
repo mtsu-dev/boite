@@ -1055,9 +1055,9 @@ test('a saved copy still on screen once its machine answered keeps Send off unti
   const send = vi.spyOn(store, 'send');
   await type('against the copy');
   await waitFor(() => !query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
-  // Connected, but the page shown is still the one this device kept (`copyPage`).
-  Object.defineProperty(store, 'copyPage', { configurable: true, get: () => 't-trace' });
-  onTestFinished(() => { Reflect.deleteProperty(store, 'copyPage'); });
+  // Connected, but the page shown is still the one this device kept (`fromCopy`).
+  Object.defineProperty(store, 'fromCopy', { configurable: true, value: (id: string) => id === 't-trace' });
+  onTestFinished(() => { Reflect.deleteProperty(store, 'fromCopy'); });
   store.openThread = { ...store.openThread! };
   await waitFor(() => query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
   expect(store.connection).toBe('ready');

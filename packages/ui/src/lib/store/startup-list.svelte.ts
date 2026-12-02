@@ -84,8 +84,15 @@ export class StartupListState {
    * machine off at launch still opens its conversations from this device, read-only (`offlineCopy`).
    */
   identity = $state.raw<{ machine: string; principal: StartupList['principal'] } | null>(null);
-  /** The conversation the copy showed when its machine answered: it stays read-only until the machine's own page replaces it (`copyPage`). */
-  stale = $state<string | null>(null);
+  /** The conversations whose page this Store read from the copy: each stays read-only, after the hello too, until the machine's own page replaces it (`fromCopy`). */
+  copied = $state.raw<ReadonlySet<string>>(new Set());
+  /** Notes a page read from the copy, or, with `copied` false, the machine's page that replaced it. */
+  note(threadId: string, copied: boolean): void {
+    if (this.copied.has(threadId) === copied) return;
+    const next = new Set(this.copied);
+    if (copied) next.add(threadId); else next.delete(threadId);
+    this.copied = next;
+  }
   /** The identity has stood `COPY_NOTICE_MS` with no hello (`offlineCopyNotice`). */
   overdue = $state(false);
   #overdue: ReturnType<typeof setTimeout> | undefined;
@@ -261,7 +268,7 @@ export class StartupListState {
     if (requested === null) this.#shownOpen = { id, generation: threads.openGeneration };
     const page = await snapshots.read(machine, id, scope);
     if (page && current() && !live() && store.visible && store.page === 'chat' &&
-      store.openThread?.id === id) threads.restoreStartup(id, page.thread);
+      store.openThread?.id === id && threads.restoreStartup(id, page.thread)) this.note(id, true);
   }
 
   /**
@@ -331,15 +338,14 @@ export class StartupListState {
   }
 
   verify(client: Client): void {
-    const copied = this.identity !== null;
     this.#verified = true;
     this.#hold(null);
     if (this.#preview && (this.ctx.store.core?.coreId !== this.#preview.machine || client.principal !== this.#preview.principal)) {
       this.#clearPreview();
       this.history = [];
+      this.copied = new Set();
     }
     this.#preview = null;
-    if (copied) this.stale = this.ctx.store.openThread?.id ?? null;
   }
 
   #projectKeys(endpoint: Endpoint, projects: StartupList['projects']): Set<string> {
@@ -419,6 +425,9 @@ export class StartupListState {
   }
 
   discard(): void {
+    // A page read from the copy goes with it, even after the hello, while the machine's own is on its way.
+    if (this.ctx.store.openThread && this.copied.has(this.ctx.store.openThread.id)) this.ctx.threads.clearStartup();
+    this.copied = new Set();
     this.#blocked = true;
     this.scope = undefined;
     this.history = [];
