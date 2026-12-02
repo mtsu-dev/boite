@@ -486,9 +486,11 @@ export class TurnContexts {
       // Skills the harness already names to its model stay out of the brain's catalog.
       const listedSkills = nativeSkillFiles(provider.protocol, env, { cwd: thread.cwd, skillTool: !mode?.tools || mode.tools.includes('Skill') });
       const compose = (body: string, sessionId: string | null, requestBody = preparedPrompt): string => {
-        // The recovery and the next prompt the agent works on carry it. Boite's own wakes, resumes and pings do not.
-        const quietOperation = bare || operation === 'background' || (operation === 'resume' && !turn.execution?.backgroundRecovery);
-        backgroundLoss = quietOperation || nativeCommandPrompt(body) ? undefined : this.#threads.backgroundLosses.notice(threadId);
+        // The recovery and the next prompt the agent works on carry it: the user's, or a delegated agent's task.
+        // Boite's own wakes, resumes and pings, and another agent's letters, do not.
+        const delegated = operation === 'delegation' && (thread.parentThreadId != null || this.#core.delegation.remote.parentOf(threadId) !== undefined);
+        const carriesLoss = operation === undefined || delegated || (operation === 'resume' && turn.execution?.backgroundRecovery === true);
+        backgroundLoss = !carriesLoss || nativeCommandPrompt(body) ? undefined : this.#threads.backgroundLosses.notice(threadId);
         const inject = !((operation && sessionId !== null) || nativeCommandPrompt(body));
         // Echo treats "question" as a test directive, including in injected help.
         const guideEnabled = !noGuides && this.#core.brain.config().boiteGuide !== false;

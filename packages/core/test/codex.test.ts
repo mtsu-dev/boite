@@ -20,7 +20,7 @@ import { TITLE_RETRY } from '../src/threads/retitle.ts';
 import { CONFIG_READ } from '../src/drivers/codex/config.ts';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import type { TestCore } from './harness.ts';
-import { countLogLines, countProcesses, delayStderrAfterExit, expectBackgroundRecovery, expectLossInNextPrompt, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
+import { countLogLines, countProcesses, delayStderrAfterExit, expectBackgroundRecovery, expectLossAfterFinalResult, expectLossInNextPrompt, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
 import { thrown } from './settle.ts';
 
 /** The fake Codex app-server: a real ndjson JSON-RPC process over stdio, run by bun. */
@@ -65,6 +65,11 @@ test('a crashed Codex app-server reports live exec handles and subagents while a
 test('a prompt sent while an idle Codex app-server drains its exit carries the work that exit lost', async () => {
   const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
   await expectLossInNextPrompt(harness!, client, threadId, ['watch the build', 'subagent: Review the async parser']);
+});
+
+test('a Codex app-server that exits before its final turn result is read still reports the work it lost', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await expectLossAfterFinalResult(harness!, client, threadId, ['watch the build', 'subagent: Review the async parser'], '"turn/completed"');
 });
 
 test('Send now during Codex startup stops the old turn and starts one new native turn before output', async () => {

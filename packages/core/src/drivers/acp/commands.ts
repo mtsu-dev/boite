@@ -29,15 +29,16 @@ export class OpenCommands {
   /** Status and kind can arrive in separate updates for the same tool call. */
   private readonly open = new Map<string, Call>();
 
-  /** True while a command that outlived its turn still runs. */
+  /** True while a command that outlived its turn still runs; one its turn left pending does not count yet. */
   outlived(): boolean {
-    for (const command of this.open.values()) if (command.owner !== null) return true;
+    for (const command of this.open.values()) if (command.owner !== null && command.startedAt !== null) return true;
     return false;
   }
 
   /**
-   * One tool update, during a turn or between two. Returns true when it ended
-   * the last command that outlived its turn.
+   * One tool update, during a turn or between two. Returns true when the
+   * commands that outlived their turn changed: the last one ended, or one its
+   * turn left pending started.
    */
   note(update: Update): boolean {
     if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return false;
@@ -45,17 +46,20 @@ export class OpenCommands {
     const command = this.open.get(id);
     if (update.status === 'completed' || update.status === 'failed') {
       this.open.delete(id);
-      if (command === undefined || command.owner === null) return false;
+      if (command === undefined || command.owner === null || command.startedAt === null) return false;
       command.owner.backgroundFinished?.(id, update.status === 'completed' ? 'completed' : 'error');
       this.report(command.owner);
       return !this.outlived();
     }
     if (command !== undefined) {
-      if (update.status === 'in_progress') command.startedAt ??= Date.now();
+      const started = update.status === 'in_progress' && command.startedAt === null;
+      if (started) command.startedAt = Date.now();
       command.shell ||= update.kind === 'execute';
       command.description = antigravityCommandLine(update.rawInput) ?? command.description;
       command.background = backgroundToolLabel(command.description, update.rawInput) ?? command.background;
-      return false;
+      if (!started || command.owner === null) return false;
+      this.report(command.owner);
+      return true;
     }
     const description = antigravityCommandLine(update.rawInput) ?? update.title ?? id;
     const background = backgroundToolLabel(description, update.rawInput);
@@ -73,17 +77,19 @@ export class OpenCommands {
   /**
    * The prompt ended: what it left running is the thread's background work. True when there is some.
    * Antigravity's shell commands outlive their prompt; another agent's only when it asked for background.
+   * A tool that asked for background and is still pending stays with its label, and counts once it starts.
    */
   promote(owner: Owner, legacy: boolean): boolean {
     let promoted = false;
     for (const [id, command] of this.open) {
-      if ((legacy ? !command.shell && !command.background : !command.background) || command.startedAt === null) {
+      if ((legacy ? !command.shell && !command.background : !command.background)
+        || (command.startedAt === null && !command.background)) {
         this.open.delete(id);
         continue;
       }
       if (command.owner !== null) continue;
       command.owner = owner;
-      promoted = true;
+      promoted ||= command.startedAt !== null;
     }
     if (promoted) this.report(owner);
     return this.outlived();

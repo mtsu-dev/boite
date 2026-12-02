@@ -9,7 +9,7 @@ import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
 import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import type { LiveTurnSettings, ProbeContext, QuestionAsk, SessionContext, TurnContext } from '../types.ts';
 import { preparedModels } from './models.ts';
-import { afterProcessExit, type ExitReport, exitSentence, exitWithin, settleWithin } from '../exit.ts';
+import { afterProcessExit, afterReport, type ExitReport, exitSentence, exitWithin, settleWithin } from '../exit.ts';
 import {
   answerTextOf,
   imageInputsOf,
@@ -89,7 +89,7 @@ export class CodexSession {
   #exitReport: ExitReport | null = null;
   readonly #writer: CodexWriter;
   #mcp: ReturnType<typeof sessionMcp> = null;
-  readonly #idle = new IdleTimer(() => this.#drop());
+  readonly #idle = new IdleTimer(() => afterReport(this.exiting(), () => this.#drop()));
   /** The turn whose `turn/start` is in flight. Context updates also arrive while idle. */
   #current: CodexTurn | null = null;
   readonly #usage = new CodexUsageReports();
@@ -340,11 +340,12 @@ export class CodexSession {
     if (this.#active === turn) this.#active = null;
     this.#clearStopGrace();
     this.#turns.end();
-    if (drop || this.#closing) {
-      this.#drop();
-    } else if (turn.isStopped || this.#retention.idleMs(this.warmMs) <= 0) {
-      this.release();
-    } else if (!this.busy() && !this.#retention.viewed) this.#armIdle();
+    // A process that exited on its own reports the work it lost before it is let go; a Stop still ends it at once.
+    const exiting = turn.isStopped ? null : this.exiting();
+    if (exiting !== null) { this.#closing = true; afterReport(exiting, () => this.#drop()); }
+    else if (drop || this.#closing) this.#drop();
+    else if (turn.isStopped || this.#retention.idleMs(this.warmMs) <= 0) this.release();
+    else if (!this.busy() && !this.#retention.viewed) this.#armIdle();
     turn.settle();
   }
 

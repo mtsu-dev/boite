@@ -7,7 +7,7 @@ import type { SpawnedChild } from '../../procs.ts';
 import { PiBackground } from './background.ts';
 import { profileFor, resolveLaunch } from '../../providers/resolve.ts';
 import type { LiveTurnSettings, PiModelsFile, SessionContext, TurnContext } from '../types.ts';
-import { afterProcessExit, type ExitReport, exitSentence, exitWithin } from '../exit.ts';
+import { afterProcessExit, afterReport, type ExitReport, exitSentence, exitWithin } from '../exit.ts';
 import { IdleTimer } from '../idle-timer.ts';
 import { SessionTurns } from '../session-turns.ts';
 import { stderrLines } from '../lines.ts';
@@ -102,7 +102,7 @@ export class PiSession {
   #exitCode: number | null = null;
   #exited: Promise<number | null> | null = null;
   #processClosed: Promise<void> = Promise.resolve();
-  readonly #idle = new IdleTimer(() => this.#drop());
+  readonly #idle = new IdleTimer(() => afterReport(this.exiting(), () => this.#drop()));
   readonly #retention = new SessionRetention();
   /** The turn whose `prompt` is in flight; events outside one are dropped. */
   #current: PiTurn | null = null;
@@ -585,6 +585,9 @@ export class PiSession {
   #endTurn(turn: PiTurn, drop: boolean): void {
     turn.settle();
     this.#turns.end();
+    // A process that exited on its own reports the work it lost before it is let go; a Stop still ends it at once.
+    const exiting = turn.isStopped ? null : this.exiting();
+    if (exiting !== null) { this.#closing = true; afterReport(exiting, () => this.#drop()); return; }
     if (drop || this.#closing || this.#retention.idleMs(this.warmMs) <= 0) {
       this.#drop();
       return;

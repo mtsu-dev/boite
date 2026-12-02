@@ -61,12 +61,17 @@ export class BackgroundLosses {
       .filter(Boolean);
     if (names.length === 0) return;
     const line = `Background work did not finish before the agent process exited: ${names.map(name => JSON.stringify(name)).join(', ')}.`;
+    // The batch shares its transcript line's id: a rewind that cuts the line drops the batch with it.
+    const id = newId('msg_');
     core.bus.afterCommit(() => core.journal.db.transaction(() => {
-      core.journal.setSetting(KEY + threadId, [...this.#pending(threadId), { id: newId('msg_'), line }]);
-      threads.noteSystem(threadId, turn.id, line, line, 'thread.background.lost');
+      core.journal.setSetting(KEY + threadId, [...this.#pending(threadId), { id, line }]);
+      threads.noteSystem(threadId, turn.id, line, line, 'thread.background.lost', id);
     })());
     // One recovery per ordinary prompt: a loss after it, its own included, waits for the next prompt, so a crash loop cannot feed itself.
     if (this.#recoveredSince(threadId) || this.#wakes.has(threadId)) return;
+    // A stopped latest turn holds the thread for its user, coordination off included: an earlier process can report
+    // after that turn settled, and the line waits for the next prompt.
+    if (turn.status === 'stopped' || core.journal.getSetting(userStopKey(turn.id)) === true) return;
     // A delegated agent's recovery would submit a result to its parent: its next prompt carries the line.
     if (thread.parentThreadId || core.delegation.remote.parentOf(threadId) !== undefined) return;
     const wasBusy = threads.isBusy(threadId);
@@ -127,18 +132,31 @@ export class BackgroundLosses {
   /** Inside the transaction that settles the turn which received them as done. */
   acknowledge(threadId: ThreadId, ids: ReadonlySet<string>): void {
     if (ids.size === 0) return;
-    const left = this.#pending(threadId).filter(batch => !ids.has(batch.id));
-    if (left.length > 0) this.core.journal.setSetting(KEY + threadId, left);
-    else this.core.journal.deleteSetting(KEY + threadId);
+    this.#keep(threadId, batch => !ids.has(batch.id));
+  }
+
+  /** Inside the transaction that starts a new conversation; the wake goes once it commits. */
+  forget(threadId: ThreadId): void {
+    this.#keep(threadId, () => false);
+    this.core.bus.whenCommitted(() => this.cancelWake(threadId));
   }
 
   /**
-   * Inside the transaction that leaves the history the losses belong to (a new
-   * conversation, a rewind); the wake goes once it commits.
+   * Inside a rewind's transaction, once the cut messages are gone: a batch
+   * whose line went with them goes too, and one still shown stays owed. A
+   * batch recorded before it shared its line's id cannot be placed, so it goes.
+   * The user took the thread back: the next prompt carries what stays, and the
+   * wake goes once the rewind commits.
    */
-  forget(threadId: ThreadId): void {
-    this.core.journal.deleteSetting(KEY + threadId);
+  forgetCut(threadId: ThreadId): void {
+    this.#keep(threadId, batch => this.core.journal.getMessage(batch.id)?.threadId === threadId);
     this.core.bus.whenCommitted(() => this.cancelWake(threadId));
+  }
+
+  #keep(threadId: ThreadId, kept: (batch: LostBatch) => boolean): void {
+    const left = this.#pending(threadId).filter(kept);
+    if (left.length > 0) this.core.journal.setSetting(KEY + threadId, left);
+    else this.core.journal.deleteSetting(KEY + threadId);
   }
 
   cancelWake(threadId: ThreadId): boolean {

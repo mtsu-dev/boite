@@ -862,8 +862,8 @@ export class AcpSession {
     // This session's own: a `session/load` replays its history before the id is set.
     if (this.#sessionId !== null && params.sessionId === this.#sessionId
       && this.#commands.note(update) && !this.busy() && !this.#diedAlone) {
-      // The last command a finished turn left running ended: the warm rule applies from now.
-      if (this.#retention.idleMs(this.#warmMs) <= 0) this.#drop();
+      // The last command a finished turn left running ended, and the warm rule applies from now, or one it left pending started.
+      if (!this.#commands.outlived() && this.#retention.idleMs(this.#warmMs) <= 0) this.#drop();
       else if (!this.#retention.viewed) this.#armIdle();
     }
     const turn = this.#current;

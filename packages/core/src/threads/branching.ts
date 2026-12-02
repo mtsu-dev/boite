@@ -178,8 +178,8 @@ export class ThreadBranching {
           this.#core.journal.putThread(next);
           if (note) this.#core.journal.setSetting(`${MOVE_NOTE_PREFIX}${threadId}`, note);
           else if (note === null) this.#core.journal.deleteSetting(`${MOVE_NOTE_PREFIX}${threadId}`);
-          // The process and the history the lost work belonged to are gone.
-          this.#threads.backgroundLosses.forget(threadId);
+          // The process is gone; a lost-work line the kept history still shows stays owed.
+          this.#threads.backgroundLosses.forgetCut(threadId);
         },
       ));
       this.#core.bus.emit('message.truncated', { threadId, messageId });

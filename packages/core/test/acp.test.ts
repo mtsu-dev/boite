@@ -1410,6 +1410,27 @@ test('a crashed ACP process reports commands that outlived their prompt', async 
   await expectBackgroundRecovery(client, threadId, ['Watch the build', 'Review the async parser']);
 });
 
+test('an explicit background tool an ACP prompt left pending counts once it starts between prompts, and its loss is reported', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await client.call('threads.subscribe', { threadId });
+  const processes = countProcesses(client, threadId);
+  const shown: string[][] = [];
+  client.on('thread.background', event => { if (event.threadId === threadId) shown.push(event.tasks.map(task => task.id)); });
+  const notice = client.next('message.started', message => message.threadId === threadId && message.role === 'system'
+    && message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')), 6_000);
+  void notice.catch(() => undefined);
+  expect((await (await startTurn(client, threadId, '[background-work][late-start]')).finished).status).toBe('done');
+  // Still pending when the prompt answered: kept for its start, not shown as running.
+  expect((harness!.core.threads.get(threadId).background ?? []).map(task => task.id)).toEqual(['async-shell', 'async-child']);
+  writeFileSync(`${logFile}.late-start`, '');
+  await waitFor(() => fakeLog().includes('late start sent'));
+  process.kill(processes.started[0]!.pid, 'SIGKILL');
+  expect((await notice).parts).toEqual([expect.objectContaining({
+    type: 'text', text: 'Background work did not finish before the agent process exited: "Watch the build", "Review the async parser", "Never started".',
+  })]);
+  expect(shown).toContainEqual(['async-shell', 'async-child', 'unstarted-child']);
+}, 20_000);
+
 /** Past the driver's own tick after the exit, well inside `EXIT_GRACE_MS`. */
 const LATE_FRAME_MS = 100;
 

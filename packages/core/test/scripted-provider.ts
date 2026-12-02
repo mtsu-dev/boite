@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, spyOn } from 'bun:test';
 import type { OsProfile, ProviderDescriptor, RpcEvents } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
+import { setThreadViewed } from '../src/drivers/index.ts';
 import type { SpawnedChild } from '../src/procs.ts';
 import { startTurn, type TestCore } from './harness.ts';
 
@@ -102,6 +103,84 @@ export async function expectBackgroundRecovery(client: CoreClient, threadId: str
     message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')))).toHaveLength(1);
   const reply = messages.filter(message => message.turnId === recovered.id && message.role === 'assistant');
   for (const name of names) expect(JSON.stringify(reply)).toContain(name);
+}
+
+/**
+ * Hold the stdout chunk carrying `marker` (the turn's final result) and kill the agent. Its exit reaches the driver
+ * first, then that chunk; the pipes' close waits for the returned call, as when a CLI ends right after its last
+ * frame and a tool it started still holds the pipes.
+ */
+function holdFinalResultUntilExit(child: SpawnedChild, marker: string): () => void {
+  const outEmit = child.stdout.emit.bind(child.stdout), childEmit = child.emit.bind(child);
+  const held: [string | symbol, unknown[]][] = [];
+  const closes = (event: string | symbol): boolean => event === 'end' || event === 'close';
+  let state: 'reading' | 'holding' | 'exited' | 'closed' = 'reading', close: unknown[] | undefined;
+  const release = (): void => {
+    for (const [event, values] of held.filter(([event]) => state === 'closed' || !closes(event))) {
+      held.splice(held.findIndex(entry => entry[1] === values), 1);
+      outEmit(event, ...values);
+    }
+    if (state === 'closed' && close) childEmit('close', ...close);
+  };
+  child.stdout.emit = (name: string | symbol, ...args: unknown[]) => {
+    if (state === 'reading' && !(name === 'data' && String(args[0]).includes(marker))) return outEmit(name, ...args);
+    if (state === 'closed' || (state === 'exited' && !closes(name))) return outEmit(name, ...args);
+    if (state === 'reading') { state = 'holding'; process.kill(child.pid!, 'SIGKILL'); }
+    held.push([name, args]);
+    return true;
+  };
+  child.emit = (name: string | symbol, ...args: unknown[]) => {
+    if (name === 'close' && state !== 'reading' && state !== 'closed') { close = args; return true; }
+    const emitted = childEmit(name, ...args);
+    if (name === 'exit' && state === 'holding') setTimeout(() => { state = 'exited'; release(); }, 0);
+    return emitted;
+  };
+  return () => {
+    if (state === 'closed') return;
+    const exited = state === 'exited';
+    state = 'closed';
+    if (exited) release();
+  };
+}
+
+/**
+ * The agent exits after its turn's final result was written and before that result was read, with keep-warm at zero:
+ * the turn ends done with that result, then the work the exit lost is reported once, even when the thread is left meanwhile.
+ */
+export async function expectLossAfterFinalResult(h: TestCore, client: CoreClient, threadId: string, names: string[], marker: string, prompt = '[background-work] Wrap up'): Promise<void> {
+  await client.call('threads.subscribe', { threadId });
+  const procs = h.core.procs;
+  const spawn = procs.spawnChild.bind(procs);
+  let closePipes: (() => void) | undefined;
+  const intercepted = spyOn(procs, 'spawnChild').mockImplementation((...args) => {
+    const child = spawn(...args);
+    if (!closePipes && args[0] === threadId) closePipes = holdFinalResultUntilExit(child, marker);
+    return child;
+  });
+  try {
+    const notice = client.next('message.started', message => message.threadId === threadId && message.role === 'system'
+      && message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')), 4_000);
+    const wake = client.next('turn.finished', turn => turn.threadId === threadId && turn.execution?.backgroundRecovery === true, 6_000);
+    void notice.catch(() => undefined);
+    void wake.catch(() => undefined);
+    const first = await (await startTurn(client, threadId, prompt)).finished;
+    expect(first.status).toBe('done');
+    // Leaving the thread expires a zero keep-warm window at once, while the exit is still being read.
+    setThreadViewed(threadId, false);
+    await Bun.sleep(20);
+    closePipes!();
+    expect((await notice).parts).toEqual([expect.objectContaining({
+      type: 'text', text: `Background work did not finish before the agent process exited: ${names.map(name => JSON.stringify(name)).join(', ')}.`,
+    })]);
+    expect((await wake).status).toBe('done');
+    const { messages } = await client.call('threads.get', { threadId });
+    expect(JSON.stringify(messages.filter(message => message.turnId === first.id && message.role === 'assistant'))).toContain('Wrap up');
+    expect(messages.filter(message => message.role === 'system' &&
+      message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')))).toHaveLength(1);
+  } finally {
+    closePipes?.();
+    intercepted.mockRestore();
+  }
 }
 
 /**

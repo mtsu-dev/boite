@@ -25,7 +25,7 @@ import { USER_ORIGIN } from '../src/threads/turn-origin.ts';
 import { startTestCore, startTurn, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
-import { countLogLines, countProcesses, expectBackgroundRecovery, expectLossInNextPrompt, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
+import { countLogLines, countProcesses, expectBackgroundRecovery, expectLossAfterFinalResult, expectLossInNextPrompt, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
 
 /** The fake pi in RPC mode: a real JSON-lines process over stdio, run by bun. */
 const FAKE_AGENT = fileURLToPath(new URL('./fixtures/pi-agent.ts', import.meta.url));
@@ -1018,6 +1018,11 @@ test('a crashed Pi process reports background tools announced by its extensions'
 test('a prompt sent while an idle Pi process drains its exit carries the work that exit lost', async () => {
   const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
   await expectLossInNextPrompt(harness!, client, threadId, ['Review the async parser']);
+});
+
+test('a Pi process that exits before its final run result is read still reports the work it lost', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await expectLossAfterFinalResult(harness!, client, threadId, ['Review the async parser'], '"agent_settled"');
 });
 
 test('a pi profile option whose value spells a model flag keeps it in a title, and the conversation runs', async () => {

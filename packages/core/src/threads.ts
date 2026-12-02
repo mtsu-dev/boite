@@ -805,9 +805,9 @@ export class ThreadStore {
   noteCoordination(threadId: string, turnId: string, text: string): void { this.noteSystem(threadId, turnId, text, 'Agent coordination', 'coordination.context'); }
 
   /** A line of Boite's own, attached to the turn that received it. */
-  noteSystem(threadId: string, turnId: string, text: string, displayText: string, eventType: 'coordination.context' | 'turn.pausedForUpdate' | 'turn.resumedAfterUpdate' | 'turn.cutByUpdate' | 'thread.background.lost'): void {
+  noteSystem(threadId: string, turnId: string, text: string, displayText: string, eventType: 'coordination.context' | 'turn.pausedForUpdate' | 'turn.resumedAfterUpdate' | 'turn.cutByUpdate' | 'thread.background.lost', id = newId('msg_')): void {
     const lost = eventType === 'thread.background.lost' ? { backgroundLost: true as const } : {};
-    const message: Message = { id: newId('msg_'), threadId, turnId, role: 'system', parts: [{ type: 'text', text, displayText, ...lost }], state: 'complete', createdAt: Date.now() };
+    const message: Message = { id, threadId, turnId, role: 'system', parts: [{ type: 'text', text, displayText, ...lost }], state: 'complete', createdAt: Date.now() };
     this.#core.journal.append({ type: eventType, threadId, version: 1, payload: message }, () => this.#core.journal.putMessage(message));
     this.runner.noteMail(threadId, message.createdAt, turnId);
     this.#core.bus.emit('message.started', message);

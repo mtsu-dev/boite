@@ -290,3 +290,78 @@ test('a fault while recording a loss stays in the exit callback, logged without 
   expect(t.owed()).toBe(true);
   expect((await recovered).status).toBe('done');
 });
+
+test('with coordination off, a Stop of the waiting prompt still holds the earlier process\'s recovery', async () => {
+  const t = await open([undefined, null]);
+  expect((await t.run('first')).status).toBe('done');
+  h.core.coordination.configure(t.threadId, { mode: 'off', resources: '', remote: false, paused: false });
+  const stopping = t.client.next('turn.finished', turn => turn.threadId === t.threadId, 5000);
+  await t.client.call('turns.start', { threadId: t.threadId, prompt: 'waits for the exit' });
+  await waitFor(() => t.prompts.length === 2);
+  await t.client.call('turns.stop', { threadId: t.threadId });
+  expect((await stopping).status).toBe('stopped');
+  // The process of the first turn finishes its exit report only now.
+  t.contexts[0]!.backgroundLost?.(['watch CI']);
+  expect(t.owed()).toBe(true);
+  const { messages } = await t.client.call('threads.get', { threadId: t.threadId });
+  expect(messages.some(message => message.role === 'system' && message.parts.some(part => part.type === 'text' && part.text === LINE))).toBe(true);
+  await Bun.sleep(400);
+  expect(t.prompts).toHaveLength(2);
+  expect((await t.run('regular')).status).toBe('done');
+  expect(t.prompts[2]).toContain(LINE);
+  expect(t.owed()).toBe(false);
+  // That prompt opens a fresh chance at automatic recovery.
+  const recovered = t.recovered();
+  t.lose(['release build']);
+  expect((await recovered).status).toBe('done');
+});
+
+test('a coordination letter turn after a failed recovery leaves the notice to the next ordinary prompt', async () => {
+  const delays = CAPACITY_RETRY.delaysMs;
+  CAPACITY_RETRY.delaysMs = [5];
+  try {
+    const t = await open([undefined, (_ctx, done) => {
+      done.resolve({ status: 'error', sessionId: 'native-1', usage: null, error: 'overloaded', refusal: { kind: 'capacity' } });
+    }]);
+    expect((await t.run('first')).status).toBe('done');
+    const recovered = t.recovered();
+    t.lose();
+    expect((await recovered).status).toBe('error');
+    expect(t.owed()).toBe(true);
+    const brief = { mode: 'brief', resources: '', remote: false, paused: false } as const;
+    const from = (await echoThread(h, t.client, 'Sender')).threadId;
+    h.core.coordination.configure(from, brief);
+    h.core.coordination.configure(t.threadId, brief);
+    const letter = t.client.next('turn.finished', turn => turn.threadId === t.threadId && turn.execution?.operation === 'coordination', 5000);
+    await h.core.coordination.send({ threadId: from, to: h.core.coordination.get(t.threadId).self, text: 'Status of the release?', requestId: crypto.randomUUID() });
+    expect((await letter).status).toBe('done');
+    expect(t.prompts[2]).toContain('Status of the release?');
+    expect(t.prompts[2]).not.toContain(LINE);
+    expect(t.owed()).toBe(true);
+    expect((await t.run('regular')).status).toBe('done');
+    expect(t.prompts[3]).toContain(LINE);
+    expect(t.owed()).toBe(false);
+  } finally { CAPACITY_RETRY.delaysMs = delays; }
+});
+
+test('a rewind of a failed prompt keeps a loss whose line stays in the kept history, and drops the one it cuts', async () => {
+  const t = await open([undefined, (_ctx, done) => {
+    done.resolve({ status: 'error', sessionId: 'native-1', usage: null, error: 'boom' });
+  }]);
+  // No automatic recovery here: the prompts are the ones that receive the lines.
+  const loseQuietly = (work?: string[]) => { t.lose(work); h.core.threads.backgroundLosses.cancelWake(t.threadId); };
+  expect((await t.run('first')).status).toBe('done');
+  loseQuietly();
+  expect((await t.run('second')).status).toBe('error');
+  expect(t.prompts[1]).toContain(LINE);
+  expect(t.owed()).toBe(true);
+  // A second batch whose line lands on the failed turn, which the rewind cuts.
+  loseQuietly(['nightly build']);
+  const failed = h.core.journal.listMessages(t.threadId).filter(message => message.role === 'user').at(-1)!;
+  await t.client.call('threads.rewind', { threadId: t.threadId, messageId: failed.id });
+  expect(t.owed()).toBe(true);
+  expect((await t.run('second again')).status).toBe('done');
+  expect(t.prompts.at(-1)).toContain(LINE);
+  expect(t.prompts.at(-1)).not.toContain('"nightly build"');
+  expect(t.owed()).toBe(false);
+});

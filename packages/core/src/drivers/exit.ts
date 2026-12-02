@@ -37,6 +37,12 @@ export function afterProcessExit(child: SpawnedChild, report: () => void): ExitR
   return { begin, get pending() { return pending?.promise ?? null; } };
 }
 
+/** Let a child go (idle expiry, a turn's end) only once the report of its own exit, if still pending, has run. */
+export function afterReport(pending: Promise<void> | null, next: () => void): void {
+  if (pending === null) next();
+  else void pending.then(next);
+}
+
 /** Wait for the first of the signals or let the deadline elapse. */
 export async function settleWithin(ms: number, ...signals: Promise<unknown>[]): Promise<void> {
   let timer: Timer | undefined;
