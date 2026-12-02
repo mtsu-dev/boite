@@ -1,8 +1,9 @@
-import { RpcErrorCode, unreadInterruptionAt, type Thread, type ThreadId, type ThreadSnapshot } from '@boite/contracts';
+import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, RpcErrorCode, unreadInterruptionAt, type Thread, type ThreadId, type ThreadSnapshot } from '@boite/contracts';
 import type { Client } from '../client';
 import { RpcFailure } from '../rpc-error';
 import type { StoreContext } from './context';
 import type { Preload } from './thread-preload';
+import { lightPage, setMessagesAfter } from './reading-pages.svelte';
 
 export interface PreviewOrigin {
   threadId: ThreadId;
@@ -10,6 +11,25 @@ export interface PreviewOrigin {
   previous: Thread | null;
   page: StoreContext['store']['page'];
   draft: StoreContext['store']['draft'];
+}
+
+/** Read the last page again when the held copies cannot be patched. */
+export async function reloadThreadPage(ctx: StoreContext, threadId: ThreadId): Promise<void> {
+  const client = ctx.client;
+  const generation = ctx.clientGeneration;
+  if (!client) return;
+  try {
+    const fresh = ctx.positions.noted(threadId, await client.call('threads.get', { threadId, limit: INITIAL_MESSAGE_PAGE, maxBytes: INITIAL_PAGE_BYTES, ...lightPage(ctx) }));
+    if (!ctx.currentClient(client, generation)) return;
+    for (const held of ctx.threads.threadSnapshots(threadId)) {
+      held.messages = fresh.messages;
+      held.turns = fresh.turns;
+      held.messagesBefore = fresh.messagesBefore;
+      setMessagesAfter(held, fresh.messagesAfter);
+    }
+  } catch (error) {
+    if (ctx.currentClient(client, generation)) ctx.fail(error);
+  }
 }
 
 /** The machine has no such thread for this connection, or will not show it: deleted, or not this principal's. */

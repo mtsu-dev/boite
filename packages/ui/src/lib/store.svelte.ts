@@ -110,9 +110,8 @@ export class Store {
   get error(): string | null { return this.#error?.message ?? null; }
   get errorSeverity(): 'minor' | 'major' { return this.errorOffline ? 'minor' : this.#error?.severity ?? 'major'; }
   /**
-   * The error only says the call found the machine not connected, which its status already shows; or that the machine
-   * never answered, while its saved copy shows and says so, or is still being read: the copy painted before or after
-   * the socket failed. A machine with no copy here gets its toast once the read comes back empty.
+   * Hide the connection error while the UI shows the offline state or loads a saved copy.
+   * If the machine never answered and the read finds no copy, show the error toast.
    */
   get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
   set error(value: string | null) {
@@ -256,6 +255,7 @@ export class Store {
   get threadListIssue() { return this.#ctx.connection.threadListIssue; }
   set connection(value) { this.#ctx.connection.connection = value; }
   get returns() { return this.#ctx.connection.returns; }
+  get caughtUp() { return this.#ctx.connection.caughtUp; }
   get core() { return this.#ctx.connection.core; }
   set core(value) { this.#ctx.connection.core = value; }
   get clockOffset() { return this.#ctx.connection.clockOffset; }

@@ -4,7 +4,7 @@ import { RpcFailure, WsClient, type Client, type ClientState, type ObservableCli
 import { confirm } from '../confirm.svelte';
 import { deviceLabel, noteThisComputer } from '../device';
 import { deviceKey } from '../device-key';
-import { clearStoredEndpoint, droppedSince, relayKeyFor, rememberDevice, revokeDeviceKey, forgetGroupOf, rememberSession, refreshLocalEnvironment, removeBrought, fromTauri, recordedShellEndpoint, shellEndpointError, takeShellRestartGeneration, restartTauriCore, parsePairingLink, readEnvironments, removeEnvironment, revokeEnvironment, resolveEndpoint, servesThisPage, storeEndpoint, upsertEnvironment, type Endpoint, type StoredEnvironment } from '../endpoint';
+import { clearStoredEndpoint, droppedSince, relayKeyFor, rememberDevice, revokeDeviceKey, forgetGroupOf, rememberSession, refreshLocalEnvironment, removeBrought, fromTauri, shellEndpointError, takeShellRestartGeneration, restartTauriCore, parsePairingLink, readEnvironments, removeEnvironment, revokeEnvironment, resolveEndpoint, servesThisPage, storeEndpoint, upsertEnvironment, type Endpoint, type StoredEnvironment } from '../endpoint';
 import { onboardingSeen } from '../onboarding';
 import { rightPanel } from '../right-panel.svelte';
 import { fill, strings } from '../strings';
@@ -16,9 +16,10 @@ import { heardBuild } from '../experiments';
 import { SETTINGS_TABS, type SettingsTab } from '../settings-tabs';
 import { retainRows, type SnapshotRead } from './snapshot-reads';
 import { applyThreadChanges, readThreadList } from './thread-list';
-import { desktopShell, mobileApp } from '../shell-platform';
+import { CaughtUp } from './caught-up.svelte';
+import { desktopShell } from '../shell-platform';
 import { StartupListState } from './startup-list.svelte';
-import { drawShellCopy, keepCopy } from './shell-copy';
+import { drawShellCopy, resolveStartupEndpoint } from './shell-copy';
 
 /**
  * The version a paired device reports in `hello` and Settings lists beside it.
@@ -39,23 +40,6 @@ export function observable(client: Client): client is ObservableClient {
   return 'onState' in client;
 }
 
-/** A link names a core this device never met: the user says whether to go there. */
-function askToFollowLink(url: string): Promise<boolean> {
-  let host = url;
-  try {
-    host = new URL(url).host;
-  } catch {
-    /* the raw text, then */
-  }
-  return confirm.ask({
-    title: fill(strings.machines.linkTitle, { host }),
-    body: strings.machines.linkBody,
-    confirmLabel: strings.machines.linkConfirm,
-    cancelLabel: strings.common.cancel,
-    danger: true
-  });
-}
-
 /**
  * Which core this Store talks to and how it got there: boot, the switch between
  * remembered cores, the shell's own core followed when it moves, and the load
@@ -65,6 +49,9 @@ export class Connection {
   connection = $state<ClientState>('idle');
   /** Times this client was ready again after it had been ready: the link came back. */
   returns = $state(0);
+  readonly #caughtUp = new CaughtUp();
+  /** The lists and the open thread were read again since the link last came up (`store/caught-up.svelte.ts`). */
+  get caughtUp(): boolean { return this.#caughtUp.current; }
   core = $state<CoreInfo | null>(null);
   /** How far the core's clock runs ahead of this device's (`Client.clockOffset`). */
   clockOffset = $state(0);
@@ -229,32 +216,8 @@ export class Connection {
         );
       } else {
         const generation = this.ctx.clientGeneration;
-        let drawing: Promise<Endpoint | null> = Promise.resolve(null);
-        const endpoint = await resolveEndpoint(preferLocal, askToFollowLink, async () => {
-          let live = false;
-          // Drawn before the start answers, or after it failed: never over a core that answered.
-          drawing = recordedShellEndpoint().then(async recorded => {
-            if (!recorded || live || generation !== this.ctx.clientGeneration) return null;
-            this.endpointUrl = recorded.url;
-            this.localCore = true;
-            await this.startup.previewLocal(recorded, requested);
-            return recorded;
-          }).catch(() => null);
-          const found = await fromTauri();
-          live = found !== null;
-          return found;
-        });
-        if (generation !== this.ctx.clientGeneration) return;
-        // No core: the copy its last address drew, even after a start that failed at once, stays read-only.
-        const drawn = endpoint ? null : await drawing;
-        if (generation !== this.ctx.clientGeneration) return;
-        if (!endpoint) {
-          keepCopy(this, this.ctx, drawn, requested);
-          // The Android app before any machine: its screen is the way in.
-          if (mobileApp()) this.pairingRequired = true;
-          this.booted = true;
-          return;
-        }
+        const endpoint = await resolveStartupEndpoint(this, this.ctx, preferLocal, requested);
+        if (!endpoint || generation !== this.ctx.clientGeneration) return;
         if (endpoint.local) this.rememberShellLocal(endpoint);
         this.attachEndpoint(endpoint, true, endpoint.local || servesThisPage(endpoint.url) ? requested : null);
         // A grant link is stored by `onSession`. Any other link becomes the
@@ -731,9 +694,19 @@ export class Connection {
     await this.#switchTo(endpoint);
   }
 
+  /** Names this connection's reads: a read begun under another one does not speak for it (`opened`). */
+  get readEpoch(): number { return this.#readEpoch; }
+
+  /** A conversation read under `epoch` landed: on this connection, once its reload landed, what is in sight is current again. */
+  opened(epoch: number): void {
+    if (epoch === this.#readEpoch) this.#caughtUp.opened();
+  }
+
   /** Retire leases when a connection ends, including a reconnect on the same client. */
   invalidateReads(): void {
     this.#readEpoch++;
+    this.#caughtUp.reset();
+    this.ctx.threads.preloads.disconnected();
     this.ctx.shared?.disconnected();
     this.reloading?.release();
     this.ctx.requests.cancelReads();
@@ -786,6 +759,14 @@ export class Connection {
       if (!kept) this.#listDrops += 1;
       this.threadListIssue = null;
       this.startup.threadsLoaded();
+      // Rows a newer read owns (a press) are still the held ones until it lands them; given up, the list is read again.
+      if (!threadRead.leftRows) this.#caughtUp.listed();
+      else void threadRead.leftRows.then(complete => {
+        if (!current()) return;
+        if (complete) this.#caughtUp.listed();
+        // After this read ends, or the retry would join it.
+        else void promise.finally(() => { if (current()) void this.#loadThreads(client, generation, epoch, null); });
+      });
       const read = reopening && s.openThread?.id === reopening && !s.openThread.unread
         ? s.threads.find(t => t.id === reopening) : undefined;
       if (read) read.unread = false;
@@ -875,6 +856,8 @@ export class Connection {
     const essential = Promise.all(primary).then(() => {
       ready();
       if (!current()) return;
+      // `open` reports its own failures: a reopen that read nothing leaves the conversation as it was before the gap.
+      this.#caughtUp.landed(open !== null);
       try {
         if (typeof performance !== 'undefined' && performance.getEntriesByName?.('boite:ready')?.length === 0) performance.mark?.('boite:ready');
       } catch { /* Diagnostic timing cannot hold a working connection in its loading state. */ }
