@@ -569,6 +569,8 @@ describe('background compaction', () => {
       // An agent that compacts and measures nothing: no size on the divider, no reading after it.
       // A reading before the cut measured the old context, however small it is.
       if (before !== 'nothing') ctx.context({ tokens: 1, window: ctx.thread.context?.window ?? null });
+      // Like Codex at the end of an uncounted cut: pending, with the cumulative total it had billed.
+      ctx.context({ tokens: 0, window: null, pending: true, billed: 4321 });
       const emit = Object.assign(Object.create(ctx.emit) as typeof ctx.emit, {
         part: (messageId: Parameters<typeof ctx.emit.part>[0], index: number, part: Parameters<typeof ctx.emit.part>[2]) =>
           ctx.emit.part(messageId, index, part.type === 'compaction' ? (copyBefore = part.preTokens, { ...part, postTokens: null }) : part),
@@ -588,6 +590,8 @@ describe('background compaction', () => {
       // The copy's count before its cut, which its agent may send again before measuring the compacted session.
       expect(typeof copyBefore).toBe('number');
       expect(swapped.context?.before).toBe(copyBefore!);
+      // And the total its agent had billed, which tells a request billed since from that reading sent again.
+      expect(swapped.context?.billed).toBe(4321);
       expect(swapped.messages.flatMap(m => m.parts).filter(p => p.type === 'compaction')).toEqual([
         expect.objectContaining({ trigger: 'auto', background: true, postTokens: null }),
       ]);

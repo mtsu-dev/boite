@@ -29,7 +29,7 @@ import { thrown } from './settle.ts';
 /** The fake Codex app-server: a real ndjson JSON-RPC process over stdio, run by bun. */
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
-const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_COMPACT'];
+const FAKE_SWITCHES = ['CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_COMPACT'];
 
 test('native collaboration is journalled and appears in Team without using Boite delegation', async () => {
   const { client, threadId } = await startThread();
@@ -1022,16 +1022,31 @@ describe('codex driver', () => {
     client.close();
   });
 
-  test.each([['warm', 5, 'silent'], ['resumed in a new process', 0, 'silent'], ['after a late reading of an earlier turn', 5, 'silent-late'], ['resumed after a billed summary', 0, 'summary']] as const)('token info Codex sends again after an uncounted compaction does not bring the old count back (%s)', async (_, warmProcessMinutes, mode) => {
+  test.each([
+    ['warm', 5, 'silent', '[usage]'],
+    ['resumed in a new process', 0, 'silent', '[usage]'],
+    ['after a late reading of an earlier turn', 5, 'silent-late', '[usage]'],
+    ['resumed after a billed summary', 0, 'summary', '[usage]'],
+    ['resumed after a billed summary with no count before the cut', 0, 'cold', 'hello'],
+    ['resumed after a billed reading shaped like a recount', 0, 'billed-zero', '[usage]'],
+    ['sent between the resume and the next turn', 0, 'summary', '[usage]'],
+  ] as const)('token info Codex sends again after an uncounted compaction does not bring the old count back (%s)', async (name, warmProcessMinutes, mode, opening) => {
     process.env['CODEX_FAKE_COMPACT'] = mode;
     const { client, threadId } = await startThread({ warmProcessMinutes });
-    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    expect((await (await startTurn(client, threadId, opening)).finished).status).toBe('done');
     const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
     await client.call('threads.compact', { threadId });
     expect((await compacted).status).toBe('done');
+    const between = name.startsWith('sent between');
+    if (between) {
+      // The reading comes while the turn still waits for the skills a leading `/name` may need, so before it starts.
+      process.env['CODEX_FAKE_RESUME_USAGE'] = '1';
+      process.env['CODEX_FAKE_SLOW_SKILLS'] = '400';
+    }
     const gauge = recordReadings(client, threadId);
-    expect((await (await startTurn(client, threadId, '[replay-last]')).finished).status).toBe('done');
-    expect(gauge).not.toContain(95000);
+    expect((await (await startTurn(client, threadId, `${between ? '/fake ' : ''}[replay-last]`)).finished).status).toBe('done');
+    if (between) expect(fakeLog().indexOf('resume usage sent')).toBeLessThan(fakeLog().lastIndexOf('turn/start'));
+    expect(gauge.filter(reading => reading !== 'pending')).toEqual([]);
     expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 0, pending: true });
     client.close();
   });
@@ -1041,6 +1056,8 @@ describe('codex driver', () => {
     ['above that count, resumed in a new process', 0, 'usage-big', 110000],
     ['equal to that count and naming no window, warm', 5, 'usage-same', 95000],
     ['equal to that count and naming no window, resumed in a new process', 0, 'usage-same', 95000],
+    ['then another naming no window, warm', 5, 'usage-same][usage-after', 97000],
+    ['then another naming no window, resumed in a new process', 0, 'usage-same][usage-after', 97000],
   ] as const)('a request billed after an uncounted compaction is measured whatever the count before it (%s)', async (_, warmProcessMinutes, directive, tokens) => {
     process.env['CODEX_FAKE_COMPACT'] = 'silent';
     const { client, threadId } = await startThread({ warmProcessMinutes });

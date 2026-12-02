@@ -1,6 +1,6 @@
 import { contextTokens, type ContextUse } from '@boite/contracts';
-import type { LateUsageReports } from '../types.ts';
-import { addCounts, countsOf, mapUsage, usageDelta, type CodexTokenCounts } from './mapping.ts';
+import type { LateUsageReports, SessionContext } from '../types.ts';
+import { addCounts, countsOf, mapUsage, modelOf, usageDelta, type CodexTokenCounts } from './mapping.ts';
 import type { CodexTokenUsage } from './protocol.ts';
 import type { CodexTurn } from './turn.ts';
 
@@ -56,6 +56,13 @@ export class CodexUsageReports {
   #previousTotal: CodexTokenCounts | null = null;
   /** The last notification shaped like a recount that billed a request: sent again, it is still no recount. */
   #billedZero: { total: CodexTokenCounts; estimate: number } | null = null;
+  /**
+   * This process opened on a thread already pending after a cut it never saw: a reading shaped like a recount
+   * outside a compaction item can only be the old one sent again.
+   */
+  #inherited = false;
+  /** The last context window Codex named, and for which model: a reading that names none keeps it. */
+  #window: { model: string | null; size: number } | null = null;
 
   get drainMs(): number { return Math.max(0, this.#drainUntil - performance.now()); }
 
@@ -67,6 +74,21 @@ export class CodexUsageReports {
     const { id, startedAt } = turn.ctx.turn;
     const { usageCounts, usageTotal, usageLast } = turn;
     this.#finished.save(turn.turnId, { id, startedAt, tally: { usageCounts, usageTotal, usageLast } });
+  }
+
+  /**
+   * The app-server opened the thread. One still pending after a cut, its
+   * meter's count before the cut and the total billed then are the reference
+   * for whatever Codex sends next, a reading before the first turn included.
+   */
+  opened(ctx: SessionContext): void {
+    const context = ctx.thread.context;
+    if (this.#lastReading !== undefined || context?.pending !== true) return;
+    this.#lastReading = null;
+    this.#inherited = true;
+    this.#cutBefore = context.before ?? null;
+    if (context.billed !== undefined) this.#seenTotals = [context.billed];
+    if (context.window !== null) this.#window = { model: modelOf(ctx), size: context.window };
   }
 
   clear(): void {
@@ -85,6 +107,7 @@ export class CodexUsageReports {
     const sizes = { preTokens: before, postTokens: turn.compaction?.reading ?? null };
     turn.compaction = null;
     this.#lastReading = sizes.postTokens;
+    this.#inherited = false;
     // Two cuts with no reading between: the old reading is still the one Codex may send again.
     this.#cutBefore = sizes.postTokens === null ? sizes.preTokens ?? this.#cutBefore : null;
     this.#cutAt = turn.ctx.turn.startedAt;
@@ -92,13 +115,6 @@ export class CodexUsageReports {
     const billed = sizes.postTokens === null ? this.#seenTotals.at(-1) : undefined;
     if (billed !== undefined) report?.({ tokens: 0, window: null, pending: true, billed });
     return sizes;
-  }
-
-  #uncountedBefore(current: CodexTurn | null): number | null {
-    if (typeof this.#lastReading === 'number') return null;
-    const context = current?.ctx.thread.context;
-    const kept = context?.pending === true ? context.before ?? null : null;
-    return this.#lastReading === null ? this.#cutBefore ?? kept : kept;
   }
 
   #before(turn: CodexTurn): number | null {
@@ -113,18 +129,17 @@ export class CodexUsageReports {
    * still bills that turn, but measured the old conversation: the meter skips it.
    */
   update(params: Record<string, unknown>, current: CodexTurn | null): Omit<ContextUse, 'at'> | null {
-    // A new process on a thread still pending: the total Codex had billed when the cut ended is the reference.
-    const pending = current?.ctx.thread.context;
-    if (this.#seenTotals.length === 0 && this.#lastReading === undefined && pending?.pending === true && pending.billed !== undefined) this.#seenTotals.push(pending.billed);
     const { use, startedAt, recount, newTotal } = this.#read(params, current);
     if (!use) return null;
     if (startedAt !== null && this.#cutAt !== null && startedAt < this.#cutAt) return null;
-    const before = this.#uncountedBefore(current);
-    if (!recount && (this.#lastReading === null || before !== null)) {
+    // A recount counts in its compaction item, or late after a cut this process saw; any other is one sent again.
+    const counted = recount && (current?.compaction != null || !this.#inherited);
+    if (this.#lastReading === null && !counted) {
       // Until Codex measures a cut it did not count, token info whose total billed nothing since is an old reading sent again.
       // A request billed after the cut measures the compacted context, whatever its size.
       if (newTotal === false) return null;
       // With no total to compare, an old reading is one not below the count before the cut; without any total, that count itself.
+      const before = this.#cutBefore;
       if (newTotal === null && before !== null && (use.hasTotal ? use.tokens >= before : use.tokens === before)) return null;
     }
     if (current?.compaction) {
@@ -133,8 +148,17 @@ export class CodexUsageReports {
       current.compaction.reading = use.tokens;
     }
     this.#lastReading = use.tokens;
+    this.#inherited = false;
     const { hasTotal: _, ...reading } = use;
-    return reading;
+    return { ...reading, window: this.#windowOf(reading.window, current) };
+  }
+
+  /** The window a reading names, or the last one Codex named for the same model. */
+  #windowOf(named: number | null, current: CodexTurn | null): number | null {
+    const model = current ? modelOf(current.ctx) : this.#window?.model ?? null;
+    if (named !== null) this.#window = { model, size: named };
+    else if (this.#window !== null && this.#window.model === model) return this.#window.size;
+    return named;
   }
 
   /**

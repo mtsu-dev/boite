@@ -388,6 +388,8 @@ export class CodexSession {
       });
       this.#threadId = resumed.thread.id;
       this.#served = servedOf(resumed);
+      // Before any turn: Codex may send token info as soon as the thread is back.
+      this.#usage.opened(ctx);
       return;
     }
 

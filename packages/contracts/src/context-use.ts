@@ -27,7 +27,7 @@ export interface ContextUse {
   before?: number;
   /**
    * While pending, the agent's cumulative billed count when the cut ended, in
-   * the driver's own unit: a reading whose cumulative count is not above it
+   * the driver's own unit: a reading that carries this same cumulative count
    * billed no request since, so it is an old reading sent again.
    */
   billed?: number;

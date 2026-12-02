@@ -81,7 +81,7 @@ interface Copy {
   /** Set when the copy is no longer wanted; a running one is stopped. */
   dropped: boolean;
   /** The compacted session, once the copy finished. */
-  ready: { sessionId: string; preTokens: number | null; postTokens: number | null; window: number | null; totals: AgentTotals | null } | null;
+  ready: { sessionId: string; preTokens: number | null; postTokens: number | null; billed?: number; window: number | null; totals: AgentTotals | null } | null;
   /** Settles once the copy's run ended, whatever it gave. */
   settled: Promise<void>;
   /** Settles once the copy is dropped, so a step waiting for it goes on at once. */
@@ -502,7 +502,8 @@ export class BackgroundCompaction {
     let result: TurnResult | null = null;
     // What the copy's agent wrote and read, kept from its sink.
     // `use` is the last reading after the cut: one from before it measured the old context, however small.
-    const seen: { compaction: Extract<MessagePart, { type: 'compaction' }> | null; use: Omit<ContextUse, 'at'> | null; window: number | null } = { compaction: null, use: null, window: null };
+    // `billed` is the total its agent had billed when a cut left the size unknown.
+    const seen: { compaction: Extract<MessagePart, { type: 'compaction' }> | null; use: Omit<ContextUse, 'at'> | null; window: number | null; billed?: number } = { compaction: null, use: null, window: null };
     // The deadline covers the fork too; past it, whatever the copy reports is thrown away.
     const deadline = setTimeout(() => this.#expire(thread.id, copy), BACKGROUND_COMPACT.timeoutMs);
     deadline.unref?.();
@@ -525,7 +526,8 @@ export class BackgroundCompaction {
       };
       const ctx = this.#turnContext(thread, key, provider, account, sessionId, resumeAt, sink, reading => {
         seen.window = reading.window ?? seen.window;
-        if (seen.compaction !== null) seen.use = reading;
+        if (reading.pending === true) seen.billed = reading.billed ?? seen.billed;
+        else if (seen.compaction !== null) seen.use = reading;
       });
       copy.handle = driver.startTurn(ctx);
       result = await copy.handle.done;
@@ -556,7 +558,7 @@ export class BackgroundCompaction {
     // A reading of the compaction request itself is the old context, not the new one.
     const postTokens = done.postTokens ?? (reading !== null && reading.tokens < copy.source.tokens ? reading.tokens : null);
     // The compacted session's transcript ends on these totals, which an agent resuming it restores.
-    copy.ready = { sessionId: made, preTokens: done.preTokens, postTokens, window: reading?.window ?? seen.window, totals: result.agentTotals ?? null };
+    copy.ready = { sessionId: made, preTokens: done.preTokens, postTokens, ...(postTokens === null && seen.billed !== undefined ? { billed: seen.billed } : {}), window: reading?.window ?? seen.window, totals: result.agentTotals ?? null };
     copy.handle = null;
     const current = this.#core.journal.getThread(thread.id);
     const stale = current === null ? 'the thread is gone' : !this.enabled(current) ? 'the setting is off' : this.#stale(current, copy, this.limit(current));
@@ -713,8 +715,9 @@ export class BackgroundCompaction {
   #swapped(thread: ThreadSummary, ready: NonNullable<Copy['ready']>, generation: number, now: number): ThreadSummary {
     // A copy that named no size leaves the meter pending until the compacted session's first request measures it.
     const window = ready.window ?? thread.context?.window ?? null;
-    // The copy's own count before its cut is what its agent may send again before measuring anything.
-    const before = ready.preTokens !== null ? { before: ready.preTokens } : {};
+    // The copy's own count before its cut is what its agent may send again before measuring anything,
+    // and the total it had billed tells a request billed since from that reading sent again.
+    const before = { ...(ready.preTokens !== null ? { before: ready.preTokens } : {}), ...(ready.billed !== undefined ? { billed: ready.billed } : {}) };
     const context: ContextUse = ready.postTokens === null ? { tokens: 0, window, pending: true, ...before, at: now } : { tokens: ready.postTokens, window, at: now };
     return { ...thread, sessionId: ready.sessionId, sessionResumeAt: null, sessionGeneration: generation, context, promptCache: null, updatedAt: now };
   }
