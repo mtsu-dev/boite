@@ -36,6 +36,7 @@ import { CONTACT_JOIN_ROUTE, joinContact, joinRequest } from './join.ts';
 import { TailscaleClient } from './tailscale.ts';
 import { ContactReach } from './reach.ts';
 import { checkTier } from './tier.ts';
+import { announcedOrigin, dialsThisCore, hostOrigin, repairedOrigin } from './origin.ts';
 import { fingerprintWords } from './words.ts';
 import { contactHello, CONTACT_LINK_ROUTE, HELLO_INPUT, type ContactSocketData } from './link-hello.ts';
 import { ContactLinks, type LinkSocket } from './link.ts';
@@ -86,8 +87,8 @@ export class ContactStore implements LinkedContacts {
   /** The contacts the other members hold, by name for every thread here (`held.ts`). */
   readonly held: ContactHeld;
   readonly maxContacts = MAX_CONTACTS;
-  /** The origin an invitation gives: this machine's tailnet name. Tests point it at loopback. */
-  selfUrl: (share: boolean) => Promise<string> = share => tailnetOrigin(this, this.#core, share);
+  /** The origin an invitation gives: this machine's tailnet name; `fresh` false reads a minute-old answer. Tests point it at loopback. */
+  selfUrl: (share: boolean, fresh?: boolean) => Promise<string> = (share, fresh = true) => tailnetOrigin(this, this.#core, share, fresh);
   /** The origin an invitation for another network gives: the contact routes on Tailscale Funnel. Tests point it at loopback. */
   internetUrl: () => Promise<string> = () => this.funnel.open();
   /** This core's Funnel origin while its mounts are up already, else null: nothing is mounted to answer. */
@@ -456,16 +457,29 @@ export class ContactStore implements LinkedContacts {
     return contact;
   }
 
-  update(params: RpcParams<'contacts.update'>): Contact {
+  /** `url`: the host of a guest contact answers elsewhere now (`origin.ts`); the link is dialed there at once. */
+  async update(params: RpcParams<'contacts.update'>): Promise<Contact> {
     if (params.trusted !== undefined && typeof params.trusted !== 'boolean') throw invalidParams('trusted: expected a boolean', { field: 'trusted' });
     const name = params.name === undefined ? undefined : text(params.name, 'name', 100).trim();
     if (name !== undefined && this.list().some(contact => contact.coreId !== params.coreId && contact.name.toLowerCase() === name.toLowerCase())) {
       throw invalidParams('name: expected a name no other contact has', { field: 'name' });
     }
+    const before = this.find(params.coreId);
+    if (!before) throw invalidParams('coreId: expected the core id of one of this core\'s contacts', { field: 'coreId' });
+    const url = params.url === undefined ? undefined : await repairedOrigin(before.role, params.url);
     const contact = this.#mutate(params.coreId, entry => {
+      // Read again after the origin's DNS check: a reciprocal join may have made this core the host meanwhile.
+      if (url !== undefined && entry.role !== 'guest') throw dialsThisCore();
       if (name !== undefined) entry.name = name;
       if (params.trusted !== undefined) entry.trusted = params.trusted;
+      if (url !== undefined) entry.url = url;
     });
+    // A link held at the same origin stays; any other is dialed again now, its failures' wait forgotten.
+    if (url !== undefined && (url !== before.url || this.links.dialing(contact.coreId) !== 'connected')) {
+      this.unlink(contact.coreId);
+      this.arm();
+      this.dial(contact);
+    }
     if (name !== undefined) {
       this.members.mark(this.members.holdersOf(contact.coreId));
       // One name for the contact everywhere its address is written: requests, relations and so the directory.
@@ -635,6 +649,12 @@ export class ContactStore implements LinkedContacts {
       this.members.mark(this.members.holdersOf(coreId));
       if (capabilities.groupLink === 1) this.groupLink.sweep(true);
     }
+    // Only this core's host says where it answers: the link it keeps holds, the next dial goes there.
+    const moved = contact?.role === 'guest' ? announcedOrigin(contact.url, (payload as { origin?: unknown }).origin) : undefined;
+    if (moved !== undefined) {
+      this.#mutate(coreId, entry => { if (entry.role === 'guest') entry.url = moved; });
+      this.#core.log('info', `contacts: ${contact!.name} now answers at ${moved}`, { source: 'contacts' });
+    }
     return { ok: true };
   }
 
@@ -671,7 +691,9 @@ export class ContactStore implements LinkedContacts {
       const version = contact.syncPending;
       const bot = contactsBot(this.#core);
       const own = bot ? { bot: { threadId: bot.threadId, title: this.#core.journal.getThread(bot.threadId)?.title.slice(0, 200) || bot.name } } : {};
-      try { await this.#core.coordination.request(peer(), 'contact.sync', { offers: contactOffers(this.#core, contact), capabilities: { sharedProjects: 1, humanLetters: 1, contactsBot: 1, groupLink: 1, guestSeat: 1 }, ...own, ...(groupFace(this.#core) ? { group: groupFace(this.#core) } : {}) }); }
+      // A host tells its guest where it answers now (`origin.ts`): a guest dials the URL of its invitation otherwise.
+      const origin = contact.role === 'host' ? { origin: await hostOrigin(this) } : {};
+      try { await this.#core.coordination.request(peer(), 'contact.sync', { offers: contactOffers(this.#core, contact), capabilities: { sharedProjects: 1, humanLetters: 1, contactsBot: 1, groupLink: 1, guestSeat: 1 }, ...own, ...origin, ...(groupFace(this.#core) ? { group: groupFace(this.#core) } : {}) }); }
       catch (error) { if (!(error instanceof PeerRefusal)) throw error; }
       if (this.find(coreId)?.syncPending === version) this.#mutate(coreId, entry => { delete entry.syncPending; });
     }

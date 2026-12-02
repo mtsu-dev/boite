@@ -3,6 +3,7 @@
  * that goes silent, a path that is cut, and two machines whose clocks differ.
  */
 import { afterEach, expect, test } from 'bun:test';
+import { RpcErrorCode } from '@boite/contracts';
 import { badNetwork, type BadNetwork } from './bad-network.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection } from './settle.ts';
@@ -33,7 +34,7 @@ async function pair(options: { latencyMs?: number; before?: (host: TestCore, gue
   options.before?.(host, guest, hostId);
   const invite = await hostClient.call('contacts.invite', {});
   const join = () => guestClient.call('contacts.join', { link: invite.link });
-  return { host, guest, hostId, guestId, network, join };
+  return { host, guest, hostId, guestId, network, join, hostClient, guestClient };
 }
 
 async function linked(options: Parameters<typeof pair>[0] = {}) {
@@ -211,3 +212,42 @@ test('a Funnel name the resolver does not know yet is asked at the address its z
     expect(asked).toEqual(['pc.tail1234.ts.net', 'other.tail1234.ts.net']);
   } finally { publicDns.resolve = resolve; }
 });
+
+test('a host that answers at another origin tells its guest on the link, which dials it there from then on', async () => {
+  const { host, guest, hostId, guestId, network } = await linked();
+  await duplex(guest, hostId);
+  // The host's machine took another tailnet name: a second road to it, the one it names now.
+  const renamed = badNetwork(host.url);
+  networks.push(renamed);
+  host.core.contacts.selfUrl = async () => renamed.url;
+  host.core.contacts.announce();
+  // Before, the guest kept its invitation's origin for ever.
+  await waitFor(() => guest.core.contacts.find(hostId)?.url === renamed.url);
+  // The old name answers no more: the link comes back on the new one.
+  const taken = links(host);
+  network.down = true;
+  network.cut();
+  await waitFor(() => taken() === 1 && host.core.contacts.linked(guestId) && guest.core.contacts.linkOf(hostId) === 'connected', 8000);
+  await host.core.coordination.check(guestId);
+}, 20_000);
+
+test('the owner gives a guest its host\'s new origin: the link is dialed there at once; a host keeps none, and a bad origin is refused', async () => {
+  const { host, guest, hostId, guestId, network, hostClient, guestClient } = await linked();
+  await duplex(guest, hostId);
+  // The host moved to another machine while the link was down: it cannot tell its guest, which dials the old origin.
+  network.down = true;
+  network.cut();
+  await waitFor(() => guest.core.contacts.linkOf(hostId) !== 'connected' && !host.core.contacts.linked(guestId));
+  const moved = badNetwork(host.url);
+  networks.push(moved);
+  expect((await rejection(hostClient.call('contacts.update', { coreId: guestId, url: moved.url }))).reason).toMatchObject({ rpc: { code: RpcErrorCode.Refused, data: { field: 'url' } } });
+  for (const url of ['ftp://pc.tail1234.ts.net', 'http://192.168.1.5:3773', `${moved.url}/path`]) {
+    expect((await rejection(guestClient.call('contacts.update', { coreId: hostId, url }))).reason).toMatchObject({ rpc: { code: RpcErrorCode.InvalidParams, data: { field: 'url' } } });
+  }
+  expect(guest.core.contacts.find(hostId)?.url).toBe(network.url);
+  expect(await guestClient.call('contacts.update', { coreId: hostId, url: `${moved.url}/` })).toMatchObject({ coreId: hostId, role: 'guest', url: moved.url });
+  // At once: the backoff of the failed dials is forgotten.
+  await waitFor(() => host.core.contacts.linked(guestId) && guest.core.contacts.linkOf(hostId) === 'connected', 3000);
+  await host.core.coordination.check(guestId);
+  await guest.core.coordination.check(hostId);
+}, 20_000);

@@ -4,6 +4,7 @@ import { test } from '../../test/fake-client';
 import { contactsOf } from '../../lib/contacts.svelte';
 import { confirm } from '../../lib/confirm.svelte';
 import { workspace } from '../../lib/workspace.svelte';
+import { FAKE_CONTACT_INVITE } from '../../lib/fake-client/contacts';
 import ContactPage from './ContactPage.svelte';
 
 let component: Record<string, unknown> | undefined;
@@ -159,4 +160,34 @@ test('a machine of the linked machine\'s group shares its projects through it, w
   await settle();
   expect(linkedCalls).toHaveBeenCalledWith('contacts.revoke', { coreId: 'core-chris', projectId: remote.id, machine: 'machine-b' });
   expect((await a.client.call('contacts.get', {})).contacts[0]!.grants.some(grant => grant.machine === 'machine-b')).toBe(false);
+});
+
+test('a contact this machine dials shows its address, which the owner changes; one that dials this machine has none', async ({ ready }) => {
+  const a = await ready({ delayMs: 0, coreId: 'machine-a' });
+  const dana = await a.client.call('contacts.join', { link: FAKE_CONTACT_INVITE });
+  workspace.machines = [{ id: 'a', label: 'Desktop', store: a.store }];
+  workspace.active = a.store;
+  const view = contactsOf(a.store);
+  await view.refresh();
+  const chris = view.state!.contacts.find(contact => contact.coreId === 'core-chris')!;
+  component = mount(ContactPage, { target: document.body, props: { view, contact: chris, now: Date.now() } });
+  await settle();
+  expect(document.querySelector('[data-testid=contact-address]')).toBeNull();
+  await unmount(component, { outro: false });
+  component = mount(ContactPage, { target: document.body, props: { view, contact: view.state!.contacts.find(contact => contact.coreId === dana.coreId)!, now: Date.now() } });
+  await settle();
+  expect(document.querySelector('[data-testid=contact-address]')!.textContent).toContain('http://dana-laptop.tail9c1e.ts.net:8777');
+  const calls = vi.spyOn(a.client, 'call');
+  button('[data-testid=contact-address-edit]').click();
+  await settle();
+  const field = document.querySelector<HTMLInputElement>('[data-testid=contact-address-input]')!;
+  expect(field.value).toBe('http://dana-laptop.tail9c1e.ts.net:8777');
+  field.value = 'http://dana-desk.tail9c1e.ts.net:8777';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settle();
+  expect(calls).toHaveBeenCalledWith('contacts.update', { coreId: dana.coreId, url: 'http://dana-desk.tail9c1e.ts.net:8777' });
+  // The view holds the answer at once: the page its parent draws from it shows the new address.
+  expect(view.state!.contacts.find(contact => contact.coreId === dana.coreId)!.url).toBe('http://dana-desk.tail9c1e.ts.net:8777');
+  expect(view.error).toBe('');
 });

@@ -23,7 +23,8 @@
   /**
    * One contact, picked in the thread list: its name (a click renames it) and
    * how its link stands, its messages waiting for you, what it asks, the projects each side shares with the
-   * other (yours with their board's cards per column), then trust, the eight
+   * other (yours with their board's cards per column), then trust, the address
+   * this machine dials a contact it joined (a click changes it), the eight
    * check words and Remove.
    */
   let { view, contact, now }: { view: ContactsView; contact: Contact; now: number } = $props();
@@ -111,6 +112,25 @@
     await tick();
     field?.focus();
     field?.select();
+  }
+  let addressing = $state(false);
+  let address = $state('');
+  let addressField = $state<HTMLInputElement>();
+  let addressButton = $state<HTMLButtonElement>();
+  async function startAddress() {
+    address = contact.url ?? '';
+    addressing = true;
+    await tick();
+    addressField?.focus();
+    addressField?.select();
+  }
+  async function endAddress(save: boolean) {
+    if (!addressing) return;
+    addressing = false;
+    const url = address.trim();
+    if (save && url && url !== contact.url) await view.readdress(contact.coreId, url);
+    await tick();
+    addressButton?.focus();
   }
   async function endRename(save: boolean) {
     if (!editing) return;
@@ -246,6 +266,22 @@
     <input id="{uid}-trusted" aria-labelledby="{uid}-trusted-name" type="checkbox" role="switch" checked={contact.trusted} disabled={view.isBusy(`update:${contact.coreId}`)}
       data-testid="contact-trusted" onchange={event => void view.trust(contact.coreId, event.currentTarget.checked)} />
   </label>
+  {#if contact.role === 'guest' && contact.url}
+    <div class="switch-row" data-testid="contact-address">
+      <span class="text address">
+        <span class="ui-label-box"><span class="ui-label" id="{uid}-address-name">{labels.address}</span><InfoTip topic={labels.address} text={labels.addressTip} /></span>
+        {#if addressing}
+          <input class="mono" bind:this={addressField} bind:value={address} aria-labelledby="{uid}-address-name" spellcheck="false" autocomplete="off" maxlength="2048" data-testid="contact-address-input"
+            onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); void endAddress(true); } else if (event.key === 'Escape') { event.preventDefault(); void endAddress(false); } }}
+            onblur={() => void endAddress(true)} />
+        {:else}
+          <span class="hint mono">{contact.url}</span>
+        {/if}
+      </span>
+      <button type="button" class="ghost icon" bind:this={addressButton} aria-label={labels.addressEdit} title={labels.addressEdit} disabled={addressing || view.isBusy(`update:${contact.coreId}`)}
+        data-testid="contact-address-edit" onclick={() => void startAddress()}><Pencil size={14} /></button>
+    </div>
+  {/if}
   <div class="switch-row stacked">
     <span class="text">
       <span class="ui-label-box"><span class="ui-label">{labels.words}</span><InfoTip topic={labels.words} text={labels.wordsTip} /></span>
@@ -281,6 +317,9 @@
   .who p { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .link { color: var(--tone); font-weight: 500; }
   .mono { font-family: var(--font-mono); font-size: var(--text-xs); }
+  /* The address under its label, the field in its place while it is changed. */
+  .address .hint { overflow-wrap: anywhere; }
+  .address input { display: block; width: 100%; margin-top: var(--space-1); }
   .project { display: flex; align-items: center; gap: 8px; }
   .project .ui-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .machine { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-left: auto; color: var(--color-muted-foreground); font-size: var(--text-xs); }

@@ -679,8 +679,13 @@ export interface CoordinationRpcMethods {
    * unspent and the same call may be made again then. Owner only.
    */
   'contacts.join': { params: { link: string }; result: Contact };
-  /** Rename a contact or mark it trusted. Owner only. */
-  'contacts.update': { params: { coreId: string; name?: string; trusted?: boolean }; result: Contact };
+  /**
+   * Rename a contact or mark it trusted. `url`: the origin this core dials a
+   * contact it is the guest of, for a host that moved to another machine or
+   * name; checked like an invitation's origin, refused for a contact that
+   * dials this core, and the link is dialed again there at once. Owner only.
+   */
+  'contacts.update': { params: { coreId: string; name?: string; trusted?: boolean; url?: string }; result: Contact };
   /**
    * Open a project to a contact, or change its read grant. `machine`: the core
    * id of the group member that holds the project, asked for its name; missing

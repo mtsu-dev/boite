@@ -113,6 +113,32 @@ invites. A Headscale inviter can only invite someone on its own tailnet.
    both ways: the inviter's signed requests go down it, the invitee's go up
    it, and each answer comes back on it. See [the link](#the-link).
 
+### When the inviter's origin changes
+
+The invitee dials the origin of its invitation (`Contact.url`, guest side
+only: the inviter keeps no address for it). Two things keep it current
+(`contacts/origin.ts`):
+
+- Every `contact.sync` the inviter sends carries
+  `origin: { url?, internet? }`: its tailnet origin from the source an
+  invitation uses (`selfUrl(false)`, Tailscale read at most once a minute)
+  and its Funnel origin while the mounts are up. The invitee takes the one on
+  its own road (an `https` origin takes `internet`, any other `url`), checked
+  like an invitation's origin, only from the core it is the guest of, after
+  the desk checked the signature and seal. The link it holds stays; the next
+  dial goes to the new origin. An origin it would not dial is ignored and the
+  rest of the sync stands. An older inviter sends no `origin` and an older
+  invitee ignores it.
+- A link already broken carries nothing: the inviter cannot reach its guest.
+  The owner then gives the new origin with `contacts.update { coreId, url }`,
+  checked like the join checks `invite.url` (http or https origin, plain HTTP
+  only to a tailnet name or address, the name resolved for a Headscale
+  tailnet). It is refused with `field: 'url'` for a contact that dials this
+  core, and while contacts are off. The link is closed and dialed there at
+  once, its backoff forgotten; keys, trust, grants and relations stay. The
+  contact's page shows the Address of a guest contact with a pencil to change
+  it.
+
 ### The link
 
 One connection carries everything between two contacts. The inviter's first
