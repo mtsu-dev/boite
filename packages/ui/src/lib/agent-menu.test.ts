@@ -68,6 +68,9 @@ test('the desktop menu has the thread menu\'s groups, words and glyphs, cut to w
   expect(agentMenuItems(alone(), agent({ status: 'paused', pinned: true }), { open: false }).map(item => item.label)).toEqual(expect.arrayContaining([strings.agents.resume, strings.sidebar.unpin]));
   // A built-in bot is never archived: Reset stands in its place, as in its own menu.
   expect(agentMenuItems(alone(), agent({ builtin: 'contacts' }), { open: false }).filter(item => item.danger).map(item => [item.id, item.label])).toEqual([['reset', strings.agents.builtin.reset]]);
+  // A copy on a member whose group runs its own on another Mochis machine is archived like any bot.
+  const member = { owner: true, group: { id: 'grp', self: 'core-a', botsHome: 'core-b', cores: [] } } as unknown as Store;
+  expect(agentMenuItems(member, agent({ builtin: 'contacts' }), { open: false }).filter(item => item.danger).map(item => [item.id, item.label])).toEqual([['archive', strings.agents.archive]]);
 });
 
 test('a phone keeps rename, pin and edit, then pause and archive; a paired device keeps only what reads', () => {

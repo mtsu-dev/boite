@@ -9,6 +9,7 @@
   import { browserDownload, saveAttachmentUrl } from '../lib/attachment-save';
   import { rememberViewHeight, viewFonts, viewHeights, viewTheme, watchViewTheme } from '../lib/inline-view';
   import ChatFile from './ChatFile.svelte';
+  import { chatCovers } from '../lib/keep-screen-on.svelte';
 
   /**
    * A page the agent published with `boite view`, drawn as part of its answer:
@@ -115,6 +116,13 @@
     expanded = event.newState === 'open';
     if (!expanded) stage?.removeAttribute('popover');
   }
+
+  // Full screen hides the conversation, so the screen it kept lit may sleep (`lib/keep-screen-on.svelte.ts`); the file card that replaces a failed page hides nothing.
+  $effect(() => {
+    if (!expanded || failed) return;
+    untrack(() => { chatCovers.open++; });
+    return () => { untrack(() => { chatCovers.open--; }); };
+  });
 
   async function download(): Promise<void> {
     const result = await store.readArtifact(threadId, messageId, part.id);

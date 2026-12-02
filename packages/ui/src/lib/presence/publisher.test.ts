@@ -4,6 +4,7 @@ import { dayEdges } from '../usage';
 import { FakeClient } from '../fake-client';
 import { Store as LiveStore } from '../store.svelte';
 import { subagentsAtWork, subagentsWorkingIn, threadsAtWork } from '../work-counts';
+import { agentDirectory } from '../agent-directory.svelte';
 import { storeWork, tokensAcross, tokensToday } from './publisher.svelte';
 
 const usage = (input: number, output: number, cacheRead: number, cacheWrite: number) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, costUsdEquivalent: null });
@@ -44,6 +45,33 @@ test('the presence counts what the Threads button counts, less private work and 
     // Rows an older core sent, still held after an upgrade until the new list arrives.
     store.threads = store.threads.map(({ incognitoParent: _unsaid, ...thread }) => thread);
     expect(storeWork(store)).toEqual([]);
+  } finally {
+    client.close();
+    store.detach();
+  }
+});
+
+test('a mochi at work counts as an agent, once, and not while it waits on the user', async () => {
+  const store = new LiveStore();
+  const client = new FakeClient({ delayMs: 0 });
+  try {
+    store.attach(client);
+    await store.connect();
+    const rest = { status: 'idle' as const, openQuestions: 0, backgroundWork: null, backgroundWait: null, unread: false, incognitoParent: false };
+    const rows = (patch: Record<string, object>) => store.threads.map(thread => ({ ...thread, ...rest, ...patch[thread.id] }));
+    agentDirectory(store).snapshot = { profiles: [{ id: 'agent-1', name: 'Mira', status: 'active' }], sessions: [{ id: 'session-1', agentId: 'agent-1' }],
+      work: [], runs: [], entrusted: [{ threadId: 't-descriptors', agentId: 'agent-1', at: 0 }] } as never;
+    const agents = () => storeWork(store).filter(each => !each.child).length;
+    // The mochi's own conversation mid-turn: off the Threads button, on the presence.
+    store.threads = rows({ 't-trace': { agentSessionId: 'session-1', status: 'running', runningSince: 1 } });
+    expect(threadsAtWork([store])).toBe(0);
+    expect(agents()).toBe(1);
+    // A thread entrusted to it, mid-turn, is one conversation at work: counted once.
+    store.threads = rows({ 't-trace': { agentSessionId: 'session-1', status: 'running', runningSince: 1 }, 't-descriptors': { status: 'running', runningSince: 2 } });
+    expect(agents()).toBe(2);
+    // Waiting on the user, it is not at work, as a conversation asking is not.
+    store.threads = rows({ 't-trace': { agentSessionId: 'session-1', status: 'waiting' } });
+    expect(agents()).toBe(0);
   } finally {
     client.close();
     store.detach();

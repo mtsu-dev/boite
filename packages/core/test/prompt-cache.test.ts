@@ -140,7 +140,7 @@ describe('promptCacheOf', () => {
 
 describe('the hour writes a pi turn records', () => {
   const turnOf = (...reports: { cacheWrite?: number; cacheWrite1h?: number }[]): Usage => {
-    const turn = new PiTurn({ sessionId: null } as unknown as TurnContext);
+    const turn = new PiTurn({ sessionId: null, thread: { context: null } } as unknown as TurnContext);
     for (const report of reports) turn.addUsage(report);
     return turn.usage!;
   };

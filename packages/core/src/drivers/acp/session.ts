@@ -22,8 +22,8 @@ import { ModelRefused, SessionControls } from './controls.ts';
 import { failureText, loadRefusal, LoadRefused, rpcReason, rpcRefusal } from './load.ts';
 import { AGENT_OWN_MODEL, agentModelsOf } from './models.ts';
 import { EXIT_GRACE_MS, isGrok, STDERR_MAX, type AcpDeps, type Timer } from './protocol.ts';
-import { commandsOf, imageBlocksOf, usdCostOf, type AcpTurn } from './turn.ts';
-import { drawUpdate } from './updates.ts';
+import { commandsOf, imageBlocksOf, usdCostOf, type AcpTurn, type BetweenTurns } from './turn.ts';
+import { drawBetweenTurns, drawUnsettled, drawUpdate } from './updates.ts';
 import { noteReady } from '../driver-log.ts';
 import { SessionRetention } from '../session-retention.ts';
 import { releaseChild } from '../session-close.ts';
@@ -121,6 +121,11 @@ export class AcpSession {
   readonly #retention = new SessionRetention();
   /** The turn receiving updates, including Antigravity's reply after the prompt. */
   #current: AcpTurn | null = null;
+  /** `compaction_update` ids that completed in this process, whichever turn saw them. */
+  readonly #endedCompactions = new Set<string>();
+  /** The last prompted turn, whose meter a compaction or reading between turns moves (`#between`, taken once it ends). */
+  #last: AcpTurn | null = null;
+  #between: BetweenTurns | null = null;
   /** The turn the queue is running, from its start to its end, prompt or not. */
   #active: AcpTurn | null = null;
   /** Armed by a stop on a prompt in flight: an agent that ignores the cancel is closed. */
@@ -283,6 +288,7 @@ export class AcpSession {
   }
 
   attach(turn: AcpTurn, warmMs: number): void {
+    turn.endedCompactions = this.#endedCompactions;
     this.#warmMs = warmMs;
     this.#retention.beginTurn();
     this.#idle.clear();
@@ -455,6 +461,10 @@ export class AcpSession {
     } else judged = this.#costBaseline(turn);
     if (this.#stopBeforePrompt(turn)) return;
     this.#current = turn;
+    // What the meter learned since the last turn: a window read there, or a compaction this turn's first reading answers.
+    if (this.#between !== null) turn.followBetween(this.#between);
+    this.#last = turn;
+    this.#between = null;
     let response: PromptResponse;
     try {
       const pending = agent.request('session/prompt', {
@@ -867,7 +877,17 @@ export class AcpSession {
       else if (!this.#retention.viewed) this.#armIdle();
     }
     const turn = this.#current;
-    if (turn === null) return;
+    if (turn === null) {
+      const last = this.#last;
+      if (last === null || params.sessionId !== this.#sessionId) return;
+      if (!last.settled) {
+        drawUnsettled(last, update);
+        return;
+      }
+      this.#between ??= last.betweenTurns();
+      drawBetweenTurns(this.#between, this.#endedCompactions, update);
+      return;
+    }
     if (this.#canLoad && this.#sessionId !== null && params.sessionId === this.#sessionId
       && (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk' || update.sessionUpdate === 'tool_call')) {
       turn.ctx.sessionAccepted?.(this.#sessionId);

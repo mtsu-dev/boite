@@ -11,11 +11,14 @@ import { readCodexQuota } from '../src/drivers/codex.ts';
 import { codexQuotaDetails } from '../src/quota-details.ts';
 import { consumeCodexReset } from '../src/drivers/codex/models.ts';
 import { CodexRateLimits } from '../src/drivers/codex/rate-limits.ts';
+import { CodexTurn } from '../src/drivers/codex/turn.ts';
+import { CodexUsageReports } from '../src/drivers/codex/usage-report.ts';
+import type { TurnContext } from '../src/drivers/types.ts';
 import { readOnlyEnv } from '../src/drivers/codex/protocol.ts';
 import type { CodexRpc } from '../src/drivers/codex/rpc.ts';
 import { nativeScopeOf } from '../src/platform/scoped.ts';
 import { memoryLimitOfJob, cpuRateOfGlobalJob } from '../src/platform/windows/jobs.ts';
-import { startTestCore, startTurn, waitFor } from './harness.ts';
+import { recordReadings, startTestCore, startTurn, waitFor } from './harness.ts';
 import { TITLE_RETRY } from '../src/threads/retitle.ts';
 import { CONFIG_READ } from '../src/drivers/codex/config.ts';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
@@ -26,7 +29,7 @@ import { thrown } from './settle.ts';
 /** The fake Codex app-server: a real ndjson JSON-RPC process over stdio, run by bun. */
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
-const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION'];
+const FAKE_SWITCHES = ['CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_COMPACT'];
 
 test('native collaboration is journalled and appears in Team without using Boite delegation', async () => {
   const { client, threadId } = await startThread();
@@ -994,16 +997,213 @@ describe('codex driver', () => {
     await client.call('turns.start', { threadId, prompt: 'remember this' });
     await finished;
     const before = await client.call('threads.get', { threadId });
+    const gauge = recordReadings(client, threadId);
+    const readings: unknown[] = [];
+    const order: string[] = [];
+    client.on('thread.updated', (thread) => {
+      if (thread.id !== threadId) return;
+      readings.push(thread.context);
+      if (thread.context?.tokens === 32000) order.push('dropped');
+    });
+    client.on('turn.finished', (turn) => { if (turn.threadId === threadId) order.push('finished'); });
     finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
     const turn = await client.call('threads.compact', { threadId });
     expect(turn.execution?.operation).toBe('compact');
     expect((await finished).status).toBe('done');
+    // The gauge drops before the compaction turn ends, to the count Codex gave of what is left.
+    expect(order[0]).toBe('dropped');
     const after = await client.call('threads.get', { threadId });
     expect(after.sessionId).toBe(before.sessionId);
-    expect(after.context?.tokens).toBe(32000);
-    expect(after.context?.window).toBe(200000);
-    expect(after.messages.flatMap((m) => m.parts).some((p) => p.type === 'compaction')).toBe(true);
+    expect(after.context).toMatchObject({ tokens: 32000, window: 200000 });
+    expect(after.context?.pending).toBeUndefined();
+    expect(readings).not.toContainEqual(expect.objectContaining({ pending: true }));
+    expect(gauge).toEqual([95000, 32000]);
+    const divider = after.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction');
+    expect(divider).toMatchObject({ type: 'compaction', trigger: 'manual', preTokens: 95000, postTokens: 32000 });
     expect(fakeLog()).toContain('thread/compact/start');
+    client.close();
+  });
+
+  test.each(['silent', 'summary', 'billed-zero', 'billed-zero-twice', 'billed-zero-new-turn'])('a compaction Codex does not count (%s) leaves the gauge pending until the next reading', async (mode) => {
+    process.env['CODEX_FAKE_COMPACT'] = mode;
+    const { client, threadId } = await startThread();
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    await waitFor(() => (harness!.core.journal.getThread(threadId)?.context?.tokens ?? 0) > 0);
+    const gauge = recordReadings(client, threadId);
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await finished).status).toBe('done');
+    const compacted = await client.call('threads.get', { threadId });
+    // Neither the summary request's cost nor the old conversation: nothing measured yet.
+    expect(compacted.context).toMatchObject({ tokens: 0, window: 200000, pending: true });
+    expect(compacted.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction')).toMatchObject({ postTokens: null });
+    // The gauge empties when the compaction ends; a summary request's reading measured the old context and never shows.
+    const compaction = gauge.slice(gauge.indexOf(95000), gauge.indexOf('pending') + 1);
+    expect(compaction).toEqual([95000, 'pending']);
+    // That request is still billed to the compaction's turn.
+    if (mode === 'summary') expect(harness!.core.journal.lastTurn(threadId)?.usage?.inputTokens).toBeGreaterThan(0);
+    const next = await startTurn(client, threadId, '[usage]');
+    expect((await next.finished).status).toBe('done');
+    const measured = await client.call('threads.get', { threadId });
+    expect(measured.context?.pending).toBeUndefined();
+    expect(measured.context?.tokens).toBeGreaterThan(0);
+    client.close();
+  });
+
+  test.each([
+    ['warm', 5, 'silent', '[usage]'],
+    ['resumed in a new process', 0, 'silent', '[usage]'],
+    ['after a late reading of an earlier turn', 5, 'silent-late', '[usage]'],
+    ['resumed after a billed summary', 0, 'summary', '[usage]'],
+    ['resumed after a billed summary with no count before the cut', 0, 'cold', 'hello'],
+    ['resumed after a billed reading shaped like a recount', 0, 'billed-zero', '[usage]'],
+    ['sent between the resume and the next turn', 0, 'summary', '[usage]'],
+  ] as const)('token info Codex sends again after an uncounted compaction does not bring the old count back (%s)', async (name, warmProcessMinutes, mode, opening) => {
+    process.env['CODEX_FAKE_COMPACT'] = mode;
+    const { client, threadId } = await startThread({ warmProcessMinutes });
+    expect((await (await startTurn(client, threadId, opening)).finished).status).toBe('done');
+    const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await compacted).status).toBe('done');
+    const between = name.startsWith('sent between');
+    if (between) {
+      // The reading comes while the turn still waits for the skills a leading `/name` may need, so before it starts.
+      process.env['CODEX_FAKE_RESUME_USAGE'] = '1';
+      process.env['CODEX_FAKE_SLOW_SKILLS'] = '400';
+    }
+    const gauge = recordReadings(client, threadId);
+    expect((await (await startTurn(client, threadId, `${between ? '/fake ' : ''}[replay-last]`)).finished).status).toBe('done');
+    if (between) expect(fakeLog().indexOf('resume usage sent')).toBeLessThan(fakeLog().lastIndexOf('turn/start'));
+    expect(gauge.filter(reading => reading !== 'pending')).toEqual([]);
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 0, pending: true });
+    client.close();
+  });
+
+  test.each([
+    ['above that count, warm', 5, 'usage-big', 110000],
+    ['above that count, resumed in a new process', 0, 'usage-big', 110000],
+    ['equal to that count and naming no window, warm', 5, 'usage-same', 95000],
+    ['equal to that count and naming no window, resumed in a new process', 0, 'usage-same', 95000],
+    ['then another naming no window, warm', 5, 'usage-same][usage-after', 97000],
+    ['then another naming no window, resumed in a new process', 0, 'usage-same][usage-after', 97000],
+    ['above that count, then the reading before the cut sent again, warm', 5, 'usage-big][replay-last', 110000],
+    ['above that count, then the reading before the cut sent again, resumed in a new process', 0, 'usage-big][replay-last', 110000],
+  ] as const)('a request billed after an uncounted compaction is measured whatever the count before it (%s)', async (_, warmProcessMinutes, directive, tokens) => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread({ warmProcessMinutes });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await compacted).status).toBe('done');
+    expect((await (await startTurn(client, threadId, `[${directive}]`)).finished).status).toBe('done');
+    const context = (await client.call('threads.get', { threadId })).context;
+    expect(context).toMatchObject({ tokens, window: 200000 });
+    expect(context?.pending).toBeUndefined();
+    client.close();
+  });
+
+  test('a new process compacting again takes no old billed reading shaped like a recount, sent again inside the item, for the count', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'billed-zero';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    for (const mode of ['billed-zero', 'silent-resend']) {
+      process.env['CODEX_FAKE_COMPACT'] = mode;
+      const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+      await client.call('threads.compact', { threadId });
+      expect((await compacted).status).toBe('done');
+    }
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.messages.flatMap((m) => m.parts).filter((p) => p.type === 'compaction').at(-1)).toMatchObject({ postTokens: null });
+    expect(thread.context).toMatchObject({ tokens: 0, pending: true });
+    client.close();
+  });
+
+  test('a model change forgets the window, so a new process on the new model names none it did not report', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await compacted).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ window: 200000, pending: true });
+    await client.call('threads.update', { threadId, model: 'fake-plain' });
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ window: null, pending: true });
+    expect((await (await startTurn(client, threadId, '[usage-same][usage-after]')).finished).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 97000, window: null });
+    client.close();
+  });
+
+  test('two uncounted compactions in a row keep the count Codex may send again after a restart', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    for (let i = 0; i < 2; i++) {
+      const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+      await client.call('threads.compact', { threadId });
+      expect((await compacted).status).toBe('done');
+    }
+    const gauge = recordReadings(client, threadId);
+    expect((await (await startTurn(client, threadId, '[replay-last]')).finished).status).toBe('done');
+    expect(gauge).not.toContain(95000);
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 0, pending: true });
+    client.close();
+  });
+
+  test('a second recount in the same compaction is the size it names', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'recount-twice';
+    const { client, threadId } = await startThread();
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await finished).status).toBe('done');
+    const compacted = await client.call('threads.get', { threadId });
+    expect(compacted.context).toMatchObject({ tokens: 10000, window: 200000 });
+    expect(compacted.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction')).toMatchObject({ postTokens: 10000 });
+    client.close();
+  });
+
+  test('after an uncounted compaction, the next one names no stale size and a summary request with no reading before it is not taken for the count', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread();
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    let finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    await finished;
+    process.env['CODEX_FAKE_COMPACT'] = 'cold';
+    finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    await finished;
+    const thread = await client.call('threads.get', { threadId });
+    const dividers = thread.messages.flatMap((m) => m.parts).filter((p) => p.type === 'compaction');
+    expect(dividers).toMatchObject([{ preTokens: 95000, postTokens: null }, { preTokens: null, postTokens: null }]);
+    expect(thread.context).toMatchObject({ tokens: 0, window: 200000, pending: true });
+    client.close();
+  });
+
+  test('two uncounted compactions in one turn: the second names no size from before the first', () => {
+    const context = { tokens: 95000, window: 200000, at: 1 };
+    const turn = new CodexTurn({ thread: { context }, turn: { id: 't', startedAt: 1 } } as unknown as TurnContext);
+    const reports = new CodexUsageReports();
+    reports.compactionStarted(turn);
+    expect(reports.compactionEnded(turn)).toEqual({ preTokens: 95000, postTokens: null });
+    reports.compactionStarted(turn);
+    expect(reports.compactionEnded(turn)).toEqual({ preTokens: null, postTokens: null });
+  });
+
+  test('a late reading from a turn begun before an uncounted compaction bills that turn but leaves the gauge pending', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 1 });
+    const gate = join(harness!.dataDir, 'usage-ready');
+    process.env['CODEX_FAKE_USAGE_GATE'] = gate;
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const earlier = await startTurn(client, threadId, '[late-context]', 20000);
+    const ended = await earlier.finished;
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    await finished;
+    expect((await client.call('threads.get', { threadId })).context?.pending).toBe(true);
+    writeFileSync(gate, 'release');
+    await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 10, 1500);
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, pending: true });
     client.close();
   });
   test('getDriver returns the codex driver', () => {

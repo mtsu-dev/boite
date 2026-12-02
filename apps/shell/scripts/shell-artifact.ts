@@ -6,7 +6,7 @@ export type ShellChannel = 'stable' | 'nightly' | 'dev';
 
 const inputs = [
   'package.json', 'bun.lock', 'packages/contracts/src', 'packages/ui/src', 'packages/ui/public',
-  'packages/ui/index.html', 'packages/ui/package.json', 'packages/ui/vite.config.ts', 'packages/ui/release-version.ts',
+  'packages/ui/index.html', 'packages/ui/package.json', 'packages/ui/vite.config.ts', 'packages/ui/one-byte-scripts.ts', 'packages/ui/release-version.ts',
   'apps/shell/scripts', 'apps/shell/src-tauri/src', 'apps/shell/src-tauri/capabilities',
   'apps/shell/src-tauri/build.rs', 'apps/shell/src-tauri/Cargo.toml', 'apps/shell/src-tauri/Cargo.lock',
 ];

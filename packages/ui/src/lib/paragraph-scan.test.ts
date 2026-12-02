@@ -49,6 +49,29 @@ test('a delta inside a paragraph returns the same blocks, so nothing downstream 
   expect(scan.blocks(text, true)).toEqual(['First paragraph.', 'the second one grows word by word']);
 });
 
+test('a numbered list continues after an indented fence in an item', () => {
+  const source = '4. Run:\n   ~~~sh\n   bun run check\n   ~~~\n\n1. Next\n\n';
+  const expected = '<ol start="4"><li>Run: ~~~sh bun run check ~~~</li><li>Next</li></ol>';
+  expect(renderMarkdown(source)).toBe(expected);
+  for (const live of [true, false]) {
+    expect(paragraphBlocks(source, live).map(block => renderMarkdown(block)).join('')).toBe(expected);
+  }
+
+  // A blank line in the fence can end the renderer's item text. Keeping the
+  // source block whole must not let the closing marker swallow the next item.
+  const withBlank = source.replace('   ~~~\n\n1.', '\n   echo ready\n   ~~~\n\n1.');
+  expect(paragraphBlocks(withBlank, false).map(block => renderMarkdown(block)).join('')).toContain('<li>Next</li>');
+});
+
+test('two inline formulas in an item do not end its numbered list', () => {
+  const source = '4. First\n   $$a$$ and $$b$$\n\n1. Next\n\n';
+  const expected = renderMarkdown(source);
+  expect(expected).toMatch(/^<ol start="4"><li>First .*<\/li><li>Next<\/li><\/ol>$/);
+  for (const live of [true, false]) {
+    expect(paragraphBlocks(source, live).map(block => renderMarkdown(block)).join('')).toBe(expected);
+  }
+});
+
 test('a marker check looks at the last line only and keeps the fenced case', () => {
   const long = 'a'.repeat(10_000);
   expect(visibleAnswer(`${long}\n[BOITE_GOAL_COMPLETE]\n\t\r\n`)).toBe(`${long}\n`);

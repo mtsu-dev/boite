@@ -1,3 +1,4 @@
+import { contextTokens } from '@boite/contracts';
 import { logMessageOf } from '../../log-errors.ts';
 import { mkdirSync } from 'node:fs';
 import {join} from 'node:path';
@@ -33,7 +34,7 @@ import { piCatalogPair, piListsPair, piModelArgs, piModelOf, piPairOf, piProfile
 import { checkpointOf } from './session-files.ts';
 import type { PiTurn } from './turn.ts';
 import { answerDialog } from './dialogs.ts';
-import { drawCompaction, drawEntry } from './compaction-events.ts';
+import { drawCompaction, drawEntry, measureAfterCompaction } from './compaction-events.ts';
 import { noteReady } from '../driver-log.ts';
 import { SessionRetention } from '../session-retention.ts';
 import { endOnClose, releaseChild } from '../session-close.ts';
@@ -363,7 +364,7 @@ export class PiSession {
           turn.part(turn.takeIndex(), {
             type: 'compaction',
             trigger: 'manual',
-            preTokens: numberOf(result.tokensBefore) ?? turn.ctx.thread.context?.tokens ?? null,
+            preTokens: numberOf(result.tokensBefore) ?? contextTokens(turn.ctx.thread.context),
             postTokens: numberOf(result.estimatedTokensAfter),
           });
         }
@@ -855,6 +856,7 @@ export class PiSession {
         const assistant = message['message'] as PiAssistantMessage | undefined;
         if (assistant === undefined || assistant.role !== 'assistant') break;
         if (assistant.usage !== undefined) turn.addUsage(assistant.usage);
+        measureAfterCompaction(turn, assistant);
         turn.cacheLife = piCacheLife(assistant) ?? turn.cacheLife;
         turn.noteOutcome(assistant.stopReason === 'error' ? (assistant.errorMessage ?? 'the pi agent failed the turn') : null);
         break;

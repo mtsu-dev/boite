@@ -35,11 +35,26 @@ import { join } from 'node:path';
 import { instructionsOf } from './history.ts';
 import { codexReplay, replayPause } from './replay.ts';
 
-const DIRECTIVE = /\[(agents|background-work|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut)\]/g;
+/** The last token info a compaction sent, which `replay-last` sends again. */
+let lastTokenUsage: Record<string, unknown> | null = null;
+
+/** Keeps the token info Codex may send again, for this process and, in the thread's history, a new one. */
+function keepUsage(usage: Record<string, unknown>): Record<string, unknown> {
+  lastTokenUsage = usage;
+  if (process.env['CODEX_FAKE_LOG']) writeFileSync(`${process.env['CODEX_FAKE_LOG']}.last-usage`, JSON.stringify(usage));
+  return usage;
+}
+
+/** The token info kept, which a new process restores from the thread's history. */
+function keptUsage(): Record<string, unknown> | null {
+  lastTokenUsage ??= existsSync(`${process.env['CODEX_FAKE_LOG']}.last-usage`) ? JSON.parse(readFileSync(`${process.env['CODEX_FAKE_LOG']}.last-usage`, 'utf8')) : null;
+  return lastTokenUsage;
+}
+const DIRECTIVE = /\[(agents|background-work|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut|replay-last|usage-big|usage-same|usage-after)\]/g;
 const CHUNKS = 3;
 
 type Directive =
-  | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
+  | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'replay-last' | 'usage-big' | 'usage-same' | 'usage-after' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
   | 'elicit' | 'elicit-url' | 'permissions' | 'time' | 'hook-block' | 'agents' | 'background-work' | 'limits' | 'flood' | 'cut';
 
 let threadCounter = 0;
@@ -602,6 +617,29 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         notify('item/completed', { item: commandItem(itemId, 'completed', 'flood done'), threadId, turnId, completedAtMs: Date.now() });
         break;
       }
+      case 'usage-big':
+      case 'usage-same': {
+        // One request billed after a cut whose reading is above the count before it (a large attachment), or
+        // exactly that count and naming no window.
+        const last = directive === 'usage-big'
+          ? { inputTokens: 105000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 110000 }
+          : { inputTokens: 90000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 95000 };
+        const total = { inputTokens: 400000, cachedInputTokens: 0, outputTokens: 20000, totalTokens: 420000 };
+        notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { modelContextWindow: directive === 'usage-big' ? 200000 : null, total, last } });
+        break;
+      }
+      case 'usage-after': {
+        // The request after `usage-same`, naming no window either.
+        const last = { inputTokens: 92000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 97000 };
+        const total = { inputTokens: 492000, cachedInputTokens: 0, outputTokens: 25000, totalTokens: 517000 };
+        notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { modelContextWindow: null, total, last } });
+        break;
+      }
+      case 'replay-last':
+        // Codex sends its token info again (with a rate-limit update): the last reading under this turn, no request billed.
+        // A new process restores it from the thread's history (`<log>.last-usage`).
+        if (keptUsage()) notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: keptUsage() });
+        break;
       case 'partial-usage':
       case 'late-context': {
         if (directive === 'partial-usage') {
@@ -847,6 +885,8 @@ function handle(method: string, raw: unknown): unknown {
         }
         return { thread: threadRecord(), model: 'fake-codex', modelProvider: 'fake', serviceTier: null };
       };
+      // `CODEX_FAKE_RESUME_USAGE=1`: Codex sends its kept token info again soon after the thread resumes, before any turn.
+      if (process.env['CODEX_FAKE_RESUME_USAGE'] === '1') setTimeout(() => { if (keptUsage()) notify('thread/tokenUsage/updated', { threadId, tokenUsage: keptUsage() }); log('resume usage sent'); }, 20);
       const slow = Number(process.env['CODEX_FAKE_SLOW_START'] ?? '0');
       if (slow > 0) return Bun.sleep(slow).then(answer);
       return answer();
@@ -854,11 +894,51 @@ function handle(method: string, raw: unknown): unknown {
     case 'thread/compact/start': {
       log('thread/compact/start');
       const compactId = `compact-${++turnCounter}`;
+      // Like Codex 0.172: after the summary request it counts the compacted
+      // history again (`recompute_token_usage`) and reports that count before
+      // the compaction item completes: every component of `last` is zero and
+      // only its total holds the estimate.
+      // `CODEX_FAKE_COMPACT=silent` sends no reading inside the item; `summary`
+      // sends only the summary request's own reading; `cold` sends that one
+      // alone, with no reading before it; `billed-zero` sends a reading shaped
+      // like the recount whose cumulative total grew; `billed-zero-twice` sends
+      // that notification again; `billed-zero-new-turn` sends the reading before
+      // it under an earlier turn; `recount-twice` sends two recounts, 32000 then 10000;
+      // `silent-late` is `silent`, then a late reading of an earlier turn arrives after the item;
+      // `silent-resend` counts nothing and sends the token info it kept again inside the item.
+      const mode = process.env['CODEX_FAKE_COMPACT'];
+      const kept = mode === 'silent-resend' ? keptUsage() : null;
       setTimeout(() => {
-        send({ method: 'turn/started', params: { threadId, turn: turnRecord(compactId, 'inProgress') } });
-        send({ method: 'item/completed', params: { threadId, item: { id: 'compact-item', type: 'contextCompaction' } } });
-        send({ method: 'thread/tokenUsage/updated', params: { threadId, tokenUsage: { modelContextWindow: 200000, last: { inputTokens: 30000, outputTokens: 2000, totalTokens: 32000 } } } });
-        send({ method: 'turn/completed', params: { threadId, turn: turnRecord(compactId, 'completed') } });
+        const item = { id: 'compact-item', type: 'contextCompaction' };
+        const before = { inputTokens: 90000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 95000 };
+        notify('turn/started', { threadId, turn: turnRecord(compactId, 'inProgress') });
+        const beforeTurn = mode === 'billed-zero-new-turn' ? 'codex-fake-earlier' : compactId;
+        if (mode !== 'cold' && mode !== 'silent-resend') notify('thread/tokenUsage/updated', { threadId, turnId: beforeTurn, tokenUsage: keepUsage({ modelContextWindow: 200000, total: before, last: before }) });
+        notify('item/started', { threadId, turnId: compactId, item });
+        if (kept) notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: kept });
+        if (mode === 'summary' || mode === 'cold') {
+          const summary = { inputTokens: 95000, cachedInputTokens: 0, outputTokens: 3000, totalTokens: 98000 };
+          const total = { inputTokens: 185000, cachedInputTokens: 0, outputTokens: 8000, totalTokens: 193000 };
+          // The summary request's reading is the last token info Codex keeps, and sends again.
+          notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: keepUsage({ modelContextWindow: 200000, total, last: summary }) });
+        } else if (mode?.startsWith('billed-zero')) {
+          // Shaped like the recount, but the thread's total grew: a request was billed, so it is no recount.
+          const total = { ...before, inputTokens: 122000, totalTokens: 127000 };
+          // It is the last token info Codex keeps, and sends again.
+          const billed = { threadId, turnId: compactId, tokenUsage: keepUsage({ modelContextWindow: 200000, total, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } }) };
+          notify('thread/tokenUsage/updated', billed);
+          if (mode === 'billed-zero-twice') notify('thread/tokenUsage/updated', billed);
+        } else if (mode !== 'silent' && mode !== 'silent-late' && mode !== 'silent-resend') {
+          notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } } });
+          if (mode === 'recount-twice') notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 10000 } } });
+        }
+        log('compaction counted');
+        notify('item/completed', { threadId, turnId: compactId, item });
+        if (mode === 'silent-late') {
+          const late = { inputTokens: 70000, cachedInputTokens: 0, outputTokens: 1000, totalTokens: 71000 };
+          notify('thread/tokenUsage/updated', { threadId, turnId: `codex-fake-turn-${turnCounter - 1}`, tokenUsage: { modelContextWindow: 200000, total: { ...before, inputTokens: 160000, totalTokens: 166000 }, last: late } });
+        }
+        notify('turn/completed', { threadId, turn: turnRecord(compactId, 'completed') });
       }, 0);
       return {};
     }

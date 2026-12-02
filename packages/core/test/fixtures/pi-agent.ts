@@ -70,6 +70,8 @@ let noClear = false;
 let hangClear = false;
 let modelStatePending = false;
 let hangStats = false;
+/** Like pi, a copy swapped in leaves the context unmeasured until an answer reports usage. */
+let unmeasured = false;
 const CURRENT_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const launchEffort = (() => {
   // As pi's parser: the last valid `--thinking` value, a warning for any other.
@@ -680,6 +682,7 @@ async function runPrompt(text: string): Promise<void> {
         send({ type: 'entry_appended', entry: { type: 'custom', id: 'c-1', customType: 'other', data: {} } });
         send({ type: 'entry_appended', entry: { type: 'compaction', id: 'k-1', summary: 'earlier work', firstKeptEntryId: 'm-3', tokensBefore: 100000,
           details: { readFiles: [], modifiedFiles: [], boiteBackground: true }, usage: usageBlock(), fromHook: true } });
+        unmeasured = true;
         break;
       case 'taken':
         send({ type: 'compaction_start', reason: 'threshold' });
@@ -696,6 +699,7 @@ async function runPrompt(text: string): Promise<void> {
   }
 
   const message = { ...assistantMessage(stopReason, usage), content: [{ type: 'text', text: answer }] };
+  if (JSON.stringify(usage) !== JSON.stringify(zeroUsage())) unmeasured = false;
   send({ type: 'message_end', message });
   endRun(message);
 }
@@ -869,7 +873,7 @@ function handle(message: Record<string, unknown>): void {
         type: 'response',
         command: 'get_session_stats',
         success: true,
-        data: { sessionId, sessionFile, contextUsage: { tokens: 4321, contextWindow: 200000, percent: 2.16 } },
+        data: { sessionId, sessionFile, contextUsage: unmeasured ? { tokens: null, contextWindow: 200000, percent: null } : { tokens: 4321, contextWindow: 200000, percent: 2.16 } },
       });
       return;
     }

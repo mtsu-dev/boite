@@ -127,6 +127,12 @@ export class ContactsView {
     if (contact) this.#put(contact);
   }
 
+  /** The origin this machine dials a contact it joined: its host moved or was renamed. */
+  async readdress(coreId: string, url: string): Promise<void> {
+    const contact = await this.#run(`update:${coreId}`, () => this.#connected().call('contacts.update', { coreId, url }));
+    if (contact) this.#put(contact);
+  }
+
   async trust(coreId: string, trusted: boolean): Promise<void> {
     const contact = await this.#run(`update:${coreId}`, () => this.#connected().call('contacts.update', { coreId, trusted }));
     if (contact) this.#put(contact);

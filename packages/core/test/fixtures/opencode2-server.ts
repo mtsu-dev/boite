@@ -147,6 +147,37 @@ if (!process.argv.includes('serve')) {
         };
         setTimeout(() => void tool(), 400);
         if (!process.env['OPENCODE_FIXTURE_TOOL_GATE']) timer = setTimeout(() => { charge(0.01); event('session.execution.succeeded', {}); }, 4000);
+      } else if (instructions.includes('[idle-compact]')) {
+        // A run on the old conversation, then, once it ended and the trace holds
+        // `later`, a compaction OpenCode ends between runs and (at `later-measure`)
+        // a step on what is left.
+        event('session.step.ended', { tokens: { input: 25000, output: 500 } });
+        event('session.execution.succeeded', {});
+        void (async () => {
+          while (!existsSync(traceFile!) || !readFileSync(traceFile!, 'utf8').includes('later\n')) await Bun.sleep(10);
+          event('session.compaction.started', {});
+          event('session.compaction.ended', {});
+          trace('idle-compacted');
+          while (!readFileSync(traceFile!, 'utf8').includes('later-measure\n')) await Bun.sleep(10);
+          event('session.step.ended', { tokens: { input: 4000, output: 200 } });
+          trace('idle-measured');
+        })();
+      } else if (instructions.includes('[compact]')) {
+        // An automatic compaction inside the run: a step on the old conversation,
+        // the compaction, then (once the trace holds `measure`) a step on what is left.
+        event('session.execution.started', {});
+        void (async () => {
+          event('session.step.ended', { tokens: { input: 25000, output: 500 } });
+          event('session.compaction.started', {});
+          event('session.compaction.ended', {});
+          trace('compacted');
+          while (!readFileSync(traceFile!, 'utf8').includes('measure\n')) await Bun.sleep(10);
+          event('session.step.ended', { tokens: { input: 4000, output: 200 } });
+          trace('measured');
+          while (!readFileSync(traceFile!, 'utf8').includes('end\n')) await Bun.sleep(10);
+          event('session.text.delta', { delta: 'compacted' });
+          event('session.execution.succeeded', {});
+        })();
       } else {
         event('session.text.delta', { delta: `Received: ${body.text}; images: ${body.files?.length ?? 0}\n` });
         if (body.text.includes('[done]') || body.text.includes('Background work did not finish')) {
