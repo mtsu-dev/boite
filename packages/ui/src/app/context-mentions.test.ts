@@ -274,6 +274,69 @@ test('a drag whose conversation changes on the way gives the new one nothing: it
   expect(store.composerStates[other]?.text ?? '').toBe('');
 });
 
+test('a file drag whose conversation moves to another folder on the way gives nothing: its path named the old folder', async () => {
+  await openWorkbench();
+  store.panel.openFiles();
+  await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
+  const row = query('[data-testid=files-row][data-path="README.md"]');
+  under(() => row);
+  row.dispatchEvent(pointer('pointerdown', 10, 10));
+  window.dispatchEvent(pointer('pointermove', 60, 60));
+  store.openThread = { ...store.openThread!, cwd: '/elsewhere' };
+  under(() => input());
+  window.dispatchEvent(pointer('pointermove', 400, 500));
+  window.dispatchEvent(pointer('pointerup', 400, 500));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(input().value).toBe('');
+});
+
+test('a conversation of the list dragged past a maximized panel: the panel steps back on the way, and comes back unless the box took it', async () => {
+  await openWorkbench();
+  store.panel.openFiles();
+  const row = () => [...document.querySelectorAll<HTMLElement>('[data-testid=thread-row]')].find(r => r.dataset.threadId !== 't-trace')!.closest('.thread')!;
+  await waitFor(() => document.querySelectorAll('[data-testid=thread-row]').length > 1);
+  const otherId = row().querySelector<HTMLElement>('[data-testid=thread-row]')!.dataset.threadId!;
+  const drag = () => {
+    under(() => row());
+    row().dispatchEvent(pointer('pointerdown', 10, 10));
+    window.dispatchEvent(pointer('pointermove', 60, 60));
+  };
+  rightPanel.maximized = true;
+  try {
+    drag();
+    expect(rightPanel.maximized).toBe(false);
+    window.dispatchEvent(pointer('pointerup', 60, 60));
+    expect(rightPanel.maximized).toBe(true);
+    drag();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(rightPanel.maximized).toBe(true);
+    window.dispatchEvent(pointer('pointerup', 60, 60));
+    drag();
+    under(() => input());
+    window.dispatchEvent(pointer('pointermove', 400, 500));
+    window.dispatchEvent(pointer('pointerup', 400, 500));
+    await waitFor(() => input().value === `@${otherId} `);
+    expect(rightPanel.maximized).toBe(false);
+  } finally { rightPanel.maximized = false; }
+});
+
+test('a conversation of the list dragged while another opens on the way gives the new one nothing', async () => {
+  await openWorkbench();
+  await waitFor(() => document.querySelectorAll('[data-testid=thread-row]').length > 2);
+  const rows = [...document.querySelectorAll<HTMLElement>('[data-testid=thread-row]')].filter(r => r.dataset.threadId !== 't-trace');
+  const dragged = rows[0]!, next = rows[1]!.dataset.threadId!;
+  under(() => dragged.closest('.thread'));
+  dragged.closest('.thread')!.dispatchEvent(pointer('pointerdown', 10, 10));
+  window.dispatchEvent(pointer('pointermove', 60, 60));
+  await store.open(next);
+  await waitFor(() => store.openThread?.id === next && document.querySelector('[data-testid=composer-input]') !== null);
+  under(() => input());
+  window.dispatchEvent(pointer('pointermove', 400, 500));
+  window.dispatchEvent(pointer('pointerup', 400, 500));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(input().value).toBe('');
+});
+
 test('an open file joins the message from its tab, its tab menu and its own button', async () => {
   await openWorkbench();
   store.panel.openFile('docs/panel.md');

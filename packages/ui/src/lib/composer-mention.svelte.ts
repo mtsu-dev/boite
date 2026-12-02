@@ -177,16 +177,13 @@ export function mentionDropTarget(store: Store, key: () => string | null): Attac
  */
 export function startMentionDrag(event: PointerEvent, target: Store, source: MentionSource, look: Pick<MentionGhost, 'label' | 'kind'>): void {
   if (mentionText(source, target) === null) return;
-  // A file's path is the open conversation's: another one opened on the way takes nothing.
-  const opened = target.openThread?.id;
-  // A maximized panel leaves the chat no room: it steps back for the drag, and comes back unless the box takes it.
-  let unmaximized = false;
+  const aim = mentionAim(target);
   startPointerDrag(event, {
     rootClass: 'mention-dragging',
     begin: (grip) => {
       mentionDrag.current = { ...look, ...grip };
       mentionDrag.awaited = true;
-      if (rightPanel.maximized) { rightPanel.maximized = false; unmaximized = true; }
+      aim.begin();
     },
     aim: (x, y) => {
       mentionDrag.x = x;
@@ -197,8 +194,26 @@ export function startMentionDrag(event: PointerEvent, target: Store, source: Men
       mentionDrag.current = null;
       mentionDrag.awaited = false;
       mentionDrag.armed = false;
-      const added = drop !== null && target.openThread?.id === opened && composerAt(drop.x, drop.y) && addMention(target, source);
-      if (unmaximized && !added) rightPanel.maximized = true;
+      aim.settle(drop !== null && aim.holds() && composerAt(drop.x, drop.y) && addMention(target, source));
     },
   });
+}
+
+/**
+ * What a drag toward `target`'s box holds from its press, for every drag that
+ * names something there (a file, a conversation of the list): the draft it aims
+ * at and the folder a file's path hangs from. Another conversation opened on
+ * the way, or this one moved to another folder, takes nothing (`holds`). A
+ * maximized panel leaves the chat no room: it steps back once the drag begins,
+ * and `settle` puts it back unless the box took the mention.
+ */
+export function mentionAim(target: Store): { begin: () => void; holds: () => boolean; settle: (added: boolean) => void } {
+  const key = mentionKey(target);
+  const cwd = target.openThread?.cwd;
+  let unmaximized = false;
+  return {
+    begin: () => { if (rightPanel.maximized) { rightPanel.maximized = false; unmaximized = true; } },
+    holds: () => mentionKey(target) === key && target.openThread?.cwd === cwd,
+    settle: (added) => { if (unmaximized && !added) rightPanel.maximized = true; },
+  };
 }
