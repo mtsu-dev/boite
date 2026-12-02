@@ -76,6 +76,13 @@ export class AccountSessions {
   readonly #core: Core;
   /** The turn whose prompt carries the missed exchanges, per thread. */
   readonly #carrying = new Map<ThreadId, TurnId>();
+  /** Account switches by thread since this core started: a turn's reading after one is of a session the thread left. */
+  readonly #switches = new Map<ThreadId, number>();
+
+  /** How many times the thread changed account since this core started. */
+  switches(threadId: ThreadId): number {
+    return this.#switches.get(threadId) ?? 0;
+  }
 
   constructor(core: Core) { this.#core = core; }
 
@@ -133,6 +140,7 @@ export class AccountSessions {
    */
   switched(thread: ThreadSummary, next: ThreadSummary, save: () => ThreadSummary): ThreadSummary {
     const threads = this.#core.threads;
+    this.#switches.set(thread.id, this.switches(thread.id) + 1);
     threads.agentState.cancelBackground(thread.id);
     if (!threadActive(thread.status)) {
       threads.releaseAgent(thread.id);
@@ -244,7 +252,8 @@ export class AccountSessions {
     if (cwd === undefined) return;
     stored.saved[execution.accountId] = {
       providerId: execution.providerId, sessionId, resumeAt: null, after,
-      cwd, generations: saved?.generations ?? [execution.sessionGeneration], context: saved?.context ?? null, savedAt: Date.now(),
+      cwd, generations: saved?.generations ?? [execution.sessionGeneration], context: saved?.context ?? null,
+      model: saved ? saved.model : execution.model, savedAt: Date.now(),
     };
     this.#write(finished.threadId, stored);
   }

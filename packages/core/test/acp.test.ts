@@ -1731,6 +1731,34 @@ describe('acp driver', () => {
     expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: null });
   });
 
+  test('a turn that settles after its account was left keeps the model its window was measured on for the switch back', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-fast');
+    await runTurn(client, threadId, '[usage]');
+    const { finished } = await startTurn(client, threadId, '[compact-quiet] [child-usage]', 20000);
+    await waitFor(() => fakeLog().includes('child-measured'));
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ pending: true, window: 200 });
+    const { accountId } = harness!.core.threads.require(threadId);
+    harness!.core.journal.putAccount({ ...harness!.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
+    await client.call('threads.update', { threadId, accountId: 'second-account' });
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
+    const back = await client.call('threads.update', { threadId, accountId, model: 'fake-smart', requireSavedSession: true });
+    expect(back.context).toMatchObject({ pending: true, window: null });
+  });
+
+  test('a turn of a session the thread left and came back from fresh does not fill the new session\'s meter', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    const { finished } = await startTurn(client, threadId, '[child-usage] [usage]', 20000);
+    await waitFor(() => fakeLog().includes('child-measured'));
+    const { accountId } = harness!.core.threads.require(threadId);
+    harness!.core.journal.putAccount({ ...harness!.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
+    await client.call('threads.update', { threadId, accountId: 'second-account' });
+    expect((await client.call('threads.update', { threadId, accountId })).context).toBeNull();
+    writeFileSync(`${logFile}.held`, 'ready');
+    await finished;
+    expect(harness!.core.journal.getThread(threadId)?.context).toBeNull();
+  });
+
   test('a subagent session\'s reading does not fill the thread\'s pending meter', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
     expect((await (await startTurn(client, threadId, '[compact-quiet]', 20000)).finished).status).toBe('done');
