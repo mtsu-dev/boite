@@ -22,25 +22,31 @@ export function agentsAtWork(stores: readonly Store[]): WorkCount {
   let count = 0;
   let waiting = false;
   for (const store of stores) {
-    const seen = new Set<string>();
-    const add = (thread: ThreadSummary, asks: boolean) => {
-      if (seen.has(thread.id)) return;
-      seen.add(thread.id);
+    for (const each of agentsWorkingIn(store)) {
       count++;
-      waiting ||= asks;
-    };
-    const directory = agentDirectory(store);
-    // The user's turn as the rows read it: a question or permission the machine holds counts before the summary does.
-    const asking = (thread: ThreadSummary) => threadState(thread, rowAsks(store, thread.id)) === 'waiting';
-    for (const { thread, waiting: asks } of directory.atWork) add(thread, asks || asking(thread));
-    const busy = (thread: ThreadSummary) => asking(thread) || workingThread(store, thread);
-    // An agent's own thread at rest can still ask the user (`boite ask`) or keep work in the background.
-    for (const thread of store.threads) {
-      if (!thread.archived && thread.agentSessionId && busy(thread) && directory.ownerOf(thread)) add(thread, asking(thread));
+      waiting ||= each.waiting;
     }
-    for (const { thread } of directory.entrusted) if (busy(thread)) add(thread, asking(thread));
   }
   return { count, waiting };
+}
+
+/** The threads `agentsAtWork` counts on one machine, each once, and whether it waits on the user. */
+export function agentsWorkingIn(store: Store): { thread: ThreadSummary; waiting: boolean }[] {
+  const found = new Map<string, { thread: ThreadSummary; waiting: boolean }>();
+  const add = (thread: ThreadSummary, asks: boolean) => {
+    if (!found.has(thread.id)) found.set(thread.id, { thread, waiting: asks });
+  };
+  const directory = agentDirectory(store);
+  // The user's turn as the rows read it: a question or permission the machine holds counts before the summary does.
+  const asking = (thread: ThreadSummary) => threadState(thread, rowAsks(store, thread.id)) === 'waiting';
+  for (const { thread, waiting: asks } of directory.atWork) add(thread, asks || asking(thread));
+  const busy = (thread: ThreadSummary) => asking(thread) || workingThread(store, thread);
+  // An agent's own thread at rest can still ask the user (`boite ask`) or keep work in the background.
+  for (const thread of store.threads) {
+    if (!thread.archived && thread.agentSessionId && busy(thread) && directory.ownerOf(thread)) add(thread, asking(thread));
+  }
+  for (const { thread } of directory.entrusted) if (busy(thread)) add(thread, asking(thread));
+  return [...found.values()];
 }
 
 /**
