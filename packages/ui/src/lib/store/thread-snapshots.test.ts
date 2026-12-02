@@ -618,7 +618,12 @@ test.each([false, true])('a thread a link names is never opened as the copy\'s o
 });
 
 test('a machine off at launch opens any of its recent conversations from this device under the cached identity, read-only, until a purge takes them', async () => {
-  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  // A slow device: a decryption past the 250 ms an open that may ask the machine waits for.
+  let slow = 0;
+  const subtle = new Proxy(crypto.subtle, { get: (target, name) => name === 'decrypt'
+    ? async (...args: Parameters<SubtleCrypto['decrypt']>) => { if (slow) await new Promise(resolve => setTimeout(resolve, slow)); return target.decrypt(...args); }
+    : (Reflect.get(target, name) as (...args: unknown[]) => unknown).bind(target) });
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle });
   setThreadSnapshots(snapshots);
   const machine = 'core-off', endpoint = { url: 'https://off.example', token: 'key-off' };
   const scope = await tokenScope(endpoint.url, endpoint.token);
@@ -642,8 +647,12 @@ test('a machine off at launch opens any of its recent conversations from this de
   // The copy's own word for who this device is there: a paired device's screens, not the owner's.
   expect(store.owner).toBe(false);
   expect(store.offlineCopy).toBe(true);
+  // Read-only at once; the notice only once a machine that answers would have said hello.
+  expect(store.offlineCopyNotice).toBe(false);
+  slow = 400;
   await store.open(other!.id);
   await until(() => (store.openThread?.messages.length ?? 0) > 0);
+  await until(() => store.offlineCopyNotice);
   expect(store.openThread!.id).toBe(other!.id);
   expect(store.openThread!.messages.map(message => message.id)).toEqual(other!.messages.map(message => message.id));
 

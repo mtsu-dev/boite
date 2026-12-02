@@ -144,7 +144,7 @@
    */
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
   /** Out of reach past its first hello: the notice over the box says so once, with Reconnect. */
-  let away = $derived(offline && !!thread && (store.connection === 'closed' || store.booted));
+  let away = $derived(offline && !!thread && (store.connection === 'closed' || store.booted || store.offlineCopyNotice));
   let copy = $derived(offline && store.offlineCopy); // No hello yet: a saved copy shows, possibly stale; nothing sends, not even queued.
   let machineLabel = $derived.by(() => { const found = workspace.machines.find((machine) => machine.store === store); return found ? machineName(found) : strings.machines.local; });
   /**

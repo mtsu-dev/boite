@@ -91,15 +91,18 @@ export class DeviceSnapshots {
   readOffline(threadId: ThreadId, claim: () => boolean, show: (page: Thread) => void): void {
     if (!this.mayHold(threadId)) return;
     const client = this.ctx.client;
-    void this.read(threadId).then(page => { if (page && this.ctx.client === client && this.ctx.store.connection !== 'ready' && claim()) show(page); });
+    void this.read(threadId, false).then(page => { if (page && this.ctx.client === client && this.ctx.store.connection !== 'ready' && claim()) show(page); });
   }
 
-  /** The snapshot of `threadId`, when one is read and decrypted within `SNAPSHOT_READ_WAIT_MS`. */
-  async read(threadId: ThreadId): Promise<Thread | undefined> {
+  /**
+   * The snapshot of `threadId`, when one is read and decrypted within `SNAPSHOT_READ_WAIT_MS`: an open that may ask the
+   * machine waits no longer. `bounded` false, for an offline open with nothing else to show, waits for the read.
+   */
+  async read(threadId: ThreadId, bounded = true): Promise<Thread | undefined> {
     const target = this.#target(true);
     if (!target?.snapshots.mayHold(target.machine, transcriptKey(threadId, target.scope))) return undefined;
     let late: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<undefined>(resolve => { late = setTimeout(() => resolve(undefined), SNAPSHOT_READ_WAIT_MS); });
+    const waited = new Promise<undefined>(resolve => { if (bounded) late = setTimeout(() => resolve(undefined), SNAPSHOT_READ_WAIT_MS); });
     // A read that fails (the database blocked by another tab) is no snapshot: the open goes to the machine.
     const read = await Promise.race([target.snapshots.read(target.machine, threadId, target.scope).catch(() => undefined), waited]).finally(() => clearTimeout(late));
     return read?.thread;

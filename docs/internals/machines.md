@@ -510,9 +510,11 @@ Until that hello, the list's core id and principal stand in for the live ones
 `schedule` or `drop`) take them when `store.core` is still unset, so any of the
 machine's recent pages opens from the device while the machine is unreachable at
 launch, not only the list's own open thread. `store.offlineCopy` is set while
-that identity stands and the connection is not ready: the composer shows the
-saved-copy notice (`composer-offline` with `data-kind="copy"`) and sends nothing,
-not even into the outbox, since the page may be stale. A socket that never
+that identity stands and the connection is not ready: the composer sends
+nothing, not even into the outbox, since the page may be stale, and shows the
+saved-copy notice (`composer-offline` with `data-kind="copy"`) once the attempt
+failed or 3 seconds passed with no hello. Such an open reads its page without the
+250 ms cap, since there is nothing else to show. A socket that never
 reached the machine fails as `unreachable` (`lib/rpc-error.ts`), and its error is
 minor and toast-free while the copy shows or is still being read. The hello clears the identity; the
 reconnect reopens the thread and resumes it from the snapshot's cursor. A purge

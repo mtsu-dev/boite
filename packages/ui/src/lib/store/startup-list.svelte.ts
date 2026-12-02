@@ -10,6 +10,8 @@ import { summaryOf } from '../thread-rows';
 import type { StoreContext } from './context';
 
 const encoder = new TextEncoder();
+/** How long a copy shows with no hello before its notice says so: a machine that answers says hello well within it. */
+const COPY_NOTICE_MS = 3000;
 
 const scopeUrl = (endpoint: Endpoint) => endpoint.local ? 'local' : withoutTrailingSlashes(endpoint.url);
 
@@ -82,6 +84,9 @@ export class StartupListState {
    * machine off at launch still opens its conversations from this device, read-only (`offlineCopy`).
    */
   identity = $state.raw<{ machine: string; principal: StartupList['principal'] } | null>(null);
+  /** The identity has stood `COPY_NOTICE_MS` with no hello (`offlineCopyNotice`). */
+  overdue = $state(false);
+  #overdue: ReturnType<typeof setTimeout> | undefined;
   /** Reads of the copy still running: a machine that refused its socket meanwhile may yet show from it (`errorOffline`). */
   reading = $state(0);
   scope: string | undefined;
@@ -137,6 +142,13 @@ export class StartupListState {
     void this.#counted(endpointScope(endpoint).then(scope => {
       if (scope && current()) return this.#paintFrom(endpoint, scope, requested, navigation, current);
     })).catch(() => undefined);
+  }
+
+  #hold(identity: StartupListState['identity']): void {
+    clearTimeout(this.#overdue);
+    this.identity = identity;
+    this.overdue = false;
+    if (identity) this.#overdue = setTimeout(() => { this.overdue = true; }, COPY_NOTICE_MS);
   }
 
   #counted<T>(read: Promise<T>): Promise<T> {
@@ -227,7 +239,7 @@ export class StartupListState {
       if (!this.#liveHistory) this.history = list.history ?? [];
       if (!ready) {
         this.#preview = { machine, principal: list.principal, keys, folds: store.visible && list.layout?.folds !== undefined };
-        this.identity = { machine, principal: list.principal };
+        this.#hold({ machine, principal: list.principal });
         store.projects = list.projects;
         store.collapsedProjects = list.collapsed;
         store.threads = list.threads;
@@ -317,7 +329,7 @@ export class StartupListState {
 
   verify(client: Client): void {
     this.#verified = true;
-    this.identity = null;
+    this.#hold(null);
     if (this.#preview && (this.ctx.store.core?.coreId !== this.#preview.machine || client.principal !== this.#preview.principal)) {
       this.#clearPreview();
       this.history = [];
@@ -396,7 +408,7 @@ export class StartupListState {
     store.threads = [];
     threads.clearStartup();
     this.projectIdentity = undefined;
-    this.identity = null;
+    this.#hold(null);
     this.painted = false;
     this.#shownOpen = null;
   }
@@ -442,7 +454,7 @@ export class StartupListState {
     // Whatever waited for the lists learns it is no longer current.
     for (const resolve of this.#listed.splice(0)) resolve();
     this.projectIdentity = undefined;
-    this.identity = null;
+    this.#hold(null);
     this.painted = false;
     this.#blocked = false;
   }

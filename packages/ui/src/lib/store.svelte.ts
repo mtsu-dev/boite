@@ -117,9 +117,7 @@ export class Store {
    * never answered, while its saved copy shows and says so, or is still being read: the copy painted before or after
    * the socket failed. A machine with no copy here gets its toast once the read comes back empty.
    */
-  get errorOffline(): boolean {
-    return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false;
-  }
+  get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
   set error(value: string | null) {
     this.#error = value === null ? null : { message: value, severity: 'major', offline: false };
     this.errorThreadId = null;
@@ -285,6 +283,7 @@ export class Store {
   get startupListPainted() { return this.#ctx.connection.startup.painted; }
   /** What shows of this machine is the copy kept on this device, under its cached identity, with no hello yet: read-only. */
   get offlineCopy() { return this.#ctx.connection.startup.identity !== null && this.#ctx.connection.connection !== 'ready'; }
+  get offlineCopyNotice() { return this.offlineCopy && this.#ctx.connection.startup.overdue; } // Shown past `COPY_NOTICE_MS`: the notice says so.
   get startupProjectIdentity() { return this.#ctx.connection.startup.projectIdentity; }
   get startupHistory() { return this.#ctx.connection.startup.history; }
   rememberStartupHistory(projects: readonly string[], rows: ThreadSummary[]): void {
