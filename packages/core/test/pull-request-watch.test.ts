@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENT_ENV, DEFAULT_DELEGATION_CONFIG, queueOrder, WATCH_DONE_HINT, type ThreadId } from '@boite/contracts';
 import { runCli, watchStatus } from '../src/cli.ts';
@@ -962,6 +962,43 @@ test('watches of one pull request share its reads across passes, and each still 
     expect(wakes(threadId)).toHaveLength(1);
     expect(wakeText(threadId, wakes(threadId)[0]!.id)).toContain('reviewer: "comment 1"');
   }
+});
+
+test('a close another watch read before a reopen does not end a later watch', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 20_000 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Late watcher');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  // A failure makes the first watch read again when its burst settles, at 80 s; the second is next due at 130 s.
+  github.runs = [{ name: 'test', conclusion: 'FAILURE' }];
+  await pinned(start + 60_000, () => watches.pass());
+  await pinned(start + 70_000, () => owner.call('threads.watchPullRequest', { threadId: second }));
+  github.state = 'CLOSED';
+  github.closedBy = 'maintainer';
+  await pinned(start + 80_000, () => watches.pass());
+  expect([watches.of(first).length, watches.of(second).length]).toEqual([0, 1]);
+  // Reopened before the second watch's turn: the close it would have shared is a pass old.
+  github.state = 'OPEN';
+  await pinned(start + 130_000, () => watches.pass());
+  expect(watches.of(second)).toHaveLength(1);
+  expect(harness!.core.linkedPullRequests.saved(second)[0]?.state).toBe('OPEN');
+});
+
+test('a policy that turns pull requests off stops watches from using reads they already share', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Late watcher');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  github.runs = [{ name: 'test', conclusion: 'FAILURE' }];
+  await pinned(start + 20_000, () => owner.call('threads.watchPullRequest', { threadId: second }));
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockRestore();
+  writeFileSync(harness!.core.policy.file, JSON.stringify({ pullRequests: false }));
+  expect(harness!.core.policy.reload()).toBe(true);
+  await pinned(start + 60_000, () => watches.pass());
+  await settled(first);
+  expect([watches.of(first)[0]?.seen?.checks.failed ?? 0, wakes(first).length]).toEqual([0, 0]);
 });
 
 test('Stop ends every watch of the thread, and the refusals name what is wrong', async () => {

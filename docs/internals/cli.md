@@ -376,7 +376,8 @@ minute. No watch sees GitHub later than its own minute would allow. A
 watch's first read is always its own, begun after Watch was pressed; the read
 that ends a 20 second burst takes only a read begun once the burst was over;
 the detail and remarks that follow a fingerprint take only reads begun no
-earlier than it. A failed read serves only the pass that made it. Each watch
+earlier than it. A merged or closed state read in an earlier pass is read
+again before it ends a watch. A failed read serves only the pass that made it. Each watch
 still compares what it read with its own memory, so each wakes with its own
 news, and the reads by other surfaces (the PR badge, linked PRs, merge
 proofs) keep their own caches.

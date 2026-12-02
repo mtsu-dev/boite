@@ -262,7 +262,9 @@ export class PullRequestWatches {
    * GitHub later than its own interval allows. A read that waited for a burst
    * to settle takes only a read begun once it was due, and a first read only
    * one begun during the call. The reads that follow a fingerprint take only
-   * reads begun no earlier than it.
+   * reads begun no earlier than it. A merged or closed state read before this
+   * pass is read again before it ends the watch, since the pull request may
+   * have reopened.
    */
   async #read(threadId: ThreadId, record: WatchRecord, pass: ReadPass, baseline: boolean): Promise<Fingerprint['state'] | null> {
     const runtime = this.#runtime.get(runtimeKey(threadId, record.url))!;
@@ -270,7 +272,10 @@ export class PullRequestWatches {
     const now = Date.now();
     try {
       const notBefore = baseline ? pass.at : Math.max(runtime.readAt + 1, Math.min(pass.at, now - this.#timing.intervalMs), runtime.settleAt);
-      const { value: fingerprint, at } = await this.#shared('fingerprint', record, pass, notBefore, () => this.#graphql(threadId, record, FINGERPRINT_QUERY).then(parseFingerprint));
+      const readFingerprint = () => this.#graphql(threadId, record, FINGERPRINT_QUERY).then(parseFingerprint);
+      let { value: fingerprint, at } = await this.#shared('fingerprint', record, pass, notBefore, readFingerprint);
+      // A watch ends only on what GitHub says during this pass: the pull request may have reopened since.
+      if (fingerprint.state !== 'OPEN' && at < pass.at) ({ value: fingerprint, at } = await this.#shared('fingerprint', record, pass, pass.at, readFingerprint));
       runtime.readAt = at;
       if (fingerprint.state !== 'OPEN') {
         if (!baseline) await this.#end(threadId, record, runtime, pass, at, fingerprint.state);
@@ -288,7 +293,9 @@ export class PullRequestWatches {
         return 'OPEN';
       }
       // Rules alone expired: the checks already read are judged against them, with no detail read.
-      const fresh = statusMoved || remarksDue || !kept ? await this.#shared('detail', record, pass, at, () => this.#detail(threadId, record)) : { value: kept, at };
+      const readDetail = () => this.#detail(threadId, record);
+      let fresh = statusMoved || remarksDue || !kept ? await this.#shared('detail', record, pass, at, readDetail) : { value: kept, at };
+      if (fresh.value.state !== 'OPEN' && fresh.at < pass.at) fresh = await this.#shared('detail', record, pass, pass.at, readDetail);
       const read = fresh.value;
       // Merged or closed between the two reads: that is the news, not leaving the queue.
       if (read.state !== 'OPEN') {
@@ -410,6 +417,8 @@ export class PullRequestWatches {
    * Answers with the value and when its read began.
    */
   async #shared<T>(kind: string, record: WatchRecord, pass: ReadPass, notBefore: number, load: () => Promise<T>): Promise<{ value: T; at: number }> {
+    // A policy that turned pull requests off refuses kept reads too, as it refuses `gh`.
+    this.core.policy.assert(this.core.policy.pullRequestsOff(), 'pullRequests');
     const key = `${kind} ${record.url.toLowerCase()}`;
     let read = this.#reads.get(key);
     if (!read || read.startedAt < notBefore || (read.failed && read.pass !== pass.id)) {
