@@ -404,9 +404,13 @@ sequenceDiagram
    tries again 30 seconds later or when the group changes; after a lost
    answer it sends that same move again rather than asking, so it never keeps
    a second Contacts mochi. If the Mochis host already runs its own, the member's
-   mochi stays where it is, with no contact left to serve (the log says so), and
-   the owner may archive it; the contacts go to the host as below, each with its
-   requests, which the host's mochi reads from then on. If the member that
+   mochi is a spare: the contacts go to the host as below, each with its
+   requests, which the host's mochi reads from then on, and once none is left
+   and its thread is idle the member archives it (`ContactBotHome.tidy`). An ask
+   a thread here left for it is then offered to the host like any ask of a
+   member without a mochi. The owner may archive it sooner from its menu, which
+   hands the contacts first and keeps it while one cannot follow
+   ([built-in mochis](mochis.md#built-in-mochis)). If the member that
    announced its mochi leaves the group before the mochi arrived, the Mochis host
    starts a fresh one (`agents.builtin.ensure { kind: 'contacts' }`).
 2. Every 30 seconds, and at once when the group changes, a member that is not
@@ -607,7 +611,9 @@ Mochis machine, or with no Mochis role on the Settings machine, else on the
 window's machine ([machines](machines.md)). It is the switchboard: the
 one thread that sends, receives and settles requests. Its domain and
 instructions are Boite's; the owner renames it, picks its robot, model,
-effort and permission mode, pauses it or resets it, never archives it.
+effort and permission mode, pauses it or resets it. The group's own is never
+archived; a copy on another member is
+([built-in mochis](mochis.md#built-in-mochis)).
 
 ```mermaid
 sequenceDiagram

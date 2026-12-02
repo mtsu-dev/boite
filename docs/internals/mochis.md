@@ -90,7 +90,9 @@ Resume, Archive | Rename, Edit, New conversation, Move to a machine | Copy
 path. A phone lists Pin, Rename, Edit, New conversation | Pause or Resume,
 Archive. New conversation shows once the mochi has a thread
 ([A new conversation](#a-new-conversation)). A built-in mochi shows Reset in
-Archive's place. Saving a profile is the owner's: a paired desktop keeps Open
+Archive's place, unless it is a copy its group does not use (`builtinSpare`,
+`lib/operator.ts`, [Built-in mochis](#built-in-mochis)): that one keeps Archive,
+with the same question by exact name and words that say its contacts go first. Saving a profile is the owner's: a paired desktop keeps Open
 and Copy path, and a paired phone has no menu. Each action goes through the
 machine that holds the mochi:
 - Pin keeps the mochi at the top of the list with the thread list's pin before
@@ -1368,11 +1370,32 @@ first when nothing has read it since the core started. Its row and header carry 
 are Boite's: the settings show them read-only, `agents.profile.save` and
 setting cards refuse a change to them, and a new Boite version rewrites them
 in place. The owner renames it, picks its robot, model, effort and permission
-mode, and pauses it. It is never archived; Reset (`agents.builtin.reset`)
+mode, and pauses it. Reset (`agents.builtin.reset`)
 archives its thread and starts a new one, empties its memory, removes its
 routines and gives back its default name, robot and route (or the route the
 reset names) and its default runtime settings (`agents:runtime:<id>` is
 dropped: no daily budget, event wakes and adding projects off, auto memory and subagents on).
+
+The group's own built-in mochi is never archived: on a core alone, the one it
+runs; in a group with a Mochis machine, the one there; in a group with none,
+the last one a member that answers runs. A copy the group does not use is a
+spare: a Contacts mochi on any member other than the Mochis machine, or with
+no Mochis machine one while another member answers that it runs its own
+(`contact.hand { action: 'holds' }`). `agents.profile.save` with status
+`archived` archives a spare (`BuiltinBots.archive`) after
+`ContactBotHome.retire` (`contacts/bot-home.ts`) handed its contact links and
+its waiting asks to the Mochis machine ([contacts](contacts.md#group-to-group)),
+waiting up to 15 seconds for them; a contact that cannot follow yet (an older
+Boite, a hand that failed) keeps the spare, and the refusal names it with its
+reason. With no Mochis machine, a spare that still holds a contact or a waiting
+ask stays. Once archived, an ask a thread here left for it is offered to the
+Mochis machine (`ContactBotHome.retired`). Nothing makes a spare again:
+`agents.builtin.ensure` returns the live one before an archived one, the UI
+makes one only on the Mochis machine (`operatorHost`) and the core's own start
+on the host only (`ContactBotHome.hosting`). Setting cards still refuse the
+archive. A member whose Mochis machine runs its own also archives its spare by
+itself once its last contact moved there and its thread is idle
+(`ContactBotHome.tidy`, at the end of each sweep).
 
 ## Migration
 
