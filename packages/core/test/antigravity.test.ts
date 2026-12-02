@@ -633,6 +633,23 @@ describe('antigravity', () => {
     expect(parts.filter((part) => part.type === 'text').map((part) => part.text).join('')).toContain('synthesis: the disk filled up');
   }, 30000);
 
+  test.each([['swarm', 2], ['swarm-park', 1]] as const)('an idle process whose workers all reported is replaced once its agent changed, unless one is parked (%s)', async (scenario, starts) => {
+    const client = await startCore({ warmProcessMinutes: 5 });
+    const models = join(harness!.dataDir, 'agent-models');
+    mkdirSync(models);
+    const { threadId } = await agyThread(client);
+    const provider = harness!.core.providers.require('agy-fake');
+    const profiles = Object.fromEntries(Object.entries(provider.profiles).map(([os, profile]) => [os, { ...profile, env: { ...profile.env, AGY_FAKE_MODELS: models } }]));
+    Object.assign(provider, { profiles, modelSources: [{ variable: 'AGY_FAKE_MODELS', path: 'models.json' }] });
+    const before = fakeLog().split('\n').filter((line) => line === 'initialize').length;
+    await runTurn(client, threadId, `investigate scenario:${scenario}`);
+    expect(fakeLog().split('\n')).toEqual(expect.arrayContaining(['worker reported', 'synthesized']));
+    writeFileSync(join(models, 'models.json'), '{"models":["fake-new"]}');
+    await runTurn(client, threadId, 'after the update');
+    // A worker that reported is done: the picker's new model needs the new process. A parked one would die with the old.
+    expect(fakeLog().split('\n').filter((line) => line === 'initialize').length - before).toBe(starts);
+  }, 40000);
+
   test('a permission the woken reply asks keeps the turn open past the answer', async () => {
     const client = await startCore({ warmProcessMinutes: 0 });
     const { threadId } = await agyThread(client);

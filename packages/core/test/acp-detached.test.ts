@@ -37,7 +37,7 @@ describe('detached children', () => {
     const root = home();
     for (let index = 0; index < 64; index += 1) child(root, 'session', `old-${index}`, `old-call-${index}`, 1_000 + index);
     child(root, 'session', 'new', 'call', 2_000);
-    expect(await readDetachedWork(root, 'session', new Set(['call']))).toEqual({ launched: 1, atWork: 1 });
+    expect(await readDetachedWork(root, 'session', new Set(['call']))).toEqual({ launched: 1, atWork: 1, ended: 0 });
   });
 
   test("a session inbox full of past reports does not hide a child at work", async () => {
@@ -47,7 +47,7 @@ describe('detached children', () => {
       utimesSync(file, 1_000 + index, 1_000 + index);
     }
     child(root, 'session', 'new', 'call', 2_000);
-    expect(await readDetachedWork(root, 'session', new Set(['call']))).toEqual({ launched: 1, atWork: 1 });
+    expect(await readDetachedWork(root, 'session', new Set(['call']))).toEqual({ launched: 1, atWork: 1, ended: 0 });
   });
 
   test('an unreadable read receipt proves no report is unread', async () => {

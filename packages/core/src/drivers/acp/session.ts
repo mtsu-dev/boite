@@ -138,6 +138,8 @@ export class AcpSession {
   #holding: AcpTurn | null = null;
   /** Earlier prompts can leave native workers in this process. */
   #hasDetachedWork = false;
+  /** The turn whose held reply saw every child it launched end for good. */
+  #childrenEnded: AcpTurn | null = null;
   /** Prompts this process acknowledged cancelling for queued input. */
   readonly #queuedInputReceipts = new Set<TurnId>();
   /** When this session last sent an update, to tell a reply that ended from one still streaming. */
@@ -279,7 +281,8 @@ export class AcpSession {
    * outside Boite: the picker may now offer a model it does not know, so the
    * driver replaces it before the next turn, never during one, and the new
    * process loads the session. A command or a delegation an earlier turn left
-   * running keeps it, as it keeps a prompt from being cancelled.
+   * running keeps it, as it keeps a prompt from being cancelled; Antigravity
+   * workers that all reported or were killed before their turn ended do not.
    */
   programMoved(ctx: SessionContext): boolean {
     if (this.#hostIdentity === null || this.busy() || this.#ended || this.#closing || this.#commands.outlived() || this.#hasDetachedWork) return false;
@@ -614,7 +617,11 @@ export class AcpSession {
           busyAt = Date.now();
           continue;
         }
-        if (Date.now() - Math.max(this.#lastUpdateAt, busyAt) >= DETACHED_QUIET_MS) return;
+        if (Date.now() - Math.max(this.#lastUpdateAt, busyAt) >= DETACHED_QUIET_MS) {
+          // Every child the turn launched reported or was killed: none is left in the process.
+          if (work !== null && work.launched > 0 && work.ended === work.launched) this.#childrenEnded = turn;
+          return;
+        }
       }
     } finally {
       this.#holding = null;
@@ -627,7 +634,9 @@ export class AcpSession {
       this.#stopTimer = null;
     }
     if (this.#active === turn) this.#active = null;
-    this.#hasDetachedWork ||= turn.mayHaveDetachedChildren();
+    // A turn whose held reply saw all its children end leaves none behind.
+    this.#hasDetachedWork ||= turn.mayHaveDetachedChildren() && this.#childrenEnded !== turn;
+    this.#childrenEnded = null;
     // A command the prompt left running keeps the process: closing it would
     // end the command, which Stop on the idle thread does when asked.
     const outlived = !drop && !this.#closing && turn.antigravity && this.#commands.promote(turn.ctx);
