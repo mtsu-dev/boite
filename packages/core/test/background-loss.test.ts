@@ -126,15 +126,25 @@ test('a scheduled wake does not consume the notice; the next regular prompt carr
   expect(t.owed()).toBe(false);
 });
 
-test.each(['pending notice', 'idle work'])('Stop holds later losses through a routine when coordination is off (%s)', async (beforeStop) => {
-  const t = await open();
+test.each(['pending notice', 'idle work', 'scheduled wake'])('Stop holds later losses through a routine when coordination is off (%s)', async (beforeStop) => {
+  const scheduleWake: Step = (ctx, done) => {
+    const message = ctx.emit.startMessage('assistant');
+    ctx.emit.part(message, 0, {
+      type: 'tool', toolId: 'schedule', name: 'ScheduleWakeup', status: 'done',
+      input: { prompt: 'check CI again', delaySeconds: 60 }, output: 'Next wakeup scheduled (in 60s).',
+    });
+    done.resolve({ status: 'done', sessionId: 'native-1', usage: null });
+  };
+  const t = await open(beforeStop === 'scheduled wake' ? [scheduleWake] : []);
   h.core.coordination.configure(t.threadId, { mode: 'off', resources: '', remote: false, paused: false });
   await t.run('first');
   if (beforeStop === 'pending notice') t.lose();
-  else h.core.threads.agentState.noteBackground(t.threadId, [
+  else if (beforeStop === 'idle work') h.core.threads.agentState.noteBackground(t.threadId, [
     { id: 'bg-ci', kind: 'shell', description: 'watch CI', toolId: null, startedAt: Date.now() },
   ]);
+  else expect(h.core.wakes.of(t.threadId)?.prompt).toBe('check CI again');
   expect((await t.client.call('turns.stop', { threadId: t.threadId })).stopped).toBe(true);
+  expect(h.core.wakes.of(t.threadId)).toBeNull();
   const routine = t.client.next('turn.finished', turn => turn.threadId === t.threadId, 5000);
   h.core.threads.startTurn(t.threadId, { prompt: 'Check the calendar' }, { kind: 'routine' });
   expect((await routine).status).toBe('done');

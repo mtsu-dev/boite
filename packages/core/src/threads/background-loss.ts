@@ -204,8 +204,8 @@ export class BackgroundLosses {
   }
 
   /** Stop holds recovery until a regular prompt, even when coordination is off. */
-  hold(threadId: ThreadId, running: boolean): boolean {
-    if (running || this.owed(threadId)) this.core.journal.setSetting(HOLD_KEY + threadId, true);
+  hold(threadId: ThreadId): boolean {
+    this.core.journal.setSetting(HOLD_KEY + threadId, true);
     return this.cancelWake(threadId);
   }
 
