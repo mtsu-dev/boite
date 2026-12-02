@@ -73,6 +73,17 @@ async function dropTimed(at: { x: number; y: number }, want: string): Promise<nu
   return page.evaluate<number>(`window.__drop.t1 - window.__drop.t0`);
 }
 
+/** The buttons of the message box under the drag's hint: the hint must leave them in sight. */
+function buttonsUnderHint(hint: string): Promise<string[]> {
+  return page.evaluate<string[]>(`(() => {
+    const h = document.querySelector('${id(hint)}').getBoundingClientRect();
+    return [...document.querySelectorAll('${id('composer')} button')].filter(button => {
+      const b = button.getBoundingClientRect();
+      return b.width > 0 && b.left < h.right && b.right > h.left && b.top < h.bottom && b.bottom > h.top;
+    }).map(button => button.getAttribute('aria-label') ?? button.textContent.trim());
+  })()`);
+}
+
 beforeAll(async () => {
   mkdirSync(artifacts, { recursive: true });
   const port = await freePort();
@@ -95,7 +106,10 @@ test('a file of the tree dragged onto the message box becomes its @ mention', as
     await page.waitFor(`document.querySelector('${INPUT}').value === ''`);
     const end = await dragToBox(row);
     await page.waitFor(`document.querySelector('${id('composer')}').dataset.mention === 'armed'`);
-    if (round === 0) await capture('mention-file-drag-desktop.png');
+    if (round === 0) {
+      expect(await buttonsUnderHint('mention-drag-hint')).toEqual([]);
+      await capture('mention-file-drag-desktop.png');
+    }
     timings.push(await dropTimed(end, '@README.md'));
     expect(await page.evaluate(`document.querySelector('${INPUT}').value`)).toBe('@README.md ');
     await page.waitFor(`document.querySelector('${id('composer')}').dataset.mention === undefined`);
@@ -117,6 +131,7 @@ test('a conversation of the thread list dragged onto the box becomes @ and its i
   const end = await dragToBox(row);
   await page.waitFor(`document.querySelector('${id('composer')}').dataset.mention === 'armed'`);
   await page.waitFor(`document.querySelector('${id('thread-drag-hint')}')?.textContent.includes('Add to message')`);
+  expect(await buttonsUnderHint('thread-drag-hint')).toEqual([]);
   await capture('mention-thread-drag-desktop.png');
   await dropTimed(end, `@${other}`);
   expect(await page.evaluate(`document.querySelector('${INPUT}').value`)).toBe(`compare with @${other} `);

@@ -40,7 +40,7 @@
         <span class="logo"><ProviderLogo providerId={thread.providerId} size={12} /></span>
         <span class="title ui-label">{thread.title}</span>
       </div>
-      <div class="hint" class:armed={target !== null || toMessage} data-testid="thread-drag-hint">
+      <div class="hint" class:armed={target !== null || toMessage} class:above={toMessage} data-testid="thread-drag-hint">
         {#if target !== null}
           <MoveRight size={12} /><FolderInput size={12} /><span class="ui-label">{target}</span>
         {:else if toMessage}
@@ -54,7 +54,7 @@
         <span class="logo">{#if mention.kind === 'thread'}<MessageSquare size={12} />{:else if mention.kind === 'dir'}<Folder size={12} />{:else}<File size={12} />{/if}</span>
         <span class="title ui-label">{mention.label}</span>
       </div>
-      <div class="hint" class:armed={mentionDrag.armed} data-testid="mention-drag-hint">
+      <div class="hint" class:armed={mentionDrag.armed} class:above={mentionDrag.armed} data-testid="mention-drag-hint">
         {#if mentionDrag.armed}
           <AtSign size={12} /><span class="ui-label">{strings.mention.addToMessage}</span>
         {:else}
@@ -149,6 +149,13 @@
   .hint.armed {
     color: var(--color-background);
     background: var(--color-foreground);
+  }
+  /* Over the message box, the hint rises above the card: under it, it would hide the box's buttons. The card keeps its place. */
+  .hint.above {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    margin: 0 0 8px 10px;
   }
   .hint :global(svg) {
     flex: none;
