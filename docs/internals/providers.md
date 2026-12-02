@@ -1360,7 +1360,8 @@ dropped its lists is outdated: it is neither published nor saved, and what it
 left with the driver is forgotten. A look asked after the drop joins no such
 read: it waits behind it and starts the new release. A read or a draft's model check under way in a client
 is outdated only by a drop of its own provider or account, or a new
-connection.
+connection; a look asked after such a drop joins no read under way from before
+it and asks the core again.
 A list a
 sign-in left with the driver has no stamp: it answers the first look, and one
 refresh runs behind it. A thread's warm Codex or ACP host answers discovery

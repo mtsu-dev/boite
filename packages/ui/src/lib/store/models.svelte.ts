@@ -74,6 +74,9 @@ export function sameJson(live: unknown, stored: unknown): boolean {
  * What the composer runs on: the remembered choice, the per-provider model
  * defaults, the favorites, and what each agent answered `providers.probe` with.
  */
+
+/** A model read in flight, with the drops it was asked under (`epochOf`). */
+interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown }
 export class Models {
   prefs = $state<ComposerPrefs>(defaultPrefs());
   modelDefaults = $state<ModelDefaults>({});
@@ -115,7 +118,7 @@ export class Models {
   probeTimes = new Map<string, number>();
   /** One per-model effort read per provider, account and model, see `probeModelEffort`. */
   effortAttempts = new Set<string>();
-  probeRequests = new Map<string, { request: Promise<void>; reportFailure: boolean; error?: unknown }>();
+  probeRequests = new Map<string, ProbeRequest>();
   /** Bumped when every list goes (a new connection): a read started before answers nothing. */
   probeEpoch = 0;
   /** Bumped per provider (`p:<id>`) or account (`a:<id>`) whose lists alone were dropped. */
@@ -306,11 +309,11 @@ export class Models {
     const client = this.ctx.client;
     if (!client) return;
     const key = `${probeKey(providerId, accountId)}::${model}`;
-    const held = this.probeRequests.get(key);
-    if (held) return held.request;
-    if (this.effortAttempts.has(key)) return;
     const epoch = this.epochOf(providerId, accountId);
-    const pending = { request: Promise.resolve(), reportFailure: false };
+    const held = this.probeRequests.get(key);
+    if (held && held.epoch === epoch) return held.request;
+    if (this.effortAttempts.has(key)) return;
+    const pending: ProbeRequest = { request: Promise.resolve(), reportFailure: false, epoch };
     pending.request = (async () => {
       await s.probeModels(providerId, accountId);
       if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
@@ -370,8 +373,9 @@ export class Models {
   probeModels(providerId: ProviderId, accountId: string, refresh = false, options: { validate?: boolean; model?: string; look?: boolean } = {}): Promise<void> {
     const client = this.ctx.client;
     const key = probeKey(providerId, accountId);
+    // A request the core dropped this list under is refused there: a look since asks again rather than join it.
     const existing = this.probeRequests.get(key);
-    if (existing) {
+    if (existing && existing.epoch === this.epochOf(providerId, accountId)) {
       // A refresh can join automatic discovery while its agent is still answering.
       if (refresh) existing.reportFailure = true;
       return options.validate ? existing.request.then(() => { if (existing.error !== undefined) throw existing.error; }) : existing.request;
@@ -389,8 +393,8 @@ export class Models {
     this.probeTimes.set(key, Date.now());
     const force = refresh || (!options.validate && (stale || (!attempted && this.probedModels[key] !== undefined)));
     const epoch = this.epochOf(providerId, accountId);
-    this.probingModels = [...this.probingModels, key];
-    const pending: { request: Promise<void>; reportFailure: boolean; error?: unknown } = { request: Promise.resolve(), reportFailure: refresh };
+    if (!this.probingModels.includes(key)) this.probingModels = [...this.probingModels, key];
+    const pending: ProbeRequest = { request: Promise.resolve(), reportFailure: refresh, epoch };
     pending.request = (async () => {
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, ...(force ? { refresh: true } : {}), ...(options.model ? { model: options.model } : {}) });
@@ -403,7 +407,10 @@ export class Models {
         if (client !== this.ctx.client) return;
         // The account or the descriptors changed while the agent answered: the
         // core refused a stale list, and the next look asks again.
-        if (epoch !== this.epochOf(providerId, accountId)) this.probeAttempts.delete(key);
+        if (epoch !== this.epochOf(providerId, accountId)) {
+          // Unless a look since asked again and holds the attempt.
+          if (this.probeRequests.get(key) === pending) this.probeAttempts.delete(key);
+        }
         else if (pending.reportFailure) this.ctx.fail(error);
         // Discovery also runs when the composer mounts, before any user action.
         // An agent may still need a login even when its descriptor has no auth check.

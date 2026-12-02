@@ -362,3 +362,37 @@ test("another agent's lists dropped while a draft's first send checks its model 
   expect(await prepared).toMatchObject({ providerId: provider.id, model: choice.model });
   expect(store.error).toBeNull();
 });
+
+test('a picker opened after the core dropped its lists asks again instead of joining the read the drop outdated', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const provider = store.providerOf('opencode')!;
+  const account = store.accountsOf(provider.id)[0]!;
+  const listed: ModelInfo[] = [{ id: 'vendor/new-release', name: 'New release', default: true }];
+  let refuse!: () => void;
+  const outdated = new Promise<void>((resolve) => { refuse = resolve; });
+  const original = client.call.bind(client);
+  let reads = 0;
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method !== 'providers.probe' || (params as { providerId: string }).providerId !== provider.id) return original(method, params as never) as never;
+    // The first read began under the old release: the core refuses it once the update dropped its lists.
+    if (++reads === 1) {
+      await outdated;
+      throw new Error('the provider or account changed during discovery; refresh models');
+    }
+    return { models: listed, probedAt: Date.now() } as never;
+  });
+  const first = store.probeModels(provider.id, account.id, true);
+  await vi.waitFor(() => expect(reads).toBe(1));
+  // Switched off and on again: the core drops OpenCode's lists, as an update from Boite does.
+  let drops = 0;
+  client.on('providers.catalogsDropped', ({ providerIds }) => { if (providerIds.includes(provider.id)) drops++; });
+  await client.call('providers.setEnabled', { providerId: provider.id, enabled: false });
+  await client.call('providers.setEnabled', { providerId: provider.id, enabled: true });
+  await vi.waitFor(() => expect(drops).toBe(2));
+  const reopened = store.probeModels(provider.id, account.id, false, { look: true });
+  refuse();
+  await Promise.all([first, reopened]);
+  expect(reads).toBe(2);
+  expect(store.modelsOf(provider.id, account.id).map((model) => model.id)).toEqual([listed[0]!.id]);
+  expect(store.error).toBeNull();
+});
