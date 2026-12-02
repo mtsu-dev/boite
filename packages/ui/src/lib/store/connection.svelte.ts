@@ -233,11 +233,12 @@ export class Connection {
         );
       } else {
         const generation = this.ctx.clientGeneration;
+        let drawn = null as Endpoint | null;
         const endpoint = await resolveEndpoint(preferLocal, askToFollowLink, async () => {
           let resolving = true;
           void recordedShellEndpoint().then(recorded => {
             if (!recorded || !resolving || generation !== this.ctx.clientGeneration) return;
-            this.endpointUrl = recorded.url;
+            this.endpointUrl = (drawn = recorded).url;
             this.localCore = true;
             this.startup.previewLocal(recorded, requested);
           });
@@ -246,10 +247,11 @@ export class Connection {
         });
         if (generation !== this.ctx.clientGeneration) return;
         if (!endpoint) {
-          this.startup.stop();
+          // No core, but its last address drew a saved copy: it stays read-only there, and Reconnect asks the shell again.
+          if (drawn && this.startup.identity) this.attachEndpoint(drawn, true, requested);
+          else this.startup.stop();
           this.connection = 'closed';
-          // The shell's reason, when it has one: the core exited and what it
-          // printed, or a start that never answered.
+          // The shell's reason, when it has one: the core exited and what it printed, or a start that never answered.
           const refusal = desktopShell() ? shellEndpointError() : null;
           if (refusal) s.error = fill(strings.errors.coreStart, { reason: refusal });
           // The Android app before any machine: its screen is the way in.
@@ -294,8 +296,7 @@ export class Connection {
     const s = this.ctx.store;
     if (kind === null || !s.openThread) return;
     const panel = s.panel;
-    // `file:<path>` and `files:<path>` carry what the surface opens on, which
-    // is how a capture reaches one file with no click.
+    // `file:<path>` and `files:<path>` carry what the surface opens on: how a capture reaches one file with no click.
     const cut = kind.indexOf(':');
     const name = cut < 0 ? kind : kind.slice(0, cut);
     const path = cut < 0 ? '' : kind.slice(cut + 1);
@@ -387,9 +388,8 @@ export class Connection {
       onUngrouped: () => {
         if (this.ctx.client === client) this.ctx.store.ungrouped = true;
       },
-      // Revoked from the desktop: the dead key goes here and in the
-      // remembered cores, and the page says what to do rather than
-      // retrying every ten seconds.
+      // Revoked from the desktop: the dead key goes here and in the remembered cores,
+      // and the page says what to do rather than retrying every ten seconds.
       onRevoked: () => {
         if (this.ctx.client !== client) return;
         this.startup.discard();

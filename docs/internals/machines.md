@@ -517,7 +517,10 @@ failed or 3 seconds passed with no hello. A done thread, which has no composer,
 shows that notice over its own, and a stop notice that replaces the box keeps it
 above. Such an open reads its page without the 250 ms cap, since there is
 nothing else to show, and keeps it if the machine list attaches a client
-meanwhile, as long as the cached identity still stands. A socket that never
+meanwhile, as long as the cached identity still stands. In the desktop shell, a
+core that does not start while its last address drew the copy leaves that copy on
+a client of the address: the error says why, and the local-core recovery asks the
+shell again once Reconnect starts it. A socket that never
 reached the machine fails as `unreachable` (`lib/rpc-error.ts`), and its error is
 minor and toast-free while the copy shows or is still being read. The hello clears the identity; the
 reconnect reopens the thread and resumes it from the snapshot's cursor. A purge
