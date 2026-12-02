@@ -4,7 +4,7 @@ import { userInfo } from 'node:os';
 import { resolve, sep } from 'node:path';
 import type { HarnessUpdate, OsProfile, ProviderDescriptor, ProviderId, ProviderInstall, ProviderSelfUpdate, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { forgetProbes } from '../drivers/index.ts';
+import { forgetReleaseCatalogs } from './saved-catalogs.ts';
 import { notFound, refused } from '../errors.ts';
 import { currentOs } from '../paths.ts';
 import type { InstallOutcome } from './install.ts';
@@ -621,15 +621,14 @@ export class HarnessUpdates {
         program: this.#targetOf(id)?.program ?? target.program,
       });
       // A new release may list other models, and the path may have moved.
-      forgetProbes({ providerId: id });
+      forgetReleaseCatalogs(this.#core, id);
       forgetWhich();
       recheckVersions();
       // The list that goes out names the program as it stands after the update.
       await this.#core.providers.settle(this.versionTimeoutMs);
       if (this.#closed || this.#core.stopping) return;
       this.#core.bus.emit('providers.updated', this.#core.providers.list());
-      // Its descriptor did not change, so only this says its lists went.
-      this.#core.bus.emit('providers.catalogsDropped', { providerIds: [id] });
+      this.#core.bus.emit('providers.catalogsDropped', { providerIds: [id] }); // Its descriptor stayed: only this says its lists went.
     } catch (error) {
       const undone = error instanceof UpdateUndone ? { current: error.current } : {};
       this.#entries.set(id, { ...before, ...undone, state: 'failed', failedPhase: 'install', message: error instanceof Error ? error.message : String(error), checkedAt: Date.now(), program: target.program });
@@ -652,7 +651,7 @@ export class HarnessUpdates {
       },
       // The program came back or is gone for good: clients list it as it stands.
       settled: async () => {
-        forgetProbes({ providerId: id });
+        forgetReleaseCatalogs(this.#core, id);
         await this.#core.providers.settle(this.versionTimeoutMs);
         if (this.#closed || this.#core.stopping) return;
         this.#core.bus.emit('providers.updated', this.#core.providers.list());

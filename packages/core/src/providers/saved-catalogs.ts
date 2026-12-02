@@ -12,6 +12,7 @@ import { activeSubscriptionProxy, mergeProxyModels } from '../subscription-proxy
 
 import { antigravityCatalog } from '../drivers/acp/antigravity-catalog.ts';
 import { isAntigravity } from '../drivers/antigravity.ts';
+import { forgetProbes } from '../drivers/index.ts';
 import { resolve } from 'node:path';
 import { agentEnv as piLaunchEnv, configuredAgentDir, piModelsFile, piPathFollowsCwd } from '../drivers/pi/mapping.ts';
 import type { PiModelsFile } from '../drivers/types.ts';
@@ -88,6 +89,20 @@ export function readLegacyNativeList(core: Core, providerId: ProviderId, account
 
 export function forgetSavedCatalog(core: Core, accountId: AccountId): void {
   core.journal.db.query('DELETE FROM settings WHERE key GLOB ?').run(`${PREFIX}*${JSON.stringify(accountId)}]`);
+}
+
+/**
+ * Every list of one provider a new release outdates: what its driver holds,
+ * and what was saved, native parts included, since an update run from Boite
+ * keeps the program's path and the saved key would take the old list back.
+ */
+export function forgetReleaseCatalogs(core: Core, providerId: ProviderId): void {
+  forgetProbes({ providerId });
+  // `[[]` is a literal `[` in a GLOB.
+  const id = JSON.stringify(providerId).replace(/[[\]*?]/g, char => `[${char}]`);
+  const forget = core.journal.db.query('DELETE FROM settings WHERE key GLOB ?');
+  forget.run(`${PREFIX}[[]${id},*`);
+  forget.run(`${PREFIX}native:[[]${id},*`);
 }
 
 /**

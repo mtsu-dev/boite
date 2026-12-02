@@ -12,6 +12,7 @@ import { npmInstallOf } from '../src/providers/npm.ts';
 import { resolveCommand } from '../src/providers/resolve.ts';
 import { AptPackages } from '../src/providers/termux.ts';
 import { inside, readVersion } from '../src/providers/updates.ts';
+import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { compareVersions } from '../src/providers/install-latest.ts';
 import type { ServerUpdatePlatform } from '../src/server-update/types.ts';
 import { holdAccountTurns, echoThread, startTestCore, waitFor } from './harness.ts';
@@ -380,6 +381,12 @@ describe('harness updates', () => {
     const before = only(await client.call('providers.updates', { refresh: true }));
     expect(before).toMatchObject({ route: 'self', current: '1.0.0', latest: '1.2.0', pending: true, state: 'idle', skipped: null });
 
+    // A list saved under this program: the path stays the same across the update.
+    const account = harness!.core.journal.listAccounts().find(entry => entry.providerId === 'update-fake')!;
+    saveCatalog(harness!.core, 'update-fake', account.id, { models: [{ id: 'model-removed', name: 'Removed', default: true }], probedAt: Date.now() });
+    expect(readSavedCatalog(harness!.core, 'update-fake', account.id)?.models.map(model => model.id)).toEqual(['model-removed']);
+    const echo = harness!.core.journal.listAccounts().find(entry => entry.providerId === 'echo')!;
+    saveCatalog(harness!.core, 'echo', echo.id, { models: [{ id: 'echo-kept', name: 'Kept', default: true }], probedAt: Date.now() });
     const heard: string[] = [];
     client.on('providers.updated', () => heard.push('updated'));
     client.on('providers.catalogsDropped', (event) => heard.push(`dropped ${event.providerIds.join(' ')}`));
@@ -391,6 +398,9 @@ describe('harness updates', () => {
     // The update dropped the agent's model lists: every client drops them too, after the list.
     await waitFor(() => heard.includes('dropped update-fake'));
     expect(heard).toEqual(['updated', 'dropped update-fake']);
+    // The list the old release saved goes with the others: no look or model check takes it back while the new one is read.
+    expect(readSavedCatalog(harness!.core, 'update-fake', account.id)).toBeNull();
+    expect(readSavedCatalog(harness!.core, 'echo', echo.id)?.models.map(model => model.id)).toEqual(['echo-kept']);
 
     // Nothing newer is left, and the refusal says so.
     expect(await thrown(client.call('providers.update', { providerId: 'update-fake' }))).toThrow(/already on its newest known version/);
