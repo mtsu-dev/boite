@@ -83,8 +83,7 @@ export class Coordination {
     this.desk = new PeerDesk(core, {
       closed: () => this.#closed, selfId: () => this.#self('').coreId, trusted: () => this.trusted(), peers: () => this.peers(), signature: input => this.signature(input),
       directory: () => this.localDirectory(), contactDirectory: coreId => this.contactDirectory(coreId),
-      // The directory's own rule (on, open to other machines, no team or council), finished threads included.
-      readable: id => { const t = this.#core.journal.getThread(id); return t && !t.teamId && !t.councilId && this.config(id).mode !== 'off' && this.config(id).remote ? this.#contact(id, false, true) : undefined; }, receive: (letter, peer) => this.mailboxes.receive(letter, peer) ?? this.#receive(letter, peer), received: id => this.#find(id, 'in') ?? this.mailboxes.received(id),
+      readable: id => { const t = this.#core.journal.getThread(id); return t && this.#open(t, true) ? this.#contact(id, false, true) : undefined; }, receive: (letter, peer) => this.mailboxes.receive(letter, peer) ?? this.#receive(letter, peer), received: id => this.#find(id, 'in') ?? this.mailboxes.received(id),
     });
     if (!threadJsonChecked) core.journal.validateVisibleThreadJson();
     pauseInterruptedCoordination(core.journal, threadId => this.pause(threadId, 'restart'));
@@ -292,9 +291,11 @@ export class Coordination {
   /** Reachable threads, the most recently active first: an old thread never hides a live one. */
   private localDirectory(projectId?: string): AgentContact[] {
     return this.#core.journal.listThreads(projectId, { includeArchived: false })
-      .filter(t => !t.teamId && !t.councilId && this.config(t.id).mode !== 'off' && (projectId !== undefined || this.config(t.id).remote))
+      .filter(t => this.#open(t, projectId === undefined))
       .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 100).map(t => this.#contact(t.id));
   }
+  /** The directory's rule, which another machine's read of a finished thread shares: no team or council, on, and `remote` asks open to other machines. */
+  #open(t: { id: string; teamId?: string | null; councilId?: string | null }, remote: boolean): boolean { const config = this.config(t.id); return !t.teamId && !t.councilId && config.mode !== 'off' && (!remote || config.remote); }
   /** What this thread may reach on its own core: its project, and every remote-enabled thread when it is one too. */
   #localReach(threadId: string): AgentContact[] {
     const thread = this.#core.threads.require(threadId);

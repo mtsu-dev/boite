@@ -755,6 +755,14 @@ test('a finished thread of the project stays readable by its address, while a me
   h.core.coordination.configure(b, { ...brief, mode: 'off' });
   h.core.threads.archive(b, true);
   expect(await thrown(h.core.coordination.read(a, address))).toThrow('not a contact');
+  // Finishing opens no other door: another project's thread stays out of reach of one not open to all projects.
+  mkdirSync(join(h.dataDir, 'elsewhere'));
+  const other = h.core.projects.add(join(h.dataDir, 'elsewhere'), 'Other');
+  const away = (await (await h.connect()).call('threads.create', { projectId: other.id, providerId: 'echo', accountId: h.core.threads.require(a).accountId, title: 'Away' })).id;
+  enable(h, away);
+  say(h, away, 'assistant', 'kept to its own project', 1000);
+  h.core.threads.archive(away, true);
+  expect(await thrown(h.core.coordination.read(a, dest(h, away)))).toThrow('not a contact');
 });
 
 test('a waiting agent takes its answer directly, and the recipient is not woken for it', async () => {

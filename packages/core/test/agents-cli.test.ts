@@ -92,5 +92,5 @@ test('threads read of an @ address asks the core for this machine\'s thread with
   const printed: string[] = [];
   await agentsCommand(client, 'thr_reader', ['read', '@thr_0123456789ab'], { wait: false }, lines => printed.push(...lines));
   expect(asked).toEqual([{ coreId: core, threadId: 'thr_0123456789ab' }]);
-  expect(printed.join('\n')).toContain('boite threads read @thr_0123456789ab --entry e1 --offset 4');
+  expect(printed.join('\n')).toContain("boite threads read '@thr_0123456789ab' --entry e1 --offset 4");
 });
