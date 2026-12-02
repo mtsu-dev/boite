@@ -1,8 +1,9 @@
 import { LIMIT_SWITCH_NO_QUOTA, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { confirmQuotaResume, PARENT_REFUSED_RESUME } from '../delegation/quota-resume.ts';
+import { childMayRetry } from '../delegation/interruption.ts';
+import { confirmQuotaResume, PARENT_REFUSED_RESUME, quotaResumeAssignment } from '../delegation/quota-resume.ts';
 import { RESTART_REQUEST } from '../delegation/restart-cut.ts';
-import { appliedStop, type ParentLink } from '../delegation/remote-wire.ts';
+import type { ParentLink } from '../delegation/remote-wire.ts';
 import { messageOf } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
 import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
@@ -68,6 +69,8 @@ export class HandoffAdmission {
     if (this.#core.journal.stopRequested(cut.id)) return this.#refuse(cut, 'the subagent was stopped');
     if (!this.quotaOrigin(cut)) return { kind: 'start', input: build(), options: {} };
     if (this.#core.settings.get().autoResumeLimitedThreads === false) return this.#refuse(cut, 'automatic resume was turned off');
+    // A subagent's, as the planner's resume (`ResumePlanner`): its team, or the machine its parent runs on, must still let it work, before any read or question.
+    if ((thread.parentThreadId || this.#core.delegation.remote.parentOf(thread.id)) && !childMayRetry(this.#core, thread)) return this.#refuse(cut, 'the subagent team no longer accepts work');
     const paused = userPausedTeam(this.#core, thread.id);
     if (paused !== null) return this.#refuse(cut, paused);
     // Checked here, the start does not move the thread to another account (`followedAgent`), whose room nobody read.
@@ -133,7 +136,7 @@ export class HandoffAdmission {
    */
   #confirmed(cut: Turn, thread: ThreadSummary, link: ParentLink, wake: () => void): boolean | undefined {
     const check = this.#checks.get(cut.id)!;
-    const key = JSON.stringify([link.coreId, link.parentId, link.requestId, appliedStop(link)]);
+    const key = quotaResumeAssignment(link);
     if (check.confirmation?.key === key) return check.confirmation.allowed;
     const asking: Confirmation = { key, allowed: undefined };
     check.confirmation = asking;
@@ -143,8 +146,8 @@ export class HandoffAdmission {
       if (allowed !== null) { asking.allowed = allowed; wake(); return; }
       setTimeout(() => {
         if (!current()) return;
-        const now = this.#core.journal.getThread(thread.id);
-        if (now === null || this.#threads.limitResumes.snapshot(now) !== check.snapshot) this.#stale.add(cut.id);
+        // Read again even on an unchanged selection: the room read before the absence may be spent.
+        this.#stale.add(cut.id);
         this.#checks.delete(cut.id);
         wake();
       }, RESUME_TIMING.limit.maxStepMs).unref?.();

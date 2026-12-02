@@ -148,6 +148,10 @@ export class TurnRunner {
       const project = state.thread.projectId === null ? null : this.#core.journal.getProject(state.thread.projectId);
       if (project !== null) this.#core.worktrees.markReused(project, state.thread.cwd);
       this.#core.workforce.resident.assertThreadRoute(threadId, state.thread);
+      // A quota resume whose admission proof changed while it was queued is checked again before any provider work.
+      const rechecking = this.threads.limitResumes.dispatchRefusal(state.thread, queued, state.stop.signal);
+      const quota = rechecking === null ? null : await rechecking;
+      if (quota !== null) throw refused(quota, { threadId, turnId });
       const provider = this.#core.providers.require(state.thread.providerId);
       const account = this.#core.accounts.require(state.thread.accountId);
       assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);

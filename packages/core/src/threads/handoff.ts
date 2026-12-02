@@ -9,6 +9,7 @@ import type { ThreadStore } from '../threads.ts';
 import { stageComposerResult } from '../delegation/composer-results.ts';
 import { RESTART_REQUEST } from '../delegation/restart-cut.ts';
 import { HandoffAdmission } from './handoff-admission.ts';
+import { RESUME_TIMING } from './resume.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { composerOwnsFollowUp } from './stopped-input.ts';
 import type { TurnInput } from './turn-origin.ts';
@@ -28,6 +29,8 @@ export const HANDOFF = { graceMs: 30_000, longToolMs: 30_000, maxAgeMs: 3_600_00
 
 /** The journal setting the stopping core leaves for the next one. */
 const KEY = 'restart-handoff';
+/** How many times one core decides again a refused continuation whose commit failed (`RestartHandoff.#retryRefusal`). */
+const REFUSAL_RETRIES = 3;
 const REQUEST_START = '\n\nThe request that turn was answering, as conversation history:\n\n<interrupted-user-messages>\n';
 const REQUEST_END = '\n</interrupted-user-messages>';
 
@@ -120,6 +123,9 @@ export class RestartHandoff {
   /** Each inherited entry stays durable until its continuation starts or is explicitly excluded. */
   #inherited: HandoffRecord | null = null;
   readonly #versionReads = new Set<Promise<void>>();
+  /** Refused continuations whose consuming commit failed, by cut turn: how many retries this core gave them (`#retryRefusal`). */
+  readonly #refusalRetries = new Map<TurnId, number>();
+
   /** Whether and how a continuation goes, for the threads this handoff carries and the subagents it cut. */
   readonly admission: HandoffAdmission;
   /**
@@ -375,7 +381,10 @@ export class RestartHandoff {
             // The result is owed in the commit that consumes the entry: a failed write leaves neither, and the entry to decide again.
             // A committed Stop owns its result policy already.
             const remote = this.#core.delegation.remote.parentOf(thread.id) !== undefined && !this.#core.journal.stopRequested(turn.id);
-            this.#consume(entry, remote ? () => stageComposerResult(this.#core, turn) : undefined);
+            // Neither the entry nor an owed result committed: this core decides again, a bounded number of times.
+            try { this.#consume(entry, remote ? () => stageComposerResult(this.#core, turn) : undefined); }
+            catch (error) { this.#retryRefusal(turn.id); throw error; }
+            this.#refusalRetries.delete(turn.id);
             this.#threads.resumes.offer(turn, { kind: 'interrupted', detail: decision.reason });
             if (remote) this.#core.delegation.quotaResumeEnded(turn);
             this.#core.log('info', `thread ${thread.id} was not resumed after the restart: ${decision.reason}`);
@@ -398,6 +407,21 @@ export class RestartHandoff {
     }
     if (resumed > 0) this.#core.log('info', `restart handoff: resumed ${resumed} threads`);
     return resumed;
+  }
+
+  /**
+   * A refusal whose commit failed (a busy or failing journal) is decided again
+   * after `RESUME_TIMING.limit.maxStepMs`, at most `REFUSAL_RETRIES` times by
+   * this core: past that, the entry stays durable for a later wake or core.
+   */
+  #retryRefusal(turnId: TurnId): void {
+    const tries = (this.#refusalRetries.get(turnId) ?? 0) + 1;
+    if (tries > REFUSAL_RETRIES) return;
+    this.#refusalRetries.set(turnId, tries);
+    setTimeout(() => {
+      if (this.#core.stopping || this.#core.journal.isClosed()) return;
+      try { this.resume(); } catch (error) { this.#core.log('warn', `restart handoff: a refused continuation was not settled: ${messageOf(error)}`); }
+    }, RESUME_TIMING.limit.maxStepMs).unref?.();
   }
 
   #requestId(entry: Entry): string { return `${RESTART_REQUEST}${entry.turnId}`; }

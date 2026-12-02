@@ -1,7 +1,9 @@
-import { gatewayPoolHasRoom, limitQuotaRoute, limitWindowsHaveRoom, matchGatewayProvider, type GatewayQuotaProvider, type LimitQuotaRoute, type ProviderDescriptor, type QuotaWindow, type Settings, type SubscriptionProxyQuotas, type ThreadSummary, type Turn } from '@boite/contracts';
+import { gatewayPoolHasRoom, LIMIT_SWITCH_NO_QUOTA, limitQuotaRoute, limitWindowsHaveRoom, matchGatewayProvider, type GatewayQuotaProvider, type LimitQuotaRoute, type ProviderDescriptor, type QuotaWindow, type Settings, type SubscriptionProxyQuotas, type ThreadSummary, type Turn, type TurnId } from '@boite/contracts';
 import { abortable } from '../abortable.ts';
 import type { Core } from '../core.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
+import { confirmQuotaResume, PARENT_REFUSED_RESUME, quotaResumeAssignment } from '../delegation/quota-resume.ts';
+import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
 import { messageOf } from '../errors.ts';
 import { isOpenCode } from '../providers/opencode.ts';
 import { AGENT_OWN_MODEL } from '../drivers/codex/protocol.ts';
@@ -33,9 +35,17 @@ const ROUTE_READS = 3;
  * a retry loop.
  */
 export class LimitResumes {
+  /**
+   * What an admitted quota resume was checked under, by turn (`proof`): kept
+   * in memory from its admission to its dispatch. A turn without one, from a
+   * previous core or an older receipt, is checked again (`dispatchRefusal`).
+   */
+  readonly #proofs = new Map<TurnId, string>();
+
   constructor(private readonly core: Core, private readonly resumes: ResumePlanner) {
     // A setting that rolls back keeps the plans.
     core.bus.onCommitted((name, payload) => {
+      if (name === 'turn.finished') this.#proofs.delete((payload as Turn).id);
       if (name === 'settings.updated' && (payload as Settings).autoResumeLimitedThreads === false) {
         resumes.cancelLimits('automatic resume was turned off');
       }
@@ -74,11 +84,74 @@ export class LimitResumes {
     if (turn?.status !== 'error' || plan?.dispatching) return;
     if (plan ? plan.reason !== 'limit' || plan.turnId !== turn.id
       : entry?.recovery?.kind !== 'usage-limit' || entry.recovery.turnId !== turn.id || entry.handled === turn.id) return;
+    return this.#stageSwitched(next, turn, plan?.delegated === true);
+  }
+
+  /** The reset timer replaced by a quota check of the thread's current selection, due now. */
+  #stageSwitched(next: ThreadSummary, turn: Turn, delegated: boolean): (() => void) | undefined {
     return this.resumes.stageSchedule(next.id, turn, {
       reason: 'limit', at: Date.now(), afterSwitch: true, prompt: RESUME_TEXT.limitSwitch.prompt,
-      ...(plan?.delegated ? { delegated: true } : {}),
+      ...(delegated ? { delegated: true } : {}),
       selection: { providerId: next.providerId, accountId: next.accountId, model: next.model, sessionGeneration: next.sessionGeneration ?? 0 },
     }, `Checking quota on the new selection to resume turn ${turn.id}`);
+  }
+
+  /**
+   * The proof of a quota resume's frozen execution: its selection, its
+   * account's reading generation, its route and gateway generation
+   * (`snapshot`), and the effective model it was admitted to run.
+   */
+  proof(thread: ThreadSummary, turn: Turn): string {
+    const execution = turn.execution;
+    const frozen = execution ? { ...thread, providerId: execution.providerId, accountId: execution.accountId, model: execution.model, selectionVersion: execution.selectionVersion } : thread;
+    const link = this.core.delegation.remote.parentOf(thread.id);
+    return JSON.stringify([this.snapshot(frozen), execution?.effectiveModel ?? null, link && quotaResumeAssignment(link)]);
+  }
+
+  /** A quota resume admitted now, right after its check, on `thread`. */
+  admitted(thread: ThreadSummary, turn: Turn): void {
+    if (turn.execution?.quotaResume) this.#proofs.set(turn.id, this.proof(thread, turn));
+  }
+
+  /**
+   * Just before a queued quota resume reaches its agent: null when the proof
+   * taken at its admission still stands, else why it must not run. A changed
+   * or missing proof is checked once more on the effective model pinned at
+   * admission, the account's current reading and the current route, then
+   * the parent's Stop and assignment decision again, all under one snapshot.
+   * The turn keeps its id and receipt either way.
+   */
+  dispatchRefusal(thread: ThreadSummary, turn: Turn, signal: AbortSignal): Promise<string | null> | null {
+    if (!turn.execution?.quotaResume) return null;
+    const proof = this.#proofs.get(turn.id);
+    this.#proofs.delete(turn.id);
+    // Synchronous when it stands: an unchanged proof neither reads nor waits.
+    if (proof !== undefined && proof === this.proof(thread, turn)) return null;
+    return this.#recheck(thread, turn, signal);
+  }
+
+  async #recheck(thread: ThreadSummary, turn: Turn, signal: AbortSignal): Promise<string | null> {
+    const execution = turn.execution!;
+    const pinned = { ...thread, providerId: execution.providerId, accountId: execution.accountId, model: execution.effectiveModel ?? execution.model };
+    for (let attempt = 0; attempt < ROUTE_READS; attempt++) {
+      if (!ownAccountUsable(this.core, pinned)) return ACCOUNT_UNAVAILABLE;
+      const before = this.proof(thread, turn);
+      const room = await abortable(this.roomOn(pinned).catch(() => null), signal);
+      if (this.proof(thread, turn) !== before) continue;
+      if (room === null) return LIMIT_SWITCH_NO_QUOTA;
+      if (this.core.journal.stopRequested(turn.id)) return 'the subagent was stopped';
+      const link = this.core.delegation.remote.parentOf(thread.id);
+      if (link) {
+        if (!childMayRetry(this.core, thread)) return 'the subagent team no longer accepts work';
+        const allowed = await abortable(confirmQuotaResume(this.core, link, thread.id), signal);
+        if (this.core.journal.stopRequested(turn.id)) return 'the subagent was stopped';
+        if (this.proof(thread, turn) !== before) continue;
+        if (!childMayRetry(this.core, thread)) return 'the subagent team no longer accepts work';
+        if (allowed !== true) return PARENT_REFUSED_RESUME;
+      }
+      return null;
+    }
+    return LIMIT_SWITCH_NO_QUOTA;
   }
 
   /** Only a fresh, ready reading of the selected route with usable subscription windows can confirm room. */
@@ -191,6 +264,12 @@ export class LimitResumes {
     // The user moved on while the reset was read.
     if (thread === null || thread.archived || this.resumes.lastTurn(threadId)?.id !== turn.id) return;
     if (delegate && !childMayRetry(this.core, thread)) return;
+    // A child whose owner switched it while its reset was read, before its failure settled (`stageSelectionChange` found no failed turn then):
+    // the new selection is checked as soon as it settles, whatever the old reset; the old account's is never resumed on.
+    const ran = turn.execution;
+    if (delegate && ran && (thread.providerId !== ran.providerId || thread.accountId !== ran.accountId || thread.model !== ran.model)) {
+      return this.core.journal.stopRequested(turn.id) ? undefined : this.#stageSwitched(thread, turn, true);
+    }
     const skip = (message: string, reason: string): undefined => {
       if (!delegate) this.resumes.offer(turn, { kind: 'usage-limit', resetsAt, detail: message });
       this.resumes.log('info', threadId, `Turn ${turn.id}: ${message}`, 'skipped', null, { reason }, 'limit');

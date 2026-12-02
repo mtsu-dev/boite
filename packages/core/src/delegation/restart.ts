@@ -2,6 +2,7 @@
 import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
+import { RESUME_TIMING } from '../threads/resume.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
 import { stageComposerResult } from './composer-results.ts';
 import { RESTART_CUT, RESTART_REQUEST, restartCuts, type RestartCut } from './restart-cut.ts';
@@ -108,12 +109,45 @@ export function resumeRestartCuts(core: Core): number {
       else core.journal.deleteSetting(RESTART_CUT);
     })();
     committed = true;
+  } catch (error) {
+    // Nothing of it committed: this core decides those cuts again, a bounded number of times.
+    if (ended.length) retryRefusals(core, ended);
+    throw error;
   } finally {
-    // A stopped cut's result goes even then: no admission continues it.
-    for (const turn of ended) if (committed || core.journal.stopRequested(turn.id)) core.delegation.quotaResumeEnded(turn);
+    // A stopped cut's result goes even then, once from this core: no admission continues it.
+    const delivered = stopDeliveries(core);
+    for (const turn of ended) {
+      const stopped = core.journal.stopRequested(turn.id);
+      if (!committed && !stopped) continue;
+      if (stopped && delivered.has(turn.id)) continue;
+      if (stopped && !committed) delivered.add(turn.id);
+      core.delegation.quotaResumeEnded(turn);
+    }
   }
+  for (const turn of ended) refusalRetries.get(core)?.delete(turn.id);
   if (resumed > 0) core.log('info', `restart handoff: resumed ${resumed} subagents`);
   return resumed;
+}
+
+/** How many times one core decides again refused cuts whose commit failed. */
+const REFUSAL_RETRIES = 3;
+const refusalRetries = new WeakMap<Core, Map<string, number>>();
+/** Stopped cuts whose staged result went though their cut could not be cleared: a retry does not send it again. */
+const stopDeliveries = (core: Core): Set<string> => {
+  let set = deliveredStops.get(core);
+  if (!set) deliveredStops.set(core, set = new Set());
+  return set;
+};
+const deliveredStops = new WeakMap<Core, Set<string>>();
+
+/** A wake after `RESUME_TIMING.limit.maxStepMs`, at most `REFUSAL_RETRIES` per cut: past that, the cut stays durable for a later wake or core. */
+function retryRefusals(core: Core, ended: Turn[]): void {
+  let tries = refusalRetries.get(core);
+  if (!tries) refusalRetries.set(core, tries = new Map());
+  const due = ended.filter(turn => (tries.get(turn.id) ?? 0) < REFUSAL_RETRIES);
+  if (!due.length) return;
+  for (const turn of due) tries.set(turn.id, (tries.get(turn.id) ?? 0) + 1);
+  setTimeout(() => wake(core), RESUME_TIMING.limit.maxStepMs).unref?.();
 }
 
 /** A cut whose continuation waited, for a quota read or a start of the user's: the cuts go on again, and a parent elsewhere hears what became of them. */

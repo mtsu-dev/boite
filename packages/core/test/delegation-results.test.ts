@@ -11,7 +11,7 @@ import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { QuotaStore } from '../src/quotas.ts';
 import { Scheduler } from '../src/scheduler.ts';
-import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
+import { LIMIT_RESUME, LimitResumes } from '../src/threads/limit-resume.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -436,6 +436,7 @@ test('a delegated quota continuation still queued when another restart comes goe
   const { marginMs, startDelayMs } = LIMIT_RESUME;
   LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
   let blocked: ReturnType<typeof spyOn> | undefined;
+  let rooms: ReturnType<typeof spyOn> | undefined;
   let middle: Awaited<ReturnType<typeof startTestCore>> | undefined;
   let last: Awaited<ReturnType<typeof startTestCore>> | undefined;
   try {
@@ -457,12 +458,14 @@ test('a delegated quota continuation still queued when another restart comes goe
     await core.close();
     blocked.mockRestore();
 
+    // Its admission proof stayed in the core that took it: this one reads the room once more, for the same turn.
+    rooms = spyOn(LimitResumes.prototype, 'roomOn').mockResolvedValue({});
     last = await startTestCore({ dataDir: s.h.dataDir });
     const next = last.core;
     await waitFor(() => s.pending.get(agentId)?.ctx.turn.id === queued.id || next.journal.getTurn(queued.id)?.status !== 'queued', 5_000);
     await Bun.sleep(200);
-    expect({ carried, status: next.journal.getTurn(queued.id)?.status, turns: next.journal.listTurns(agentId).length, again: next.journal.turnRequest(agentId, `restart_${queued.id}`) })
-      .toEqual({ carried: true, status: 'running', turns: 3, again: null });
+    expect({ carried, status: next.journal.getTurn(queued.id)?.status, turns: next.journal.listTurns(agentId).length, again: next.journal.turnRequest(agentId, `restart_${queued.id}`), reads: rooms.mock.calls.length })
+      .toEqual({ carried: true, status: 'running', turns: 3, again: null, reads: 1 });
     const client = await last.connect();
     const result = client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 5000 });
     s.pending.get(agentId)!.finish('Result after two restarts');
@@ -471,6 +474,7 @@ test('a delegated quota continuation still queued when another restart comes goe
     LIMIT_RESUME.marginMs = marginMs;
     LIMIT_RESUME.startDelayMs = startDelayMs;
     blocked?.mockRestore();
+    rooms?.mockRestore();
     await last?.stop();
     if (!last) await middle?.stop();
     await s.stop();
@@ -527,6 +531,7 @@ test('a delegated quota continuation whose dispatch failed after its receipt goe
   const { marginMs, startDelayMs } = LIMIT_RESUME;
   LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
   let failing: ReturnType<typeof spyOn> | undefined;
+  let rooms: ReturnType<typeof spyOn> | undefined;
   let middle: Awaited<ReturnType<typeof startTestCore>> | undefined;
   let last: Awaited<ReturnType<typeof startTestCore>> | undefined;
   try {
@@ -550,12 +555,13 @@ test('a delegated quota continuation whose dispatch failed after its receipt goe
     await middle.server.stop();
     await core.close();
 
+    rooms = spyOn(LimitResumes.prototype, 'roomOn').mockResolvedValue({});
     last = await startTestCore({ dataDir: s.h.dataDir });
     const next = last.core;
     await waitFor(() => s.pending.get(agentId)?.ctx.turn.id === admitted.id || next.journal.getTurn(admitted.id)?.status !== 'queued', 5_000);
     await Bun.sleep(200);
-    expect({ carried, status: next.journal.getTurn(admitted.id)?.status, turns: next.journal.listTurns(agentId).length, again: next.journal.turnRequest(agentId, `restart_${admitted.id}`) })
-      .toEqual({ carried: true, status: 'running', turns: 3, again: null });
+    expect({ carried, status: next.journal.getTurn(admitted.id)?.status, turns: next.journal.listTurns(agentId).length, again: next.journal.turnRequest(agentId, `restart_${admitted.id}`), reads: rooms.mock.calls.length })
+      .toEqual({ carried: true, status: 'running', turns: 3, again: null, reads: 1 });
     const client = await last.connect();
     const result = client.call('delegation.wait', { threadId: s.threadId, agentId, timeoutMs: 5000 });
     s.pending.get(agentId)!.finish('Result after the failed dispatch');
@@ -565,6 +571,7 @@ test('a delegated quota continuation whose dispatch failed after its receipt goe
     LIMIT_RESUME.marginMs = marginMs;
     LIMIT_RESUME.startDelayMs = startDelayMs;
     failing?.mockRestore();
+    rooms?.mockRestore();
     await last?.stop();
     if (!last) await middle?.stop();
     await s.stop();
@@ -790,11 +797,12 @@ test('a Stop and the quota wake both failing to clear a cut leak no rejection an
   }
 });
 
-// Before, a refused cut whose clearing failed sent its parent the stopped turn and stayed recorded: a later wake that found room continued it too.
-test('a delegated cut refused for no room whose clearing fails sends no result, and a later wake that finds room continues it', async () => {
+// A failed refusal commit leaves the cut undecided and owes no result until a later decision commits.
+test.each(['quota stays exhausted', 'quota becomes available'] as const)('a delegated cut retries a failed refusal commit when %s', async outcome => {
   const s = await setup();
-  const { marginMs, startDelayMs } = LIMIT_RESUME;
+  const { marginMs, startDelayMs, maxStepMs } = LIMIT_RESUME;
   LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  LIMIT_RESUME.maxStepMs = 500;
   const quota = Promise.withResolvers<AccountQuota>();
   let reads: ReturnType<typeof spyOn> | undefined;
   let recovered: Awaited<ReturnType<typeof startTestCore>> | undefined;
@@ -810,27 +818,27 @@ test('a delegated cut refused for no room whose clearing fails sends no result, 
     const clear = core.journal.deleteSetting.bind(core.journal);
     let failed = 0;
     core.journal.deleteSetting = ((key: string) => {
-      if (key === 'delegation-restart-cut') { failed++; throw new Error('injected cut clearing failure'); }
+      if (key === 'delegation-restart-cut' && failed === 0) { failed++; throw new Error('injected cut clearing failure'); }
       return clear(key);
     }) as typeof core.journal.deleteSetting;
-    quota.resolve(roomOn(seat.id, 100));
-    await waitFor(() => failed > 0, 5_000).catch(() => undefined);
-    await Bun.sleep(300);
-    const letters = (of: typeof core) => of.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length;
-    const refused = { failed: failed > 0, letters: letters(core), owed: hasComposerResult(core, cut.id), cut: core.journal.getSetting('delegation-restart-cut') !== undefined };
-    core.journal.deleteSetting = clear;
-    // The next wake of the cuts, as another cut's read landing gives, reads room this time.
-    reads.mockImplementation(async () => roomOn(seat.id));
     const first = s.pending.get(agentId);
-    core.delegation.resumeAfterRestart();
+    quota.resolve(roomOn(seat.id, 100));
+    const letters = (of: typeof core) => of.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length;
+    const recorded = () => core.journal.getSetting('delegation-restart-cut') !== undefined;
+    await waitFor(() => failed === 1, 5_000);
+    expect({ letters: letters(core), owed: hasComposerResult(core, cut.id), cut: recorded() })
+      .toEqual({ letters: 0, owed: false, cut: true });
     const receipt = () => core.journal.turnRequest(agentId, `restart_${cut.id}`) !== null;
-    await waitFor(() => receipt() && s.pending.get(agentId) !== first, 5_000).catch(() => undefined);
-    await Bun.sleep(300);
-    expect({ refused, receipt: receipt(), dispatched: s.pending.get(agentId) !== first, letters: letters(core) })
-      .toEqual({ refused: { failed: true, letters: 0, owed: false, cut: true }, receipt: true, dispatched: true, letters: 0 });
+    const hasRoom = outcome === 'quota becomes available';
+    if (hasRoom) reads.mockImplementation(async () => roomOn(seat.id));
+    await waitFor(() => !recorded() && (hasRoom ? s.pending.get(agentId) !== first : letters(core) === 1), 2_500).catch(() => undefined);
+    core.delegation.resumeAfterRestart();
+    expect({ cut: recorded(), receipt: receipt(), dispatched: s.pending.get(agentId) !== first, letters: letters(core) })
+      .toEqual({ cut: false, receipt: hasRoom, dispatched: hasRoom, letters: hasRoom ? 0 : 1 });
   } finally {
     LIMIT_RESUME.marginMs = marginMs;
     LIMIT_RESUME.startDelayMs = startDelayMs;
+    LIMIT_RESUME.maxStepMs = maxStepMs;
     quota.resolve(roomOn('none'));
     reads?.mockRestore();
     await recovered?.stop();

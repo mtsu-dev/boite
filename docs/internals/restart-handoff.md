@@ -65,18 +65,32 @@ server listens, each eligible entry is handled separately:
   the read lands and again once the parent answers. Otherwise both are
   dropped, and the quota is read and the parent asked again, even on the
   selection the turn ran. A parent that cannot be reached leaves no reading
-  behind: the next attempt reads again. A Stop committed here after the
-  parent's answer still refuses the continuation. A refused continuation of a
+  behind: the next attempt reads again, even when nothing changed. A remote
+  subagent is checked first against what this machine still allows (group
+  threads on, the parent's machine still a member, its team still taking
+  work): otherwise it is refused before any quota read or question. A Stop
+  committed here after the parent's answer still refuses the continuation. A refused continuation of a
   remote subagent reports the stopped turn to its parent once, as a local one
   does. The owed result commits with the clearing of its handoff entry or cut,
   in one write: a failed write owes nothing and leaves the cut to be decided
-  again, and the results recovery sends a committed one. While the continuation is
-  being decided, the cut turn remains pending for the parent. A targeted Stop
+  again, and the results recovery sends a committed one. A failed write is
+  decided again by the same core after the limit-resume step delay, at most
+  three times; past that, the entry waits for a later wake or core. While the
+  continuation is being decided, the cut turn remains pending for the parent. A targeted Stop
   ends that wait and reports the stopped turn to the parent, including across
   machines. The Stop is recorded with the result policy before clearing the
   handoff. If the admitted turn is still queued at another restart, it goes
   back in line with its existing ID, even if the previous core failed to put
-  it in the scheduler. A Stop can end that queued turn by its receipt, including
+  it in the scheduler. An admitted quota continuation or usage limit resume
+  carries an in-memory proof of the check that admitted it: its frozen
+  selection, its account's reading generation, its route, its effective
+  model and the remote assignment with its applied Stop sequence. Just
+  before the agent starts, an unchanged proof goes straight on. A
+  changed one (a sign-in again as the same login, a route switch) or a missing
+  one, which no restart keeps, reads the quota once more on the pinned model
+  and asks a remote parent again; without room or that answer, the turn fails
+  under its own ID, with no new receipt, and a subagent's parent gets that
+  result. A Stop can end that queued turn by its receipt, including
   when the composer names the exact turn it intends to stop.
 - If an ACP attempt ended after a queued-input cancellation was requested, the
   handoff keeps the outcome when the terminal write misses the deadline.

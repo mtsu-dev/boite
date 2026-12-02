@@ -62,6 +62,11 @@ export function quotaResumeRequest(payload: unknown) {
 /** Why a resume the parent refused does not go: the planner's and a restart's continuation of one. */
 export const PARENT_REFUSED_RESUME = 'the parent no longer accepts the subagent resume';
 
+/** An answer holds for the same assignment and the Stops the child had applied when it asked. */
+export function quotaResumeAssignment(link: ParentLink): string {
+  return JSON.stringify([link.coreId, link.parentId, link.requestId, appliedStop(link)]);
+}
+
 /** An away parent is retried. An explicit refusal or an older parent's reply ends the plan. */
 export async function confirmQuotaResume(core: Core, link: ParentLink, childId: string): Promise<boolean | null> {
   const peer = core.group.peers().find(member => member.coreId === link.coreId);

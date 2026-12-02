@@ -11,7 +11,7 @@ import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { invalidParams } from '../src/errors.ts';
 import { PARENT_REFUSED_RESUME } from '../src/delegation/quota-resume.ts';
 import { LIMIT_RESUME, LimitResumes } from '../src/threads/limit-resume.ts';
-import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { echoThread, holdAccountTurns, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
 
 /* `boite delegate spawn --machine`: a parent here, its subagent on another machine of the group. */
@@ -1833,4 +1833,263 @@ test('a restart of the child\'s machine keeps the child at work for its parent u
   }
   expect(desk.core.delegation.remote.busy(threadId)).toBe(false);
   expect((await owner.call('delegation.get', { threadId })).settlement).toBe('settled');
+});
+
+
+// Before, a parent away left the planner's check standing on an unchanged selection: after the seat reconnected as the same login with no room, it asked again and resumed.
+test.each(['planner', 'handoff'] as const)('a remote child\'s quota resume reads its room again after its parent was away, even on the same selection (%s)', async mode => {
+  const { held, prompts } = answering();
+  const s = await setup();
+  const { desk, pc, spawn } = s;
+  const { marginMs, maxStepMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  LIMIT_RESUME.maxStepMs = 500;
+  const firstAsk = Promise.withResolvers<void>();
+  const order: string[] = [];
+  let questions = 0;
+  let reads: ReturnType<typeof spyOn> | undefined;
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const id = child.thread.id;
+    await waitFor(() => held.has(id));
+    const accountId = pc.core.threads.require(id).accountId;
+    const identity = { ...pc.core.accounts.require(accountId), identity: 'same@example.test' };
+    pc.core.journal.putAccount(identity);
+    pc.core.bus.emit('accounts.updated', identity);
+    const first = pc.core.journal.lastTurn(id)!;
+    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 250 } });
+    let next = pc;
+    let source = first;
+    if (mode === 'handoff') {
+      await waitFor(() => prompts.get(id)?.length === 2 && held.has(id), 5_000);
+      source = pc.core.journal.lastTurn(id)!;
+      await pc.core.threads.handoff.begin(0);
+    }
+    reads = spyOn(LimitResumes.prototype, 'roomOn').mockImplementation(async () => { order.push('read'); return null; });
+    const requester = mode === 'planner' ? pc.core.coordination : desk.core.coordination;
+    const request = requester.request.bind(requester);
+    const ask = () => {
+      order.push('ask');
+      if (++questions === 1) { firstAsk.resolve(); throw new Error('injected offline parent'); }
+    };
+    if (mode === 'planner') {
+      requester.request = (async (peer, operation, payload) => {
+        if (operation === 'delegation.resume') ask();
+        return request(peer, operation, payload);
+      }) as typeof requester.request;
+    } else {
+      // Make the first call fail in the child transport, where the normal startup creates the cut's check.
+      const askParent = desk.core.delegation.remote.peer.bind(desk.core.delegation.remote);
+      spyOn(desk.core.delegation.remote, 'peer').mockImplementation(async (member, operation, payload) => {
+        if (operation === 'delegation.resume') ask();
+        return askParent(member, operation, payload);
+      });
+      next = await restartCore(pc);
+    }
+    await firstAsk.promise;
+    await Bun.sleep(100);
+    expect(questions).toBe(1);
+    const selection = next.core.threads.require(id);
+    const before = next.core.threads.limitResumes.snapshot(selection);
+    const afterLogin = next.core.accounts.require(accountId);
+    next.core.journal.putAccount(afterLogin);
+    next.core.bus.emit('accounts.updated', afterLogin);
+    expect(next.core.threads.limitResumes.snapshot(selection)).not.toBe(before);
+    const requestId = `${mode === 'planner' ? 'limit-resume_' : 'restart_'}${source.id}`;
+    const receipt = () => next.core.journal.turnRequest(id, requestId) !== null;
+    await waitFor(() => receipt() || order.includes('read') || (mode === 'handoff' && !next.core.threads.handoff.inheritedTurns().has(source.id)), 4_000);
+    const observed = { order, receipt: receipt() };
+    expect(observed).toEqual({ order: ['ask', 'read'], receipt: false });
+  } finally { reads?.mockRestore(); Object.assign(LIMIT_RESUME, { marginMs, maxStepMs }); }
+});
+
+
+// Before, an admitted quota resume held in the queue ran on its seat's new reading without a check: here a same-login reconnect with no room.
+test('an admitted quota resume held in the queue is checked again before it runs when its seat reconnected meanwhile', async () => {
+  const { held, prompts } = answering();
+  const { pc, pcOwner, spawn } = await setup();
+  const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+  const id = child.thread.id;
+  await waitFor(() => held.has(id));
+  const failed = pc.core.journal.lastTurn(id)!;
+  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 3_600_000 } });
+  await waitFor(() => pc.core.threads.resumes.planned(id));
+  const account = pc.core.accounts.add({ providerId: 'echo', label: 'Switched' });
+  const release = holdAccountTurns(pc, account.id);
+  let exhausted = false;
+  const observations: string[] = [];
+  const reads = spyOn(LimitResumes.prototype, 'roomOn').mockImplementation(async () => {
+    observations.push(exhausted ? 'exhausted' : 'room');
+    return exhausted ? null : {};
+  });
+  try {
+    await pcOwner.call('threads.update', { threadId: id, accountId: account.id });
+    const request = () => pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`);
+    await waitFor(() => request() !== null);
+    const admitted = request()!.turn_id;
+    expect(pc.core.journal.getTurn(admitted)?.status).toBe('queued');
+    exhausted = true;
+    const afterLogin = pc.core.accounts.require(account.id);
+    pc.core.journal.putAccount(afterLogin);
+    pc.core.bus.emit('accounts.updated', afterLogin);
+    release();
+    await waitFor(() => pc.core.journal.getTurn(admitted)?.status !== 'queued');
+    await Bun.sleep(125);
+    const outcome = { observations, dispatched: prompts.get(id)!.length - 1, turn: pc.core.journal.getTurn(admitted)?.status };
+    expect(outcome).toMatchObject({ observations: ['room', 'exhausted'], dispatched: 0 });
+  } finally { release(); reads.mockRestore(); }
+});
+
+// Before, the next core read the quota and asked the parent for a cut child this machine no longer lets the group run.
+test('a remote child\'s cut quota resume ends when this machine stopped letting its group start work', async () => {
+  const { held, prompts } = answering();
+  const s = await setup();
+  const { pc, spawn } = s;
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const id = child.thread.id;
+    await waitFor(() => held.has(id));
+    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 250 } });
+    await waitFor(() => prompts.get(id)?.length === 2 && held.has(id), 5_000);
+    const cut = pc.core.journal.lastTurn(id)!;
+    await pc.core.threads.handoff.begin(0);
+    await s.pcOwner.call('settings.set', { groupThreads: false });
+    const next = await restartCore(pc);
+    expect(next.core.settings.get().groupThreads).toBe(false);
+    await waitFor(() => !next.core.threads.handoff.inheritedTurns().has(cut.id) || next.core.journal.turnRequest(id, `restart_${cut.id}`) !== null, 4_000);
+    await Bun.sleep(125);
+    const outcome = { receipt: next.core.journal.turnRequest(id, `restart_${cut.id}`) !== null, dispatched: prompts.get(id)!.length - 2 };
+    expect(outcome).toEqual({ receipt: false, dispatched: 0 });
+  } finally { LIMIT_RESUME.marginMs = marginMs; }
+});
+
+// Before, a seat signed out while the parent confirmed moved the resume to another account nobody read.
+test('a remote child\'s quota resume never falls back to another account when its own signs out during the parent\'s confirmation', async () => {
+  const { held, prompts } = answering();
+  const { pc, spawn } = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  const ask = Promise.withResolvers<void>(), reply = Promise.withResolvers<void>();
+  const fallback = pc.core.accounts.add({ providerId: 'echo', label: 'Fallback' });
+  const reads = spyOn(LimitResumes.prototype, 'roomOn').mockImplementation(async () => ({}));
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const id = child.thread.id;
+    await waitFor(() => held.has(id));
+    const failed = pc.core.journal.lastTurn(id)!;
+    const selected = pc.core.threads.require(id).accountId;
+    expect(selected).not.toBe(fallback.id);
+    const request = pc.core.coordination.request.bind(pc.core.coordination);
+    pc.core.coordination.request = (async (peer, operation, payload) => {
+      if (operation === 'delegation.resume') { ask.resolve(); await reply.promise; }
+      return request(peer, operation, payload);
+    }) as typeof pc.core.coordination.request;
+    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 250 } });
+    await ask.promise;
+    const invalid = { ...pc.core.accounts.require(selected), status: 'unauthenticated' as const };
+    pc.core.journal.putAccount(invalid);
+    pc.core.bus.emit('accounts.updated', invalid);
+    reply.resolve();
+    await waitFor(() => !pc.core.threads.resumes.planned(id), 4_000);
+    await Bun.sleep(100);
+    const admitted = pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`);
+    const outcome = { checkedOriginal: reads.mock.calls.some(([t]) => t.accountId === selected), checkedFallback: reads.mock.calls.some(([t]) => t.accountId === fallback.id), receipt: admitted !== null, ranOnFallback: admitted === null ? false : pc.core.journal.getTurn(admitted.turn_id)?.execution?.accountId === fallback.id, dispatched: prompts.get(id)!.length - 1 };
+    expect(outcome).toMatchObject({ receipt: false, dispatched: 0 });
+  } finally { reply.resolve(); reads.mockRestore(); LIMIT_RESUME.marginMs = marginMs; }
+});
+
+
+// Before, the result of a refused quota resume was sent outside the commit that removed its plan: a failed send lost it for good.
+test('the result of a refused remote quota resume survives a failed send and goes once after a restart', async () => {
+  const { held } = answering();
+  const { desk, pc, pcOwner, threadId, spawn } = await setup();
+  const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+  const id = child.thread.id;
+  await waitFor(() => held.has(id));
+  const failed = pc.core.journal.lastTurn(id)!;
+  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 3_600_000 } });
+  await waitFor(() => pc.core.threads.resumes.planned(id));
+  const account = pc.core.accounts.add({ providerId: 'echo', label: 'Switched' });
+  const quota = spyOn(LimitResumes.prototype, 'roomOn').mockResolvedValue(null);
+  const remote = pc.core.delegation.remote;
+  const orig = remote.letter.bind(remote);
+  let missed = false;
+  const letter = spyOn(remote, 'letter').mockImplementation((thread, mail) => {
+    if (!missed && thread === id && mail.requestId === `result:${failed.id}`) { missed = true; throw new Error('injected result enqueue failure'); }
+    return orig(thread, mail);
+  });
+  try {
+    await pcOwner.call('threads.update', { threadId: id, accountId: account.id });
+    await waitFor(() => missed);
+    expect(pc.core.threads.resumes.planned(id)).toBe(false);
+    const next = await restartCore(pc);
+    const received = () => desk.core.delegation.get(threadId).messages.filter(mail => mail.from.threadId === id && mail.origin === 'result').length;
+    await waitFor(() => received() > 0, 900).catch(() => undefined);
+    const outcome = { failedOnce: missed, planned: next.core.threads.resumes.planned(id), owed: next.core.journal.getSetting(`delegation-composer-result:${failed.id}`) === true, received: received() };
+    expect(outcome).toMatchObject({ failedOnce: true, planned: false, received: 1 });
+  } finally { letter.mockRestore(); quota.mockRestore(); }
+});
+
+// Before, a refused cut whose commit failed once waited for the next core.
+test('a refused cut whose commit failed once is decided again by the same core', async () => {
+  const { held, prompts } = answering();
+  const s = await setup();
+  const { marginMs, maxStepMs } = LIMIT_RESUME;
+  Object.assign(LIMIT_RESUME, { marginMs: 0, maxStepMs: 100 });
+  const read = Promise.withResolvers<{ model?: string } | null>();
+  let reads: ReturnType<typeof spyOn> | undefined;
+  try {
+    const { agentId, cut, received } = await cutOnSwitchedSeat(s, held, prompts);
+    reads = spyOn(LimitResumes.prototype, 'roomOn').mockImplementation(() => read.promise);
+    const next = await restartCore(s.pc);
+    await waitFor(() => reads!.mock.calls.length > 0, 5_000);
+    const journal = next.core.journal;
+    const clear = journal.deleteSetting.bind(journal);
+    let failed = false;
+    journal.deleteSetting = ((key: string) => {
+      if (key === 'restart-handoff' && !failed) { failed = true; throw new Error('injected one-shot handoff write failure'); }
+      return clear(key);
+    }) as typeof journal.deleteSetting;
+    read.resolve(null);
+    await waitFor(() => failed);
+    await waitFor(() => received() > 0, 1_000).catch(() => undefined);
+    const outcome = { failed, pending: next.core.threads.handoff.inheritedTurns().has(cut.id), received: received(), dispatched: prompts.get(agentId)!.length - 2 };
+    expect(outcome).toEqual({ failed: true, pending: false, received: 1, dispatched: 0 });
+  } finally { read.resolve(null); reads?.mockRestore(); Object.assign(LIMIT_RESUME, { marginMs, maxStepMs }); }
+});
+
+// Before, a switch while the child's reset was read was dropped as a changed selection: nothing checked the new seat.
+test('a remote child switched while its reset is read checks the new seat once its failure settled', async () => {
+  const { held, prompts } = answering();
+  const { pc, pcOwner, spawn } = await setup();
+  const { marginMs } = LIMIT_RESUME;
+  LIMIT_RESUME.marginMs = 0;
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const checked: string[] = [];
+  let switchedAccount = '';
+  pc.core.quotas.readAccount = (async accountId => {
+    pending.resolve(); await release.promise;
+    return { accountId, providerId: 'echo', providerName: 'Echo', label: 'Original', enabled: true, status: 'ready', checkedAt: Date.now(), error: null,
+      windows: [{ id: 'primary', label: '5 hours', usedPercent: 100, resetsAt: Date.now() + 550 }] };
+  }) as typeof pc.core.quotas.readAccount;
+  const quota = spyOn(LimitResumes.prototype, 'roomOn').mockImplementation(async thread => { checked.push(thread.accountId); return {}; });
+  try {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const id = child.thread.id;
+    await waitFor(() => held.has(id));
+    const failed = pc.core.journal.lastTurn(id)!;
+    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: null } });
+    await pending.promise;
+    const account = pc.core.accounts.add({ providerId: 'echo', label: 'Switched' });
+    switchedAccount = account.id;
+    await pcOwner.call('threads.update', { threadId: id, accountId: account.id });
+    release.resolve();
+    await waitFor(() => pc.core.journal.getTurn(failed.id)?.status === 'error');
+    await waitFor(() => !pc.core.threads.resumes.planned(id), 2_000);
+    const outcome = { checkedSwitch: checked.includes(switchedAccount), receipt: pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`) !== null, dispatched: prompts.get(id)!.length - 1, detail: pc.core.threads.resumes.entry(id)?.recovery?.detail };
+    expect(outcome).toMatchObject({ checkedSwitch: true, receipt: true });
+  } finally { release.resolve(); quota.mockRestore(); LIMIT_RESUME.marginMs = marginMs; }
 });

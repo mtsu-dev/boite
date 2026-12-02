@@ -623,8 +623,10 @@ export class ThreadStore {
     const autonomous = autonomousSource(origin);
     if (autonomous !== null) this.#core.agentRuntime.admit(thread, autonomous);
     // A signed-out or removed account hands the thread to another of its agent (`threads/account-fallback.ts`).
+    // Not a quota resume: it relies on the quota read on its own account, and its runnable check refuses it there.
+    const quotaResume = origin.kind === 'resume' && (origin.reason === 'limit' || options.quotaResume === true);
     let accountLeft: ReturnType<typeof followedAgent>[1];
-    if (!executionChoice) [thread, accountLeft] = followedAgent(this.#core, thread);
+    if (!executionChoice && !quotaResume) [thread, accountLeft] = followedAgent(this.#core, thread);
     // A per-turn model is checked as the turn runs it. The turn keeps the thread's selection as its `model` and runs this one as `effectiveModel`.
     const effectiveModel = options.model;
     if (effectiveModel === undefined) thread = prepareTurnExecution(this.#core, thread, attachments, executionChoice);
@@ -632,7 +634,6 @@ export class ThreadStore {
     const resumeSourceTurnId = typeof input !== 'string' && origin.kind === 'resume' && input.resumeSourceTurnId !== undefined
       && this.#core.providers.require(thread.providerId).protocol === 'acp' ? input.resumeSourceTurnId : undefined;
     const requestTurnId = typeof input !== 'string' && origin.kind === 'resume' ? input.requestTurnId : undefined;
-    const quotaResume = origin.kind === 'resume' && (origin.reason === 'limit' || options.quotaResume === true);
 
     if (!operation && !activity && !startedBy) {
       const expanded = expandSlashPrompt(this.#core, prompt, this.agentState.commands.get(threadId));
@@ -715,6 +716,7 @@ export class ThreadStore {
         return { reservation, dismissal, admitted };
       })();
       // Nothing in memory consumes the wake or resumes the agent until the prompt exists on disk.
+      this.limitResumes.admitted(thread, turn);
       accepted.admitted?.();
       accepted.reservation?.();
       // A turn of the user's own, once accepted, takes whatever the agent wrote by itself first; a keepalive leaves it for the next.
