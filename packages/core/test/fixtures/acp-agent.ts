@@ -79,7 +79,7 @@ import type {
   Usage,
 } from '@agentclientprotocol/sdk/unstable';
 
-const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|compact-first|usage-held|late-usage|idle-compact|idle-window|fail-compact|child-usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
+const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|compact-first|usage-held|usage-nosize|late-usage|idle-compact|idle-window|fail-compact|child-usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
 /** `[mode-switch <id>]`: the agent changes mode on its own before it answers. */
 const MODE_SWITCH = /\[mode-switch ([\w-]+)\]/g;
 const CHUNKS = 3;
@@ -98,6 +98,7 @@ type Directive =
   | 'compact-quiet'
   | 'compact-first'
   | 'usage-held'
+  | 'usage-nosize'
   | 'late-usage'
   | 'idle-compact'
   | 'idle-window'
@@ -423,6 +424,8 @@ const app = agent({ name: 'acp-fake' })
     // `<log>.compact-on-mode`: a compaction the agent ends while the next turn
     // is being prepared, before it answers the mode switch.
     if (existsSync(`${process.env['ACP_FAKE_LOG']}.compact-on-mode`)) {
+      // `<log>.window-on-mode`: a reading on a new window comes first.
+      if (existsSync(`${process.env['ACP_FAKE_LOG']}.window-on-mode`)) await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: 70, size: 400 } });
       await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'compaction_update', compactionId: 'prep-compaction', status: 'completed' } });
       log('mode-compacted');
     }
@@ -690,6 +693,10 @@ const app = agent({ name: 'acp-fake' })
           await client.notify('session/update', { sessionId: 'child-session', update: { sessionUpdate: 'usage_update', used: 5, size: 200 } });
           log('child-measured');
           while (!existsSync(`${process.env['ACP_FAKE_LOG']}.held`)) await Bun.sleep(10);
+          break;
+        case 'usage-nosize':
+          // A reading that names no window, as OpenCode's when it does not know it.
+          await send({ sessionUpdate: 'usage_update', used: 60, size: 0 });
           break;
         case 'usage-held': {
           // One reading, then the turn waits for the gate `<log>.held`.

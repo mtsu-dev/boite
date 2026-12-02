@@ -1730,6 +1730,17 @@ describe('acp driver', () => {
     expect((await finished).status).toBe('done');
   });
 
+  test('a window read while a pending turn is prepared is the one its first reading without a size keeps', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[mode-switch yolo] [compact-quiet]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ pending: true, window: 200 });
+    writeFileSync(`${logFile}.window-on-mode`, 'ready');
+    writeFileSync(`${logFile}.compact-on-mode`, 'ready');
+    await runTurn(client, threadId, '[usage-nosize]');
+    expect(fakeLog()).toContain('mode-compacted');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: 400 });
+  });
+
   test('a compaction just after a failed prompt is not undone when that turn settles', async () => {
     const { client, threadId } = await startThread();
     const { finished } = await startTurn(client, threadId, '[fail-compact]', 20000);

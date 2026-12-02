@@ -1022,6 +1022,19 @@ describe('codex driver', () => {
     client.close();
   });
 
+  test('a second recount in the same compaction is the size it names', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'recount-twice';
+    const { client, threadId } = await startThread();
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await finished).status).toBe('done');
+    const compacted = await client.call('threads.get', { threadId });
+    expect(compacted.context).toMatchObject({ tokens: 10000, window: 200000 });
+    expect(compacted.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction')).toMatchObject({ postTokens: 10000 });
+    client.close();
+  });
+
   test('after an uncounted compaction, the next one names no stale size and a summary request with no reading before it is not taken for the count', async () => {
     process.env['CODEX_FAKE_COMPACT'] = 'silent';
     const { client, threadId } = await startThread();

@@ -38,8 +38,10 @@ export class CodexUsageReports {
   #lastReading: number | null | undefined = undefined;
   /** When the turn of the last compaction started: a turn begun before it measured the old conversation. */
   #cutAt: number | null = null;
-  /** The thread's cumulative total at the last notification that carried one, whatever its turn, and whether that one was shaped like a recount. */
-  #previous: { total: CodexTokenCounts; zeroShaped: boolean } | null = null;
+  /** The thread's cumulative total at the last notification that carried one, whatever its turn. */
+  #previousTotal: CodexTokenCounts | null = null;
+  /** The last notification shaped like a recount that billed a request: sent again, it is still no recount. */
+  #billedZero: { total: CodexTokenCounts; estimate: number } | null = null;
 
   get drainMs(): number { return Math.max(0, this.#drainUntil - performance.now()); }
 
@@ -101,8 +103,8 @@ export class CodexUsageReports {
    * The reading, the start of the turn it belongs to, and whether it is the
    * recount: shaped like one and, when Codex sends the thread's cumulative
    * total, adding nothing to the last request's, since a recount bills no
-   * request. The same total after a zero-shaped notification is that
-   * notification sent again, not a recount.
+   * request. A zero-shaped notification that billed one, sent again with
+   * the same total and estimate, is still not a recount.
    */
   #read(params: Record<string, unknown>, current: CodexTurn | null): { use: Omit<ContextUse, 'at'> | null; startedAt: number | null; recount: boolean } {
     const usage = params['tokenUsage'] as { total?: CodexTokenUsage; last?: CodexTokenUsage; modelContextWindow?: number } | undefined;
@@ -113,11 +115,13 @@ export class CodexUsageReports {
     const finished = turnId !== null && !turn ? this.#finished?.load(turnId) : undefined;
     const tally = turn ?? finished?.tally;
     const cumulative = total ? countsOf(total) : null;
-    const zeroShaped = recountShape(last);
     // A total that moved since the last notification billed a request; with nothing to compare, the shape alone tells.
-    const prior = this.#previous;
-    const recount = zeroShaped && (cumulative === null || prior === null || (sameCounts(prior.total, cumulative) && !prior.zeroShaped));
-    if (cumulative) this.#previous = { total: cumulative, zeroShaped };
+    const billed = cumulative !== null && this.#previousTotal !== null && !sameCounts(this.#previousTotal, cumulative);
+    const estimate = last.totalTokens ?? 0;
+    if (recountShape(last) && billed && cumulative) this.#billedZero = { total: cumulative, estimate };
+    const repeated = cumulative !== null && this.#billedZero !== null && this.#billedZero.estimate === estimate && sameCounts(this.#billedZero.total, cumulative);
+    const recount = recountShape(last) && !billed && !repeated;
+    if (cumulative) this.#previousTotal = cumulative;
     if (tally) {
       const latest = countsOf(last);
       // Without a cumulative total, a late replay repeats the last snapshot.

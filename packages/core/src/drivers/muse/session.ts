@@ -113,6 +113,8 @@ export class MuseSession {
    * another turn is never recorded, so its deltas find nothing.
    */
   readonly #items = new Map<string, { kind: string; revision: number; ended?: boolean }>();
+  /** Compaction items this host already drew, kept across its turns: the map above is cleared at each turn's end. */
+  readonly #drawnCompactions = new Set<string>();
   readonly #approvals = new Map<string, OpenApproval>();
   readonly #questions = new Map<string, OpenQuestion>();
   readonly #turns = new SessionTurns<MuseTurn>(turn => this.#runTurn(turn), (turn, error) => {
@@ -658,8 +660,8 @@ export class MuseSession {
     if (item.kind === 'compaction') {
       // An earlier turn's item (the map is cleared at each turn's end) was drawn there; a manual compaction carries no turn.
       if (item.turnId !== undefined && item.turnId !== null && turn.turnId !== null && item.turnId !== turn.turnId) return;
-      // A completed item sent again (a later revision) is the same compaction: one divider, and the meter measured since stays.
-      if (seen?.ended === true) return;
+      // A completed item sent again (a later revision, in its turn or a later one) is the same compaction: one divider, and the meter measured since stays.
+      if (seen?.ended === true || this.#drawnCompactions.has(item.itemId)) return;
       this.#items.set(item.itemId, { kind: item.kind, revision, ended: terminal });
       if (!terminal) return;
       if (item.outcome === 'failed') {
@@ -668,6 +670,7 @@ export class MuseSession {
         else turn.ctx.log('warn', `muse: automatic compaction failed: ${reason}`);
         return;
       }
+      this.#drawnCompactions.add(item.itemId);
       turn.part(turn.takeIndex(), {
         type: 'compaction',
         trigger: item.trigger === 'auto' ? 'auto' : 'manual',

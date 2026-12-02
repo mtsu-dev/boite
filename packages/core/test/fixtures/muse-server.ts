@@ -535,19 +535,19 @@ function handle(method: string, raw: unknown, requestId?: unknown): unknown {
       setTimeout(() => {
         const itemId = nextItemId();
         notify('item/started', { item: { itemId, kind: 'compaction', revision: 1, status: 'inProgress', trigger: 'manual' } });
-        notify('item/completed', {
-          item: {
-            itemId,
-            kind: 'compaction',
-            revision: 2,
-            status: 'completed',
-            trigger: 'manual',
-            outcome: 'completed',
-            tokensBefore: 90000,
-            // `MUSE_FAKE_COMPACT=uncounted`: the item names no size after the cut.
-            ...(process.env['MUSE_FAKE_COMPACT'] === 'uncounted' ? {} : { tokensAfter: 32000 }),
-          },
-        });
+        const done = {
+          itemId,
+          kind: 'compaction',
+          revision: 2,
+          status: 'completed',
+          trigger: 'manual',
+          outcome: 'completed',
+          tokensBefore: 90000,
+          // `MUSE_FAKE_COMPACT=uncounted`: the item names no size after the cut.
+          ...(process.env['MUSE_FAKE_COMPACT'] === 'uncounted' ? {} : { tokensAfter: 32000 }),
+        };
+        notify('item/completed', { item: done });
+        lastCompaction = done;
         // Well after the item, as a busy host may send it: the meter must not wait for it.
         setTimeout(() => notify('session/contextUsage', { usedTokens: 32000, windowTokens: 200000 }), 150);
       }, 0);

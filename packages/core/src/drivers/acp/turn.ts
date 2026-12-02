@@ -269,7 +269,8 @@ export class AcpTurn extends TurnParts {
   followBetween(between: Pick<BetweenTurns, 'window' | 'pending'>): void {
     if (this.contextUse !== null) return;
     this.#knownWindow = between.window;
-    if (between.pending) this.#compactedWindow ??= between.window;
+    // The latest window wins over the one the turn was created with.
+    if (between.pending || this.#compactedWindow !== undefined) this.#compactedWindow = between.window;
   }
 
   /** The meter as this turn left it, for a compaction or a reading the agent sends once no turn runs. */

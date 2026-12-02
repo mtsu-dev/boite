@@ -851,7 +851,7 @@ function handle(method: string, raw: unknown): unknown {
       // alone, with no reading before it; `billed-zero` sends a reading shaped
       // like the recount whose cumulative total grew; `billed-zero-twice` sends
       // that notification again; `billed-zero-new-turn` sends the reading before
-      // it under an earlier turn.
+      // it under an earlier turn; `recount-twice` sends two recounts, 32000 then 10000.
       const mode = process.env['CODEX_FAKE_COMPACT'];
       setTimeout(() => {
         const item = { id: 'compact-item', type: 'contextCompaction' };
@@ -872,6 +872,7 @@ function handle(method: string, raw: unknown): unknown {
           if (mode === 'billed-zero-twice') notify('thread/tokenUsage/updated', billed);
         } else if (mode !== 'silent') {
           notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } } });
+          if (mode === 'recount-twice') notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 10000 } } });
         }
         log('compaction counted');
         notify('item/completed', { threadId, turnId: compactId, item });

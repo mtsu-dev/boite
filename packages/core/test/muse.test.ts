@@ -643,6 +643,20 @@ describe('muse driver', () => {
     expect(thread.messages.flatMap((message) => message.parts).filter((part) => part.type === 'compaction')).toHaveLength(1);
   });
 
+  test('a manual compaction item sent again during a later turn moves nothing', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    expect((await runTurn(client, threadId, 'go')).status).toBe('done');
+    const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await compacted).status).toBe('done');
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.tokens === 32000);
+    const readings = recordReadings(client, threadId);
+    expect((await runTurn(client, threadId, 'go [revise-earlier]')).status).toBe('done');
+    expect(readings).not.toContain('pending');
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.messages.flatMap((message) => message.parts).filter((part) => part.type === 'compaction')).toHaveLength(1);
+  });
+
   test('a warm host takes a model switch and a new approval mode without restarting', async () => {
     const client = await startCore({ warmProcessMinutes: 5 });
     const { projectId, accountId } = await museAccount(client);
