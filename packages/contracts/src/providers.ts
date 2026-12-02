@@ -628,6 +628,12 @@ export interface ProvidersRpcEvents {
   'providers.installProgress': ProviderInstallState & { providerId: ProviderId };
   /** The whole list, each time a check, an update or a skip changed one entry. */
   'providers.updatesChanged': HarnessUpdate[];
+  /**
+   * The model lists the core dropped after `providers.updated`: those of each
+   * provider whose descriptor, switch or policy changed. A client drops the
+   * same lists and keeps every other one, as the core does.
+   */
+  'providers.catalogsDropped': { providerIds: ProviderId[] };
   /** Every `providers.probe` that completed, so a second client sees the same models. */
   'providers.probed': {
     providerId: ProviderId;

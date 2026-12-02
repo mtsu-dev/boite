@@ -264,6 +264,34 @@ test('opening the picker on the favorites asks the core about each of their agen
   expect(calls).toEqual([{ providerId: 'claude', accountId: 'a-claude-main' }]);
 });
 
+test('switching off one agent leaves the lists the others read, so the favorites still ask the core about them', async () => {
+  const client = await mountAt('landing');
+  await store.probeModels('claude', 'a-claude-main');
+  await store.probeModels('opencode', 'a-opencode');
+  const claude = store.modelsOf('claude', 'a-claude-main')[0]!;
+  const opencode = store.modelsOf('opencode', 'a-opencode')[0]!;
+  vi.spyOn(store, 'favorites', 'get').mockReturnValue([
+    { providerId: 'claude', accountId: 'a-claude-main', model: claude, items: [] },
+    { providerId: 'opencode', accountId: 'a-opencode', model: opencode, items: [] },
+  ]);
+  // A third agent switched off: the core keeps the lists of the two others.
+  await client.call('providers.setEnabled', { providerId: 'antigravity', enabled: false });
+  await waitFor(() => store.providers.some((entry) => entry.id === 'antigravity' && entry.enabled === false));
+  const calls: unknown[] = [];
+  const original = FakeClient.prototype.call;
+  vi.spyOn(FakeClient.prototype, 'call').mockImplementation(async function (this: FakeClient, method, params) {
+    if (method === 'providers.probe') calls.push(params);
+    return original.call(this, method, params) as never;
+  });
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelectorAll('[data-testid=favorite-model]').length >= 2);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(calls).toEqual(expect.arrayContaining([
+    { providerId: 'claude', accountId: 'a-claude-main' },
+    { providerId: 'opencode', accountId: 'a-opencode' },
+  ]));
+});
+
 test('reopening the picker after a read that failed asks the core nothing until five minutes pass', async () => {
   // Every read fails from the start, so no list ever answered here.
   const calls: unknown[] = [];

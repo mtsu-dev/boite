@@ -414,15 +414,11 @@ export function listen(ctx: StoreContext, client: Client): void {
     s.rejectedProviders = rejected;
     // A summary that just landed is newer than any progress this client kept.
     s.installStates = installStatesOf(loaded);
-    // The core drops its own probes on a reload; holding stale ones would
-    // offer a model it now refuses.
-    s.probedModels = {};
-    models.probeEpoch++;
-    models.probeAttempts.clear();
-    models.forgetConfirmed();
-    models.probeTimes.clear();
-    models.effortAttempts.clear();
-    models.saveModels();
+  });
+  // The core dropped these agents' lists; holding them would offer a model it
+  // now refuses. The other agents' lists stand, as they do in the core.
+  on('providers.catalogsDropped', ({ providerIds }) => {
+    models.dropProviderProbes(providerIds);
   });
   on('providers.probed', ({ providerId, accountId, models: probed }) => {
     models.takeProbed(probeKey(providerId, accountId), probed);

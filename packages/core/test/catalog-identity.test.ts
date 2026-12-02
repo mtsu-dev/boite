@@ -75,6 +75,8 @@ async function withAgent(run: (agent: Agent) => Promise<void>): Promise<void> {
     },
     probedModels: (_providerId, accountId) => kept.get(accountId) ?? null,
     forgetProbes: (filter) => {
+      // Every list here is echo's: another provider's drop leaves them, as in the real drivers.
+      if (filter?.providerId !== undefined && filter.providerId !== 'echo') return;
       for (const accountId of [...kept.keys()]) if (filter?.accountId === undefined || filter.accountId === accountId) kept.delete(accountId);
       for (const effort of [...efforts]) if (filter?.accountId === undefined || effort.startsWith(`${filter.accountId}::`)) efforts.delete(effort);
     },
@@ -722,6 +724,8 @@ test("another agent's list announced while this one answers, or after, leaves it
   const account = await client.call('accounts.add', { providerId: 'echo', label: 'Read beside an update' });
   const published: ModelInfo[][] = [];
   client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models); });
+  const dropped: string[][] = [];
+  client.on('providers.catalogsDropped', event => dropped.push(event.providerIds));
   const open = hold();
   const answer = ask(account.id).catch(error => String(error));
   await waitFor(() => reads.get(account.id) === 1);
@@ -738,6 +742,16 @@ test("another agent's list announced while this one answers, or after, leaves it
   announce();
   expect(probedModelsOf('echo', 'echo', account.id)).toEqual(first);
   expect(await ask(account.id)).toEqual(first);
+  // Nothing dropped, so a client keeps every list too.
+  await settle();
+  expect(dropped).toEqual([]);
+  // Another agent switched off drops its lists only, here and in every client.
+  await client.call('providers.setEnabled', { providerId: 'claude', enabled: false });
+  await waitFor(() => dropped.length === 1);
+  expect(dropped).toEqual([['claude']]);
+  expect(await ask(account.id)).toEqual(first);
+  await settle();
+  expect(reads.get(account.id)).toBe(1);
   // This agent updated: its version read announces the providers, the read behind the look fails, and the last list stays without another read.
   fail(true);
   writeFileSync(program, '#!/bin/sh\necho 2.0.0 # a broken release\n');

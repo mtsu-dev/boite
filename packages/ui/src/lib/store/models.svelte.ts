@@ -610,6 +610,22 @@ export class Models {
     return this.resolvedChoice(choice);
   }
 
+  /** What was probed for these providers, dropped: the core dropped the same lists. */
+  dropProviderProbes(providerIds: readonly ProviderId[]): void {
+    const prefixes = providerIds.map((id) => `${id}::`);
+    const dropped = (key: string) => prefixes.some((prefix) => key.startsWith(prefix));
+    this.probeEpoch++;
+    for (const key of this.probeAttempts) if (dropped(key)) this.probeAttempts.delete(key);
+    for (const key of this.confirmed) if (dropped(key)) this.confirmed.delete(key);
+    for (const key of this.probeTimes.keys()) if (dropped(key)) this.probeTimes.delete(key);
+    for (const key of this.effortAttempts) if (dropped(key)) this.effortAttempts.delete(key);
+    const kept = Object.entries(this.probedModels).filter(([key]) => !dropped(key));
+    if (kept.length !== Object.keys(this.probedModels).length) {
+      this.probedModels = Object.fromEntries(kept);
+      this.saveModels();
+    }
+  }
+
   /** What was probed for one account, dropped: the account itself changed. */
   dropProbes(accountId: string): void {
     this.probeEpoch++;

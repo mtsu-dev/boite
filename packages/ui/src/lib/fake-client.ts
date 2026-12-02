@@ -63,7 +63,7 @@ import { pairingMethods } from './fake-client/pairing';
 import { projectMethods } from './fake-client/projects';
 import { pathKey } from './fake-client/checks';
 import { projectIconMethods } from './fake-client/project-icons';
-import { providerCatalogMethods } from './fake-client/provider-catalog';
+import { announceProviders, changedSetups, providerSetups, providerCatalogMethods } from './fake-client/provider-catalog';
 import { providerInstallMethods } from './fake-client/provider-installs';
 import { RELEASES } from './fake-client/providers';
 import { clearRequestsOf, requestMethods } from './fake-client/requests';
@@ -511,11 +511,12 @@ export class FakeClient implements ObservableClient {
 
   /** The policy file edited on the fake machine, as the core's watcher rereads it and announces the change. */
   changePolicy(policy: PolicyState): void {
+    const before = providerSetups(this.#ctx);
     this.#ctx.policy = structuredClone(policy);
     applyPolicy(this.#ctx);
     this.#ctx.emit('policy.changed', structuredClone(policy));
     this.#ctx.emit('settings.updated', this.#ctx.settingsInForce());
-    this.#ctx.emit('providers.updated', { loaded: structuredClone(this.#ctx.providers), rejected: [] });
+    announceProviders(this.#ctx, changedSetups(before, providerSetups(this.#ctx)));
   }
 
   /** A line of the core's own log, as `core.log` carries it: a failed scheduler, a guard at work. */

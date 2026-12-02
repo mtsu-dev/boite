@@ -502,14 +502,18 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     if (name === 'providers.updated') {
       revision++;
       const next = setupsNow((payload as RpcEvents['providers.updated']).loaded.map(provider => provider.id));
+      const dropped: ProviderId[] = [];
       for (const id of new Set([...announcedSetups.keys(), ...next.keys()])) {
         const before = announcedSetups.get(id);
         const now = next.get(id) ?? [];
         if (before !== undefined && before.length === now.length && before.every((part, index) => part === now[index])) continue;
         forgetProbes({ providerId: id });
         forgetAnswered(undefined, id);
+        dropped.push(id);
       }
       announcedSetups = next;
+      // Clients drop the same lists, and keep the others' as the core does.
+      if (dropped.length > 0) core.bus.emit('providers.catalogsDropped', { providerIds: dropped });
       return;
     }
     // An account whose login or isolation changed may list other models.

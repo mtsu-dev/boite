@@ -1,5 +1,5 @@
 /** The provider list, its reload and dry run, and the model catalog a probe reads. */
-import { RpcErrorCode, checkLocalAcpCommand, providerEnabled, resolveModelSelection, threadActive, type Account, type ModelInfo, type RpcResult, type Thread } from '@boite/contracts';
+import { RpcErrorCode, checkLocalAcpCommand, providerEnabled, resolveModelSelection, threadActive, type Account, type ModelInfo, type ProviderId, type ProviderSummary, type RpcResult, type Thread } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { CLAUDE_MODELS } from './accounts-seed';
 import { MUSE_EFFORT, PI_EFFORT, PROBE_MS, PROBED_MODELS, UPDATABLE_ID } from './providers';
@@ -12,6 +12,27 @@ import { markBlockedProviders, policyRefusal } from './policy';
  * The core's `modelsFor`: the descriptor's list, after what the last probe of
  * this account read, and a model both list only once.
  */
+/**
+ * The provider list announced, then the model lists dropped with it, as the
+ * core's probe cache drops only the providers whose setup changed.
+ */
+export function announceProviders(ctx: FakeContext, dropped: readonly ProviderId[]): { loaded: ProviderSummary[]; rejected: [] } {
+  const result = { loaded: structuredClone(ctx.providers), rejected: [] as [] };
+  ctx.emit('providers.updated', structuredClone(result));
+  if (dropped.length > 0) ctx.emit('providers.catalogsDropped', { providerIds: [...dropped] });
+  return result;
+}
+
+/** What each provider's model list depends on: a change drops that list. */
+export function providerSetups(ctx: FakeContext): Map<ProviderId, string> {
+  return new Map(ctx.providers.map(provider => [provider.id, JSON.stringify(provider)]));
+}
+
+/** The providers whose setup differs between two readings, the removed and added ones included. */
+export function changedSetups(before: Map<ProviderId, string>, after: Map<ProviderId, string>): ProviderId[] {
+  return [...new Set([...before.keys(), ...after.keys()])].filter(id => before.get(id) !== after.get(id));
+}
+
 export function modelsOf(ctx: FakeContext, providerId: string, accountId: string): ModelInfo[] {
   const described = ctx.providers.find(p => p.id === providerId)?.models ?? [];
   const probed = ctx.modelCatalogs.get(providerId + '::' + accountId);
@@ -114,8 +135,7 @@ export function providerCatalogMethods(ctx: FakeContext) {
       provider.enabled = params.enabled;
       // A login the user already has is adopted now, as it is when a provider is installed.
       if (params.enabled) ensureDefaults(ctx);
-      const result = { loaded: structuredClone(ctx.providers), rejected: [] };
-      ctx.emit('providers.updated', structuredClone(result));
+      const result = announceProviders(ctx, [provider.id]);
       ctx.agents.providersChanged();
       return result;
     },
@@ -125,12 +145,12 @@ export function providerCatalogMethods(ctx: FakeContext) {
     'providers.reload': async () => {
       // As the core: a reload that changes no provider tells nobody, so a page
       // that reloads on focus keeps every model list it already read.
-      const before = JSON.stringify(ctx.providers);
+      const before = providerSetups(ctx);
       ensureDefaults(ctx);
       markBlockedProviders(ctx, ctx.providers);
-      const result = { loaded: structuredClone(ctx.providers), rejected: [] };
-      if (JSON.stringify(ctx.providers) !== before) ctx.emit('providers.updated', structuredClone(result));
-      return result;
+      const changed = changedSetups(before, providerSetups(ctx));
+      if (changed.length > 0) return announceProviders(ctx, changed);
+      return { loaded: structuredClone(ctx.providers), rejected: [] };
     },
     'providers.probe': async (params) => {
       // The fixture catalogue already carries each model's own scale, so a probe
@@ -160,9 +180,7 @@ export function providerCatalogMethods(ctx: FakeContext) {
       });
       markBlockedProviders(ctx, ctx.providers);
       ensureDefaults(ctx);
-      const result = { loaded: structuredClone(ctx.providers), rejected: [] };
-      ctx.emit('providers.updated', structuredClone(result));
-      return { providerId: id, ...result };
+      return { providerId: id, ...announceProviders(ctx, [id]) };
     },
     'providers.removeLocal': async (params) => {
       const provider = ctx.providers.find(entry => entry.id === params.providerId);
@@ -174,9 +192,7 @@ export function providerCatalogMethods(ctx: FakeContext) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: `a turn of ${provider.name} is still running: stop it first`, data: { providerId: provider.id } });
       }
       ctx.providers = ctx.providers.filter(entry => entry.id !== provider.id);
-      const result = { loaded: structuredClone(ctx.providers), rejected: [] };
-      ctx.emit('providers.updated', structuredClone(result));
-      return result;
+      return announceProviders(ctx, [provider.id]);
     },
   } satisfies Partial<FakeMethods>;
 }

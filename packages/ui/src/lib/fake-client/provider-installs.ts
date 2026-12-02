@@ -3,6 +3,7 @@ import { RpcErrorCode, type HarnessUpdate, type ProviderInstallState, type Provi
 import { RpcFailure } from '../client';
 import { INSTALL_STEP_MS, INSTALL_STEPS, MANAGED_ARCHIVE_BYTES, MANAGED_EXE, MANAGED_ID, MANAGED_VERSION, RELEASES } from './providers';
 import { DATA_DIR } from './shared';
+import { announceProviders } from './provider-catalog';
 import type { FakeContext, FakeMethods } from './context';
 
 /** Keep update notices out of ordinary demo fixtures. */
@@ -159,7 +160,7 @@ async function runInstall(
     available: release.version
   };
   provider.install = installed;
-  ctx.emit('providers.updated', { loaded: structuredClone(ctx.providers), rejected: [] });
+  announceProviders(ctx, [provider.id]);
   setInstall(ctx, provider, installed);
 }
 
@@ -201,7 +202,7 @@ function uninstall(ctx: FakeContext, providerId: string): ProviderInstallState {
     archiveBytes: release.archiveBytes
   };
   setInstall(ctx, provider, state);
-  ctx.emit('providers.updated', { loaded: structuredClone(ctx.providers), rejected: [] });
+  announceProviders(ctx, [providerId]);
   return state;
 }
 
