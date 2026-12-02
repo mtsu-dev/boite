@@ -637,7 +637,11 @@ be paired again. Nothing saved for that
 address is read again, whichever window left it and wherever it sits, so a key
 left behind never passes for a pairing made by hand, and a link to that address
 asks as for a core nobody knows. No ticket is asked for it on the word of a
-member that still lists the admission that was dropped. It ends when a new key
+member that still lists the admission that was dropped, and no member carries
+the client to that admission, since a carrier picks the address it dials: a
+mark at one of its addresses lets go of a route through a member that carried
+it, and the machine is shown as nothing more than a dropped one when no other
+address of its own is left. It ends when a new key
 is issued for the address: a pairing made by hand, a link the owner said yes
 to, or the machine admitted again, which a member lists under a later
 admission. A mark also ends ten minutes after it was made (`DROPPED_HOLD_MS`)

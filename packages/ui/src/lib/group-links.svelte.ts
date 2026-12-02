@@ -434,11 +434,20 @@ export class GroupLinks {
         }
         // An address the group dropped that machine at is not dialled on the word of a member still listing
         // the admission that was dropped: a later admission, the machine having come back, opens it again, as does that hold.
-        wanted.set(core.coreId, {
-          core, via,
-          addresses: this.#agreed(core.coreId, group.id, anchors).filter((address) => this.#open(address, core.epoch)),
-          relays: this.#relays(core.coreId, group.id, anchors),
-        });
+        const addresses = this.#agreed(core.coreId, group.id, anchors).filter((address) => this.#open(address, core.epoch));
+        // Marked at one of its addresses, that admission was dropped: no member carries a key to it, since the
+        // one it dials may be that very address. Nothing left to try, it is let go as a dropped machine is.
+        const marked = this.#marked(core, group.id, anchors);
+        if (marked) {
+          // Held through a member, or anywhere else but an address still open, it goes too: its key was for that
+          // admission. One a later admission let in stays, a roster lagging behind its return listing the older one.
+          for (const held of [...this.workspace.machines]) {
+            if (held.coreId !== core.coreId || held.groupId !== group.id || addresses.includes(held.id)) continue;
+            if (held.epoch === undefined || held.epoch <= core.epoch) await this.#drop(held, false);
+          }
+          if (addresses.length === 0) continue;
+        }
+        wanted.set(core.coreId, { core, via, addresses, relays: marked ? [] : this.#relays(core.coreId, group.id, anchors) });
       }
     }
 
@@ -549,6 +558,17 @@ export class GroupLinks {
     if (views.size !== 1 || views.has('')) return [];
     const through = listing.filter((machine) => machine.store.endpointUrl !== null && parseGroupRelayUrl(machine.store.endpointUrl) === null);
     return through.map((machine) => groupRelayUrl(machine.store.endpointUrl!, coreId));
+  }
+
+  /**
+   * Whether another window recorded the group dropping this admission of the member at an address a hand-paired
+   * machine lists for it, or at a route through one of them. Each mark ends past its hold, as `#open` reads it.
+   */
+  #marked(core: GroupCore, groupId: string, anchors: readonly Machine[]): boolean {
+    const listing = anchors.filter((machine) => machine.store.group?.id === groupId);
+    const addresses = listing.flatMap((machine) => machine.store.group!.cores.find((listed) => listed.coreId === core.coreId)?.addresses ?? []);
+    const routes = listing.flatMap((machine) => (machine.store.endpointUrl === null ? [] : [groupRelayUrl(machine.store.endpointUrl, core.coreId)]));
+    return [...new Set([...addresses, ...routes])].some((address) => !this.#open(address, core.epoch));
   }
 
   /**
@@ -732,7 +752,9 @@ export class GroupLinks {
         if (client === null || groupId === undefined) return false;
         // The rosters may have changed while the address was tried: it must still be one every hand-paired machine allows.
         // Another window may also have heard the group drop the member, or this address of it, as `reconcile` reads it.
-        const gone = (): boolean => (relay === null ? !this.#allowed(coreId, groupId).includes(url) : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url))
+        const gone = (): boolean => (relay === null
+          ? !this.#allowed(coreId, groupId).includes(url)
+          : !this.#relays(coreId, groupId, this.#anchors(groupId)).includes(url) || this.#marked(core, groupId, this.#anchors(groupId)))
           || (isMemberDropped(groupId, coreId, core.epoch) && !this.#outlived(memberDroppedAt(groupId, coreId)))
           || (relay === null && !this.#open(url, core.epoch));
         if (gone()) {

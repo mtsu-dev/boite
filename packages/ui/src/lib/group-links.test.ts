@@ -786,7 +786,8 @@ function racing(plan: { direct: Probe; relay: Probe }) {
     };
     const timer = ms === null ? undefined : setTimeout(() => {
       signal?.removeEventListener('abort', off);
-      resolve(answer);
+      // An address it was not given does not answer: a probe reaches only what it dials.
+      resolve(answer !== null && addresses.includes(answer) ? answer : null);
     }, ms);
     signal?.addEventListener('abort', off, { once: true });
   }));
@@ -923,6 +924,37 @@ describe('a member whose own addresses are slow to answer', () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(storeOf(a).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
     expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+    // Nor does a later attempt ask a member to carry it: the drop is of that admission, whatever address the carrier dials.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(storeOf(a).client!.call).toHaveBeenCalledOnce();
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+  }));
+
+  it('is carried by no member while another window holds its admission dropped at its own address, and shows nothing, until the group admits it again', () => race(async () => {
+    // That window held the machine at its own address alone, with no group saved beside it: the address is all it marked.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT])]) });
+    // A member was carrying it here: that link goes too.
+    const carried = machine(RELAY, { group: group('b', members) }, { coreId: 'b' });
+    const { stub, workspace: ws, added } = workspace([a, carried]);
+    const { reach, started } = racing({ direct: [null, null], relay: [50, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(stub.remove.mock.calls).toEqual([[RELAY, false]]);
+    expect(started()).toEqual([]);
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+    expect(added).toEqual([]);
+    expect(links.states).toEqual({});
+    // Admitted again, the old mark holds nothing back: its own address, then the member that carries it.
+    storeOf(a).group = group('a', [members[0]!, core('b', [DIRECT], 2)]);
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(started()).toEqual(['direct', 'relay']);
+    expect(storeOf(a).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
+    expect(added.map((entry) => entry.endpoint)).toEqual([{ url: RELAY, token: '', ticket: 'ticket-for-http://10.0.0.1:1', coreId: 'b', groupId: 'grp', epoch: 2 }]);
   }));
 
   it.each([
