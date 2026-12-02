@@ -402,7 +402,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         if (heldForModel !== null) holdModels(providerId, accountId, heldForModel, lastValid);
       }
       // A list a sign-in left with the driver names no program it came from.
-      const unread = !refresh && model === undefined && !answered.has(lane) && readModelsOf(protocol, providerId, accountId) !== null;
+      const unreadNow = () => !refresh && model === undefined && !answered.has(lane) && readModelsOf(protocol, providerId, accountId) !== null;
+      let unread = unreadNow();
       // Taken once the first identity is known: descriptors re-read while it
       // waited on a version are what that identity, and this read, describe.
       let startedAtRevision = revision;
@@ -443,6 +444,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         if (!retry) {
           // A drop, a sign-in or another change while the version was read outdated that list: what is left replaces it.
           if (outdated()) lastList = probedModelsOf(protocol, providerId, accountId);
+          unread = unreadNow(); // A sign-in may have left its list meanwhile.
           startedAtRevision = revision;
           startedAtAccount = accountRevision(params.accountId);
           descriptor = descriptorAt(providerId);

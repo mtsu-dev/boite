@@ -5,6 +5,7 @@
  * and OpenCode 2 took 3 to 5 s on the server. A picker that has no list yet is
  * answered from here while a fresh read runs behind it.
  */
+import { logMessageOf } from '../log-errors.ts';
 import { createHash } from 'node:crypto';
 import type { AccountId, ModelInfo, ProviderId } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -120,9 +121,12 @@ export function forgetReleaseCatalogs(core: Core, providerId: ProviderId): void 
   forgetProbes({ providerId });
   // `[[]` is a literal `[` in a GLOB.
   const id = JSON.stringify(providerId).replace(/[[\]*?]/g, char => `[${char}]`);
-  const forget = core.journal.db.query('DELETE FROM settings WHERE key GLOB ?');
-  forget.run(`${PREFIX}[[]${id},*`);
-  forget.run(`${PREFIX}native:[[]${id},*`);
+  // The release is in place either way: a database that refuses the delete leaves rows a later read replaces, not a failed install.
+  try {
+    const forget = core.journal.db.query('DELETE FROM settings WHERE key GLOB ?');
+    forget.run(`${PREFIX}[[]${id},*`);
+    forget.run(`${PREFIX}native:[[]${id},*`);
+  } catch (error) { core.log('warn', `dropping the saved ${providerId} model lists: ${logMessageOf(error)}`); }
   core.bus.emit('providers.catalogsDropped', { providerIds: [providerId] });
 }
 

@@ -270,6 +270,26 @@ test('a list a sign-in left answers the first look, and one read behind it says 
   expect(reads.get(account.id)).toBe(1);
 }));
 
+test.skipIf(windows)('a list a sign-in leaves while the first look waits on a version answers it, and one read behind it says what the agent runs now', () => withAgent(async ({ harness, client, dir, program, reads, ask, seed }) => {
+  profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }];
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Signed in during a version read' });
+  // The release answers its version only once its gate opens.
+  writeFileSync(program, `#!/bin/sh\ntouch '${join(dir, 'gated.asked')}'\nwhile [ ! -f '${join(dir, 'gated.open')}' ]; do sleep 0.02; done\necho 2.0.0\n`);
+  touchLater(program);
+  const answer = ask(account.id);
+  await waitFor(() => existsSync(join(dir, 'gated.asked')));
+  const signedIn: ModelInfo[] = [{ id: 'signed-in', name: 'Signed in', default: true }];
+  seed(account.id, signedIn);
+  const read = client.next('providers.probed', event => event.accountId === account.id && event.models[0]?.id === 'first', 5000);
+  writeFileSync(join(dir, 'gated.open'), '');
+  expect(await answer).toEqual(signedIn);
+  // That list names no program it came from: the agent is read behind it.
+  expect((await read).models).toEqual(first);
+  expect(await ask(account.id)).toEqual(first);
+  await settle();
+  expect(reads.get(account.id)).toBe(1);
+}));
+
 test.skipIf(windows)('a release that becomes the agent while a read waits for its version is read and published', () => withAgent(async ({ harness, client, dir, program, reads, ask, fresh }) => {
   // The first candidate needs a major release the installed one is not yet: the fallback runs.
   const fallback = join(dir, 'fallback');

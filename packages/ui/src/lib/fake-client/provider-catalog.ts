@@ -17,11 +17,20 @@ import { markBlockedProviders, policyRefusal } from './policy';
  * core's probe cache drops only the providers whose setup changed.
  */
 export function announceProviders(ctx: FakeContext, dropped: readonly ProviderId[]): { loaded: ProviderSummary[]; rejected: [] } {
+  for (const id of dropped) dropsOf(ctx).set(id, (dropsOf(ctx).get(id) ?? 0) + 1);
   const result = { loaded: structuredClone(ctx.providers), rejected: [] as [] };
   ctx.emit('providers.updated', structuredClone(result));
   if (dropped.length > 0) ctx.emit('providers.catalogsDropped', { providerIds: [...dropped] });
   return result;
 }
+
+/** How many times each provider's lists were dropped: a read started before a drop is outdated, as the core's is. */
+const drops = new WeakMap<FakeContext, Map<ProviderId, number>>();
+const dropsOf = (ctx: FakeContext): Map<ProviderId, number> => {
+  let map = drops.get(ctx);
+  if (map === undefined) drops.set(ctx, map = new Map());
+  return map;
+};
 
 /** What each provider's model list depends on: a change drops that list. */
 export function providerSetups(ctx: FakeContext): Map<ProviderId, string> {
@@ -88,12 +97,16 @@ export async function probe(ctx: FakeContext, providerId: string, accountId: str
     throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: `${provider.name} is not available on this machine` });
   }
   let models = structuredClone(provider.models);
+  const dropsAt = dropsOf(ctx).get(providerId) ?? 0;
   if (dynamic) {
     models = provider.protocol === 'claude-sdk' ? structuredClone(CLAUDE_MODELS) : provider.id === UPDATABLE_ID ? structuredClone(PROBED_MODELS) : [
       ...models,
       { id: `${provider.id}-demo`, name: `${provider.name} demo model`, default: false, ...(provider.protocol === 'codex-appserver' ? { effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' }, speeds: [{ id: 'fast', label: 'Fast' }, { id: 'ultrafast', label: 'Ultrafast' }] } : provider.protocol === 'muse' ? { effort: MUSE_EFFORT } : provider.protocol === 'pi' ? { effort: PI_EFFORT, images: false } : {}) }
     ];
     await new Promise((resolve) => setTimeout(resolve, PROBE_MS));
+  }
+  if ((dropsOf(ctx).get(providerId) ?? 0) !== dropsAt) {
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the provider or account changed during discovery; refresh models' });
   }
   ctx.modelCatalogs.set(providerId + '::' + accountId, models);
   const probedAt = ctx.now();

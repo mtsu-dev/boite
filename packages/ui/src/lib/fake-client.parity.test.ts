@@ -307,6 +307,17 @@ test('a provider turned off refuses a turn and reports provider-disabled, as dri
   await client.call('turns.stop', { threadId: thread.id });
 });
 
+test('a read under way when its provider is switched off and on again is neither published nor kept, as the core refuses it', async () => {
+  const client = await fake();
+  const published: string[] = [];
+  client.on('providers.probed', (event) => { if (event.accountId === 'a-codex') published.push(event.accountId); });
+  const read = client.call('providers.probe', { providerId: 'codex', accountId: 'a-codex' }).then(() => 'answered', (error: Error) => error.message);
+  await client.call('providers.setEnabled', { providerId: 'codex', enabled: false });
+  await client.call('providers.setEnabled', { providerId: 'codex', enabled: true });
+  expect(await read).toMatch(/changed during discovery/);
+  expect(published).toEqual([]);
+});
+
 test('both OpenCode versions are on by default and only the owner can turn them off', async () => {
   const client = await fake();
   const listed = (await client.call('providers.list', {})).loaded;

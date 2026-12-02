@@ -882,6 +882,25 @@ describe('managed updates', () => {
     const [entry] = await client.call('providers.updates', {});
     expect(entry).toMatchObject({ current: '1.1.0', latest: '1.1.0', pending: false, state: 'idle' });
   });
+
+  test('a release that landed reads as installed and drops its lists for clients, even when the saved ones cannot be deleted', async () => {
+    const { client, states } = await behind('/release-2.zip');
+    const db = harness.core.journal.db;
+    const query = db.query.bind(db);
+    db.query = ((sql: string) => {
+      if (sql.startsWith('DELETE FROM settings WHERE key GLOB')) throw new Error('disk I/O error');
+      return query(sql);
+    }) as typeof db.query;
+    try {
+      const dropped = client.next('providers.catalogsDropped', event => event.providerIds.includes('managed'), 5000);
+      await client.call('providers.install', { providerId: 'managed' });
+      await waitFor(() => states.some((state) => state.state === 'installed' || state.state === 'failed'));
+      expect(states.map(state => state.state)).not.toContain('failed');
+      await dropped;
+    } finally {
+      db.query = query;
+    }
+  });
 });
 
 /** The binaries a publisher has released, by version. */

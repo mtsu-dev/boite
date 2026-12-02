@@ -1361,7 +1361,9 @@ that lands from the install card or is uninstalled. The core forgets what that a
 saved, since the program keeps its path and the saved key would take the old
 release's list back, and sends the same event at once, before the program is
 read again: no look answers the old list meanwhile, and no list read since is
-dropped late. A read of an agent under way when its lists were
+dropped late. A database that refuses to delete the saved lists is logged and
+leaves rows the next read replaces: the release is in place, so the install or
+update still reads as done and clients still hear the drop. A read of an agent under way when its lists were
 dropped, by an update or by its switch turned off and on again, is outdated
 even when the setup came back as it was: it is neither published nor saved.
 A read across such a drop leaves nothing with the driver; a read the account
@@ -1378,7 +1380,8 @@ connection; a look asked after such a drop joins no read under way from before
 it and asks the core again.
 A list a
 sign-in left with the driver has no stamp: it answers the first look, and one
-refresh runs behind it. A thread's warm Codex or ACP host answers discovery
+refresh runs behind it, also when the sign-in lands while that look waits on a
+version. The demo client refuses a read across a drop the same way. A thread's warm Codex or ACP host answers discovery
 only under the stamp it recorded when it started (`TurnContext.readCatalogIdentity`,
 read before the program is resolved): one started before an update still runs the old
 release, so every read after the update starts a disposable agent until the
