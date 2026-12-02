@@ -1341,7 +1341,9 @@ until a read finishes with no move, and behind the subscription gateway the
 gateway's list is not published either. A read that an account change, a reload,
 a provider switch or a proxy change outdated is neither retried nor allowed to
 drop what replaced it; a providers list announced only because a version read
-let another candidate resolve leaves the retry standing. A list a
+found something, for this agent or another one updated meanwhile, leaves the
+read and its retry standing, since this agent's own change shows in its stamp.
+A list a
 sign-in left with the driver has no stamp: it answers the first look, and one
 refresh runs behind it. A thread's warm Codex or ACP host answers discovery
 only under the stamp it recorded when it started (`TurnContext.readCatalogIdentity`,

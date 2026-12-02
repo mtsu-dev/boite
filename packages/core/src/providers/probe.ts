@@ -369,15 +369,16 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // waited on a version are what that identity, and this read, describe.
       let startedAtRevision = revision;
       let startedAtAccount = accountRevision(params.accountId);
-      const isCurrent = () => revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount;
-      // A list announced after a version read let another candidate resolve
+      // A list announced after a version read, this agent's or another's,
       // keeps this provider's descriptor, its switch, the proxy and the
-      // account: the retry reads under it, as it reads under the new identity.
+      // account: the read stands under it, and a change of this agent's
+      // program or configuration is caught by its identity instead.
       let descriptor = core.providers.get(providerId);
       let proxyAt = proxyRevision;
       const sameSetup = () => core.providers.get(providerId) === descriptor && core.providers.enabled(providerId)
         && proxyRevision === proxyAt && accountRevision(params.accountId) === startedAtAccount;
-      const outdated = () => !isCurrent() && !sameSetup();
+      const isCurrent = () => (revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount) || sameSetup();
+      const outdated = () => !isCurrent();
       let identity: string | null = null;
       // A request for one model that reads the agent after a change, before it
       // or while it answered, reads its whole list: that read stands for the

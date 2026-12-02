@@ -718,6 +718,23 @@ test('a read the account outdated while it ran is not read again over what repla
   expect(reads.get(account.id)).toBe(2);
 }));
 
+test("another agent's list announced while this one answers leaves its read published", () => withAgent(async ({ harness, client, reads, ask, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Read beside an update' });
+  const published: ModelInfo[][] = [];
+  client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models); });
+  const open = hold();
+  const answer = ask(account.id).catch(error => String(error));
+  await waitFor(() => reads.get(account.id) === 1);
+  // A version read of another agent, updated meanwhile, announces the providers: this one's descriptor and program stay.
+  harness.core.bus.emit('providers.updated', harness.core.providers.list());
+  open();
+  expect(await answer).toEqual(first);
+  expect(published).toEqual([first]);
+  expect(await ask(account.id)).toEqual(first);
+  await settle();
+  expect(reads.get(account.id)).toBe(1);
+}));
+
 test.skipIf(windows)("pi's model sources are where pi reads them: its home shorthand, a file URL, the core's own variable and its default folder", async () => {
   const harness = await startTestCore();
   const inherited = process.env['PI_CODING_AGENT_DIR'];
