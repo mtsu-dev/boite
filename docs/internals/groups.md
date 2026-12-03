@@ -716,7 +716,8 @@ the later key in the list and counts its own connection under the earlier
 admission. A key saved with no admission, as the core a window opens on kept it
 before admissions were saved there, is held back by any mark. Letting go of an
 entry of one admission leaves the key another window saved at that route for a
-later one; letting go of one whose admission is unknown leaves a key saved for
+later one, while the core a window opens on there with a key of the admission let
+go of, or of none known, goes all the same; letting go of one whose admission is unknown leaves a key saved for
 any admission, unless the group dropped that one. An entry made through a member
 keeps the admission that member lists, as does a ticket for the machine's own
 address the member that issues it lists then, from the ticket's request on, though

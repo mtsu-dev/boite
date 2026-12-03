@@ -264,8 +264,12 @@ export function removeBrought(url: string, machine: { coreId: string; groupId?: 
   if (!mine || (saved !== undefined && saved.coreId !== coreId)) return readEnvironments();
   // A key saved for a later admission than the one let go of stays. With that one unknown, the bound is the admission
   // the group dropped, and with none dropped, any admission known is later: a key saved with none may be from before it.
-  const kept = saved ?? (stored?.url === withoutTrailingSlashes(url) ? stored : undefined);
-  if (kept?.epoch !== undefined && kept.epoch > (epoch ?? dropped ?? Number.NEGATIVE_INFINITY)) return readEnvironments();
+  const kept = saved ?? (stored?.url === withoutTrailingSlashes(url) ? stored : undefined), bound = epoch ?? dropped ?? Number.NEGATIVE_INFINITY;
+  if (kept?.epoch !== undefined && kept.epoch > bound) {
+    // The core the window opens on with another key there, of that admission or of none known, is the one let go of: it goes, the later key stays.
+    if (stored?.url === withoutTrailingSlashes(url) && stored.coreId === coreId && stored.token !== kept.token && !(stored.epoch !== undefined && stored.epoch > bound)) clearStoredEndpoint();
+    return readEnvironments();
+  }
   if (dropped === undefined) return removeEnvironment(url, (saved ?? stored)?.token);
   // The address is marked first: a key another window left for that machine, in the list or as the core
   // it opens on, is not read again either.

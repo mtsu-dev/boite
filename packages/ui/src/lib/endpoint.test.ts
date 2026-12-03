@@ -384,6 +384,14 @@ describe('environments', () => {
     expect(isDropped('http://10.0.0.9:9000', 1, 'b')).toBe(true);
   });
 
+  test('letting go of an admission whose later key the list keeps still lets go of the core the window opens on with the earlier one', () => {
+    upsertEnvironment({ url: 'http://10.0.0.4:1', token: 'second', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+    storeEndpoint({ url: 'http://10.0.0.4:1', token: 'first', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+    removeBrought('http://10.0.0.4:1', { coreId: 'c', groupId: 'grp', epoch: 1 }, 1);
+    expect(readStoredEndpoint()).toBeNull();
+    expect(readEnvironments().find((env) => env.url === 'http://10.0.0.4:1')).toMatchObject({ token: 'second', epoch: 2 });
+  });
+
   test('the group\'s mark stays with the core the window opens on, and that core goes with its machine whatever key it holds', () => {
     const url = 'http://10.0.0.5:9000';
     // Two windows each got a key for the same machine of the group: one is the stored core, the other the saved entry.
