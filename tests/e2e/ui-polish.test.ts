@@ -360,6 +360,8 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     };
     const place = () => windows.evaluate<string>(`document.querySelector('${id('panel-titlebar')}').contains(document.querySelector('${id('delegation-head')}')) ? 'strip' : 'body'`);
     const shot = (name: string) => windows.screenshot(join(import.meta.dir, '.artifacts', `polish-windows-delegation-${name}.png`));
+    // What scrolls: the list's own box, else (before it had one) the whole surface.
+    const scroller = `document.querySelector('${id('delegation-scroll')}') ?? document.querySelector('${id('delegation-surface')}')`;
     // A real wheel over the list, then whether the head's actions are still what a click there reaches.
     const scrollList = async (by: number) => {
       const { x, y } = await windows.evaluate<{ x: number; y: number }>(`(() => {
@@ -367,7 +369,7 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
         return { x: (r.left + r.right) / 2, y: r.top + r.height * 0.75 };
       })()`);
       await windows.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: by });
-      await windows.waitFor(`document.querySelector('${id('delegation-surface')}').scrollTop >= ${by - 1}`);
+      await windows.waitFor(`(${scroller}).scrollTop >= ${by - 1}`);
       await settle();
     };
     const reach = () => windows.evaluate<{ scrolled: boolean; stop: boolean; settings: boolean; close: boolean }>(`(() => {
@@ -375,12 +377,27 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
         const node = document.querySelector(selector), r = node?.getBoundingClientRect();
         return !!r && r.width > 0 && node.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
       };
-      return { scrolled: document.querySelector('${id('delegation-surface')}').scrollTop >= 599, stop: hit('${id('delegation-stop-all')}'), settings: hit('${id('delegation-settings-toggle')}'), close: hit('${id('panel-close')}') };
+      return { scrolled: (${scroller}).scrollTop >= 599, stop: hit('${id('delegation-stop-all')}'), settings: hit('${id('delegation-settings-toggle')}'), close: hit('${id('panel-close')}') };
     })()`);
     const key = async (code: 'Tab' | 'Enter', modifiers = 0) => {
       const named = { key: code, code, windowsVirtualKeyCode: code === 'Tab' ? 9 : 13 };
       await windows.send('Input.dispatchKeyEvent', { type: code === 'Enter' ? 'keyDown' : 'rawKeyDown', modifiers, ...named, ...(code === 'Enter' ? { text: '\r' } : {}) });
       await windows.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers, ...named });
+    };
+    // Shift+Tab from the first row drawn whole under the bar: the row it reaches is brought into sight, not left under the bar.
+    const rowFocus = async () => {
+      await windows.evaluate(`(() => {
+        const bar = document.querySelector('${id('delegation-bar')}').getBoundingClientRect();
+        [...document.querySelectorAll('${id('delegation-member')}')].find((row) => row.getBoundingClientRect().top >= bar.bottom + 1).focus({ preventScroll: true });
+      })()`);
+      await key('Tab', 8);
+      await settle();
+      return windows.evaluate<{ row: boolean; focusHit: boolean; inView: boolean }>(`(() => {
+        const node = document.activeElement, r = node.getBoundingClientRect();
+        const bar = document.querySelector('${id('delegation-bar')}').getBoundingClientRect(), view = (${scroller}).getBoundingClientRect();
+        return { row: node.getAttribute('data-testid') === 'delegation-member', focusHit: node.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)),
+          inView: r.top >= bar.bottom - 0.5 && r.bottom <= view.bottom + 0.5 };
+      })()`);
     };
     await windows.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
 
@@ -449,6 +466,9 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       await key('Enter');
       await windows.waitFor(`window.__stops === ${before + 2}`);
     }
+    await scrollList(600);
+    const deskRow = await rowFocus();
+    await shot('row-focus-420');
 
     // A window narrowed from desktop (eight tabs, 420 px, paused) to a 360 px phone: Stop all keeps its words.
     await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
@@ -467,8 +487,6 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       label: getComputedStyle(document.querySelector('${id('delegation-stop-all')} .ui-label')).display,
       text: document.querySelector('${id('delegation-stop-all')}').innerText.trim()
     }))()`);
-    // Each of the four, red or green, in one report.
-    expect({ trips, focus, closed, phoneStop, scrolled }).toEqual({ trips: [], focus: 'delegation-stop-all', closed: opened, phoneStop: { label: 'block', text: 'Tout arrêter' }, scrolled: { scrolled: true, stop: true, settings: true, close: true } });
     await set(420, false);
 
     // A phone keeps its toolbar under the strip: the count wraps as before and Stop all keeps its words.
@@ -492,6 +510,13 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     await windows.waitFor(`window.__stops === ${tapped + 1}`);
     await press(id('delegation-settings-toggle'));
     await windows.waitFor(`document.querySelector('${id('delegation-settings-toggle')}').getAttribute('aria-pressed') === 'true'`);
+    await press(id('delegation-settings-toggle'));
+    await windows.waitFor(`document.querySelector('${id('delegation-settings-toggle')}').getAttribute('aria-pressed') === 'false'`);
+    await scrollList(600);
+    const phoneRow = await rowFocus();
+    await shot('row-focus-phone');
+    // Each regression, red or green, in one report.
+    expect({ trips, focus, closed, phoneStop, scrolled, deskRow, phoneRow }).toEqual({ trips: [], focus: 'delegation-stop-all', closed: opened, phoneStop: { label: 'block', text: 'Tout arrêter' }, scrolled: { scrolled: true, stop: true, settings: true, close: true }, deskRow: { row: true, focusHit: true, inView: true }, phoneRow: { row: true, focusHit: true, inView: true } });
   } finally {
     await windows.close();
   }

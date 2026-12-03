@@ -232,7 +232,7 @@
     <WorkflowRunPane {store} {run} onback={() => showRun(undefined)} />
   {:else}
     <!-- Its head says what it holds (the door already names the panel), then its one set of actions: a bar of its own under the strip. -->
-    <div class="panel-toolbar bar" class:desk={!!tools?.slot} data-testid="delegation-bar">
+    <div class="panel-toolbar" class:desk={!!tools?.slot} data-testid="delegation-bar">
       <h2 class="ui-label delegation-head" title={headline} data-testid="delegation-head"><span class="head-first">{headParts[0]}</span>{#if headParts.length > 1}<span class="head-rest">{`, ${headParts.slice(1).join(', ')}`}</span>{/if}</h2>
       {#if view && (!config.enabled || config.paused)}<span class="state ui-label-box" data-testid="delegation-state"><span class="ui-label">{config.enabled ? strings.delegation.paused : strings.delegation.off}</span></span>{/if}
       <span class="spacer"></span>
@@ -243,84 +243,87 @@
         <button type="button" class="ghost small icon" class:on={settings} aria-label={strings.delegation.configure} title={strings.delegation.configure} aria-pressed={settings} data-testid="delegation-settings-toggle" onclick={() => (settings = !settings)}><Settings size={15} strokeWidth={1.75} /></button>
       {/if}
     </div>
+    <!-- Under the bar, never beneath it: the list, the settings and the errors scroll in their own box. -->
+    <div class="scroll" data-testid="delegation-scroll">
 
-    {#if settings && view && store.owner}
-      <div class="settings" data-testid="delegation-settings">
-        <label class="switch-row">
-          <span><strong>{strings.delegation.enabled}</strong><small>{strings.delegation.enabledHint}</small></span>
-          <input type="checkbox" role="switch" checked={config.enabled} disabled={store.delegationSaving} onchange={(event) => save({ enabled: event.currentTarget.checked, paused: false })} />
-        </label>
-        {#if config.enabled}
+      {#if settings && view && store.owner}
+        <div class="settings" data-testid="delegation-settings">
           <label class="switch-row">
-            <span><strong>{strings.delegation.anyModel}</strong><small>{strings.delegation.anyModelHint}</small></span>
-            <input type="checkbox" role="switch" data-testid="delegation-any-model" checked={config.anyModel !== false} disabled={store.delegationSaving} onchange={(event) => save({ anyModel: event.currentTarget.checked })} />
+            <span><strong>{strings.delegation.enabled}</strong><small>{strings.delegation.enabledHint}</small></span>
+            <input type="checkbox" role="switch" checked={config.enabled} disabled={store.delegationSaving} onchange={(event) => save({ enabled: event.currentTarget.checked, paused: false })} />
           </label>
-        {/if}
-
-        <div class="profiles-head">
-          <span><strong class="ui-label">{strings.delegation.profiles}</strong><small>{strings.delegation.profilesHint}</small></span>
-          <button type="button" class="quiet small" data-testid="delegation-add-profile" disabled={store.delegationSaving} onclick={addProfile}><Plus size={14} /><span class="ui-label">{strings.delegation.addProfile}</span></button>
-        </div>
-        <div class="profiles">
-          {#each config.profiles as profile (profile.id)}
-            {@const choice = profileChoice(profile)}
-            {@const model = store.modelOf(choice)}
-            <div class="profile" data-testid="delegation-profile">
-              <input aria-label={strings.delegation.profileLabel} value={profile.name} maxlength="80" onchange={(event) => patchProfile(profile, { name: event.currentTarget.value })} />
-              <ModelPicker {store} {choice} onpick={(patch) => pickProfile(profile, patch)} disabled={store.delegationSaving} />
-              {#if model?.effort?.levels.length}
-                <EffortSlider levels={model.effort.levels} active={profile.effort ?? model.effort.default ?? null} onpick={(effort) => patchProfile(profile, { effort })} />
-              {/if}
-              <button type="button" class="ghost small icon" aria-label={strings.delegation.removeProfile} onclick={() => save({ profiles: config.profiles.filter(entry => entry.id !== profile.id)})}><Trash2 size={14} /></button>
-            </div>
-          {/each}
-        </div>
-
-        {#if config.enabled}
-          <button type="button" class="quiet pause" onclick={() => save({ paused: !config.paused })}>
-            {#if config.paused}<Play size={14} /><span class="ui-label">{strings.delegation.resume}</span>{:else}<Pause size={14} /><span class="ui-label">{strings.delegation.pause}</span>{/if}
-          </button>
-        {/if}
-      </div>
-    {:else if view}
-      <div class="team">
-        <div class="members" aria-label={strings.delegation.heading}>
-          {#if liveRuns.length || liveAgents.length}
-            <section class="group" data-testid="delegation-active">
-              <h3 class="group-head"><span class="ui-label">{strings.delegation.activeSection}</span><span class="count">{liveRuns.length + liveAgents.length}</span></h3>
-              {#each liveRuns as entry (entry.id)}{@render runRow(entry)}{/each}
-              {#each liveAgents as agent (agent.thread.id)}{@render member(agent)}{/each}
-            </section>
+          {#if config.enabled}
+            <label class="switch-row">
+              <span><strong>{strings.delegation.anyModel}</strong><small>{strings.delegation.anyModelHint}</small></span>
+              <input type="checkbox" role="switch" data-testid="delegation-any-model" checked={config.anyModel !== false} disabled={store.delegationSaving} onchange={(event) => save({ anyModel: event.currentTarget.checked })} />
+            </label>
           {/if}
-          {#if doneRuns.length || doneAgents.length}
-            <section class="group" data-testid="delegation-finished">
-              <h3 class="group-head"><span class="ui-label">{strings.delegation.finishedSection}</span><span class="count">{doneRuns.length + doneAgents.length}</span></h3>
-              {#each doneRuns as entry (entry.id)}{@render runRow(entry)}{/each}
-              {#each doneAgents as agent (agent.thread.id)}{@render member(agent)}{/each}
-            </section>
+
+          <div class="profiles-head">
+            <span><strong class="ui-label">{strings.delegation.profiles}</strong><small>{strings.delegation.profilesHint}</small></span>
+            <button type="button" class="quiet small" data-testid="delegation-add-profile" disabled={store.delegationSaving} onclick={addProfile}><Plus size={14} /><span class="ui-label">{strings.delegation.addProfile}</span></button>
+          </div>
+          <div class="profiles">
+            {#each config.profiles as profile (profile.id)}
+              {@const choice = profileChoice(profile)}
+              {@const model = store.modelOf(choice)}
+              <div class="profile" data-testid="delegation-profile">
+                <input aria-label={strings.delegation.profileLabel} value={profile.name} maxlength="80" onchange={(event) => patchProfile(profile, { name: event.currentTarget.value })} />
+                <ModelPicker {store} {choice} onpick={(patch) => pickProfile(profile, patch)} disabled={store.delegationSaving} />
+                {#if model?.effort?.levels.length}
+                  <EffortSlider levels={model.effort.levels} active={profile.effort ?? model.effort.default ?? null} onpick={(effort) => patchProfile(profile, { effort })} />
+                {/if}
+                <button type="button" class="ghost small icon" aria-label={strings.delegation.removeProfile} onclick={() => save({ profiles: config.profiles.filter(entry => entry.id !== profile.id)})}><Trash2 size={14} /></button>
+              </div>
+            {/each}
+          </div>
+
+          {#if config.enabled}
+            <button type="button" class="quiet pause" onclick={() => save({ paused: !config.paused })}>
+              {#if config.paused}<Play size={14} /><span class="ui-label">{strings.delegation.resume}</span>{:else}<Pause size={14} /><span class="ui-label">{strings.delegation.pause}</span>{/if}
+            </button>
           {/if}
         </div>
+      {:else if view}
+        <div class="team">
+          <div class="members" aria-label={strings.delegation.heading}>
+            {#if liveRuns.length || liveAgents.length}
+              <section class="group" data-testid="delegation-active">
+                <h3 class="group-head"><span class="ui-label">{strings.delegation.activeSection}</span><span class="count">{liveRuns.length + liveAgents.length}</span></h3>
+                {#each liveRuns as entry (entry.id)}{@render runRow(entry)}{/each}
+                {#each liveAgents as agent (agent.thread.id)}{@render member(agent)}{/each}
+              </section>
+            {/if}
+            {#if doneRuns.length || doneAgents.length}
+              <section class="group" data-testid="delegation-finished">
+                <h3 class="group-head"><span class="ui-label">{strings.delegation.finishedSection}</span><span class="count">{doneRuns.length + doneAgents.length}</span></h3>
+                {#each doneRuns as entry (entry.id)}{@render runRow(entry)}{/each}
+                {#each doneAgents as agent (agent.thread.id)}{@render member(agent)}{/each}
+              </section>
+            {/if}
+          </div>
 
-      </div>
-      {#if !agents.length && !runs.length && !native.length && !processes.length}<p class="empty" data-testid="delegation-empty">{config.enabled ? strings.delegation.empty : strings.delegation.enabledHint}</p>{/if}
-      {#if native.length}<NativeAgents agents={native} />{/if}
-      {#if processes.length}<NativeAgents agents={processes} source="process" />{/if}
-    {/if}
+        </div>
+        {#if !agents.length && !runs.length && !native.length && !processes.length}<p class="empty" data-testid="delegation-empty">{config.enabled ? strings.delegation.empty : strings.delegation.enabledHint}</p>{/if}
+        {#if native.length}<NativeAgents agents={native} />{/if}
+        {#if processes.length}<NativeAgents agents={processes} source="process" />{/if}
+      {/if}
 
-    {#if store.delegationError}<p class="error" role="alert">{store.delegationError}</p>{/if}
-    {#if store.workflowsError}<p class="error" role="alert">{store.workflowsError}</p>{/if}
+      {#if store.delegationError}<p class="error" role="alert">{store.delegationError}</p>{/if}
+      {#if store.workflowsError}<p class="error" role="alert">{store.workflowsError}</p>{/if}
+    </div>
   {/if}
 </section>
 
 <style>
   .delegation { container-type: inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
+  /* The bar stays put above it (issue 1318): its actions, and a row the keyboard reaches, are never under the other. A run's detail scrolls the surface as before. */
+  .scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
   h2 { min-width: 0; margin: 0; color: var(--color-foreground); font-size: inherit; font-weight: 500; }
   /* Its head stays out of the panel's strip (issue 1318): there the French count wrapped over the window's caption
      buttons, then took the tabs' room and the close's. Under a desktop strip its bar keeps one line, "1 at work"
      whole and the rest cut at its end; in a narrow panel Stop all is its square, named by its tooltip. A phone's
      toolbar wraps and keeps the words. */
-  /* The list scrolls under it: its actions stay in reach 600 px down 62 rows. */
-  .bar { position: sticky; top: 0; z-index: 1; background: var(--color-surface); }
   .desk h2 { display: flex; flex: 1 1 auto; white-space: nowrap; }
   .desk .head-first { flex: none; }
   .desk .head-rest { width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
