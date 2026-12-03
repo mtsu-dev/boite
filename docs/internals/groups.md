@@ -308,8 +308,9 @@ signature goes only to a route being taken, once the rosters and the drops
 another window recorded are checked again.
 A relaying machine that answers the probe may still fail to reach the member
 once the hello comes: the probe of the member's own addresses runs on behind a
-relay that won, and when the relay fails, an address of those that answers is
-taken with a ticket of its own. A member
+relay that won, and when the relay fails, or is refused on that second look
+while the group still lists the member at an admission open at one of those
+addresses, an address of those that answers is taken with a ticket of its own. A member
 whose own addresses are blackholed is carried about 1.2 seconds in, instead of
 after the 4 seconds those addresses take to give up. Its `hello` names, in
 `relay`, its credential for the relaying machine: a device's signature for that
@@ -678,7 +679,8 @@ window tries on its own is refused under a marked admission too. At start the
 core a window opens on is vetted with the key it opens with, even when another
 window saved a later admission's key at that address, and a key another window
 stores while that vetting runs, or saves at the address a link names, is vetted
-in turn before the window opens on it;
+in turn before the window opens on it, and connected later when a link opens
+the window elsewhere;
 a refused key that another window replaced meanwhile leaves the replacement
 where it is. A link the owner refuses falls back on the stored core only when
 that is the core the start read, or a key no vetting holds back. A key saved
@@ -703,7 +705,7 @@ address the member that issues it lists then, from the ticket's request on, thou
 another roster catches up to it meanwhile; a key that member hands back after
 it lost its roster is refused when a mark covers that admission. A machine the
 group brings again at an address it still holds is held under the new admission from the moment its
-ticket is sent, back under the old one if it does not get in, and a ticket asked
+ticket is sent, back under the old one if its hello took no key, and a ticket asked
 under an admission that member no longer lists when it comes back is not sent.
 With no route left, the machine shows nothing at once, even while its probes
 still run, as a dropped one does. It ends when a new key

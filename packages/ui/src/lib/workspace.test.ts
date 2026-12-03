@@ -541,6 +541,33 @@ test('the window opens on no key another window stored while the one it read was
   expect(opened).toEqual(['hand']);
 });
 
+test('a link opens its machine and still connects the stored core another window renewed while the start vetted it', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'kept', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+  window.history.replaceState(null, '', '/?core=https%3A%2F%2Fanchor.test');
+  try {
+    // While the stored core is vetted, another window renews its key and selects it; the second look vets that one too.
+    const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => {
+      if (vet.mock.calls.length === 1) {
+        const renewed = { url: 'http://10.0.0.8:1', token: 'renewed', paired: true, coreId: 'c', groupId: 'grp', epoch: 2 };
+        upsertEnvironment({ ...renewed, label: 'PC' });
+        endpoints.storeEndpoint(renewed);
+      }
+      return held;
+    });
+    vi.spyOn(a, 'boot').mockImplementation(async () => {
+      a.endpointUrl = 'https://anchor.test';
+    });
+    const added = vi.spyOn(w, 'add').mockResolvedValue(true);
+    await w.boot();
+    expect(added.mock.calls.map(([endpoint]) => endpoint.token)).toContain('renewed');
+  } finally {
+    window.history.replaceState(null, '', '/');
+  }
+});
+
 test('a window opened on an earlier key than the one saved at its address keeps both where they are, each under its own admission', async () => {
   const { w, a } = await setup();
   a.localCore = false;
@@ -659,8 +686,10 @@ test('a machine the group brings again under a later admission is held under tha
   // Read while it connects: a mark of the first admission heard then must let the new socket be too.
   const during: (number | undefined)[] = [];
   let answers = true;
-  vi.spyOn(Store.prototype, 'connectEndpoint').mockImplementation(async function (this: Store) {
+  let spends = false;
+  vi.spyOn(Store.prototype, 'connectEndpoint').mockImplementation(async function (this: Store, _endpoint, _primary, accept?: (spent: boolean) => boolean) {
     during.push(w.machines.find((machine) => machine.id === url)?.epoch);
+    if (spends) accept?.(true);
     this.connection = answers ? 'ready' : 'closed';
   });
   expect(await w.add({ url, token: '', ticket: 't', coreId: pc, groupId: 'grp', epoch: 2 }, 'PC', true)).toBe(true);
@@ -671,6 +700,10 @@ test('a machine the group brings again under a later admission is held under tha
   answers = false;
   expect(await w.add({ url, token: '', ticket: 't3', coreId: pc, groupId: 'grp', epoch: 3 }, 'PC', true)).toBe(false);
   expect([during, w.machines.find((machine) => machine.id === url)?.epoch]).toEqual([[2, 3], 2]);
+  // A fourth whose hello took the key, its socket closing before it is ready, stays under the admission of the key it now holds.
+  spends = true;
+  expect(await w.add({ url, token: '', ticket: 't4', coreId: pc, groupId: 'grp', epoch: 4 }, 'PC', true)).toBe(false);
+  expect(w.machines.find((machine) => machine.id === url)?.epoch).toBe(4);
 });
 
 test('a window whose machine the group dropped falls back on a machine paired by hand, never on the address it dropped', async () => {

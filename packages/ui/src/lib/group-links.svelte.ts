@@ -1,7 +1,7 @@
 import { groupRelayUrl, parseGroupRelayUrl, withoutTrailingSlashes, type Group, type GroupCore } from '@boite/contracts';
 import { WsClient, type SocketFactory } from './client';
 import { browserSocket } from './ws-client-utils';
-import { askGroup, FAST_PROBE_MS, firstReachable, firstRoute, gainsRoute, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
+import { askGroup, FAST_PROBE_MS, firstReachable, firstRoute, gainsRoute, holdsBack, listedByAll, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
 import { clearMemberDropped, DROPPED_HOLD_MS, droppedAt, isDropped, isMemberDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
 import { watchGroupSignals } from './group-signals.svelte';
@@ -841,10 +841,13 @@ export class GroupLinks {
         } else unreached = true;
         return;
       }
-      if (await take(route.url, route.relayed ? route.url : null)) return;
+      // Refused there on a second look (`moved`), a relay leaves its own addresses running while the group lists the member at an admission still open there.
+      const took = await take(route.url, route.relayed ? route.url : null), listed = listedByAll(this.workspace.machines, anchor, coreId);
+      const stands = listed !== undefined && !this.#memberMarked(listed.groupId, coreId, listed.core.epoch) && addresses.some((address) => this.#open(address, listed.core.epoch));
+      if (took && (settled || route.direct === undefined || !stands)) return;
       // The member that carried the probe could not take the client there: its own addresses, should one answer, get their turn.
       const direct = route.direct === undefined ? null : await route.direct;
-      if (direct !== null) await take(direct, null);
+      if (direct !== null) { moved = false; await take(direct, null); }
     } finally {
       held.abort();
       this.#races.delete(held);

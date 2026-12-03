@@ -486,13 +486,15 @@ export class Workspace {
     const machine = existing ?? this.machines.find((m) => m.store === target)!;
     // The primary pairing must survive reload before draft hydration finishes.
     // A ticket's key taken over an entry, by this socket or a retry after add answered: the entry says the admission it is of, as the group reads it.
+    let keyTaken = false;
     const accept = endpoint.ticket === undefined ? acceptTicketSession : (spent: boolean): boolean => {
       const taken = acceptTicketSession?.(spent) ?? true;
+      if (taken && spent) keyTaken = true;
       if (taken && spent && existing && endpoint.epoch !== undefined) Object.assign(existing, { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch });
       return taken;
     };
     // Taken over by a ticket of the group, its old key's client closed above: held under the admission the ticket is for while it
-    // connects, or a mark of the one it replaces would let the new socket go. Put back if it does not get in: the key saved is the old one.
+    // connects, or a mark of the one it replaces would let the new socket go. Put back if its hello took no key: the key saved is the old one.
     const was = existing && endpoint.ticket !== undefined && endpoint.coreId !== undefined ? { groupId: existing.groupId, epoch: existing.epoch } : undefined;
     if (existing && was) {
       if (endpoint.groupId !== undefined) existing.groupId = endpoint.groupId;
@@ -511,7 +513,7 @@ export class Workspace {
       return false;
     }
     if (target.connection !== 'ready') {
-      if (existing && was && existing.epoch === endpoint.epoch) {
+      if (existing && was && !keyTaken && existing.epoch === endpoint.epoch) {
         if (was.groupId === undefined) delete existing.groupId; else existing.groupId = was.groupId;
         if (was.epoch === undefined) delete existing.epoch; else existing.epoch = was.epoch;
       }

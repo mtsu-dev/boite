@@ -1851,6 +1851,19 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(added.filter((entry) => entry.endpoint.url === DIRECT).map((entry) => entry.endpoint.epoch)).toEqual([2]);
   }));
 
+  it('takes its own address that answers after a relay refused for a mark written during the race', () => race(async () => {
+    const other = 'http://192.168.1.20:1';
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT, other], 1)]) });
+    const { workspace: ws, added } = workspace([a]);
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, RELAY] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    // Another window hears the group drop this admission at the other address: the member that carries it lists that one.
+    await vi.advanceTimersByTimeAsync(1220);
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [other]: { at: Date.now(), epoch: 1 } }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([DIRECT]);
+  }));
+
   it('closes its other own addresses once one answered behind a relay that failed', () => race(async () => {
     const sockets: { url: string; closed: boolean }[] = [];
     vi.stubGlobal('WebSocket', class {

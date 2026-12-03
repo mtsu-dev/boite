@@ -194,10 +194,11 @@ function entryOf(endpoint: Endpoint & { coreId: string }, label = ''): StoredEnv
 /**
  * Another window may store another core, or save another key at the address a link names, while this one waits on
  * the vetting: the key the window opens on is one vetted, or none. A held-back key found there meanwhile is vetted in
- * turn (refused, the vetting lets it go), and a stored core refused opens the window elsewhere. False when the boot was
- * superseded meanwhile.
+ * turn (refused, the vetting lets it go), and a stored core refused opens the window elsewhere. The keys that stood, or
+ * null when the boot was superseded meanwhile.
  */
-async function vetSwapped(workspace: Workspace, vetted: StoredEnvironment[], lifecycle: BootLifecycle): Promise<boolean> {
+async function vetSwapped(workspace: Workspace, vetted: StoredEnvironment[], lifecycle: BootLifecycle): Promise<StoredEnvironment[] | null> {
+  const stood: StoredEnvironment[] = [];
   const same = (a: StoredEnvironment, b: { url: string; token: string } | null | undefined): boolean => a.url === b?.url && a.token === b.token;
   for (;;) {
     const stored = readStoredEndpoint(), linked = linkedCore();
@@ -206,9 +207,10 @@ async function vetSwapped(workspace: Workspace, vetted: StoredEnvironment[], lif
       ...readEnvironments().filter((e) => e.url === linked)
     ];
     const fresh = found.filter((e, at) => holdsBack(e) && !vetted.some((v) => same(v, e)) && found.findIndex((f) => same(f, e)) === at);
-    if (fresh.length === 0) return true;
+    if (fresh.length === 0) return stood;
     const cleared = await vet(workspace, [...readEnvironments().filter((e) => e.coreId === undefined), ...fresh]).catch(() => [] as StoredEnvironment[]);
-    if (!lifecycle.current()) return false;
+    if (!lifecycle.current()) return null;
+    stood.push(...cleared.filter((e) => fresh.some((f) => same(f, e))));
     // Refused, the stored core goes, unless another window selected another meanwhile: that one is looked at next.
     const opened = fresh.find((e) => same(e, stored)), now = readStoredEndpoint();
     if (opened !== undefined && !cleared.some((e) => same(e, opened)) && (now === null || same(opened, now))) openElsewhere();
@@ -245,13 +247,17 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   const stored = kept?.url;
   const gated = [linkedCore(), stored].filter((url): url is string => typeof url === 'string' && saved.some((e) => e.url === url && holdsBack(e)));
   const vetting = vet(workspace, saved).catch(() => [] as StoredEnvironment[]);
+  // Keys another window put there during the wait, vetted after it, that stood.
+  let swapped: StoredEnvironment[] = [];
   if (gated.length > 0) {
     const cleared = await vetting;
     if (!lifecycle.current()) return;
     // Refused, the key goes, unless another window selected another meanwhile: that one is vetted in turn below.
     const now = readStoredEndpoint();
     if (stored !== undefined && gated.includes(stored) && !cleared.some((e) => e.url === stored && e.token === kept?.token) && (now === null || (now.url === stored && now.token === kept?.token))) openElsewhere();
-    if (!await vetSwapped(workspace, saved.filter(holdsBack), lifecycle)) return;
+    const more = await vetSwapped(workspace, saved.filter(holdsBack), lifecycle);
+    if (more === null) return;
+    swapped = more;
   }
   const selected = readStoredEndpoint();
   // The other machines it connects next are drawn from this device's copies meanwhile. A key held back is not
@@ -315,7 +321,7 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
     ...others.filter((e) => !holdsBack(e)).map((e) => workspace.add(e, e.label).then(shown)),
     // A key held back is sent once the machines paired by hand had their say, and only where it still stands.
     vetting.then((cleared) => Promise.all(others
-      .filter((e) => holdsBack(e) && cleared.some((kept) => kept.url === e.url && kept.token === e.token) && lifecycle.current())
+      .filter((e) => holdsBack(e) && [...cleared, ...swapped].some((kept) => kept.url === e.url && kept.token === e.token) && lifecycle.current())
       .map((e) => workspace.add(e, e.label).then(shown)))),
     ...(ahead ? [booting.then(() => lifecycle.primaryAnswered())] : [])
   ]);
