@@ -23,7 +23,7 @@ import type { Layout } from './store/layout.svelte';
 import type { Models } from './store/models.svelte';
 import type { Pairing } from './store/pairing.svelte';
 import type { Projects } from './store/projects.svelte';
-import type { Requests } from './store/requests.svelte';
+import type { HeldSecrets, Requests } from './store/requests.svelte';
 import type { CoreSettings } from './store/settings.svelte';
 import type { Terminals } from './store/terminals.svelte';
 import type { DisplayImages } from './store/display-images';
@@ -777,9 +777,7 @@ export class Store {
   get pendingQuestions() { return this.#ctx.requests.pendingQuestions; }
   hasRequest(...args: Parameters<Requests['hasRequest']>) { return this.#ctx.requests.hasRequest(...args); }
   get pendingSecrets() { return this.#ctx.requests.pendingSecrets; }
-  get heldSecrets() { return this.#ctx.requests.heldSecrets; }
-  get secretLifetimes() { return this.#ctx.requests.secretLifetimes; }
-  revokeSecret(...args: Parameters<Requests['revokeSecret']>) { return this.#ctx.requests.revokeSecret(...args); }
+  get secrets(): HeldSecrets { return this.#ctx.requests; }
   set pendingQuestions(value) { this.#ctx.requests.pendingQuestions = value; }
   get questionRequests() { return this.#ctx.requests.questionRequests; }
   set questionRequests(value) { this.#ctx.requests.questionRequests = value; }

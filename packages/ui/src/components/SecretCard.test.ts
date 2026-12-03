@@ -100,11 +100,11 @@ test('a temporary key is sent from Enter for an hour by default, the receipt rev
   expect(document.querySelector('[data-testid=secret-field]')).toBeNull();
   expect(part()).toMatchObject({ status: 'saved', lifetime: 'hour' });
   expect(part()).not.toHaveProperty('kept');
-  expect(store.heldSecrets.map(row => row.ref)).toEqual([result.ref]);
+  expect(store.secrets.heldSecrets.map(row => row.ref)).toEqual([result.ref]);
 
   click('[data-testid=secret-revoke]');
   await settle();
-  expect(store.heldSecrets).toEqual([]);
+  expect(store.secrets.heldSecrets).toEqual([]);
   expect(query('[data-testid=secret-outcome]').textContent).toBe('OPENAI_API_KEY sent, now erased');
   expect(document.querySelector('[data-testid=secret-revoke]')).toBeNull();
 

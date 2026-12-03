@@ -30,7 +30,7 @@
   let value = $state('');
   let picked = $state<SecretLifetime>(SECRET_DEFAULT_LIFETIME);
   /** A core older than lifetimes spends a key on its first use whatever is sent: its card offers no choice and says so. */
-  const lifetime = $derived<SecretLifetime>(store.secretLifetimes ? picked : 'once');
+  const lifetime = $derived<SecretLifetime>(store.secrets.secretLifetimes ? picked : 'once');
   let busy = $state(false);
   let error = $state<string | null>(null);
   /** Whether this connection may carry a value (`secrets.list`); null until it answers. */
@@ -41,7 +41,7 @@
   const open = $derived(part.status === 'pending' && !expired);
   const plain = $derived(encrypted === false);
   /** The key while this conversation still holds it; gone once used up, expired or revoked. */
-  const held = $derived(part.status === 'saved' && part.ref !== null ? store.heldSecrets.find(row => row.ref === part.ref) : undefined);
+  const held = $derived(part.status === 'saved' && part.ref !== null ? store.secrets.heldSecrets.find(row => row.ref === part.ref) : undefined);
 
   function keptText(row: SecretHeld): string {
     const name = part.name;
@@ -87,7 +87,7 @@
     if (!open || plain || busy || value.length === 0 || !client) return;
     busy = true;
     error = null;
-    const sending = client.call('secrets.answer', { threadId, requestId: part.requestId, value, ...(store.secretLifetimes ? { lifetime } : {}) });
+    const sending = client.call('secrets.answer', { threadId, requestId: part.requestId, value, ...(store.secrets.secretLifetimes ? { lifetime } : {}) });
     value = '';
     try {
       await sending;
@@ -116,7 +116,7 @@
   async function revoke(): Promise<void> {
     if (!held || busy) return;
     busy = true;
-    try { await store.revokeSecret(threadId, held.ref); } finally { busy = false; }
+    try { await store.secrets.revokeSecret(threadId, held.ref); } finally { busy = false; }
   }
 
   /** Keys and pastes in the field are the field's: no shortcut, composer or live view sees them. */
@@ -182,7 +182,7 @@
     {#if error}
       <p class="error note" role="alert" data-testid="secret-error">{error}</p>
     {/if}
-    {#if store.secretLifetimes}
+    {#if store.secrets.secretLifetimes}
       <div class="segmented lifetime" role="group" aria-label={s.lifetimeLabel} data-testid="secret-lifetime">
         {#each SECRET_LIFETIMES as step (step)}
           <button type="button" class:on={lifetime === step} aria-pressed={lifetime === step} data-testid="secret-lifetime-{step}" disabled={busy}

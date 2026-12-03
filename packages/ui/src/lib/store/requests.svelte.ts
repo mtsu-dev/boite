@@ -6,6 +6,9 @@ import { RpcFailure, type Client } from '../client';
 import { SnapshotReads } from './snapshot-reads';
 
 /** The permission and question cards: what is pending, and what was asked on the open thread. */
+/** The Secret Drop keys this machine holds, as the Store shows them. */
+export type HeldSecrets = Pick<Requests, 'heldSecrets' | 'secretLifetimes' | 'revokeSecret'>;
+
 export class Requests {
   #permissions = new SnapshotReads<PermissionRequest>(row => row.threadId);
   #questions = new SnapshotReads<QuestionRequest>(row => row.threadId);

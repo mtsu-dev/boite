@@ -32,18 +32,18 @@
   async function revoke(row: SecretHeld): Promise<void> {
     if (busy) return;
     busy = row.ref;
-    try { await store.revokeSecret(row.threadId, row.ref); } finally { busy = null; }
+    try { await store.secrets.revokeSecret(row.threadId, row.ref); } finally { busy = null; }
   }
 </script>
 
 <section class="card" id="settings-secrets" data-testid="secrets-card">
   <h2 class="ui-label-box"><span class="ui-label">{s.heading}</span><InfoTip topic={s.heading} text={s.info} /></h2>
   <p class="muted" data-testid="secrets-storage" data-storage="memory">{s.transit}</p>
-  {#if store.heldSecrets.length === 0}
+  {#if store.secrets.heldSecrets.length === 0}
     <p class="muted empty" data-testid="secrets-held-empty">{s.heldEmpty}</p>
   {:else}
     <ul class="held" aria-label={s.heldListLabel} data-testid="secrets-held">
-      {#each store.heldSecrets as row (row.ref)}
+      {#each store.secrets.heldSecrets as row (row.ref)}
         <li data-testid="secrets-held-row">
           <div class="what">
             <span class="name mono">{row.name}</span>
