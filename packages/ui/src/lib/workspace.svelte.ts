@@ -1,4 +1,5 @@
 import { Store, store } from './store.svelte';
+import { handOver, type Box } from './store/drafts.svelte';
 import { showDeviceNotices, type AgentPane } from './store/layout.svelte';
 import { threadActive, type AgentAddress, type GroupCore } from '@boite/contracts';
 import { WsClient } from './client';
@@ -589,8 +590,14 @@ export class Workspace {
     if (away && (open?.agentSessionId || open?.teamId)) void target.open(open.id);
   }
 
+  /** The open draft moves to a project of another machine with its words and files (`handOver`); on one machine, `setDraftProject`. */
+  async moveDraft(source: Store, target: Store, projectId: string | null): Promise<void> {
+    const box = handOver(source);
+    await this.select(target, undefined, projectId, box ? { box } : {});
+  }
+
   /** A named draft, a project's fresh draft, or the machine's last visit when no destination is given. */
-  async select(target: Store, threadId?: string, projectId?: string | null, options: { fresh?: boolean; draftId?: string; match?: { messageId: string; query: string } } = {}): Promise<void> {
+  async select(target: Store, threadId?: string, projectId?: string | null, options: { fresh?: boolean; draftId?: string; box?: Box; match?: { messageId: string; query: string } } = {}): Promise<void> {
     this.selecting += 1;
     try {
       await this.#select(target, threadId, projectId, options);
@@ -599,7 +606,7 @@ export class Workspace {
     }
   }
 
-  async #select(target: Store, threadId: string | undefined, projectId: string | null | undefined, options: { fresh?: boolean; draftId?: string; match?: { messageId: string; query: string } }): Promise<void> {
+  async #select(target: Store, threadId: string | undefined, projectId: string | null | undefined, options: { fresh?: boolean; draftId?: string; box?: Box; match?: { messageId: string; query: string } }): Promise<void> {
     ++this.#generation;
     this.#moveTo(target);
     target.visible = true;

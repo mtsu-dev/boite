@@ -89,7 +89,14 @@ through `diagnostics.report`, which the owner and paired devices may call:
 
 - a call the core answered with an internal error, or that got no answer
   within the client's timeout: method and error code, never the parameters;
-- the socket dropping and coming back, with the time offline;
+- the socket dropping and coming back, with the time offline and how the
+  attempts in between failed (`ui.reconnected`, from `WsClient.outage`): before
+  the socket opened (the name did not resolve or the connection was refused,
+  often within milliseconds), with no answer until the attempt's deadline
+  (packets lost on the way), or after it opened (a proxy or core that did not
+  let it in), the fastest failure, and how many were made hidden or offline.
+  A page cannot read why a socket failed, only when, so this is what tells a
+  stale DNS answer on the device from a dead tunnel;
 - for the first machine of the window only: uncaught errors and rejected
   promises nobody handled, with a stack cut to 300 characters and the page's
   address removed, and an interface that stopped responding for more than

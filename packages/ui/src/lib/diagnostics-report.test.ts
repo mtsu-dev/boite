@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { RpcErrorCode, type DiagnosticReportRecord, type RpcMethodName } from '@boite/contracts';
-import { RpcFailure, type ClientState } from './client';
+import { RpcFailure, type ClientState, type ConnectionOutage } from './client';
 import { unansweredFailure } from './rpc-error';
 import { cleanStack, DiagnosticsReporter, REPORT_BATCH, REPORT_INTERVAL_MS, REPORT_QUEUE, startDiagnosticsReport } from './diagnostics-report';
 
@@ -10,6 +10,7 @@ class StubClient {
   principal = null;
   sent: DiagnosticReportRecord[][] = [];
   calls: string[] = [];
+  outage: ConnectionOutage | null = null;
   answer: (method: string) => Promise<unknown> = async () => ({ accepted: 0 });
   #listeners = new Set<(state: ClientState) => void>();
   connect() { return Promise.resolve({} as never); }
@@ -133,6 +134,16 @@ test('a reconnection reports the time offline, and a core without the method tur
   client.become('ready');
   expect(reporter.queued.map(record => record.event)).toEqual(['ui.disconnected', 'ui.reconnected']);
   expect(reporter.queued[1]).toMatchObject({ durationMs: 12_400, message: 'The connection to the core came back after 12.4 s offline' });
+  // The client kept how its attempts failed: the record says it, the reason a phone stays off for minutes.
+  client.become('connecting');
+  await vi.advanceTimersByTimeAsync(173_600);
+  client.outage = { attempts: 9, beforeOpen: 8, timedOut: 1, afterOpen: 0, fastestMs: 12, hidden: 0, offline: 0 };
+  client.become('ready');
+  expect(reporter.queued.at(-1)).toMatchObject({
+    durationMs: 173_600,
+    message: 'The connection to the core came back after 173.6 s offline; 9 attempts failed: 8 before the socket opened, 1 unanswered until the deadline (fastest 12 ms)',
+    data: { attempts: 9, beforeOpen: 8, timedOut: 1, afterOpen: 0, fastestMs: 12 }
+  });
   client.answer = async () => { throw new RpcFailure({ code: RpcErrorCode.MethodNotFound, message: 'unknown method diagnostics.report' }); };
   await vi.advanceTimersByTimeAsync(REPORT_INTERVAL_MS);
   expect(client.sent).toHaveLength(1);

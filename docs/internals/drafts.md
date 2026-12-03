@@ -43,6 +43,11 @@ Documents folder.
 - The draft heading's project menu lists the drafts first, made or not, then
   the projects, then `Open a folder` for the owner. Under the composer,
   `Work in a folder of mine` opens the same folder dialog.
+- Picking another project there moves the open draft with its words, files
+  and preview references, to a project of this machine or of another one.
+  On another machine they land as a new draft of that project and the old
+  machine's draft empties; a private draft, one being sent or one holding
+  prompts queued for its machine stays where it is.
 - A paired phone may start a draft: `projects.drafts` is on the device list,
   since the core picks the folder and the device names no path.
 

@@ -116,7 +116,7 @@
     const [machineId, projectId] = JSON.parse(id) as [string, ProjectId | null];
     const target = workspace.machines.find((m) => m.id === machineId)?.store ?? store;
     if (target === store) store.setDraftProject(projectId);
-    else await workspace.select(target, undefined, projectId);
+    else await workspace.moveDraft(store, target, projectId);
     // Another machine draws its own composer: the focus waits for it.
     await tick();
     focusComposer();

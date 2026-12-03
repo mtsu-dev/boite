@@ -1,7 +1,7 @@
 // The Windows installer hooks (apps/shell/src-tauri/windows/hooks.nsh), built
 // with the NSIS Tauri downloaded and run silently over processes this test
 // starts. It needs what a Windows `bun run build:shell` leaves behind: makensis
-// under %LOCALAPPDATA%\tauri\NSIS and the generated installer.nsi under the
+// under %LOCALAPPDATA%\tauri\NSIS-3.13 and the generated installer.nsi under the
 // cargo target directory (CARGO_TARGET_DIR, else apps/shell/src-tauri/target).
 // Without them it skips locally and fails when BOITE_CI_INSTALLER_REQUIRED=1.
 // Nothing it runs opens a window: the installers
@@ -68,8 +68,8 @@ describe.skipIf(!ready)('installer hooks', () => {
     for (const [id, name] of [['com.boite.two', 'boite2'], ['com.boite.two.dev', 'boite2-dev']]) {
       const directory = join(scratch, `template-${id}`);
       mkdirSync(directory, { recursive: true });
-      for (const file of ['utils.nsh', 'FileAssociation.nsh']) copyFileSync(join(GENERATED, file), join(directory, file));
-      const script = `!addplugindir /x86-unicode "${PLUGINS}"\n` + withHooks
+      // The generated includes stay beside installer.nsi; utils.nsh includes more of them by relative name.
+      const script = `!addplugindir /x86-unicode "${PLUGINS}"\n!addincludedir "${GENERATED}"\n` + withHooks
         .replace(/^!define BUNDLEID ".*"\r?$/m, `!define BUNDLEID "${id}"`)
         .replace(/^!define OUTFILE ".*"\r?$/m, `!define OUTFILE "${join(directory, 'setup.exe')}"`)
         // Only hook placement is under test: omit application/WebView payloads
@@ -312,6 +312,7 @@ function installerFixture(name: string) {
   const script = [
     'Unicode true',
     `!addplugindir /x86-unicode "${PLUGINS}"`,
+    `!addincludedir "${GENERATED}"`,
     '!include LogicLib.nsh',
     `!include "${join(GENERATED, 'utils.nsh')}"`,
     `!define BOITE_DATA_ROOT "${data}"`,

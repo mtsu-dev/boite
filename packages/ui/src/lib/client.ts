@@ -57,6 +57,25 @@ export interface Session {
 }
 
 /**
+ * How the attempts between two ready sockets failed. A page cannot read why a
+ * socket failed, only when: a socket that fails before it opens (`beforeOpen`)
+ * never reached a core, for a name that does not resolve or a connection
+ * refused, while one that hears nothing until its deadline (`timedOut`) lost
+ * its packets on the way. `afterOpen` reached something that did not let it in.
+ */
+export interface ConnectionOutage {
+  attempts: number;
+  beforeOpen: number;
+  timedOut: number;
+  afterOpen: number;
+  /** The quickest failure, in ms: a few ms is an answer from this device, not from the network. */
+  fastestMs: number;
+  /** Attempts made while the page was hidden, and while the browser said it was offline. */
+  hidden: number;
+  offline: number;
+}
+
+/**
  * A client that also reports its own state changes, which a reconnect makes
  * necessary: nobody is awaiting `connect()` when the socket comes back.
  */
@@ -67,6 +86,8 @@ export interface ObservableClient extends Client {
   onClockOffset?(handler: (offset: number) => void): () => void;
   /** The last `ready` came after failed attempts of the client's own, not on a first try or a `resume()`. */
   readonly recovered?: boolean;
+  /** The attempts that failed before the last `ready`; null when it came on the first try. */
+  readonly outage?: ConnectionOutage | null;
 }
 
 /** The slice of the browser WebSocket this client uses. A test supplies its own. */

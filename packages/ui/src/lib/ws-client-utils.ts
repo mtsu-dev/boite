@@ -1,6 +1,6 @@
 // Owns WebSocket timing, addresses and browser transport helpers.
 import { RPC_MAX_FRAME_BYTES, RPC_PATH, withoutTrailingSlashes } from '@boite/contracts';
-import type { SocketLike } from './client';
+import type { FrameSocket, SocketLike } from './client';
 
 /** Closes a socket with its handlers taken off first, so its close reaches nothing. */
 export function closeQuietly(socket: SocketLike): void {
@@ -207,4 +207,26 @@ export function megabytes(bytes: number): string {
 
 export function browserSocket(url: string): SocketLike {
   return new WebSocket(url) as unknown as SocketLike;
+}
+
+/** A browser socket of frames for `url` (`WsClient.frames`): what it is sent before it opens waits, and goes once it does. */
+export function frameSocket(url: string): FrameSocket {
+  const socket = new WebSocket(url);
+  socket.binaryType = 'arraybuffer';
+  let closed = false;
+  const pending: string[] = [];
+  const frames: FrameSocket = {
+    onmessage: null,
+    onclose: null,
+    send: (text) => {
+      if (closed) return;
+      if (socket.readyState === WebSocket.OPEN) socket.send(text);
+      else if (socket.readyState === WebSocket.CONNECTING) pending.push(text);
+    },
+    close: () => { closed = true; pending.length = 0; socket.close(); },
+  };
+  socket.onopen = () => { if (!closed) for (const text of pending.splice(0)) socket.send(text); };
+  socket.onmessage = (event) => { if (!closed) frames.onmessage?.(event.data as string | ArrayBuffer); };
+  socket.onclose = (event) => { pending.length = 0; if (!closed) { closed = true; frames.onclose?.(event.code); } };
+  return frames;
 }

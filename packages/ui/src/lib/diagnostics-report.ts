@@ -11,7 +11,7 @@
  * (an older one) or refuses it turns the reporter off for that client.
  */
 import { RpcErrorCode, type CoreLogLevel, type DiagnosticReportRecord, type LogData, type RpcMethodName } from '@boite/contracts';
-import { RpcFailure, wasDropped, wasUnanswered, type Client, type ClientState, type ObservableClient } from './client';
+import { RpcFailure, wasDropped, wasUnanswered, type Client, type ClientState, type ConnectionOutage, type ObservableClient } from './client';
 
 export const REPORT_BATCH = 50;
 export const REPORT_QUEUE = 200;
@@ -56,6 +56,17 @@ function describe(reason: unknown): { message: string; stack: string | undefined
 
 function seconds(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** How the attempts of an outage failed, for the record of its end: where each stopped tells the name, the path or the core apart. */
+function failedAttempts(outage: ConnectionOutage | null): string {
+  if (outage === null) return '';
+  const parts = [
+    outage.beforeOpen > 0 ? `${outage.beforeOpen} before the socket opened` : null,
+    outage.timedOut > 0 ? `${outage.timedOut} unanswered until the deadline` : null,
+    outage.afterOpen > 0 ? `${outage.afterOpen} after it opened` : null
+  ].filter((part): part is string => part !== null);
+  return `; ${outage.attempts} ${outage.attempts === 1 ? 'attempt' : 'attempts'} failed: ${parts.join(', ')} (fastest ${seconds(outage.fastestMs)})`;
 }
 
 /** Whether a failed call says something about the core rather than about the network or the caller. */
@@ -173,7 +184,9 @@ export class DiagnosticsReporter {
       // A clock moved back reads as no time offline, never a negative one.
       const offline = Math.max(0, now - this.#offlineSince);
       this.#offlineSince = null;
-      this.push('warn', 'connection', 'ui.reconnected', `The connection to the core came back after ${seconds(offline)} offline`, { durationMs: offline });
+      const outage = (this.#client as Partial<ObservableClient>).outage ?? null;
+      this.push('warn', 'connection', 'ui.reconnected', `The connection to the core came back after ${seconds(offline)} offline${failedAttempts(outage)}`,
+        outage === null ? { durationMs: offline } : { durationMs: offline, data: { ...outage } });
     } else if (state === 'closed') {
       this.#offlineSince = null;
     }
