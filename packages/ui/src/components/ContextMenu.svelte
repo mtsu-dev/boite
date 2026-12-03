@@ -81,10 +81,11 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (!contextMenu.current) return;
-    // Caught on the way down, so the window's own Escape, which stops the turn, never hears it.
+    // Caught on the way down, so the window's own Escape, which stops the turn, never hears it,
+    // nor a dialog under the menu listening on the window too.
     if (event.key === 'Escape') {
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
       contextMenu.close();
       return;
     }
