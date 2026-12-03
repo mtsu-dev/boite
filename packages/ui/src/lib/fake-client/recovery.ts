@@ -1,4 +1,4 @@
-import { resumeModelSelection, resumeReceiptConflict, threadActive, type Attachment, type RpcParams, type ThreadRecovery, type Turn } from '@boite/contracts';
+import { resumeModelSelection, resumeReceiptConflict, threadActive, type Attachment, type RpcParams, type Thread, type ThreadRecovery, type Turn } from '@boite/contracts';
 import type { FakeContext } from './context';
 import { checkEffort, checkModel, checkRunnable } from './checks';
 import { modelsOf } from './provider-catalog';
@@ -84,12 +84,7 @@ export function resumeTurn(ctx: FakeContext, { threadId, turnId, model, effort, 
   checkRunnable(provider, account);
   const selected = changed ? checkModel(provider, account.id, models, requestedModel, ctx.modelCatalogs.has(`${provider.id}::${account.id}`)) : null;
   if (changed) checkEffort(provider, models, selected, nextEffort);
-  const messages = thread.messages.filter(message => message.turnId === turnId && (message.role === 'user' || message.role === 'system'));
-  const parts = messages.flatMap(message => message.parts);
-  const text = parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n\n');
-  const attachments: Attachment[] = parts.flatMap((part): Attachment[] => part.type === 'image'
-    ? [{ kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt }]
-    : part.type === 'file' ? [{ kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name }] : []);
+  const { text, attachments } = interruptedInput(thread, turnId);
   const turn = ctx.startTurn(threadId, `Continue the interrupted task.\n\n${text}`, attachments, 'resume', undefined, undefined, [], false, 'Resumed interrupted work',
     changed ? { model: selected, effort: nextEffort, speed: changedModel ? null : thread.speed } : undefined);
   ctx.turnRequests.set(key, {
@@ -99,4 +94,13 @@ export function resumeTurn(ctx: FakeContext, { threadId, turnId, model, effort, 
     requested: { model, effort, aliasEffort },
   });
   return turn;
+}
+
+export function interruptedInput(thread: Thread, turnId: string): { text: string; attachments: Attachment[] } {
+  const parts = thread.messages.filter(message => message.turnId === turnId && (message.role === 'user' || message.role === 'system')).flatMap(message => message.parts);
+  const text = parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n\n');
+  const attachments = parts.flatMap((part): Attachment[] => part.type === 'image'
+    ? [{ kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt }]
+    : part.type === 'file' ? [{ kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name }] : []);
+  return { text, attachments };
 }

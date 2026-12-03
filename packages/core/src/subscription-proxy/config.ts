@@ -12,3 +12,14 @@ export function activeSubscriptionProxy(core: Core, provider: ProviderDescriptor
 export function proxyApiUrl(proxy: SubscriptionProxy): string {
   return `${proxy.baseUrl.replace(/\/v1\/?$/, '').replace(/\/$/, '')}/v1`;
 }
+
+/**
+ * The gateway as its turns reach it, one name per route: its API address as
+ * the drivers use it (`proxyApiUrl`), the scheme and host in lower case, with
+ * no credential, query or fragment. Two paths on one origin are two routes.
+ */
+export function proxyRouteOf(proxy: SubscriptionProxy): string {
+  const api = proxyApiUrl(proxy);
+  const match = /^([a-z][a-z0-9+.-]*:\/\/)(?:[^/?#@]*@)?([^/?#@]+)([^?#]*)/i.exec(api);
+  return match ? `${match[1]}${match[2]}`.toLowerCase() + match[3] : api.replace(/^[^/?#@]*@|[?#].*$/g, '');
+}

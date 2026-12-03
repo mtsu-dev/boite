@@ -77,7 +77,7 @@ export const fr: Translation = {
       reapOrphans: 'Un processus laissé par un agent s\'arrête dix secondes après le tour',
       keepAwake: 'Cette machine ne se met pas en veille tant qu\'un tour est en cours ou en file d\'attente',
       listenOnLan: 'Un téléphone sur le même réseau peut joindre cet ordinateur',
-      autoResume: 'Un fil arrêté par une limite d\'usage reprend quand la limite se réinitialise',
+      autoResume: 'Un fil arrêté par une limite d\'usage reprend après la réinitialisation ou si vous choisissez un compte, modèle ou fournisseur qui a du quota',
       agentAccess: 'Les agents peuvent vérifier si Boite a échoué et rédiger un ticket',
       cacheKeepalive: 'Un fil qui attend ses agents les relance pour garder son cache de prompt bon marché',
       backgroundCompaction: 'Les compactions automatiques se font en arrière-plan pendant que vous travaillez',

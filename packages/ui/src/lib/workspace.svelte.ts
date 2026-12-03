@@ -28,7 +28,7 @@ import { AutoSettingsSync } from './auto-settings-sync.svelte';
 import { GroupLinks } from './group-links.svelte';
 import { limitsMachine, setNotificationCore, setPushHomeClient } from './notify';
 import { pictureSources } from './agent-pictures.svelte';
-import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePreview } from './workspace-boot';
+import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePreview, visibleMachines } from './workspace-boot';
 import { machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
 import { desktopShell, mobileApp } from './shell-platform';
 
@@ -143,14 +143,8 @@ export class Workspace {
   #memberTap = 0;
   #lifecycle = 0;
 
-  /**
-   * The connected machines or, before the first connection, the one store the
-   * app runs on, under the id `local` that only the caller's own keys read; a machine drawn from its copy, picked, is not it.
-   */
   machinesOr(store: Store): Machine[] {
-    const home = this.previews.some((m) => m.store === store) ? this.primary : store;
-    const listed = this.machines.length ? this.machines : [{ id: home.endpointUrl ?? 'local', label: strings.machines.local, store: home }];
-    return this.previews.length ? [...listed, ...this.previews.filter((m) => !listed.some((l) => l.id === m.id))] : listed;
+    return visibleMachines(this, store);
   }
 
   #current(lifecycle: number): boolean {

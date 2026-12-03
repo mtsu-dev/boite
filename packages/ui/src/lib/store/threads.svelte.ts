@@ -6,7 +6,7 @@ import { DeviceSnapshots, readingPage } from './device-snapshots';
 import { mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
 import { DeferredParts } from './deferred-parts';
 import { askPage, resumedPage, ThreadPreloads } from './thread-preload';
-import { markThreadOpened, openThreadRequests, paintWhileFetching, reloadThreadPage, retireThreadOpen, showThreadTrace, threadGone, type PreviewOrigin } from './thread-open';
+import { markThreadOpened, openThreadRequests, paintWhileFetching, reloadThreadPage, retireThreadOpen, showThreadTrace, threadGone, unsubscribeThreads, type PreviewOrigin } from './thread-open';
 import { publishSearchJump, lightPage, NewerPages, type ReadingPosition } from './reading-pages.svelte';
 import { LiveWeights } from './live-weights.svelte';
 export type { ReadingPosition } from './reading-pages.svelte';
@@ -812,22 +812,8 @@ export class Threads {
   // Internals
   // -------------------------------------------------------------------------
 
-  async unsubscribe(): Promise<void> {
-    this.invalidateNavigation();
-    this.preloads.stop();
-    const s = this.ctx.store;
-    const delegation = this.ctx.delegation;
-    const client = this.ctx.client;
-    const previous = this.subscribedThreadId;
-    const delegated = delegation.delegationSubscribedThreadId;
-    delegation.delegationSelectionEpoch++;
-    this.subscribedThreadId = null;
-    delegation.delegationSubscribedThreadId = null;
-    s.delegationSelectedAgentId = null;
-    s.delegationThread = null;
-    if (!client || (!previous && !delegated)) return;
-    const ids = [...new Set([previous, delegated].filter((id): id is string => id !== null))];
-    await Promise.all(ids.map(threadId => client.call('threads.unsubscribe', { threadId }).catch(() => undefined)));
+  unsubscribe(): Promise<void> {
+    return unsubscribeThreads(this.ctx);
   }
 
   /** The row of `threadId` the list holds, through the id index. */

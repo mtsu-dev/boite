@@ -334,8 +334,8 @@ export interface ThreadWake {
  * `capacity`: the model was at capacity; the same turn tries again at `at`,
  * the `attempt`th of `attempts` tries, and the thread stays running meanwhile.
  * `usage-limit`: the subscription window was spent and `autoResumeLimitedThreads`
- * is on; a new turn resumes the thread at `at`, shortly after `resetsAt`, and
- * the plan survives a core restart. `auto-continue`: a turn stopped before its
+ * is on; a new turn resumes after `resetsAt` or after a quota check on a new
+ * selection. The plan survives a core restart. `auto-continue`: a turn stopped before its
  * answer (an error, a crash, a compaction, interrupted background work); a
  * new turn resumes the thread at `at`, the `attempt`th of `attempts` resumes
  * in a row (`docs/internals/restart-handoff.md`). `turns.cancelRetry` or Stop cancels any.
@@ -349,7 +349,7 @@ export interface ThreadRetry {
   /** This try's number, from 1; always 1 for a usage limit. */
   attempt: number;
   attempts: number;
-  /** When the spent window resets, for a usage limit; null for capacity. */
+  /** When the spent window resets; null for other retries and a quota check after switching. */
   resetsAt: Timestamp | null;
 }
 

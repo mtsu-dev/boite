@@ -328,8 +328,11 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
     return;
   }
+  // `[usage-limited-once]`: as `[usage-limited]` the first time only, so a resume that carries the request does not hit it again.
+  const limitedOnce = instructions.includes('[usage-limited-once]') && !readFileSync(process.env['CODEX_FAKE_LOG']!, 'utf8').includes('usage limited once\n');
+  if (limitedOnce) log('usage limited once');
   // A spent five-hour window, reported the way the app-server does before the turn fails on it.
-  if (instructions.includes('[usage-limited]')) {
+  if (instructions.includes('[usage-limited]') || limitedOnce) {
     notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 4_102_444_800 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 4_102_444_000 } } });
     const error = { message: 'You\'ve hit your usage limit. Try again at 3:45 PM.', codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
@@ -344,6 +347,22 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     const expiredSec = Math.floor(Date.now() / 1000) - 3600;
     notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: expiredSec } } });
     const error = { message: "You've hit your usage limit. Try again in 3 hours.", codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
+    notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
+    return;
+  }
+  // `CODEX_FAKE_BUCKET_RESETS={"spark":<s>,"codex":<s>}`: Spark's bucket and the general one both spent, each with both windows, then a limit that names no reset.
+  if (instructions.includes('[usage-limited-buckets]')) {
+    const resets = JSON.parse(process.env['CODEX_FAKE_BUCKET_RESETS'] ?? '{}') as { spark: number; codex: number };
+    const windows = (resetsAt: number) => ({ primary: { usedPercent: 100, windowDurationMins: 300, resetsAt }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: resetsAt + 86_400 } });
+    notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', ...windows(resets.spark) } });
+    notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', limitName: null, ...windows(resets.codex) } });
+    const error = { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
+    notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
+    return;
+  }
+  // A limit that names no reset: the core reads the reset from the account's quota.
+  if (instructions.includes('[usage-limited-no-reset]')) {
+    const error = { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
     return;
   }
@@ -785,7 +804,8 @@ function handle(method: string, raw: unknown): unknown {
       };
     case 'account/read':
       log(`account/read refresh=${params['refreshToken'] === true}`);
-      return { account: existsSync(join(process.cwd(), 'fake-login.json')) ? { type: 'chatgpt', email: 'work@example.com', planType: 'plus' } : null, requiresOpenaiAuth: true };
+      // `CODEX_FAKE_LOGIN_EMAIL`: another login signed in to the same account folder.
+      return { account: existsSync(join(process.cwd(), 'fake-login.json')) ? { type: 'chatgpt', email: process.env['CODEX_FAKE_LOGIN_EMAIL'] ?? 'work@example.com', planType: 'plus' } : null, requiresOpenaiAuth: true };
     case 'account/login/start':
       log('account/login/start ' + params['type']);
       if (process.env['CODEX_FAKE_LOGIN_WAIT'] !== '1') setTimeout(() => {
@@ -801,14 +821,16 @@ function handle(method: string, raw: unknown): unknown {
       return slow > 0 ? new Promise((resolve) => setTimeout(() => resolve(page), slow)) : page;
     }
     case 'config/read': {
-      log(`config/read cwd=${textOf(params['cwd'])} noPlugins=${process.argv.includes('features.plugins=false') && process.argv.includes('features.apps=false')}`);
+      // A process launched under another model provider (a gateway's) says which.
+      log(`config/read cwd=${textOf(params['cwd'])} noPlugins=${process.argv.includes('features.plugins=false') && process.argv.includes('features.apps=false')}${providerOf() === 'openai' ? '' : ` provider=${providerOf()}`}`);
       if (process.env['CODEX_FAKE_CONFIG_READ_ERROR'] === '1') throw new Error('unknown method config/read');
       // `CODEX_FAKE_CONFIG_READ_HANG=1`: a Codex that never answers it.
       if (process.env['CODEX_FAKE_CONFIG_READ_HANG'] === '1') return new Promise(() => undefined);
       // `CODEX_FAKE_MCP=<json>`: the `mcp_servers` table of the effective config.
       // `CODEX_FAKE_GRACE=<ms>`: the user's own `mcp_optional_startup_grace_ms`; Codex answers null when unset.
+      // `CODEX_FAKE_CONFIG=<json>`: further keys of the effective config, `model`, `profile` and `profiles` as Codex names them; null and empty when unset.
       const grace = process.env['CODEX_FAKE_GRACE'];
-      return { config: { mcp_servers: JSON.parse(process.env['CODEX_FAKE_MCP'] ?? '{}'), mcp_optional_startup_grace_ms: grace === undefined ? null : Number(grace) }, origins: {}, layers: null };
+      return { config: { model: null, profile: null, profiles: {}, mcp_servers: JSON.parse(process.env['CODEX_FAKE_MCP'] ?? '{}'), mcp_optional_startup_grace_ms: grace === undefined ? null : Number(grace), ...JSON.parse(process.env['CODEX_FAKE_CONFIG'] ?? '{}') }, origins: {}, layers: null };
     }
     case 'thread/unarchive':
       log(`thread/unarchive ${textOf(params['threadId'])}`);
@@ -871,7 +893,8 @@ function handle(method: string, raw: unknown): unknown {
         if (process.env['CODEX_FAKE_ARCHIVED'] === '1' && !unarchived.has(threadId)) {
           throw new Error(`session ${threadId} is archived. Run \`codex unarchive ${threadId}\` to unarchive it.`);
         }
-        return { thread: threadRecord(), model: 'fake-codex', modelProvider: 'fake', serviceTier: null };
+        // `CODEX_FAKE_RESUMED_MODEL`: the model the resumed session keeps, which can differ from what config/read names.
+        return { thread: threadRecord(), model: process.env['CODEX_FAKE_RESUMED_MODEL'] ?? 'fake-codex', modelProvider: 'fake', serviceTier: null };
       };
       // `CODEX_FAKE_RESUME_USAGE=1`: Codex sends its kept token info again soon after the thread resumes, before any turn.
       if (process.env['CODEX_FAKE_RESUME_USAGE'] === '1') setTimeout(() => { if (keptUsage()) notify('thread/tokenUsage/updated', { threadId, tokenUsage: keptUsage() }); log('resume usage sent'); }, 20);
@@ -935,6 +958,8 @@ function handle(method: string, raw: unknown): unknown {
       const turnId = `codex-fake-turn-${turnCounter}`;
       activeTurns.add(turnId);
       log(`turn/start model=${textOf(params['model'])} effort=${textOf(params['effort'])}`);
+      // The login the turn spends, when a test signs another one in (`CODEX_FAKE_LOGIN_EMAIL`).
+      if (process.env['CODEX_FAKE_LOGIN_EMAIL']) log(`turn/login ${process.env['CODEX_FAKE_LOGIN_EMAIL']}`);
       log(JSON.stringify({ serviceTier: params['serviceTier'] }));
       for (const url of imageUrlsOf(params)) log(`image ${url}`);
       for (const skill of Array.isArray(params['input']) ? params['input'] : []) if (skill['type'] === 'skill') log(`skill ${skill['name']} ${skill['path']} text=${promptOf(params)}`);
@@ -947,8 +972,13 @@ function handle(method: string, raw: unknown): unknown {
       }
       // After the response is written, never before: a real server answers the
       // request and streams the turn afterwards.
+      // `CODEX_FAKE_LIMITED_MODEL`: the first turn sent on that model fails on a usage limit that names no reset.
+      const limitedModel = process.env['CODEX_FAKE_LIMITED_MODEL'];
+      const limitedNow = limitedModel !== undefined && params['model'] === limitedModel
+        && !readFileSync(process.env['CODEX_FAKE_LOG']!, 'utf8').includes(`limited model ${limitedModel}\n`);
+      if (limitedNow) log(`limited model ${limitedModel}`);
       setTimeout(() => {
-        void runTurn(turnId, promptOf(params)).finally(() => activeTurns.delete(turnId));
+        void runTurn(turnId, limitedNow ? `${promptOf(params)}\n[usage-limited-no-reset]` : promptOf(params)).finally(() => activeTurns.delete(turnId));
       }, 0);
       return { turn: turnRecord(turnId, 'inProgress') };
     }

@@ -9,7 +9,7 @@ import { ModelProbes } from './model-probes.ts';
 import type { Driver, SessionContext, TurnContext, TurnHandle } from './types.ts';
 import { noteWarmSession } from './driver-log.ts';
 import { ThreadSessions } from './thread-sessions.ts';
-export { readCodexQuota } from './codex/models.ts';
+export { readCodexOwnModel, readCodexQuota } from './codex/models.ts';
 
 const MINUTE_MS = 60_000;
 

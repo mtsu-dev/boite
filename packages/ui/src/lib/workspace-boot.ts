@@ -71,6 +71,14 @@ export function takePreview(workspace: Workspace, id: string): Machine | undefin
   return drawn;
 }
 
+/** Includes remembered previews while the workspace connects its machines. */
+export function visibleMachines(workspace: Workspace, fallback: Store): Machine[] {
+  const { machines, previews } = workspace;
+  const home = previews.some((m) => m.store === fallback) ? workspace.primary : fallback;
+  const listed = machines.length ? machines : [{ id: home.endpointUrl ?? 'local', label: strings.machines.local, store: home }];
+  return previews.length ? [...listed, ...previews.filter((m) => !listed.some((l) => l.id === m.id))] : listed;
+}
+
 /** Lets go of the drawn machines `add` will not take. One the owner went to gives the window back to the machine it opened on. */
 function dropPreviews(workspace: Workspace, keep: readonly Endpoint[] = []): void {
   const kept = new Set(keep.flatMap((endpoint) => endpointIdentity(endpoint)?.id ?? []));

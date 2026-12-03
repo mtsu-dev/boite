@@ -474,6 +474,39 @@ describe('journal', () => {
     journal = new Journal(join(dir, 'other.db'));
   });
 
+  // Before, a Stop lived in a `turn-user-stop:<id>` setting that settlement deleted, so a cleanup that failed after it could leave a record that continued the turn.
+  test('a Stop is a decision on its turn: moved from a schema 54 setting, kept by a stale write and a reopen, gone with the turn', () => {
+    const thread = { id: 'thr_test', projectId: null, title: 't', titleSource: 'prompt', providerId: 'echo', accountId: 'acc', model: null, effort: null, cwd: dir, branch: null, permissionMode: 'default', status: 'idle', unread: false, archived: false, pinned: false, sessionId: null, load: null, context: null, createdAt: 1, updatedAt: 1 } as const;
+    const queued: Turn = { id: 'trn_stopped', threadId: thread.id, status: 'queued', queuedAt: 1, startedAt: null, finishedAt: null, usage: null, error: null };
+    journal.putThread(thread);
+    journal.putTurn(queued);
+    journal.putTurn({ ...queued, id: 'trn_other' });
+    journal.setSetting('turn-user-stop:trn_stopped', true);
+    journal.setSetting('turn-user-stop:trn_removed', true);
+    journal.setSetting('turn-user-stop-result:trn_stopped', { sessionId: 'kept' });
+    if (journal.db.query("SELECT 1 FROM pragma_table_info('turns') WHERE name = 'stop_requested'").get()) journal.db.exec('ALTER TABLE turns DROP COLUMN stop_requested');
+    journal.db.exec('PRAGMA user_version = 54');
+
+    journal.close(); journal = new Journal(file);
+    expect(journal.schema).toEqual({ from: 54, to: SCHEMA_VERSION });
+    const decided = () => ({ stopped: journal.stopRequested('trn_stopped'), other: journal.stopRequested('trn_other') });
+    expect(decided()).toEqual({ stopped: true, other: false });
+    expect(journal.db.query("SELECT key FROM settings WHERE key GLOB 'turn-user-stop*'").all()).toEqual([{ key: 'turn-user-stop-result:trn_stopped' }]);
+    // A stale Turn object written after the Stop, as a late finish or a recut writes it, does not take it back.
+    journal.putTurn({ ...queued, status: 'running', startedAt: 2 });
+    expect(journal.getTurn('trn_stopped')).not.toHaveProperty('stopRequested');
+    expect(journal.requestStop('trn_other')).toBe(true);
+    journal.putTurn({ ...queued, id: 'trn_other', status: 'stopped', finishedAt: 3 });
+
+    journal.close(); journal = new Journal(file);
+    expect(journal.schema).toEqual({ from: SCHEMA_VERSION, to: SCHEMA_VERSION });
+    expect(decided()).toEqual({ stopped: true, other: true });
+    journal.deleteThreads([thread.id]);
+    expect(journal.requestStop('trn_stopped')).toBe(false);
+    journal.putTurn(queued);
+    expect(decided()).toEqual({ stopped: false, other: false });
+  });
+
   test('deleting threads clears every row they left, with foreign keys off', () => {
     const count = (sql: string) => (journal.db.query(sql).get() as { n: number }).n;
     const thread = { id: 'thr_gone', projectId: 'prj_gone', title: 't', titleSource: 'prompt', providerId: 'echo', accountId: 'acc', model: null, effort: null, speed: null, cwd: 'D:/x', branch: null, permissionMode: 'default', status: 'idle', unread: false, archived: false, pinned: false, sessionId: null, sessionGeneration: 0, selectionVersion: 0, load: null, context: null, createdAt: 1, updatedAt: 1 } as const;
