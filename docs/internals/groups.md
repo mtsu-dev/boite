@@ -677,12 +677,14 @@ the group of the member that carries it. Through a member, a reconnection the
 window tries on its own is refused under a marked admission too. At start the
 core a window opens on is vetted with the key it opens with, even when another
 window saved a later admission's key at that address, and a key another window
-stores while that vetting runs is vetted in turn before the window opens on it;
+stores while that vetting runs, or saves at the address a link names, is vetted
+in turn before the window opens on it;
 a refused key that another window replaced meanwhile leaves the replacement
 where it is. A link the owner refuses falls back on the stored core only when
 that is the core the start read, or a key no vetting holds back. A key saved
 without its group, reached through a member, is vetted against the roster of
-that member, and a mark of the member itself at that admission holds it back too.
+that member, and a mark of the member itself at that admission holds it back too,
+even when no roster answers.
 A window counts itself under the key its boot attached, though another window
 stores another at that address during the hello, and a pairing made by hand at
 start counts the machine as paired by hand.

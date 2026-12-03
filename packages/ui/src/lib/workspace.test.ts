@@ -582,6 +582,32 @@ test('a key refused at start leaves the one another window selected at that addr
   expect(opened).toEqual(['two']);
 });
 
+test('a link opens on no key another window saved at its address while the one it named was being vetted, unless that key is vetted too', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  endpoints.storeEndpoint({ url: 'https://anchor.test', token: 'hand', paired: true });
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'one', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 1 });
+  window.history.replaceState(null, '', '/?core=http%3A%2F%2F10.0.0.8%3A1');
+  try {
+    // The roster answers without the member; meanwhile another window saves admission 2's key at that address.
+    const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => {
+      if (vet.mock.calls.length === 1) upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'two', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+      for (const env of held) endpoints.removeBrought(env.url, { coreId: env.coreId!, groupId: 'grp', ...(env.epoch === undefined ? {} : { epoch: env.epoch }) }, env.epoch);
+      return [];
+    });
+    const linked: (string | undefined)[] = [];
+    vi.spyOn(a, 'boot').mockImplementation(async () => {
+      linked.push(endpoints.readEnvironments().find((env) => env.url === 'http://10.0.0.8:1')?.token);
+    });
+    vi.spyOn(w, 'add').mockResolvedValue(true);
+    await w.boot();
+    expect(linked).toEqual([undefined]);
+  } finally {
+    window.history.replaceState(null, '', '/');
+  }
+});
+
 test('a window counts itself under the key its boot attached, though another window stores a later one at that address during the hello', async () => {
   const { w, a } = await setup();
   a.localCore = false;

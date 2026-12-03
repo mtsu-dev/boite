@@ -116,7 +116,8 @@ export class GroupLinks {
       // One reached through a member and saved before entries kept their group is of the group its carrier answers for.
       const voices = answers.filter((answer, at): answer is Group => answer != null
         && (entry.groupId === undefined && through !== null ? withoutTrailingSlashes(anchors[at]!.url) === through.member : answer.id === entry.groupId));
-      if (voices.length === 0) return true;
+      // With nobody of the group answering, a mark this device already holds for that member at that admission still holds the key back.
+      if (voices.length === 0) return !isMemberDropped(entry.groupId, entry.coreId, entry.epoch ?? 0);
       // A machine reached through a member stands while the group lists it: the member, not the address, is what the key went through.
       const relayed = through !== null;
       // Through a member, the admission the key was for must not be marked at an address of its own: the member may dial that one.

@@ -1411,6 +1411,15 @@ describe('group links', () => {
     expect(await links.vet([legacy], [anchor])).toEqual([]);
   });
 
+  it('at start, holds back a key reached through a member for an admission marked for that member, though no roster answers', async () => {
+    const pc = 'f'.repeat(64);
+    const old = { url: groupRelayUrl('http://10.0.0.1:1', pc), label: 'PC', token: 'old', paired: true, coreId: pc, groupId: 'grp', epoch: 1 };
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [`member grp ${pc}`]: { at: Date.now(), epoch: 1 } }));
+    const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
+    const links = new GroupLinks(ws, { secure: () => false, ask: async () => undefined });
+    expect(await links.vet([old], [{ url: 'http://10.0.0.1:1', token: 'a-key' }])).toEqual([]);
+  });
+
   it('at start, holds back a key reached through a member for an admission another window marked for that member', async () => {
     const pc = 'f'.repeat(64);
     const anchor: Endpoint = { url: 'http://10.0.0.1:1', token: 'a-key' };
