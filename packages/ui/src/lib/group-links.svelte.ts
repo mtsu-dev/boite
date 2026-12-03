@@ -1,17 +1,12 @@
-import { untrack } from 'svelte';
 import { groupRelayUrl, parseGroupRelayUrl, withoutTrailingSlashes, type Group, type GroupCore } from '@boite/contracts';
 import { WsClient, type SocketFactory } from './client';
 import { browserSocket } from './ws-client-utils';
-import { askGroup, FAST_PROBE_MS, firstReachable, gainsRoute, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
-import { clearMemberDropped, DROPPED_HOLD_MS, DROPPED_STORAGE_KEY, droppedAt, isDropped, isMemberDropped, keepDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
+import { askGroup, FAST_PROBE_MS, firstReachable, firstRoute, gainsRoute, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
+import { clearMemberDropped, DROPPED_HOLD_MS, droppedAt, isDropped, isMemberDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
-import { onLinkRecovered, onNetworkChange } from './network-change';
-import { watchShellFocus } from './attention';
-import { desktopShell } from './shell-platform';
+import { watchGroupSignals } from './group-signals.svelte';
 import type { Machine, Workspace } from './workspace.svelte';
 
-/** Network signals come in bursts (every core, the browser): one retry at once, at most one more when the burst ends. */
-const NETWORK_SETTLE_MS = 1000;
 /** At start, how long a machine paired by hand is given to open a socket before a held key is used as it was left. */
 const VOUCH_WAIT_MS = 3000;
 
@@ -24,8 +19,11 @@ export type GroupLinkState =
   | 'insecure';
 
 export interface GroupLinkOptions {
-  /** The first address that accepts a socket, or null. Replaced in tests, which have no network. */
-  reach?: (addresses: string[]) => Promise<string | null>;
+  /**
+   * The first address that accepts a socket, or null. `signal` calls the probe off once another route won:
+   * its sockets close and it answers null. Replaced in tests, which have no network.
+   */
+  reach?: (addresses: string[], signal?: AbortSignal) => Promise<string | null>;
   /** Whether this page may only open secure sockets. */
   secure?: () => boolean;
   now?: () => number;
@@ -70,6 +68,8 @@ export class GroupLinks {
   /** Per core id, the pass that tries an unreached member again, while `start` runs. */
   #wakes = new Map<string, ReturnType<typeof setTimeout>>();
   #started = 0;
+  /** The attempts running now: their probes are called off once the last watcher stops. */
+  #races = new Set<AbortController>();
   /** Per core id, the routes the last pass saw it at (`urls`, kept while nobody answers): a change brings the wait back to a minute. */
   #routes = new Map<string, { key: string; groupId: string; urls: string[] }>();
   /** The admission each member's last attempt was for: its waits are that one's, and end with its drop, or once every machine of its group answering lists a later one (`GroupCore.epoch`). */
@@ -88,7 +88,7 @@ export class GroupLinks {
   #follow = new Map<string, Set<string> | undefined>();
   /** Attempts invalidated while their admission ended (`#forget`). */
   #gone = new Set<string>();
-  #reach: (addresses: string[]) => Promise<string | null>;
+  #reach: (addresses: string[], signal?: AbortSignal) => Promise<string | null>;
   #secure: () => boolean;
   #now: () => number;
   #patience: number;
@@ -112,19 +112,31 @@ export class GroupLinks {
     if (held.length === 0) return [];
     const answers = await Promise.all(anchors.map((anchor) => this.#ask(anchor, this.#patience).catch(() => undefined)));
     return held.filter((entry) => {
-      const voices = answers.filter((answer): answer is Group => answer != null && answer.id === entry.groupId);
-      if (voices.length === 0) return true;
+      const through = parseGroupRelayUrl(entry.url);
+      // One reached through a member and saved before entries kept their group is of the group its carrier answers for.
+      const voices = answers.filter((answer, at): answer is Group => answer != null
+        && (entry.groupId === undefined && through !== null ? withoutTrailingSlashes(anchors[at]!.url) === through.member : answer.id === entry.groupId));
       // A machine reached through a member stands while the group lists it: the member, not the address, is what the key went through.
-      const relayed = parseGroupRelayUrl(entry.url) !== null;
-      const stands = voices.every((voice) => {
+      const relayed = through !== null;
+      // With nobody of the group answering, a mark this device already holds for that member at that admission still holds the key back.
+      // Through a member, the admission the key was for must not be marked at an address of its own: the member may dial that one.
+      // A key saved with no admission may be for any: every mark holds it back.
+      const stands = voices.length === 0 ? !this.#memberMarked(entry.groupId, entry.coreId, entry.epoch ?? 0) : voices.every((voice) => {
         const core = voice.cores.find((listed) => listed.coreId === entry.coreId);
-        return core !== undefined && (relayed || usableAddresses(core.addresses, this.#secure()).includes(entry.url));
+        return core !== undefined && (relayed
+          ? core.addresses.every((address) => this.#open(address, entry.epoch ?? 0, voice.id))
+            && !this.#memberMarked(voice.id, core.coreId, entry.epoch ?? 0)
+          : usableAddresses(core.addresses, this.#secure()).includes(entry.url));
       });
       // Forgotten only while it is still the group's entry: the owner may have paired that machine by hand meanwhile.
       // No longer listed, the machine was dropped and its address is marked; listed elsewhere, it only moved.
       const delisted = voices.some((voice) => !voice.cores.some((listed) => listed.coreId === entry.coreId));
       if (!stands && entry.coreId !== undefined) {
-        removeBrought(entry.url, { coreId: entry.coreId, ...(entry.groupId === undefined ? {} : { groupId: entry.groupId }) }, delisted ? entry.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
+        removeBrought(entry.url, {
+          coreId: entry.coreId,
+          ...(entry.groupId === undefined ? {} : { groupId: entry.groupId }),
+          ...(entry.epoch === undefined ? {} : { epoch: entry.epoch })
+        }, delisted ? entry.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
       }
       return stands;
     });
@@ -188,10 +200,12 @@ export class GroupLinks {
       if (group === null) continue;
       if ((relay !== null && store.endpointUrl === relay.member) || group.cores.some((listed) => listed.coreId === coreId && coreId !== group.self)) groups.add(group.id);
     }
-    const refused = isDropped(machine.id, machine.epoch) || [...groups].some((groupId) => {
+    const refused = isDropped(machine.id, machine.epoch, machine.groupId) || [...groups].some((groupId) => {
       if (isMemberDropped(groupId, coreId, machine.epoch)) return true;
       const anchors = this.#anchors(groupId);
       if (anchors.length === 0) return false;
+      // Through a member, as in `reconcile`: an admission marked at an address of the member's own, as a roster lists it, is refused.
+      if (relay !== null && anchors.some((anchor) => anchor.store.group!.cores.some((listed) => listed.coreId === coreId && this.#marked(listed, groupId, machine.epoch ?? 0)))) return true;
       const routes = relay === null ? this.#allowed(coreId, groupId) : this.#relays(coreId, groupId, anchors);
       return !routes.includes(machine.id);
     });
@@ -250,124 +264,23 @@ export class GroupLinks {
     this.#cancelWake(coreId);
   }
 
-  /**
-   * Runs for the whole window: every roster change and every reconnect is looked at again. The minute's
-   * pass sleeps while the page is hidden; showing it again, or the network changing, retries at once.
-   */
+  /** Runs for the whole window, looking again on every signal of `watchGroupSignals`. */
   start(): () => void {
     this.#started++;
-    const timer = setInterval(() => { if (!document.hidden) void this.reconcile(); }, RETRY_MS);
-    // Restoring a window can report both focus and visibility: one return, whose members are woken once.
-    let shownAt = -Infinity, woken = new Set<string>(), away = false;
-    const returning = (): Set<string> => {
-      const now = this.#now();
-      if (now - shownAt >= NETWORK_SETTLE_MS) { shownAt = now; woken = new Set(); }
-      return woken;
-    };
-    const left = (): void => { away = true; shownAt = -Infinity; };
-    const shown = (): void => {
-      if (document.hidden) { left(); return; }
-      away = false;
-      this.#wakeAll(returning());
-      void this.reconcile();
-    };
-    // A desktop window can regain focus without ever becoming hidden. Only members being looked for are woken.
-    const focused = (): void => {
-      if (!away || document.hidden) return;
-      away = false;
-      const now = returning();
-      for (const coreId of [...this.#unreached.keys(), ...this.#probing]) this.#wakeOffline(coreId, 'follow', now);
-      void this.reconcile();
-    };
-    // The page's window also blurs when the focus moves into one of its iframes: the document keeps it then.
-    let blurring: ReturnType<typeof setTimeout> | undefined;
-    const blurred = (): void => {
-      clearTimeout(blurring);
-      blurring = setTimeout(() => { if (!document.hasFocus()) left(); }, 0);
-    };
-    const nativeFocus = desktopShell();
-    const stopFocus = nativeFocus ? watchShellFocus((active) => { if (active) focused(); else left(); }) : undefined;
-    // The network changed: whatever was out of reach is tried now, without the wait. `resume`: every machine of this window not connected tries again
-    // too. The browser's own 'online' already does that in App.svelte, so that one only retries the group.
-    let settling: ReturnType<typeof setTimeout> | null = null;
-    let queued: boolean | null = null;
-    const changed = (resume: boolean): void => {
-      if (settling !== null) {
-        queued = (queued ?? false) || resume;
-        return;
-      }
-      if (resume) this.workspace.resumeMachines();
-      this.retry();
-      settling = setTimeout(() => {
-        settling = null;
-        const again = queued;
-        queued = null;
-        if (again !== null) changed(again);
-      }, NETWORK_SETTLE_MS);
-    };
-    const online = (): void => changed(false);
-    const moved = (): void => changed(true);
-    const connection = (navigator as Navigator & { connection?: EventTarget }).connection;
-    const stopNetwork = onNetworkChange(moved);
-    // A machine back by itself at its first hello: the others are nudged as for a return (below), and nothing's wait is reset.
-    const stopRecovered = onLinkRecovered(() => this.workspace.resumeMachines());
-    // Each machine's count of returns as last seen. One ready again after it lost its link says the link
-    // is back: every other machine waiting out its backoff tries now (`WsClient.wake`), not at its next turn.
-    const seen = new WeakMap<object, number>();
-    const stop = $effect.root(() => {
-      $effect(() => {
-        let back = false;
-        // Read so the effect follows them: the list, each connection, each roster, a machine's word that it has none.
-        for (const machine of this.workspace.machines) {
-          void machine.store.connection;
-          const returns = machine.store.returns;
-          const last = seen.get(machine.store);
-          if (last !== undefined && returns > last) back = true;
-          seen.set(machine.store, returns);
-          void machine.store.group;
-          void machine.store.groupKnown;
-          void machine.store.ungrouped;
-        }
-        void this.workspace.settled;
-        untrack(() => {
-          if (back) this.workspace.resumeMachines();
-          void this.reconcile();
-        });
-      });
-    });
-    // Another window dropped a machine: this one lets it go too, without waiting for its own machines to say so.
-    // And what this window knew was dropped stays so, should that write have started from an older record.
-    const heard = (event: StorageEvent): void => {
-      if (event.key !== DROPPED_STORAGE_KEY) return;
-      keepDropped();
-      void this.reconcile();
-    };
-    keepDropped();
-    window.addEventListener('storage', heard);
-    window.addEventListener('online', online);
-    if (!nativeFocus) {
-      window.addEventListener('focus', focused);
-      window.addEventListener('blur', blurred);
-    }
-    connection?.addEventListener('change', moved);
-    document.addEventListener('visibilitychange', shown);
+    const stop = watchGroupSignals({
+      workspace: this.workspace,
+      now: () => this.#now(),
+      reconcile: () => void this.reconcile(),
+      retry: () => this.retry(),
+      wakeAll: (woken) => this.#wakeAll(woken),
+      wakeLooking: (woken) => { for (const coreId of [...this.#unreached.keys(), ...this.#probing]) this.#wakeOffline(coreId, 'follow', woken); }
+    }, RETRY_MS);
     return () => {
-      clearInterval(timer);
-      if (settling !== null) clearTimeout(settling);
-      window.removeEventListener('storage', heard);
-      window.removeEventListener('online', online);
-      window.removeEventListener('focus', focused);
-      window.removeEventListener('blur', blurred);
-      clearTimeout(blurring);
-      stopFocus?.();
-      connection?.removeEventListener('change', moved);
-      document.removeEventListener('visibilitychange', shown);
-      stopNetwork();
-      stopRecovered();
       stop();
       if (--this.#started === 0) {
         for (const wake of this.#wakes.values()) clearTimeout(wake);
         this.#wakes.clear();
+        for (const attempt of this.#races) attempt.abort();
       }
     };
   }
@@ -401,7 +314,7 @@ export class GroupLinks {
     // By its address or by what it is: the machine may be held here under another address than the one that was marked.
     for (const machine of [...this.workspace.machines]) {
       if (machine.coreId === undefined) continue;
-      if (!isDropped(machine.id, machine.epoch) && !isMemberDropped(machine.groupId, machine.coreId, machine.epoch)) continue;
+      if (!isDropped(machine.id, machine.epoch, machine.groupId) && !isMemberDropped(machine.groupId, machine.coreId, machine.epoch)) continue;
       // Under a mark that outlived its hold it goes all the same, but marks no address anew: that would hide the machine, should the group list it, for one more hold.
       await this.#drop(machine, machine.groupId === undefined || !this.#outlived(memberDroppedAt(machine.groupId, machine.coreId)));
     }
@@ -444,11 +357,30 @@ export class GroupLinks {
         }
         // An address the group dropped that machine at is not dialled on the word of a member still listing
         // the admission that was dropped: a later admission, the machine having come back, opens it again, as does that hold.
-        wanted.set(core.coreId, {
-          core, via,
-          addresses: this.#agreed(core.coreId, group.id, anchors).filter((address) => this.#open(address, core.epoch)),
-          relays: this.#relays(core.coreId, group.id, anchors),
+        const addresses = this.#agreed(core.coreId, group.id, anchors).filter((address) => this.#open(address, core.epoch, group.id));
+        // Held through a member, or anywhere else but an address still open, for an admission dropped at one of the addresses
+        // any roster of the group lists it at: it goes, its key was for that admission. One a later admission let in stays.
+        const listing = anchors.filter((machine) => machine.store.group?.id === group.id);
+        const views = listing.flatMap((machine) => machine.store.group!.cores.filter((listed) => listed.coreId === core.coreId));
+        for (const held of [...this.workspace.machines]) {
+          // One saved before entries kept their group is of its carrier's.
+          const heldGroup = held.groupId ?? GroupLinks.carrier(held, this.workspace.machines)?.store.group?.id;
+          if (held.coreId !== core.coreId || heldGroup !== group.id || addresses.includes(held.id)) continue;
+          if (views.some((view) => this.#marked(view, group.id, held.epoch ?? 0))) await this.#drop(held, false);
+        }
+        // A member whose roster lists an admission dropped at one of its addresses carries nothing new: the address it
+        // dials may be that very one. A route where an entry still sits stands, its admission having passed the line above.
+        const relays = this.#relays(core.coreId, group.id, anchors).filter((url) => {
+          const carrier = listing.find((machine) => groupRelayUrl(machine.store.endpointUrl ?? '', core.coreId) === url);
+          return (carrier !== undefined && !this.#stale(carrier, core.coreId))
+            || this.workspace.machines.some((held) => held.id === url && held.coreId === core.coreId);
         });
+        // Nothing left to try for an admission dropped that way: it is let go as a dropped machine is, with nothing shown, its probes still running or not.
+        if (addresses.length === 0 && relays.length === 0 && listing.some((machine) => this.#stale(machine, core.coreId))) {
+          delete this.states[core.coreId];
+          continue;
+        }
+        wanted.set(core.coreId, { core, via, groupId: group.id, addresses, relays });
       }
     }
 
@@ -474,7 +406,7 @@ export class GroupLinks {
         this.#failures.delete(coreId);
         if (gainsRoute(before, routes)) this.#wakeOffline(coreId, 'follow');
       }
-      this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id, urls: [...addresses, ...relays] });
+      this.#routes.set(coreId, { key: routes, groupId: want.groupId, urls: [...addresses, ...relays] });
       // Back in sight before its turn: the wake put to sleep while nobody spoke for it is set again, from the same attempt.
       const at = this.#attempts.get(coreId), since = this.#unreached.get(coreId);
       if (at !== undefined && (since !== undefined || this.#directMiss.has(coreId)) && !this.#wakes.has(coreId) && !this.#running.has(coreId) && !this.#due(coreId)) this.#wake(coreId, at, since ?? at);
@@ -537,7 +469,7 @@ export class GroupLinks {
     const admit = (): boolean => {
       const groupId = via.store.group?.id;
       // Check both the roster's admission and the saved key's admission before sending. A group key with no epoch is refused by any mark.
-      const marked = (epoch?: number): boolean => isDropped(machine.id, epoch) || isMemberDropped(groupId, core.coreId, epoch);
+      const marked = (epoch?: number): boolean => isDropped(machine.id, epoch, groupId) || isMemberDropped(groupId, core.coreId, epoch);
       if (groupId === undefined || !this.workspace.machines.includes(machine) || machine.id !== machine.store.endpointUrl
         || marked(core.epoch) || machine.coreId !== undefined && marked(machine.epoch) || this.#superseded(machine)) return false;
       // Nobody of that group answering for now: the routes its last pass heard (`#routes`) hold until one answers again.
@@ -577,9 +509,9 @@ export class GroupLinks {
     return at !== undefined && this.#now() - at >= DROPPED_HOLD_MS;
   }
 
-  /** Whether this address may be dialled for that admission: unmarked, or its mark ended now for having stood its hold. */
-  #open(address: string, epoch: number): boolean {
-    if (!isDropped(address, epoch)) return true;
+  /** Whether this address may be dialled for that admission, of `groupId` if given: unmarked, or its mark ended now for having stood its hold. */
+  #open(address: string, epoch: number, groupId?: string): boolean {
+    if (!isDropped(address, epoch, groupId)) return true;
     if (!this.#outlived(droppedAt(address))) return false;
     setDropped(address, null);
     return true;
@@ -625,6 +557,25 @@ export class GroupLinks {
     if (views.size !== 1 || views.has('')) return [];
     const through = listing.filter((machine) => machine.store.endpointUrl !== null && parseGroupRelayUrl(machine.store.endpointUrl) === null);
     return through.map((machine) => groupRelayUrl(machine.store.endpointUrl!, coreId));
+  }
+
+  /**
+   * Whether another window recorded the group dropping admission `epoch` of the member listed as `listed` at one of the addresses listed with
+   * it by this group, or by one not known: another group's admissions are not this one's. A route's own mark holds that route alone.
+   */
+  #marked(listed: GroupCore, groupId: string, epoch = listed.epoch): boolean {
+    return listed.addresses.some((address) => !this.#open(address, epoch, groupId));
+  }
+
+  /** Whether this machine lists the member at an admission dropped at one of its addresses, or for the member itself: a carrier that has not caught up. */
+  #stale(machine: Machine, coreId: string): boolean {
+    const group = machine.store.group, listed = group?.cores.find((core) => core.coreId === coreId);
+    return listed !== undefined && (this.#marked(listed, group!.id) || this.#memberMarked(group!.id, coreId, listed.epoch));
+  }
+
+  /** Whether the group dropped this admission of the member, in a mark that has not stood its hold. */
+  #memberMarked(groupId: string | undefined, coreId: string | undefined, epoch: number): boolean {
+    return isMemberDropped(groupId, coreId, epoch) && !this.#outlived(memberDroppedAt(groupId!, coreId!));
   }
 
   /**
@@ -731,7 +682,7 @@ export class GroupLinks {
     const anchors = this.#anchors(groupId), last = this.#routes.get(coreId);
     const routes = spent && anchors.length === 0 && last?.groupId === groupId ? last.urls : relayed ? this.#relays(coreId, groupId, anchors) : this.#allowed(coreId, groupId);
     if (!routes.includes(url)) return false;
-    if (isDropped(url, epoch) && !this.#outlived(droppedAt(url))) return false;
+    if (isDropped(url, epoch, groupId) && !this.#outlived(droppedAt(url))) return false;
     return !isMemberDropped(groupId, coreId, epoch) || this.#outlived(memberDroppedAt(groupId, coreId));
   }
 
@@ -763,7 +714,7 @@ export class GroupLinks {
     }, Math.max(0, at + offlineProbeDelay(at - since) - this.#now())));
   }
 
-  async #connect({ core, via: anchor, addresses, relays, upgrade }: Wanted & { upgrade?: Machine }): Promise<void> {
+  async #connect({ core, via: anchor, groupId: wantedIn, addresses, relays, upgrade }: Wanted & { upgrade?: Machine }): Promise<void> {
     const coreId = core.coreId;
     this.#running.add(coreId);
     const at = this.#now();
@@ -778,82 +729,129 @@ export class GroupLinks {
     let unreached = false;
     // Whether the member is now reached, or is another machine's to reach: the next attempt then waits only the minute.
     let settled = false;
+    // Called off once the attempt ends: the probe of its own addresses that kept running behind a relay route.
+    const held = new AbortController();
+    this.#races.add(held);
     // Looked for, unless a relay already carries it: what an offline wake may follow while no route answered yet.
     if (!carried) this.#probing.add(coreId);
+    /**
+     * Takes the member at `url`, through the member at `relay` when that is set. False when this route failed and
+     * another one may not: the member that carried the probe could not reach the machine, say, or the key or the ticket was refused.
+     */
+    // Who issues a ticket for its own address: the member that vouched while it answers for the group and lists the machine, else another that does.
+    const issuerOf = (ready = this.#anchors(wantedIn).filter((machine) => machine.store.group!.cores.some((listed) => listed.coreId === coreId))): Machine => (ready.includes(anchor) ? anchor : ready[0] ?? anchor);
+    const take = async (url: string, relay: string | null): Promise<boolean> => {
+      try {
+        // The ticket comes from the member that carries the client; for its own address, from the one that vouched or, quiet since, another of the group that lists it.
+        const via = relay === null ? issuerOf() : this.workspace.machines.find((machine) => groupRelayUrl(machine.store.endpointUrl ?? '', coreId) === relay) ?? anchor;
+        const client = via.store.client;
+        const groupId = via.store.group?.id;
+        if (client === null || groupId === undefined) return false;
+        // The admission is the one the member that issues the ticket lists when the route is taken, a fallback after a relay included:
+        // its ticket is for that one, and the entry keeps it.
+        const listed = (): GroupCore | undefined => via.store.group?.cores.find((entry) => entry.coreId === coreId);
+        const admitted = listed() ?? core;
+        // Its waits and its end are that admission's now: another roster catching up to it ends nothing.
+        this.#admitted.set(coreId, { groupId, epoch: admitted.epoch });
+        // The rosters may have changed while the address was tried, or another window heard the group drop this admission. Through a member,
+        // that member must still list it at the same admission, and not at one dropped at the member's own addresses (`#marked`).
+        const stillOpen = (spent = false): boolean => {
+          const now = listed();
+          return this.#stillOpen(url, relay !== null, admitted, groupId, spent)
+            && (relay === null || (now === undefined ? spent && !this.#marked(admitted, groupId) : now.epoch === admitted.epoch && !this.#marked(now, groupId)));
+        };
+        if (!stillOpen()) {
+          moved = true;
+          return true;
+        }
+        const sitting = this.workspace.machines.find((machine) => machine.id === withoutTrailingSlashes(url));
+        // Once the machine is in at `url`, the way it was held by goes, unless that was this very address.
+        const letGo = async (): Promise<void> => {
+          if (upgrade !== undefined && upgrade.id !== withoutTrailingSlashes(url) && this.workspace.machines.includes(upgrade)) await this.#drop(upgrade, false);
+        };
+        const signedVia = signsFor(via.id) !== undefined;
+        // A device of the group signs its own way in: no ticket, nothing a member hands over. The machine
+        // already at that address is taken over when it holds no key of its own there, the page's own core
+        // waiting to be paired included; one this device holds a key for stays as it is.
+        // So does a device that saved this very machine under its key at a route that led nowhere, whatever opened the machine that vouches.
+        if (signedVia || (upgrade !== undefined && signsFor(upgrade.id) === coreId)) {
+          if (sitting !== undefined && sitting.coreId !== coreId && this.#holdsKey(sitting) && signsFor(sitting.id) !== coreId) {
+            state = null;
+            settled = true;
+            return true;
+          }
+          // Written where the key is read back: an older admission's mark on that address would hide it.
+          setDropped(url, null);
+          if (await this.workspace.add({ url, token: '', signs: coreId }, core.name, true)) {
+            state = null;
+            settled = true;
+            await letGo();
+            return true;
+          }
+          // Its key opens nothing now and the one that vouches was paired another way: it can still ask for a ticket, if still allowed.
+          if (signedVia) return false;
+          if (!stillOpen()) {
+            moved = true;
+            return true;
+          }
+        }
+        // A machine paired by hand already sits at that address: it is that machine's to reach, with the key it has.
+        if (sitting !== undefined && sitting.coreId !== coreId) {
+          state = null;
+          settled = true;
+          return true;
+        }
+        // Asked for last: a ticket is good for a minute and for one socket. It names this address, and the member refuses one
+        // made for an address it no longer gives. Through a member, it names an address the member chooses to reach the machine at.
+        const { ticket } = await client.call('group.ticket', relay === null ? { coreId, url } : { coreId });
+        // Asked again now that the ticket is here, then just before its hello and as the key comes back (`open`): refused there, it is reached where it stands now.
+        if (!stillOpen()) {
+          moved = true;
+          return true;
+        }
+        let open = true;
+        if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: admitted.epoch }, core.name, true, (spent) => (open = stillOpen(spent)))) {
+          state = null;
+          settled = true;
+          // A direct route found for a machine a member carried: the carried one goes once the direct one is in, never before.
+          await letGo();
+          return true;
+        }
+        if (open) return false;
+        moved = true;
+        return true;
+      } catch {
+        // The machine that vouches went away, or the member refused: the next pass asks again.
+        return false;
+      }
+    };
     try {
-      // Directly when an address answers, else through the first member that does.
-      const direct = addresses.length === 0 ? null : await this.#reach(addresses);
-      const relay = direct !== null || relays.length === 0 ? null : await this.#reach(relays);
-      const url = direct ?? relay;
+      // Directly when an address answers in time, else through the first member that does, whichever answers first.
+      const route = await firstRoute(this.#reach, addresses, relays, held.signal);
       this.#probing.delete(coreId);
       // It answered: that was the retry asked for while it waited. What follows is a ticket, with its own wait.
-      if (url !== null) {
+      if (route !== null) {
         this.#again.delete(coreId);
         this.#follow.delete(coreId);
         this.#fresh.delete(coreId);
       }
-      if (url === null) {
+      if (route === null) {
         if (addresses.length === 0 && relays.length === 0) {
           if (!carried) state = 'insecure';
         } else unreached = true;
         return;
       }
-      // The ticket comes from the member that carries the client, which is one of the anchors.
-      const via = relay === null ? anchor : this.workspace.machines.find((machine) => groupRelayUrl(machine.store.endpointUrl ?? '', coreId) === relay) ?? anchor;
-      const client = via.store.client;
-      const groupId = via.store.group?.id;
-      if (client === null || groupId === undefined) return;
-      // The rosters may have changed while the address was tried, or another window heard the group drop this admission.
-      if (!this.#stillOpen(url, relay !== null, core, groupId)) { moved = true; return; }
-      const sitting = this.workspace.machines.find((machine) => machine.id === withoutTrailingSlashes(url));
-      // Once the machine is in at `url`, the way it was held by goes, unless that was this very address.
-      const letGo = async (): Promise<void> => {
-        if (upgrade !== undefined && upgrade.id !== withoutTrailingSlashes(url) && this.workspace.machines.includes(upgrade)) await this.#drop(upgrade, false);
-      };
-      const signedVia = signsFor(via.id) !== undefined;
-      // A device of the group signs its own way in: no ticket, nothing a member hands over. The machine
-      // already at that address is taken over when it holds no key of its own there, the page's own core
-      // waiting to be paired included; one this device holds a key for stays as it is.
-      // So does a device that saved this very machine under its key at a route that led nowhere, whatever opened the machine that vouches.
-      if (signedVia || (upgrade !== undefined && signsFor(upgrade.id) === coreId)) {
-        if (sitting !== undefined && sitting.coreId !== coreId && this.#holdsKey(sitting) && signsFor(sitting.id) !== coreId) {
-          state = null;
-          settled = true;
-          return;
-        }
-        // Written where the key is read back: an older admission's mark on that address would hide it.
-        setDropped(url, null);
-        if (await this.workspace.add({ url, token: '', signs: coreId }, core.name, true)) {
-          state = null;
-          settled = true;
-          await letGo();
-          return;
-        }
-        // Its key opens nothing now and the one that vouches was paired another way: it can still ask for a ticket, if still allowed.
-        if (signedVia) return;
-        if (!this.#stillOpen(url, relay !== null, core, groupId)) { moved = true; return; }
-      }
-      // A machine paired by hand already sits at that address: it is that machine's to reach, with the key it has.
-      if (sitting !== undefined && sitting.coreId !== coreId) {
-        state = null;
-        settled = true;
-        return;
-      }
-      // Asked for last: a ticket is good for a minute and for one socket. It names this address, and the member refuses one
-      // made for an address it no longer gives. Through a member, it names an address the member chooses to reach the machine at.
-      const { ticket } = await client.call('group.ticket', relay === null ? { coreId, url } : { coreId });
-      // Asked again now that the ticket is here, then just before its hello and as the key comes back (`open`): refused there, it is reached where it stands now.
-      if (!this.#stillOpen(url, relay !== null, core, groupId)) { moved = true; return; }
-      let open = true;
-      if (await this.workspace.add({ url, token: '', ticket, coreId, groupId, epoch: core.epoch }, core.name, true, (spent) => (open = this.#stillOpen(url, relay !== null, core, groupId, spent)))) {
-        state = null;
-        settled = true;
-        // A direct route found for a machine a member carried: the carried one goes once the direct one is in, never before.
-        await letGo();
-      } else if (!open) moved = true;
-    } catch {
-      // The machine that vouches went away, or the member refused: the next pass asks again.
+      // Refused there on a second look (`moved`), a relay leaves its own addresses running while the group lists the member at an admission still open there.
+      const took = await take(route.url, route.relayed ? route.url : null), group = issuerOf().store.group, listed = group?.cores.find((entry) => entry.coreId === coreId);
+      const stands = group != null && listed !== undefined && !this.#memberMarked(group.id, coreId, listed.epoch)
+        && this.#allowed(coreId, group.id).some((address) => addresses.includes(address) && this.#open(address, listed.epoch, group.id));
+      if (took && (settled || route.direct === undefined || !stands)) return;
+      // The member that carried the probe could not take the client there: its own addresses, should one answer, get their turn.
+      const direct = route.direct === undefined ? null : await route.direct;
+      if (direct !== null) { moved = false; await take(direct, null); }
     } finally {
+      held.abort();
+      this.#races.delete(held);
       this.#forgetIfAdmissionEnded(coreId);
       this.#running.delete(coreId);
       this.#probing.delete(coreId);
@@ -880,7 +878,8 @@ export class GroupLinks {
       }
       if (settled) this.#failures.delete(coreId);
       else if (!moved && !unreached) this.#failures.set(coreId, Math.min((this.#failures.get(coreId) ?? 0) + 1, 16));
-      if (state === null) delete this.states[coreId];
+      // A member left with no route while this ran, a mark another window wrote say, is shown as nothing, as a dropped one is.
+      if (state === null || !this.#routes.has(coreId)) delete this.states[coreId];
       else this.states[coreId] = state;
       // The addresses changed under the attempt: the member is reached where they stand now, without
       // the minute's wait. Once a minute at most, or rosters made to flip would have tickets asked for without end.

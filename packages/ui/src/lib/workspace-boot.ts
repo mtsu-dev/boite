@@ -99,8 +99,10 @@ export function primaryMachine(workspace: Workspace, selected: Endpoint | null, 
   // A machine the group brought stays one when it is the machine this window opens on. When its saved entry
   // went during the boot, its key refused, what the entry said before still holds: the group may drop it.
   // With no entry at all, the core the window was stored on says it itself.
-  const brought = remembered.find(e => e.url === store.endpointUrl) ?? before.find(e => e.url === store.endpointUrl)
-    ?? (selected?.url === store.endpointUrl ? selected : undefined);
+  // An entry there with another key, another window's for a later admission say, is not this connection's: the key it opened on says.
+  const own = selected?.url === store.endpointUrl ? selected : undefined;
+  const listed = remembered.find(e => e.url === store.endpointUrl) ?? before.find(e => e.url === store.endpointUrl);
+  const brought = own?.coreId !== undefined && listed !== undefined && listed.token !== own.token ? own : listed ?? own;
   const saved = remembered.find(e => e.url === selected?.url);
   const machine: Machine = {
     id: store.endpointUrl ?? 'local',
@@ -180,6 +182,42 @@ export function byHand(): StoredEnvironment | undefined {
  * it back, and the window opens on a machine paired by hand or on the
  * shell's own core.
  */
+/** A core stored with a key the group brought, as an entry of the list: its marks travel with that key. */
+function entryOf(endpoint: Endpoint & { coreId: string }, label = ''): StoredEnvironment {
+  return {
+    url: endpoint.url, label, token: endpoint.token, paired: true, coreId: endpoint.coreId,
+    ...(endpoint.groupId === undefined ? {} : { groupId: endpoint.groupId }),
+    ...(endpoint.epoch === undefined ? {} : { epoch: endpoint.epoch })
+  };
+}
+
+/**
+ * Another window may store another core, or save another key at the address a link names, while this one waits on
+ * the vetting: the key the window opens on is one vetted, or none. A held-back key found there meanwhile is vetted in
+ * turn (refused, the vetting lets it go), and a stored core refused opens the window elsewhere. The keys that stood, or
+ * null when the boot was superseded meanwhile.
+ */
+async function vetSwapped(workspace: Workspace, vetted: StoredEnvironment[], lifecycle: BootLifecycle): Promise<StoredEnvironment[] | null> {
+  const stood: StoredEnvironment[] = [];
+  const same = (a: StoredEnvironment, b: { url: string; token: string } | null | undefined): boolean => a.url === b?.url && a.token === b.token;
+  for (;;) {
+    const stored = readStoredEndpoint(), linked = linkedCore();
+    const found = [
+      ...(stored?.coreId === undefined ? [] : [entryOf({ ...stored, coreId: stored.coreId })]),
+      ...readEnvironments().filter((e) => e.url === linked)
+    ];
+    const fresh = found.filter((e, at) => holdsBack(e) && !vetted.some((v) => same(v, e)) && found.findIndex((f) => same(f, e)) === at);
+    if (fresh.length === 0) return stood;
+    const cleared = await vet(workspace, [...readEnvironments().filter((e) => e.coreId === undefined), ...fresh]).catch(() => [] as StoredEnvironment[]);
+    if (!lifecycle.current()) return null;
+    stood.push(...cleared.filter((e) => fresh.some((f) => same(f, e))));
+    // Refused, the stored core goes, unless another window selected another meanwhile: that one is looked at next.
+    const opened = fresh.find((e) => same(e, stored)), now = readStoredEndpoint();
+    if (opened !== undefined && !cleared.some((e) => same(e, opened)) && (now === null || same(opened, now))) openElsewhere();
+    vetted = [...vetted, ...fresh];
+  }
+}
+
 function openElsewhere(): void {
   clearStoredEndpoint();
   const next = byHand();
@@ -202,17 +240,25 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   // link names: it waits for the answer, and on a refusal that key is sent nowhere.
   // Both count: a link the owner declines falls back on the stored core.
   const kept = readStoredEndpoint();
-  // The stored core counts as an entry even when the list no longer has one for it: its marks travel with it.
-  const saved = kept?.coreId !== undefined && !readEnvironments().some((e) => e.url === kept.url)
-    ? [...readEnvironments(), { url: kept.url, label: '', token: kept.token, paired: true, coreId: kept.coreId, ...(kept.groupId === undefined ? {} : { groupId: kept.groupId }) }]
-    : readEnvironments();
+  // The stored core counts as an entry when the list has none for it, or one with another key, another window's for a later
+  // admission say: its marks travel with the key the window opens on, and that is the key vetted for it.
+  const listed = readEnvironments(), entry = listed.find((e) => e.url === kept?.url);
+  const saved = kept?.coreId !== undefined && entry?.token !== kept.token ? [...listed, entryOf({ ...kept, coreId: kept.coreId }, entry?.label)] : listed;
   const stored = kept?.url;
   const gated = [linkedCore(), stored].filter((url): url is string => typeof url === 'string' && saved.some((e) => e.url === url && holdsBack(e)));
   const vetting = vet(workspace, saved).catch(() => [] as StoredEnvironment[]);
+  // Keys another window put there during the wait, vetted after it, that stood.
+  let swapped: StoredEnvironment[] = [];
   if (gated.length > 0) {
     const cleared = await vetting;
     if (!lifecycle.current()) return;
-    if (stored !== undefined && gated.includes(stored) && !cleared.some((e) => e.url === stored)) openElsewhere();
+    // Refused, the key goes, unless another window selected another meanwhile: that one is vetted in turn below. Only that key itself:
+    // a key paired by hand where another window saved the group's is not the group's to vet.
+    const now = readStoredEndpoint(), own = (e: StoredEnvironment): boolean => e.url === stored && e.token === kept?.token;
+    if (stored !== undefined && gated.includes(stored) && saved.some((e) => own(e) && holdsBack(e)) && !cleared.some(own) && (now === null || (now.url === stored && now.token === kept?.token))) openElsewhere();
+    const more = await vetSwapped(workspace, saved.filter(holdsBack), lifecycle);
+    if (more === null) return;
+    swapped = more;
   }
   const selected = readStoredEndpoint();
   // The other machines it connects next are drawn from this device's copies meanwhile. A key held back is not
@@ -232,7 +278,9 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   // A thread the owner picked on another machine's copy meanwhile keeps the window there.
   if (!workspace.previews.some((m) => m.store === workspace.active)) workspace.active = store;
   // Read after the boot: a pairing link it opened on has just made this machine one paired by hand.
-  workspace.machines = [primaryMachine(workspace, selected, readEnvironments(), saved)];
+  // The key its boot attached, a pairing made by hand there included: not what another window stored meanwhile.
+  const opened = store.attached;
+  workspace.machines = [primaryMachine(workspace, opened?.url === store.endpointUrl ? opened : selected, readEnvironments(), saved)];
   // Ends the wait at once when the machine answered, or when no other could be shown.
   lifecycle.standIn();
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).get('fake') === '1') {
@@ -251,15 +299,21 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
     if (connected) lifecycle.standIn();
     return connected;
   };
-  if (!store.localCore && primaryEndpoint?.url === store.endpointUrl && opens(primaryEndpoint)) {
+  // A key another window saved at that address for a later admission stays: the one the window opened on is the earlier.
+  const later = readEnvironments().find((e) => e.url === primaryEndpoint?.url && e.token !== primaryEndpoint.token);
+  const superseded = later?.coreId !== undefined && later.epoch !== undefined && later.epoch > (primaryEndpoint?.epoch ?? Number.NEGATIVE_INFINITY);
+  if (!store.localCore && primaryEndpoint?.url === store.endpointUrl && opens(primaryEndpoint) && !superseded) {
     // An entry that went during the boot comes back as what it was: a machine the group brought is not made
     // the owner's by being written again. One still there says what it is itself, a pairing by hand included.
-    const was = readEnvironments().some((e) => e.url === primaryEndpoint.url) ? undefined : saved.find((e) => e.url === primaryEndpoint.url);
+    // The start may have read two keys there, the list's and the one the window opened on: the admission is that key's.
+    const was = readEnvironments().some((e) => e.url === primaryEndpoint.url) ? undefined
+      : saved.find((e) => e.url === primaryEndpoint.url && e.token === primaryEndpoint.token) ?? saved.find((e) => e.url === primaryEndpoint.url);
     upsertEnvironment({
       ...primaryEndpoint, paired: primaryEndpoint.paired ?? false, label: workspace.machines[0]!.label,
       ...(typedName(workspace.machines[0]!, readEnvironments().find((e) => e.url === primaryEndpoint.url) ?? was) ? { named: true as const } : {}),
       ...(was?.coreId === undefined ? {} : { coreId: was.coreId }),
-      ...(was?.groupId === undefined ? {} : { groupId: was.groupId })
+      ...(was?.groupId === undefined ? {} : { groupId: was.groupId }),
+      ...(was?.coreId === undefined || was.epoch === undefined ? {} : { epoch: was.epoch })
     });
   }
   const others = readEnvironments().filter((e) => e.url !== store.endpointUrl);
@@ -269,9 +323,14 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   await Promise.all([
     ...others.filter((e) => !holdsBack(e)).map((e) => workspace.add(e, e.label).then(shown)),
     // A key held back is sent once the machines paired by hand had their say, and only where it still stands.
-    vetting.then((cleared) => Promise.all(others
-      .filter((e) => holdsBack(e) && cleared.some((kept) => kept.url === e.url) && lifecycle.current())
-      .map((e) => workspace.add(e, e.label).then(shown)))),
+    // One another window renewed after the start read the list is vetted in turn: it is sent only where it stands.
+    vetting.then(async (cleared) => {
+      const same = (a: StoredEnvironment, b: StoredEnvironment): boolean => a.url === b.url && a.token === b.token;
+      const held = others.filter(holdsBack), renewed = held.filter((e) => !saved.some((s) => same(s, e)) && !swapped.some((s) => same(s, e)));
+      const later = renewed.length === 0 ? [] : await vet(workspace, [...readEnvironments().filter((e) => e.coreId === undefined), ...renewed]).catch(() => [] as StoredEnvironment[]);
+      const stood = [...cleared, ...swapped, ...later];
+      return Promise.all(held.filter((e) => stood.some((kept) => same(kept, e)) && lifecycle.current()).map((e) => workspace.add(e, e.label).then(shown)));
+    }),
     ...(ahead ? [booting.then(() => lifecycle.primaryAnswered())] : [])
   ]);
   if (!lifecycle.current()) return;

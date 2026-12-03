@@ -483,16 +483,283 @@ test('a stored core the group brought is still one when the list has no entry le
   a.localCore = false;
   a.endpointUrl = 'http://10.0.0.8:1';
   // Another window dropped the saved entry; this key, from an earlier ticket, stayed as the core the window opens on.
-  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'earlier', paired: true, coreId: 'c', groupId: 'grp' });
+  // The list is written first: a list never written would be seeded from that core, admission and all.
   upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'earlier', paired: true, coreId: 'c', groupId: 'grp', epoch: 2 });
   const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
   vi.spyOn(a, 'boot').mockResolvedValue();
   vi.spyOn(w, 'add').mockResolvedValue(true);
   await w.boot();
   // Asked about before its key is sent, and listed as the group's, so the group can drop it.
-  expect(vet.mock.calls[0]![0].map((env) => [env.url, env.coreId])).toEqual([['http://10.0.0.8:1', 'c']]);
-  expect(w.machines[0]).toMatchObject({ id: 'http://10.0.0.8:1', coreId: 'c', groupId: 'grp' });
-  expect(endpoints.readEnvironments().find((env) => env.url === 'http://10.0.0.8:1')).toMatchObject({ coreId: 'c', groupId: 'grp' });
+  // With the admission it was given for: a mark of that admission holds it back, one of an earlier admission does not.
+  expect(vet.mock.calls[0]![0].map((env) => [env.url, env.coreId, env.epoch])).toEqual([['http://10.0.0.8:1', 'c', 2]]);
+  expect(w.machines[0]).toMatchObject({ id: 'http://10.0.0.8:1', coreId: 'c', groupId: 'grp', epoch: 2 });
+  expect(endpoints.readEnvironments().find((env) => env.url === 'http://10.0.0.8:1')).toMatchObject({ coreId: 'c', groupId: 'grp', epoch: 2 });
+});
+
+test('the stored core is vetted with the key the window opens on, not a later one another window saved at its address', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  // Another window saved the key of the machine's second admission where this window opens on the first's.
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'later', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'earlier', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+  // The group dropped the first admission: its key stands no more, the second's does.
+  const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held.filter((env) => env.epoch !== 1));
+  const opened: (string | undefined)[] = [];
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    const endpoint = endpoints.readStoredEndpoint();
+    opened.push(endpoint?.token);
+    a.endpointUrl = endpoint?.url ?? null;
+  });
+  const added = vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect(vet.mock.calls[0]![0].map((env) => [env.url, env.token, env.epoch])).toContainEqual(['http://10.0.0.8:1', 'earlier', 1]);
+  expect(opened).toEqual(['hand']);
+  // The later key still stands, and goes where it was saved.
+  expect(added.mock.calls.map(([endpoint]) => endpoint.token)).toContain('later');
+});
+
+test('the window opens on no key another window stored while the one it read was being vetted, unless that key is vetted too', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'kept', paired: true, coreId: 'c', groupId: 'grp', epoch: 2 });
+  // While the key it read is vetted, another window stores the key of an admission the group dropped.
+  const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => {
+    if (vet.mock.calls.length === 1) endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'dropped', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+    return held.filter((env) => env.epoch !== 1);
+  });
+  const opened: (string | undefined)[] = [];
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    const endpoint = endpoints.readStoredEndpoint();
+    opened.push(endpoint?.token);
+    a.endpointUrl = endpoint?.url ?? null;
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect(opened).toEqual(['hand']);
+});
+
+test('a link opens its machine and still connects the stored core another window renewed while the start vetted it', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'kept', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+  window.history.replaceState(null, '', '/?core=https%3A%2F%2Fanchor.test');
+  try {
+    // While the stored core is vetted, another window renews its key and selects it; the second look vets that one too.
+    const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => {
+      if (vet.mock.calls.length === 1) {
+        const renewed = { url: 'http://10.0.0.8:1', token: 'renewed', paired: true, coreId: 'c', groupId: 'grp', epoch: 2 };
+        upsertEnvironment({ ...renewed, label: 'PC' });
+        endpoints.storeEndpoint(renewed);
+      }
+      return held;
+    });
+    vi.spyOn(a, 'boot').mockImplementation(async () => {
+      a.endpointUrl = 'https://anchor.test';
+    });
+    const added = vi.spyOn(w, 'add').mockResolvedValue(true);
+    await w.boot();
+    expect(added.mock.calls.map(([endpoint]) => endpoint.token)).toContain('renewed');
+  } finally {
+    window.history.replaceState(null, '', '/');
+  }
+});
+
+test('a machine whose key another window renewed during the start is connected once that key is vetted too', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  endpoints.storeEndpoint({ url: 'https://anchor.test', token: 'hand', paired: true });
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'old', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 1 });
+  const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => {
+    if (vet.mock.calls.length === 1) upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'new', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+    return held;
+  });
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    a.endpointUrl = 'https://anchor.test';
+  });
+  const added = vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect([added.mock.calls.map(([endpoint]) => endpoint.token), vet.mock.calls.at(-1)![0].map((env) => env.token)]).toEqual([['new'], ['new']]);
+});
+
+test('a window opened on an earlier key than the one saved at its address keeps both where they are, each under its own admission', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'later', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'earlier', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+  // No machine paired by hand answers: every key stands.
+  vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    a.endpointUrl = endpoints.readStoredEndpoint()?.url ?? null;
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  const saved = endpoints.readEnvironments().find((env) => env.url === 'http://10.0.0.8:1');
+  expect([w.machines[0]?.epoch, saved?.token, saved?.epoch]).toEqual([1, 'later', 2]);
+});
+
+test('a key refused at start leaves the one another window selected at that address meanwhile, vetted in turn', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'one', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+  // While admission 1's key is vetted, another window saves and selects admission 2's at that address.
+  const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => {
+    if (vet.mock.calls.length === 1) {
+      upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'two', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+      endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'two', paired: true, coreId: 'c', groupId: 'grp', epoch: 2 });
+    }
+    return held.filter((env) => env.epoch !== 1);
+  });
+  const opened: (string | undefined)[] = [];
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    const endpoint = endpoints.readStoredEndpoint();
+    opened.push(endpoint?.token);
+    a.endpointUrl = endpoint?.url ?? null;
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect(opened).toEqual(['two']);
+});
+
+test('a link opens on no key another window saved at its address while the one it named was being vetted, unless that key is vetted too', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  endpoints.storeEndpoint({ url: 'https://anchor.test', token: 'hand', paired: true });
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'one', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 1 });
+  window.history.replaceState(null, '', '/?core=http%3A%2F%2F10.0.0.8%3A1');
+  try {
+    // The roster answers without the member; meanwhile another window saves admission 2's key at that address.
+    const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => {
+      if (vet.mock.calls.length === 1) upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'two', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+      for (const env of held) endpoints.removeBrought(env.url, { coreId: env.coreId!, groupId: 'grp', ...(env.epoch === undefined ? {} : { epoch: env.epoch }) }, env.epoch);
+      return [];
+    });
+    const linked: (string | undefined)[] = [];
+    vi.spyOn(a, 'boot').mockImplementation(async () => {
+      linked.push(endpoints.readEnvironments().find((env) => env.url === 'http://10.0.0.8:1')?.token);
+    });
+    vi.spyOn(w, 'add').mockResolvedValue(true);
+    await w.boot();
+    expect(linked).toEqual([undefined]);
+  } finally {
+    window.history.replaceState(null, '', '/');
+  }
+});
+
+test('a window counts itself under the key its boot attached, though another window stores a later one at that address during the hello', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  const first = { url: 'http://10.0.0.8:1', token: 'one', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 };
+  upsertEnvironment({ ...first, label: 'PC' });
+  endpoints.storeEndpoint(first);
+  vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
+  let attached = null as endpoints.Endpoint | null;
+  vi.spyOn(a, 'attached', 'get').mockImplementation(() => attached);
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    attached = endpoints.readStoredEndpoint();
+    a.endpointUrl = attached?.url ?? null;
+    // While its hello on key one is out, another window saves and selects admission 2's key there.
+    upsertEnvironment({ ...first, token: 'two', epoch: 2, label: 'PC' });
+    endpoints.storeEndpoint({ ...first, token: 'two', epoch: 2 });
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect([attached?.token, w.machines[0]?.epoch]).toEqual(['one', 1]);
+});
+
+test('a window that pairs by hand at start with the group machine it was stored on counts that machine as paired by hand', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'group', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 1 });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'group', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+  vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
+  // The start follows a link with a grant for that address, which the owner accepts.
+  vi.spyOn(a, 'attached', 'get').mockReturnValue({ url: 'http://10.0.0.8:1', token: '', grant: 'g' });
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    endpoints.rememberSession({ url: 'http://10.0.0.8:1', token: '', grant: 'g' }, 'by-hand');
+    endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'by-hand', paired: true });
+    a.endpointUrl = 'http://10.0.0.8:1';
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect([w.machines[0]?.coreId, w.machines[0]?.epoch]).toEqual([undefined, undefined]);
+});
+
+test('the stored core paired by hand stays when the group\'s key another window saved at its address passes the vetting', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  // A ticket another window asked for saved the group's key there, after the owner opened that machine with a key of their own.
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'group', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 1 });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'own', paired: true });
+  vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
+  const opened: (string | undefined)[] = [];
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    const endpoint = endpoints.readStoredEndpoint();
+    opened.push(endpoint?.token);
+    a.endpointUrl = endpoint?.url ?? null;
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  // Only the key the window opens on, refused, sends it elsewhere: that one was not the group's to vet.
+  expect(opened).toEqual(['own']);
+});
+
+test('an entry that went during the start comes back under the admission of the key the window opened on', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  // The list has the key of the machine's second admission where this window opens on the first's.
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'later', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'earlier', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+  vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    a.endpointUrl = endpoints.readStoredEndpoint()?.url ?? null;
+    // Another window let go of the entry meanwhile.
+    endpoints.removeEnvironment('http://10.0.0.8:1');
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect(endpoints.readEnvironments().find((env) => env.url === 'http://10.0.0.8:1')).toMatchObject({ token: 'earlier', epoch: 1 });
+});
+
+test('a machine the group brings again under a later admission is held under that admission', async () => {
+  const { w } = await setup();
+  const pc = 'f'.repeat(64);
+  const url = `http://10.0.0.1:1/group/relay/${pc}`;
+  // Still listed from its first admission, its connection lost: the group's new ticket reaches it at the same route.
+  const held = new Store();
+  held.connection = 'closed';
+  w.machines = [...w.machines, { id: url, label: 'PC', store: held, coreId: pc, groupId: 'grp', epoch: 1 }];
+  // Read while it connects: a mark of the first admission heard then must let the new socket be too.
+  const during: (number | undefined)[] = [];
+  let answers = true;
+  let spends = false;
+  vi.spyOn(Store.prototype, 'connectEndpoint').mockImplementation(async function (this: Store, _endpoint, _primary, accept?: (spent: boolean) => boolean) {
+    during.push(w.machines.find((machine) => machine.id === url)?.epoch);
+    if (spends) accept?.(true);
+    this.connection = answers ? 'ready' : 'closed';
+  });
+  expect(await w.add({ url, token: '', ticket: 't', coreId: pc, groupId: 'grp', epoch: 2 }, 'PC', true)).toBe(true);
+  // A mark of the first admission then lets it be.
+  expect(w.machines.find((machine) => machine.id === url)).toMatchObject({ coreId: pc, groupId: 'grp', epoch: 2 });
+  // A ticket of a third that does not get in leaves the entry under the admission of the key it still holds.
+  held.connection = 'closed';
+  answers = false;
+  expect(await w.add({ url, token: '', ticket: 't3', coreId: pc, groupId: 'grp', epoch: 3 }, 'PC', true)).toBe(false);
+  expect([during, w.machines.find((machine) => machine.id === url)?.epoch]).toEqual([[2, 3], 2]);
+  // A fourth whose hello took the key, its socket closing before it is ready, stays under the admission of the key it now holds.
+  spends = true;
+  expect(await w.add({ url, token: '', ticket: 't4', coreId: pc, groupId: 'grp', epoch: 4 }, 'PC', true)).toBe(false);
+  expect(w.machines.find((machine) => machine.id === url)?.epoch).toBe(4);
 });
 
 test('a window whose machine the group dropped falls back on a machine paired by hand, never on the address it dropped', async () => {

@@ -486,11 +486,20 @@ export class Workspace {
     const machine = existing ?? this.machines.find((m) => m.store === target)!;
     // The primary pairing must survive reload before draft hydration finishes.
     // A ticket's key taken over an entry, by this socket or a retry after add answered: the entry says the admission it is of, as the group reads it.
+    let keyTaken = false;
     const accept = endpoint.ticket === undefined ? acceptTicketSession : (spent: boolean): boolean => {
       const taken = acceptTicketSession?.(spent) ?? true;
+      if (taken && spent) keyTaken = true;
       if (taken && spent && existing && endpoint.epoch !== undefined) Object.assign(existing, { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch });
       return taken;
     };
+    // Taken over by a ticket of the group, its old key's client closed above: held under the admission the ticket is for while it
+    // connects, or a mark of the one it replaces would let the new socket go. Put back if its hello took no key: the key saved is the old one.
+    const was = existing && endpoint.ticket !== undefined && endpoint.coreId !== undefined ? { groupId: existing.groupId, epoch: existing.epoch } : undefined;
+    if (existing && was) {
+      if (endpoint.groupId !== undefined) existing.groupId = endpoint.groupId;
+      if (endpoint.epoch !== undefined) existing.epoch = endpoint.epoch;
+    }
     const connecting = target.connectEndpoint({ ...endpoint, url: id }, target === store, ...(accept === undefined ? [] : [accept]));
     const client = target.client;
     await connecting;
@@ -504,6 +513,10 @@ export class Workspace {
       return false;
     }
     if (target.connection !== 'ready') {
+      if (existing && was && !keyTaken && existing.epoch === endpoint.epoch) {
+        if (was.groupId === undefined) delete existing.groupId; else existing.groupId = was.groupId;
+        if (was.epoch === undefined) delete existing.epoch; else existing.epoch = was.epoch;
+      }
       // A machine only tried leaves nothing to retry with, a spent ticket or a device key it refused: the group links try again.
       // Kept, it would sit in the list as Offline with its client retrying that address for good.
       if (quiet && !existing) {
@@ -632,7 +645,7 @@ export class Workspace {
     machine.store.detach();
     this.machines = this.machines.filter((m) => m !== machine);
     if (machine.store.localCore || machine.coreId === undefined) removeEnvironment(id, undefined, { purgeSnapshots: !machine.store.localCore });
-    else removeBrought(id, { coreId: machine.coreId, ...(machine.groupId === undefined ? {} : { groupId: machine.groupId }) }, dropped ? machine.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
+    else removeBrought(id, { coreId: machine.coreId, groupId: machine.groupId, epoch: machine.epoch }, dropped ? machine.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
     if (this.active === machine.store) await this.select(store);
   }
 
@@ -648,7 +661,7 @@ export class Workspace {
     const next = byHand();
     if (next && next.url !== id) await store.switchEnvironment(next.url);
     const was = this.machines.find((m) => m.store === store);
-    const brought = was?.coreId === undefined ? undefined : { coreId: was.coreId, ...(was.groupId === undefined ? {} : { groupId: was.groupId }) };
+    const brought = was?.coreId === undefined ? undefined : { coreId: was.coreId, groupId: was.groupId, epoch: was.epoch };
     await store.forgetEnvironment(id, brought, dropped ? was?.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
     // Nothing to fall back on: the window shows a machine paired by hand that is still connected, if there is one.
     const other = store.connection === 'ready' ? undefined : this.machines.find((m) => m.store !== store && m.coreId === undefined && m.store.connection === 'ready');

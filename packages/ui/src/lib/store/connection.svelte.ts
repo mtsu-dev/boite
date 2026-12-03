@@ -49,6 +49,8 @@ export class Connection {
   principal = $state<Principal | null>(null);
   /** The address of the core this UI talks to; null on the fake client. */
   endpointUrl = $state<string | null>(null);
+  /** The endpoint last attached, with the key and the group's marks it was opened with: what a window counts itself under, whatever another window stores meanwhile. */
+  attached: Endpoint | null = null;
   /** This UI holds the key a pairing link became, not a token read off the machine. */
   paired = $state(false);
   /** This app needs its own pairing, distinct from a temporary network outage. */
@@ -263,6 +265,7 @@ export class Connection {
 
   attachEndpoint(endpoint: Endpoint, rememberActive = true, startupThread?: ThreadId | null, acceptTicketSession?: (spent: boolean) => boolean): void {
     const url = endpoint.url;
+    this.attached = endpoint;
     const repairing = this.pairingRequired && this.endpointUrl === url;
     this.ctx.store.machineId = endpoint.local ? 'local' : url;
     const paired = endpoint.paired === true || endpoint.grant !== undefined || endpoint.ticket !== undefined;
@@ -637,7 +640,7 @@ export class Connection {
    * `brought` is the machine of a group it was: its entry goes only while it
    * is still that one, not once it was paired by hand.
    */
-  async forgetEnvironment(url: string, brought?: { coreId: string; groupId?: string }, dropped?: number): Promise<void> {
+  async forgetEnvironment(url: string, brought?: { coreId: string; groupId?: string | undefined; epoch?: number | undefined }, dropped?: number): Promise<void> {
     this.environments = brought === undefined ? removeEnvironment(url) : removeBrought(url, brought, dropped);
     if (this.endpointUrl === url) await this.ctx.store.useLocalCore(url);
   }

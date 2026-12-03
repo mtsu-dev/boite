@@ -133,7 +133,9 @@ describe('group links', () => {
     expect(links.states).toEqual({ b: 'connecting' });
     await settle();
     // The name is not tried over plain HTTP: only the addresses written as numbers.
-    expect(reach).toHaveBeenCalledWith(['http://100.64.0.2:1', 'http://192.168.1.20:1']);
+    expect(reach).toHaveBeenCalledWith(['http://100.64.0.2:1', 'http://192.168.1.20:1'], expect.any(AbortSignal));
+    // It answered at once: no member was asked to carry it.
+    expect(reach).toHaveBeenCalledTimes(1);
     // The ticket is asked for the address that answered, and is good nowhere else.
     expect(storeOf(a).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: 'http://192.168.1.20:1' });
     expect(added).toEqual([{ endpoint: { url: 'http://192.168.1.20:1', token: '', ticket: 'ticket-for-http://10.0.0.1:1', coreId: 'b', groupId: 'grp', epoch: 1 }, label: 'B', quiet: true }]);
@@ -144,14 +146,14 @@ describe('group links', () => {
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
     const { workspace: ws, added } = workspace([a]);
     let now = 1_000_000;
-    const reach = vi.fn(async () => null);
+    const reach = vi.fn(async (_addresses: string[]) => null);
     const links = new GroupLinks(ws, { reach, secure: () => false, now: () => now });
     await links.reconcile();
     await settle();
     expect(links.states).toEqual({ b: 'unreachable' });
     expect(storeOf(a).client!.call).not.toHaveBeenCalled();
     // Its own addresses first, then through the machine this client was paired with.
-    expect(reach.mock.calls).toEqual([[['http://100.64.0.2:1', 'http://192.168.1.20:1']], [['http://10.0.0.1:1/group/relay/b']]]);
+    expect(reach.mock.calls.map(([addresses]) => addresses)).toEqual([['http://100.64.0.2:1', 'http://192.168.1.20:1'], ['http://10.0.0.1:1/group/relay/b']]);
     await links.reconcile();
     await settle();
     expect(reach).toHaveBeenCalledTimes(2);
@@ -224,7 +226,7 @@ describe('group links', () => {
     storeOf(a).group = group('a', [members[0]!, core('b', ['http://100.64.0.9:1'])]);
     await pass(46);
     expect(tried.at(-1)).toBe(46);
-    expect(reach).toHaveBeenLastCalledWith(['http://100.64.0.9:1']);
+    expect(reach).toHaveBeenLastCalledWith(['http://100.64.0.9:1'], expect.any(AbortSignal));
   });
 
   it('sleeps while the page is hidden, and tries again at once when it is shown or the network comes back', async () => {
@@ -531,7 +533,7 @@ describe('group links', () => {
     await settle();
     expect(wake).toHaveBeenCalledTimes(1);
     expect(removed).toEqual([b.id]);
-    expect(reach).toHaveBeenNthCalledWith(1, ['https://b.example']);
+    expect(reach).toHaveBeenNthCalledWith(1, ['https://b.example'], expect.any(AbortSignal));
   });
 
   it.each((['waking it', 'reconnecting it, closed'] as const).flatMap((how) => ([
@@ -1313,7 +1315,7 @@ describe('group links', () => {
     await links.reconcile();
     await settle();
     // Nothing of its own is dialled from a secure page; every hand-paired machine that lists it may carry it.
-    expect(reach.mock.calls).toEqual([[['https://other.example/group/relay/pc', `${page}/group/relay/pc`]]]);
+    expect(reach.mock.calls.map(([addresses]) => addresses)).toEqual([['https://other.example/group/relay/pc', `${page}/group/relay/pc`]]);
     expect(storeOf(served).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'pc' });
     expect(storeOf(other).client!.call).not.toHaveBeenCalled();
     expect(added).toEqual([{ endpoint: { url: `${page}/group/relay/pc`, token: '', ticket: `ticket-for-${page}`, coreId: 'pc', groupId: 'grp', epoch: 1 }, label: 'PC', quiet: true }]);
@@ -1353,7 +1355,7 @@ describe('group links', () => {
     await links.reconcile();
     await settle();
     // Its own addresses are tried, none answers: the carried machine stays as it is.
-    expect(reach.mock.calls).toEqual([[['http://100.64.0.2:1', 'http://192.168.1.20:1']]]);
+    expect(reach.mock.calls.map(([addresses]) => addresses)).toEqual([['http://100.64.0.2:1', 'http://192.168.1.20:1']]);
     expect(removed).toEqual([]);
     expect(added).toEqual([]);
     // Not again within the minute.
@@ -1397,6 +1399,782 @@ describe('group links', () => {
     const dropped = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!]) });
     expect(await dropped.vet([relayed], [anchor])).toEqual([]);
   });
+
+  it('at start, holds back a key reached through a member, saved with no group, once its admission is marked at the member\'s own address', async () => {
+    const pc = 'f'.repeat(64);
+    const anchor: Endpoint = { url: 'http://10.0.0.1:1', token: 'a-key' };
+    // Saved before entries kept their group: the member that carries it says which group it is of.
+    const legacy = { url: groupRelayUrl('http://10.0.0.1:1', pc), label: 'PC', token: 'legacy', paired: true, coreId: pc, epoch: 1 };
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ 'http://pc.tail:1': { at: Date.now(), epoch: 1 } }));
+    const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
+    const links = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!, core(pc, ['http://pc.tail:1'])]) });
+    expect(await links.vet([legacy], [anchor])).toEqual([]);
+  });
+
+  it('at start, holds back a key reached through a member for an admission marked for that member, though no roster answers', async () => {
+    const pc = 'f'.repeat(64);
+    const old = { url: groupRelayUrl('http://10.0.0.1:1', pc), label: 'PC', token: 'old', paired: true, coreId: pc, groupId: 'grp', epoch: 1 };
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [`member grp ${pc}`]: { at: Date.now(), epoch: 1 } }));
+    const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
+    const links = new GroupLinks(ws, { secure: () => false, ask: async () => undefined });
+    localStorage.setItem(ENVIRONMENTS_STORAGE_KEY, JSON.stringify([old]));
+    expect(await links.vet([old], [{ url: 'http://10.0.0.1:1', token: 'a-key' }])).toEqual([]);
+    // Refused, it is let go: a link naming that address does not read it again.
+    expect(readEnvironments().filter((env) => env.url === old.url)).toEqual([]);
+  });
+
+  it('at start, holds back a key reached through a member for an admission another window marked for that member', async () => {
+    const pc = 'f'.repeat(64);
+    const anchor: Endpoint = { url: 'http://10.0.0.1:1', token: 'a-key' };
+    const old = { url: groupRelayUrl('http://10.0.0.1:1', pc), label: 'PC', token: 'old', paired: true, coreId: pc, groupId: 'grp', epoch: 1 };
+    // Marked from another route; the carrier still lists that admission.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [`member grp ${pc}`]: { at: Date.now(), epoch: 1 } }));
+    const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
+    const links = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!, core(pc, ['http://pc.tail:1'])]) });
+    expect(await links.vet([old], [anchor])).toEqual([]);
+  });
+});
+
+type Probe = readonly [ms: number | null, answer: string | null];
+
+/**
+ * A `reach` whose member's own addresses and relay routes answer `answer` after `ms` (never for null), each unless
+ * it is called off first. `plan` may be changed between attempts.
+ */
+function racing(plan: { direct: Probe; relay: Probe }) {
+  const kindOf = (addresses: string[]) => (addresses[0]!.includes('/group/relay/') ? 'relay' : 'direct');
+  const calledOff: string[] = [];
+  const reach = vi.fn((addresses: string[], signal?: AbortSignal) => new Promise<string | null>((resolve) => {
+    const kind = kindOf(addresses);
+    const [ms, answer] = plan[kind];
+    const off = (): void => {
+      clearTimeout(timer);
+      calledOff.push(kind);
+      resolve(null);
+    };
+    const timer = ms === null ? undefined : setTimeout(() => {
+      signal?.removeEventListener('abort', off);
+      // An address it was not given does not answer: a probe reaches only what it dials.
+      resolve(answer !== null && addresses.includes(answer) ? answer : null);
+    }, ms);
+    signal?.addEventListener('abort', off, { once: true });
+  }));
+  return { reach, calledOff, started: () => reach.mock.calls.map(([addresses]) => kindOf(addresses)) };
+}
+
+/** A member whose own addresses do not answer at once, raced against the members that carry it. */
+describe('a member whose own addresses are slow to answer', () => {
+  const RELAY = 'http://10.0.0.1:1/group/relay/b';
+  const DIRECT = 'http://100.64.0.2:1';
+
+  async function race<T>(body: () => Promise<T>): Promise<T> {
+    vi.useFakeTimers();
+    try {
+      return await body();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('is tried through the members that carry it 1.2 s after its own addresses, and the first route that answers takes it', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws, added } = workspace([a]);
+    // Its own addresses are blackholed: no answer, no refusal, until the 4 s probe gives up.
+    const { reach, started, calledOff } = racing({ direct: [4000, null], relay: [50, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1199);
+    expect(started()).toEqual(['direct']);
+    expect(links.states).toEqual({ b: 'connecting' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(started()).toEqual(['direct', 'relay']);
+    // Carried 1.25 s in, not after the 4 s its own addresses take to give up; their probe is called off.
+    await vi.advanceTimersByTimeAsync(50);
+    expect(calledOff).toEqual(['direct']);
+    expect(storeOf(a).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+    expect(links.states).toEqual({});
+  }));
+
+  it('carried after that race, it still moves to its own address once one answers', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { stub, workspace: ws, added, removed } = workspace([a]);
+    const plan = { direct: [null, null] as Probe, relay: [50, RELAY] as Probe };
+    const { reach, started } = racing(plan);
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+    // The key the ticket became is kept, and the machine it opens is in, carried.
+    localStorage.setItem(ENVIRONMENTS_STORAGE_KEY, JSON.stringify([{ url: RELAY, label: 'B', token: 'key', paired: true, coreId: 'b', groupId: 'grp' }]));
+    stub.machines.push(machine(RELAY, { group: group('b', members) }, { coreId: 'b' }));
+    // Its own address comes back: within the minute nothing is tried, then that address alone, with no relay probe.
+    plan.direct = [20, DIRECT];
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started()).toEqual(['direct', 'relay']);
+    await vi.advanceTimersByTimeAsync(58_750);
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(started()).toEqual(['direct', 'relay', 'direct']);
+    expect(storeOf(a).client!.call).toHaveBeenLastCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY, DIRECT]);
+    expect(removed).toEqual([RELAY]);
+  }));
+
+  it('takes its own address when that answers late, while the carrying members are still tried, and spends nothing on them', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws, added } = workspace([a]);
+    const { reach, started, calledOff } = racing({ direct: [1500, DIRECT], relay: [1000, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(started()).toEqual(['direct', 'relay']);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(calledOff).toEqual(['relay']);
+    expect(storeOf(a).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b', url: DIRECT });
+    // The carrying member would have answered at 2.2 s: it was called off, and nothing more is spent.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(storeOf(a).client!.call).toHaveBeenCalledTimes(1);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([DIRECT]);
+  }));
+
+  it('goes to its own address when the member that answered the probe cannot take the client there', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { stub, workspace: ws, added } = workspace([a]);
+    // The carrier accepts the probe's socket, then answers the hello Unavailable: it cannot reach the member.
+    stub.add.mockImplementation(async (endpoint: Endpoint) => {
+      added.push({ endpoint, label: 'B', quiet: true });
+      return endpoint.url !== RELAY;
+    });
+    const { reach, calledOff } = racing({ direct: [1500, DIRECT], relay: [50, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+    // Its own addresses kept their probe: the one that answers is taken, with a ticket of its own.
+    await vi.advanceTimersByTimeAsync(250);
+    expect(storeOf(a).client!.call.mock.calls).toEqual([['group.ticket', { coreId: 'b' }], ['group.ticket', { coreId: 'b', url: DIRECT }]]);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY, DIRECT]);
+    expect(links.states).toEqual({});
+    expect(calledOff).toEqual([]);
+
+    // With none of its own answering either, the attempt ends once their probe gives up, having spent the relay's ticket alone.
+    const c = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { stub: none, workspace: other } = workspace([c]);
+    none.add.mockResolvedValue(false);
+    const quiet = racing({ direct: [4000, null], relay: [50, RELAY] });
+    const failing = new GroupLinks(other, { reach: quiet.reach, secure: () => false, now: () => Date.now() });
+    await failing.reconcile();
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(failing.states).toEqual({ b: 'connecting' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(failing.states).toEqual({ b: 'unreachable' });
+    expect(storeOf(c).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
+    expect(none.add).toHaveBeenCalledTimes(1);
+  }));
+
+  it.each([
+    ['the member', 'member grp b'],
+    ['the address its own probe found', DIRECT]
+  ])('asks no ticket for its own address once another window heard the group drop %s during the relayed hello', (_name, target) => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { stub, workspace: ws, added } = workspace([a]);
+    // While the carrier fails to reach the member, another window writes the group's drop.
+    stub.add.mockImplementation(async (endpoint: Endpoint) => {
+      added.push({ endpoint, label: 'B', quiet: true });
+      if (endpoint.url === RELAY) localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [target]: { at: Date.now(), epoch: 1 } }));
+      return endpoint.url !== RELAY;
+    });
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(storeOf(a).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+    // Nor does a later attempt ask a member to carry it: the drop is of that admission, whatever address the carrier dials.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(storeOf(a).client!.call).toHaveBeenCalledOnce();
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+  }));
+
+  it('is carried by no member while another window holds its admission dropped at its own address, and shows nothing, until the group admits it again', () => race(async () => {
+    // That window held the machine at its own address alone, with no group saved beside it: the address is all it marked.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT])]) });
+    // A member was carrying it here: that link goes too.
+    const carried = machine(RELAY, { group: group('b', members) }, { coreId: 'b' });
+    const { stub, workspace: ws, added } = workspace([a, carried]);
+    const { reach, started } = racing({ direct: [null, null], relay: [50, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(stub.remove.mock.calls).toEqual([[RELAY, false]]);
+    expect(started()).toEqual([]);
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+    expect(added).toEqual([]);
+    expect(links.states).toEqual({});
+    // Admitted again, the old mark holds nothing back: its own address, then the member that carries it.
+    storeOf(a).group = group('a', [members[0]!, core('b', [DIRECT], 2)]);
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(started()).toEqual(['direct', 'relay']);
+    expect(storeOf(a).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
+    expect(added.map((entry) => entry.endpoint)).toEqual([{ url: RELAY, token: '', ticket: 'ticket-for-http://10.0.0.1:1', coreId: 'b', groupId: 'grp', epoch: 2 }]);
+  }));
+
+  it('shows nothing once a mark another window wrote at its own address leaves it no route while its probes run', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT])]) });
+    const { workspace: ws, added } = workspace([a]);
+    const { reach, started } = racing({ direct: [300, null], relay: [1500, null] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(links.states).toEqual({ b: 'connecting' });
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    await links.reconcile();
+    // Shown as nothing at once, not as connecting until its probes give up.
+    expect(links.states).toEqual({});
+    await vi.advanceTimersByTimeAsync(3000);
+    // The probes under way ran out, spending nothing, and the machine is not shown as one out of reach.
+    expect(started()).toEqual(['direct', 'relay']);
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+    expect(added).toEqual([]);
+    expect(links.states).toEqual({});
+  }));
+
+  it.each([
+    ['its own address answers at 1.5 s', 1500, null, 'http://100.64.0.2:1', 1500],
+    ['the carrying member answers at 1.25 s', null, 50, RELAY, 1250]
+  ])('with its real probes, closes every socket it no longer needs once %s, having sent nothing on any', (_name, directIn, relayIn, taken, at) => race(async () => {
+    const sockets: { url: string; sent: number; closed: boolean }[] = [];
+    vi.stubGlobal('WebSocket', class {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      readonly probe: { url: string; sent: number; closed: boolean };
+      constructor(url: string) {
+        this.probe = { url, sent: 0, closed: false };
+        sockets.push(this.probe);
+        const opensIn = url.includes('/group/relay/') ? relayIn : url.includes('100.64.0.2') ? directIn : null;
+        if (opensIn !== null) setTimeout(() => { if (!this.probe.closed) this.onopen?.(); }, opensIn);
+      }
+      send(): void { this.probe.sent++; }
+      close(): void { this.probe.closed = true; }
+    });
+    try {
+      const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+      const { workspace: ws, added } = workspace([a]);
+      const links = new GroupLinks(ws, { secure: () => false, now: () => Date.now() });
+      await links.reconcile();
+      await vi.advanceTimersByTimeAsync(at);
+      expect(added.map((entry) => entry.endpoint.url)).toEqual([taken]);
+      expect(sockets.some((socket) => socket.url.startsWith('ws://10.0.0.1:1/group/relay/b'))).toBe(true);
+      // Taken well before the 4 s probe ends: the probes that lost, or ran behind the one taken, are closed now.
+      expect(sockets.filter((socket) => !socket.closed || socket.sent > 0)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }));
+
+  it('keeps waiting on its own addresses when the carrying members fail, and is unreachable only once every route did', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws, added } = workspace([a]);
+    const plan = { direct: [3000, DIRECT] as Probe, relay: [100, null] as Probe };
+    const { reach, started } = racing(plan);
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(started()).toEqual(['direct', 'relay']);
+    expect(links.states).toEqual({ b: 'connecting' });
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1700);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([DIRECT]);
+
+    // Nothing answers at all: no ticket, and the member is unreachable once the last route gave up.
+    const c = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: other, added: none } = workspace([c]);
+    plan.direct = [4000, null];
+    const quiet = new GroupLinks(other, { reach, secure: () => false, now: () => Date.now() });
+    await quiet.reconcile();
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(quiet.states).toEqual({ b: 'connecting' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(quiet.states).toEqual({ b: 'unreachable' });
+    expect(storeOf(c).client!.call).not.toHaveBeenCalled();
+    expect(none).toEqual([]);
+  }));
+
+  it('is tried through the carrying members at once when its own addresses fail before the head start', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { workspace: ws, added } = workspace([a]);
+    const { reach, started } = racing({ direct: [100, null], relay: [50, RELAY] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(started()).toEqual(['direct', 'relay']);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([RELAY]);
+  }));
+
+  it('keeps a route a later admission opened, while a roster lagging behind it holds the older one dropped at its own address', async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    const own = [DIRECT, 'http://192.168.1.20:1'];
+    // a has not heard of the return; c lists the admission the carried route was made for.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', own, 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', own, 2), core('c', ['http://10.0.0.7:1'])]) });
+    const carried = { ...machine(RELAY, { group: group('b', members) }, { coreId: 'b' }), epoch: 2 };
+    const { stub, workspace: ws } = workspace([a, c, carried]);
+    await new GroupLinks(ws, { reach: async () => null, secure: () => false }).reconcile();
+    await settle();
+    expect(stub.remove).not.toHaveBeenCalled();
+    expect(stub.machines).toContain(carried);
+  });
+
+  it('lets go of a key a member carried for an admission dropped at an address only that member lists, whichever roster comes first', async () => {
+    // Another window held the machine at its name and heard the group drop this admission there.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ 'http://b.tail:1': { at: Date.now(), epoch: 1 } }));
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    // a comes first and lists the machine without that name; c, which carries it, with it. A member never dials a name, so both
+    // agree on where it would carry the key, and a's roster names no address that was marked.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', ['http://100.64.0.9:1'], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', ['http://b.tail:1', 'http://100.64.0.9:1'], 1), core('c', ['http://10.0.0.7:1'])]) });
+    const carried = machine(through, { group: group('b', members) }, { coreId: 'b' });
+    const { workspace: ws, removed } = workspace([a, c, carried]);
+    await new GroupLinks(ws, { reach: async () => null, secure: () => false }).reconcile();
+    await settle();
+    expect(removed).toEqual([through]);
+  });
+
+  it('dials no member whose roster lists an admission already marked for that member', () => race(async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ 'member grp b': { at: Date.now(), epoch: 1 } }));
+    // a has not caught up and lists the admission the group dropped; c lists the one let in since.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', [DIRECT], 2), core('c', ['http://10.0.0.7:1'])]) });
+    const { reach } = racing({ direct: [null, null], relay: [null, null] });
+    await new GroupLinks(workspace([a, c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(reach.mock.calls.flatMap(([addresses]) => addresses).filter((url) => url.includes('/group/relay/'))).toEqual(['http://10.0.0.7:1/group/relay/b']);
+  }));
+
+  it('carries on when the member whose roster it reads leaves the group while a key it carried is let go', async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    const pc = 'f'.repeat(64), through = groupRelayUrl('http://10.0.0.1:1', pc);
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core(pc, [DIRECT], 1)]) });
+    const carried = machine(through, { group: group(pc, members) }, { coreId: pc });
+    const { stub, workspace: ws, removed } = workspace([a, carried]);
+    stub.remove.mockImplementation(async (id: string) => {
+      removed.push(id);
+      stub.machines = stub.machines.filter((entry) => entry.id !== id);
+      storeOf(a).group = null;
+    });
+    await expect(new GroupLinks(ws, { reach: async () => null, secure: () => false }).reconcile()).resolves.toBeUndefined();
+    expect(removed).toEqual([through]);
+  });
+
+  it('wakes no route through a member for an admission dropped at the member\'s own address', () => {
+    // A real core id: a relay address names the machine by its 64-character fingerprint.
+    const pc = 'f'.repeat(64), through = groupRelayUrl('http://10.0.0.1:1', pc);
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core(pc, [DIRECT], 1)]) });
+    const carried = machine(through, { group: group(pc, members) }, { coreId: pc });
+    const links = new GroupLinks(workspace([a, carried]).workspace, { reach: async () => null, secure: () => false });
+    expect(links.mayWake(carried)).toBe(true);
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    expect(links.mayWake(carried)).toBe(false);
+  });
+
+  it('lets go of a key carried with no group saved, once its admission is marked at the member\'s own address', async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    const pc = 'f'.repeat(64), through = groupRelayUrl('http://10.0.0.1:1', pc);
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core(pc, [DIRECT], 1)]) });
+    // Saved before entries kept their group: its carrier says which group it is of.
+    const { groupId: _none, ...carried } = machine(through, { group: group(pc, members) }, { coreId: pc });
+    const { workspace: ws, removed } = workspace([a, carried]);
+    await new GroupLinks(ws, { reach: async () => null, secure: () => false }).reconcile();
+    await settle();
+    expect(removed).toEqual([through]);
+  });
+
+  it('takes no carried key for an admission marked at the member\'s own address once the carrier\'s roster is gone', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const { stub, workspace: ws } = workspace([a]);
+    const taken: boolean[] = [];
+    stub.add.mockImplementation(async (_endpoint: Endpoint, _label?: string, _quiet = false, accept?: (spent: boolean) => boolean) => {
+      expect(accept?.(false)).toBe(true);
+      // The hello goes; the carrier loses its roster, and another window marks the admission at the member's address.
+      storeOf(a).connection = 'closed';
+      storeOf(a).group = null;
+      localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+      taken.push(accept?.(true) ?? true);
+      return taken.at(-1)!;
+    });
+    const { reach } = racing({ direct: [null, null], relay: [50, RELAY] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(taken).toEqual([false]);
+  }));
+
+  it('uses a carrier\'s ticket for the admission it lists, though another roster catches up to it meanwhile', () => race(async () => {
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    // a comes first and lists admission 1; c, the only member that answers, lists 2.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', [DIRECT], 2), core('c', ['http://10.0.0.7:1'])]) });
+    const { workspace: ws, added } = workspace([a, c]);
+    let deliver!: (answer: { ticket: string }) => void;
+    storeOf(c).client!.call.mockImplementationOnce(() => new Promise((resolve) => { deliver = resolve; }));
+    const { reach } = racing({ direct: [null, null], relay: [50, through] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    storeOf(a).group = group('a', [members[0]!, core('b', [DIRECT], 2)]);
+    deliver({ ticket: 'for-admission-2' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(added.map((entry) => [entry.endpoint.url, entry.endpoint.ticket, entry.endpoint.epoch])).toEqual([[through, 'for-admission-2', 2]]);
+  }));
+
+  it('takes its own address after a failed relay under the admission its issuer lists then', () => race(async () => {
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    // a issues the tickets for b's own addresses; c carries it. Both list admission 1.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', [DIRECT], 1), core('c', ['http://10.0.0.7:1'])]) });
+    const { stub, workspace: ws, added } = workspace([a, c]);
+    stub.add.mockImplementation(async (endpoint: Endpoint) => {
+      added.push({ endpoint, label: undefined, quiet: true });
+      return endpoint.url !== through;
+    });
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, through] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    // The relay won and failed its hello; a lists the second admission before b's own address answers.
+    await vi.advanceTimersByTimeAsync(1300);
+    storeOf(a).group = group('a', [members[0]!, core('b', [DIRECT], 2)]);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(added.filter((entry) => entry.endpoint.url === DIRECT).map((entry) => entry.endpoint.epoch)).toEqual([2]);
+  }));
+
+  it('takes its own address that answers after a relay refused for a mark written during the race', () => race(async () => {
+    const other = 'http://192.168.1.20:1';
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT, other], 1)]) });
+    const { workspace: ws, added } = workspace([a]);
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, RELAY] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    // Another window hears the group drop this admission at the other address: the member that carries it lists that one.
+    await vi.advanceTimersByTimeAsync(1220);
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [other]: { at: Date.now(), epoch: 1 } }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([DIRECT]);
+  }));
+
+  it('waits for its own address after a refused relay, though a member offline last listed the group without it', () => race(async () => {
+    const other = 'http://192.168.1.20:1';
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT, other], 1)]) });
+    // c went offline before b joined: its last roster says nothing about b, and it answers for nothing now.
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('c', ['http://10.0.0.7:1'])]) });
+    storeOf(c).connection = 'closed';
+    const { workspace: ws, added } = workspace([a, c]);
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, RELAY] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1220);
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [other]: { at: Date.now(), epoch: 1 } }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([DIRECT]);
+  }));
+
+  it('dials a member of its new group though a route through a machine of the group it left is marked', () => race(async () => {
+    // b was reached through a, then dropped there; it joined c's group since, at its first admission there.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [RELAY]: { at: Date.now(), epoch: 1 } }));
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!], 'old') });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { reach } = racing({ direct: [null, null], relay: [null, null] });
+    await new GroupLinks(workspace([a, c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(reach.mock.calls.flatMap(([addresses]) => addresses).filter((url) => url.includes('/group/relay/'))).toEqual(['http://10.0.0.7:1/group/relay/b']);
+  }));
+
+  it('dials a member of its new group though a machine of the group it left, still listing it, holds a marked route to it', () => race(async () => {
+    // b left the old group: z heard it, a still lists it, and another window marked the route through a. b joined c's group since.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [RELAY]: { at: Date.now(), epoch: 1 } }));
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)], 'old') });
+    const z = machine('http://10.0.0.9:1', { group: group('z', [core('z', ['http://10.0.0.9:1'])], 'old') });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { reach } = racing({ direct: [null, null], relay: [null, null] });
+    await new GroupLinks(workspace([a, z, c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(reach.mock.calls.flatMap(([addresses]) => addresses).filter((url) => url.includes('/group/relay/'))).toEqual(['http://10.0.0.7:1/group/relay/b']);
+  }));
+
+  it('asks a member of the group that still answers for the ticket of its own address once the relay failed', () => race(async () => {
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [...members, core('c', ['http://10.0.0.7:1'])]) });
+    const { stub, workspace: ws } = workspace([a, c]);
+    let fail!: (ok: boolean) => void;
+    stub.add.mockImplementation((endpoint: Endpoint) => (endpoint.url === through ? new Promise<boolean>((resolve) => { fail = resolve; }) : Promise.resolve(true)));
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, through] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    // c carries the probe and its hello waits; b's own address answers, then a, which vouched for b, goes away.
+    await vi.advanceTimersByTimeAsync(1520);
+    storeOf(a).connection = 'closed';
+    storeOf(a).client = null;
+    fail(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storeOf(c).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+  }));
+
+  it('dials a member through another machine of its group though a machine that moved there with it holds a marked route to it', () => race(async () => {
+    // b was dropped from the old group while reached through a; a and b joined c's group since, at b's first admission there.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [RELAY]: { at: Date.now(), epoch: 1 } }));
+    const a = machine('http://10.0.0.1:1', { group: group('a', [core('a', ['http://10.0.0.1:1']), core('b', [DIRECT], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('a', ['http://10.0.0.1:1']), core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { reach } = racing({ direct: [null, null], relay: [null, null] });
+    await new GroupLinks(workspace([a, c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(reach.mock.calls.flatMap(([addresses]) => addresses)).toContain('http://10.0.0.7:1/group/relay/b');
+  }));
+
+  it('dials a member of its new group through its relays though the group it left marked its own address', () => race(async () => {
+    // b, reached at its own address, was dropped from the old group; it joined c's group since, at the same address and its first admission there.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1, group: 'old' }, 'member old b': { at: Date.now(), epoch: 1 } }));
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { reach } = racing({ direct: [null, null], relay: [null, null] });
+    await new GroupLinks(workspace([c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(reach.mock.calls.flatMap(([addresses]) => addresses)).toContain('http://10.0.0.7:1/group/relay/b');
+  }));
+
+  it('at start, keeps the key of a member reached through a member of its new group though the group it left marked its own address', async () => {
+    const pc = 'f'.repeat(64);
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1, group: 'old' }, [`member old ${pc}`]: { at: Date.now(), epoch: 1 } }));
+    const anchor: Endpoint = { url: 'http://10.0.0.1:1', token: 'a-key' };
+    const relayed = { url: groupRelayUrl(anchor.url, pc), label: 'PC', token: 'key', paired: true, coreId: pc, groupId: 'grp', epoch: 1 };
+    const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
+    const links = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!, core(pc, [DIRECT], 1)]) });
+    expect(await links.vet([relayed], [anchor])).toEqual([relayed]);
+  });
+
+  it('dials a member its group let in again through its relays though the group it left marked its own address at a later admission', () => race(async () => {
+    // b was dropped from the old group at its third admission there, reached at its own address; its new group dropped its first and let in its second.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 3, group: 'old' }, 'member old b': { at: Date.now(), epoch: 3 }, 'member grp b': { at: Date.now(), epoch: 1 } }));
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 2)]) });
+    const { reach } = racing({ direct: [null, null], relay: [null, null] });
+    await new GroupLinks(workspace([c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(reach.mock.calls.flatMap(([addresses]) => addresses)).toContain('http://10.0.0.7:1/group/relay/b');
+  }));
+
+  it('takes the own address of a member its new group lists there though the group it left marked it', () => race(async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 3, group: 'old' }, 'member old b': { at: Date.now(), epoch: 3 } }));
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { workspace: ws, added } = workspace([c]);
+    const { reach } = racing({ direct: [50, DIRECT], relay: [null, null] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([DIRECT]);
+  }));
+
+  it('falls back on its own address the group it left marked once a relay of its new group failed', () => race(async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 3, group: 'old' }, 'member old b': { at: Date.now(), epoch: 3 } }));
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { stub, workspace: ws } = workspace([c]);
+    let fail!: (ok: boolean) => void;
+    stub.add.mockImplementation((endpoint: Endpoint) => (endpoint.url === through ? new Promise<boolean>((resolve) => { fail = resolve; }) : Promise.resolve(true)));
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, through] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1520);
+    fail(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storeOf(c).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+  }));
+
+  it('asks the ticket of its own address of another member once the one that vouched left the group, still connected', () => race(async () => {
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [...members, core('c', ['http://10.0.0.7:1'])]) });
+    const { stub, workspace: ws } = workspace([a, c]);
+    let fail!: (ok: boolean) => void;
+    stub.add.mockImplementation((endpoint: Endpoint) => (endpoint.url === through ? new Promise<boolean>((resolve) => { fail = resolve; }) : Promise.resolve(true)));
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, through] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1520);
+    storeOf(a).group = null;
+    fail(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storeOf(c).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+  }));
+
+  it('closes its other own addresses once one answered behind a relay that failed', () => race(async () => {
+    const sockets: { url: string; closed: boolean }[] = [];
+    vi.stubGlobal('WebSocket', class {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      readonly probe: { url: string; closed: boolean };
+      constructor(url: string) {
+        this.probe = { url, closed: false };
+        sockets.push(this.probe);
+        const after = url.includes('/group/relay/') ? 50 : url.includes('100.64.0.2') ? 1500 : null;
+        if (after !== null) setTimeout(() => { if (!this.probe.closed) this.onopen?.(); }, after);
+      }
+      send(): void {}
+      close(): void { this.probe.closed = true; }
+    });
+    try {
+      const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+      const { stub, workspace: ws } = workspace([a]);
+      // The relay fails its hello; the ticket for b's own address never comes back.
+      stub.add.mockResolvedValue(false);
+      // Through a member, the ticket is asked with no address: the member chooses where it reaches the machine.
+      storeOf(a).client!.call.mockImplementation(async (_method: string, params: { url?: string }) => (params.url === undefined ? { ticket: 't' } : new Promise(() => {})));
+      await new GroupLinks(ws, { secure: () => false, now: () => Date.now() }).reconcile();
+      await vi.advanceTimersByTimeAsync(1600);
+      expect(stub.add.mock.calls.map(([endpoint]) => endpoint.url)).toContain(RELAY);
+      expect(storeOf(a).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+      expect(sockets.filter((socket) => !socket.closed)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }));
+
+  it('starts no probe through a member once the last watcher stopped during the head start', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { reach, started } = racing({ direct: [null, null], relay: [50, RELAY] });
+    const links = new GroupLinks(workspace([a]).workspace, { reach, secure: () => false, now: () => Date.now() });
+    const stop = links.start();
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(500);
+    stop();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(started()).toEqual(['direct']);
+  }));
+
+  it('closes its other probes once one of its own addresses answered, while the ticket is asked for', () => race(async () => {
+    const sockets: { url: string; closed: boolean }[] = [];
+    vi.stubGlobal('WebSocket', class {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      readonly probe: { url: string; closed: boolean };
+      constructor(url: string) {
+        this.probe = { url, closed: false };
+        sockets.push(this.probe);
+        if (url.includes('100.64.0.2')) setTimeout(() => { if (!this.probe.closed) this.onopen?.(); }, 50);
+      }
+      send(): void {}
+      close(): void { this.probe.closed = true; }
+    });
+    try {
+      const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+      storeOf(a).client!.call.mockImplementation(() => new Promise(() => {}));
+      const links = new GroupLinks(workspace([a]).workspace, { secure: () => false, now: () => Date.now() });
+      await links.reconcile();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(storeOf(a).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+      expect(sockets.length).toBeGreaterThan(1);
+      expect(sockets.filter((socket) => !socket.closed)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }));
+
+  it('asks no ticket of a member whose roster still lists the admission dropped at its own address, whichever roster comes first', () => race(async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    // c lists the machine's return; a, the one that carries the race here, has not heard of it.
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', [DIRECT], 2), core('c', ['http://10.0.0.7:1'])]) });
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const { workspace: ws, added } = workspace([c, a]);
+    const { reach } = racing({ direct: [null, null], relay: [50, RELAY] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reach.mock.calls.map(([addresses]) => addresses)).toEqual([[DIRECT], ['http://10.0.0.7:1/group/relay/b']]);
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+    expect(added).toEqual([]);
+  }));
+
+  it('keeps with a carried key the admission its carrier lists, and sends no ticket asked under one that changed before it came', () => race(async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    // a lists the admission dropped and comes first; c, the only member that answers, lists the return.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', [DIRECT], 2), core('c', ['http://10.0.0.7:1'])]) });
+    const { workspace: ws, added } = workspace([a, c]);
+    const fresh = racing({ direct: [null, null], relay: [50, through] });
+    await new GroupLinks(ws, { reach: fresh.reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(added.map((entry) => [entry.endpoint.url, entry.endpoint.epoch])).toEqual([[through, 2]]);
+
+    // Asked under admission 1, that admission is dropped and the carrier lists 2 before the ticket comes back: it is not sent.
+    localStorage.clear();
+    const d = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const { workspace: other, added: none } = workspace([d]);
+    let deliver!: (answer: { ticket: string }) => void;
+    storeOf(d).client!.call.mockImplementationOnce(() => new Promise((resolve) => { deliver = resolve; }));
+    const pending = racing({ direct: [null, null], relay: [50, RELAY] });
+    await new GroupLinks(other, { reach: pending.reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(storeOf(d).client!.call).toHaveBeenCalledExactlyOnceWith('group.ticket', { coreId: 'b' });
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    storeOf(d).group = group('a', [members[0]!, core('b', [DIRECT], 2)]);
+    deliver({ ticket: 'for-admission-1' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(none).toEqual([]);
+  }));
+
+  it('at start, forgets a key a member carried for an admission dropped at one of its own addresses', async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    // A real core id: a relay address names the machine by its 64-character fingerprint.
+    const pc = 'f'.repeat(64);
+    const anchor: Endpoint = { url: 'http://10.0.0.1:1', token: 'a-key' };
+    const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
+    const entry = (epoch: number) => ({ url: groupRelayUrl(anchor.url, pc), label: 'PC', token: 'key', paired: true, coreId: pc, groupId: 'grp', epoch });
+    const links = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!, core(pc, [DIRECT], 2)]) });
+    expect(await links.vet([entry(1)], [anchor])).toEqual([]);
+    // A key saved with no admission, the core a window opens on as older versions kept it, is held back by any mark.
+    const { epoch: _unknown, ...bare } = entry(1);
+    expect(await links.vet([bare], [anchor])).toEqual([]);
+    // One the later admission let in stands.
+    expect(await links.vet([entry(2)], [anchor])).toEqual([entry(2)]);
+    // Another window saved that later key at the same route meanwhile: letting go of the older one leaves it.
+    rememberSession({ url: entry(2).url, token: '', ticket: 't', coreId: pc, groupId: 'grp', epoch: 2 }, 'key-2');
+    expect(await links.vet([entry(1)], [anchor])).toEqual([]);
+    expect(readEnvironments().find((saved) => saved.url === entry(2).url)).toMatchObject({ token: 'key-2', epoch: 2 });
+  });
+
+  it('spends the device key only on the route that won', () => race(async () => {
+    const [selfA, selfB] = ['a'.repeat(64), 'b'.repeat(64)];
+    const anchor = 'http://10.0.0.1:1';
+    const relayed = groupRelayUrl(anchor, selfB);
+    localStorage.setItem(ENVIRONMENTS_STORAGE_KEY, JSON.stringify([{ url: anchor, label: 'A', token: '', paired: true, signs: selfA }]));
+    const a = machine(anchor, { group: group(selfA, [core(selfA, [anchor]), core(selfB, [DIRECT])]) });
+    const { workspace: ws, added } = workspace([a]);
+    const { reach } = racing({ direct: [null, null], relay: [50, relayed] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(added.map((entry) => entry.endpoint)).toEqual([{ url: relayed, token: '', signs: selfB }]);
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+  }));
+
+  it('spends nothing on a route that won once a hand-paired machine stopped listing the member during the race', () => race(async () => {
+    // Two hand-paired machines list b and either may carry it; one removes it while its own addresses hang.
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [...members, core('c', ['http://10.0.0.7:1'])]) });
+    const { workspace: ws, added } = workspace([a, c]);
+    const { reach, started, calledOff } = racing({ direct: [null, null], relay: [50, RELAY] });
+    const links = new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() });
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(1220);
+    expect(started()).toEqual(['direct', 'relay']);
+    storeOf(c).group = group('c', [members[0]!, core('c', ['http://10.0.0.7:1'])]);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(calledOff).toEqual(['direct']);
+    expect(storeOf(a).client!.call).not.toHaveBeenCalled();
+    expect(storeOf(c).client!.call).not.toHaveBeenCalled();
+    expect(added).toEqual([]);
+    // Gone from the group: nothing is shown for it, and nothing is tried again.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await links.reconcile();
+    expect(links.states).toEqual({});
+    expect(started()).toEqual(['direct', 'relay']);
+  }));
 });
 
 describe('a machine the device key opens', () => {
@@ -1550,7 +2328,7 @@ describe('a member the group lists, saved at a dead end', () => {
     await links.reconcile();
     await settle();
     // Tried, and said so: no machine left on Connecting with no attempt behind it.
-    expect(reach).toHaveBeenCalledWith([MEMBER]);
+    expect(reach).toHaveBeenCalledWith([MEMBER], expect.any(AbortSignal));
     expect(links.states).toEqual({ [ids.member]: 'unreachable' });
     expect(removed).toEqual([]);
     answers = true;

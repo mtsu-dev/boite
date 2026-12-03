@@ -296,9 +296,25 @@ a phone whose page came over HTTPS, and a machine on a network the client is
 not on but another member is.
 
 The client tries the member's own addresses first, those it may send a key
-to. When none is usable or none answers, it tries
-`<member>/group/relay/<core id>/rpc` at once on every machine its own key opens
-or it was paired with by hand that lists that member, and the first that answers carries it. Its `hello` names, in
+to. 1.2 seconds later, or at once when none is usable or every one has
+already failed, it also tries `<member>/group/relay/<core id>/rpc` on every
+machine its own key opens or it was paired with by hand that lists that
+member. The first route that answers wins, its own address or a relay, and
+the probes still running are closed: the relays, and the member's other
+addresses as soon as one of its own answered, behind a relay that won included. Once the last view watching the group
+stops, the probes running are called off and no relay probe starts. A probe only opens a socket: no
+hello, so a relaying machine dials nothing, and a ticket or the device's
+signature goes only to a route being taken, once the rosters and the drops
+another window recorded are checked again.
+A relaying machine that answers the probe may still fail to reach the member
+once the hello comes: the probe of the member's own addresses runs on behind a
+relay that won, and when the relay fails, or is refused on that second look
+while the members of its group that answer list it at an admission open at one of those
+addresses, an address of those that answers is taken with a ticket of its own,
+from the member that vouched or, once it no longer answers for the group or
+lists the machine, another of the group that does. A member
+whose own addresses are blackholed is carried about 1.2 seconds in, instead of
+after the 4 seconds those addresses take to give up. Its `hello` names, in
 `relay`, its credential for the relaying machine: a device's signature for that
 machine, or the key that machine issued, beside its credential for the member at
 the end. The relaying machine checks it (a device of its roster, a key it issued,
@@ -653,7 +669,65 @@ be paired again. Nothing saved for that
 address is read again, whichever window left it and wherever it sits, so a key
 left behind never passes for a pairing made by hand, and a link to that address
 asks as for a core nobody knows. No ticket is asked for it on the word of a
-member that still lists the admission that was dropped. It ends when a new key
+member that still lists the admission that was dropped, and such a member
+carries the client to it no more, since a carrier picks the address it dials. A
+drop recorded through a member is the member mark, which names its group: a
+route's own mark holds that route alone, so one written in a group the member
+left says nothing of its admission in another. The mark at one of the
+machine's own addresses names the group that dropped it there too, and keeps
+that group's routes closed to the admission dropped, the address itself and the
+relays. Another group counts its admissions apart, starting over at the same
+address: that mark neither closes its routes nor keeps the key they brought,
+and a drop that group records there
+replaces it rather than rising to its admission. A mark written with no group
+known holds for every group. A
+mark at one of the machine's addresses, as any hand-paired machine of the group
+lists them, also lets go of an entry kept for that admission through a member,
+while one a later admission let in stays: at start before its key is sent when
+that key is held back over plain HTTP, otherwise at the first pass once the
+window has a roster. An entry saved before entries kept their group counts as
+the group of the member that carries it. Through a member, a reconnection the
+window tries on its own is refused under a marked admission too. At start the
+core a window opens on is vetted with the key it opens with, even when another
+window saved a later admission's key at that address. Only that key, refused,
+sends the window elsewhere: a key paired by hand stays, whatever the vetting
+says of the group's key another window saved there. A key another window
+stores while that vetting runs, or saves at the address a link names, is vetted
+in turn before the window opens on it, and connected later when a link opens
+the window elsewhere; a key of another machine renewed during the start is
+vetted before it is connected;
+a refused key that another window replaced meanwhile leaves the replacement
+where it is. A link the owner refuses falls back on the stored core only when
+that is the core the start read, or a key no vetting holds back; otherwise on
+the core the start read, unless the group dropped that one meanwhile too. A key the window opened on whose entry went during the
+start is written back under its own admission, not that of another key the
+start read at the same address. A key saved
+without its group, reached through a member, is vetted against the roster of
+that member, and a mark of the member itself at that admission holds it back too,
+even when no roster answers; a key held back that way is let go, so a link naming
+its address does not read it again. A member whose roster lists an admission
+marked for the machine carries nothing: the race does not dial it, and a direct
+address or a member that caught up gets the machine.
+A window counts itself under the key its boot attached, though another window
+stores another at that address during the hello, and a pairing made by hand at
+start counts the machine as paired by hand.
+A window that opens on an earlier key than the one saved at its address keeps
+the later key in the list and counts its own connection under the earlier
+admission. A key saved with no admission, as the core a window opens on kept it
+before admissions were saved there, is held back by any mark. Letting go of an
+entry of one admission leaves the key another window saved at that route for a
+later one, while the core a window opens on there with a key of the admission let
+go of, or of none known, goes all the same; letting go of one whose admission is unknown leaves a key saved for
+any admission, unless the group dropped that one. An entry made through a member
+keeps the admission that member lists, as does a ticket for the machine's own
+address the member that issues it lists then, from the ticket's request on, though
+another roster catches up to it meanwhile; a key that member hands back after
+it lost its roster is refused when a mark covers that admission. A machine the
+group brings again at an address it still holds is held under the new admission from the moment its
+ticket is sent, back under the old one if its hello took no key, and a ticket asked
+under an admission that member no longer lists when it comes back is not sent.
+With no route left, the machine shows nothing at once, even while its probes
+still run, as a dropped one does. It ends when a new key
 is issued for the address: a pairing made by hand, a link the owner said yes
 to, or the machine admitted again, which a member lists under a later
 admission. A mark also ends ten minutes after it was made (`DROPPED_HOLD_MS`)
