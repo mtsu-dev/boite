@@ -257,61 +257,91 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     await windows.waitFor(`document.querySelector('${id('delegation-stop-all')}')`);
     await windows.evaluate(`document.querySelector('${id('contact-request-dismiss')}')?.click()`);
 
-    for (const width of [1280, 880]) {
+    // A real press and release where the control is drawn.
+    const press = async (selector: string) => {
+      const { x, y } = await windows.evaluate<{ x: number; y: number }>(`(() => {
+        const r = document.querySelector('${selector}').getBoundingClientRect();
+        return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+      })()`);
+      for (const type of ['mousePressed', 'mouseReleased']) await windows.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    };
+
+    // The panel at its narrowest (300 px) in a 1280 px window, at work and paused, then at its default at 1280 and 880 px.
+    for (const { width, panel, paused } of [{ width: 1280, panel: 300, paused: false }, { width: 1280, panel: 300, paused: true }, { width: 1280, panel: 420, paused: false }, { width: 1280, panel: 420, paused: true }, { width: 880, panel: 420, paused: false }]) {
+      const name = `${width}px, panel ${panel}px${paused ? ', paused' : ''}`;
+      await windows.evaluate(`Promise.all([import('/src/lib/store.svelte.ts'), import('/src/lib/right-panel.svelte.ts')]).then(([{ store }, { rightPanel }]) => {
+        rightPanel.width = ${panel};
+        store.delegation = { ...store.delegation, config: { ...store.delegation.config, paused: ${paused} } };
+      })`);
       await windows.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
-      await windows.waitFor(`document.querySelector('${id('panel-titlebar')}').getBoundingClientRect().right <= ${width}`);
+      await windows.waitFor(`document.querySelector('${id('panel-titlebar')}').getBoundingClientRect().right <= ${width} && !!document.querySelector('${id('delegation-state')}') === ${paused}`);
       await windows.settleAnimations();
-      await windows.screenshot(join(import.meta.dir, '.artifacts', `polish-windows-delegation-head-${width}.png`));
-      const layout = await windows.evaluate<{ counter: { visible: number; readable: boolean }; text: string; lines: number; head: DOMRect; strip: DOMRect; controls: DOMRect; blocked: string[]; stop: { name: string; inStrip: boolean; inHead: boolean; hit: boolean; x: number; y: number } }>(`(() => {
-        const box = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
+      await windows.screenshot(join(import.meta.dir, '.artifacts', `polish-windows-delegation-head-${width}-${panel}${paused ? '-paused' : ''}.png`));
+      const layout = await windows.evaluate<{ text: string; inStrip: boolean; lines: number; counter: boolean; badge: boolean | null; tabs: { shown: number; one: number }; unreachable: string[]; blocked: string[]; clear: boolean }>(`(() => {
+        const panel = document.querySelector('${id('right-panel')}').getBoundingClientRect();
+        const strip = document.querySelector('${id('panel-titlebar')}');
+        const controls = document.querySelector('${id('titlebar-controls')}').getBoundingClientRect();
         const head = document.querySelector('${id('delegation-head')}');
-        const strip = box('${id('panel-titlebar')}');
-        const slot = box('${id('panel-surface-head')}');
-        const blocked = [...document.querySelectorAll('${id('titlebar-controls')} button')].filter((button) => {
-          const r = button.getBoundingClientRect();
-          return !button.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
-        }).map((button) => button.getAttribute('aria-label'));
-        const stop = document.querySelector('${id('delegation-stop-all')}');
-        const s = stop.getBoundingClientRect(), x = (s.left + s.right) / 2, y = (s.top + s.bottom) / 2;
-        // Its first words, "1 au travail", drawn whole inside the head's visible box and left of the actions.
-        const shown = head.getBoundingClientRect();
-        const leaf = document.createTreeWalker(head, NodeFilter.SHOW_TEXT).nextNode();
-        const words = document.createRange();
-        words.setStart(leaf, 0);
-        words.setEnd(leaf, '1 au travail'.length);
-        const w = words.getBoundingClientRect();
+        // Drawn: inside the panel and the topmost thing at its centre.
+        const drawn = (node, r = node.getBoundingClientRect()) => r.width > 0 && r.left >= panel.left - 0.5 && r.right <= panel.right + 0.5
+          && node.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+        // Words drawn whole: inside their box, which nothing covers at either end.
+        const whole = (node, leaf, length) => {
+          const range = document.createRange();
+          range.setStart(leaf, 0);
+          range.setEnd(leaf, length);
+          const r = range.getBoundingClientRect(), box = node.getBoundingClientRect(), y = (r.top + r.bottom) / 2;
+          return r.width > 0 && r.left >= box.left - 0.5 && r.right <= box.right + 0.5 && r.right <= panel.right
+            && [r.left + 1, r.right - 1].every((x) => node.contains(document.elementFromPoint(x, y)));
+        };
+        const first = document.createTreeWalker(head, NodeFilter.SHOW_TEXT).nextNode();
+        const state = document.querySelector('${id('delegation-state')}');
+        const tabs = strip.querySelector('[role=tablist]');
+        const buttons = [...strip.querySelectorAll('button'), ...document.querySelectorAll('${id('delegation-stop-all')}, ${id('delegation-settings-toggle')}')]
+          .filter((button, i, all) => !button.closest('[role=tablist]') && all.indexOf(button) === i && !button.disabled);
+        const tops = new Set();
+        for (const walk = document.createTreeWalker(head, NodeFilter.SHOW_TEXT); walk.nextNode();) {
+          const range = document.createRange();
+          range.selectNodeContents(walk.currentNode);
+          for (const r of range.getClientRects()) if (r.width > 0) tops.add(Math.round(r.top));
+        }
+        const at = head.getBoundingClientRect();
         return {
-          counter: { visible: Math.round(shown.width), readable: shown.width > 0 && w.left >= shown.left - 0.5 && w.right <= shown.right + 0.5 && w.right <= s.left },
           text: head.textContent,
-          // Lines its words are drawn on: one text box per line and text node.
-          lines: (() => {
-            const tops = new Set();
-            for (const walk = document.createTreeWalker(head, NodeFilter.SHOW_TEXT); walk.nextNode();) {
-              const range = document.createRange();
-              range.selectNodeContents(walk.currentNode);
-              for (const r of range.getClientRects()) if (r.width > 0) tops.add(Math.round(r.top));
-            }
-            return tops.size;
-          })(),
-          head: slot, strip, controls: box('${id('titlebar-controls')}'), blocked,
-          stop: { name: stop.getAttribute('aria-label') ?? stop.textContent.trim(), inStrip: s.width > 0 && s.top >= strip.top && s.bottom <= strip.bottom,
-            inHead: s.left >= slot.left && s.right <= slot.right, hit: stop.contains(document.elementFromPoint(x, y)), x, y }
+          inStrip: strip.contains(head),
+          lines: tops.size,
+          counter: whole(head, first, '1 au travail'.length),
+          badge: state ? whole(state, document.createTreeWalker(state, NodeFilter.SHOW_TEXT).nextNode(), 'En pause'.length) : null,
+          tabs: { shown: Math.round(tabs.clientWidth), one: Math.min(tabs.scrollWidth, tabs.firstElementChild.offsetWidth) },
+          unreachable: buttons.filter((button) => !drawn(button)).map((button) => button.getAttribute('aria-label')),
+          blocked: [...document.querySelectorAll('${id('titlebar-controls')} button')].filter((button) => {
+            const r = button.getBoundingClientRect();
+            return !button.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+          }).map((button) => button.getAttribute('aria-label')),
+          clear: at.top >= controls.bottom && at.top >= strip.getBoundingClientRect().top
         };
       })()`);
       expect(layout.text).toBe('1 au travail, 61 terminés');
-      expect(layout.lines, `${width}px`).toBeLessThanOrEqual(1);
-      expect(layout.counter.visible, `${width}px: the count has no visible width`).toBeGreaterThan(0);
-      expect(layout.counter.readable, `${width}px: "1 au travail" is cut`).toBe(true);
-      expect(layout.head.top).toBeGreaterThanOrEqual(layout.strip.top);
-      expect(layout.head.bottom).toBeLessThanOrEqual(layout.strip.bottom);
-      expect(layout.head.top).toBeGreaterThanOrEqual(layout.controls.bottom);
-      expect(layout.blocked, `${width}px`).toEqual([]);
-      const { x, y, ...stop } = layout.stop;
-      expect(stop, `${width}px`).toEqual({ name: 'Tout arrêter', inStrip: true, inHead: true, hit: true });
-      // A real press where the button is drawn reaches it.
+      expect(layout.lines, `${name}: the count wraps`).toBeLessThanOrEqual(1);
+      expect(layout.counter, `${name}: "1 au travail" is not drawn whole`).toBe(true);
+      expect(layout.badge, `${name}: "En pause" is not drawn whole`).toBe(paused ? true : null);
+      expect(layout.tabs.shown, `${name}: no tab left in view`).toBeGreaterThanOrEqual(layout.tabs.one);
+      expect(layout.unreachable, `${name}: controls out of reach`).toEqual([]);
+      expect(layout.blocked, `${name}: caption buttons covered`).toEqual([]);
+      expect(layout.clear, `${name}: the count rises over the caption buttons`).toBe(true);
+      expect(await windows.evaluate<string | null>(`document.querySelector('${id('delegation-stop-all')}').getAttribute('aria-label')`)).toBe('Tout arrêter');
+      // Stop all, the settings and the panel's maximize answer a real click.
       const before = await windows.evaluate<number>('window.__stops');
-      for (const type of ['mousePressed', 'mouseReleased']) await windows.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      await press(id('delegation-stop-all'));
       await windows.waitFor(`window.__stops === ${before + 1}`);
+      await press(id('delegation-settings-toggle'));
+      await windows.waitFor(`document.querySelector('${id('delegation-settings-toggle')}')?.getAttribute('aria-pressed') === 'true'`);
+      await press(id('delegation-settings-toggle'));
+      await windows.waitFor(`document.querySelector('${id('delegation-settings-toggle')}')?.getAttribute('aria-pressed') === 'false'`);
+      await press(id('panel-maximize'));
+      await windows.waitFor(`document.querySelector('${id('panel-maximize')}').getAttribute('aria-pressed') === 'true'`);
+      await press(id('panel-maximize'));
+      await windows.waitFor(`document.querySelector('${id('panel-maximize')}').getAttribute('aria-pressed') === 'false'`);
     }
 
     // A phone keeps its toolbar under the strip: the count wraps as before and Stop all keeps its words.
