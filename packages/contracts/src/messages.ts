@@ -7,7 +7,7 @@ import type { PluginActor } from './plugins';
 import type { MessageId, ProjectId, RequestId, ThreadId, Timestamp, TurnId } from './ids';
 import type { RpcMethods } from './index';
 import type { QuestionAnswer, QuestionOption } from './questions';
-import type { SecretRequestStatus } from './secrets';
+import type { SecretLifetime, SecretRequestStatus } from './secrets';
 import type { AppLanguage, SettingCardAsk } from './setting-requests.ts';
 import type { ActivityTurn } from './threads';
 import type { TeamAsk, TeamPostRef } from './teams';
@@ -153,8 +153,11 @@ export type MessagePart =
   /**
    * `omitted`: characters a page left out of the end of `text` because the
    * message was too heavy to send whole (`MESSAGE_SENT_MAX_BYTES`). Never persisted.
+   * `backgroundLost`: Boite's line naming work an agent process lost. The next
+   * prompt carries it until a turn that received it answers, so a history a
+   * new session reads leaves it out.
    */
-  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true }
+  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true; backgroundLost?: true }
   /**
    * An image the user sent with the prompt, journalled with the message. A page
    * asked with `compactImages` leaves a large one's `data` empty, with
@@ -165,15 +168,20 @@ export type MessagePart =
    * made one. Never persisted.
    */
   | { type: 'image'; mimeType: ImageMimeType; data: string; alt: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string }
-  /** A deferred picture file (`previewFileData`) carries `width`, `height` and `preview` as a deferred image does. */
-  | { type: 'file'; mimeType: string; data: string; name: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string }
+  /**
+   * A deferred picture file (`previewFileData`) carries `width`, `height` and `preview` as a deferred image does.
+   * `source` is the path `boite attach` published it from, relative to the working directory with
+   * forward slashes: a line of the turn's answer that names it as a Markdown image draws the file
+   * there (`docs/internals/chat-files.md`). Missing on uploads and on files published by older cores.
+   */
+  | { type: 'file'; mimeType: string; data: string; name: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string; source?: string }
   /**
    * An immutable published file; resolve its bytes with artifacts.read, never as a disk path.
    * With `view` it is a page the agent published with `boite view`: a client draws it at the
    * end of its turn instead of a file card, and one that does not know the field still offers
-   * the download.
+   * the download. `source` is as on a `file` part.
    */
-  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; view?: InlineView; windowCapture?: true }
+  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; view?: InlineView; windowCapture?: true; source?: string }
   /** The model's reasoning as the provider streams it, folded in the UI. */
   | { type: 'thinking'; text: string; startedAt?: Timestamp; finishedAt?: Timestamp | null; omitted?: number }
   | {
@@ -252,6 +260,8 @@ export type MessagePart =
       /** The user kept it for the project. */
       kept?: boolean;
       expiresAt?: Timestamp;
+      /** How long the user let the agent reuse it, once saved. Absent on cards saved before lifetimes: `once`. */
+      lifetime?: SecretLifetime;
     }
   /**
    * The agent compacted its context mid-turn: what it held before, what is

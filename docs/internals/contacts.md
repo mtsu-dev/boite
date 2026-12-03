@@ -113,6 +113,37 @@ invites. A Headscale inviter can only invite someone on its own tailnet.
    both ways: the inviter's signed requests go down it, the invitee's go up
    it, and each answer comes back on it. See [the link](#the-link).
 
+### When the inviter's origin changes
+
+The invitee dials the origin of its invitation (`Contact.url`, guest side
+only: the inviter keeps no address for it). Two things keep it current
+(`contacts/origin.ts`):
+
+- Every `contact.sync` the inviter sends carries
+  `origin: { url?, internet? }`: its tailnet origin from the source an
+  invitation uses (`selfUrl(false)`, Tailscale read at most once a minute)
+  and its Funnel origin while the mounts are up. The invitee takes the one on
+  its own road (an `https` origin takes `internet`, any other `url`), checked
+  like an invitation's origin, only from the core it is the guest of, after
+  the desk checked the signature and seal. The link it holds stays; the next
+  dial goes to the new origin. An origin it would not dial is ignored and the
+  rest of the sync stands. An older inviter sends no `origin` and an older
+  invitee ignores it. The invitee keeps the last origin announced
+  (`announced`, never shown) and acts only on another one: a host that
+  still names the origin the owner repaired away does not bring it back.
+- An inviter whose origins change with nothing else to tell (a new tailnet
+  name, Funnel up or down) compares them at each flush (every 30 s) with the
+  ones each linked guest last heard, and syncs those guests again.
+- A link already broken carries nothing: the inviter cannot reach its guest.
+  The owner then gives the new origin with `contacts.update { coreId, url }`,
+  checked like the join checks `invite.url` (http or https origin, plain HTTP
+  only to a tailnet name or address, the name resolved for a Headscale
+  tailnet). It is refused with `field: 'url'` for a contact that dials this
+  core, and while contacts are off. The link is closed and dialed there at
+  once, its backoff forgotten; keys, trust, grants and relations stay. The
+  contact's page shows the Address of a guest contact with a pencil to change
+  it.
+
 ### The link
 
 One connection carries everything between two contacts. The inviter's first
@@ -373,9 +404,15 @@ sequenceDiagram
    tries again 30 seconds later or when the group changes; after a lost
    answer it sends that same move again rather than asking, so it never keeps
    a second Contacts mochi. If the Mochis host already runs its own, the member's
-   mochi stays where it is, with no contact left to serve (the log says so), and
-   the owner may archive it; the contacts go to the host as below, each with its
-   requests, which the host's mochi reads from then on. If the member that
+   mochi is a spare: the contacts go to the host as below, each with its
+   requests, which the host's mochi reads from then on, and once none is left
+   and its thread is idle the member archives it (`ContactBotHome.tidy`). An ask
+   a thread here left for it is then offered to the host like any ask of a
+   member without a mochi; an ask another member filed there while it was the
+   host goes back to that member, which offers it to the new host under the
+   same id (`contact.hand` `reoffer`). The owner may archive it sooner from its menu, which
+   hands the contacts first and keeps it while one cannot follow
+   ([built-in mochis](mochis.md#built-in-mochis)). If the member that
    announced its mochi leaves the group before the mochi arrived, the Mochis host
    starts a fresh one (`agents.builtin.ensure { kind: 'contacts' }`).
 2. Every 30 seconds, and at once when the group changes, a member that is not
@@ -576,7 +613,9 @@ Mochis machine, or with no Mochis role on the Settings machine, else on the
 window's machine ([machines](machines.md)). It is the switchboard: the
 one thread that sends, receives and settles requests. Its domain and
 instructions are Boite's; the owner renames it, picks its robot, model,
-effort and permission mode, pauses it or resets it, never archives it.
+effort and permission mode, pauses it or resets it. The group's own is never
+archived; a copy on another member is a spare the owner may archive
+([built-in mochis](mochis.md#built-in-mochis)).
 
 ```mermaid
 sequenceDiagram

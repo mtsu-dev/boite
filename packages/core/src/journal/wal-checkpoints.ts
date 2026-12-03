@@ -243,7 +243,8 @@ export class WalCheckpoints {
         // A truncation that met a reader is tried again at the next idle tick.
         if (mode === 'TRUNCATE') this.#truncated(data.busy);
         else if (data.busy !== 0) this.#writtenSinceTruncate = true;
-        if (this.#walBytes() > this.#limitBytes * BEHIND) this.#here('PASSIVE');
+        // A completed passive checkpoint can leave the file large until the WAL restarts.
+        if (data.log > data.checkpointed && this.#walBytes() > this.#limitBytes * BEHIND) this.#here('PASSIVE');
       };
       worker.onerror = (event) => {
         event.preventDefault?.();

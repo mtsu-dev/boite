@@ -1,8 +1,9 @@
-import { RpcErrorCode, unreadInterruptionAt, type Thread, type ThreadId, type ThreadSnapshot } from '@boite/contracts';
+import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, RpcErrorCode, unreadInterruptionAt, type Thread, type ThreadId, type ThreadSnapshot } from '@boite/contracts';
 import type { Client } from '../client';
 import { RpcFailure } from '../rpc-error';
 import type { StoreContext } from './context';
 import type { Preload } from './thread-preload';
+import { lightPage, setMessagesAfter } from './reading-pages.svelte';
 
 export interface PreviewOrigin {
   threadId: ThreadId;
@@ -10,6 +11,31 @@ export interface PreviewOrigin {
   previous: Thread | null;
   page: StoreContext['store']['page'];
   draft: StoreContext['store']['draft'];
+  previousAllowed: () => boolean;
+}
+
+/** Read the last page again when the held copies cannot be patched. */
+export async function reloadThreadPage(ctx: StoreContext, threadId: ThreadId): Promise<void> {
+  const client = ctx.client;
+  const generation = ctx.clientGeneration;
+  if (!client) return;
+  try {
+    const fresh = ctx.positions.noted(threadId, await client.call('threads.get', { threadId, limit: INITIAL_MESSAGE_PAGE, maxBytes: INITIAL_PAGE_BYTES, ...lightPage(ctx) }));
+    if (!ctx.currentClient(client, generation)) return;
+    for (const held of ctx.threads.threadSnapshots(threadId)) {
+      held.messages = fresh.messages;
+      held.turns = fresh.turns;
+      held.messagesBefore = fresh.messagesBefore;
+      setMessagesAfter(held, fresh.messagesAfter);
+    }
+  } catch (error) {
+    if (ctx.currentClient(client, generation)) ctx.fail(error);
+  }
+}
+
+/** The machine has no such thread for this connection, or will not show it: deleted, or not this principal's. */
+export function threadGone(error: unknown): boolean {
+  return error instanceof RpcFailure && (error.code === RpcErrorCode.NotFound || error.code === RpcErrorCode.Refused);
 }
 
 /** A superseded open hands its subscription back unless the newer visit uses it. */
@@ -23,8 +49,26 @@ export async function retireThreadOpen(ctx: StoreContext, client: Client, thread
   }
 }
 
+/** Releases the main and delegated subscriptions held by this store. */
+export async function unsubscribeThreads(ctx: StoreContext): Promise<void> {
+  const { threads } = ctx;
+  threads.invalidateNavigation();
+  threads.preloads.stop();
+  const { store, delegation, client } = ctx;
+  const previous = threads.subscribedThreadId;
+  const delegated = delegation.delegationSubscribedThreadId;
+  delegation.delegationSelectionEpoch++;
+  threads.subscribedThreadId = null;
+  delegation.delegationSubscribedThreadId = null;
+  store.delegationSelectedAgentId = null;
+  store.delegationThread = null;
+  if (!client || (!previous && !delegated)) return;
+  const ids = [...new Set([previous, delegated].filter((id): id is string => id !== null))];
+  await Promise.all(ids.map(threadId => client.call('threads.unsubscribe', { threadId }).catch(() => undefined)));
+}
+
 /** The device can fill the summary unless a page or an authoritative refusal arrived first. */
-export function paintWhileFetching(local: Promise<Thread | undefined> | undefined, network: Promise<unknown>, newest: () => boolean, paint: (page: Thread) => void, onMiss?: () => void): void {
+export function paintWhileFetching(local: Promise<Thread | undefined> | undefined, network: Promise<unknown>, newest: () => boolean, paint: (page: Thread) => boolean, onMiss?: () => void): void {
   if (!local) return;
   let answered = false;
   let settled = false;
@@ -34,8 +78,7 @@ export function paintWhileFetching(local: Promise<Thread | undefined> | undefine
   });
   void local.then(page => {
     if (answered || !newest()) return;
-    if (page) paint(page);
-    else if (!settled) onMiss?.();
+    if ((!page || !paint(page)) && !settled) onMiss?.();
   }, () => { if (!settled && newest()) onMiss?.(); });
 }
 

@@ -5,7 +5,7 @@ import { removeTranscripts, threadSessions, type NativeSession } from './transcr
 /** Catch up at startup and check once a minute while the core stays resident. */
 export function scheduleThreadDeletionRetention(core: Core, everyMs = 60_000): () => void {
   const pass = () => {
-    try { core.threads.purgeDeleted(); }
+    try { core.loopWatch.run('thread deletion retention', () => core.threads.purgeDeleted()); }
     catch (error) { core.log('error', `thread deletion retention: ${error instanceof Error ? error.message : String(error)}`); }
   };
   pass();

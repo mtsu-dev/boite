@@ -1,5 +1,5 @@
 import type { Message, MessagePart, MoveNotice, NewConversationNotice, ThreadLink, ThreadSummary, Turn } from '@boite/contracts';
-import { HEADING, ITEM, QUOTE, RULE } from './markdown';
+import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, blockText, continuesOrderedList, listLine, trailingOrderedList, type ListMarker } from './markdown';
 import { FenceScan, fenceLanguage, openFence } from './fences';
 
 /** Older cores journalled the whole goal instruction as a user message. */
@@ -104,18 +104,8 @@ export function paragraphBlocks(text: string, live: boolean): string[] {
   return new ParagraphScan().blocks(text, live);
 }
 
-/**
- * A block as the renderer must see it: blank lines and trailing space go. The
- * first line's indent stays on a fence opener, whose code the renderer
- * outdents by that indent, and on a marker indented past one, which trimming
- * would turn into a fence the scanner never saw. Anywhere else, a heading
- * included, it goes as it always did.
- */
-function blockText(text: string): string {
-  const block = text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
-  const cut = block.indexOf('\n');
-  const first = cut < 0 ? block : block.slice(0, cut);
-  return openFence(first.trimStart()) ? block : block.trimStart();
+interface ListBlock extends ListMarker {
+  start: number;
 }
 
 /**
@@ -135,6 +125,10 @@ export class ParagraphScan {
   // following paragraphs, even when indented under a list item.
   #fences = new FenceScan();
   #done: string[] = [];
+  // The trailing ordered list can grow across paragraph boundaries. Its
+  // source starts below any preceding content, which stays mounted.
+  #lastList: ListBlock | null = null;
+  #hasListItem = false;
   #tail = '';
   #result: string[] | null = null;
   #drawing = new DrawingScan(false);
@@ -166,6 +160,31 @@ export class ParagraphScan {
     }
   }
 
+  #listBefore(text: string): ListBlock | null {
+    const last = this.#lastList;
+    if (!last || !text) return null;
+    const item = listLine(text.split('\n', 1)[0]!);
+    return item && continuesOrderedList(last, item) ? last : null;
+  }
+
+  #completeBlock(text: string, end: number): void {
+    const block = blockText(text.slice(this.#start, end));
+    const previous = this.#listBefore(block);
+    const list = this.#hasListItem ? trailingOrderedList(block, previous) : null;
+    let start = previous?.start ?? this.#start;
+    if (previous) this.#done.pop();
+    if (list && list.startLine > 0) {
+      // Content before the list gets a stable block of its own.
+      let boundary = this.#start;
+      for (let line = 0; line < list.startLine; line += 1) boundary = text.indexOf('\n', boundary) + 1;
+      this.#done.push(blockText(text.slice(start, boundary)));
+      start = boundary;
+    }
+    this.#lastList = list ? { ...list.marker, start } : null;
+    this.#done.push(start === this.#start ? block : blockText(text.slice(start, end)));
+    this.#hasListItem = false;
+  }
+
   /** An epoch is supplied only by a writer that records appends and rotates it on replacement. */
   blocks(text: string, live: boolean, epoch?: object): string[] {
     const append = epoch !== undefined && epoch === this.#epoch && text.length >= this.#previous.length;
@@ -175,6 +194,8 @@ export class ParagraphScan {
       this.#start = 0;
       this.#fences.reset();
       this.#done = [];
+      this.#lastList = null;
+      this.#hasListItem = false;
       this.#result = null;
       this.#drawing = new DrawingScan(this.#rich);
       this.#drawAt = -1;
@@ -184,24 +205,30 @@ export class ParagraphScan {
     let offset = this.#read;
     let grew = false;
     for (let end = text.indexOf('\n', this.#searched); end !== -1; end = text.indexOf('\n', offset)) {
+      const start = offset;
       const line = text.slice(offset, end);
       if (this.#drawAt < 0 && this.#drawing.line(line)) this.#drawAt = offset;
       offset = end + 1;
       this.#fences.line(line);
       if (!this.#fences.inside && !line.trim()) {
-        const block = blockText(text.slice(this.#start, offset));
-        if (block) { this.#done.push(block); grew = true; }
+        if (start > this.#start) {
+          this.#completeBlock(text, offset);
+          grew = true;
+        }
         this.#start = offset;
         this.#drawing = new DrawingScan(this.#rich);
         this.#drawAt = -1;
-      }
+      } else this.#hasListItem ||= ITEM.test(line);
     }
     this.#read = offset;
     this.#searched = text.length;
     const tail = live ? '' : blockText(text.slice(this.#start));
     if (this.#result && !grew && tail === this.#tail) return this.#result;
     this.#tail = tail;
-    this.#result = tail ? [...this.#done, tail] : [...this.#done];
+    const list = this.#listBefore(tail);
+    this.#result = list
+      ? [...this.#done.slice(0, -1), blockText(text.slice(list.start))]
+      : tail ? [...this.#done, tail] : [...this.#done];
     return this.#result;
   }
 }
@@ -237,8 +264,6 @@ function drawingLine(lines: string[], rich: boolean): number {
   }
   return -1;
 }
-
-const LIST_CONT = /^\s{2,}\S/;
 
 /** Each contiguous quote is its own document, including its own nested fences. */
 class DrawingScan {

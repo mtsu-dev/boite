@@ -95,6 +95,9 @@
     { "variable": "GROK_HOME", "path": "hooks", "format": "events" },
     { "path": "~/.claude/settings.json", "format": "events" }
   ],
+  "modelSources": [
+    {"variable": "GROK_HOME", "path": "config.toml"}
+  ],
   "models": [{ "id": "default", "name": "Grok default", "default": true }],
   "capabilities": {
     "approvals": true,

@@ -31,8 +31,10 @@ appears in its answer with a download button.
   the agent edits or deletes the original, and after a restart.
 - A paired phone downloads it too.
 
-While a turn runs, each file shows where the agent sent it. Once the turn
-ends, the files move under the last thing the agent wrote.
+The agent can place a file inside its answer, under the paragraph it
+illustrates, with a short caption under the file. Its other files show where
+the agent sent them while the turn runs, and move under the last thing the
+agent wrote once the turn ends.
 
 Ask the agent to show a check it ran. It can publish the recorded command,
 the line that shows its result, what still needs checking and a capture.

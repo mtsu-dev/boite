@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import type { SubscriptionProxy } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, unavailable } from './errors.ts';
 
 const KEY_SETTING = 'subscription-proxy-key';
+const REVISION_SETTING = 'subscription-proxy-key-revision';
 const pending = new WeakMap<Core, Promise<void>>();
 export const PROXY_AUTH_ERROR = 'Douane requires a valid client API key (HTTP 401). Set it in the subscription proxy settings. In local mode, remove the saved key to let Boite create one.';
 
@@ -18,9 +20,25 @@ export function validateProxyKey(key: unknown): asserts key is string | null {
   }
 }
 
+/** Saves the key and, in the same write, a new revision when the key the gateway gets changes (`proxyKeyRevision`). */
 export function writeProxyKey(core: Core, key: string | null): void {
-  if (key === null) core.journal.deleteSetting(KEY_SETTING);
-  else core.journal.setSetting(KEY_SETTING, key);
+  core.journal.db.transaction(() => {
+    const before = proxyKey(core);
+    if (key === null) core.journal.deleteSetting(KEY_SETTING);
+    else core.journal.setSetting(KEY_SETTING, key);
+    if (proxyKey(core) !== before) core.journal.setSetting(REVISION_SETTING, randomUUID());
+  })();
+}
+
+/**
+ * Which client key the gateway gets, as an opaque name that tells nothing of
+ * the key: a new one each time the key in use changes, durable across
+ * restarts, null while it never changed. A reset or a room read taken under
+ * another key proves nothing for this one (`LimitResumes.routeOf`).
+ */
+export function proxyKeyRevision(core: Core): string | null {
+  const revision = core.journal.getSetting(REVISION_SETTING);
+  return typeof revision === 'string' && revision ? revision : null;
 }
 
 /** A client setup failure does not undo a completed save or stop the dashboard. */

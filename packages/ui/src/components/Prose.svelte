@@ -14,17 +14,19 @@
   import { contextMenu } from '../lib/context-menu.svelte';
   import { writeClipboardLater } from '../lib/live-input';
   import type { Message } from '@boite/contracts';
-  import { answerPieces, viewAt, viewPart, type AnswerPiece } from '../lib/inline-view';
+  import { answerPieces, filePart, placedCaption, viewAt, viewPart, type AnswerPiece } from '../lib/inline-view';
   import InlineView from './InlineView.svelte';
+  import ChatFile from './ChatFile.svelte';
   import { richMarkdown, type RichMarkdownOptions } from '../lib/rich-markdown';
   import { viewerHost, type Gallery, type MediaItem } from '../lib/media-gallery';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
 
   /**
-   * `views` are the pages the answer's turn published (`turnViews`): a line
-   * of the answer that names one (`answerPieces`) draws it there, and the
-   * text around it becomes a bubble above it and another under it.
+   * `views` are the pages and files the answer's turn published (`turnViews`):
+   * a line of the answer that names one (`answerPieces`) draws it there, a
+   * file with the line's caption under it, and the text around it becomes a
+   * bubble above it and another under it.
    */
   let { text, live = false, typing = false, bubble = false, joined, anchor: elsewhere, store, threadId, views, revision }: {
     text: string; live?: boolean; typing?: boolean; bubble?: boolean; store?: Store; threadId?: string; views?: readonly Message[]; revision?: object;
@@ -99,7 +101,7 @@
   // Completed blocks keep their DOM; only the unfinished paragraph changes on a delta.
   // It stays plain text until complete, so partial Markdown cannot rebuild earlier blocks.
 
-  type Group = { kind: 'text'; key: string; blocks: Array<{ key: string; block: string }> } | { kind: 'view'; key: string; message: Message };
+  type Group = { kind: 'text'; key: string; blocks: Array<{ key: string; block: string }> } | { kind: 'view'; key: string; message: Message; caption: string };
   /**
    * The answer cut at the pages it places: runs of text, each its own bubble,
    * and the views between them. A line naming no view of the turn stays text.
@@ -113,7 +115,7 @@
     const out: Group[] = [];
     for (const piece of pieces) {
       const message = piece.kind === 'view' ? viewAt(views, piece.path) : null;
-      if (message) { out.push({ kind: 'view', key: `${piece.key}:${message.id}`, message }); continue; }
+      if (message && piece.kind === 'view') { out.push({ kind: 'view', key: `${piece.key}:${message.id}`, message, caption: placedCaption(piece.line) }); continue; }
       const block = piece.kind === 'text' ? piece.block : piece.line;
       const last = out.at(-1);
       if (last?.kind === 'text') last.blocks.push({ key: piece.key, block });
@@ -228,7 +230,16 @@
   <div class="flow" data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} onclick={follow} oncontextmenu={linkMenu}>
     {#each groups as group (group.key)}
       {#if group.kind === 'view'}
-        <InlineView part={viewPart(group.message)!} {store} {threadId} messageId={group.message.id} partIndex={0} />
+        {@const file = filePart(group.message)}
+        {#if file}
+          <!-- A file the answer places: its card where the line stood, the line's caption under it. -->
+          <figure class="placed-file" data-testid="placed-file">
+            <ChatFile {file} {store} {threadId} messageId={group.message.id} partIndex={0} />
+            {#if group.caption && group.caption !== file.name && group.caption !== file.source}<figcaption data-testid="placed-file-caption">{group.caption}</figcaption>{/if}
+          </figure>
+        {:else}
+          <InlineView part={viewPart(group.message)!} {store} {threadId} messageId={group.message.id} partIndex={0} />
+        {/if}
       {:else}
         <!-- A slice of a cut answer joins the slices around it at its continuous ends: its first and its last run of text. -->
         <div class="prose" class:live class:answer-bubble={bubble} class:joined-above={joined?.above && group === groups[0]} class:joined-below={joined?.below && group === end} data-testid="text-run">
@@ -272,6 +283,23 @@
   }
 
   .flow > .prose { max-width: min(100%, var(--prose)); }
+
+  /* A placed file keeps the card it has under an answer; its caption reads as a note on it. */
+  .placed-file {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 100%;
+  }
+
+  .placed-file figcaption {
+    color: var(--color-muted-foreground);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    text-wrap: pretty;
+    max-width: min(100%, var(--prose));
+  }
   /* A drawn block lays out to the width it is given, so its run takes the measure, not its text's width. */
   .flow > .prose:has(:global(.md-native)) { align-self: stretch; }
 

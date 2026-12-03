@@ -1,7 +1,9 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import { waitFor } from './harness.ts';
-import { assistant, claudeThread, harness, init, runTurn, scripted, sdk, success, useClaudeHarness } from './fixtures/claude-query.ts';
+import { assistant, calls, claudeThread, harness, init, queries, runTurn, scripted, sdk, success, useClaudeHarness } from './fixtures/claude-query.ts';
 
 useClaudeHarness();
 
@@ -50,6 +52,50 @@ test('a rejected window before a rate_limit error plans the resume at that windo
   expect(await runTurn(client, threadId, 'hello')).toBe('error');
   await waitFor(() => harness.core.threads.list({}).find(thread => thread.id === threadId)?.retry?.resetsAt === resetsAt * 1000);
   expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
+});
+
+test('a Claude exit with lost work preserves the quota resume after an account switch', async () => {
+  const { core } = harness;
+  const client = await harness.connect();
+  const threadId = await claudeThread(client);
+  core.coordination.configure(threadId, { mode: 'off', resources: '', remote: false, paused: false });
+  const alternate = await client.call('accounts.add', { providerId: 'claude', label: 'Alternate' });
+  writeFileSync(join(alternate.isolationDir!, '.credentials.json'), '{}');
+  expect((await client.call('accounts.check', { accountId: alternate.id })).status).toBe('ok');
+  const room = spyOn(core.threads.limitResumes, 'roomOn').mockResolvedValue({});
+  try {
+    const request = 'Finish the analysis';
+    const lostWork = 'Watch the test build';
+    scripted(() => {}, (fake, prompt) => {
+      const sessionId = `sess-switch-${queries.length}`;
+      fake.emit(init(sessionId));
+      if (queries.length === 1) {
+        fake.emit(sdk({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId,
+          tasks: [{ task_id: 'monitor', task_type: 'monitor', description: lostWork }] }));
+      }
+      if (queries.length === 1 || prompt.includes(lostWork)) {
+        for (const message of apiError(sessionId, 'rate_limit', "You've hit your limit")) fake.emit(message);
+      } else fake.emit(success(sessionId));
+    });
+    expect(await runTurn(client, threadId, request)).toBe('error');
+    const failed = core.journal.lastTurn(threadId)!;
+    expect((await client.call('threads.get', { threadId })).recovery).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    expect(core.threads.resumes.planned(threadId)).toBe(false);
+
+    queries[0]!.exitError = 'Claude Code process exited with code 137';
+    queries[0]!.end();
+    await waitFor(() => core.threads.backgroundLosses.owed(threadId));
+    // Let the background recovery timer fire before switching accounts.
+    await Bun.sleep(400);
+    expect(core.journal.lastTurn(threadId)?.id).toBe(failed.id);
+
+    const resumed = client.next('turn.finished', turn => turn.threadId === threadId && turn.execution?.quotaResume === true, 5000);
+    await client.call('threads.update', { threadId, accountId: alternate.id });
+    expect((await resumed).status).toBe('done');
+    expect(room).toHaveBeenCalled();
+    expect(calls.at(-1)?.prompts[0]).toContain(request);
+    expect(core.threads.backgroundLosses.owed(threadId)).toBe(true);
+  } finally { room.mockRestore(); }
 });
 
 test('an expired rejected window does not hide a future reset in the Claude error text', async () => {

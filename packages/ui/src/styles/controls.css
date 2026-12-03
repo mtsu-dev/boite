@@ -134,7 +134,8 @@ button.primary.send:disabled {
   background: var(--color-active);
   background: color-mix(in oklab, var(--color-foreground) 8%, transparent);
   border-color: transparent;
-  color: var(--color-subtle);
+  /* The disabled mark: the subtle text tier stands near the ink in the light themes, and read as a send ready to press. */
+  color: var(--color-faint);
   box-shadow: var(--shadow-control);
   /* Already quiet: the disabled fade of other buttons would hide the disc. */
   opacity: 1;

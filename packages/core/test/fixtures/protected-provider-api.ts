@@ -1,3 +1,11 @@
+/**
+ * Launch defaults for an OpenCode 1.19.3 fixture whose provider is this local API.
+ * Its bootstrap otherwise waits on a registry install of its plugin package and
+ * refreshes the models.dev catalogue; the fixture needs neither. The profile flag
+ * prints startup milestones on stderr, which reach the turn's log.
+ */
+export const OPENCODE_FIXTURE_ENV: Readonly<Record<string, string>> = {npm_config_offline: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_ACP_PROFILE: '1'};
+
 /** Local deterministic API responses for the installed native clients. Never forwards requests. */
 export function protectedProviderApi(protocol: 'claude' | 'codex' | 'muse', actions: {name: string; input: unknown; custom?: boolean; namespace?: string}[], skipTools: (body: unknown) => boolean = () => false) {
   const requests: unknown[] = [];

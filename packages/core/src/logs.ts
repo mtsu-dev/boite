@@ -1,7 +1,7 @@
 import { chmod, mkdir, open, rename, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  LOG_CONTEXT_CHARS, logMatches, normalizeCoreLogOutput, normalizeCoreLogText as redactLogText, normalizeLogData, parseLogRecord, validateCoreLogsQuery, validateDiagnosticReport,
+  LOG_CONTEXT_CHARS, logMatches, ranModel, normalizeCoreLogOutput, normalizeCoreLogText as redactLogText, normalizeLogData, parseLogRecord, validateCoreLogsQuery, validateDiagnosticReport,
   type CoreLogLevel, type CoreLogRecord, type CoreLogsQuery, type DiagnosticReportRecord, type LogData, type LogOrigin, type RpcEventName, type RpcEvents,
 } from '@boite/contracts';
 import type { Bus, EventPayload } from './bus.ts';
@@ -333,7 +333,7 @@ export class DiagnosticLogs {
       data.inputTokens = turn.usage.inputTokens; data.outputTokens = turn.usage.outputTokens;
       data.cacheReadTokens = turn.usage.cacheReadTokens; data.cacheWriteTokens = turn.usage.cacheWriteTokens;
       // A turn whose agent reported no cost, or one the core found implausible (`implausibleCost`), is priced at rates.
-      const cost = costOrRates(turn.execution?.model ?? null, turn.usage);
+      const cost = costOrRates(ranModel(turn), turn.usage);
       if (cost !== null) data.costUsdEquivalent = cost;
       if (cost !== null && turn.usage.costUsdEquivalent === null) data.costAtRates = true;
     }

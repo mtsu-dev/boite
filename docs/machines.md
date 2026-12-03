@@ -93,6 +93,15 @@ once none answers. Its card
 also counts the machines where you must act, such as a machine that refused
 this device's key, which offers Add again.
 
+When the app starts while a machine is off, its list and the last 8
+conversations you opened there on this device still show. Each opens with the
+copy this device kept, under a notice that says it is a saved copy: you can
+read it, but nothing sends until the machine answers. In the desktop app this
+also holds for this computer when its Boite does not start. Reconnect, or the
+machine coming back, brings every conversation up to date and keeps the one you
+were reading open. Removing the machine, or
+the machine refusing this device, erases these copies.
+
 ## Group roles and switches
 
 | Setting | Where | What it does |
@@ -116,7 +125,9 @@ Agents of machines in a group can find and message each other
 - A phone or a browser shows when it was added and on which machine, then
   Online now, or the last time it was online.
 - A machine this window cannot reach shows Offline and when the group last saw
-  it. Connecting shows only while an attempt runs.
+  it. Connecting shows only while an attempt runs. Boite checks less often
+  the longer a machine stays offline. Returning to the app or opening one of
+  the machine's threads prompts a fresh check.
 - A machine's failed update or version check shows once, under its own row.
 
 ## Remove a machine or a device

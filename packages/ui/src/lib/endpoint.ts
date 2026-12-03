@@ -4,13 +4,13 @@ import { GRANT_QUERY_PARAM, PAIR_QUERY_PARAM, parseGroupRelayUrl, withoutTrailin
 import { heldDeviceKey } from './device-key';
 import { mobileApp } from './shell-platform';
 
-import { setDropped } from './endpoint-dropped';
+import { isDropped, isMemberDropped, setDropped } from './endpoint-dropped';
 import { readEnvironments } from './endpoint-env';
 import { insideTauri } from './endpoint-main';
 import { readStoredEndpoint, brought, signsOf, isEndpoint, type Endpoint } from './endpoint-storage';
 
 export { DROPPED_HOLD_MS, DROPPED_STORAGE_KEY, clearMemberDropped, keepDropped, isDropped, droppedAt, droppedSince, isMemberDropped, memberDroppedAt, setDropped } from './endpoint-dropped';
-export { readEnvironments, refreshLocalEnvironment, upsertEnvironment, forgetGroupOf, rememberSession, rememberDevice, removeEnvironment, removeBrought, type StoredEnvironment } from './endpoint-env';
+export { readEnvironments, refreshLocalEnvironment, upsertEnvironment, forgetGroupOf, rememberSession, rememberDevice, revokeDeviceKey, removeEnvironment, revokeEnvironment, removeBrought, type StoredEnvironment } from './endpoint-env';
 export { readMainMachine, storeMainMachine, openOnMainMachine, insideTauri, servesThisPage, type MainMachine } from './endpoint-main';
 export { readStoredEndpoint, storeEndpoint, clearStoredEndpoint, opens, type Endpoint } from './endpoint-storage';
 
@@ -174,6 +174,17 @@ export async function fromTauri(reconnecting = false): Promise<Endpoint | null> 
   }
 }
 
+/** Read the local identity without waiting for the native core to start. */
+export async function recordedShellEndpoint(): Promise<Endpoint | null> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const result: unknown = await invoke('core_endpoint', { recorded: true });
+    return isEndpoint(result) ? { url: withoutTrailingSlashes(result.url), token: result.token, local: true } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What the local core does before it serves, as the shell reads it from `core.starting.json`. */
 export interface ShellStarting { phase: string; startedAt: number; bytes: number }
 
@@ -267,18 +278,23 @@ async function followLink(endpoint: Endpoint, approve?: (url: string) => Promise
  */
 export async function resolveEndpoint(
   preferLocal = false,
-  approve?: (url: string) => Promise<boolean>
+  approve?: (url: string) => Promise<boolean>,
+  local: () => Promise<Endpoint | null> = fromTauri
 ): Promise<Endpoint | null> {
+  const before = readStoredEndpoint();
   const linked = takeFromQuery();
   if (linked && (await followLink(linked, approve))) return linked;
+  // A key the group brought over plain HTTP that another window stored while the owner answered the link was vetted by nobody:
+  // the window opens on the core the start read, unless the group dropped that one meanwhile too.
+  const read = readStoredEndpoint();
+  const standing = before !== null && !isDropped(before.url) && !isMemberDropped(before.groupId, before.coreId, before.epoch) ? before : null;
+  const stored = linked !== null && read?.coreId !== undefined && read.url.startsWith('http://') && (read.url !== before?.url || read.token !== before.token) ? standing : read;
 
   if (insideTauri()) {
-    const stored = readStoredEndpoint();
     if (stored?.paired && !preferLocal) return stored;
-    return await fromTauri();
+    return await local();
   }
 
-  const stored = readStoredEndpoint();
   if (stored) return stored;
 
   return fromOrigin();

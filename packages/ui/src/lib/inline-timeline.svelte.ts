@@ -2,7 +2,7 @@ import type { Message, Turn } from '@boite/contracts';
 import { ViewPlacement, turnViews, viewLines } from './inline-view';
 import { filesLast } from './message-order';
 
-/** Place views after the answer and its files, or inline where the answer names them. */
+/** Place views after the answer and its files, or views and files inline where the answer names them. */
 export function inlineTimeline(
   timeline: () => Message[],
   turns: () => readonly Pick<Turn, 'id' | 'status'>[],

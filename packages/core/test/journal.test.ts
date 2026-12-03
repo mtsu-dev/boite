@@ -177,7 +177,13 @@ describe('journal', () => {
       .replace(/project_id TEXT/i, 'project_id TEXT NOT NULL'));
     journal.db.exec('INSERT INTO threads_legacy SELECT * FROM threads; DROP TABLE threads; ALTER TABLE threads_legacy RENAME TO threads');
     for (const index of indexes) journal.db.exec(index.sql);
-    journal.db.exec('DROP INDEX threads_done_expiry; DROP INDEX threads_cwd_branch; DROP INDEX turns_stated_by_thread');
+    journal.db.exec(`
+      DROP INDEX threads_done_expiry;
+      DROP INDEX threads_cwd_branch;
+      DROP INDEX turns_stated_by_thread;
+      DROP INDEX turns_execution_session;
+      DROP INDEX turns_checkpoint_session;
+    `);
     const addedColumns = [[2, 'threads', 'effort'], [3, 'threads', 'pinned'], [5, 'threads', 'branch'], [6, 'threads', 'title_source'], [7, 'threads', 'context'], [9, 'threads', 'session_generation'], [9, 'threads', 'selection_version'], [9, 'turns', 'execution'], [10, 'threads', 'speed'], [15, 'threads', 'agent_session_id'], [29, 'threads', 'done_at']] as const;
     for (const [since, table, column] of addedColumns) {
       if (version < since) journal.db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
@@ -472,6 +478,39 @@ describe('journal', () => {
     expect((raw.query('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION + 1);
     raw.close();
     journal = new Journal(join(dir, 'other.db'));
+  });
+
+  // Before, a Stop lived in a `turn-user-stop:<id>` setting that settlement deleted, so a cleanup that failed after it could leave a record that continued the turn.
+  test('a Stop is a decision on its turn: moved from a schema 54 setting, kept by a stale write and a reopen, gone with the turn', () => {
+    const thread = { id: 'thr_test', projectId: null, title: 't', titleSource: 'prompt', providerId: 'echo', accountId: 'acc', model: null, effort: null, cwd: dir, branch: null, permissionMode: 'default', status: 'idle', unread: false, archived: false, pinned: false, sessionId: null, load: null, context: null, createdAt: 1, updatedAt: 1 } as const;
+    const queued: Turn = { id: 'trn_stopped', threadId: thread.id, status: 'queued', queuedAt: 1, startedAt: null, finishedAt: null, usage: null, error: null };
+    journal.putThread(thread);
+    journal.putTurn(queued);
+    journal.putTurn({ ...queued, id: 'trn_other' });
+    journal.setSetting('turn-user-stop:trn_stopped', true);
+    journal.setSetting('turn-user-stop:trn_removed', true);
+    journal.setSetting('turn-user-stop-result:trn_stopped', { sessionId: 'kept' });
+    if (journal.db.query("SELECT 1 FROM pragma_table_info('turns') WHERE name = 'stop_requested'").get()) journal.db.exec('ALTER TABLE turns DROP COLUMN stop_requested');
+    journal.db.exec('PRAGMA user_version = 54');
+
+    journal.close(); journal = new Journal(file);
+    expect(journal.schema).toEqual({ from: 54, to: SCHEMA_VERSION });
+    const decided = () => ({ stopped: journal.stopRequested('trn_stopped'), other: journal.stopRequested('trn_other') });
+    expect(decided()).toEqual({ stopped: true, other: false });
+    expect(journal.db.query("SELECT key FROM settings WHERE key GLOB 'turn-user-stop*'").all()).toEqual([{ key: 'turn-user-stop-result:trn_stopped' }]);
+    // A stale Turn object written after the Stop, as a late finish or a recut writes it, does not take it back.
+    journal.putTurn({ ...queued, status: 'running', startedAt: 2 });
+    expect(journal.getTurn('trn_stopped')).not.toHaveProperty('stopRequested');
+    expect(journal.requestStop('trn_other')).toBe(true);
+    journal.putTurn({ ...queued, id: 'trn_other', status: 'stopped', finishedAt: 3 });
+
+    journal.close(); journal = new Journal(file);
+    expect(journal.schema).toEqual({ from: SCHEMA_VERSION, to: SCHEMA_VERSION });
+    expect(decided()).toEqual({ stopped: true, other: true });
+    journal.deleteThreads([thread.id]);
+    expect(journal.requestStop('trn_stopped')).toBe(false);
+    journal.putTurn(queued);
+    expect(decided()).toEqual({ stopped: false, other: false });
   });
 
   test('deleting threads clears every row they left, with foreign keys off', () => {

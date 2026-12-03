@@ -19,6 +19,19 @@ export const SECRET_MAX_BYTES = 16 * 1024;
 /** A single-use transit copy lives in memory for at most ten minutes. */
 export const SECRET_TRANSIT_TTL_MS = 10 * 60 * 1000;
 
+/**
+ * How long the user lets the agent reuse a key, chosen on the card. `once`:
+ * one use within ten minutes and the turn that asked. `turn`: any number of
+ * uses until that turn ends. `hour`: an hour from the answer, across turns.
+ * `conversation`: until the user revokes it or the conversation is archived.
+ * Every lifetime also ends when Boite stops, since the value lives in memory only.
+ */
+export type SecretLifetime = 'once' | 'turn' | 'hour' | 'conversation';
+export const SECRET_LIFETIMES: readonly SecretLifetime[] = ['once', 'turn', 'hour', 'conversation'];
+/** What the card selects before the user picks. An answer that names none (an older client) means `once`. */
+export const SECRET_DEFAULT_LIFETIME: SecretLifetime = 'hour';
+export const SECRET_HOUR_TTL_MS = 60 * 60 * 1000;
+
 /** How long a card waits for the user when `ask` names no timeout, and the most it may name. */
 export const SECRET_ASK_TIMEOUT_MINUTES = 10;
 export const SECRET_ASK_MAX_TIMEOUT_MINUTES = 60;
@@ -57,6 +70,20 @@ export interface SecretRequest {
   /** When the card closes as `timed_out` if nobody answered. */
   expiresAt: Timestamp;
   createdAt: Timestamp;
+}
+
+/** A key a conversation holds, as the card's receipt and Settings list it: never the value. */
+export interface SecretHeld {
+  ref: string;
+  requestId: RequestId;
+  threadId: ThreadId;
+  name: string;
+  lifetime: SecretLifetime;
+  createdAt: Timestamp;
+  /** When it is erased by itself; null for `conversation`, and for `turn` until its turn ends. */
+  expiresAt: Timestamp | null;
+  uses: number;
+  lastUsedAt: Timestamp | null;
 }
 
 /** Legacy metadata shape retained for older clients; current lists are always empty. */
@@ -115,20 +142,29 @@ export interface SecretsRpcMethods {
    */
   'secrets.ask': {
     params: { threadId: ThreadId; name: string; reason: string; placeholder?: string; timeoutMinutes?: number; replace?: false; requestId?: RequestId };
-    result: { requestId: RequestId; outcome: SecretAskOutcome; ref: string | null; storage: SecretStorage };
+    result: {
+      requestId: RequestId; outcome: SecretAskOutcome; ref: string | null; storage: SecretStorage;
+      /** What the user chose when saved: how often and how long the ref works. */
+      lifetime?: SecretLifetime; expiresAt?: Timestamp | null;
+    };
   };
   /**
    * The user's answer, once, while the turn that opened the card runs. The
-   * value is held in memory, then the card is marked `saved`. Refused over a
-   * link that is not encrypted (plain HTTP from another machine).
+   * value is held in memory for `lifetime` (`once` when absent), then the card
+   * is marked `saved`. Refused over a link that is not encrypted (plain HTTP
+   * from another machine).
    */
   'secrets.answer': {
     params:
-      | { threadId: ThreadId; requestId: RequestId; value: string; keep?: false }
+      | { threadId: ThreadId; requestId: RequestId; value: string; keep?: false; lifetime?: SecretLifetime }
       | { threadId: ThreadId; requestId: RequestId; declined: true };
     result: { ok: true };
   };
-  /** Consume a ref once, from its own running turn; its buffer is wiped after the operation. */
+  /**
+   * Use a ref within its lifetime. A `once` ref is spent by the first use that
+   * hands the value over; a use refused before that (a bad path, a missing
+   * program) leaves the ref as it was.
+   */
   'secrets.use': {
     params: { threadId: ThreadId; ref: string; use: SecretUse };
     result: SecretUseResult;
@@ -141,10 +177,22 @@ export interface SecretsRpcMethods {
     params: { threadId: ThreadId } | { projectId: ProjectId };
     result: { secrets: SecretKeyInfo[]; storage: SecretStorage; encrypted: boolean };
   };
+  /** The keys conversations hold now, one conversation's or every one's. Metadata only. */
+  'secrets.held': {
+    params: { threadId?: ThreadId };
+    result: { held: SecretHeld[] };
+  };
+  /** Erase a held key now; its ref stops working at once. `revoked` is false when it was already gone. */
+  'secrets.revoke': {
+    params: { threadId: ThreadId; ref: string };
+    result: { revoked: boolean };
+  };
 }
 
 export interface SecretsRpcEvents {
   /** A card opened. The timeline carries the same card as a `secret_request` part. */
   'secret.requested': SecretRequest;
-  'secret.resolved': { requestId: RequestId; threadId: ThreadId; status: SecretAskOutcome; ref: string | null };
+  'secret.resolved': { requestId: RequestId; threadId: ThreadId; status: SecretAskOutcome; ref: string | null; lifetime?: SecretLifetime };
+  /** What a conversation holds changed (saved, used, revoked or expired): its whole list. */
+  'secret.held': { threadId: ThreadId; held: SecretHeld[] };
 }

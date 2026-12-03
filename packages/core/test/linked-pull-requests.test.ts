@@ -52,6 +52,162 @@ test('a linked PR stored as merged is read again only when the user refreshes', 
   } finally { clock.mockRestore(); }
 });
 
+test('a watch that read a merge keeps it over a refresh that began before and answered after', async () => {
+  const owner = await harness.connect(), { threadId } = await echoThread(harness, owner);
+  harness.core.journal.setSetting(`linked-pull-requests:${threadId}`, [{ ...pr(1), checkedAt: 100 }]);
+  const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+  const links = new LinkedPullRequests(harness.core, async () => {
+    // GitHub answered OPEN to the refresh, which is stamped when the answer lands.
+    asked.resolve();
+    await answer.promise;
+    return { ...pr(1), checkedAt: 300 };
+  });
+  const refresh = links.list(threadId, true);
+  await asked.promise;
+  const observed = links.observe(threadId, pr(1).url, 'MERGED', undefined, 200);
+  answer.resolve();
+  await refresh;
+  await observed;
+  expect(links.saved(threadId)[0]).toMatchObject({ state: 'MERGED', checkedAt: 300 });
+  // A read older than that check changes nothing else.
+  await links.observe(threadId, pr(1).url, 'OPEN', undefined, 250);
+  expect(links.saved(threadId)[0]?.state).toBe('MERGED');
+});
+
+test('a link read from GitHub is dated when the read began, so a watch read begun later wins over it', async () => {
+  const owner = await harness.connect(), { threadId } = await echoThread(harness, owner);
+  const url = 'https://github.com/example/repo/pull/7';
+  let state = 'CLOSED', title = 'Change';
+  const node = () => ({ number: 7, url, state, title, isDraft: false, headRefName: 'topic', baseRefName: 'main',
+    headRepository: { name: 'repo' }, headRepositoryOwner: { login: 'example' }, isCrossRepository: false });
+  harness.core.journal.setSetting(`linked-pull-requests:${threadId}`, [{ ...pr(7), state: 'CLOSED', head: 'topic', checkedAt: 0 }]);
+  const links = harness.core.linkedPullRequests;
+  const now = Date.now;
+  let clock = 1_000, during: (() => void) | undefined;
+  Date.now = () => clock;
+  const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+  const replacement = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, command, args, options) => {
+    if (command === 'gh') { during?.(); during = undefined; }
+    const value = args[0] === 'api' ? [node()] : node();
+    return spawn(scope, process.execPath, ['-e', `console.log(${JSON.stringify(JSON.stringify(value))})`], options);
+  });
+  try {
+    // A refresh asks GitHub at 1 s; the pull request reopens; a watch reads it
+    // open at 2 s; the refresh's answer, from before the reopening, lands at 3 s.
+    let observed: Promise<unknown> | undefined;
+    during = () => { observed = links.observe(threadId, url, 'OPEN', undefined, 2_000); clock = 3_000; };
+    await links.list(threadId, true);
+    await observed;
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', observedAt: 2_000 });
+    // The repository's page, read at 20 s for another surface, still shows it closed;
+    // a watch reads it open at 21 s; the link's next check at 30 s takes the page.
+    clock = 20_000;
+    await harness.core.pullRequests.detail(threadId, url);
+    await links.observe(threadId, url, 'OPEN', undefined, 21_000);
+    clock = 30_000;
+    await links.list(threadId);
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', observedAt: 21_000 });
+    // A page and a watch read begin in the same millisecond, at 46 s, and disagree:
+    // which saw GitHub last is unknown, so the link's next check asks GitHub again.
+    clock = 46_000;
+    during = () => { observed = links.observe(threadId, url, 'OPEN', undefined, 46_000); };
+    await harness.core.pullRequests.detail(threadId, url);
+    await observed;
+    state = 'OPEN';
+    clock = 50_000;
+    await links.list(threadId);
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN' });
+    // A page read at 66 s, before a watch read at 67 s, still brings the title, which no watch reads.
+    clock = 66_000;
+    title = 'Renamed';
+    await harness.core.pullRequests.detail(threadId, url);
+    await links.observe(threadId, url, 'OPEN', undefined, 67_000);
+    clock = 70_000;
+    await links.list(threadId);
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', title: 'Renamed', checkedAt: 66_000, observedAt: 67_000 });
+  } finally {
+    Date.now = now;
+    replacement.mockRestore();
+  }
+});
+
+test('a read older than a link\'s last full read changes nothing, and one tied with a watch read that names another head is read again', async () => {
+  const owner = await harness.connect(), { threadId } = await echoThread(harness, owner);
+  const key = `linked-pull-requests:${threadId}`;
+  const answers: LinkedPullRequest[] = [];
+  const refreshes: boolean[] = [];
+  const fetch = async (_threadId: string, _url: string, refresh?: boolean) => { refreshes.push(refresh ?? false); return answers.shift()!; };
+  // A refresh read the new title at 101 ms; a page read begun at 100 ms lands later.
+  harness.core.journal.setSetting(key, [{ ...pr(1), title: 'New', checkedAt: 101 }]);
+  answers.push({ ...pr(1), title: 'Old', checkedAt: 100 });
+  expect((await new LinkedPullRequests(harness.core, fetch).list(threadId))[0]).toMatchObject({ title: 'New', checkedAt: 101 });
+  // A watch read the head on a fork at 200 ms; a page begun in that millisecond names the old one.
+  harness.core.journal.setSetting(key, [{ ...pr(1), checkedAt: 150, headRepository: 'fork/repo', observedAt: 200 }]);
+  answers.push({ ...pr(1), checkedAt: 200 }, { ...pr(1), headRepository: 'fork/repo', checkedAt: 300 });
+  refreshes.length = 0;
+  expect((await new LinkedPullRequests(harness.core, fetch).list(threadId))[0]).toMatchObject({ headRepository: 'fork/repo', checkedAt: 300 });
+  expect(refreshes).toEqual([false, true]);
+});
+
+test('a watch read begun in the same millisecond as the link\'s last check leaves it, and nothing undoes a merge', async () => {
+  const owner = await harness.connect(), { threadId } = await echoThread(harness, owner);
+  const key = `linked-pull-requests:${threadId}`;
+  const links = new LinkedPullRequests(harness.core, async () => { throw new Error('no read expected'); });
+  // A refresh begun at 200 ms found the head on a fork; a watch read begun then names the old one.
+  harness.core.journal.setSetting(key, [{ ...pr(1), headRepository: 'fork/repo', checkedAt: 200 }]);
+  await links.observe(threadId, pr(1).url, 'OPEN', { head: 'feature-1', headRepository: 'example/repo' }, 200);
+  expect(links.saved(threadId)[0]).toMatchObject({ headRepository: 'fork/repo', checkedAt: 200 });
+  expect(links.saved(threadId)[0]?.observedAt).toBeUndefined();
+  // The refresh found it merged: a watch's open answer, in that millisecond or later, does not reopen it.
+  harness.core.journal.setSetting(key, [{ ...pr(1), state: 'MERGED', checkedAt: 200 }]);
+  for (const at of [200, 300]) await links.observe(threadId, pr(1).url, 'OPEN', undefined, at);
+  expect(links.saved(threadId)[0]?.state).toBe('MERGED');
+  // A watch that reads the merge clears an error a failed check left on it.
+  harness.core.journal.setSetting(key, [{ ...pr(1), state: 'MERGED', checkedAt: 200, error: 'GitHub unavailable' }]);
+  await links.observe(threadId, pr(1).url, 'MERGED', undefined, 100);
+  expect(links.saved(threadId)[0]).toMatchObject({ state: 'MERGED' });
+  expect(links.saved(threadId)[0]?.error).toBeUndefined();
+});
+
+test('of two reads of one update, the repository index keeps the one begun later, so a new link takes the newer title', async () => {
+  const owner = await harness.connect();
+  const { threadId } = await echoThread(harness, owner, 'First');
+  const { threadId: other } = await echoThread(harness, owner, 'Second');
+  const url = 'https://github.com/example/repo/pull/7';
+  const base = Date.now(), updatedAt = new Date(base - 60_000).toISOString();
+  let clock = base, title = 'Old title';
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+  const replacement = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, command, args, options) => {
+    if (command !== 'gh') return spawn(scope, command, args, options);
+    const node = { number: 7, url, state: 'OPEN', title, isDraft: false, headRefName: 'topic', baseRefName: 'main',
+      headRepository: { name: 'repo' }, headRepositoryOwner: { login: 'example' }, isCrossRepository: false, updatedAt };
+    const page = args[0] === 'api', held = page && clock === base + 20_000;
+    if (held) started.resolve();
+    return { proc: { stdout: new Response(JSON.stringify(page ? [node] : node)).body!, stderr: new Response('').body!, pid: 0 },
+      exited: held ? release.promise.then(() => 0) : Promise.resolve(0), record: {}, stop: () => undefined } as unknown as ReturnType<typeof spawn>;
+  });
+  try {
+    await harness.core.linkedPullRequests.link(threadId, url);
+    // The repository's page is read at 20 s and answers late; GitHub renamed the
+    // pull request within the same second of its update, and a refresh at 20.001 s reads it.
+    clock = base + 20_000;
+    const late = harness.core.pullRequests.detail(threadId, url);
+    await started.promise;
+    clock = base + 20_001;
+    title = 'New title';
+    expect((await harness.core.linkedPullRequests.list(threadId, true))[0]?.title).toBe('New title');
+    release.resolve();
+    await late;
+    clock = base + 20_002;
+    expect((await harness.core.linkedPullRequests.link(other, url))[0]).toMatchObject({ title: 'New title', checkedAt: base + 20_001 });
+  } finally {
+    now.mockRestore();
+    replacement.mockRestore();
+  }
+});
+
 test('dependency ordering separates repositories, forks and ambiguous branch names and terminates on cycles', () => {
   expect(orderPullRequests([pr(3, 'feature-2'), pr(1), pr(2, 'feature-1')]).map(p => p.number)).toEqual([1, 2, 3]);
   expect(orderPullRequests([pr(2, 'feature-1'), { ...pr(1), headRepository: 'fork/repo' }]).map(p => p.number)).toEqual([2, 1]);

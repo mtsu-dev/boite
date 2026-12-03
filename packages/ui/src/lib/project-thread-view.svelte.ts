@@ -1,0 +1,78 @@
+import { untrack } from 'svelte';
+
+const PROJECT_GROUPS = ['working', 'done', 'archived', 'quiet'] as const;
+export type ProjectThreadKind = typeof PROJECT_GROUPS[number];
+/**
+ * Where the Projects view lists a project: at work at the top, open, paused (threads, none running, none for the
+ * user) or idle (no thread at all). Archived projects are not a section: they leave the list for their own fold.
+ */
+export type ProjectSection = 'working' | 'open' | 'paused' | 'idle';
+/** Every fold of the Projects view: each section with a header, and the archived projects. */
+export type ProjectFold = Exclude<ProjectSection, 'open'> | 'archived';
+/**
+ * Each fold's state at launch, on desktop and phone alike: what holds work starts open, what holds no thread starts
+ * closed. The startup snapshot can restore the folds left open on this device.
+ */
+export const PROJECT_FOLDS_OPEN: Readonly<Record<ProjectFold, boolean>> = { working: true, paused: true, idle: false, archived: false };
+export interface ProjectGroupLayout {
+  groups: Record<ProjectThreadKind, string[]>;
+  folds?: Record<ProjectFold, boolean>;
+  recent?: { working: boolean; archived: boolean };
+}
+/** Expansion follows a project across desktop and phone, without mixing machines. */
+class ProjectThreadView {
+  working = $state<string[]>([]);
+  done = $state<string[]>([]);
+  archived = $state<string[]>([]);
+  quiet = $state<string[]>([]);
+  /** The Projects view's folds, shared by desktop and phone. */
+  folds = $state<Record<ProjectFold, boolean>>({ ...PROJECT_FOLDS_OPEN });
+  recent = $state({ working: false, archived: false });
+
+  snapshot(keys: ReadonlySet<string>, primary: boolean): ProjectGroupLayout {
+    const groups = {} as ProjectGroupLayout['groups'];
+    for (const kind of PROJECT_GROUPS) groups[kind] = this[kind].filter(key => keys.has(key));
+    return {
+      groups,
+      ...(primary ? { folds: { ...this.folds }, recent: { ...this.recent } } : {})
+    };
+  }
+
+  restore(keys: ReadonlySet<string>, layout?: ProjectGroupLayout, foreground = false): void {
+    for (const kind of PROJECT_GROUPS) {
+      this[kind] = [...this[kind].filter(key => !keys.has(key)), ...(layout?.groups[kind] ?? [])];
+    }
+    if (foreground && layout?.folds) this.folds = layout.folds;
+    if (foreground && layout?.recent) this.recent = layout.recent;
+  }
+
+  foldOpen(fold: ProjectFold): boolean {
+    return this.folds[fold];
+  }
+
+  toggleFold(fold: ProjectFold): void {
+    this.folds[fold] = !this.folds[fold];
+  }
+
+  resetFolds(): void {
+    this.folds = { ...PROJECT_FOLDS_OPEN };
+    this.recent = { working: false, archived: false };
+  }
+
+  toggle(key: string, kind: ProjectThreadKind): void {
+    this[kind] = this[kind].includes(key) ? this[kind].filter(value => value !== key) : [...this[kind], key];
+  }
+}
+
+export const projectThreadView = new ProjectThreadView();
+
+/** Save layout changes for the stores represented in the sidebar. */
+export function watchProjectThreadView(stores: () => readonly { store: { rememberStartupList(): void } }[]): void {
+  $effect(() => {
+    const machines = stores();
+    for (const kind of PROJECT_GROUPS) void projectThreadView[kind];
+    for (const open of Object.values(projectThreadView.folds)) void open;
+    void [projectThreadView.recent.working, projectThreadView.recent.archived];
+    untrack(() => { for (const machine of machines) machine.store.rememberStartupList(); });
+  });
+}

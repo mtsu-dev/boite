@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENT_ENV, DEFAULT_DELEGATION_CONFIG, queueOrder, WATCH_DONE_HINT, type ThreadId } from '@boite/contracts';
 import { runCli, watchStatus } from '../src/cli.ts';
@@ -925,6 +925,920 @@ test('a rate limit pauses every read until it passes, an unreachable GitHub only
   github.calls = [];
   await restarted.pass();
   expect(github.calls).toEqual([]);
+});
+
+test('watches of one pull request share its reads across passes, and each still wakes with its own news', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const threads = [first];
+  for (const title of ['Parent', 'Follower']) {
+    const { threadId } = await echoThread(harness!, owner, title);
+    harness!.core.journal.setSetting(`linked-pull-requests:${threadId}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+    threads.push(threadId as ThreadId);
+  }
+  const count = (call: string) => github.calls.filter(entry => entry === call).length;
+  const start = Date.now();
+  // Three conversations start watching #7 twenty seconds apart: each first read is its own, never an older one.
+  for (const [index, threadId] of threads.entries()) {
+    github.calls = [];
+    await pinned(start + index * 20_000, () => owner.call('threads.watchPullRequest', { threadId }));
+    expect([count('fingerprint'), count('detail')]).toEqual([1, 1]);
+  }
+  // Three quiet minutes, a pass each second: the staggered watches fall into one schedule, one fingerprint a minute.
+  github.calls = [];
+  let at = start + 40_000;
+  const run = async (seconds: number) => { for (let second = 0; second < seconds; second++) await pinned(at += 1_000, () => watches.pass()); };
+  await run(180);
+  expect(count('fingerprint')).toBe(3);
+  // A reviewer comments: one detail and one read of each list of remarks serve all three, and each watch wakes once with it.
+  const said = new Date(Math.floor(at / 1_000) * 1_000 + 1_000).toISOString().replace('.000Z', 'Z');
+  github.comments = [comment(1, 'reviewer', said)];
+  github.updatedAt = said;
+  github.calls = [];
+  await run(70);
+  // With no burst to wait for, the read that saw it is the one it is told after.
+  expect([count('fingerprint'), count('detail'), count('issues/7/comments?per_page=100&page=1'), count('pulls/7/reviews?per_page=100&page=1')]).toEqual([1, 1, 1, 1]);
+  for (const threadId of threads) {
+    await settled(threadId);
+    expect(wakes(threadId)).toHaveLength(1);
+    expect(wakeText(threadId, wakes(threadId)[0]!.id)).toContain('reviewer: "comment 1"');
+  }
+});
+
+test('a close another watch read before a reopen does not end a later watch', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 20_000 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Late watcher');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  // A failure makes the first watch read again when its burst settles, at 80 s; the second is next due at 130 s.
+  github.runs = [{ name: 'test', conclusion: 'FAILURE' }];
+  await pinned(start + 60_000, () => watches.pass());
+  await pinned(start + 70_000, () => owner.call('threads.watchPullRequest', { threadId: second }));
+  github.state = 'CLOSED';
+  github.closedBy = 'maintainer';
+  await pinned(start + 80_000, () => watches.pass());
+  expect([watches.of(first).length, watches.of(second).length]).toEqual([0, 1]);
+  // Reopened before the second watch's turn: the close it would have shared is a pass old.
+  github.state = 'OPEN';
+  await pinned(start + 130_000, () => watches.pass());
+  expect(watches.of(second)).toHaveLength(1);
+  expect(harness!.core.linkedPullRequests.saved(second)[0]?.state).toBe('OPEN');
+});
+
+test('a policy that turns pull requests off stops watches from using reads they already share', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Late watcher');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  github.runs = [{ name: 'test', conclusion: 'FAILURE' }];
+  await pinned(start + 20_000, () => owner.call('threads.watchPullRequest', { threadId: second }));
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockRestore();
+  writeFileSync(harness!.core.policy.file, JSON.stringify({ pullRequests: false }));
+  expect(harness!.core.policy.reload()).toBe(true);
+  await pinned(start + 60_000, () => watches.pass());
+  await settled(first);
+  expect([watches.of(first)[0]?.seen?.checks.failed ?? 0, wakes(first).length]).toEqual([0, 0]);
+});
+
+test('after a restart, a burst still waiting takes no read begun before it was due', async () => {
+  const timing = { intervalMs: 60_000, coalesceMs: 20_000 };
+  const { owner, threadId: first, github, watches } = await watchedThread(timing);
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  let restarted: PullRequestWatches | undefined;
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    // The branch falls behind at 60 s: the news waits 20 s for the rest of its burst.
+    clock = start + 60_000;
+    github.mergeState = 'BEHIND';
+    await watches.pass();
+    expect(watches.of(first)[0]!.seen?.behind).toBe(true);
+    await watches.close();
+    // The core restarts; another thread starts watching at 75 s and reads it still behind.
+    clock = start + 65_000;
+    restarted = new PullRequestWatches(harness!.core, (_thread, args) => answer(github, args), timing);
+    clock = start + 75_000;
+    await restarted.watch(second as ThreadId, URL);
+    // GitHub catches up before the burst settles at 80 s.
+    github.mergeState = 'CLEAN';
+    clock = start + 80_000;
+    await restarted.pass();
+    expect(restarted.of(first)[0]!.seen?.behind).toBe(false);
+    expect(wakes(first)).toHaveLength(0);
+  } finally {
+    now.mockRestore();
+    await restarted?.close();
+  }
+});
+
+test('after a restart, a burst still waiting is read when it settles, not earlier', async () => {
+  const timing = { intervalMs: 60_000, coalesceMs: 20_000 };
+  const { threadId, github, watches, owner } = await watchedThread(timing);
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  let restarted: PullRequestWatches | undefined;
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    clock = start + 60_000;
+    github.mergeState = 'BEHIND';
+    await watches.pass();
+    await watches.close();
+    // The core restarts at 65 s; its first pass comes before the burst settles at 80 s.
+    clock = start + 65_000;
+    restarted = new PullRequestWatches(harness!.core, (_thread, args) => answer(github, args), timing);
+    clock = start + 67_000;
+    await restarted.pass();
+    // GitHub catches up before 80 s: the news is read again then, not told stale.
+    github.mergeState = 'CLEAN';
+    clock = start + 80_000;
+    await restarted.pass();
+    expect(restarted.of(threadId)[0]!.seen?.behind).toBe(false);
+    expect(wakes(threadId)).toHaveLength(0);
+  } finally {
+    now.mockRestore();
+    await restarted?.close();
+  }
+});
+
+test('a detail goes with the fingerprint it followed, so a watch whose own fingerprint answered late compares the next one with that', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  const { threadId: third } = await echoThread(harness!, owner, 'Third');
+  for (const threadId of [second, third]) harness!.core.journal.setSetting(`linked-pull-requests:${threadId}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  let clock = start, hold = true;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const gates: ReturnType<typeof Promise.withResolvers<void>>[] = [];
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (hold && github.calls.at(-1) === 'fingerprint') {
+      hold = false;
+      const gate = Promise.withResolvers<void>();
+      gates.push(gate);
+      await gate.promise;
+    }
+    return reply;
+  });
+  const held = async (count: number) => { for (let i = 0; i < 200 && gates.length < count; i++) await Bun.sleep(5); };
+  try {
+    // The first watch's first read sees the branch up to date at 0 s and answers late.
+    github.mergeState = 'CLEAN';
+    const watchingFirst = owner.call('threads.watchPullRequest', { threadId: first });
+    await held(1);
+    // Meanwhile the branch falls behind and a second watch reads it at 5 s; it
+    // catches up at 6 s, when a third watch's first read starts and answers late too.
+    clock = start + 5_000;
+    github.mergeState = 'BEHIND';
+    await owner.call('threads.watchPullRequest', { threadId: second });
+    clock = start + 6_000;
+    github.mergeState = 'CLEAN';
+    hold = true;
+    const watchingThird = owner.call('threads.watchPullRequest', { threadId: third });
+    await held(2);
+    clock = start + 7_000;
+    gates[0]!.resolve();
+    await watchingFirst;
+    gates[1]!.resolve();
+    await watchingThird;
+    // GitHub stays up to date: the first watch's next read sees it.
+    clock = start + 70_000;
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  expect(watches.of(first)[0]!.seen?.behind).toBe(false);
+});
+
+test('after a restart, news whose burst settled during the downtime is read again before it is told', async () => {
+  const timing = { intervalMs: 60_000, coalesceMs: 20_000 };
+  const { threadId, github, watches, owner } = await watchedThread(timing);
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  let restarted: PullRequestWatches | undefined;
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    clock = start + 60_000;
+    github.mergeState = 'BEHIND';
+    await watches.pass();
+    await watches.close();
+    // The core is down past 80 s, when the news was due; GitHub caught up meanwhile.
+    github.mergeState = 'CLEAN';
+    clock = start + 85_000;
+    restarted = new PullRequestWatches(harness!.core, (_thread, args) => answer(github, args), timing);
+    clock = start + 86_000;
+    await restarted.pass();
+    expect(wakes(threadId)).toHaveLength(0);
+    clock = start + 87_000;
+    await restarted.pass();
+    expect(restarted.of(threadId)[0]!.seen?.behind).toBe(false);
+    expect(wakes(threadId)).toHaveLength(0);
+  } finally {
+    now.mockRestore();
+    await restarted?.close();
+  }
+});
+
+test('news waits for a read begun once its burst settled, even when another watch holds the pass past that time', async () => {
+  const { owner, threadId: first, github, watches, drive } = await watchedThread({ intervalMs: 60_000, coalesceMs: 20_000 });
+  // The second watch follows another pull request, so it shares no read with the first.
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  const other = URL.replace('/7', '/8');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, (harness!.core.journal.getSetting(`linked-pull-requests:${first}`) as { url: string }[]).map(link => ({ ...link, url: other, number: 8 })));
+  const start = Date.now();
+  let clock = start, hold = false;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const gate = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (hold && github.calls.at(-1) === 'fingerprint') { hold = false; asked.resolve(); await gate.promise; }
+    return reply;
+  });
+  try {
+    github.mergeState = 'CLEAN';
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    clock = start + 19_000;
+    await owner.call('threads.watchPullRequest', { threadId: second, url: other });
+    // The branch falls behind at 60 s: the first watch's news is due at 80 s.
+    clock = start + 60_000;
+    github.mergeState = 'BEHIND';
+    await drive();
+    // It catches up; the pass at 79 s reads only the second watch, whose read answers at 81 s.
+    clock = start + 79_000;
+    github.mergeState = 'CLEAN';
+    hold = true;
+    const pass = drive();
+    await asked.promise;
+    clock = start + 81_000;
+    gate.resolve();
+    await pass;
+    await settled(first);
+    expect(wakes(first)).toHaveLength(0);
+    // The next pass reads it again and finds nothing to tell.
+    clock = start + 82_000;
+    await drive();
+    await settled(first);
+    expect([wakes(first).length, watches.of(first)[0]!.seen?.behind]).toEqual([0, false]);
+  } finally { now.mockRestore(); }
+});
+
+test('a watch takes another\'s detail with a later fingerprint only while that fingerprint is less than an interval old', async () => {
+  const { owner, threadId: first, github } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const gates: ReturnType<typeof Promise.withResolvers<void>>[] = [];
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (clock < start + 5_000 && github.calls.at(-1) === 'fingerprint') {
+      const gate = Promise.withResolvers<void>();
+      gates.push(gate);
+      await gate.promise;
+    }
+    return reply;
+  });
+  const held = async (count: number) => { for (let i = 0; i < 200 && gates.length < count; i++) await Bun.sleep(5); };
+  try {
+    // Two first reads answer late: the first watch's, begun at 0 s while the
+    // branch is up to date, and the second's, begun at 1 s once it fell behind.
+    github.mergeState = 'CLEAN';
+    const watchingFirst = owner.call('threads.watchPullRequest', { threadId: first });
+    await held(1);
+    clock = start + 1_000;
+    github.mergeState = 'BEHIND';
+    const watchingSecond = owner.call('threads.watchPullRequest', { threadId: second });
+    await held(2);
+    // The second answers at 59 s and reads its detail then; the first answers at 62 s, caught up.
+    clock = start + 59_000;
+    gates[1]!.resolve();
+    await watchingSecond;
+    clock = start + 62_000;
+    github.mergeState = 'CLEAN';
+    gates[0]!.resolve();
+    await watchingFirst;
+  } finally { now.mockRestore(); }
+  expect(harness!.core.pullRequestWatches.of(first)[0]!.seen?.behind).toBe(false);
+});
+
+/** Two watches of #7 whose fingerprint reads begun at the given offsets answer only when released, in that order. */
+async function heldFingerprints(offsets: number[], timing = { intervalMs: 60_000, coalesceMs: 20_000 }) {
+  const setup = await watchedThread(timing);
+  const { threadId: second } = await echoThread(harness!, setup.owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${setup.threadId}`));
+  const start = Date.now();
+  const clock = { at: start };
+  const now = spyOn(Date, 'now').mockImplementation(() => clock.at);
+  const gates: ReturnType<typeof Promise.withResolvers<void>>[] = [];
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(setup.github, args);
+    if (setup.github.calls.at(-1) === 'fingerprint' && offsets.includes(clock.at - start)) {
+      const gate = Promise.withResolvers<void>();
+      gates.push(gate);
+      await gate.promise;
+    }
+    return reply;
+  });
+  const held = async (count: number) => { for (let i = 0; i < 200 && gates.length < count; i++) await Bun.sleep(5); };
+  const iso = (offset: number) => new Date(Math.floor((start + offset) / 1_000) * 1_000).toISOString().replace('.000Z', 'Z');
+  return { ...setup, second: second as ThreadId, start, clock, now, gates, held, iso };
+}
+
+test('a watch takes remarks only begun after its own detail', async () => {
+  const { owner, threadId: first, second, github, drive, start, clock, now, gates, held, iso } = await heldFingerprints([79_000, 80_000]);
+  try {
+    github.mergeState = 'CLEAN';
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    // Behind at 60 s: the first watch reads again when the burst settles, at 80 s.
+    clock.at = start + 60_000;
+    github.mergeState = 'BEHIND';
+    await drive();
+    // A comment lands at 79 s, when a second watch starts; both fingerprints answer late.
+    clock.at = start + 79_000;
+    github.comments = [comment(1, 'reviewer', iso(79_000))];
+    const watching = owner.call('threads.watchPullRequest', { threadId: second });
+    await held(1);
+    clock.at = start + 80_000;
+    const pass = drive();
+    await held(2);
+    // The second reads its detail and the comment at 81 s; it is deleted before the first reads its detail at 83 s.
+    clock.at = start + 81_000;
+    gates[0]!.resolve();
+    await watching;
+    clock.at = start + 83_000;
+    github.comments = [];
+    gates[1]!.resolve();
+    await pass;
+  } finally { now.mockRestore(); }
+  await settled(first);
+  expect(wakes(first)).toHaveLength(1);
+  expect(wakeText(first, wakes(first)[0]!.id)).not.toContain('comment 1');
+});
+
+test('remarks a watch takes with another\'s fingerprint are read and told', async () => {
+  const { owner, threadId: first, second, github, drive, start, clock, now, gates, held, iso } = await heldFingerprints([60_000]);
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    // A push at 60 s: the first watch's fingerprint answers late. A comment
+    // lands at 61 s, when a second watch reads the push and the comment.
+    clock.at = start + 60_000;
+    github.head = 'b'.repeat(40);
+    const pass = drive();
+    await held(1);
+    clock.at = start + 61_000;
+    github.comments = [comment(1, 'reviewer', iso(61_000))];
+    await owner.call('threads.watchPullRequest', { threadId: second });
+    clock.at = start + 62_000;
+    gates[0]!.resolve();
+    await pass;
+    // The pull request is merged before the first watch's next read.
+    clock.at = start + 125_000;
+    github.state = 'MERGED';
+    github.closedBy = 'maintainer';
+    await drive();
+    clock.at = start + 145_000;
+    await drive();
+  } finally { now.mockRestore(); }
+  await settled(first);
+  const told = wakes(first).map(wake => wakeText(first, wake.id)).join('\n');
+  expect(told).toContain('maintainer');
+  expect(told).toContain('comment 1');
+});
+
+test('a burst a watch learns from another\'s later read settles from when that read began', async () => {
+  const { owner, threadId: first, second, github, drive, start, clock, now, gates, held } = await heldFingerprints([60_000]);
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    // A push at 60 s: the first watch's fingerprint answers late. The second
+    // watch starts at 65 s, as the branch falls behind, and reads it all then.
+    clock.at = start + 60_000;
+    github.head = 'b'.repeat(40);
+    const pass = drive();
+    await held(1);
+    clock.at = start + 65_000;
+    github.mergeState = 'BEHIND';
+    await owner.call('threads.watchPullRequest', { threadId: second });
+    clock.at = start + 69_000;
+    github.mergeState = 'CLEAN';
+    gates[0]!.resolve();
+    await pass;
+    // Behind again at 80 s for two seconds: the burst seen at 65 s settles at 85 s.
+    clock.at = start + 80_000;
+    github.mergeState = 'BEHIND';
+    await drive();
+    clock.at = start + 85_000;
+    github.mergeState = 'CLEAN';
+    await drive();
+  } finally { now.mockRestore(); }
+  await settled(first);
+  expect(wakes(first).map(wake => wakeText(first, wake.id)).join('\n')).not.toContain('behind');
+});
+
+test('a read begun before a rate limit, even in the same millisecond, leaves the pause in place', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const { threadId: third } = await echoThread(harness!, owner, 'Third');
+  const other = URL.replace('/7', '/9');
+  core.journal.setSetting(`linked-pull-requests:${third}`, (core.journal.getSetting(`linked-pull-requests:${first}`) as { url: string }[]).map(link => ({ ...link, url: other, number: 9 })));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (thread: unknown, args: string[]) => {
+    if (thread === third) throw new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)');
+    return answer(github, args);
+  });
+  const observe = core.linkedPullRequests.observe.bind(core.linkedPullRequests);
+  let limited: Promise<unknown> | null = null;
+  const observing = spyOn(core.linkedPullRequests, 'observe').mockImplementation(async (...args: Parameters<typeof observe>) => {
+    // While the first watch answers from its reads begun at 60 s, GitHub refuses a read in that same millisecond.
+    if (args[0] === first && clock === start + 60_000 && !limited) {
+      limited = owner.call('threads.watchPullRequest', { threadId: third });
+      await limited;
+    }
+    return observe(...args);
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    clock = start + 60_000;
+    github.mergeState = 'BEHIND';
+    await watches.pass();
+    expect(limited).not.toBeNull();
+    expect(watches.of(third)[0]?.paused).toMatchObject({ reason: 'rate-limit', until: start + 180_000 });
+  } finally { observing.mockRestore(); now.mockRestore(); }
+});
+
+test('a watch whose first read ran long is read again an interval after that read began', async () => {
+  const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  // With nothing watched, a pass leaves no timer armed.
+  await watches.pass();
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const gate = Promise.withResolvers<void>();
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (github.calls.at(-1) === 'fingerprint') await gate.promise;
+    return reply;
+  });
+  const delays: number[] = [];
+  const timer = globalThis.setTimeout;
+  const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, delay?: number) => {
+    if ((delay ?? 0) >= 1_000) delays.push(delay!);
+    return timer(fn, delay);
+  }) as typeof setTimeout);
+  try {
+    const watching = owner.call('threads.watchPullRequest', { threadId });
+    for (let i = 0; i < 200 && !github.calls.includes('fingerprint'); i++) await Bun.sleep(5);
+    // The first read began at 0 s and answers at 30 s: the next is due at 60 s, 30 s on.
+    clock = start + 30_000;
+    gate.resolve();
+    await watching;
+  } finally { timers.mockRestore(); now.mockRestore(); }
+  expect(delays).toContain(30_000);
+  expect(delays).not.toContain(60_000);
+});
+
+test('a pass that reaches a watch stopped and started again while it waited leaves the new one\'s schedule alone', async () => {
+  const { owner, threadId: first, github, watches, drive } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  const other = URL.replace('/7', '/8');
+  core.journal.setSetting(`linked-pull-requests:${second}`, (core.journal.getSetting(`linked-pull-requests:${first}`) as { url: string }[]).map(link => ({ ...link, url: other, number: 8 })));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const gate = Promise.withResolvers<void>();
+  let held = false;
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (thread === first && clock === start + 60_000 && github.calls.at(-1) === 'fingerprint') { held = true; await gate.promise; }
+    return reply;
+  });
+  try {
+    github.mergeState = 'BEHIND';
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    await owner.call('threads.watchPullRequest', { threadId: second });
+    // The pass at 60 s waits on the first watch; the second is stopped and
+    // started again at 61 s, once the branch caught up.
+    clock = start + 60_000;
+    const pass = watches.pass();
+    for (let i = 0; i < 200 && !held; i++) await Bun.sleep(5);
+    clock = start + 61_000;
+    github.mergeState = 'CLEAN';
+    await owner.call('threads.unwatchPullRequest', { threadId: second, url: other });
+    await owner.call('threads.watchPullRequest', { threadId: second });
+    // The pass goes on at 122 s, past when the new watch is due, as the branch
+    // falls behind again: what the old watch last saw.
+    clock = start + 122_000;
+    github.mergeState = 'BEHIND';
+    gate.resolve();
+    await pass;
+    clock = start + 145_000;
+    await drive();
+  } finally { now.mockRestore(); }
+  expect(watches.of(second)[0]?.seen?.behind).toBe(true);
+});
+
+test('the read that confirms a close dates it and shows GitHub answering again', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const { threadId: third } = await echoThread(harness!, owner, 'Third');
+  const other = URL.replace('/7', '/9');
+  const key = `linked-pull-requests:${first}`;
+  core.journal.setSetting(`linked-pull-requests:${third}`, (core.journal.getSetting(key) as { url: string }[]).map(link => ({ ...link, url: other, number: 9 })));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  let between = false;
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (thread: unknown, args: string[]) => {
+    if (thread === third) throw new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)');
+    const reply = answer(github, args);
+    if (clock === start + 60_000 && github.calls.at(-1) === 'fingerprint' && !between) {
+      // Between the fingerprint that saw the close at 60 s and the read that
+      // confirms it at 62 s, GitHub refuses a read at 61 s and a refresh
+      // found the pull request open then.
+      between = true;
+      clock = start + 61_000;
+      await owner.call('threads.watchPullRequest', { threadId: third });
+      core.journal.setSetting(key, (core.journal.getSetting(key) as object[]).map(link => ({ ...link, state: 'OPEN', checkedAt: start + 61_000 })));
+      clock = start + 62_000;
+    }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    clock = start + 60_000;
+    github.state = 'CLOSED';
+    github.closedBy = 'maintainer';
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  expect(between).toBe(true);
+  expect(core.linkedPullRequests.saved(first)[0]?.state).toBe('CLOSED');
+  expect(watches.of(third)[0]?.paused).toBeNull();
+});
+
+test('any read begun after a rate limit lifts it, and the refused watch then reads on its interval', async () => {
+  const { owner, threadId: first, github, watches, drive } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const { threadId: third } = await echoThread(harness!, owner, 'Third');
+  const other = URL.replace('/7', '/9');
+  core.journal.setSetting(`linked-pull-requests:${third}`, (core.journal.getSetting(`linked-pull-requests:${first}`) as { url: string }[]).map(link => ({ ...link, url: other, number: 9 })));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  let refused = false;
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (thread: unknown, args: string[]) => {
+    if (thread === third && !refused) { refused = true; throw new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)'); }
+    const reply = answer(github, args);
+    if (thread === first && clock === start + 660_000 && github.calls.at(-1) === 'fingerprint') {
+      // GitHub refuses a read at 661 s; the first watch's rules, expired, are read at 662 s.
+      clock = start + 661_000;
+      await owner.call('threads.watchPullRequest', { threadId: third });
+      clock = start + 662_000;
+    }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    clock = start + 660_000;
+    await watches.pass();
+    expect(refused).toBe(true);
+    expect(watches.of(third)[0]?.paused).toBeNull();
+    // Once the limit is lifted, the refused watch reads an interval after its refused read.
+    clock = start + 725_000;
+    await drive();
+  } finally { now.mockRestore(); }
+  expect(watches.of(third)[0]?.seen).not.toBeNull();
+});
+
+test('a pull request open again when asked who closed it keeps its watch and link, and wakes no one', async () => {
+  const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    // Closed at 60 s, reopened before the closer is asked at 63 s.
+    if (clock === start + 60_000 && github.calls.at(-1) === 'fingerprint' && github.state === 'CLOSED') { github.state = 'OPEN'; clock = start + 63_000; }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    clock = start + 60_000;
+    github.state = 'CLOSED';
+    github.closedBy = 'maintainer';
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  expect(github.calls).toContain('closer');
+  expect(watches.of(threadId)).toHaveLength(1);
+  expect(core.linkedPullRequests.saved(threadId)[0]?.state).toBe('OPEN');
+  await settled(threadId);
+  expect(wakes(threadId)).toHaveLength(0);
+});
+
+test('news waiting when the closer read finds the pull request open again waits for the next fingerprint', async () => {
+  const { owner, threadId, github, watches, drive } = await watchedThread({ intervalMs: 60_000, coalesceMs: 20_000 });
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    // Closed at 80 s, reopened with a new head whose checks pass before the closer is asked at 83 s.
+    if (clock === start + 80_000 && github.calls.at(-1) === 'fingerprint' && github.state === 'CLOSED') {
+      github.state = 'OPEN';
+      github.head = 'c'.repeat(40);
+      github.runs = [{ name: 'test', conclusion: 'SUCCESS', completedAt: '2026-10-15T10:03:00Z' }];
+      clock = start + 83_000;
+    }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    // A failure on a new head at 60 s waits for its burst to settle at 80 s.
+    clock = start + 60_000;
+    github.head = 'b'.repeat(40);
+    github.runs = [{ name: 'test', conclusion: 'FAILURE', completedAt: '2026-10-15T10:02:00Z' }];
+    await drive();
+    clock = start + 80_000;
+    github.state = 'CLOSED';
+    github.closedBy = 'maintainer';
+    await drive();
+    await settled(threadId);
+    expect(wakes(threadId)).toHaveLength(0);
+    clock = start + 143_000;
+    await drive();
+  } finally { now.mockRestore(); }
+  await settled(threadId);
+  expect(watches.of(threadId)).toHaveLength(1);
+  expect(wakes(threadId).map(wake => wakeText(threadId, wake.id)).join('\n')).not.toContain('bbbbbbb');
+});
+
+test('a pull request open again when asked who closed it is saved open over a refresh that saw it closed', async () => {
+  const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  spyOn(core.pullRequests, 'detail').mockImplementation(async () => ({ url: URL, repository: 'example/repo', number: 7, title: 'Change', state: github.state, draft: false,
+    head: 'feature', base: 'main', headRepository: 'example/repo', checkedAt: Date.now() }));
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    // Closed when the watch reads at 60 s, a refresh saves that at 61 s, reopened before the closer read at 63 s.
+    if (clock === start + 60_000 && github.calls.at(-1) === 'fingerprint' && github.state === 'CLOSED') {
+      clock = start + 61_000;
+      expect((await owner.call('threads.pullRequests', { threadId, refresh: true }))[0]?.state).toBe('CLOSED');
+      github.state = 'OPEN';
+      clock = start + 63_000;
+    }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    clock = start + 60_000;
+    github.state = 'CLOSED';
+    github.closedBy = 'maintainer';
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  expect(github.calls).toContain('closer');
+  expect(watches.of(threadId)).toHaveLength(1);
+  expect(core.linkedPullRequests.saved(threadId)[0]?.state).toBe('OPEN');
+});
+
+test('a pull request reopened and merged before the closer read is told merged', async () => {
+  const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (clock === start + 60_000 && github.calls.at(-1) === 'fingerprint' && github.state === 'CLOSED') { github.state = 'MERGED'; clock = start + 63_000; }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    clock = start + 60_000;
+    github.state = 'CLOSED';
+    github.closedBy = 'maintainer';
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  expect(core.linkedPullRequests.saved(threadId)[0]?.state).toBe('MERGED');
+  await settled(threadId);
+  expect(wakes(threadId).map(wake => wakeText(threadId, wake.id)).join('\n')).toContain('merged');
+});
+
+test('a rate limit lifted outside a pass brings the next pass forward', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  const other = URL.replace('/7', '/9');
+  core.journal.setSetting(`linked-pull-requests:${second}`, (core.journal.getSetting(`linked-pull-requests:${first}`) as { url: string }[]).map(link => ({ ...link, url: other, number: 9 })));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (thread: unknown, args: string[]) => {
+    if (thread === first && clock === start + 60_000) throw new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)');
+    return answer(github, args);
+  });
+  const delays: number[] = [];
+  const timer = globalThis.setTimeout;
+  let timers: ReturnType<typeof spyOn> | undefined;
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    // Refused at 60 s: every read waits until 180 s, the first watch's next is due at 120 s.
+    clock = start + 60_000;
+    await watches.pass();
+    expect(watches.of(first)[0]?.paused).toMatchObject({ reason: 'rate-limit', until: start + 180_000 });
+    timers = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, delay?: number) => {
+      if ((delay ?? 0) >= 1_000) delays.push(delay!);
+      return timer(fn, delay);
+    }) as typeof setTimeout);
+    // A new watch's read answers at 130 s: the limit has passed and the first watch is overdue.
+    clock = start + 130_000;
+    await owner.call('threads.watchPullRequest', { threadId: second });
+  } finally { timers?.mockRestore(); now.mockRestore(); }
+  expect(watches.of(first)[0]?.paused).toBeNull();
+  expect(delays).toContain(1_000);
+});
+
+test('a first read that answers after its watch was stopped and started again leaves the new watch alone', async () => {
+  const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const gate = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
+  let hold = true;
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (hold && github.calls.at(-1) === 'fingerprint') { hold = false; asked.resolve(); await gate.promise; }
+    return reply;
+  });
+  // The first watch's read sees the pull request closed and answers late; it reopens,
+  // and the watch is stopped and started again meanwhile.
+  github.state = 'CLOSED';
+  const old = thrown(owner.call('threads.watchPullRequest', { threadId }));
+  await asked.promise;
+  github.state = 'OPEN';
+  watches.unwatch(threadId, URL);
+  expect((await watches.watch(threadId, URL)).seen).not.toBeNull();
+  gate.resolve();
+  expect(await old).toThrow('closed');
+  expect(watches.of(threadId)).toHaveLength(1);
+});
+
+test('checks judged again on new rules keep the date they were read, so they do not undo a later check of the link', async () => {
+  const { owner, threadId, github, drive } = await watchedThread();
+  github.headRef = 'feature';
+  github.headRepository = 'example/repo';
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId }));
+  // A refresh at 10 min 59 s found the pull request's head moved to a fork.
+  const key = `linked-pull-requests:${threadId}`;
+  const links = harness!.core.journal.getSetting(key) as { headRepository: string; checkedAt: number }[];
+  harness!.core.journal.setSetting(key, links.map(link => ({ ...link, headRepository: 'fork/repo', checkedAt: start + 659_000 })));
+  // At 11 min the rules expire: the checks read at the start are judged again, with no detail read.
+  github.calls = [];
+  await pinned(start + 660_000, drive);
+  expect(github.calls).not.toContain('detail');
+  expect(github.calls).toContain('rules/branches/main?per_page=100');
+  expect(harness!.core.linkedPullRequests.saved(threadId)[0]?.headRepository).toBe('fork/repo');
+});
+
+test('a detail read begun in the same millisecond as a later fingerprint does not stand in for it', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  // One frozen millisecond: the first watch reads the PR queued, then it leaves
+  // the queue and a second watch starts. Only the order the reads began tells them apart.
+  await pinned(start + 60_000, async () => {
+    github.queue = 1;
+    await watches.pass();
+    github.queue = null;
+    github.calls = [];
+    await owner.call('threads.watchPullRequest', { threadId: second });
+  });
+  expect(github.calls.filter(call => call === 'detail')).toHaveLength(1);
+  expect(watches.of(second)[0]!.seen?.queue).toBeNull();
+});
+
+test('a read another pass still waits on is not joined, so its failure stays with that pass', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let gated = false;
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    if (!gated && args.some(arg => arg.startsWith('query=') && !arg.includes('viewer') && !arg.includes('mergedBy'))) {
+      gated = true;
+      github.calls.push('fingerprint');
+      await gate;
+      throw new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)');
+    }
+    return answer(github, args);
+  });
+  github.calls = [];
+  await pinned(start + 60_000, async () => {
+    // The second watch's first read hangs, then fails; a pass begins while it waits.
+    const watching = owner.call('threads.watchPullRequest', { threadId: second }).catch((error: unknown) => error);
+    for (let i = 0; i < 200 && !gated; i++) await Bun.sleep(5);
+    const passing = watches.pass();
+    await Bun.sleep(20);
+    release();
+    await passing;
+    await watching;
+  });
+  expect(github.calls.filter(call => call === 'fingerprint')).toHaveLength(2);
+  expect(watches.of(first)[0]?.seen).not.toBeNull();
+});
+
+test('a shared read older than the last check of a link does not overwrite it', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  const core = harness!.core;
+  core.journal.setSetting(`linked-pull-requests:${second}`, core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  github.runs = [{ name: 'test' }];
+  await pinned(start + 20_000, () => owner.call('threads.watchPullRequest', { threadId: second }));
+  // The user's refresh found it merged at 50 s; the first watch then takes the second's read from 20 s.
+  const links = core.journal.getSetting(`linked-pull-requests:${first}`) as { state: string; checkedAt: number }[];
+  core.journal.setSetting(`linked-pull-requests:${first}`, links.map(link => ({ ...link, state: 'MERGED', checkedAt: start + 50_000 })));
+  github.calls = [];
+  await pinned(start + 60_000, () => watches.pass());
+  expect(github.calls).toEqual([]);
+  expect(core.linkedPullRequests.saved(first)[0]?.state).toBe('MERGED');
+});
+
+test('a watch late in a slow pass does not take a read the pass began more than an interval ago', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: second }));
+  // Past both first reads, each gh launch takes 70 s: the first watch's read is 70 s old when the second's turn comes.
+  let clock = start + 61_000;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    clock += 70_000;
+    return answer(github, args);
+  });
+  github.calls = [];
+  try { await watches.pass(); } finally { now.mockRestore(); }
+  expect(github.calls.filter(call => call === 'fingerprint')).toHaveLength(2);
+});
+
+test('a watch whose own reads ran long does not take remarks begun more than an interval before', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: second }));
+  // The base's rules, read at the start, expire ten minutes later: during this pass,
+  // between the two watches. Each remarks page takes 11 s and each rules read 20 s,
+  // so the second watch takes the first's fingerprint 33 s old and its remarks 73 s old.
+  let clock = start + 570_000;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const path = args.at(-1)!;
+    clock += /branches\//.test(path) ? 20_000 : /comments|reviews/.test(path) ? 11_000 : 0;
+    return answer(github, args);
+  });
+  github.comments = [comment(1, 'reviewer', later(600))];
+  github.calls = [];
+  try { await watches.pass(); } finally { now.mockRestore(); }
+  expect(github.calls.filter(call => call === 'fingerprint')).toHaveLength(1);
+  expect(github.calls.filter(call => call.startsWith('issues/7/comments'))).toHaveLength(2);
+});
+
+test('with no interval, a watch takes no read made before it looked, even in the same millisecond', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 0, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  await owner.call('threads.watchPullRequest', { threadId: first });
+  await owner.call('threads.watchPullRequest', { threadId: second });
+  // The first read of the pass takes a millisecond; everything after shares one.
+  let clock = Date.now() + 1_000, calls = 0;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    if (++calls === 1) clock += 1;
+    return answer(github, args);
+  });
+  try {
+    await watches.pass();
+    // The check finishes in that same millisecond, after the second watch read it running.
+    github.runs = [{ name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }];
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  for (const threadId of [first, second]) expect(watches.of(threadId)[0]!.seen?.checks).toMatchObject({ running: 0 });
 });
 
 test('Stop ends every watch of the thread, and the refusals name what is wrong', async () => {

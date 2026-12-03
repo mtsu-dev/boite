@@ -20,6 +20,7 @@ import { browserNoopPath, browserNoopScript, currentOs, homePath } from './paths
 import { shareKeys, shareProfile, unshareProfile, type ShareProblem } from './profile-share.ts';
 import type { SpawnedPipedProcess } from './procs.ts';
 import { logAccountStatus, logLoginState } from './account-log.ts';
+import { dropLoginRevision, noteLogin, noteSignIn } from './account-login-revision.ts';
 
 /** The thread a login process is traced under. It is a name, never a real thread. */
 function loginThreadId(accountId: AccountId): string {
@@ -216,6 +217,7 @@ export class AccountStore {
           this.#core.journal.deleteAccount(accountId);
           if (account.isolationDir === null) this.#core.journal.setSetting(`account-default-removed:${account.providerId}`, true);
           this.#core.journal.deleteSetting(`account-auth-rejected:${accountId}`);
+          dropLoginRevision(this.#core, accountId);
           // A stale grant would make every later agents.accounts.set refuse the whole list.
           const grants = this.#core.workforce.resident.grants();
           if (grants.some(g => g.accountId === accountId)) this.#core.journal.setSetting('agents:account-grants', grants.filter(g => g.accountId !== accountId));
@@ -232,7 +234,7 @@ export class AccountStore {
    * for a new account and after a login, which may change what an unchanged
    * status stands for.
    */
-  check(accountId: AccountId, announce = false): Account {
+  check(accountId: AccountId, announce = false, signedIn = false): Account {
     const account = this.require(accountId);
     const provider = this.#core.providers.get(account.providerId);
     let status = provider === undefined ? 'error' : this.#sessionStatus(account, provider);
@@ -242,6 +244,7 @@ export class AccountStore {
     const next: Account = { ...account, status };
     this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => {
       this.#core.journal.putAccount(next);
+      if (signedIn && status === 'ok') noteSignIn(this.#core, accountId); // A status names no login.
     });
     // Logged once stored, so the log never shows a change the journal refused.
     if (status !== account.status) logAccountStatus(this.#core, account, status);
@@ -259,21 +262,24 @@ export class AccountStore {
     return next;
   }
 
-  async verify(accountId: AccountId): Promise<Account> {
+  /** `signedIn`: right after a successful sign-in, which a check begun before it cannot answer for. */
+  async verify(accountId: AccountId, signedIn = false): Promise<Account> {
     const pending = this.#checks.get(accountId);
-    if (pending) return pending;
-    const promise = this.#verifyConnection(accountId).finally(() => this.#checks.delete(accountId));
+    if (pending && !signedIn) return pending;
+    const check = () => this.#verifyConnection(accountId, signedIn);
+    const checking = pending ? pending.then(check, check) : check();
+    const promise = checking.finally(() => { if (this.#checks.get(accountId) === promise) this.#checks.delete(accountId); });
     this.#checks.set(accountId, promise);
     return promise;
   }
 
-  async #verifyConnection(accountId: AccountId): Promise<Account> {
+  async #verifyConnection(accountId: AccountId, signedIn: boolean): Promise<Account> {
     const account = this.require(accountId);
     const provider = this.#core.providers.require(account.providerId);
-    if (activeSubscriptionProxy(this.#core, provider)) return this.check(accountId);
+    if (activeSubscriptionProxy(this.#core, provider)) return this.check(accountId, signedIn, signedIn);
     // The check starts the agent: for a provider turned off, the files answer alone.
-    if (!this.#core.providers.enabled(provider.id)) return this.check(accountId);
-    if (provider.protocol !== 'codex-appserver' && provider.protocol !== 'claude-sdk') return this.check(accountId);
+    if (!this.#core.providers.enabled(provider.id)) return this.check(accountId, signedIn, signedIn);
+    if (provider.protocol !== 'codex-appserver' && provider.protocol !== 'claude-sdk') return this.check(accountId, signedIn, signedIn);
     const profile = profileFor(provider);
     const launch = resolveLaunch(profile);
     if (!launch) throw refused(`${provider.name} is not installed`, { accountId, field: 'executable' });
@@ -294,15 +300,17 @@ export class AccountStore {
       this.#saveCheck(accountId, { status: 'error', identity: null });
       throw refused(`connection check failed: ${messageOf(error)}`, { accountId });
     } finally { await operation.close(); }
-    return this.#saveCheck(accountId, result);
+    return this.#saveCheck(accountId, result, signedIn);
   }
 
-  #saveCheck(accountId: AccountId, result: Pick<Account, 'status' | 'identity'>): Account {
+  /** A sign-in that left the account usable is a login, whatever login it names: its credentials may be new. */
+  #saveCheck(accountId: AccountId, result: Pick<Account, 'status' | 'identity'>, signedIn = false): Account {
     const current = this.require(accountId);
     if (result.status === 'ok') this.#core.journal.deleteSetting(`account-auth-rejected:${accountId}`);
-    if (current.status === result.status && current.identity === result.identity) return current;
+    const login = signedIn && result.status === 'ok';
+    if (!login && current.status === result.status && current.identity === result.identity) return current;
     const next = { ...current, ...result };
-    this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => this.#core.journal.putAccount(next));
+    this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => { this.#core.journal.putAccount(next); if (login) noteSignIn(this.#core, accountId); else noteLogin(this.#core, current, next); });
     if (current.status !== result.status) logAccountStatus(this.#core, current, result.status);
     this.#core.bus.emit('accounts.updated', next);
     return next;
@@ -533,11 +541,8 @@ export class AccountStore {
         onExit: () => {
           this.#core.providers.installs.release(provider.id);
           if (this.#core.journal.isClosed()) return;
-          try {
-            this.check(accountId, true);
-          } catch {
-            // the account was removed while its terminal ran
-          }
+          // A usable account after the login shell is a login: it may be another one.
+          try { this.check(accountId, true, true); } catch { /* the account was removed while its terminal ran */ }
         },
       });
     } catch (error) {
@@ -674,10 +679,10 @@ export class AccountStore {
       try {
         const provider = this.#core.providers.require(this.require(accountId).providerId);
         if (!run.cancelled && provider.protocol === 'codex-appserver') {
-          const checked = await this.verify(accountId);
+          const checked = await this.verify(accountId, failure === null);
           if (failure === null && checked.status !== 'ok') failure = 'Codex finished signing in but the account is not connected. Retry the connection.';
         } else {
-          const checked = this.check(accountId, true);
+          const checked = this.check(accountId, true, !run.cancelled && failure === null);
           if (!run.cancelled && failure === null && checked.status === 'ok' && catalog !== null) void publishLoginCatalog(this.#core, checked, provider, catalog, loginThreadId(accountId));
         }
       } catch (error) { failure ??= messageOf(error); }
@@ -811,9 +816,9 @@ export class AccountStore {
     try {
       const provider = this.#core.providers.require(this.require(accountId).providerId);
       if (!run.cancelled && exitCode === 0 && provider.protocol === 'claude-sdk') {
-        const checked = await this.verify(accountId);
+        const checked = await this.verify(accountId, failure === null);
         if (failure === null && checked.status !== 'ok') failure = 'The sign-in finished but the account is not connected. Retry the connection.';
-      } else this.check(accountId, true);
+      } else this.check(accountId, true, !run.cancelled && exitCode === 0);
     } catch (error) { failure ??= messageOf(error); }
     this.#logins.delete(accountId);
     if (run.cancelled) failure = 'Sign-in cancelled';
