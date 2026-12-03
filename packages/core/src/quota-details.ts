@@ -27,11 +27,14 @@ export function quotaWindow(id: string, label: string, percent: unknown, reset: 
 }
 
 /** Here rather than in quotas.ts, so the Codex driver maps a session's rolling update without importing the store. */
-export function codexQuotaWindows(raw: unknown): QuotaWindow[] {
+export function codexQuotaWindows(raw: unknown, limitIds = ['codex']): QuotaWindow[] {
   const root = object(raw);
   const byId = object(root['rateLimitsByLimitId']);
-  const snapshot = object(byId['codex'] ?? root['rateLimits']);
-  if (snapshot['limitId'] && snapshot['limitId'] !== 'codex') return [];
+  const fallback = object(root['rateLimits']);
+  const bucket = limitIds.find(id => byId[id] !== undefined);
+  const snapshot = bucket === undefined ? fallback : object(byId[bucket]);
+  const id = snapshot['limitId'] ?? bucket ?? 'codex';
+  if (typeof id !== 'string' || !limitIds.includes(id)) return [];
   const windows: QuotaWindow[] = [];
   for (const id of ['primary', 'secondary']) {
     const value = object(snapshot[id]);
@@ -42,6 +45,16 @@ export function codexQuotaWindows(raw: unknown): QuotaWindow[] {
     if (mapped) windows.push(mapped);
   }
   return windows;
+}
+
+/** Codex reports its Spark bucket as `codex_bengalfox`, named GPT-5.3-Codex-Spark (openai/codex#23150). */
+const SPARK_LIMIT_IDS = ['codex_bengalfox', 'spark', 'codex_spark', 'codex-spark'];
+
+export function codexQuotaReading(raw: unknown): QuotaReading {
+  const byId = object(object(raw)['rateLimitsByLimitId']);
+  const named = Object.keys(byId).find(id => id !== 'codex' && /(?:^|[^a-z0-9])spark(?:$|[^a-z0-9])/i.test(String(object(byId[id])['limitName'] ?? '')));
+  const spark = codexQuotaWindows(raw, named === undefined ? SPARK_LIMIT_IDS : [named, ...SPARK_LIMIT_IDS]);
+  return { windows: codexQuotaWindows(raw), ...codexQuotaDetails(raw), ...(spark.length ? { scopedWindows: { spark } } : {}) };
 }
 
 function liveExpiration(value: unknown, now: number): boolean {

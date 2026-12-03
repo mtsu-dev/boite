@@ -117,6 +117,19 @@ export class Composer {
 
   hasQueuedInput(threadId: string): boolean { return this.storage.queued.has(recordKey('inputs', threadId)); }
 
+  /**
+   * A prompt the user sent to the thread waits in its outbox, from the app's
+   * composer or the terminal's: a queue that goes, not text still being typed
+   * nor a queue held for review. It is the thread's next turn.
+   */
+  hasPendingSend(threadId: string): boolean {
+    return [threadId, privateTerminalComposerId(threadId)].some(id => {
+      if (!this.storage.queued.has(recordKey('inputs', id))) return false;
+      const input = this.storage.get('inputs', id).value?.input;
+      return input !== undefined && !input.paused && input.queued.length > 0;
+    });
+  }
+
   async enqueue(params: RpcParams<'composer.enqueue'>, connection: Connection) {
     if (typeof params?.threadId !== 'string' || typeof params.prompt !== 'string' || !params.prompt.trim() || typeof params.clientRequestId !== 'string') {
       throw invalidParams('composer.enqueue: expected threadId, a non-empty prompt and clientRequestId');
@@ -291,6 +304,10 @@ export class Composer {
         this.#forced.delete(recordId);
         if (active && forced) {
           // Only the current turn stops. Its children and coordination remain available to the new user turn.
+          // A quota resume admitted but still queued in its preparation has its Stop committed first: no restart carries it on.
+          const target = this.#core.scheduler.stopTarget(id);
+          const queued = target === undefined ? null : this.#core.journal.getTurn(target);
+          if (queued?.status === 'queued' && this.#core.threads.limitResumes.isQuotaResume(queued)) this.#core.journal.requestStop(queued.id);
           await Promise.race([this.#stopped, this.#core.scheduler.stopAndWait(id)]);
           continue;
         }

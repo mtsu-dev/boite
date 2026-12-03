@@ -15,6 +15,7 @@ import { writeTurnError } from './turn-error.ts';
 import { folderPresent, restoreThreadCwd, ThreadCwdGone } from './cwd.ts';
 import { abortable } from '../abortable.ts';
 import { remoteWorkflow } from '../delegation/remote-wire.ts';
+import { stageComposerResult } from '../delegation/composer-results.ts';
 import type { QueuedInputOutcome } from './handoff.ts';
 
 export { STOP_DEADLINE } from './turn-attempts.ts';
@@ -101,7 +102,8 @@ export class TurnRunner {
     const queued = this.#core.journal.getTurn(turnId);
     const selected = this.#core.journal.getThread(threadId);
     if (queued === null || selected === null) return;
-    if (!this.#core.delegation.prepareTurn(queued)) {
+    // A Stop committed while it waited holds even when its cleanup failed before the scheduler let the turn go; first, as preparing updates letters.
+    if (this.#core.journal.stopRequested(turnId) || !this.#core.delegation.prepareTurn(queued)) {
       this.threads.markQueuedStopped(turnId);
       return;
     }
@@ -109,11 +111,13 @@ export class TurnRunner {
       this.threads.markQueuedStopped(turnId);
       return;
     }
+    // A usage limit resume stays queued through its preparation, up to its launch guard (`#quotaLaunch`).
+    const quota = this.threads.limitResumes.claim(queued);
     const state: TurnAttemptState = {
       threadId, turnId,
       stop: new AbortController(), finishing: false,
       thread: { ...selected, ...queued.execution, permissionMode: selected.permissionMode },
-      running: { ...queued, status: 'running', startedAt: Date.now() },
+      running: quota ? { ...queued } : { ...queued, status: 'running', startedAt: Date.now() },
     };
     // What changed since the transcript last stated a selection: the turn's divider (`threads/switch-notice.ts`).
     const switched = turnSwitch(this.#core, state.running);
@@ -122,8 +126,13 @@ export class TurnRunner {
 
     let result: TurnResult;
     let started = false;
-    try {
-      // Commit the running state before a driver can spawn or stream output.
+    /** A quota resume stopped before its launch: still queued, never settled as a run. */
+    let unlaunched = false;
+    // Commit the running state before a driver can spawn or stream output.
+    const begin = (): void => {
+      // In place: a quota resume's context, prepared while it was queued, holds this object.
+      state.running.status = 'running';
+      state.running.startedAt = Date.now();
       this.threads.progress.begin(threadId, turnId);
       this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => {
         this.#core.journal.append({ type: 'turn.started', threadId, version: 1, payload: state.running }, () => {
@@ -133,15 +142,19 @@ export class TurnRunner {
         markRunning(this.#core, threadId);
       })());
       started = true;
+    };
+    try {
+      if (quota) state.quota = this.#quotaLaunch(state, queued, quota, begin);
+      else begin();
       // A delegated agent with a worktree of its own: made from its parent's HEAD before the agent starts in it.
       const entering = this.#core.delegation.worktrees.enter(threadId, () => {
         if (state.stop.signal.aborted) throw refused('worktree preparation was stopped');
       });
-      if (entering) await entering;
+      if (entering) { if (state.quota) state.quota.waited = true; await entering; }
       // Turns Boite starts by itself (a subagent's result, a resume) skip `turns.start`, which does this too.
       else {
         const restoring = restoreThreadCwd(this.#core, state.thread);
-        if (restoring) await restoring;
+        if (restoring) { if (state.quota) state.quota.waited = true; await restoring; }
       }
       // Any conversation in a checkout under its project's .boite, perhaps made by an older core, gets the marker.
       const project = state.thread.projectId === null ? null : this.#core.journal.getProject(state.thread.projectId);
@@ -154,6 +167,7 @@ export class TurnRunner {
       result = await this.#attempts.run(queued, state, { provider, account, driver }, permissions);
       if (state.running.execution?.operation === 'coordination' && result.status === 'done') this.#core.coordination.submitted(threadId, turnId);
     } catch (error) {
+      unlaunched = quota !== null && !started && state.stop.signal.aborted;
       result = state.stop.signal.aborted
         ? { status: 'stopped', sessionId: state.thread.sessionId, usage: null }
         : { status: 'error', sessionId: state.thread.sessionId, usage: null, error: messageOf(error), diagnosticError: logMessageOf(error) };
@@ -162,6 +176,20 @@ export class TurnRunner {
       try { this.#attempts.finishAttempts(threadId); }
       catch (error) { reportSettlementError(this.#core, threadId, turnId, 'attempt cleanup', error); }
       this.answerAfter.delete(turnId);
+    }
+
+    // Stopped before its launch, a quota resume is still queued: carried by a
+    // handoff or shutdown unless a durable Stop overrides it, else stopped
+    // once as a queued turn. Its preparation's checkpoint closes either way.
+    if (unlaunched) {
+      const carried = (state.stopReason === 'restart' || this.#core.stopping || this.#core.draining) && !this.#core.journal.stopRequested(turnId);
+      if (!this.#core.journal.isClosed()) {
+        try { await this.#finishCheckpoint(state); }
+        catch (error) { reportSettlementError(this.#core, threadId, turnId, 'checkpoint', error); }
+        if (!carried) this.threads.markQueuedStopped(turnId);
+      }
+      this.#attempts.close(threadId);
+      return;
     }
 
     const { thread, running } = state;
@@ -183,7 +211,7 @@ export class TurnRunner {
     }
     if (!this.#core.journal.isClosed()) {
       // A failure no driver wrote (route check, worktree, checkpoint, preparation) still says why, else the turn only reads "failed". A gone folder has its own notice.
-      if (started && result.status === 'error' && !result.cwdGone && !this.#saidWhy(threadId, turnId)) {
+      if ((started || quota) && result.status === 'error' && !result.cwdGone && !this.#saidWhy(threadId, turnId)) {
         try { writeTurnError(this.#core, running, result.error ?? 'unknown error'); }
         catch (error) { reportSettlementError(this.#core, threadId, turnId, 'error message', error); }
       }
@@ -204,8 +232,10 @@ export class TurnRunner {
     const remoteParent = this.#core.delegation.remote.parentOf(threadId);
     const child = !!thread.parentThreadId || (remoteParent !== undefined && !remoteWorkflow(remoteParent));
     const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && !keepalive && result.refusal?.kind === 'usage-limit'
-      ? await this.threads.limitResumes.prepareChild(thread, finished, result.refusal.resetsAt, state.stop.signal) : undefined;
-    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild };
+      ? await this.threads.limitResumes.prepareChild(thread, finished, result.refusal, state.stop.signal) : undefined;
+    // A quota resume refused before its agent, or before a later attempt: its parent's result commits with the failure, for the results recovery to send.
+    const stageResult = child && quota && (!started || state.quota?.refused) && result.status === 'error' ? () => stageComposerResult(this.#core, finished) : undefined;
+    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageResult };
     const completion = await settleTurn(this.#core, settlement).finally(() => {
       if (handoffOutcome) this.threads.handoff.releaseQueuedInputOutcome(turnId);
       this.#attempts.close(threadId);
@@ -247,6 +277,9 @@ export class TurnRunner {
       return;
     }
     if (next.archived) releaseThread(threadId);
+    // Expose the interrupted turn before any asynchronous work can let the user
+    // change the selection or stop it. Reading the reset can finish later.
+    if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit);
     this.#core.bus.emit('thread.updated', withLoad(this.#core, next));
     // A move the agent asked for during the turn happens now that no process
     // works in the old folder, before any wake or held answer starts the next.
@@ -258,8 +291,6 @@ export class TurnRunner {
     // A Stop pauses coordination until the user's next message. Failures and queued follow-ups leave it available.
     // A keepalive was only waiting.
     if (result.status === 'stopped' && !keepalive && !result.queuedInputCancelled && !queuedInputInterrupted) this.#core.coordination.pause(threadId);
-    // A spent subscription window: the thread may resume by itself once it resets (`threads/limit-resume.ts`).
-    if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit.resetsAt);
     // Any other stop before the answer resumes by itself, twice in a row at most (`threads/auto-continue.ts`).
     this.threads.autoContinue.turnFinished(next, finished, result);
     if (result.status === 'done' && sameSession && !queued.execution?.operation) this.threads.titles.autoRefine(threadId);
@@ -281,6 +312,66 @@ export class TurnRunner {
     if (result.status === 'done' && !next.archived && this.threads.deferred.deferredAnswers.has(threadId)) {
       setTimeout(() => this.threads.deferred.flushDeferred(threadId), 0);
     }
+  }
+
+  /**
+   * The launch guard of a quota resume (`TurnAttempts.run`), the turn still
+   * queued through its preparation. `authorize`, once the preparation is
+   * done (history images included), keeps the room of an admission proof
+   * taken in the same tick that still stands, asks a remote parent again if
+   * the preparation waited, and otherwise reads and asks again; it keeps the
+   * proof it accepted. `start`, synchronous, in the step that then builds the
+   * context and starts the driver, refuses a proof changed since, or carries
+   * a turn a handoff or shutdown took over, and otherwise commits it running.
+   *
+   * Every later attempt of the same running turn (a capacity retry, a lost
+   * session) goes by the proof accepted last: one that still stands, with no
+   * newer reading against it, goes on with no read or question; any other
+   * confirms room again, never on a reset, and asks a remote parent again,
+   * then is checked once more right before the driver. A refusal there ends
+   * the turn, its result owed as for a refusal before its first launch.
+   */
+  #quotaLaunch(state: TurnAttemptState, queued: Turn, claim: { proof?: string }, begin: () => void): NonNullable<TurnAttemptState['quota']> {
+    const limits = this.threads.limitResumes;
+    const { threadId, turnId } = state;
+    let accepted: string | undefined;
+    const refuse = (reason: string) => {
+      if (!launch.queued) launch.refused = true;
+      return refused(reason, { threadId, turnId });
+    };
+    const launch: NonNullable<TurnAttemptState['quota']> = {
+      waited: false, queued: true, refused: false,
+      authorize: async () => {
+        if (!launch.queued && accepted !== undefined && limits.launchRefusal(state.thread, queued, accepted) === null) return;
+        const outcome = await limits.authorize(state.thread, queued, launch.queued ? claim : {}, launch.queued ? launch.waited : true, state.stop.signal, !launch.queued);
+        if ('refusal' in outcome) throw refuse(outcome.refusal);
+        accepted = outcome.proof;
+      },
+      start: () => {
+        state.stop.signal.throwIfAborted();
+        if (!launch.queued) {
+          const refusal = limits.launchRefusal(state.thread, queued, accepted!);
+          if (refusal !== null) throw refuse(refusal);
+          return;
+        }
+        // A handoff or shutdown begun during the guard's reads has the turn as queued: it goes on with the next core.
+        if (this.#core.stopping || this.#core.draining || this.threads.handoff.active) {
+          state.stopReason = 'restart';
+          state.stop.abort(new Error('the restart handoff took the turn over before it started'));
+          state.stop.signal.throwIfAborted();
+        }
+        // Settled meanwhile by someone else (a Stop, a discard): it is no longer this run's to start.
+        if (this.#core.journal.getTurn(turnId)?.status !== 'queued') {
+          state.stop.abort(new Error('the queued turn was settled before it started'));
+          state.stop.signal.throwIfAborted();
+        }
+        const refusal = accepted === undefined ? 'the resume was not authorized' : limits.launchRefusal(state.thread, queued, accepted);
+        if (refusal !== null) throw refused(refusal, { threadId, turnId });
+        begin();
+        launch.queued = false;
+      },
+    };
+    return launch;
   }
 
   stopRunning(threadId: ThreadId, reason?: 'restart'): boolean {

@@ -8,7 +8,7 @@ import { getDriver, probedModelsOf, setDriver } from '../src/drivers/index.ts';
 import { readNativeList, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { childEnv } from '../src/drivers/claude/query.ts';
 import { agentEnv } from '../src/providers/resolve.ts';
-import { mergeProxyModels, readSubscriptionProxyModels, subscriptionProxyCodexArgs, subscriptionProxyEnv } from '../src/subscription-proxy.ts';
+import { mergeProxyModels, proxyKeyRevision, readSubscriptionProxyModels, subscriptionProxyCodexArgs, subscriptionProxyEnv } from '../src/subscription-proxy.ts';
 import { modelCapabilities } from '../src/drivers/model-capabilities.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -118,6 +118,8 @@ test('configuration and private key roll back together without leaking to events
   const db = harness.core.journal.db;
   const envKey = () => subscriptionProxyEnv(harness!.core, harness!.core.providers.require('claude')).ANTHROPIC_AUTH_TOKEN;
   const events = countEvents(harness.core.journal, 'settings.changed');
+  const revision = () => proxyKeyRevision(harness!.core);
+  const first = revision();
   try {
     for (const [name, operation, condition, key] of [
       ['config', 'INSERT', "NEW.key = 'settings'", newKey],
@@ -132,6 +134,7 @@ test('configuration and private key roll back together without leaking to events
       expect(failure?.message).toBe('Subscription proxy configuration could not be saved');
       expect((await owner.call('settings.get', {})).subscriptionProxy).toEqual(previous);
       expect(envKey()).toBe(oldKey);
+      expect(revision()).toBe(first);
       expect(countEvents(harness.core.journal, 'settings.changed')).toBe(events);
       expect(broadcasts).toEqual([]);
       db.exec(`DROP TRIGGER refuse_proxy_${name}`);
@@ -139,8 +142,13 @@ test('configuration and private key roll back together without leaking to events
     const saved = await owner.call('subscriptionProxy.configure', { subscriptionProxy: next, key: newKey });
     expect(saved.subscriptionProxy).toEqual(next);
     expect(envKey()).toBe(newKey);
+    // The key's revision moves with the key in use, and only then.
+    const second = revision();
+    expect(second === null || second === first).toBe(false);
     await owner.call('subscriptionProxy.configure', { subscriptionProxy: next });
+    await owner.call('subscriptionProxy.configure', { subscriptionProxy: next, key: newKey });
     expect(envKey()).toBe(newKey);
+    expect(revision()).toBe(second);
     expect(await thrown(owner.call('subscriptionProxy.configure', { subscriptionProxy: next, key: `${newKey}\n` }))).toThrow('without whitespace');
     expect(envKey()).toBe(newKey);
     const publicData = JSON.stringify({ saved, settings: await owner.call('settings.get', {}), broadcasts, errors,
@@ -148,6 +156,7 @@ test('configuration and private key roll back together without leaking to events
     for (const key of [oldKey, newKey]) expect(publicData).not.toContain(key);
     await owner.call('subscriptionProxy.configure', { subscriptionProxy: next, key: null });
     expect(envKey()).toBe('boite-subscription-proxy');
+    expect(revision()).not.toBe(second);
   } finally { off(); }
 });
 
