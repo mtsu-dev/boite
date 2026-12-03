@@ -301,7 +301,7 @@ already failed, it also tries `<member>/group/relay/<core id>/rpc` on every
 machine its own key opens or it was paired with by hand that lists that
 member. The first route that answers wins, its own address or a relay, and
 the probes still running are closed: the relays, and the member's other
-addresses when one of its own won. Once the last view watching the group
+addresses as soon as one of its own answered, behind a relay that won included. Once the last view watching the group
 stops, the probes running are called off and no relay probe starts. A probe only opens a socket: no
 hello, so a relaying machine dials nothing, and a ticket or the device's
 signature goes only to a route being taken, once the rosters and the drops
@@ -677,7 +677,13 @@ the group of the member that carries it. Through a member, a reconnection the
 window tries on its own is refused under a marked admission too. At start the
 core a window opens on is vetted with the key it opens with, even when another
 window saved a later admission's key at that address, and a key another window
-stores while that vetting runs is vetted in turn before the window opens on it.
+stores while that vetting runs is vetted in turn before the window opens on it;
+a refused key that another window replaced meanwhile leaves the replacement
+where it is. A link the owner refuses falls back on the stored core only when
+that is the core the start read, or a key no vetting holds back. A key saved
+without its group, reached through a member, is vetted against the roster of
+that member, and a mark of the member itself at that admission holds it back too.
+A pairing made by hand at start counts the machine as paired by hand.
 A window that opens on an earlier key than the one saved at its address keeps
 the later key in the list and counts its own connection under the earlier
 admission. A key saved with no admission, as the core a window opens on kept it
@@ -685,7 +691,8 @@ before admissions were saved there, is held back by any mark. Letting go of an
 entry of one admission leaves the key another window saved at that route for a
 later one; letting go of one whose admission is unknown leaves a key saved for
 any admission, unless the group dropped that one. An entry made through a member
-keeps the admission that member lists, from the ticket's request on, though
+keeps the admission that member lists, as does a ticket for the machine's own
+address the member that issues it lists then, from the ticket's request on, though
 another roster catches up to it meanwhile; a key that member hands back after
 it lost its roster is refused when a mark covers that admission. A machine the
 group brings again at an address it still holds is held under the new admission from the moment its

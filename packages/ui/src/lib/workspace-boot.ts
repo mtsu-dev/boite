@@ -242,7 +242,9 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   if (gated.length > 0) {
     const cleared = await vetting;
     if (!lifecycle.current()) return;
-    if (stored !== undefined && gated.includes(stored) && !cleared.some((e) => e.url === stored && e.token === kept?.token)) openElsewhere();
+    // Refused, the key goes, unless another window selected another meanwhile: that one is vetted in turn below.
+    const now = readStoredEndpoint();
+    if (stored !== undefined && gated.includes(stored) && !cleared.some((e) => e.url === stored && e.token === kept?.token) && (now === null || (now.url === stored && now.token === kept?.token))) openElsewhere();
     if (!await vetSwapped(workspace, kept, lifecycle)) return;
   }
   const selected = readStoredEndpoint();
@@ -263,7 +265,9 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   // A thread the owner picked on another machine's copy meanwhile keeps the window there.
   if (!workspace.previews.some((m) => m.store === workspace.active)) workspace.active = store;
   // Read after the boot: a pairing link it opened on has just made this machine one paired by hand.
-  workspace.machines = [primaryMachine(workspace, selected, readEnvironments(), saved)];
+  // The key it opened on, read after the boot too: a pairing made by hand there replaced the group's.
+  const opened = readStoredEndpoint();
+  workspace.machines = [primaryMachine(workspace, opened?.url === store.endpointUrl ? opened : selected, readEnvironments(), saved)];
   // Ends the wait at once when the machine answered, or when no other could be shown.
   lifecycle.standIn();
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).get('fake') === '1') {

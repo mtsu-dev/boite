@@ -225,6 +225,8 @@ export async function firstRoute(reach: (urls: string[], signal: AbortSignal) =>
     return url;
   };
   const direct = addresses.length === 0 ? null : probe(addresses, directOff.signal);
+  // One of its own addresses answered, whether it won or runs on behind a relay: the others have nothing left to do.
+  void direct?.then(stop, () => undefined);
   const tries: Promise<Route>[] = [];
   if (direct !== null) tries.push(direct.then((url) => ({ url, relayed: false })));
   if (relays.length > 0) {
@@ -240,7 +242,6 @@ export async function firstRoute(reach: (urls: string[], signal: AbortSignal) =>
   }
   try {
     const route = await Promise.any(tries);
-    if (!route.relayed) stop();
     return route.relayed && direct !== null ? { ...route, direct: direct.catch(() => null) } : route;
   } catch {
     return null;

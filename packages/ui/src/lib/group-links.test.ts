@@ -1399,6 +1399,28 @@ describe('group links', () => {
     const dropped = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!]) });
     expect(await dropped.vet([relayed], [anchor])).toEqual([]);
   });
+
+  it('at start, holds back a key reached through a member, saved with no group, once its admission is marked at the member\'s own address', async () => {
+    const pc = 'f'.repeat(64);
+    const anchor: Endpoint = { url: 'http://10.0.0.1:1', token: 'a-key' };
+    // Saved before entries kept their group: the member that carries it says which group it is of.
+    const legacy = { url: groupRelayUrl('http://10.0.0.1:1', pc), label: 'PC', token: 'legacy', paired: true, coreId: pc, epoch: 1 };
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ 'http://pc.tail:1': { at: Date.now(), epoch: 1 } }));
+    const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
+    const links = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!, core(pc, ['http://pc.tail:1'])]) });
+    expect(await links.vet([legacy], [anchor])).toEqual([]);
+  });
+
+  it('at start, holds back a key reached through a member for an admission another window marked for that member', async () => {
+    const pc = 'f'.repeat(64);
+    const anchor: Endpoint = { url: 'http://10.0.0.1:1', token: 'a-key' };
+    const old = { url: groupRelayUrl('http://10.0.0.1:1', pc), label: 'PC', token: 'old', paired: true, coreId: pc, groupId: 'grp', epoch: 1 };
+    // Marked from another route; the carrier still lists that admission.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [`member grp ${pc}`]: { at: Date.now(), epoch: 1 } }));
+    const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
+    const links = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!, core(pc, ['http://pc.tail:1'])]) });
+    expect(await links.vet([old], [anchor])).toEqual([]);
+  });
 });
 
 type Probe = readonly [ms: number | null, answer: string | null];
@@ -1770,6 +1792,56 @@ describe('a member whose own addresses are slow to answer', () => {
     deliver({ ticket: 'for-admission-2' });
     await vi.advanceTimersByTimeAsync(0);
     expect(added.map((entry) => [entry.endpoint.url, entry.endpoint.ticket, entry.endpoint.epoch])).toEqual([[through, 'for-admission-2', 2]]);
+  }));
+
+  it('takes its own address after a failed relay under the admission its issuer lists then', () => race(async () => {
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    // a issues the tickets for b's own addresses; c carries it. Both list admission 1.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', [DIRECT], 1), core('c', ['http://10.0.0.7:1'])]) });
+    const { stub, workspace: ws, added } = workspace([a, c]);
+    stub.add.mockImplementation(async (endpoint: Endpoint) => {
+      added.push({ endpoint, label: undefined, quiet: true });
+      return endpoint.url !== through;
+    });
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, through] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    // The relay won and failed its hello; a lists the second admission before b's own address answers.
+    await vi.advanceTimersByTimeAsync(1300);
+    storeOf(a).group = group('a', [members[0]!, core('b', [DIRECT], 2)]);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(added.filter((entry) => entry.endpoint.url === DIRECT).map((entry) => entry.endpoint.epoch)).toEqual([2]);
+  }));
+
+  it('closes its other own addresses once one answered behind a relay that failed', () => race(async () => {
+    const sockets: { url: string; closed: boolean }[] = [];
+    vi.stubGlobal('WebSocket', class {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      readonly probe: { url: string; closed: boolean };
+      constructor(url: string) {
+        this.probe = { url, closed: false };
+        sockets.push(this.probe);
+        const after = url.includes('/group/relay/') ? 50 : url.includes('100.64.0.2') ? 1500 : null;
+        if (after !== null) setTimeout(() => { if (!this.probe.closed) this.onopen?.(); }, after);
+      }
+      send(): void {}
+      close(): void { this.probe.closed = true; }
+    });
+    try {
+      const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+      const { stub, workspace: ws } = workspace([a]);
+      // The relay fails its hello; the ticket for b's own address never comes back.
+      stub.add.mockResolvedValue(false);
+      storeOf(a).client!.call.mockImplementation(async (_method: string, params: { url: string }) => (params.url.includes('/group/relay/') ? { ticket: 't' } : new Promise(() => {})));
+      await new GroupLinks(ws, { secure: () => false, now: () => Date.now() }).reconcile();
+      await vi.advanceTimersByTimeAsync(1600);
+      expect(storeOf(a).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+      expect(sockets.filter((socket) => !socket.closed)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   }));
 
   it('starts no probe through a member once the last watcher stopped during the head start', () => race(async () => {

@@ -558,6 +558,47 @@ test('a window opened on an earlier key than the one saved at its address keeps 
   expect([w.machines[0]?.epoch, saved?.token, saved?.epoch]).toEqual([1, 'later', 2]);
 });
 
+test('a key refused at start leaves the one another window selected at that address meanwhile, vetted in turn', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'one', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+  // While admission 1's key is vetted, another window saves and selects admission 2's at that address.
+  const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => {
+    if (vet.mock.calls.length === 1) {
+      upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'two', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+      endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'two', paired: true, coreId: 'c', groupId: 'grp', epoch: 2 });
+    }
+    return held.filter((env) => env.epoch !== 1);
+  });
+  const opened: (string | undefined)[] = [];
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    const endpoint = endpoints.readStoredEndpoint();
+    opened.push(endpoint?.token);
+    a.endpointUrl = endpoint?.url ?? null;
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect(opened).toEqual(['two']);
+});
+
+test('a window that pairs by hand at start with the group machine it was stored on counts that machine as paired by hand', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'group', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 1 });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'group', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+  vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
+  // The start follows a link with a grant for that address, which the owner accepts.
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    endpoints.rememberSession({ url: 'http://10.0.0.8:1', token: '', grant: 'g' }, 'by-hand');
+    endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'by-hand', paired: true });
+    a.endpointUrl = 'http://10.0.0.8:1';
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect([w.machines[0]?.coreId, w.machines[0]?.epoch]).toEqual([undefined, undefined]);
+});
+
 test('a machine the group brings again under a later admission is held under that admission', async () => {
   const { w } = await setup();
   const pc = 'f'.repeat(64);

@@ -112,16 +112,20 @@ export class GroupLinks {
     if (held.length === 0) return [];
     const answers = await Promise.all(anchors.map((anchor) => this.#ask(anchor, this.#patience).catch(() => undefined)));
     return held.filter((entry) => {
-      const voices = answers.filter((answer): answer is Group => answer != null && answer.id === entry.groupId);
+      const through = parseGroupRelayUrl(entry.url);
+      // One reached through a member and saved before entries kept their group is of the group its carrier answers for.
+      const voices = answers.filter((answer, at): answer is Group => answer != null
+        && (entry.groupId === undefined && through !== null ? withoutTrailingSlashes(anchors[at]!.url) === through.member : answer.id === entry.groupId));
       if (voices.length === 0) return true;
       // A machine reached through a member stands while the group lists it: the member, not the address, is what the key went through.
-      const relayed = parseGroupRelayUrl(entry.url) !== null;
+      const relayed = through !== null;
       // Through a member, the admission the key was for must not be marked at an address of its own: the member may dial that one.
       // A key saved with no admission may be for any: every mark holds it back.
       const stands = voices.every((voice) => {
         const core = voice.cores.find((listed) => listed.coreId === entry.coreId);
         return core !== undefined && (relayed
           ? core.addresses.every((address) => this.#open(address, entry.epoch ?? 0))
+            && (!isMemberDropped(voice.id, core.coreId, entry.epoch ?? 0) || this.#outlived(memberDroppedAt(voice.id, core.coreId)))
           : usableAddresses(core.addresses, this.#secure()).includes(entry.url));
       });
       // Forgotten only while it is still the group's entry: the owner may have paired that machine by hand meanwhile.
@@ -738,11 +742,12 @@ export class GroupLinks {
         const client = via.store.client;
         const groupId = via.store.group?.id;
         if (client === null || groupId === undefined) return false;
-        // Through a member, the admission is the one that member lists: its ticket is for that one, and the entry keeps it.
-        const listed = (): GroupCore | undefined => (relay === null ? core : via.store.group?.cores.find((entry) => entry.coreId === coreId));
+        // The admission is the one the member that issues the ticket lists when the route is taken, a fallback after a relay included:
+        // its ticket is for that one, and the entry keeps it.
+        const listed = (): GroupCore | undefined => via.store.group?.cores.find((entry) => entry.coreId === coreId);
         const admitted = listed() ?? core;
-        // Its waits and its end are the carrier's admission's now: another roster catching up to it ends nothing.
-        if (relay !== null) this.#admitted.set(coreId, { groupId, epoch: admitted.epoch });
+        // Its waits and its end are that admission's now: another roster catching up to it ends nothing.
+        this.#admitted.set(coreId, { groupId, epoch: admitted.epoch });
         // The rosters may have changed while the address was tried, or another window heard the group drop this admission. Through a member,
         // that member must still list it at the same admission, and not at one dropped at the member's own addresses (`#marked`).
         const stillOpen = (spent = false): boolean => {
