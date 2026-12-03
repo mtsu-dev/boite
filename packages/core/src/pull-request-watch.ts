@@ -107,6 +107,8 @@ export class PullRequestWatches {
   #closed = false;
   #unsubscribe: () => void = () => undefined;
   #rateUntil = 0;
+  /** When GitHub last refused a read for the rate limit: only a read begun since then shows it passed. */
+  #rateAt = 0;
   #rateStrikes = 0;
   #rateMessage = '';
   /**
@@ -311,7 +313,7 @@ export class PullRequestWatches {
       const kept = runtime.detail;
       const rulesDue = !kept || (kept.base !== '' && this.#required.stamp(rulesKey(record, kept.base)) !== runtime.rules);
       if (!statusMoved && !remarksDue && !rulesDue) {
-        this.#answered(runtime, record);
+        this.#answered(runtime, record, at);
         this.#next(runtime, record, at);
         return 'OPEN';
       }
@@ -352,12 +354,14 @@ export class PullRequestWatches {
       record.fingerprint = { ...fingerprint, remarks: remarks === null ? record.fingerprint?.remarks ?? '' : fingerprint.remarks };
       if (remarks !== null) record.remarksReadAt = remarks.at;
       record.seen = seenOf(detail, next, at);
-      this.#answered(runtime, record);
+      // What changed shows from the latest read it rests on, which may be another watch's begun after this one's.
+      const shown = Math.max(now, at, fresh.at, remarks?.at ?? 0);
+      this.#answered(runtime, record, shown);
       record.pending = stillTrue(record.pending, next);
       if (!record.pending.length) record.pendingSince = null;
       if (changes.length && !baseline) {
         record.pending = mergeChanges(record.pending, changes);
-        record.pendingSince ??= now;
+        record.pendingSince ??= shown;
       }
       this.#next(runtime, record, at);
       if (!baseline) { this.#save(threadId); this.#changed(threadId); this.core.workforce.triggers.pullRequest(threadId, record.url, triggerEvents); }
@@ -367,6 +371,7 @@ export class PullRequestWatches {
       const message = messageOf(error).slice(0, 500);
       if (rateLimited(message)) {
         this.#rateStrikes++;
+        this.#rateAt = Date.now();
         this.#rateUntil = now + Math.min(this.#timing.intervalMs * 2 ** this.#rateStrikes, this.#timing.maxBackoffMs);
         this.#rateMessage = message;
         runtime.nextReadAt = this.#rateUntil;
@@ -397,7 +402,7 @@ export class PullRequestWatches {
     if (this.#find(threadId, record.url) !== record) return;
     await this.core.linkedPullRequests.observe(threadId, record.url, state, undefined, seen.at);
     if (this.#find(threadId, record.url) !== record) return;
-    this.#answered(runtime, record);
+    this.#answered(runtime, record, seen.at);
     this.core.log('info', `pull request #${record.number} is ${state.toLowerCase()}${closer.by ? ` by ${closer.by}` : ''}: its watch ended`, { source: 'pull-request-watch', threadId });
     if (!closer.by || (closer.own && this.#atWork(threadId, closer.at))) {
       this.#remove(threadId, record.url);
@@ -445,13 +450,17 @@ export class PullRequestWatches {
     runtime.nextReadAt = runtime.unread ? settle : at + this.#timing.intervalMs;
   }
 
-  #answered(runtime: Runtime, record: WatchRecord): void {
+  /** A read begun at `begun` answered: the watch's own pause ends, and GitHub's rate limit once that read began after the limit was met. */
+  #answered(runtime: Runtime, record: WatchRecord, begun: number): void {
     runtime.unread = false;
-    const was = runtime.paused !== null || this.#rateUntil > 0;
+    const lifted = begun >= this.#rateAt;
+    const was = runtime.paused !== null || (lifted && this.#rateUntil > 0);
     runtime.failures = 0;
     runtime.paused = null;
-    this.#rateStrikes = 0;
-    this.#rateUntil = 0;
+    if (lifted) {
+      this.#rateStrikes = 0;
+      this.#rateUntil = 0;
+    }
     if (was && record.seen) for (const threadId of this.#records.keys()) this.#changed(threadId);
   }
 
