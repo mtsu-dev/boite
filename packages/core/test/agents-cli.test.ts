@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import { COORDINATION_RECENT_COMPLETION_MS, type AgentContact } from '@boite/contracts';
-import { askArgs, contactLine } from '../src/agents-cli.ts';
+import { agentsCommand, askArgs, contactLine, resolveAgent, threadArgument } from '../src/agents-cli.ts';
+import type { CoreClient } from '../src/client.ts';
 import { parse } from '../src/cli-args.ts';
+import { coordinationGuide } from '../src/coordination-letter.ts';
 
 const now = 1_800_000_000_000;
 const contact: AgentContact = { coreId: 'here', threadId: 'thread', title: 'Worker', machine: 'Test machine', resources: '', status: 'idle', mode: 'brief', activeAt: now };
@@ -61,4 +63,41 @@ test('threads ask keeps its own flags out of the request text, and the CLI hands
   expect(askArgs(typed.positional.slice(2))).toEqual({ text: 'how to pass --timeout to curl', wait: true });
   // Other threads commands still refuse a flag they do not know.
   expect(() => parse(['threads', 'send', 'thr_a', 'hi', '--new'])).toThrow('unknown flag --new');
+});
+
+test('a thread address written as the composer mentions it, with its @, names the same thread', () => {
+  const core = 'a'.repeat(64);
+  const contacts: AgentContact[] = [{ ...contact, coreId: core, threadId: 'thr_0123456789ab' }];
+  expect(resolveAgent('@thr_0123456789ab', contacts, core)).toEqual(resolveAgent('thr_0123456789ab', contacts, core));
+  // The box writes a bare id only for a thread of its own machine: it stays there when another machine has
+  // a thread of that id, and when the directory leaves it out (finished, or past its cap): the core decides.
+  const elsewhere: AgentContact[] = [{ ...contact, coreId: 'b'.repeat(64), threadId: 'thr_0123456789ab' }];
+  expect(resolveAgent('@thr_0123456789ab', elsewhere, core)).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
+  expect(resolveAgent('@thr_0123456789ab', [], core)).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
+  expect(() => resolveAgent('thr_0123456789ab', [], core)).toThrow('no reachable thread');
+  expect(resolveAgent(`@${core}/thr_0123456789ab`, [], 'other')).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
+  expect(threadArgument('@thr_0123456789ab')).toBe('thr_0123456789ab');
+  expect(threadArgument('thr_0123456789ab')).toBe('thr_0123456789ab');
+});
+
+test('threads read of an @ address asks the core for this machine\'s thread without the directory, and its next page keeps the @', async () => {
+  const core = 'a'.repeat(64);
+  const asked: unknown[] = [];
+  const client = { call: async (method: string, params: { target?: unknown }) => {
+    if (method === 'collaboration.get') return { self: { coreId: core, threadId: 'thr_reader' }, messages: [] };
+    if (method === 'collaboration.directory') throw new Error('read @thr_x asked the directory');
+    asked.push(params.target);
+    return { contact: { ...contact, coreId: core, threadId: 'thr_0123456789ab' }, more: false,
+      entries: [{ id: 'e1', at: now, role: 'assistant', tools: [], text: 'half', offset: 0, length: 8, next: 4 }] };
+  } } as unknown as CoreClient;
+  const printed: string[] = [];
+  await agentsCommand(client, 'thr_reader', ['read', '@thr_0123456789ab'], { wait: false }, lines => printed.push(...lines));
+  expect(asked).toEqual([{ coreId: core, threadId: 'thr_0123456789ab' }]);
+  expect(printed.join('\n')).toContain("boite threads read '@thr_0123456789ab' --entry e1 --offset 4");
+});
+
+test('a mention is read with its @ address quoted: PowerShell drops a bare @word, so the guide and the usage say to quote it', async () => {
+  expect(coordinationGuide(false)).toContain("`boite threads read '@thread-id'`");
+  const client = { call: async () => { throw new Error('no call expected'); } } as unknown as CoreClient;
+  expect(await agentsCommand(client, 'thr_self', ['read'], { wait: false }, () => {}).then(() => '', (error: Error) => error.message)).toContain("quote an @ address ('@thr_x')");
 });

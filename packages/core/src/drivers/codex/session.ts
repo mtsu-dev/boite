@@ -8,7 +8,7 @@ import type { SpawnedChild } from '../../procs.ts';
 import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
 import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import type { LiveTurnSettings, ProbeContext, QuestionAsk, SessionContext, TurnContext } from '../types.ts';
-import { preparedModels } from './models.ts';
+import { noteOpening, preparedModels } from './models.ts';
 import { exitSentence, exitWithin } from '../exit.ts';
 import {
   answerTextOf,
@@ -354,9 +354,9 @@ export class CodexSession {
     // A closing app-server still owns its rollout writer until its pipes close.
     await this.#writer.wait(this.#active?.stopped);
     if (this.#closing || this.#active?.isStopped) throw new Error('the codex startup was stopped');
-    // thread/resume cannot replace dynamicTools. Replaying through the core's
-    // existing session-loss retry installs them on thread/start before any prompt.
+    // thread/resume cannot replace dynamicTools. Replaying through the core's existing session-loss retry installs them on thread/start before any prompt.
     if (ctx.protectedExecution && ctx.sessionId !== null) throw new ThreadLostError('Protected Codex tools require thread/start; replay the captured conversation');
+    noteOpening(ctx);
     const profile = profileFor(ctx.provider);
     const executable = profile === undefined ? null : resolveExecutable(profile);
     if (executable === null) {
@@ -388,6 +388,8 @@ export class CodexSession {
       });
       this.#threadId = resumed.thread.id;
       this.#served = servedOf(resumed);
+      // Before any turn: Codex may send token info as soon as the thread is back.
+      this.#usage.opened(ctx);
       return;
     }
 
@@ -664,9 +666,8 @@ export class CodexSession {
         turn.ctx.reportProgress?.('thinking');
         return;
       case 'contextCompaction':
-        if (completed) {
-          turn.part(turn.takeIndex(), { type: 'compaction', trigger: turn.ctx.turn.execution?.operation === 'compact' ? 'manual' : 'auto', preTokens: turn.ctx.thread.context?.tokens ?? null, postTokens: null });
-        } else turn.ctx.reportProgress?.('compacting');
+        if (completed) turn.part(turn.takeIndex(), { type: 'compaction', trigger: turn.ctx.turn.execution?.operation === 'compact' ? 'manual' : 'auto', ...this.#usage.compactionEnded(turn, this.#contextSink) });
+        else { this.#usage.compactionStarted(turn); turn.ctx.reportProgress?.('compacting'); }
         return;
       case 'agentMessage':
         if (item.delivery === 'async') {

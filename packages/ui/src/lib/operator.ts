@@ -1,3 +1,4 @@
+import type { AgentProfile } from '@boite/contracts';
 import { errorText } from './errors';
 import { contactsShown } from './contacts-rail.svelte';
 import { strings } from './strings';
@@ -39,6 +40,21 @@ export function botsHostAway(home: Store, stores: readonly Store[]): string | nu
 export function operatorHost(home: Store, stores: readonly Store[]): Store | null {
   if (home.group?.botsHome) return botsHost(home, stores);
   return member(home, stores, home.group?.settingsHome) ?? (owned(home) ? home : null);
+}
+
+/**
+ * A built-in bot on `store` that the group does not use, so its owner may
+ * archive it: with a Mochis machine, a copy on any other member; with none, a
+ * copy while another member this window reaches lists a live one (`bots`
+ * reads a machine's bots). The group's last one keeps Reset only. The core
+ * checks it again and first hands the copy's contacts to the Mochis machine.
+ */
+export function builtinSpare(store: Store, agent: AgentProfile, stores: readonly Store[], bots: (store: Store) => readonly AgentProfile[] | undefined): boolean {
+  const group = store.group;
+  if (agent.builtin !== 'contacts' || agent.status === 'archived' || !group) return false;
+  if (group.botsHome) return group.botsHome !== group.self;
+  return stores.some(other => other !== store && owned(other) && other.group?.id === group.id && other.group.self !== group.self
+    && !!bots(other)?.some(bot => bot.builtin === agent.builtin && bot.status !== 'archived'));
 }
 
 /** A machine this window owns, other than `home`, that has not said which group it is in yet. */

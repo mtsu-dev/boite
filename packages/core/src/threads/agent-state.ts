@@ -1,4 +1,4 @@
-import type { AgentCommand, BackgroundTask, PromptSuggestion, RpcEvents, ThreadId, TurnId } from '@boite/contracts';
+import type { AgentCommand, BackgroundTask, ContextUse, PromptSuggestion, RpcEvents, ThreadId, TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { BackgroundHistory, type BackgroundOwner } from './background-history.ts';
 import { saveThread, withLoad } from './records.ts';
@@ -167,15 +167,37 @@ export class AgentState {
     this.core.bus.emit('thread.commands', { threadId, commands });
   }
 
-  /** The context meter, whole numbers only: a driver that misreads its agent writes nothing. */
-  noteContext(threadId: ThreadId, use: Omit<import('@boite/contracts').ContextUse, 'at'>): void {
-    const tokens = Number.isFinite(use.tokens) && use.tokens >= 0 ? Math.round(use.tokens) : null;
-    if (tokens === null) return;
-    const window = use.window !== null && Number.isFinite(use.window) && use.window > 0 ? Math.round(use.window) : null;
+  /** The context meter, as `nextContext` moves it. */
+  noteContext(threadId: ThreadId, use: Omit<ContextUse, 'at'>): void {
     const thread = this.core.journal.getThread(threadId);
     if (thread === null) return;
-    const breakdown = use.breakdown && Object.values(use.breakdown).every(n => Number.isFinite(n) && n >= 0)
-      && Math.abs(use.breakdown.input + use.breakdown.cache + use.breakdown.output - tokens) <= 1 ? use.breakdown : undefined;
-    saveThread(this.core, { ...thread, context: { tokens, window, ...(breakdown ? {breakdown} : {}), at: Date.now() } }, 'thread.context');
+    const context = nextContext(thread.context, use);
+    if (context !== undefined) saveThread(this.core, { ...thread, context }, 'thread.context');
   }
+}
+
+/**
+ * The meter `current` becomes with the reading `use`, whole numbers only, or undefined when it does not move: a
+ * driver that misreads its agent writes nothing. A pending reading (a compaction the agent has not measured yet)
+ * keeps the window the ring had, and the count before the cut when the driver knew it.
+ */
+export function nextContext(current: ContextUse | null, use: Omit<ContextUse, 'at'>): ContextUse | undefined {
+  if (use.pending === true) {
+    const window = use.window !== null && Number.isFinite(use.window) && use.window > 0 ? Math.round(use.window) : current?.window ?? null;
+    // A second cut with no reading between keeps the count from before the first.
+    const before = use.before !== undefined && Number.isFinite(use.before) && use.before >= 0 ? Math.round(use.before)
+      : current?.pending === true ? current.before : undefined;
+    const billed = use.billed !== undefined && Number.isFinite(use.billed) && use.billed >= 0 ? Math.round(use.billed)
+      : current?.pending === true ? current.billed : undefined;
+    if (current?.pending === true && current.window === window && current.before === before && current.billed === billed) return undefined;
+    return { tokens: 0, window, pending: true, ...(before !== undefined ? { before } : {}), ...(billed !== undefined ? { billed } : {}), at: Date.now() };
+  }
+  const tokens = Number.isFinite(use.tokens) && use.tokens >= 0 ? Math.round(use.tokens) : null;
+  if (tokens === null) return undefined;
+  // A reading that names no window keeps the one the meter had: a model change forgets it (`threads.update`).
+  const window = use.window !== null && Number.isFinite(use.window) && use.window > 0 ? Math.round(use.window)
+    : current?.window ?? null;
+  const breakdown = use.breakdown && Object.values(use.breakdown).every(n => Number.isFinite(n) && n >= 0)
+    && Math.abs(use.breakdown.input + use.breakdown.cache + use.breakdown.output - tokens) <= 1 ? use.breakdown : undefined;
+  return { tokens, window, ...(breakdown ? { breakdown } : {}), at: Date.now() };
 }

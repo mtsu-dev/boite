@@ -13,6 +13,9 @@ export function projectRef(value: unknown, field = 'project'): SharedProjectRef 
   if (!raw || typeof raw.ownerCoreId !== 'string' || !/^[a-f0-9]{64}$/.test(raw.ownerCoreId) || typeof raw.coreId !== 'string' || !/^[a-f0-9]{64}$/.test(raw.coreId)) throw invalidParams(`${field}: expected ownerCoreId and coreId public fingerprints`);
   return { ownerCoreId: raw.ownerCoreId, coreId: raw.coreId, projectId: text(raw.projectId, `${field}.projectId`, 128) };
 }
+/** The refusal of a read for a thread the destination project does not hold: another association may. */
+export const NOT_SHARED = 'expected an available thread of this shared project';
+
 export function threadRef(value: unknown): SharedThreadRef {
   const raw = value as Partial<SharedThreadRef> | null;
   const project = projectRef(raw?.project, 'target.project');

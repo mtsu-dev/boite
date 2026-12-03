@@ -24,14 +24,16 @@ function executableFile(path: string): boolean {
   }
 }
 
-function vendorBinary(found: string): string | null {
-  if (currentOs() === 'windows' || basename(found) !== 'codex') return null;
-  let real: string;
+function realpathOr(path: string): string | null {
   try {
-    real = realpathSync(found);
+    return realpathSync(path);
   } catch {
     return null;
   }
+}
+
+function vendorBinary(found: string, real: string | null): string | null {
+  if (currentOs() === 'windows' || basename(found) !== 'codex' || real === null) return null;
   // `<root>/@openai/codex/bin/codex.js`: the launcher itself, not a wrapper around it.
   if (basename(real) !== 'codex.js' || basename(dirname(real)) !== 'bin') return null;
   const packageDir = dirname(dirname(real));
@@ -58,8 +60,11 @@ const vendors = new Remembered<string | null>();
  * process that stays up beside every Codex process to forward signals (about
  * 50 MB of memory and 80 ms per start); Windows already runs the binary
  * directly. Null for anything else on PATH, a wrapper script included: it is
- * there for a reason of its own, so it keeps being run.
+ * there for a reason of its own, so it keeps being run. Kept per launcher
+ * the link leads to: a version manager that points `codex` at another install
+ * while the old one stays starts the new install's binary.
  */
 export function codexBehindLauncher(found: string): string | null {
-  return vendors.get(found, () => vendorBinary(found), (binary) => binary === null || executableFile(binary));
+  const real = currentOs() === 'windows' ? null : realpathOr(found);
+  return vendors.get(`${found}\0${real ?? ''}`, () => vendorBinary(found, real), (binary) => binary === null || executableFile(binary));
 }

@@ -78,6 +78,7 @@ function closedAgents(): boolean {
 }
 import { RpcFailure } from '../client';
 import { FakeAgents } from '../fake-agents';
+import { BUILTIN_NEVER_ARCHIVED } from './builtin-bots';
 import { assertFakeContacts } from './contacts';
 import { checkEffort, checkModel, defaultModel } from './checks';
 import { fakeFirewall, fakeFirewallKind, fakeLan, type FakeFirewall } from './lan';
@@ -524,6 +525,20 @@ export class FakeContext {
         return { coreId: core.coreId, name: core.name, botMove: member?.core.features?.botMove === true, agents: member?.agents };
       },
       selfName: () => this.identity.name,
+      // As the core's `ContactBotHome.retire`: the group's own Contacts bot stays; a copy beside it goes.
+      spare: agent => {
+        const roster = this.roster, self = this.identity.coreId;
+        const refuse = (message: string) => `agents.profile.save: ${message}`;
+        if (roster === null || agent.builtin !== 'contacts') return BUILTIN_NEVER_ARCHIVED;
+        const live = (coreId: string) => fakeCore(coreId)?.agents.builtin('contacts') ?? null;
+        if (roster.botsHome === self) return refuse(`${agent.name} is the group's Contacts mochi on its Mochis machine; pause or reset it`);
+        if (roster.botsHome !== undefined) {
+          const host = roster.cores.find(core => core.coreId === roster.botsHome);
+          return live(roster.botsHome) !== null ? null : refuse(`${host?.name ?? roster.botsHome} holds no Contacts mochi yet; ${agent.name} moves there by itself`);
+        }
+        return roster.cores.some(core => core.coreId !== self && live(core.coreId) !== null) ? null
+          : refuse(`${agent.name} is the group's Contacts mochi: no other machine of the group that answers runs one; pause or reset it`);
+      },
       // As the core's status: a bot on a provider turned off says how to let its wakes run.
       // The thread's own provider first: a move in the composer can set it apart from the profile's.
       problem: (agent, thread) => {
@@ -625,7 +640,7 @@ export class FakeContext {
       version: options.version ?? '2.0.0-beta.1',
       coreId,
       protocolVersion: PROTOCOL_VERSION,
-      features: { draftPreparation: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
+      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
       os,
       channel: 'stable',
       pid: 4242,

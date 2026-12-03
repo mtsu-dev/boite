@@ -18,7 +18,10 @@ export interface LookupSide {
   own(threadId: string): CoordinationConfig;
   trusted(): CoordinationPeer[];
   localReach(threadId: string): AgentContact[];
-  contact(threadId: string, resident?: boolean): AgentContact;
+  /** A thread of this core the reader may read that `localReach` leaves out: a finished one, or one past its cap. */
+  readable(threadId: string, targetId: string): AgentContact | undefined;
+  /** `finished`: for a read, which a finished thread still takes; never for a message. */
+  contact(threadId: string, resident?: boolean, finished?: boolean): AgentContact;
   checkLookupAccess(threadId: string, remote: boolean): void;
   readonly mailboxes: ContactMailboxes;
 }
@@ -195,7 +198,7 @@ export class CoordinationLookups {
     const own = to.coreId === this.side.selfId() && to.threadId === threadId;
     if (this.core.threads.require(threadId).archived || (config.mode === 'off' && !resident && !own)) throw refused('coordination is disabled for this thread');
     if (to.coreId === this.side.selfId()) {
-      const contact = (resident || own ? this.side.contact(to.threadId, true) : undefined) ?? this.side.localReach(threadId).find(a => same(a, to)) ?? (to.threadId === threadId ? this.side.contact(threadId) : undefined);
+      const contact = (resident || own ? this.side.contact(to.threadId, true, true) : undefined) ?? this.side.localReach(threadId).find(a => same(a, to)) ?? this.side.readable(threadId, to.threadId) ?? (to.threadId === threadId ? this.side.contact(threadId) : undefined);
       if (!contact) throw refused(this.outside(threadId, to.threadId) ? `target: ${reachRefusal(config.reach, 'machine')}` : `target: ${to.threadId} is not a contact this thread may reach; see boite threads`);
       return readTranscript(this.core.journal.db, to.threadId, contact, query, id => this.core.journal.streamingMessage(id));
     }

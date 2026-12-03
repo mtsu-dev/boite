@@ -10,6 +10,7 @@ import { entrustItems, pickEntrustItem } from './thread-entrust';
 import { workspace } from './workspace.svelte';
 import { strings } from './strings';
 import { openThreadExport } from './thread-export-request.svelte';
+import { ADD_MENTION, addMention, mentionItems } from './composer-mention.svelte';
 
 interface ThreadMenuOptions {
   /** Rows can open their thread; the header is already there. */
@@ -26,6 +27,8 @@ interface ThreadMenuOptions {
   place?: MenuItem[];
   /** A phone's menu: the path and the pull request stay on the desktop. */
   phone?: boolean;
+  /** A row offers to name its conversation in the message box on screen, unless that box is its own. */
+  mention?: boolean;
 }
 
 export function threadExportItem(): MenuItem {
@@ -94,7 +97,12 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
   const group = threadToolItems(store, thread, options);
   const loose = group.length ? [] : manageParts(store, thread, options).rows;
   const retitling = store.retitling.includes(thread.id);
-  const opening: MenuItem[] = options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }, separator('sep-open')];
+  const mention = options.mention ? mentionItems(workspace.active, { kind: 'thread', store, threadId: thread.id }) : [];
+  const opening: MenuItem[] = options.open === undefined && !mention.length ? [] : [
+    ...(options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }]),
+    ...mention,
+    separator('sep-open')
+  ];
   const canExport = Boolean(options.exportConversation && !thread.councilId);
   const items: MenuItem[] = [
     ...opening,
@@ -147,6 +155,7 @@ export function pickThreadAction(store: Store, thread: ThreadSummary, action: st
     case 'copy': void store.copy(thread.cwd); return true;
     case 'pr': view.refreshPr?.(); return true;
     case 'delete': void deleteThread(store, thread); return true;
+    case ADD_MENTION: addMention(workspace.active, { kind: 'thread', store, threadId: thread.id }); return true;
   }
   const anchor = action.startsWith('move') || action.startsWith('entrust') ? view.anchor?.() : undefined;
   return pickMoveItem(store, thread, action, anchor) || pickEntrustItem(store, thread, action, anchor);

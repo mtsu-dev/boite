@@ -31,6 +31,11 @@ function metadataOf(info: BigIntStats): string {
   return [info.dev, info.ino, info.size, info.mode, info.mtimeNs, info.ctimeNs].join(':');
 }
 
+/** The scope a checkpoint's own git runs in: fixed host bookkeeping belongs to provider control, never the model's tool sandbox. */
+export function gitScope(core: Core, threadId: string): string {
+  return core.procs.protection.policy(threadId) ? core.procs.protection.control(threadId) : threadId;
+}
+
 export function contains(root: string, path: string): boolean {
   const child = relative(resolve(root), resolve(path));
   return child === '' || (!isAbsolute(child) && child !== '..' && !child.startsWith(`..${sep}`));
@@ -52,7 +57,7 @@ export async function overlap(core: Core, threadId: string, a: string, b: string
 async function listsAny(core: Core, threadId: string, root: string, path: string): Promise<boolean> {
   const inner = relative(root, path);
   if (!inner) return true;
-  const scope = core.procs.protection.policy(threadId) ? core.procs.protection.control(threadId) : threadId;
+  const scope = gitScope(core, threadId);
   const listed = await git(core, scope, root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', inner.split(sep).join('/')], 5000);
   // Same fallback as `snapshot`: without git, every folder but the skipped ones is walked.
   if (listed.code !== 0) return !inner.split(sep).some(part => SKIP.has(part));
@@ -171,8 +176,7 @@ async function plainFiles(root: string, signal?: AbortSignal): Promise<string[]>
 export async function snapshot(core: Core, threadId: string, root: string, objects: string, previous?: SnapshotCache, shared?: string, signal?: AbortSignal): Promise<FileSnapshot> {
   signal?.throwIfAborted();
   if (contains(root, core.dataDir)) throw new Error('workspace contains the core data directory');
-  // Fixed host bookkeeping belongs to provider control, never the model's tool sandbox.
-  const scope = core.procs.protection.policy(threadId) ? core.procs.protection.control(threadId) : threadId;
+  const scope = gitScope(core, threadId);
   const listed = await git(core, scope, root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], 5000);
   signal?.throwIfAborted();
   const names = listed.code === 0 ? [...new Set(listed.stdout.split('\0').filter(Boolean))] : await plainFiles(root, signal);

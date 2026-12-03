@@ -238,6 +238,7 @@ export class Store {
   get threadListIssue() { return this.#ctx.connection.threadListIssue; }
   set connection(value) { this.#ctx.connection.connection = value; }
   get returns() { return this.#ctx.connection.returns; }
+  get caughtUp() { return this.#ctx.connection.caughtUp; }
   get core() { return this.#ctx.connection.core; }
   set core(value) { this.#ctx.connection.core = value; }
   get clockOffset() { return this.#ctx.connection.clockOffset; }
@@ -467,6 +468,7 @@ export class Store {
   catalogHas(...args: Parameters<Models['catalogHas']>) { return this.#ctx.models.catalogHas(...args); }
   modelsPending(...args: Parameters<Models['modelsPending']>) { return this.#ctx.models.modelsPending(...args); }
   probeModels(...args: Parameters<Models['probeModels']>) { return this.#ctx.models.probeModels(...args); }
+  lookModels(...args: Parameters<Models['lookModels']>) { return this.#ctx.models.lookModels(...args); }
   defaultModelOf(...args: Parameters<Models['defaultModelOf']>) { return this.#ctx.models.defaultModelOf(...args); }
   composerChoice(...args: Parameters<Models['composerChoice']>) { return this.#ctx.models.composerChoice(...args); }
   defaultEffortOf(...args: Parameters<Models['defaultEffortOf']>) { return this.#ctx.models.defaultEffortOf(...args); }
@@ -713,6 +715,7 @@ export class Store {
   addPreviewReference(...args: Parameters<Composer['addPreviewReference']>) { return this.#ctx.composer.addPreviewReference(...args); }
   revealPreviewReference(...args: Parameters<Composer['revealPreviewReference']>) { return this.#ctx.composer.revealPreviewReference(...args); }
   appendComposerText(...args: Parameters<Composer['appendComposerText']>) { return this.#ctx.composer.appendComposerText(...args); }
+  insertComposerMention(...args: Parameters<Composer['insertComposerMention']>) { return this.#ctx.composer.insertComposerMention(...args); }
   submit(...args: Parameters<Composer['submit']>) { return this.#ctx.composer.submit(...args); }
   submitAndDraft(...args: Parameters<Composer['submitAndDraft']>) { return this.#ctx.composer.submitAndDraft(...args); }
   send(...args: Parameters<Composer['send']>) { return this.#ctx.composer.send(...args); }

@@ -743,6 +743,28 @@ test('search finds a contact by words of its chat, fields or both, and reading r
   expect(await thrown(h.core.coordination.read(a, dest(h, b)))).toThrow('not a contact');
 });
 
+test('a finished thread of the project stays readable by its address, while a message to it is still refused', async () => {
+  const { h, a, b } = await setup();
+  say(h, b, 'assistant', 'the migration finished on the staging copy', 1000);
+  const address = dest(h, b);
+  h.core.threads.archive(b, true);
+  expect((await h.core.coordination.read(a, address)).entries.map(e => e.text)).toEqual(['the migration finished on the staging copy']);
+  expect(await thrown(send(h, a, address))).toThrow('unavailable');
+  // Its own settings still hold: one closed before it finished stays closed.
+  h.core.threads.archive(b, false);
+  h.core.coordination.configure(b, { ...brief, mode: 'off' });
+  h.core.threads.archive(b, true);
+  expect(await thrown(h.core.coordination.read(a, address))).toThrow('not a contact');
+  // Finishing opens no other door: another project's thread stays out of reach of one not open to all projects.
+  mkdirSync(join(h.dataDir, 'elsewhere'));
+  const other = h.core.projects.add(join(h.dataDir, 'elsewhere'), 'Other');
+  const away = (await (await h.connect()).call('threads.create', { projectId: other.id, providerId: 'echo', accountId: h.core.threads.require(a).accountId, title: 'Away' })).id;
+  enable(h, away);
+  say(h, away, 'assistant', 'kept to its own project', 1000);
+  h.core.threads.archive(away, true);
+  expect(await thrown(h.core.coordination.read(a, dest(h, away)))).toThrow('not a contact');
+});
+
 test('a waiting agent takes its answer directly, and the recipient is not woken for it', async () => {
   const { h, a, b } = await setup();
   const projectId = h.core.threads.require(a).projectId!;
@@ -820,6 +842,10 @@ test('two linked cores search and read each other\'s agents through signed reque
   const read = await one.h.core.coordination.read(one.a, { coreId: cardB.coreId, threadId: two.b });
   expect(read.contact.threadId).toBe(two.b);
   expect(read.entries.map(e => e.text)).toEqual(['the nightly backup to the NAS failed again']);
+  // Finished, it leaves the directory but still reads by its address, as a mention of it names it.
+  two.h.core.threads.archive(two.b, true);
+  expect((await one.h.core.coordination.read(one.a, { coreId: cardB.coreId, threadId: two.b })).entries).toHaveLength(1);
+  two.h.core.threads.archive(two.b, false);
   two.h.core.coordination.configure(two.b, { ...brief, remote: false });
   expect(await thrown(one.h.core.coordination.read(one.a, { coreId: cardB.coreId, threadId: two.b }))).toThrow('not a thread open to other machines');
 }, 25000);

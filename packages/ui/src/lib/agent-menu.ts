@@ -1,13 +1,16 @@
 import { Archive, ArrowRightLeft, Copy, MessageSquare, MessageSquarePlus, Pause, PencilLine, Pin, PinOff, Play, RotateCcw, Settings2, X } from '@lucide/svelte';
 import type { AgentProfile } from '@boite/contracts';
+import { agentDirectory } from './agent-directory.svelte';
 import { cancelMove, moveBot, moveItems, moveMachines } from './agent-move-flow';
 import { startNewConversation } from './agent-new-session';
 import { resetBuiltin, type AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
 import { contextMenu } from './context-menu.svelte';
 import { separator, type MenuItem } from './menu';
+import { builtinSpare } from './operator';
 import type { Store } from './store.svelte';
 import { fill, strings } from './strings';
+import { workspace } from './workspace.svelte';
 
 interface AgentMenuOptions {
   /** Its conversation is the one on screen. */
@@ -27,13 +30,14 @@ interface AgentMenuOptions {
  * same words and glyphs where a thread has the action, and only what a bot has. `store` is the bot's machine. Every
  * action but Open and Copy the path is its owner's, as in the bot's own menu
  * (`AgentHeader`): a paired device keeps those two on a desktop and has no
- * menu on a phone. A built-in bot is never archived: Reset takes its place.
+ * menu on a phone. A built-in bot takes Reset in Archive's place, unless it is
+ * a copy the group does not use (`builtinSpare`): that one is archived.
  */
 export function agentMenuItems(store: Store, agent: AgentProfile, options: AgentMenuOptions): MenuItem[] {
   const labels = strings.agents;
   const owner = store.owner && agent.status !== 'archived';
   const pin: MenuItem = { id: 'pin', label: agent.pinned ? strings.sidebar.unpin : strings.sidebar.pin, glyph: agent.pinned ? PinOff : Pin };
-  const lifecycle = owner ? agentLifecycleItems(agent) : [];
+  const lifecycle = owner ? agentLifecycleItems(store, agent) : [];
   const rename: MenuItem = { id: 'rename', label: strings.common.rename, glyph: PencilLine };
   const edit: MenuItem = { id: 'edit', label: labels.edit, glyph: Settings2 };
   const fresh = options.conversation ? [newConversationItem()] : [];
@@ -53,12 +57,14 @@ function newConversationItem(): MenuItem {
   return { id: 'new-session', label: strings.agents.newConversation.menu, glyph: MessageSquarePlus };
 }
 
-export function agentLifecycleItems(agent: AgentProfile, conversation = false): MenuItem[] {
+/** Pause or Resume, then Archive, or Reset for a built-in bot the group uses. `store` is the bot's machine. */
+export function agentLifecycleItems(store: Store, agent: AgentProfile, conversation = false): MenuItem[] {
   const labels = strings.agents;
+  const reset = !!agent.builtin && !builtinSpare(store, agent, workspace.machines.map(machine => machine.store), other => agentDirectory(other).snapshot?.profiles);
   return [
     ...(conversation ? [newConversationItem()] : []),
     agent.status === 'paused' ? { id: 'resume', label: labels.resume, glyph: Play } : { id: 'pause', label: labels.pause, glyph: Pause },
-    agent.builtin ? { id: 'reset', label: labels.builtin.reset, glyph: RotateCcw, danger: true } : { id: 'archive', label: labels.archive, glyph: Archive, danger: true },
+    reset ? { id: 'reset', label: labels.builtin.reset, glyph: RotateCcw, danger: true } : { id: 'archive', label: labels.archive, glyph: Archive, danger: true },
   ];
 }
 
@@ -90,7 +96,7 @@ export function pickAgentLifecycle(owner: AgentsView, agent: AgentProfile, actio
     case 'new-session': void startNewConversation(owner, agent, report); return;
     case 'pause': void saveAgent(owner, agent.id, { status: 'paused' }, report); return;
     case 'resume': void saveAgent(owner, agent.id, { status: 'active' }, report); return;
-    case 'archive': void confirmArchive(agent.name).then(sure => sure && saveAgent(owner, agent.id, { status: 'archived' }, report)); return;
+    case 'archive': void confirmArchive(agent.name, agent.builtin ? strings.agents.builtin.spareBody : undefined).then(sure => sure && saveAgent(owner, agent.id, { status: 'archived' }, report)); return;
     case 'reset': void resetBuiltin(owner, agent); return;
   }
 }
@@ -116,12 +122,12 @@ export async function saveAgent(owner: AgentsView, agentId: string, change: Part
   }
 }
 
-/** The bot's menu's and its row's one question before it is archived: its exact name, typed. */
-export function confirmArchive(name: string): Promise<boolean> {
+/** The bot's menu's and its row's one question before it is archived: its exact name, typed. `body` replaces the usual words. */
+export function confirmArchive(name: string, body?: string): Promise<boolean> {
   const labels = strings.agents;
   return confirm.ask({
     title: fill(labels.archiveTitle, { name }),
-    body: labels.archiveBody,
+    body: body ?? labels.archiveBody,
     confirmLabel: labels.archive,
     cancelLabel: strings.common.cancel,
     danger: true,

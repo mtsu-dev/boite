@@ -188,6 +188,166 @@ test('Escape from a model row restores focus to the picker trigger', async () =>
   expect(document.activeElement).toBe(trigger);
 });
 
+test('reopening the picker within five minutes asks the core without forcing a read', async () => {
+  const client = await mountAt('landing');
+  const thread = await client.call('threads.create', {
+    projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-sonnet-5-5', title: 'Picker looks',
+  });
+  await waitFor(() => store.threads.some((entry) => entry.id === thread.id));
+  await store.open(thread.id);
+  await waitFor(() => store.openThread?.id === thread.id);
+  const calls: unknown[] = [];
+  const original = FakeClient.prototype.call;
+  vi.spyOn(FakeClient.prototype, 'call').mockImplementation(async function (this: FakeClient, method, params) {
+    if (method === 'providers.probe') calls.push(params);
+    return original.call(this, method, params) as never;
+  });
+  const trigger = document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!;
+  const firstRow = () => document.querySelector<HTMLButtonElement>('[data-testid=composer-picker-menu] [data-row]:not(:disabled)');
+  trigger.click();
+  await waitFor(() => firstRow() !== null && !store.isProbing('claude', 'a-claude-main'));
+  key(firstRow()!, 'Escape');
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') === null);
+  calls.length = 0;
+  trigger.click();
+  await waitFor(() => calls.length > 0);
+  // The core answers from its cache and reads behind the answer only when the agent changed outside Boite.
+  expect(calls).toEqual([{ providerId: 'claude', accountId: 'a-claude-main' }]);
+});
+
+test('the open picker reads an account once it is signed in elsewhere', async () => {
+  const calls: { providerId: string; accountId: string }[] = [];
+  const original = FakeClient.prototype.call;
+  vi.spyOn(FakeClient.prototype, 'call').mockImplementation(async function (this: FakeClient, method, params) {
+    if (method === 'providers.probe') calls.push(params as { providerId: string; accountId: string });
+    return original.call(this, method, params) as never;
+  });
+  const client = await mountAt('landing');
+  // Not signed in: the picker asks nothing of it.
+  const [providerId, accountId] = ['claude', 'a-claude-side'];
+  const thread = await client.call('threads.create', { projectId: 'p-boite', providerId, accountId, title: 'Picker over a sign-in' });
+  await waitFor(() => store.threads.some((entry) => entry.id === thread.id));
+  await store.open(thread.id);
+  await waitFor(() => store.openThread?.id === thread.id);
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(calls.filter((call) => call.accountId === accountId)).toEqual([]);
+  // Signed in from another window while the picker stays open.
+  await client.call('accounts.login', { accountId });
+  await client.call('accounts.loginInput', { accountId, text: 'code' } as never);
+  await waitFor(() => store.accountOf(accountId)?.status === 'ok');
+  await waitFor(() => calls.some((call) => call.accountId === accountId));
+});
+
+test("the open picker's column asks again once its signed-out account is signed in, with the same account shown", async () => {
+  const client = await mountAt('landing');
+  const accountId = 'a-claude-side';
+  const thread = await client.call('threads.create', { projectId: 'p-boite', providerId: 'claude', accountId, title: 'Column over a sign-in' });
+  await waitFor(() => store.threads.some((entry) => entry.id === thread.id));
+  await store.open(thread.id);
+  await waitFor(() => store.openThread?.id === thread.id);
+  // What the column itself asks, apart from the composer's own check of its choice.
+  const looks: string[] = [];
+  const probe = store.probeModels.bind(store);
+  vi.spyOn(store, 'probeModels').mockImplementation((providerId, account, refresh, options) => {
+    if (options?.look) looks.push(account);
+    return probe(providerId, account, refresh, options);
+  });
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
+  await waitFor(() => looks.length === 1);
+  await client.call('accounts.login', { accountId });
+  await client.call('accounts.loginInput', { accountId, text: 'code' } as never);
+  await waitFor(() => store.accountOf(accountId)?.status === 'ok');
+  await waitFor(() => looks.length === 2);
+  expect(looks).toEqual([accountId, accountId]);
+});
+
+test('opening the picker on the favorites asks the core about each of their agents it already listed', async () => {
+  await mountAt('landing');
+  await store.probeModels('claude', 'a-claude-main');
+  const model = store.modelsOf('claude', 'a-claude-main')[0]!;
+  vi.spyOn(store, 'favorites', 'get').mockReturnValue([
+    { providerId: 'claude', accountId: 'a-claude-main', model, items: [] },
+    { providerId: 'claude', accountId: 'a-claude-main', model, effort: model.effort?.levels[0]?.id, items: [] },
+    // Never listed here: the look would start the agent.
+    { providerId: 'codex', accountId: 'a-codex', model: { id: 'gpt-demo', name: 'GPT demo' }, items: [] },
+  ]);
+  const calls: unknown[] = [];
+  const original = FakeClient.prototype.call;
+  vi.spyOn(FakeClient.prototype, 'call').mockImplementation(async function (this: FakeClient, method, params) {
+    if (method === 'providers.probe') calls.push(params);
+    return original.call(this, method, params) as never;
+  });
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelectorAll('[data-testid=favorite-model]').length >= 2);
+  await waitFor(() => calls.length > 0);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The core answers from its cache and reads behind the answer only when the agent changed outside Boite.
+  expect(calls).toEqual([{ providerId: 'claude', accountId: 'a-claude-main' }]);
+});
+
+test('switching off one agent leaves the lists the others read, so the favorites still ask the core about them', async () => {
+  const client = await mountAt('landing');
+  await store.probeModels('claude', 'a-claude-main');
+  await store.probeModels('opencode', 'a-opencode');
+  const claude = store.modelsOf('claude', 'a-claude-main')[0]!;
+  const opencode = store.modelsOf('opencode', 'a-opencode')[0]!;
+  vi.spyOn(store, 'favorites', 'get').mockReturnValue([
+    { providerId: 'claude', accountId: 'a-claude-main', model: claude, items: [] },
+    { providerId: 'opencode', accountId: 'a-opencode', model: opencode, items: [] },
+  ]);
+  // A third agent switched off: the core keeps the lists of the two others.
+  await client.call('providers.setEnabled', { providerId: 'antigravity', enabled: false });
+  await waitFor(() => store.providers.some((entry) => entry.id === 'antigravity' && entry.enabled === false));
+  const calls: unknown[] = [];
+  const original = FakeClient.prototype.call;
+  vi.spyOn(FakeClient.prototype, 'call').mockImplementation(async function (this: FakeClient, method, params) {
+    if (method === 'providers.probe') calls.push(params);
+    return original.call(this, method, params) as never;
+  });
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelectorAll('[data-testid=favorite-model]').length >= 2);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(calls).toEqual(expect.arrayContaining([
+    { providerId: 'claude', accountId: 'a-claude-main' },
+    { providerId: 'opencode', accountId: 'a-opencode' },
+  ]));
+});
+
+test('reopening the picker after a read that failed asks the core nothing until five minutes pass', async () => {
+  // Every read fails from the start, so no list ever answered here.
+  const calls: unknown[] = [];
+  const original = FakeClient.prototype.call;
+  vi.spyOn(FakeClient.prototype, 'call').mockImplementation(async function (this: FakeClient, method, params) {
+    if (method === 'providers.probe') {
+      calls.push(params);
+      throw new Error('the agent did not start');
+    }
+    return original.call(this, method, params) as never;
+  });
+  const client = await mountAt('landing');
+  const thread = await client.call('threads.create', {
+    projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', title: 'Picker after a failure',
+  });
+  await waitFor(() => store.threads.some((entry) => entry.id === thread.id));
+  await store.open(thread.id);
+  await waitFor(() => store.openThread?.id === thread.id);
+  const trigger = document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!;
+  const menu = () => document.querySelector('[data-testid=composer-picker-menu]');
+  trigger.click();
+  await waitFor(() => calls.length > 0 && !store.isProbing('claude', 'a-claude-main'));
+  key(menu() as HTMLElement, 'Escape');
+  await waitFor(() => menu() === null);
+  calls.length = 0;
+  trigger.click();
+  await waitFor(() => menu() !== null);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // No list to answer from: the core would start the agent at every opening.
+  expect(calls).toEqual([]);
+});
+
 test('a column of hundreds of models draws its first rows until asked for all', async () => {
   await mountAt('recent');
 
