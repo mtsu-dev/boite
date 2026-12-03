@@ -287,11 +287,7 @@
     const stopUpdates = watchUpdates(() => workspace.machines.map((machine) => machine.store));
     /** `away`: how long the page was gone, in ms; `remoteOnly`: the shell's own core and a page on its machine are left alone. */
     const resume = (away = 0, remoteOnly = false) => {
-      if (document.hidden) return;
-      for (const machine of workspace.machines) {
-        const client = machine.store.client;
-        if (client instanceof WsClient && (!remoteOnly || client.remote)) void client.resume(away).catch(() => undefined);
-      }
+      if (!document.hidden) workspace.resumeMachines({ away, remoteOnly });
     };
     const visibility = () => { documentVisible = !document.hidden; };
     // How long the page stayed away tells `resume()` whether to open a new socket at once.

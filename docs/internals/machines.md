@@ -148,8 +148,9 @@ a page restored from the back/forward cache also send the `hello` first, and
 replace the socket only if it stays silent for 4 seconds, so a tab switch no
 longer drops a healthy connection or reloads the lists. After 8 seconds or more
 out of sight, a remote socket is not waited on: `App.svelte` passes how long the
-page was hidden to `WsClient.resume`, which opens a new socket at once beside
-the `hello` of the old one. The first to prove alive is kept. An answer on the
+page was hidden through `Workspace.resumeMachines` to `WsClient.resume`,
+which opens a new socket at once beside the `hello` of the old one. The first
+to prove alive is kept. An answer on the
 old socket closes the new one quietly and nothing changes; the new socket's
 hello first replaces the old one as any reconnect does (its calls fail as
 dropped, the threads are subscribed again, the clock offset comes from the new
@@ -164,6 +165,16 @@ checked. With the page in sight, one timer for the whole app compares how far
 means the system slept, a laptop closed on the app, and every remote client is
 resumed as after that long away (`watchWake` in `ws-client-utils.ts`). The
 timer stops while the page is hidden.
+
+On an app-triggered wake or resume, the workspace skips a saved group key
+when a drop mark or the current witness rosters refuse its route or admission.
+A page return can open a fresh socket even if the old one still appears ready,
+so the same check applies in that state. Explicit reconnects check the key
+again before sending the first hello, including on retries before a socket
+has become ready. Only a key the group brought, or one this device's key signs
+for that member, carries that check into the socket's retries. A machine paired
+by hand at a member's address is checked once before it is woken; its socket
+then keeps its own key while it retries.
 
 A prompt whose socket went while it was being sent is not reported as an
 error at once. The failure carries `data.transport: 'dropped'`, the store waits
@@ -190,17 +201,17 @@ still starts the next attempt at once. Until 2026-11-15 an offline browser
 parked a remote host's retries until that event, and a phone could stay
 offline for minutes after its network had come back.
 
-A change of network retries every machine that is waiting out its backoff at
-once, and the group's members too (`GroupLinks.retry`). A machine whose
-handshake is under way keeps that socket (`WsClient.wake`): signals every few
-seconds would otherwise restart a slow handshake before it could finish. Four signals count as one: the `network.changed` event of
-any connected core, the browser's `online` event, a `change` of
-`navigator.connection`, and a machine of the window reconnecting by itself
-after failed attempts. These four that arrive together give one retry at once
-and at most one more a second later. A fifth signal skips that settling: a
-machine of the window that is ready again after losing its link, by any path,
-retries every other machine waiting out its backoff at once (`GroupLinks.start`,
-through `Workspace.resumeMachines`), since the link it proves is already back. A core sends `network.changed` to its owner
+A change of network immediately retries machines waiting out their backoff and
+probes the group's members (`GroupLinks.retry`). `WsClient.wake` keeps any
+handshake already in progress so frequent signals cannot restart it. The
+`network.changed` event from a connected core, the browser's `online` event,
+and changes to `navigator.connection` share one immediate retry and at most one
+more a second later.
+
+A machine can also return after losing its link or finish its first hello
+after retrying. Either event prompts `Workspace.resumeMachines` to wake other
+saved connections and preserves the group's probe and ticket delays. A core
+sends `network.changed` to its owner
 connections when the set of its non-internal interface addresses changes, so
 Tailscale coming up or the computer joining another Wi-Fi is seen within about
 2.5 seconds. It reads its interfaces every 2.5 seconds only while an owner
