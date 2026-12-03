@@ -219,9 +219,10 @@ test('a turn footer that wraps leaves no dot at either end of a line', async () 
   await size(1440, 900);
 }, 30_000);
 
-test('the subagents count in a Windows window\'s panel strip stays on one line, clear of the caption buttons', async () => {
-  // Issue 1318: in French on a 1280 px Windows window with four panels open,
-  // "1 au travail, 61 terminés" wrapped one word per line and rose over Minimize.
+test('the subagents count in a Windows window\'s panel strip stays on one line, clear of the caption buttons, with Stop all in reach', async () => {
+  // Issue 1318: in French on a Windows window with several panels open,
+  // "1 au travail, 61 terminés" wrapped one word per line and rose over Minimize;
+  // with eight tabs the head then fell to 8 px and hid Stop all.
   const windows = await BrowserPage.launch({ url: base, windowSize: { width: 1280, height: 800 }, locale: 'fr' });
   try {
     await windows.send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0', platform: 'Win32' });
@@ -239,45 +240,72 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     await windows.waitFor(`document.querySelector('${id('composer')}') && document.querySelector('${id('titlebar-controls')}')`, 40_000);
     await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
       store.panel.closeAll();
-      for (const kind of ['files', 'changes', 'terminal', 'agents']) store.panel.open(kind);
+      for (const kind of ['files', 'changes', 'trace', 'tasks', 'messages', 'browser', 'browser', 'agents']) store.panel.open(kind);
     })`);
-    await windows.waitFor(`document.querySelector('${id('delegation-surface')}') && document.querySelector('${id('panel-surface-head')} ${id('delegation-head')}')`);
+    await windows.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 8 && document.querySelector('${id('panel-surface-head')} ${id('delegation-head')}')`);
     // One subagent at work and 61 finished, under the open conversation: placeholder titles only.
+    // Stop all is counted, not sent: the fake core holds none of these subagents.
     await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
       const parent = store.openThread, now = Date.now();
       const agents = Array.from({ length: 62 }, (_, i) => ({
         thread: { ...parent, messages: undefined, id: 'sub-' + i, title: 'Subagent ' + (i + 1), parentThreadId: parent.id, status: i === 0 ? 'running' : 'idle', createdAt: now - 60_000 * (i + 1) },
         profileId: 'review', task: 'Task ' + (i + 1), lastTurn: null, result: null }));
       store.delegation = { rootThreadId: parent.id, config: { ...store.delegation?.config, enabled: true, paused: false, profiles: [] }, agents, nativeAgents: [], messages: [], turnsUsed: 0, usage: { inputTokens: 0, outputTokens: 0 } };
+      window.__stops = 0;
+      store.stopDelegatedAgent = async () => { window.__stops++; };
     })`);
     await windows.waitFor(`document.querySelector('${id('delegation-stop-all')}')`);
     await windows.evaluate(`document.querySelector('${id('contact-request-dismiss')}')?.click()`);
+
+    for (const width of [1280, 880]) {
+      await windows.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+      await windows.waitFor(`document.querySelector('${id('panel-titlebar')}').getBoundingClientRect().right <= ${width}`);
+      await windows.settleAnimations();
+      await windows.screenshot(join(import.meta.dir, '.artifacts', `polish-windows-delegation-head-${width}.png`));
+      const layout = await windows.evaluate<{ text: string; lines: number; head: DOMRect; strip: DOMRect; controls: DOMRect; blocked: string[]; stop: { name: string; inStrip: boolean; inHead: boolean; hit: boolean; x: number; y: number } }>(`(() => {
+        const box = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
+        const head = document.querySelector('${id('delegation-head')}');
+        const strip = box('${id('panel-titlebar')}');
+        const slot = box('${id('panel-surface-head')}');
+        const blocked = [...document.querySelectorAll('${id('titlebar-controls')} button')].filter((button) => {
+          const r = button.getBoundingClientRect();
+          return !button.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+        }).map((button) => button.getAttribute('aria-label'));
+        const stop = document.querySelector('${id('delegation-stop-all')}');
+        const s = stop.getBoundingClientRect(), x = (s.left + s.right) / 2, y = (s.top + s.bottom) / 2;
+        return {
+          text: head.textContent,
+          lines: Math.round(head.getBoundingClientRect().height / parseFloat(getComputedStyle(head).lineHeight)),
+          head: slot, strip, controls: box('${id('titlebar-controls')}'), blocked,
+          stop: { name: stop.getAttribute('aria-label') ?? stop.textContent.trim(), inStrip: s.width > 0 && s.top >= strip.top && s.bottom <= strip.bottom,
+            inHead: s.left >= slot.left && s.right <= slot.right, hit: stop.contains(document.elementFromPoint(x, y)), x, y }
+        };
+      })()`);
+      expect(layout.text).toBe('1 au travail, 61 terminés');
+      expect(layout.lines, `${width}px`).toBeLessThanOrEqual(1);
+      expect(layout.head.top).toBeGreaterThanOrEqual(layout.strip.top);
+      expect(layout.head.bottom).toBeLessThanOrEqual(layout.strip.bottom);
+      expect(layout.head.top).toBeGreaterThanOrEqual(layout.controls.bottom);
+      expect(layout.blocked, `${width}px`).toEqual([]);
+      const { x, y, ...stop } = layout.stop;
+      expect(stop, `${width}px`).toEqual({ name: 'Tout arrêter', inStrip: true, inHead: true, hit: true });
+      // A real press where the button is drawn reaches it.
+      const before = await windows.evaluate<number>('window.__stops');
+      for (const type of ['mousePressed', 'mouseReleased']) await windows.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      await windows.waitFor(`window.__stops === ${before + 1}`);
+    }
+
+    // A phone keeps its toolbar under the strip: the count wraps as before and Stop all keeps its words.
+    await windows.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await windows.waitFor(`document.querySelector('.panel-toolbar ${id('delegation-head')}')`);
     await windows.settleAnimations();
-    await windows.screenshot(join(import.meta.dir, '.artifacts', 'polish-windows-delegation-head.png'));
-    const layout = await windows.evaluate<{ text: string; lines: number; head: DOMRect; strip: DOMRect; controls: DOMRect; blocked: string[]; stop: { name: string; inStrip: boolean } }>(`(() => {
-      const box = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
-      const head = document.querySelector('${id('delegation-head')}');
-      const strip = box('${id('panel-titlebar')}');
-      const blocked = [...document.querySelectorAll('${id('titlebar-controls')} button')].filter((button) => {
-        const r = button.getBoundingClientRect();
-        return !button.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
-      }).map((button) => button.getAttribute('aria-label'));
-      const stop = document.querySelector('${id('delegation-stop-all')}');
-      const s = stop.getBoundingClientRect();
-      return {
-        text: head.textContent,
-        lines: Math.round(head.getBoundingClientRect().height / parseFloat(getComputedStyle(head).lineHeight)),
-        head: box('${id('panel-surface-head')}'), strip, controls: box('${id('titlebar-controls')}'), blocked,
-        stop: { name: stop.getAttribute('aria-label') ?? stop.textContent.trim(), inStrip: s.width > 0 && s.top >= strip.top && s.bottom <= strip.bottom }
-      };
-    })()`);
-    expect(layout.text).toBe('1 au travail, 61 terminés');
-    expect(layout.lines).toBeLessThanOrEqual(1);
-    expect(layout.head.top).toBeGreaterThanOrEqual(layout.strip.top);
-    expect(layout.head.bottom).toBeLessThanOrEqual(layout.strip.bottom);
-    expect(layout.head.top).toBeGreaterThanOrEqual(layout.controls.bottom);
-    expect(layout.blocked).toEqual([]);
-    expect(layout.stop).toEqual({ name: 'Tout arrêter', inStrip: true });
+    await windows.screenshot(join(import.meta.dir, '.artifacts', 'polish-windows-delegation-head-phone.png'));
+    const phone = await windows.evaluate<{ wrap: string; label: string; text: string }>(`(() => ({
+      wrap: getComputedStyle(document.querySelector('${id('delegation-head')}')).whiteSpace,
+      label: getComputedStyle(document.querySelector('${id('delegation-stop-all')} .ui-label')).display,
+      text: document.querySelector('${id('delegation-stop-all')}').innerText.trim()
+    }))()`);
+    expect(phone).toEqual({ wrap: 'normal', label: 'block', text: 'Tout arrêter' });
   } finally {
     await windows.close();
   }
