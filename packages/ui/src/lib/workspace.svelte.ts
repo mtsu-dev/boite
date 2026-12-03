@@ -1,6 +1,6 @@
 import { Store, store } from './store.svelte';
 import { showDeviceNotices, type AgentPane } from './store/layout.svelte';
-import { threadActive, withoutTrailingSlashes, type AgentAddress, type GroupCore } from '@boite/contracts';
+import { threadActive, type AgentAddress, type GroupCore } from '@boite/contracts';
 import { WsClient } from './client';
 import {
   forgetGroupOf,
@@ -28,7 +28,7 @@ import { AutoSettingsSync } from './auto-settings-sync.svelte';
 import { GroupLinks } from './group-links.svelte';
 import { limitsMachine, setNotificationCore, setPushHomeClient } from './notify';
 import { pictureSources } from './agent-pictures.svelte';
-import { bootWorkspace, byHand, hostOf, primaryMachine } from './workspace-boot';
+import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePreview, visibleMachines } from './workspace-boot';
 import { machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
 import { desktopShell, mobileApp } from './shell-platform';
 
@@ -105,20 +105,11 @@ const STAND_IN_WAIT_MS = 6000;
 /** How long the group links wait for the remembered machines to be in: a connection that never ends must not hide the group's other machines for good. */
 export const SETTLE_WAIT_MS = 30_000;
 
-/** A connection's URL is also its identity in the workspace and saved list. */
-function endpointIdentity(endpoint: Endpoint): { id: string; host: string } | null {
-  try {
-    const url = new URL(endpoint.url);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
-    return { id: withoutTrailingSlashes(url.toString()), host: url.host };
-  } catch {
-    return null;
-  }
-}
-
 /** Each host keeps its own ids, credentials and pending requests. */
 export class Workspace {
   machines = $state<Machine[]>([]);
+  /** Remembered machines drawn from this device's copies, no client yet, until `add` takes each (`workspace-boot.ts`). */
+  previews = $state<Machine[]>([]);
   active = $state(store);
   view = $state<'projects' | 'recent'>('projects');
   error = $state<string | null>(null);
@@ -152,12 +143,8 @@ export class Workspace {
   #memberTap = 0;
   #lifecycle = 0;
 
-  /**
-   * The connected machines or, before the first connection, the one store the
-   * app runs on, under the id `local` that only the caller's own keys read.
-   */
   machinesOr(store: Store): Machine[] {
-    return this.machines.length ? this.machines : [{ id: 'local', label: strings.machines.local, store }];
+    return visibleMachines(this, store);
   }
 
   #current(lifecycle: number): boolean {
@@ -250,7 +237,7 @@ export class Workspace {
 
   async #addFakeMachine(lifecycle: number): Promise<void> {
     const store = this.primary;
-    const { FakeClient } = await import('./fake-client');
+    const { FakeClient, spareBots } = await import('./fake-client');
     if (!this.#current(lifecycle)) return;
     const remote = new Store();
     remote.machineId = 'http://builder.test';
@@ -279,6 +266,7 @@ export class Workspace {
       await remote.client.call('group.join', { invite });
       await Promise.all([store.loadGroup(), remote.loadGroup()]);
     }
+    if (params.get('spare') === '1') await spareBots(store, remote);
     // `&remote=1` gives the open conversation a subagent on this machine; `&remote=away` then closes this machine's connection.
     const subagent = params.get('remote');
     if ((subagent === '1' || subagent === 'away') && store.client && remote.client) {
@@ -478,9 +466,12 @@ export class Workspace {
     // The Android app's window opened on no machine: the first one added becomes the one it shows.
     // A first add that failed left it detached and out of the list: the next one takes it again.
     const adopt = !existing && mobileApp() && !store.localCore && (store.endpointUrl === null || !this.machines.some((m) => m.store === store));
-    const target = existing?.store ?? (adopt ? store : new Store());
-    target.client?.close();
-    target.detach();
+    const drawn = existing || adopt ? undefined : takePreview(this, id);
+    const target = existing?.store ?? drawn?.store ?? (adopt ? store : new Store());
+    if (!drawn) {
+      target.client?.close();
+      target.detach();
+    }
     target.machineId = id;
     target.visible = this.active === target;
     if (!existing) {
@@ -639,10 +630,11 @@ export class Workspace {
     if (!machine || machine.store === store) return;
     ++this.#generation;
     this.settingsSync.forget(machine);
+    void machine.store.purgeLocalSnapshots(new Set(this.machines.flatMap(m => m !== machine && m.store.core?.coreId ? [m.store.core.coreId] : [])));
     machine.store.client?.close();
     machine.store.detach();
     this.machines = this.machines.filter((m) => m !== machine);
-    if (machine.coreId === undefined) removeEnvironment(id);
+    if (machine.store.localCore || machine.coreId === undefined) removeEnvironment(id, undefined, { purgeSnapshots: !machine.store.localCore });
     else removeBrought(id, { coreId: machine.coreId, ...(machine.groupId === undefined ? {} : { groupId: machine.groupId }) }, dropped ? machine.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
     if (this.active === machine.store) await this.select(store);
   }
@@ -736,20 +728,23 @@ export class Workspace {
 
   /** The boot, on the thread a notification tapped with no window open named, on whichever machine it is. */
   async bootAt(tapped: { thread: string | null; member: string | null; key?: string | null; limits?: boolean }): Promise<void> {
+    // The user going anywhere meanwhile, through the workspace or on the window's machine (Settings, a thread), wins over the tap.
+    const navigation = this.#generation, here = this.active, moves = here.userNavigation;
+    const untouched = () => navigation === this.#generation && here.userNavigation === moves;
     // A tapped limit alert: Limits, on the machine it names once the group has connected it.
     if (tapped.limits) {
       await this.boot(null);
-      await this.openLimits(tapped.member);
+      if (untouched()) await this.openLimits(tapped.member);
       return;
     }
     // A page notice about a machine with no group id: this window's own key names the machine.
     if (tapped.key) {
       await this.boot(null);
-      await this.openNotification(tapped.key);
+      if (untouched()) await this.openNotification(tapped.key);
       return;
     }
     await this.boot(tapped.member === null ? tapped.thread : null);
-    if (tapped.member !== null && tapped.thread !== null) await this.openMemberThread(tapped.member, tapped.thread);
+    if (untouched() && tapped.member !== null && tapped.thread !== null) await this.openMemberThread(tapped.member, tapped.thread);
   }
 
   /**
@@ -860,11 +855,12 @@ export class Workspace {
   close(): void {
     ++this.#lifecycle;
     ++this.#generation;
-    for (const machine of this.machines) {
+    for (const machine of [...this.machines, ...this.previews]) {
       machine.store.client?.close();
       machine.store.detach();
     }
     this.machines = [];
+    this.previews = [];
     this.active = store;
   }
 }

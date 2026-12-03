@@ -12,6 +12,7 @@ import { npmInstallOf } from '../src/providers/npm.ts';
 import { resolveCommand } from '../src/providers/resolve.ts';
 import { AptPackages } from '../src/providers/termux.ts';
 import { inside, readVersion } from '../src/providers/updates.ts';
+import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { compareVersions } from '../src/providers/install-latest.ts';
 import type { ServerUpdatePlatform } from '../src/server-update/types.ts';
 import { holdAccountTurns, echoThread, startTestCore, waitFor } from './harness.ts';
@@ -374,17 +375,55 @@ describe('harness updates', () => {
     await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
   }, 60000);
 
+  test('an update whose updater ran drops the old release\'s lists before it checks the registry, even when that check fails', async () => {
+    const { client, state } = await start('npm');
+    expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0', pending: true });
+    let failCheck!: () => void;
+    const checking = new Promise<void>(resolve => { failCheck = resolve; });
+    let asked!: () => void;
+    const askedRegistry = new Promise<void>(resolve => { asked = resolve; });
+    harness!.core.updates.npmLatest = async () => { asked(); await checking; throw new Error('registry.npmjs.org is unreachable'); };
+    const heard: string[] = [];
+    client.on('providers.catalogsDropped', (event) => heard.push(event.providerIds.join(' ')));
+    const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 30000);
+    await client.call('providers.update', { providerId: 'update-fake' });
+    await askedRegistry;
+    // The new release is on disk while the registry answers: no look may take the old list meanwhile.
+    expect(readFileSync(state, 'utf8')).not.toBe('1.0.0');
+    await waitFor(() => heard.length > 0);
+    expect(heard).toEqual(['update-fake']);
+    failCheck();
+    expect(only(await failed).message).toMatch(/unreachable/);
+    expect(heard).toEqual(['update-fake']);
+  });
+
   test('an agent that checks by itself is read, updated by its own updater, and traced', async () => {
     const { client, state } = await start('command');
 
     const before = only(await client.call('providers.updates', { refresh: true }));
     expect(before).toMatchObject({ route: 'self', current: '1.0.0', latest: '1.2.0', pending: true, state: 'idle', skipped: null });
 
+    // A list saved under this program: the path stays the same across the update.
+    const account = harness!.core.journal.listAccounts().find(entry => entry.providerId === 'update-fake')!;
+    saveCatalog(harness!.core, 'update-fake', account.id, { models: [{ id: 'model-removed', name: 'Removed', default: true }], probedAt: Date.now() });
+    expect(readSavedCatalog(harness!.core, 'update-fake', account.id)?.models.map(model => model.id)).toEqual(['model-removed']);
+    const echo = harness!.core.journal.listAccounts().find(entry => entry.providerId === 'echo')!;
+    saveCatalog(harness!.core, 'echo', echo.id, { models: [{ id: 'echo-kept', name: 'Kept', default: true }], probedAt: Date.now() });
+    const heard: string[] = [];
+    client.on('providers.updated', () => heard.push('updated'));
+    client.on('providers.catalogsDropped', (event) => heard.push(`dropped ${event.providerIds.join(' ')}`));
     const changed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'idle' && list[0]?.current === '1.2.0', 20000);
     const started = await client.call('providers.update', { providerId: 'update-fake' });
     expect(started.state).toBe('updating');
     expect(only(await changed)).toMatchObject({ current: '1.2.0', latest: '1.2.0', pending: false, message: null });
     expect(readFileSync(state, 'utf8')).toBe('1.2.0');
+    // The update dropped the agent's model lists: every client drops them too, as
+    // soon as the core does, so no look answers the old list while the new release is read.
+    await waitFor(() => heard.includes('updated'));
+    expect(heard).toEqual(['dropped update-fake', 'updated']);
+    // The list the old release saved goes with the others: no look or model check takes it back while the new one is read.
+    expect(readSavedCatalog(harness!.core, 'update-fake', account.id)).toBeNull();
+    expect(readSavedCatalog(harness!.core, 'echo', echo.id)?.models.map(model => model.id)).toEqual(['echo-kept']);
 
     // Nothing newer is left, and the refusal says so.
     expect(await thrown(client.call('providers.update', { providerId: 'update-fake' }))).toThrow(/already on its newest known version/);

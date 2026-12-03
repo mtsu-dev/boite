@@ -1,5 +1,5 @@
 // Shared paths, shared JSON keys, hook sources and provider quirks.
-import type { ProviderDescriptor, ProviderShare, ProviderSharedKeys, ProviderHookSource, ProviderQuirk } from '@boite/contracts';
+import type { ProviderDescriptor, ProviderShare, ProviderSharedKeys, ProviderHookSource, ProviderModelSource, ProviderQuirk } from '@boite/contracts';
 import { reject, asObject, asString, asArray, checkKeys } from './validate-primitives.ts';
 
 const QUIRKS: readonly ProviderQuirk[] = ['antigravity', 'grok', 'hermes'];
@@ -169,20 +169,35 @@ export function checkHookSources(
     if (!HOOK_FORMATS.includes(format as ProviderHookSource['format'])) {
       reject(file, `${field}.format`, `one of: ${HOOK_FORMATS.join(', ')}`, `unknown hook source format ${format}`);
     }
-    if (obj['variable'] === undefined) {
-      const path = asString(obj['path'], file, `${field}.path`);
-      if (!path.startsWith('~/')) {
-        reject(file, `${field}.path`, 'a path starting with ~/', `${field}.path needs a variable or a path under ~/: ${path}`);
-      }
-      checkRelative(path.slice(2), file, `${field}.path`, 'the home directory');
-      return { path, format: format as ProviderHookSource['format'] };
-    }
-    const variable = asString(obj['variable'], file, `${field}.variable`);
-    if (isolationPrefixes(profiles, variable) === null) {
-      reject(file, `${field}.variable`, 'an isolation variable of one of the profiles', `${field}.variable names ${variable}, which no profile isolates`);
-    }
-    return { variable, path: checkRelative(obj['path'], file, `${field}.path`, variable), format: format as ProviderHookSource['format'] };
+    return { ...checkSourcePath(obj, file, field, profiles), format: format as ProviderHookSource['format'] };
   });
+}
+
+/** The configuration files an agent's model list depends on, named like hook sources. */
+export function checkModelSources(value: unknown, file: string, profiles: ProviderDescriptor['profiles']): ProviderModelSource[] {
+  return asArray(value, file, 'modelSources').map((entry, index) => {
+    const field = `modelSources[${index}]`;
+    const obj = asObject(entry, file, field);
+    checkKeys(obj, ['variable', 'path'], file, field);
+    return checkSourcePath(obj, file, field, profiles);
+  });
+}
+
+/** An isolation variable and a path relative to it, or no variable and a path under `~/`. */
+function checkSourcePath(obj: Record<string, unknown>, file: string, field: string, profiles: ProviderDescriptor['profiles']): ProviderModelSource {
+  if (obj['variable'] === undefined) {
+    const path = asString(obj['path'], file, `${field}.path`);
+    if (!path.startsWith('~/')) {
+      reject(file, `${field}.path`, 'a path starting with ~/', `${field}.path needs a variable or a path under ~/: ${path}`);
+    }
+    checkRelative(path.slice(2), file, `${field}.path`, 'the home directory');
+    return { path };
+  }
+  const variable = asString(obj['variable'], file, `${field}.variable`);
+  if (isolationPrefixes(profiles, variable) === null) {
+    reject(file, `${field}.variable`, 'an isolation variable of one of the profiles', `${field}.variable names ${variable}, which no profile isolates`);
+  }
+  return { variable, path: checkRelative(obj['path'], file, `${field}.path`, variable) };
 }
 
 /** Dialect fixes, each one a name the core knows how to apply. */

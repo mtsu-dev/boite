@@ -299,6 +299,19 @@ export interface ProviderHookSource {
 }
 
 /**
+ * A configuration file the agent's model list depends on (providers, model
+ * aliases, a default endpoint). The core keeps a cheap identity of it with the
+ * account's cached list, so an edit made outside Boite starts one fresh read.
+ * Resolved like a hook source; for an isolated account the user's own copy
+ * counts too when `shared` copies it there before every spawn.
+ */
+export interface ProviderModelSource {
+  /** An isolation variable, resolved like `ProviderShare.variable`. Absent means `path` starts with `~/`. */
+  variable?: string;
+  path: string;
+}
+
+/**
  * Quirks a driver applies to one agent's dialect of a protocol. A value the
  * core does not know is refused at load time rather than ignored.
  */
@@ -412,6 +425,8 @@ export interface ProviderDescriptor {
   sharedKeys?: ProviderSharedKeys[];
   /** Where the user's own hooks live. Only with `capabilities.hooks`. */
   hookSources?: ProviderHookSource[];
+  /** Configuration files the agent's model list depends on, besides its program. */
+  modelSources?: ProviderModelSource[];
   /** Dialect fixes the driver of this protocol applies for this agent only. */
   quirks?: ProviderQuirk[];
   /**
@@ -613,6 +628,12 @@ export interface ProvidersRpcEvents {
   'providers.installProgress': ProviderInstallState & { providerId: ProviderId };
   /** The whole list, each time a check, an update or a skip changed one entry. */
   'providers.updatesChanged': HarnessUpdate[];
+  /**
+   * The model lists the core dropped after `providers.updated`: those of each
+   * provider whose descriptor, switch or policy changed. A client drops the
+   * same lists and keeps every other one, as the core does.
+   */
+  'providers.catalogsDropped': { providerIds: ProviderId[] };
   /** Every `providers.probe` that completed, so a second client sees the same models. */
   'providers.probed': {
     providerId: ProviderId;

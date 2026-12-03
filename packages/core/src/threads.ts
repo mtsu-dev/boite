@@ -56,6 +56,7 @@ import { checkEffort, checkModel, checkSpeed, defaultModel, selectionFor } from 
 import { TurnContexts } from './threads/turn-context.ts';
 import { TurnRunner } from './threads/turn-runner.ts';
 import { markQueuedStopped } from './threads/turn-settlement.ts';
+import { recordStopTarget, stopUnscheduled } from './delegation/composer-results.ts';
 import { ThreadFocus } from './threads/focus.ts';
 import { ThreadListLog } from './threads/list-changes.ts';
 import { ProgressState } from './threads/progress.ts';
@@ -319,7 +320,7 @@ export class ThreadStore {
     effort?: string | null;
     speed?: string | null;
     permissionMode?: ThreadSummary['permissionMode'];
-  }): ThreadSummary {
+  }, resumeOnSwitch = false): ThreadSummary {
     const thread = this.require(params.threadId);
     this.#checkSelection(thread, params.expectedSelectionVersion);
     const next: ThreadSummary = { ...thread };
@@ -362,6 +363,8 @@ export class ThreadStore {
       next.model = checkModel(provider, account.id, params.model);
       next.effort = selectionFor(provider, account.id, params.model)?.effort ?? null;
       next.speed = null;
+      // The meter's window was the old model's: a reading that names none must not keep it.
+      if (!switched && next.model !== thread.model && next.context) next.context = { ...next.context, window: null };
     }
     if (params.permissionMode !== undefined) next.permissionMode = params.permissionMode;
     if (params.effort !== undefined) next.effort = params.effort ?? selectionFor(provider, account.id, params.model ?? next.model)?.effort ?? null;
@@ -374,9 +377,19 @@ export class ThreadStore {
       next.selectionVersion = (thread.selectionVersion ?? 0) + 1;
     }
     // The session left is kept; the one this account left before comes back when it can (`threads/account-sessions.ts`).
-    const saved = switched ? this.accountSessions.switched(thread, next, () => this.#save(next, 'thread.updated')) : this.#save(next, 'thread.updated');
+    let publishResume: (() => void) | undefined;
+    const save = () => {
+      const saved = this.#save(next, 'thread.updated');
+      if (resumeOnSwitch && changedModel) {
+        publishResume = this.limitResumes.stageSelectionChange(thread, next);
+        if (publishResume) this.#core.bus.whenCommitted(publishResume);
+      }
+      return saved;
+    };
+    const saved = switched ? this.accountSessions.switched(thread, next, save)
+      : resumeOnSwitch && changedModel ? this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(save)()) : save();
     this.runner.selectionChanged(thread, next);
-    return saved;
+    return publishResume ? this.#withLoad(saved) : saved;
   }
 
   #checkSelection(thread: ThreadSummary, expected?: number): void {
@@ -610,11 +623,17 @@ export class ThreadStore {
     const autonomous = autonomousSource(origin);
     if (autonomous !== null) this.#core.agentRuntime.admit(thread, autonomous);
     // A signed-out or removed account hands the thread to another of its agent (`threads/account-fallback.ts`).
+    // Not a quota resume: it relies on the quota read on its own account, and its runnable check refuses it there.
+    const quotaResume = origin.kind === 'resume' && (origin.reason === 'limit' || options.quotaResume === true);
     let accountLeft: ReturnType<typeof followedAgent>[1];
-    if (!executionChoice) [thread, accountLeft] = followedAgent(this.#core, thread);
-    thread = prepareTurnExecution(this.#core, thread, attachments, executionChoice);
+    if (!executionChoice && !quotaResume) [thread, accountLeft] = followedAgent(this.#core, thread);
+    // A per-turn model is checked as the turn runs it. The turn keeps the thread's selection as its `model` and runs this one as `effectiveModel`.
+    const effectiveModel = options.model;
+    if (effectiveModel === undefined) thread = prepareTurnExecution(this.#core, thread, attachments, executionChoice);
+    else thread = { ...prepareTurnExecution(this.#core, { ...thread, model: effectiveModel }, attachments, executionChoice), model: thread.model };
     const resumeSourceTurnId = typeof input !== 'string' && origin.kind === 'resume' && input.resumeSourceTurnId !== undefined
       && this.#core.providers.require(thread.providerId).protocol === 'acp' ? input.resumeSourceTurnId : undefined;
+    const requestTurnId = typeof input !== 'string' && origin.kind === 'resume' ? input.requestTurnId : undefined;
 
     if (!operation && !activity && !startedBy) {
       const expanded = expandSlashPrompt(this.#core, prompt, this.agentState.commands.get(threadId));
@@ -649,6 +668,9 @@ export class ThreadStore {
         ...(executionChoice ? { frozenSelection: true as const } : {}),
         ...(operation ? { operation } : {}), ...(automatic ? { automatic: true as const } : {}),
         ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }),
+        ...(requestTurnId === undefined ? {} : { requestTurnId }),
+        ...(effectiveModel === undefined || effectiveModel === thread.model ? {} : { effectiveModel }),
+        ...(quotaResume ? { quotaResume: true as const, ...(options.quotaBasis ? { quotaBasis: options.quotaBasis } : {}), ...(options.quotaRoute ? { quotaRoute: options.quotaRoute } : {}) } : {}),
         ...(origin.kind === 'delegation' && origin.workflowSummary ? { workflowSummary: true as const } : {}),
         ...(originAgentWrites(origin) && threadAtRest(this.#core, thread) ? { opensRequest: true as const } : {}),
         ...(accountLeft ? { accountLeft } : {}),
@@ -694,6 +716,7 @@ export class ThreadStore {
         return { reservation, dismissal, admitted };
       })();
       // Nothing in memory consumes the wake or resumes the agent until the prompt exists on disk.
+      this.limitResumes.admitted(thread, turn);
       accepted.admitted?.();
       accepted.reservation?.();
       // A turn of the user's own, once accepted, takes whatever the agent wrote by itself first; a keepalive leaves it for the next.
@@ -732,17 +755,25 @@ export class ThreadStore {
   }
 
   stopThreadWork(threadId: ThreadId): { stopped: boolean; childrenStopped: number } {
-    this.require(threadId);
+    const thread = this.require(threadId);
     const running = this.#core.journal.runningTurn(threadId);
+    // A subagent commits its Stop and the result its cut owes through delegation before its handoff entry goes, so a failed clearing loses neither.
+    const subagent = Boolean(thread.parentThreadId || this.#core.delegation.remote.parentOf(threadId));
     if (running) this.handoff.recordUserStop(running.id);
-    const handoffCancelled = this.handoff.forget(threadId);
+    else if (!subagent) recordStopTarget(this.#core, threadId);
+    const forgotten = !subagent && this.handoff.forget(threadId);
     this.cacheKeepalive.forget(threadId);
     // Stop on a thread waiting for a usage limit to reset, or for the wake its agent scheduled, means: do not resume it.
-    const planned = [handoffCancelled, this.resumes.cancel(threadId, 'the thread was stopped'), this.#core.wakes.cancel(threadId, 'the thread was stopped')].includes(true);
+    // A limited thread with no resume planned still loses its chance of one after a switch, but no planned work stopped.
+    const resumePlanned = this.resumes.entry(threadId)?.plan !== undefined;
+    const resumeCancelled = this.resumes.cancel(threadId, 'the thread was stopped') && resumePlanned;
+    const wakeCancelled = this.#core.wakes.cancel(threadId, 'the thread was stopped');
     this.#core.coordination.pause(threadId);
     // Runs first: once they are stopped, a team with no child has nothing left to pause.
     const childrenStopped = this.#core.workflows.stopRoot(threadId, 'Stopped with its thread') + this.#core.delegation.stop(threadId);
-    const stopped = this.#core.scheduler.stop(threadId);
+    const handoffCancelled = subagent ? this.handoff.forget(threadId) : forgotten;
+    const planned = [handoffCancelled, resumeCancelled, wakeCancelled].includes(true);
+    const stopped = this.#core.scheduler.stop(threadId) || stopUnscheduled(this.#core, threadId);
     if (stopped || childrenStopped > 0) return { stopped: stopped || planned, childrenStopped };
     // No turn left, but the agent still runs work in the background: Stop ends
     // the agent process, and that work with it.

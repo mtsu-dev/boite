@@ -143,7 +143,7 @@ reports its own name (`Desktop`), never the inner ones. So:
   the ruleset requires every job of each needs chain (`Plan`, `Build UI`).
 - A check split into shards after the ruleset required it keeps its name on a
   job of its own: `Core tests (macOS x64)` needs `Core tests (macOS x64) 1/2`
-  and `2/2`, runs after them whatever their result (`!cancelled()`) on the
+  and `2/2` (and `Core tests (macOS arm64)` its own two), runs after them whatever their result (`!cancelled()`) on the
   same plan output, and fails unless both passed, so a failed, timed out or
   cancelled shard fails it. The ruleset requires that job and not its shards
   (`shardJobs` in the script).
@@ -482,9 +482,11 @@ bun scripts/ci/core-shards.ts refresh <run id> [<run id> ...]
 
 The first record (2026-11-17) was rebuilt from three runs' logs before the
 runner printed seconds, replaying its four workers from each file's end time.
-The Linux arm64 and macOS arm64 suites stay single: macOS runners are scarce,
-and neither is on the longest path. The Intel Mac's suite runs in two shards
-under one check (see [Check names](#check-names)): on 2026-11-20 it took 13 min
+The Linux arm64 suite stays single, off the longest path. Both Mac suites run
+in two shards, each under one check (see [Check names](#check-names)). The
+arm64 Mac's took 13 min 23 s to 14 min 57 s of its job's 15 in the merge queue
+and ran out of it there, cut in its last file (run 46922391743, 2026-12-02).
+The Intel Mac's on 2026-11-20 took 13 min
 55 s of its job's 15 and `browser.test.ts` reached its 300 s file deadline
 after 14 of its 17 tests, on main three times. `browser-actions.test.ts` took
 the refs, actions, windows and native pointer tests (121 s of its 278 s on the

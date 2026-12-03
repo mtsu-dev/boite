@@ -53,9 +53,10 @@ export function floatingPanel(node: HTMLElement, initial: Options) {
     if (!options.enabled || options.maximized || win.innerWidth <= 720 || event.button !== 0 || !(event.target instanceof Element)) return;
     const handle = event.target.closest<HTMLElement>('[data-panel-move],[data-panel-resize]');
     if (!handle || !node.contains(handle) || !rect) return;
-    // The whole title bar moves, including tab labels, but its controls and
-    // top-layer menus keep their normal pointer/keyboard behavior.
-    const control = event.target.closest('button,a,input,textarea,select,[role="button"],[role="menu"],[contenteditable="true"]');
+    // The whole title bar moves, including tab labels, but its controls,
+    // top-layer menus and a file tab, which drags its file to the message box
+    // (`tab-menu.ts`), keep their normal pointer/keyboard behavior.
+    const control = event.target.closest('button,a,input,textarea,select,[role="button"],[role="menu"],[contenteditable="true"],[data-mention-drag]');
     if (control && control !== handle) return;
     const direction = handle.dataset.panelResize as ResizeDirection | undefined;
     if (direction) { event.preventDefault(); handle.focus({ preventScroll: true }); }

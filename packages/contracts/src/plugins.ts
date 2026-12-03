@@ -142,7 +142,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
     methods: ['resources.usage', 'resources.machine', 'scheduler.get', 'usage.get', 'usage.history', 'quotas.list', 'subscriptionProxy.quotas', 'providers.list', 'settings.get', 'keybindings.get'],
     events: [
       'scheduler.updated', 'quotas.updated', 'quotas.progress', 'quotas.alerted', 'subscriptionProxy.quotasUpdated',
-      'settings.updated', 'keybindings.updated', 'providers.updated', 'providers.installProgress', 'providers.probed',
+      'settings.updated', 'keybindings.updated', 'providers.updated', 'providers.installProgress', 'providers.probed', 'providers.catalogsDropped',
     ],
   },
   // Brings a conversation, a bot or the app updates to the front of the owner's desktop window.

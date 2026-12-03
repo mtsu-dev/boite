@@ -75,9 +75,11 @@ export function threadState(thread: ThreadStateFields, delegated: Delegated = 0)
 /**
  * A parent's delegated agents still at work, a turn under way or a wait on
  * their own background work, and when the first of them started (null before
- * any has); `asking`, those waiting on the user, busy or not.
+ * any has); `asking`, those waiting on the user, busy or not; `blocked`, those
+ * of `count` whose turn stopped on the user (a permission or a plan card),
+ * missing from older cores. One that asks without stopping still works.
  */
-export type WorkingChildren = { count: number; since: number | null; asking: number };
+export type WorkingChildren = { count: number; since: number | null; asking: number; blocked?: number };
 
 export function mergeWorkingChildren(local: WorkingChildren | null, remote: WorkingChildren | null): WorkingChildren | null {
   if (local === null) return remote;
@@ -86,6 +88,7 @@ export function mergeWorkingChildren(local: WorkingChildren | null, remote: Work
   return {
     count: local.count + remote.count,
     asking: local.asking + remote.asking,
+    blocked: (local.blocked ?? 0) + (remote.blocked ?? 0),
     since: since === null ? remote.since : remote.since === null ? since : Math.min(since, remote.since),
   };
 }
@@ -98,13 +101,14 @@ export function workingChildren(threads: readonly ThreadSummary[]): Map<ThreadId
     if (!parent || thread.archived) continue;
     const busy = threadBusy(thread), asks = needsUser(thread);
     if (!busy && !asks) continue;
-    const held = parents.get(parent) ?? { count: 0, since: null, asking: 0 };
+    const held = parents.get(parent) ?? { count: 0, since: null, asking: 0, blocked: 0 };
     const wait = thread.backgroundWait;
     const started = busy ? thread.runningSince ?? (wait?.state === 'waiting' ? wait.since : null) : null;
     parents.set(parent, {
       count: held.count + (busy ? 1 : 0),
       since: started === null ? held.since : held.since === null ? started : Math.min(held.since, started),
-      asking: held.asking + (asks ? 1 : 0)
+      asking: held.asking + (asks ? 1 : 0),
+      blocked: (held.blocked ?? 0) + (thread.status === 'waiting' ? 1 : 0)
     });
   }
   return parents;

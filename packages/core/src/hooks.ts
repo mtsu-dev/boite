@@ -140,7 +140,7 @@ export class HookLedger {
 }
 
 /** The path a source names, on this machine. Null when its variable has no known default. */
-export function sourcePath(source: ProviderHookSource, profile?: Pick<OsProfile, 'env'>): string | null {
+export function sourcePath(source: Pick<ProviderHookSource, 'variable' | 'path'>, profile?: Pick<OsProfile, 'env'>): string | null {
   if (source.variable === undefined) return join(homePath(), ...source.path.slice(2).split('/'));
   const base = variableHome(source.variable, profile);
   return base === null ? null : join(base, ...source.path.split('/'));

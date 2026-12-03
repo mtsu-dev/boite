@@ -19,7 +19,8 @@
   let pending = $state(false);
 
   $effect(() => {
-    if (!retry) return;
+    // A quota check after a switch counts nothing down.
+    if (!retry || (retry.kind === 'usage-limit' && retry.resetsAt === null)) return;
     now = Date.now();
     // A second is the countdown's finest step; a long wait for a reset needs no more.
     const timer = setInterval(() => { now = Date.now(); }, 1000);
@@ -31,7 +32,8 @@
     ? fill(strings.thread.retryCapacityBody, { time: left, attempt: String(retry.attempt), attempts: String(retry.attempts) })
     : retry.kind === 'auto-continue'
       ? fill(strings.thread.retryContinueBody, { time: left, attempt: String(retry.attempt), attempts: String(retry.attempts) })
-      : fill(strings.thread.retryLimitBody, { time: clockTime(retry.at, now), in: left }));
+      : retry.resetsAt === null ? strings.thread.retryLimitSwitchBody
+        : fill(strings.thread.retryLimitBody, { time: clockTime(retry.at, now), in: left }));
   let title = $derived(!retry ? '' : retry.kind === 'capacity' ? strings.thread.retryCapacityTitle : retry.kind === 'auto-continue' ? strings.thread.retryContinueTitle : strings.thread.retryLimitTitle);
 
   async function cancel() {

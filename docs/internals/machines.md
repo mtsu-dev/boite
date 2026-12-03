@@ -381,7 +381,11 @@ the Contacts page says "<mochi> is on <machine>, offline for now"
 that one is connected, else on the window's machine. It makes none while any
 connected owner machine already lists one (`operatorHost`, `lib/operator.ts`).
 A change of the role moves the Contacts mochi to the new Mochis machine by itself,
-before its contact links ([contacts](contacts.md#group-to-group)). Other mochis
+before its contact links ([contacts](contacts.md#group-to-group)). When that
+machine already runs its own, a member's copy is a spare: it hands its contacts
+there, then archives itself, and its owner may archive it sooner from its menu
+([built-in mochis](mochis.md#built-in-mochis)). The Mochis machine's own and a
+group's last one keep Reset only. Other mochis
 made before stay where they are; each one moves from its settings
 ([moving a mochi](mochis.md#moving-a-mochi-to-another-machine)).
 
@@ -508,8 +512,13 @@ turn before delivering them as a new turn. Delivery receipts
 prevent a stale cache from replaying consumed entries. A refused or ambiguous
 submission pauses the queue with its reason; unconfirmed delivery is never
 retried automatically. Taking an entry back into the box and sending it again
-creates a new request. A machine offline since the app started has no cards to
-open: the client keeps no copy of the thread list.
+creates a new request.
+
+The last thread list is encrypted on the device alongside the recent pages.
+It holds projects, thread summaries, expanded groups and the open thread, and
+uses up to 2 MiB per list and 4 MiB across lists. The saved credential selects
+the list before hello. The core's identity and principal are checked when it
+answers, and live rows replace the cached data in place.
 
 The client does keep the last page of each machine's 8 most recently opened
 threads (`lib/thread-snapshots.ts`), so that one opened after a reload paints

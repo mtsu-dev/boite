@@ -25,7 +25,7 @@ import { cachePages, runWrite } from './journal/statements.ts';
 import { WAL_LIMIT_BYTES, WalCheckpoints, type WalCheckpointOptions } from './journal/wal-checkpoints.ts';
 import { toAccount, toMessage, toProcess, toThread, toTurn, parseJson } from './journal/rows.ts';
 import { REMOVED_PROJECTS, restoreDeletedRows, threadsWhere, VISIBLE_THREAD_ROWS, VISIBLE_THREADS, writeThread } from './journal/thread-rows.ts';
-import { oneTurn, pageTurns, sumSessionUsage, writeTurn, type SessionUsage } from './journal/turn-rows.ts';
+import { oneTurn, pageTurns, requestTurnStop, sumSessionUsage, turnStopRequested, writeTurn, type SessionUsage } from './journal/turn-rows.ts';
 import type { AccountRow, MessageRow, ProcessRow, ProjectIconRow, ThreadRow, TurnRow } from './journal/rows.ts';
 import type { DetectedIcon as StoredProjectIcon } from './project-icons.ts';
 import { copyStoredParts, foldStreamingParts, StreamBuffer } from './journal/stream-buffer.ts';
@@ -432,6 +432,8 @@ export class Journal {
     return row === null ? null : toTurn(row);
   }
 
+  requestStop(turnId: string): boolean { return requestTurnStop(this.db, turnId); }
+  stopRequested(turnId: string): boolean { return turnStopRequested(this.db, turnId); }
   turnRequest(threadId: string, requestId: string): { fingerprint: string; turn_id: string } | null {
     return this.db.query('SELECT fingerprint, turn_id FROM turn_requests WHERE thread_id = ? AND request_id = ?').get(threadId, requestId) as { fingerprint: string; turn_id: string } | null;
   }

@@ -22,8 +22,8 @@ import { ModelRefused, SessionControls } from './controls.ts';
 import { failureText, loadRefusal, LoadRefused, rpcReason, rpcRefusal } from './load.ts';
 import { AGENT_OWN_MODEL, agentModelsOf } from './models.ts';
 import { EXIT_GRACE_MS, isGrok, STDERR_MAX, type AcpDeps, type Timer } from './protocol.ts';
-import { commandsOf, imageBlocksOf, usdCostOf, type AcpTurn } from './turn.ts';
-import { drawUpdate } from './updates.ts';
+import { commandsOf, imageBlocksOf, usdCostOf, type AcpTurn, type BetweenTurns } from './turn.ts';
+import { drawBetweenTurns, drawUnsettled, drawUpdate } from './updates.ts';
 import { noteReady } from '../driver-log.ts';
 import { SessionRetention } from '../session-retention.ts';
 import { releaseChild } from '../session-close.ts';
@@ -84,6 +84,7 @@ export class AcpSession {
    * through `current`, or the list would be dropped between turns.
    */
   #ctx: SessionContext | null = null;
+  #hostIdentity: string | null = null; // What its model list depended on at start (`TurnContext.readCatalogIdentity`).
 
   #sessionId: string | null = null;
   #canLoad = false;
@@ -119,6 +120,11 @@ export class AcpSession {
   readonly #retention = new SessionRetention();
   /** The turn receiving updates, including Antigravity's reply after the prompt. */
   #current: AcpTurn | null = null;
+  /** `compaction_update` ids that completed in this process, whichever turn saw them. */
+  readonly #endedCompactions = new Set<string>();
+  /** The last prompted turn, whose meter a compaction or reading between turns moves (`#between`, taken once it ends). */
+  #last: AcpTurn | null = null;
+  #between: BetweenTurns | null = null;
   /** The turn the queue is running, from its start to its end, prompt or not. */
   #active: AcpTurn | null = null;
   /** Armed by a stop on a prompt in flight: an agent that ignores the cancel is closed. */
@@ -178,6 +184,7 @@ export class AcpSession {
     // still initializing. Share that work before deciding a probe is needed.
     try { await this.#starting; } catch { return null; }
     if (!this.#catalogValid || this.#ended || this.#closing || this.#sessionId === null) return null;
+    if (ctx.catalogIdentity !== undefined && ctx.catalogIdentity !== this.#hostIdentity) return null; // Started before a change: not for a read after it.
     return this.#controls.catalog(setup);
   }
 
@@ -270,6 +277,12 @@ export class AcpSession {
     return wantedCompactionBuffer(this.#memory, ctx) !== this.#compactionBuffer;
   }
 
+  /** An idle process started before its agent changed outside Boite, replaced before the next turn (never during one) unless a command or a delegation an earlier turn left keeps it: Antigravity's records cannot prove no child is left. */
+  programMoved(ctx: SessionContext): boolean {
+    if (this.#hostIdentity === null || this.busy() || this.#ended || this.#closing || this.#commands.outlived() || this.#hasDetachedWork) return false;
+    return (ctx.readCatalogIdentity?.() ?? this.#hostIdentity) !== this.#hostIdentity;
+  }
+
   /** The model the process says the session runs and its window, for the next process on it. */
   #noteCompactionWindow(ctx: SessionContext): void {
     if (!(this.#connection instanceof OpenCodeConnection)) return;
@@ -278,6 +291,7 @@ export class AcpSession {
   }
 
   attach(turn: AcpTurn, warmMs: number): void {
+    turn.endedCompactions = this.#endedCompactions;
     this.#warmMs = warmMs;
     this.#retention.beginTurn();
     this.#idle.clear();
@@ -450,6 +464,10 @@ export class AcpSession {
     } else judged = this.#costBaseline(turn);
     if (this.#stopBeforePrompt(turn)) return;
     this.#current = turn;
+    // What the meter learned since the last turn: a window read there, or a compaction this turn's first reading answers.
+    if (this.#between !== null) turn.followBetween(this.#between);
+    this.#last = turn;
+    this.#between = null;
     let response: PromptResponse;
     try {
       const pending = agent.request('session/prompt', {
@@ -648,6 +666,7 @@ export class AcpSession {
     if (this.#ended) throw Object.assign(new Error('the acp session was closed before it started'), { abandoned: true });
     const current = () => this.#current;
     this.#mcp = sessionMcp(ctx);
+    this.#hostIdentity = ctx.readCatalogIdentity?.() ?? null; // Before the start: a change in between makes it look older, never newer.
     const transport = spawnTransport(ctx, this.#deps, this.#memory, current, this.#mcp);
     const child = transport.child;
     this.#geminiHome = isAntigravity(ctx.provider) ? transport.env['GEMINI_HOME'] ?? null : null;
@@ -835,7 +854,17 @@ export class AcpSession {
       else if (!this.#retention.viewed) this.#armIdle();
     }
     const turn = this.#current;
-    if (turn === null) return;
+    if (turn === null) {
+      const last = this.#last;
+      if (last === null || params.sessionId !== this.#sessionId) return;
+      if (!last.settled) {
+        drawUnsettled(last, update);
+        return;
+      }
+      this.#between ??= last.betweenTurns();
+      drawBetweenTurns(this.#between, this.#endedCompactions, update);
+      return;
+    }
     if (this.#canLoad && this.#sessionId !== null && params.sessionId === this.#sessionId
       && (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk' || update.sessionUpdate === 'tool_call')) {
       turn.ctx.sessionAccepted?.(this.#sessionId);

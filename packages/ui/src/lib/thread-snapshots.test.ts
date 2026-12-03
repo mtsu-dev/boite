@@ -1,7 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import type { Message, Thread } from '@boite/contracts';
-import { MemorySnapshotDb, SNAPSHOT_BYTES, SNAPSHOT_THREADS, SNAPSHOT_TOTAL, ThreadSnapshots, setThreadSnapshots } from './thread-snapshots';
-import { removeEnvironment, upsertEnvironment } from './endpoint-env';
+import { MemorySnapshotDb, SNAPSHOT_BYTES, SNAPSHOT_THREADS, SNAPSHOT_TOTAL, ThreadSnapshots, deviceScope, setThreadSnapshots, tokenScope, transcriptKey } from './thread-snapshots';
+import { snapshotPayload } from './store/snapshot-payload';
+import { readEnvironments, removeEnvironment, revokeDeviceKey, revokeEnvironment, upsertEnvironment } from './endpoint-env';
+import { deviceKey } from './device-key';
+import { storeEndpoint } from './endpoint-storage';
 
 afterEach(() => { setThreadSnapshots(undefined); localStorage.clear(); });
 
@@ -38,6 +41,106 @@ test('a written thread reads back whole, and is stored encrypted under a key tha
   await snapshots.write('core-a', null, thread('t2'), null);
   const ivs = [...db.records.values()].map(entry => [...entry.iv].join(','));
   expect(new Set(ivs).size).toBe(2);
+});
+
+test('a startup list belongs to its credential and core, and forgetting the active endpoint purges it and its transcript', async () => {
+  const { db, snapshots } = setup();
+  setThreadSnapshots(snapshots);
+  const url = 'https://a.example';
+  storeEndpoint({ url, token: 'device-a', paired: true });
+  const scope = await tokenScope(url, 'device-a');
+  const list = { principal: 'session' as const, projects: [], threads: [thread('t1')], collapsed: [], open: 't1' };
+  expect(await snapshots.writeList('core-a', scope, snapshots.markList('core-a', scope, url), list, () => true)).toBe(true);
+  const key = transcriptKey('t1', scope);
+  await snapshots.writePrepared('core-a', key,
+    snapshots.mark('core-a', key, url), new TextEncoder().encode(JSON.stringify({ thread: thread('t1'), after: null })), () => true);
+  expect((await snapshots.readList(scope, 'core-a'))?.list).toEqual(list);
+  expect(await snapshots.readList(scope, 'core-b')).toBeUndefined();
+  expect(await snapshots.readList('device-b')).toBeUndefined();
+  expect(await snapshots.read('core-a', 't1', 'device-b')).toBeUndefined();
+  expect(await snapshots.read('core-a', 't1', scope)).toBeDefined();
+  for (const record of db.records.values()) expect(new TextDecoder().decode(record.data)).not.toContain('hello from the machine');
+
+  removeEnvironment(url, 'different-key');
+  await settled(snapshots);
+  expect(await snapshots.readList(scope)).toBeDefined();
+  const pending = snapshots.markList('core-a', scope, url);
+  removeEnvironment(url, 'device-a');
+  await vi.waitFor(async () => expect(await snapshots.readList(scope)).toBeUndefined());
+  expect(await snapshots.writeList('core-a', scope, pending, list, () => true)).toBe(false);
+  expect(await snapshots.read('core-a', 't1', scope)).toBeUndefined();
+});
+
+test.each([
+  { active: 'https://a.example', token: 'old-key', listed: true },
+  { active: 'https://a.example', listed: true },
+  { active: 'https://b.example', token: 'old-key', listed: true },
+  // Its entry already gone, say by another window: the old token named still takes its copies.
+  { active: 'https://a.example', token: 'old-key', listed: false },
+])('forgetting an old token keeps a newer cache at the same address ($active, $token, listed: $listed)', async ({ active, token, listed }) => {
+  const { snapshots } = setup();
+  setThreadSnapshots(snapshots);
+  const url = 'https://a.example', core = 'core-a';
+  const [old, fresh] = await Promise.all([tokenScope(url, 'old-key'), tokenScope(url, 'new-key')]);
+  const list = { principal: 'session' as const, projects: [], threads: [thread('t1')], collapsed: [], open: 't1' };
+  for (const at of [old, fresh]) expect(await snapshots.writeList(core, at, snapshots.markList(core, at, url), list, () => true)).toBe(true);
+  // The list still names the old key; another window paired the machine anew and opens on the new one.
+  if (listed) upsertEnvironment({ url, token: 'old-key', paired: true, coreId: core });
+  storeEndpoint({ url: active, token: 'new-key', paired: true });
+  removeEnvironment(url, token);
+  await vi.waitFor(async () => expect(await snapshots.readList(old, core)).toBeUndefined(), { timeout: 1000 });
+  expect((await snapshots.readList(fresh, core))?.list).toEqual(list);
+  // Never written to the list, the active entry is read as its only one, and keeps its key.
+  expect(readEnvironments().map(env => env.token)).toEqual(listed ? [] : ['new-key']);
+});
+
+test('revoking a credential keeps another account at the same address and blocks pending writes', async () => {
+  const { db, snapshots } = setup();
+  const otherWindow = new ThreadSnapshots({ db, subtle: crypto.subtle });
+  const core = 'core-a';
+  const url = 'https://a.example';
+  const list = { principal: 'session' as const, projects: [], threads: [thread('t1')], collapsed: [], open: 't1' };
+  const revoked = 'device:revoked';
+  const allowed = 'device:allowed';
+  for (const scope of [revoked, allowed]) {
+    await snapshots.writeList(core, scope, snapshots.markList(core, scope, url), list, () => true);
+    const key = transcriptKey('t1', scope);
+    await snapshots.writePrepared(core, key, snapshots.mark(core, key, url),
+      new TextEncoder().encode(JSON.stringify({ thread: thread('t1'), after: null })), () => true);
+  }
+  // Written before copies had a credential: read by none of them now, it goes with the machine's revoked one.
+  for (const machine of [core, 'core-b']) await snapshots.write(machine, url, thread('old'), null);
+  const pending = otherWindow.markList(core, revoked, url);
+  await pending;
+  await snapshots.purgeScope(revoked);
+  expect(await snapshots.read(core, 'old')).toBeUndefined();
+  expect(await snapshots.read('core-b', 'old')).toBeDefined();
+  expect(await otherWindow.writeList(core, revoked, pending, list, () => true)).toBe(false);
+  expect(await snapshots.readList(revoked)).toBeUndefined();
+  expect(await snapshots.read(core, 't1', revoked)).toBeUndefined();
+  expect((await snapshots.readList(allowed))?.list).toEqual(list);
+  expect(await snapshots.read(core, 't1', allowed)).toBeDefined();
+});
+
+test('a refused key or device key takes only its own copies: another key of the same machine keeps its list', async () => {
+  const { snapshots } = setup();
+  setThreadSnapshots(snapshots);
+  const core = 'a'.repeat(64), url = 'https://a.example', aliases = ['https://lan.example', 'https://tail.example'];
+  const list = { principal: 'session' as const, projects: [], threads: [thread('t1')], collapsed: [], open: 't1' };
+  const key = await deviceKey();
+  upsertEnvironment({ url, token: 'refused', paired: true });
+  for (const alias of aliases) upsertEnvironment({ url: alias, token: '', paired: true, signs: core });
+  const signed = aliases.map(alias => deviceScope(alias, core, key.id));
+  for (const [scope, at] of [['token:valid', url], [signed[0]!, aliases[0]!], [signed[1]!, aliases[1]!]] as const) {
+    expect(await snapshots.writeList(core, scope, snapshots.markList(core, scope, at), list, () => true)).toBe(true);
+  }
+  // The refused token's own list is the connection's to purge: its entry goes, the machine's copies stay.
+  revokeEnvironment(url, 'refused');
+  revokeDeviceKey(key.id);
+  await settled(snapshots);
+  expect(readEnvironments().map(env => env.url)).toEqual(aliases);
+  for (const scope of signed) expect(await snapshots.readList(scope, core)).toBeUndefined();
+  expect((await snapshots.readList('token:valid', core))?.list).toEqual(list);
 });
 
 test('a machine keeps its 8 most recently opened threads, and the oldest goes first', async () => {
@@ -78,6 +181,14 @@ test('an incognito thread or one with a secret card is never stored, and loses a
   expect(await snapshots.write('core-a', null, secret, null)).toBe(false);
   expect(db.records.size).toBe(0);
   expect(await snapshots.read('core-a', 't1')).toBeUndefined();
+  // Below an incognito conversation: neither written, nor built for the idle write, nor read back from an earlier build's record.
+  const child = thread('child', 'hidden', { incognitoParent: true });
+  expect(await snapshots.write('core-a', null, child, null)).toBe(false);
+  expect(await snapshotPayload(child, undefined, async () => true)).toBeNull();
+  expect(db.records.size).toBe(0);
+  await snapshots.writePrepared('core-a', 'child', snapshots.mark('core-a', 'child'), new TextEncoder().encode(JSON.stringify({ thread: child, after: null })), () => true);
+  expect(await snapshots.read('core-a', 'child')).toBeUndefined();
+  expect(db.records.size).toBe(0);
 });
 
 test('a rejected page built before a purge cannot delete a newer snapshot', async () => {
@@ -85,7 +196,7 @@ test('a rejected page built before a purge cannot delete a newer snapshot', asyn
   const mark = snapshots.mark('core-a', 't1');
   await snapshots.purgeMachine('core-a');
   expect(await snapshots.write('core-a', null, thread('t1', 'Fresh page'), null)).toBe(true);
-  expect(await snapshots.writePrepared('core-a', null, 't1', mark, null, () => true)).toBe(false);
+  expect(await snapshots.writePrepared('core-a', 't1', mark, null, () => true)).toBe(false);
   expect((await snapshots.read('core-a', 't1'))?.thread.messages[0]?.parts[0]).toEqual({ type: 'text', text: 'Fresh page' });
 });
 
@@ -109,7 +220,7 @@ test('a record that does not decrypt is dropped, and so is one moved to another 
   expect(await fresh.read('core-a', 't2')).toBeDefined();
 });
 
-test('removing a machine or the device losing its key there purges that machine\'s records and key, and only those', async () => {
+test('removing a machine purges its records and key', async () => {
   const { db, snapshots } = setup();
   setThreadSnapshots(snapshots);
   upsertEnvironment({ url: 'https://a.example', token: 'key-a', paired: true });
@@ -120,7 +231,7 @@ test('removing a machine or the device losing its key there purges that machine\
   removeEnvironment('https://a.example', 'someone-else');
   await settled(snapshots);
   expect(await db.machine('core-a')).toBeDefined();
-  removeEnvironment('https://a.example', 'key-a');
+  removeEnvironment('https://a.example');
   await settled(snapshots);
   expect(await db.machine('core-a')).toBeUndefined();
   expect((await db.metas()).map(meta => meta.machine)).toEqual(['core-b']);
@@ -280,9 +391,9 @@ test('a window that loses the race to store a machine\'s first key writes under 
   // As the database answers when another window's add lands first: the add fails, the other key is stored.
   class Raced extends MemorySnapshotDb {
     winner: string | null = null;
-    override async addMachine(entry: Parameters<MemorySnapshotDb['addMachine']>[0], mark: Parameters<MemorySnapshotDb['addMachine']>[1]): ReturnType<MemorySnapshotDb['addMachine']> {
+    override async addMachine(...[entry, mark, threadId]: Parameters<MemorySnapshotDb['addMachine']>): ReturnType<MemorySnapshotDb['addMachine']> {
       const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-      this.winner = (await super.addMachine({ ...entry, id: 'the-other-window', key }, mark))!.id;
+      this.winner = (await super.addMachine({ ...entry, id: 'the-other-window', key }, mark, threadId))!.id;
       throw new DOMException('Key already exists in the object store.', 'ConstraintError');
     }
   }
@@ -314,4 +425,82 @@ test('a record another window wrote under a new key reads back here, where the o
   const read = await one.read('core-a', 't1');
   expect(read?.thread.messages[0]?.parts[0]).toEqual({ type: 'text', text: 'under the second key' });
   expect(await db.data('core-a', 't1')).toBeDefined();
+});
+
+test('a deferred write of a revoked credential makes no key and adds no address, and another credential keeps its own', async () => {
+  const core = 'core-a', url = 'https://a.example', alias = 'https://lan.example';
+  const list = { principal: 'session' as const, projects: [], threads: [thread('t1')], collapsed: [], open: 't1' };
+  // A machine with no key yet: the revoked credential's write is making its first one when the revocation lands.
+  const db = new MemorySnapshotDb();
+  const one = new ThreadSnapshots({ db, subtle: crypto.subtle, channel: null });
+  const held = heldCrypto('generateKey');
+  const two = new ThreadSnapshots({ db, subtle: held.subtle, channel: null });
+  const writing = two.writeList(core, 'device:revoked', two.markList(core, 'device:revoked', url), list, () => true);
+  await held.started;
+  await one.purgeScope('device:revoked');
+  held.release();
+  expect(await writing).toBe(false);
+  expect(db.keys.size).toBe(0);
+
+  // A machine with a key: the revoked write, asked at another address, leaves that address off it.
+  expect(await one.writeList(core, 'device:allowed', one.markList(core, 'device:allowed', url), list, () => true)).toBe(true);
+  const pending = two.markList(core, 'device:revoked', alias);
+  await pending;
+  await one.purgeScope('device:revoked');
+  expect(await two.writeList(core, 'device:revoked', pending, list, () => true)).toBe(false);
+  expect(db.keys.get(core)?.urls).toEqual([url]);
+  // So forgetting that address takes nothing of the machine, and the other credential still reads its copy.
+  await one.purgeUrl(alias);
+  expect((await one.readList('device:allowed', core))?.list).toEqual(list);
+  // The address a write that lands reached the machine at is recorded with it.
+  expect(await one.writeList(core, 'device:allowed', one.markList(core, 'device:allowed', alias), list, () => true)).toBe(true);
+  expect(db.keys.get(core)?.urls).toEqual([url, alias]);
+});
+
+test('a purge reaches this window at once and the other windows once the database let the records go', async () => {
+  if (typeof BroadcastChannel === 'undefined') return;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  class Held extends MemorySnapshotDb {
+    override async deleteScope(scope: string) { await gate; return super.deleteScope(scope); }
+    override async deleteMachine(machine: string) { await gate; return super.deleteMachine(machine); }
+    override async clear() { await gate; return super.clear(); }
+  }
+  const db = new Held();
+  const one = new ThreadSnapshots({ db, subtle: crypto.subtle, channel: new BroadcastChannel('snapshots-commit') });
+  const two = new ThreadSnapshots({ db, subtle: crypto.subtle, channel: new BroadcastChannel('snapshots-commit') });
+  const here: unknown[] = [], there: unknown[] = [];
+  const unlisten = [one.onPurge(notice => here.push(notice)), two.onPurge(notice => there.push(notice))];
+  const purges = [one.purgeScope('device:revoked'), one.purgeMachine('core-a'), one.purgeAll()];
+  expect(here).toEqual([
+    { machines: [], urls: [], all: false, scope: 'device:revoked' },
+    { machines: ['core-a'], urls: [], all: false },
+    { machines: [], urls: [], all: true },
+  ]);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(there).toEqual([]);
+  release();
+  await Promise.all(purges);
+  await vi.waitFor(() => expect(there).toEqual(here));
+  for (const off of unlisten) off();
+  one.close(); two.close();
+});
+
+test('a key made for an address whose write never lands leaves that address off it: forgetting it spares what another address wrote', async () => {
+  const core = 'core-a', a = 'https://a.example', b = 'https://b.example';
+  const list = { principal: 'session' as const, projects: [], threads: [thread('t1')], collapsed: [], open: 't1' };
+  const db = new MemorySnapshotDb();
+  const one = new ThreadSnapshots({ db, subtle: crypto.subtle, channel: null });
+  const held = heldCrypto('encrypt');
+  const two = new ThreadSnapshots({ db, subtle: held.subtle, channel: null });
+  // The first write makes the machine's key from address A, then its credential is revoked while it encrypts.
+  const writing = two.writeList(core, 'device:a', two.markList(core, 'device:a', a), list, () => true);
+  await held.started;
+  await one.purgeScope('device:a');
+  held.release();
+  expect(await writing).toBe(false);
+  expect(await one.writeList(core, 'device:b', one.markList(core, 'device:b', b), list, () => true)).toBe(true);
+  expect(db.keys.get(core)?.urls).toEqual([b]);
+  await one.purgeUrl(a);
+  expect((await one.readList('device:b', core))?.list).toEqual(list);
 });

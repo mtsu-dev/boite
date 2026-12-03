@@ -28,7 +28,6 @@ import { loopPrompt, stepPrompt, stepRole } from './workflows/prompt.ts';
 import { sentBack } from './workflows/follow-up.ts';
 import { delivered, endLeftovers, shapedOutput, stepAnswer } from './workflows/step-result.ts';
 import { composerOwnsFollowUp } from './threads/stopped-input.ts';
-import { userStopKey } from './threads/turn-settlement.ts';
 export { registerWorkflowMethods } from './workflows/register.ts';
 
 interface DataRow { data: string }
@@ -97,7 +96,7 @@ export class Workflows {
         }
         // Let recovery settle the result or leave the next turn to the composer.
         if (turn?.status === 'running' && (core.threads.handoff.inheritedQueuedInputOutcome(turn.id)
-          || core.journal.getSetting(userStopKey(turn.id)) === true)) continue;
+          || core.journal.stopRequested(turn.id))) continue;
         Object.assign(inst, { status: 'waiting', error: INTERRUPTED, finishedAt: null });
         interrupted = true;
       }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { watchProjectThreadView } from './lib/project-thread-view.svelte';
   import { desktopShell, MOBILE_BUILD } from './lib/shell-platform';
   import { errorText } from './lib/errors';
   import { watchZoomWheel } from './lib/zoom';
@@ -9,9 +10,10 @@
   import { watchDevices } from './lib/device-watch';
   import { watchWindows } from './lib/window-watch';
   import { browserProfiles } from './lib/browser-profiles.svelte';
-  import UndoToast from './components/UndoToast.svelte';
-  import FileLinkToast from './components/FileLinkToast.svelte';
+  import Toasts from './components/Toasts.svelte';
   import { closeThreadExport, threadExport } from './lib/thread-export-request.svelte';
+  import { coordinationRequest } from './lib/coordination-request.svelte';
+  import { movePicker } from './lib/thread-move.svelte';
   import ErrorToast from './components/ErrorToast.svelte';
   import Notice from './components/Notice.svelte';
   import { CircleAlert } from '@lucide/svelte';
@@ -63,6 +65,7 @@
   import { appViews } from './lib/app-views';
   import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout } from './lib/navigation-views';
   import { mobileNavigation } from './lib/mobile-navigation';
+  import { startupFrame } from './lib/mobile-chrome.svelte';
   import { voice } from './lib/voice-prefs.svelte';
   import { startTheme } from './lib/theme';
   import { appName, appUpdater } from './lib/app-update.svelte';
@@ -87,6 +90,7 @@
   import { contactsShownAnywhere } from './lib/contacts-anywhere';
   import { contactsParts } from './lib/contacts-entry';
   import { isMac } from './lib/keybindings';
+  import { agentsChat, chatCovers, coverOnFullscreen, keepScreenOn, openConversationWorks } from './lib/keep-screen-on.svelte';
 
   let store = $derived(workspace.active);
   const inShell = desktopShell();
@@ -115,19 +119,18 @@
   let desktopViewsSettled = $state(!desktopStartup);
   let appRoot = $state<HTMLDivElement | undefined>(undefined);
   let mobileScreen = $state<'chat' | 'threads' | 'activity'>('chat'), mobileTabs = $state(false);
+  let waitForMobileNavigation = $state(!inShell && narrow.current);
+  const startup = startupFrame(workspace, mobileNavigation, inShell, () => narrow.current,
+    () => desktopViewsSettled, () => waitForMobileNavigation, () => { mobileScreen = 'threads'; });
   const browserActivity = agentBrowserActivity(() => store, () => {
     if (!inShell && narrow.current) mobileScreen = 'chat';
   });
-  let waitForMobileNavigation = $state(!inShell && narrow.current);
-  const mobileRecovery = $derived(!inShell && (store.pairingRequired || (!store.core && store.connection !== 'ready'))
-    && !workspace.machines.some(machine => machine.store.connection === 'ready'));
-  // A fresh phone uses the pairing controls before fetching the conversations navigation.
-  // An already paired page or one opened from a link can fetch navigation while it connects.
-  const earlyPairing = $derived(narrow.current && mobileRecovery && store.pairingRequired
-    && store.page === 'chat' && !mobileNavigation.current);
-  // The machine the window opened on may still give way to one that answers.
-  const booted = $derived(store.booted && desktopViewsSettled && !(workspace.waiting && store === workspace.primary)
-    && (!waitForMobileNavigation || !narrow.current || earlyPairing || mobileNavigation.current !== undefined || mobileNavigation.failed));
+  const mobileRecovery = $derived(startup.recovery);
+  const earlyPairing = $derived(startup.earlyPairing);
+  const wideRecovery = $derived(startup.wideRecovery);
+  const booted = $derived(startup.booted);
+  const frameReady = $derived(startup.ready);
+  watchProjectThreadView(() => workspace.machinesOr(store));
   // A resize can load the phone's header without tearing down the already open page.
   $effect(() => {
     if (!narrow.current && booted) waitForMobileNavigation = false;
@@ -157,9 +160,6 @@
   $effect(() => {
     if (!inShell && narrow.current && store.booted && !earlyPairing) untrack(loadMobileNavigation);
   });
-  // Wider than a phone (an iPhone on its side, a tablet, a desktop browser)
-  // a lost or revoked pairing gets the same screen rather than a stale page.
-  const wideRecovery = $derived(!narrow.current && mobileRecovery && store.pairingRequired && store.page !== 'settings');
   /** The page Settings was opened from, or the one on screen. */
   let settingsFrom = $state<Page>('chat');
   function leaveSettings() {
@@ -277,7 +277,7 @@
   $effect(() => { appUpdater.autoInstall = workspace.machines.find((machine) => machine.store.localCore)?.store.settings?.autoInstallUpdates === true; });
 
   onMount(() => {
-    const stopViewport = startViewport();
+    const stopViewport = startViewport(), stopFullscreen = coverOnFullscreen();
     const stopRest = watchRest();
     const stopLoopPhase = watchLoopPhase();
     const stopInstall = listenForInstall();
@@ -302,7 +302,7 @@
     const notification = (event: MessageEvent) => { if (workspace.workerMessage(event.data)) mobileScreen = 'chat'; };
     navigator.serviceWorker?.addEventListener('message', notification);
     return () => {
-      stopViewport();
+      stopViewport(); stopFullscreen();
       stopRest();
       stopLoopPhase();
       stopAutoLink();
@@ -385,6 +385,10 @@
   $effect(() => {
     if (panelSlot.open) return mobileOverlay(() => store.panel.hide());
   });
+  // This device's screen stays lit while the conversation in sight works, the app in front and connected (`lib/keep-screen-on.svelte.ts`).
+  // A dialog over it (`modal`: export, linked threads, a confirmation, a project picker) or the search palette waits on the user, who has the turn.
+  const panelCovers = $derived(narrow.current ? panelSlot.open : rightPanel.maximized && !rightPanel.floating && store.panelOpen);
+  $effect(() => keepScreenOn.want(documentVisible && store.connection === 'ready' && store.caughtUp && !modal && !store.paletteOpen && !panelCovers && chatCovers.open === 0 && (store.page === 'chat' ? !chatCovered : store.page === 'agents' && agentsChat.shown) && openConversationWorks(store)));
 
   // The native tray menu, in the UI's language at start and after each change (lib/tray-labels.ts).
   $effect(() => { if (inShell) sendTrayLabels(); });
@@ -425,6 +429,7 @@
     // A notification tapped with no window open: taken off the address at
     // once, so a reload during the boot does not jump there again.
     const tapped = takeNotificationTarget();
+    if (tapped.thread !== null || tapped.limits) startup.skipList();
     const stopSettingsSync = workspace.settingsSync.start();
     const stopGroupLinks = workspace.groups.start();
     void workspace.bootAt(tapped);
@@ -511,7 +516,7 @@
    * then the list column (threads, bots, or the Settings pages, which never fold).
    * Both reach the window's top, so the main column's bar starts right of them.
    */
-  let desktopReady = $derived(booted && !wideRecovery);
+  let desktopReady = $derived(frameReady && !wideRecovery);
   // A phone-width window never mounts the rail: CSS hides it there, but it would still load teams and contacts.
   let railShown = $derived(desktopReady && mochiLayout.on && !narrow.current);
   let noRailDesktop = $derived(desktopReady && !railShown && !narrow.current);
@@ -535,23 +540,14 @@
   let listFolded = $derived((store.sidebarCollapsed || listGone) && store.page !== 'settings');
   let barLeft = $derived(!desktopReady ? '0px' : listFolded ? 'var(--frame-gap)'
     : `calc(${visibleSidebarWidth({ sidebarWidth: store.sidebarWidth, agentsSidebarWidth: store.agentsSidebarWidth, page: agentsRailShown ? 'agents' : 'chat' })}px + var(--frame-gap))`);
-  let sidebarFolded = $derived(listFolded && store.booted);
+  let sidebarFolded = $derived(listFolded && frameReady);
   // A machine with no AI shows its one action first: the tour waits for something to show.
   let tour = $derived(store.booted && store.connection === 'ready' && (tourRequested() || (!tourSeen() && !needsAnAI(store))));
 
-  /**
-   * Whether something modal is up, waiting on the user: no app chord fires under
-   * it. The tour counts once it is drawn: offline with a cold cache it never is,
-   * and the keyboard must not stay held for it.
-   */
-  let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || store.projectPickerOpen || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
+  /** A modal holds app shortcuts. The tour only counts once it is drawn. */
+  let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || coordinationRequest.threadId !== null || store.projectPickerOpen || movePicker.popover.open || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
 
-  /**
-   * Every app chord goes through the keyboard table (`lib/keybindings.ts`,
-   * the defaults under the user's `keybindings.json`), so a moved key moves
-   * here, in the palette hints and in the tooltips at once. The quit hold is
-   * the one chord that stays where it is.
-   */
+  /** The keyboard table also drives palette hints and tooltips. Quit hold stays fixed. */
   function onkeydown(event: KeyboardEvent) {
     handleAppKey(event, { store, inShell, modal, quitHold });
   }
@@ -567,11 +563,11 @@
   <ThreadPreparation {store} visible={documentVisible && (inShell || mobileScreen === 'chat')} />
 {/if}
 
-<div class="app" class:shell={inShell} class:ready={booted} class:phone-chat={!inShell && !mobileRecovery && store.page === 'chat' && mobileScreen === 'chat'} class:off-chat={!inShell && store.page !== 'chat'} class:tabbed={!inShell && mobileTabs} class:railed={railShown} class:mac-edge={macEdge} class:quitting style:--bar-left={barLeft} bind:this={appRoot}>
+<div class="app" class:shell={inShell} class:ready={frameReady} class:phone-chat={!inShell && !mobileRecovery && store.page === 'chat' && mobileScreen === 'chat'} class:off-chat={!inShell && store.page !== 'chat'} class:tabbed={!inShell && mobileTabs} class:railed={railShown} class:mac-edge={macEdge} class:quitting style:--bar-left={barLeft} bind:this={appRoot}>
   {#if railShown}<AppRail {store} />{/if}
   {#if desktopReady && !railShown && !footShown}<div class="visually-hidden"><MachineStatus {store} /></div>{/if}
   {#if noRailDesktop && contactsAnywhere && ContactRequestNotice}<ContactRequestNotice {store} />{/if}
-  {#if !inShell && booted}
+  {#if !inShell && frameReady}
     {#if earlyPairing}
       <MobilePairing {store} screen={mobileScreen} navigate={(screen) => { mobileScreen = screen; }} onpaired={() => { mobileScreen = 'threads'; }} />
     {:else if mobileNavigation.current}
@@ -587,7 +583,7 @@
   <TitleBar {store} edge={!desktopReady || (!railShown && listFolded)} listless={listGone} noRail={desktopReady && !railShown} />
 
   <div class="body" class:under-settings={phoneSettings} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded}>
-    {#if !booted}
+    {#if !frameReady}
       <p class="empty boot" class:long={compacting}>{compacting ? strings.app.compacting : strings.app.loading}</p>
     {:else if earlyPairing}
       <!-- Pairing uses the phone's header and list slots above. -->
@@ -702,8 +698,7 @@
       </Notice>
     </div>
   {/if}
-  <UndoToast onerror={(error) => (store.error = errorText(error))} />
-  <FileLinkToast />
+  <Toasts onerror={(error) => (store.error = errorText(error))} />
   {#if (store.page === 'chat' || store.memoryStop) && appViews.MemoryCorner.current}{@const MemoryCorner = appViews.MemoryCorner.current}<MemoryCorner {store} chat={store.page === 'chat'} />{/if}
   {#if store.booted && featureOn('whip') && whipEntry.overlay}{@const WhipOverlay = whipEntry.overlay}
     <WhipOverlay onerror={(error) => (store.error = errorText(error))} />

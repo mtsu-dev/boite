@@ -1,5 +1,5 @@
 import type { AgentTask, ImageAttachment, NativeAgentUpdate, QuestionAnswer, QuestionOption, ToolStatus, Usage } from '@boite/contracts';
-import type { SessionContext } from '../types.ts';
+import type { SessionContext, TurnContext } from '../types.ts';
 import { stringify } from '../tool-text.ts';
 import type { CodexItem, CodexThreadOpened, CodexTokenUsage, ToolView } from './protocol.ts';
 import { AGENT_OWN_MODEL, COMMAND_TOOL_NAME, FILE_CHANGE_TOOL_NAME, SLEEP_TOOL_NAME } from './protocol.ts';
@@ -210,9 +210,13 @@ export function servedOf(opened: CodexThreadOpened): { model: string | null; pro
 /**
  * The model this turn asks for, or null for the agent's own. `default` is the
  * descriptor's way of saying "whatever Codex is configured on", and Codex has
- * no model by that name, so it never reaches the wire.
+ * no model by that name, so it never reaches the wire. A turn that runs
+ * another model than its selection's, a usage limit resume on the model its
+ * quota check confirmed, asks for that one (`TurnExecution.effectiveModel`).
  */
-export function modelOf(ctx: SessionContext): string | null {
+export function modelOf(ctx: SessionContext | Pick<TurnContext, 'thread' | 'turn'>): string | null {
+  const effective = 'turn' in ctx ? ctx.turn.execution?.effectiveModel : undefined;
+  if (effective !== undefined) return effective;
   const model = ctx.thread.model;
   if (model === null || model === AGENT_OWN_MODEL) return null;
   return model;

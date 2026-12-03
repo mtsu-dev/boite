@@ -67,6 +67,28 @@ test('a project counter loads only its project when externally expanded', async 
   expect(document.querySelector('[data-testid=done-thread]')).toBeNull();
 });
 
+test('revoked archive titles disappear during a refresh and stay gone when it fails', async () => {
+  const { client, store } = await ready('first');
+  const threads = await client.call('threads.list', { includeArchived: true });
+  let history = $state(threads.filter(row => row.id === 't-trace'));
+  vi.spyOn(store, 'startupHistory', 'get').mockImplementation(() => history);
+  let refuse!: (error: Error) => void;
+  const pending = new Promise<never>((_, reject) => { refuse = reject; });
+  vi.spyOn(client, 'call').mockReturnValue(pending);
+  mounted = mount(RecentDone, { target: document.body, props: { entries: entries(), now: Date.now(), header: false, open: true } });
+  const cached = () => document.querySelector('[data-testid=done-thread][data-thread-id=t-trace]');
+  await settle();
+  expect(cached()).not.toBeNull();
+  history = [];
+  await settle();
+  const afterPurge = cached();
+  refuse(new Error('archive read failed'));
+  await settle();
+  expect(afterPurge).toBeNull();
+  expect(cached()).toBeNull();
+  expect(document.querySelector('[data-testid=recent-done-retry]')).not.toBeNull();
+});
+
 test('a late archive read for a previous project or machine never replaces the selected machine', async () => {
   const first = await ready('first'), second = await ready('second');
   await first.client.call('threads.update', { threadId: 't-trace', title: 'First machine archive' });

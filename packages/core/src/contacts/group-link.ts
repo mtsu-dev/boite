@@ -30,7 +30,7 @@
  * plain id, which the contact strips the host's own suffix down to.
  */
 import { verify } from 'node:crypto';
-import type { AgentContact, AgentLetter, ContactRelation, ContactRequest, CoordinationPeer } from '@boite/contracts';
+import type { AgentContact, AgentLetter, AgentProfile, ContactRelation, ContactRequest, CoordinationPeer } from '@boite/contracts';
 import { text } from '../coordination-letter.ts';
 import { checkRemoteContact } from '../coordination-lookup.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
@@ -138,7 +138,22 @@ export class ContactGroupLink {
   constructor(core: Core, store: ContactStore) {
     this.#core = core;
     this.#store = store;
-    this.#bot = new ContactBotHome(core, () => this.sweep(true));
+    this.#bot = new ContactBotHome(core, () => this.sweep(true), ms => this.#handAll(ms));
+  }
+
+  /** Before this core's Contacts bot is archived: refused while it is the group's live one, else its contacts go to the Mochis host first (`bot-home.ts`). */
+  retireBot(agent: AgentProfile, auto: boolean, save: () => AgentProfile): Promise<AgentProfile> { return this.#bot.retire(agent, auto, save); }
+
+  /** The member that runs the group's Contacts bot while this core's own copy is archived, or null when it may come back (`bot-home.ts`). */
+  botElsewhere(): Promise<string | null> { return this.#bot.away(); }
+
+  /** A forced sweep, then every hand in flight ended, or `ms` went by. */
+  async #handAll(ms: number): Promise<void> {
+    this.sweep(true);
+    if (this.#pending.size === 0) return;
+    await within(Promise.allSettled([...this.#pending]), ms, 'the hand to the Mochis host').catch(() => {});
+    // A contact found busy by that sweep goes again once its hand ended: wait for that one too.
+    if (this.#pending.size > 0) await within(Promise.allSettled([...this.#pending]), ms, 'the hand to the Mochis host').catch(() => {});
   }
 
   #self(): string { return this.#core.coordination.card().coreId; }
@@ -172,8 +187,14 @@ export class ContactGroupLink {
       });
       this.#pending.add(job);
       void job.catch(error => { if (!this.#closed) this.#core.log('info', `contacts: ${contact.name} stays here for now (${messageOf(error)})`, { source: 'contacts' }); })
-        .finally(() => this.#pending.delete(job));
+        .finally(() => {
+          this.#pending.delete(job);
+          // The last hand ended with nothing left here: sweep once more so a spare bot goes, as no timer runs without a contact.
+          if (this.#pending.size === 0 && this.#store.list().length === 0) queueMicrotask(() => this.sweep());
+        });
     }
+    // A copy of the bot the host does not need goes once nothing here waits on it.
+    this.#bot.tidy(host, this.#store.list().length > 0 || this.#busy.size > 0);
   }
 
   async #hand(host: CoordinationPeer, contact: StoredContact): Promise<void> {
@@ -181,7 +202,7 @@ export class ContactGroupLink {
     const self = this.#self();
     // This member's own projects become the host's relayed ones: it still answers for them.
     const grants = contact.grants.map(grant => grant.machine ? grant : { ...grant, machine: self, name: grant.name ?? this.#core.journal.getProject(grant.projectId)?.name.slice(0, 200) ?? grant.projectId });
-    const { role: _role, url: _url, fingerprint: _print, syncPending: _sync, ...kept } = contact;
+    const { role: _role, url: _url, fingerprint: _print, syncPending: _sync, announced: _announced, ...kept } = contact;
     // A thread kept at a member's address here, as an earlier Bots host, goes as that member's own.
     const requests = this.#store.requests.list().filter(request => request.coreId === contact.coreId).map(request => {
       const owned = request.relation && this.#owner(request.relation.local.threadId);
@@ -373,6 +394,8 @@ export class ContactGroupLink {
     if (action === 'answer') return this.#store.hostAsks.heldAnswer(peer, payload) ?? this.answerHere(payload);
     if (action === 'forwarded') return this.forwardedHere(peer, payload);
     if (action === 'bot') return this.#bot.coming(peer);
+    if (action === 'holds') return this.#bot.holds();
+    if (action === 'reoffer') return this.#bot.reoffered(peer, text((payload as { id?: unknown } | null)?.id, 'hand.id', 100));
     if (action === 'dial') return this.#take(peer, payload);
     if (action === 'cancel') return this.#cancel(peer, payload);
     // A Bots host asks before it dials a seat again: this member still holds the contact at the admission it handed.
@@ -382,7 +405,7 @@ export class ContactGroupLink {
       if (!Number.isSafeInteger(raw.admission)) throw invalidParams('hand.admission: expected the addedAt of the handed contact');
       return { handing: this.#store.find(coreId)?.addedAt === raw.admission };
     }
-    if (action !== 'hand') throw invalidParams('hand.action: expected hand, answer, forwarded, bot, dial, cancel or pending');
+    if (action !== 'hand') throw invalidParams('hand.action: expected hand, answer, forwarded, bot, holds, reoffer, dial, cancel or pending');
     const self = this.#self();
     if (this.#core.group.roleOf('botsHome') !== self) throw refused('contact.hand: this machine is not the group\'s Mochis host');
     const raw = payload as { contact?: Partial<StoredContact>; requests?: unknown; relations?: unknown; seat?: { url?: unknown } | null };
@@ -558,7 +581,7 @@ export class ContactGroupLink {
   /** The handed contact as this host keeps it: it dials in, or this host dials it at `url` (a guest seat). */
   #record(contact: StoredContact, url?: string): StoredContact {
     const self = this.#core.coordination.card();
-    const { url: _url, ...rest } = contact;
+    const { url: _url, announced: _announced, ...rest } = contact;
     return { ...rest, ...(url === undefined ? { role: 'host' as const } : { role: 'guest' as const, url }), fingerprint: fingerprintWords(self.publicKey, contact.publicKey), syncPending: 1 };
   }
 
@@ -791,7 +814,7 @@ export class ContactGroupLink {
     if (existing) this.#store.drop(from);
     else {
       // A move only ever leads to a Bots host: the contact is a group from now on, before its first sync says so (`letterTtl`).
-      const { url: _url, ...kept } = old;
+      const { url: _url, announced: _announced, ...kept } = old;
       // This core dials the new one, or, holding the seat the member dialed, waits for it.
       const role = hosts ? { role: 'host' as const } : { role: 'guest' as const, url: card.url };
       this.#store.put({ ...kept, coreId: to, name, machine: card.machine, group: card.machine, publicKey: card.publicKey, box: card.box, ...role, fingerprint: fingerprintWords(self.publicKey, card.publicKey), syncPending: (old.syncPending ?? 0) + 1 }, from);

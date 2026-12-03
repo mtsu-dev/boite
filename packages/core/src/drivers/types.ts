@@ -262,6 +262,13 @@ export interface TurnContext {
    * many minutes of idleness and give the next turn of the thread the same one.
    */
   warmProcessMinutes: number;
+  /**
+   * What the agent's model list depends on as it stands now (`catalogIdentity`),
+   * null when it cannot be read. A host kept warm records it when it starts and
+   * answers discovery only under the same identity. Absent for setups that
+   * keep no host.
+   */
+  readCatalogIdentity?: () => string | null;
   /** Claude labels each batch of tool calls, one small-model request each (`Settings.toolSummaries`). Absent means off. */
   toolSummaries?: boolean;
   /**
@@ -389,7 +396,7 @@ export interface TurnContext {
 /** Native session setup without a prompt, a turn or a message sink. */
 export type SessionContext = Pick<TurnContext,
   'thread' | 'account' | 'provider' | 'sessionId' | 'resumeAt' | 'sessionBefore' |
-  'accountEnv' | 'catalog' | 'systemGuide' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
+  'accountEnv' | 'catalog' | 'readCatalogIdentity' | 'systemGuide' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
   'background' | 'backgroundFinished' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'captureChildTree' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
 
 type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -461,7 +468,13 @@ export interface TurnResult {
   cwdGone?: true;
 }
 
-export type TurnRefusal = { kind: 'capacity' } | { kind: 'usage-limit'; resetsAt: number | null };
+/**
+ * `model` on a usage limit: the model the agent actually served the turn, when
+ * the selection left it to the agent (Codex's own model, whose resumed session
+ * can keep another than its configuration names). Its bucket is the one spent,
+ * and a resume runs it again. A driver that asks for its model leaves it out.
+ */
+export type TurnRefusal = { kind: 'capacity' } | { kind: 'usage-limit'; resetsAt: number | null; model?: string };
 
 export type PromptCacheLife = Pick<import('@boite/contracts').PromptCache, 'ttlSeconds' | 'maxSeconds' | 'source'>;
 
@@ -516,6 +529,12 @@ export interface ProbeContext {
   cwd: string;
   /** Core-selected composing/viewed workspace whose already prepared host may answer discovery. */
   catalogThread?: ThreadSummary;
+  /**
+   * The identity this read started under. A host started under another one
+   * may run the program or configuration as it was before a change, so it does
+   * not answer. Absent when the core could not read it.
+   */
+  catalogIdentity?: string;
   /** Also read this model's own effort scale, for an agent that names it per model. */
   model?: string;
   /** Refuses publication if the catalog's captured configuration changed during discovery. */

@@ -560,6 +560,51 @@ describe('background compaction', () => {
     } finally { restore(); client.close(); }
   });
 
+  test.each(['nothing', 'a small reading before the cut'])('a copy whose agent named no size after the cut (%s) leaves the meter pending, and starts nothing until a reading comes', async (before) => {
+    const copies: string[] = [];
+    let copyBefore: number | null | undefined;
+    const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {
+      if (!isCopy(ctx)) return echoDriver.startTurn(ctx);
+      copies.push(ctx.prompt);
+      // An agent that compacts and measures nothing: no size on the divider, no reading after it.
+      // A reading before the cut measured the old context, however small it is.
+      if (before !== 'nothing') ctx.context({ tokens: 1, window: ctx.thread.context?.window ?? null });
+      // Like Codex at the end of an uncounted cut: pending, with the cumulative total it had billed.
+      ctx.context({ tokens: 0, window: null, pending: true, billed: 4321 });
+      const emit = Object.assign(Object.create(ctx.emit) as typeof ctx.emit, {
+        part: (messageId: Parameters<typeof ctx.emit.part>[0], index: number, part: Parameters<typeof ctx.emit.part>[2]) =>
+          ctx.emit.part(messageId, index, part.type === 'compaction' ? (copyBefore = part.preTokens, { ...part, postTokens: null }) : part),
+      });
+      return echoDriver.startTurn({ ...ctx, emit, context: () => undefined });
+    } });
+    const client = await h.connect();
+    try {
+      const threadId = await setUp(client);
+      await client.call('settings.set', { autoCompact: { tokens: null, moments: ['turn-end'] } });
+      await turn(client, threadId, 'short');
+      const source = h.core.journal.getThread(threadId)!;
+      const window = source.context?.window;
+      await waitFor(() => (h.core.journal.getThread(threadId)!.sessionGeneration ?? 0) === (source.sessionGeneration ?? 0) + 1);
+      const swapped = await client.call('threads.get', { threadId });
+      expect(swapped.context).toMatchObject({ tokens: 0, window, pending: true });
+      // The copy's count before its cut, which its agent may send again before measuring the compacted session.
+      expect(typeof copyBefore).toBe('number');
+      expect(swapped.context?.before).toBe(copyBefore!);
+      // And the total its agent had billed, which tells a request billed since from that reading sent again.
+      expect(swapped.context?.billed).toBe(4321);
+      expect(swapped.messages.flatMap(m => m.parts).filter(p => p.type === 'compaction')).toEqual([
+        expect.objectContaining({ trigger: 'auto', background: true, postTokens: null }),
+      ]);
+      // Nothing measured is nothing to compact: no second copy, no compaction turn.
+      await Bun.sleep(150);
+      expect(copies.length).toBe(1);
+      expect(await compactions(client, threadId)).toEqual([]);
+      // The next answer measures the compacted session.
+      await turn(client, threadId, 'next request');
+      expect((await client.call('threads.get', { threadId })).context?.pending).toBeUndefined();
+    } finally { restore(); client.close(); }
+  });
+
   test('off, a thread near its limit starts no copy', async () => {
     let copies = 0;
     const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {

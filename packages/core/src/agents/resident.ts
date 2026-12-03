@@ -62,7 +62,7 @@ export class ResidentAgents {
     checkSavedSelection(provider,account.id,{...value,model},previous);
     return {...value,model};
   }
-  configure(params: RpcParams<'agents.runtime.configure'>): AgentProfile {
+  configure(params: RpcParams<'agents.runtime.configure'>, resumeOnSwitch = false): AgentProfile {
     const agent=this.#records.get('profile',params.agentId), v=params.config;
     object(v,'config');
     const previous=this.config(agent.id);
@@ -79,11 +79,12 @@ export class ResidentAgents {
     const budget=v.dailyBudgetUsd??null;
     if(budget!==null&&(typeof budget!=='number'||!Number.isFinite(budget)||budget<AGENT_DAILY_BUDGET.min||budget>AGENT_DAILY_BUDGET.max))throw refused(`dailyBudgetUsd: expected dollars a day from ${AGENT_DAILY_BUDGET.min} to ${AGENT_DAILY_BUDGET.max}, or null for no cap`,{field:'dailyBudgetUsd'});
     const config:AgentRuntimeConfig={defaultRoute:selection,allowedRoutes:routes,subagents,autoMemory:v.autoMemory!==false,eventWakes:v.eventWakes??previous.eventWakes??false,addProjects:v.addProjects??previous.addProjects??false,dailyBudgetUsd:budget===null?null:Math.round(budget*100)/100};
-    const saved=this.#records.transaction(()=>{
+    // Effects of the thread's new route, such as a usage limit resume, wait for this outer commit.
+    const saved=this.#core.bus.afterCommit(()=>this.#records.transaction(()=>{
       // saveProfile validates the permission mode. Persist policy first in the same transaction.
       this.#core.journal.setSetting(`agents:runtime:${agent.id}`,config);
-      return this.#core.workforce.saveProfile({id:agent.id,expectedRevision:params.expectedRevision,value:{...agent,selection}});
-    });
+      return this.#core.workforce.saveProfile({id:agent.id,expectedRevision:params.expectedRevision,value:{...agent,selection}},undefined,{resumeOnSwitch});
+    }));
     this.enforce();
     // An archived thread keeps its old config; delegation.configure refuses it after the commit above.
     for(const session of this.#records.list('session').filter(s=>s.agentId===agent.id&&this.#core.journal.getThread(s.threadId)?.archived===false))this.#core.delegation.configure(session.threadId,config.subagents);

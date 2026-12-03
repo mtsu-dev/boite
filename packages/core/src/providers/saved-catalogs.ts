@@ -5,6 +5,7 @@
  * and OpenCode 2 took 3 to 5 s on the server. A picker that has no list yet is
  * answered from here while a fresh read runs behind it.
  */
+import { logMessageOf } from '../log-errors.ts';
 import { createHash } from 'node:crypto';
 import type { AccountId, ModelInfo, ProviderId } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -12,6 +13,7 @@ import { activeSubscriptionProxy, mergeProxyModels } from '../subscription-proxy
 
 import { antigravityCatalog } from '../drivers/acp/antigravity-catalog.ts';
 import { isAntigravity } from '../drivers/antigravity.ts';
+import { forgetProbes } from '../drivers/index.ts';
 import { resolve } from 'node:path';
 import { agentEnv as piLaunchEnv, configuredAgentDir, piModelsFile, piPathFollowsCwd } from '../drivers/pi/mapping.ts';
 import type { PiModelsFile } from '../drivers/types.ts';
@@ -63,6 +65,7 @@ export function readSavedCatalog(core: Core, providerId: ProviderId, accountId: 
   try { stored = core.journal.getSetting(keyOf(providerId, accountId)) as Partial<Stored> | null | undefined; }
   catch { return null; }
   if (stored === null || typeof stored !== 'object' || !Array.isArray(stored.models) || !Number.isFinite(stored.probedAt)) return null;
+  if (undeletedBefore(core, providerId, stored.probedAt)) return null;
   const context = savedCatalogContext(core, providerId, accountId);
   if (context === null || stored.context !== context.key) return null;
   const provider = core.providers.require(providerId);
@@ -91,6 +94,57 @@ export function forgetSavedCatalog(core: Core, accountId: AccountId): void {
 }
 
 /**
+ * How many times each provider's lists were dropped, per core: by a new
+ * release, or by a change of its descriptor, switch or policy. A read started
+ * before the last drop is outdated, even when the setup came back since.
+ */
+const catalogDrops = new WeakMap<Core, Map<ProviderId, number>>();
+
+export function catalogDropsOf(core: Core, providerId: ProviderId): number {
+  return catalogDrops.get(core)?.get(providerId) ?? 0;
+}
+
+export function countCatalogDrop(core: Core, providerId: ProviderId): void {
+  let drops = catalogDrops.get(core);
+  if (drops === undefined) catalogDrops.set(core, drops = new Map());
+  drops.set(providerId, (drops.get(providerId) ?? 0) + 1);
+}
+
+/**
+ * Every list of one provider a new release, or its removal, outdates: what its
+ * driver holds, and what was saved, native parts included, since an update run
+ * from Boite keeps the program's path and the saved key would take the old
+ * list back. Clients hear it at once, before the program is read again, so no
+ * look meanwhile answers the old list and no list read since is dropped late.
+ */
+/** When each provider's saved lists could not be deleted, per core. */
+const undeleted = new WeakMap<Core, Map<ProviderId, number>>();
+function undeletedBefore(core: Core, providerId: ProviderId, probedAt: number | undefined): boolean {
+  const at = undeleted.get(core)?.get(providerId);
+  return at !== undefined && (probedAt ?? 0) <= at;
+}
+
+export function forgetReleaseCatalogs(core: Core, providerId: ProviderId): void {
+  countCatalogDrop(core, providerId);
+  forgetProbes({ providerId });
+  // `[[]` is a literal `[` in a GLOB.
+  const id = JSON.stringify(providerId).replace(/[[\]*?]/g, char => `[${char}]`);
+  // The release is in place either way: a database that refuses the delete leaves rows a later read replaces, not a failed install.
+  try {
+    const forget = core.journal.db.query('DELETE FROM settings WHERE key GLOB ?');
+    forget.run(`${PREFIX}[[]${id},*`);
+    forget.run(`${PREFIX}native:[[]${id},*`);
+  } catch (error) {
+    // Rows read before now answer nothing on this core, until a read replaces them.
+    let at = undeleted.get(core);
+    if (at === undefined) undeleted.set(core, at = new Map());
+    at.set(providerId, Date.now());
+    core.log('warn', `dropping the saved ${providerId} model lists: ${logMessageOf(error)}`);
+  }
+  core.bus.emit('providers.catalogsDropped', { providerIds: [providerId] });
+}
+
+/**
  * The agent's own part of a list read through a gateway, kept apart from the
  * gateway rows: when the agent fails behind a gateway that answers, this part
  * still describes its models, speed tiers included, after a restart.
@@ -108,6 +162,7 @@ export function readNativeList(core: Core, providerId: ProviderId, accountId: Ac
   try { stored = core.journal.getSetting(nativeKeyOf(providerId, accountId)) as Partial<Stored> | null | undefined; }
   catch { return null; }
   if (stored === null || typeof stored !== 'object' || !Array.isArray(stored.models)) return null;
+  if (undeletedBefore(core, providerId, stored.probedAt)) return null;
   const context = savedCatalogContext(core, providerId, accountId);
   return context !== null && stored.context === context.key ? stored.models : null;
 }

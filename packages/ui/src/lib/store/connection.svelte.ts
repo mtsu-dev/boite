@@ -1,10 +1,10 @@
 import { RELEASE_VERSION } from '../release';
-import { parseGroupRelayUrl, RpcErrorCode, type CoreInfo, type ListCursor, type Principal, type ThreadId } from '@boite/contracts';
+import { parseGroupRelayUrl, RpcErrorCode, type CoreInfo, type ListCursor, type Principal, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import { RpcFailure, WsClient, type Client, type ClientState, type ObservableClient } from '../client';
 import { confirm } from '../confirm.svelte';
 import { deviceLabel, noteThisComputer } from '../device';
-import { deviceKey, dropDeviceKey, heldDeviceKey } from '../device-key';
-import { clearStoredEndpoint, droppedSince, relayKeyFor, rememberDevice, forgetGroupOf, readStoredEndpoint, rememberSession, refreshLocalEnvironment, removeBrought, fromTauri, shellEndpointError, takeShellRestartGeneration, restartTauriCore, parsePairingLink, readEnvironments, removeEnvironment, resolveEndpoint, servesThisPage, storeEndpoint, upsertEnvironment, type Endpoint, type StoredEnvironment } from '../endpoint';
+import { deviceKey } from '../device-key';
+import { clearStoredEndpoint, droppedSince, relayKeyFor, rememberDevice, revokeDeviceKey, forgetGroupOf, rememberSession, refreshLocalEnvironment, removeBrought, fromTauri, recordedShellEndpoint, shellEndpointError, takeShellRestartGeneration, restartTauriCore, parsePairingLink, readEnvironments, removeEnvironment, revokeEnvironment, resolveEndpoint, servesThisPage, storeEndpoint, upsertEnvironment, type Endpoint, type StoredEnvironment } from '../endpoint';
 import { onboardingSeen } from '../onboarding';
 import { rightPanel } from '../right-panel.svelte';
 import { fill, strings } from '../strings';
@@ -14,20 +14,16 @@ import { installStatesOf } from './accounts.svelte';
 import type { StoreContext } from './context';
 import { heardBuild } from '../experiments';
 import { SETTINGS_TABS, type SettingsTab } from '../settings-tabs';
-import { retainRows } from './snapshot-reads';
+import { retainRows, type SnapshotRead } from './snapshot-reads';
 import { applyThreadChanges, readThreadList } from './thread-list';
+import { CaughtUp } from './caught-up.svelte';
 import { desktopShell, mobileApp } from '../shell-platform';
+import { StartupListState } from './startup-list.svelte';
 
-/**
- * The version a paired device reports in `hello` and Settings lists beside it.
- * A literal here stayed at the last stable version on every nightly.
- */
+/** Use the build version for the device's `hello`, including on nightlies. */
 export const UI_VERSION: string = RELEASE_VERSION;
 
-/**
- * How long the shell's own core may stay unreachable before the shell is asked
- * for it again. A core restarting on its own port is back well within it.
- */
+/** Give a shell core time to restart on its own port before asking the shell for it again. */
 export const LOCAL_RECOVERY_MS = 4_000;
 /** The longest wait between two asks while the shell's core keeps failing to start. */
 const LOCAL_RECOVERY_MAX_MS = 60_000;
@@ -40,11 +36,7 @@ export function observable(client: Client): client is ObservableClient {
 /** A link names a core this device never met: the user says whether to go there. */
 function askToFollowLink(url: string): Promise<boolean> {
   let host = url;
-  try {
-    host = new URL(url).host;
-  } catch {
-    /* the raw text, then */
-  }
+  try { host = new URL(url).host; } catch { /* Show the raw address. */ }
   return confirm.ask({
     title: fill(strings.machines.linkTitle, { host }),
     body: strings.machines.linkBody,
@@ -54,15 +46,14 @@ function askToFollowLink(url: string): Promise<boolean> {
   });
 }
 
-/**
- * Which core this Store talks to and how it got there: boot, the switch between
- * remembered cores, the shell's own core followed when it moves, and the load
- * that fills every list once a client is ready.
- */
+/** Core selection, boot, recovery and the reload that fills the Store. */
 export class Connection {
   connection = $state<ClientState>('idle');
   /** Times this client was ready again after it had been ready: the link came back. */
   returns = $state(0);
+  readonly #caughtUp = new CaughtUp();
+  /** The lists and the open thread were read again since the link last came up (`store/caught-up.svelte.ts`). */
+  get caughtUp(): boolean { return this.#caughtUp.current; }
   core = $state<CoreInfo | null>(null);
   /** How far the core's clock runs ahead of this device's (`Client.clockOffset`). */
   clockOffset = $state(0);
@@ -86,13 +77,7 @@ export class Connection {
   reloading: { client: Client; generation: number; epoch: number; promise: Promise<void>; essential: Promise<void>; release: () => void } | null = null;
   #composerSync: { client: Client; generation: number; promise: Promise<void> } | null = null;
   #readEpoch = 0;
-  /**
-   * Where the last thread list applied here left this client: the next load
-   * on the same client, a reconnect, reads only what changed since. A new
-   * client or `detach` (a new generation) reads whole again, and so does the
-   * load after a list that left rows to newer reads: those may give them up,
-   * and are rare enough that a whole list costs less than following them.
-   */
+  /** Reuse the cursor on reconnect. A different client or a deferred list needs a full read. */
   #threadList: { client: Client; generation: number; cursor: ListCursor } | null = null;
   /** Moves each time a list keeps no cursor, so a list asked before then keeps none either. */
   #listDrops = 0;
@@ -108,7 +93,9 @@ export class Connection {
   /** Its hellos carry this device's key: one that opens says a group of that machine knows the device. */
   #signed = false;
 
-  constructor(private readonly ctx: StoreContext) {}
+  readonly startup: StartupListState;
+
+  constructor(private readonly ctx: StoreContext) { this.startup = new StartupListState(ctx); }
 
   /**
    * What this client may ask of the core. A paired device reaches the list in
@@ -142,13 +129,14 @@ export class Connection {
   /** Stop streaming the hidden conversation while keeping machine summaries live. */
   async suspend(): Promise<void> {
     this.ctx.store.visible = false;
-    await this.ctx.threads.unsubscribe();
+    await this.ctx.store.automatic(() => this.ctx.threads.unsubscribe());
   }
 
   async connectEndpoint(endpoint: Endpoint, rememberActive = false, acceptTicketSession?: (spent: boolean) => boolean): Promise<void> {
     const s = this.ctx.store;
     s.closeDeviceInvite();
-    this.attachEndpoint(endpoint, rememberActive, acceptTicketSession);
+    const restoreList = readEnvironments().some(entry => entry.url === endpoint.url && entry.token === endpoint.token && entry.signs === endpoint.signs);
+    this.attachEndpoint(endpoint, rememberActive, restoreList ? null : undefined, acceptTicketSession);
     const client = this.ctx.client;
     const generation = this.ctx.clientGeneration;
     // Only a handshake that never finished stops holding the caller. Once the
@@ -172,7 +160,6 @@ export class Connection {
     }
   }
 
-  /** Picks the transport, connects, loads everything the UI opens on. */
   /** `requested` is a thread a notification link asked for, opened in place of the landing draft. */
   async boot(preferLocal = false, requested: ThreadId | null = null): Promise<void> {
     const s = this.ctx.store;
@@ -229,18 +216,23 @@ export class Connection {
           })
         );
       } else {
-        if (desktopShell()) {
-          const local = await fromTauri();
-          if (local) {
-            this.localEndpointUrl = local.url;
-            this.environments = refreshLocalEnvironment(local);
-          }
-        }
-        const endpoint = await resolveEndpoint(preferLocal, askToFollowLink);
+        const generation = this.ctx.clientGeneration;
+        const endpoint = await resolveEndpoint(preferLocal, askToFollowLink, async () => {
+          let resolving = true;
+          void recordedShellEndpoint().then(recorded => {
+            if (!recorded || !resolving || generation !== this.ctx.clientGeneration) return;
+            this.endpointUrl = recorded.url;
+            this.localCore = true;
+            this.startup.previewLocal(recorded, requested);
+          });
+          try { return await fromTauri(); }
+          finally { resolving = false; }
+        });
+        if (generation !== this.ctx.clientGeneration) return;
         if (!endpoint) {
+          this.startup.stop();
           this.connection = 'closed';
-          // The shell's reason, when it has one: the core exited and what it
-          // printed, or a start that never answered.
+          // Prefer the shell's startup error when it has one.
           const refusal = desktopShell() ? shellEndpointError() : null;
           if (refusal) s.error = fill(strings.errors.coreStart, { reason: refusal });
           // The Android app before any machine: its screen is the way in.
@@ -248,24 +240,24 @@ export class Connection {
           this.booted = true;
           return;
         }
-        s.machineId = endpoint.url;
-        this.attachEndpoint(endpoint);
-        // A grant link is stored by `onSession`. Any other link becomes the
-        // stored core only once it has answered, never before.
+        if (endpoint.local) this.rememberShellLocal(endpoint);
+        this.attachEndpoint(endpoint, true, endpoint.local || servesThisPage(endpoint.url) ? requested : null);
+        // `onSession` stores grant links. Other links are stored after hello.
         if (endpoint.fromLink && endpoint.grant === undefined) this.#rememberOnceReady(endpoint);
       }
       // The fake core has no address and stands for the page's own.
-      const linked = requested !== null && (this.endpointUrl === null || servesThisPage(this.endpointUrl)) ? requested : null;
+      const linked = requested !== null && (this.localCore || this.endpointUrl === null || servesThisPage(this.endpointUrl)) ? requested : null;
       const opens = threads.openGeneration;
       await s.connect();
-      // `&open=recent` lands on the most recent thread instead of a draft, the
-      // page most captures are about. Fake core only, like `&long=1`.
-      if (import.meta.env.DEV && params.get('fake') === '1' && params.get('open') === 'recent') await s.openWhereLeft();
+      await this.startup.finishRestore();
+      // The fake-only recent view and other boot landings leave notifications in control.
+      if (import.meta.env.DEV && params.get('fake') === '1' && params.get('open') === 'recent') await s.automatic(() => s.openWhereLeft());
       // A thread clicked while the lists arrived is still opening: it wins.
       else if (threads.openGeneration === opens) {
-        if (linked !== null) await s.open(linked);
+        const opening = linked !== null && s.openThread?.id !== linked && !(this.startup.painted && s.openThread);
+        if (opening) await s.automatic(() => s.open(linked));
         // A thread the link names that is gone lands as usual, unless a click came first.
-        if (threads.openGeneration === opens + (linked === null ? 0 : 1)) await s.openLanding();
+        if (threads.openGeneration === opens + (opening ? 1 : 0)) await s.automatic(() => s.openLanding());
       }
       // `&panel=<kind>` opens that surface on the thread the page lands on, so
       // a capture of it needs no clicks. Fake core only, like `&long=1`.
@@ -307,8 +299,7 @@ export class Connection {
     this.ctx.off.push(off);
   }
 
-  /** `acceptTicketSession`: a ticket is sent, and its key kept, only while the admission and route it was issued for stand (`Workspace.add`). */
-  attachEndpoint(endpoint: Endpoint, rememberActive = true, acceptTicketSession?: (spent: boolean) => boolean): void {
+  attachEndpoint(endpoint: Endpoint, rememberActive = true, startupThread?: ThreadId | null, acceptTicketSession?: (spent: boolean) => boolean): void {
     const url = endpoint.url;
     const repairing = this.pairingRequired && this.endpointUrl === url;
     this.ctx.store.machineId = endpoint.local ? 'local' : url;
@@ -334,7 +325,7 @@ export class Connection {
         key: deviceKey,
         coreId: endpoint.signs ?? knownCore ?? null,
         replaceRevokedKey: async (id) => {
-          dropDeviceKey(id);
+          revokeDeviceKey(id);
           const replacement = await deviceKey();
           if (replacement.id === id) throw new Error(strings.errors.revoked);
           return replacement;
@@ -342,6 +333,7 @@ export class Connection {
       } } : {}),
       onDevice: (_device, coreId) => {
         if (this.ctx.client !== client) return;
+        this.startup.credential({ url, token: '', paired: true, signs: coreId }, client, true);
         this.environments = rememberDevice(url, coreId);
         if (rememberActive) storeEndpoint({ url, token: '', paired: true, signs: coreId });
         return true;
@@ -358,15 +350,18 @@ export class Connection {
       onSession: (session) => {
         key = session.token;
         if (this.ctx.client !== client) return;
-        // The group dropped this machine, or let it in again, while its ticket was being exchanged: the key is refused, and the connection ends there.
+        // Check the route and admission before recording the new credential or its startup scope.
         if (endpoint.grant === undefined && (droppedSince(url, began, endpoint) || (endpoint.ticket !== undefined && acceptTicketSession?.(true) === false))) return false;
+        this.startup.credential({ url, token: session.token, paired: true }, client, true);
         // A ticket leaves the machine the group's; a grant makes it the owner's.
         if (rememberActive) storeEndpoint({ url, token: session.token, paired: true, ...(endpoint.grant === undefined ? { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch } : {}) });
         this.environments = rememberSession(endpoint, session.token);
         return true;
       },
       onUnauthorized: (error) => {
-        if (this.ctx.client === client && !this.localCore) this.#authenticationFailed(error);
+        if (this.ctx.client !== client) return;
+        this.startup.rejectCredential();
+        if (!this.localCore) this.#authenticationFailed(error);
       },
       // Removed or gone from its group, the machine tells this device's hello so before any `group.get` can: the same word.
       onUngrouped: () => {
@@ -377,12 +372,12 @@ export class Connection {
       // retrying every ten seconds.
       onRevoked: () => {
         if (this.ctx.client !== client) return;
+        this.startup.discard();
         // Only the key this connection presented is dead: another window may have paired this machine anew meanwhile.
         // A device key a machine of its group refuses was removed from that group: the app makes a new one when it is added again.
         const deviceId = client.deviceId;
         if (deviceId !== null) {
-          dropDeviceKey(deviceId);
-          const held = heldDeviceKey();
+          const held = revokeDeviceKey(deviceId);
           if (held !== null && held.id !== deviceId) {
             this.environments = readEnvironments();
             const coreId = endpoint.signs ?? client.core?.coreId;
@@ -394,9 +389,7 @@ export class Connection {
             }
           }
         }
-        const stored = readStoredEndpoint();
-        if (rememberActive && stored?.url === url && stored.token === key) clearStoredEndpoint();
-        this.environments = removeEnvironment(url, key);
+        this.environments = revokeEnvironment(url, key);
         this.connection = 'closed';
         this.pairingRequired = true;
         this.ctx.store.error = strings.errors.revoked;
@@ -405,7 +398,8 @@ export class Connection {
       version: UI_VERSION,
       device: deviceLabel
     });
-    this.ctx.store.attach(client);
+    this.ctx.store.attach(client, this.startup.keepsPreview(endpoint));
+    this.startup.attach(endpoint, client, startupThread !== undefined && !repairing, startupThread ?? null, knownCore);
   }
 
   /** Drops the last client's data, then connects to the next core. */
@@ -442,7 +436,7 @@ export class Connection {
     this.clockOffset = 0;
     this.attachEndpoint(endpoint);
     await s.connect();
-    await s.openWhereLeft();
+    await s.automatic(() => s.openWhereLeft());
   }
 
   /**
@@ -555,12 +549,15 @@ export class Connection {
   }
 
   async #moveLocalCore(local: Endpoint): Promise<void> {
-    this.localEndpointUrl = local.url;
-    this.environments = refreshLocalEnvironment(local);
+    this.rememberShellLocal(local);
     await this.#switchTo(local, true);
   }
 
-  /** `admit`: asked again just before the hello of the socket this opens (`WsClient.resume`). */
+  rememberShellLocal(endpoint: Endpoint): void {
+    this.localEndpointUrl = endpoint.url;
+    this.environments = refreshLocalEnvironment(endpoint);
+  }
+
   async connect(admit?: () => boolean): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;
@@ -583,6 +580,7 @@ export class Connection {
       if (this.localCore) noteThisComputer(core.hostname);
       this.connection = client.state;
       this.principal = client.principal;
+      this.startup.verify(client);
       this.pairingRequired = false;
       void this.#handOverKey(client, core);
       void s.reload();
@@ -624,12 +622,14 @@ export class Connection {
       await client.call('group.enrollDevice', { ...key.enroll(core.coreId), name: deviceLabel() ?? 'browser' });
       if (this.ctx.client !== client) return;
       this.environments = rememberDevice(url, core.coreId);
+      this.startup.credential({ url, token: '', paired: true, signs: core.coreId }, client);
     } catch {
       // Refused or cut: the old key still works, and the next connection asks again.
     }
   }
 
   #authenticationFailed(error: RpcFailure): void {
+    this.startup.rejectCredential();
     this.pairingRequired = true;
     const s = this.ctx.store;
     // A first connection catches the rejection after onRevoked has explained it.
@@ -711,9 +711,19 @@ export class Connection {
     await this.#switchTo(endpoint);
   }
 
+  /** Names this connection's reads: a read begun under another one does not speak for it (`opened`). */
+  get readEpoch(): number { return this.#readEpoch; }
+
+  /** A conversation read under `epoch` landed: on this connection, once its reload landed, what is in sight is current again. */
+  opened(epoch: number): void {
+    if (epoch === this.#readEpoch) this.#caughtUp.opened();
+  }
+
   /** Retire leases when a connection ends, including a reconnect on the same client. */
   invalidateReads(): void {
     this.#readEpoch++;
+    this.#caughtUp.reset();
+    this.ctx.threads.preloads.disconnected();
     this.ctx.shared?.disconnected();
     this.reloading?.release();
     this.ctx.requests.cancelReads();
@@ -744,11 +754,11 @@ export class Connection {
     return this.#loadThreads(client, this.ctx.clientGeneration, this.#readEpoch, null);
   }
 
-  #loadThreads(client: Client, generation: number, epoch: number, reopened: Promise<unknown> | null): Promise<void> {
+  #loadThreads(client: Client, generation: number, epoch: number, reopening: string | null, lease?: SnapshotRead<ThreadSummary>): Promise<void> {
     if (this.#threadRead?.epoch === epoch) return this.#threadRead.promise;
     const s = this.ctx.store;
     const current = () => this.ctx.currentClient(client, generation) && this.#readEpoch === epoch;
-    const threadRead = this.ctx.threadReads.begin();
+    const threadRead = lease ?? this.ctx.threadReads.begin();
     const lastList = this.#threadList;
     const listDrops = this.#listDrops;
     const since = lastList?.client === client && lastList.generation === generation ? lastList.cursor : null;
@@ -765,7 +775,18 @@ export class Connection {
       this.#threadList = kept ? { client, generation, cursor: answer.cursor! } : null;
       if (!kept) this.#listDrops += 1;
       this.threadListIssue = null;
-      const read = reopened && s.openThread?.unread === false ? s.threads.find(t => t.id === s.openThread?.id) : undefined;
+      const listedLive = () => { this.startup.threadsLoaded(); this.#caughtUp.listed(); };
+      if (threadRead.leftRows) this.startup.keepProvisionalThreads(threadRead.protected);
+      // A newer read still owns some held rows. If it gives them up, read the list again.
+      if (!threadRead.leftRows) listedLive();
+      else void threadRead.leftRows.then(complete => {
+        if (!current()) return;
+        if (complete) listedLive();
+        // After this read ends, or the retry would join it.
+        else void promise.finally(() => { if (current()) void this.#loadThreads(client, generation, epoch, null); });
+      });
+      const read = reopening && s.openThread?.id === reopening && !s.openThread.unread
+        ? s.threads.find(t => t.id === reopening) : undefined;
       if (read) read.unread = false;
       const listed = new Set(s.threads.map(t => s.threadKey(t.id)));
       const stale = unlistedPanels(s.machineId, listed, s.openThread ? s.threadKey(s.openThread.id) : null);
@@ -801,15 +822,19 @@ export class Connection {
     const permissionRead = requests.permissionRead(client, 'all');
     const questionRead = requests.questionRead(client, 'all');
     const open = s.openThread;
-    const reopened = open && s.visible ? s.open(open.id, false, { requests: false, listed: true }).catch((error: unknown) => { if (current()) this.ctx.fail(error); }) : null;
+    const reopening = s.visible ? open?.id ?? null : null;
+    // Take the list lease first so it cannot make the page republish provisional
+    // metadata. Send the open first so catch-up gets the first network slot.
+    const listLease = this.#threadRead?.epoch === epoch ? undefined : this.ctx.threadReads.begin();
+    const reopened = reopening ? this.startup.reopen(reopening).catch((error: unknown) => { if (current()) this.ctx.fail(error); }) : null;
     const secretRead = requests.secretRead(client, 'all', async () => {
       await reopened;
       const visible = requests.secretParts(s.openThread);
       const seen = new Set(s.openThread?.messages.flatMap(message => message.parts.flatMap(part => part.type === 'secret_request' ? [part.requestId] : [])));
       return [...requests.pendingSecrets.filter(row => !seen.has(row.id)), ...visible];
     });
-    // Publish each completed slice immediately. A secondary login snapshot must
-    // never hold conversation catch-up or accepted input behind it.
+    const threadList = this.#loadThreads(client, generation, epoch, reopening, listLease);
+    // A secondary login snapshot must not hold up the essential reads.
     const slice = <T>(asked: Promise<T>, apply: (value: T) => void, cancel?: () => void): Promise<void> => asked.then(value => {
       if (current()) apply(value); else cancel?.();
     }).catch(error => { cancel?.(); if (current()) this.ctx.fail(error); });
@@ -818,9 +843,10 @@ export class Connection {
         s.projects = retainRows(s.projects, this.ctx.projects.withPendingArchives(projectRead.apply(rows, s.projects)));
         this.ctx.projects.pruneFolds();
         this.ctx.projects.bootListAt = Date.now();
+        this.startup.projectsLoaded();
         void this.ctx.projects.sendPendingArchives(rows);
       }, () => projectRead.cancel()),
-      this.#loadThreads(client, generation, epoch, reopened),
+      threadList,
       slice(client.call('providers.list', {}), value => {
         if (revisions.providers !== this.ctx.metadataRevision.providers) return;
         s.providers = value.loaded; s.rejectedProviders = value.rejected; s.installStates = installStatesOf(value.loaded);
@@ -847,6 +873,8 @@ export class Connection {
     const essential = Promise.all(primary).then(() => {
       ready();
       if (!current()) return;
+      // `open` reports its own failures: a reopen that read nothing leaves the conversation as it was before the gap.
+      this.#caughtUp.landed(open !== null);
       try {
         if (typeof performance !== 'undefined' && performance.getEntriesByName?.('boite:ready')?.length === 0) performance.mark?.('boite:ready');
       } catch { /* Diagnostic timing cannot hold a working connection in its loading state. */ }
@@ -855,7 +883,6 @@ export class Connection {
       await Promise.all([essential, ...secondary]);
       if (!current()) return;
       void s.loadHarnessUpdates().then(() => { if (current()) return s.freshenHarnessUpdates(); });
-      // Beside the lists, not among them: the machines of the group are connected once it answers.
       void s.loadGroup();
       void s.refreshMemory();
       if (open && reopened && s.openThread?.id === open.id) {

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { RpcErrorCode, type Message } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
 import { backfillMessageSearchOnce, createMessageSearch, refreshStreamMessageSearch, SEARCH_BACKFILL, searchThreadMessages } from '../src/journal/message-search.ts';
+import { SCHEMA_VERSION } from '../src/journal/schema.ts';
 import { copyStoredParts } from '../src/journal/stream-buffer.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 
@@ -22,7 +23,7 @@ function message(id: string, threadId: string, text: string, createdAt = 1): Mes
   return { id, threadId, turnId: 'search-turn', role: 'user', state: 'complete', createdAt, parts: [{ type: 'text', text }] };
 }
 
-test('schema 54 indexes old visible messages and tracks replacements, streamed text and rewind', () => {
+test('upgrading a schema 53 journal indexes old visible messages and tracks replacements, streamed text and rewind', () => {
   const dir = mkdtempSync(join(tmpdir(), 'boite-search-'));
   const file = join(dir, 'journal.db');
   let journal = new Journal(file);
@@ -43,7 +44,7 @@ test('schema 54 indexes old visible messages and tracks replacements, streamed t
     journal.close();
     journal = new Journal(file);
     const search = (query: string) => searchThreadMessages(journal.db, query).map(hit => hit.messageId);
-    expect(journal.schema).toEqual({ from: 53, to: 54 });
+    expect(journal.schema).toEqual({ from: 53, to: SCHEMA_VERSION });
     backfill(journal);
     expect(search('reparer panneau')).toEqual(['old']);
     expect(search('"réparer le panneau"')).toEqual(['old']);
