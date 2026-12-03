@@ -284,7 +284,9 @@ export class PullRequestWatches {
    * once it was due, and a first read only one begun during the call. The
    * reads that follow a fingerprint take only reads begun after it, a detail
    * only one that followed it or a later fingerprint, which the watch then
-   * takes too, and no read is taken an interval or more after it began. A merged
+   * takes too and whose remarks it reads when they changed, remarks only ones
+   * begun after the detail, and no read is taken an interval or more after it
+   * began. A merged
    * or closed state read before this pass is read again before it ends the
    * watch, since the pull request may have reopened.
    */
@@ -304,7 +306,7 @@ export class PullRequestWatches {
         return fingerprint.state;
       }
       const statusMoved = record.fingerprint?.status !== fingerprint.status;
-      const remarksDue = record.fingerprint?.remarks !== fingerprint.remarks || now - record.remarksReadAt >= this.#timing.rereadMs;
+      let remarksDue = record.fingerprint?.remarks !== fingerprint.remarks || now - record.remarksReadAt >= this.#timing.rereadMs;
       // The base branch's rules are not in the fingerprint: once they expire the checks are judged again.
       const kept = runtime.detail;
       const rulesDue = !kept || (kept.base !== '' && this.#required.stamp(rulesKey(record, kept.base)) !== runtime.rules);
@@ -321,7 +323,10 @@ export class PullRequestWatches {
       // Another watch's detail followed a later fingerprint, which answered before
       // it began: that fingerprint is the one the next is compared with.
       const followed = fresh.read?.basis;
-      if (followed && followed.seq > seq) ({ fingerprint, at, seq } = { fingerprint: await followed.value as Fingerprint, at: followed.startedAt, seq: followed.seq });
+      if (followed && followed.seq > seq) {
+        ({ fingerprint, at, seq } = { fingerprint: await followed.value as Fingerprint, at: followed.startedAt, seq: followed.seq });
+        remarksDue ||= record.fingerprint?.remarks !== fingerprint.remarks;
+      }
       runtime.readSeq = Math.max(runtime.readSeq, seq, fresh.seq);
       const read = fresh.value;
       // Merged or closed between the two reads: that is the news, not leaving the queue.
@@ -331,7 +336,8 @@ export class PullRequestWatches {
       }
       const required = await this.#requiredOf(threadId, record, read.base);
       const detail = withRequired(read, required);
-      const remarks = remarksDue ? await this.#shared('remarks', record, pass, { after: seq }, () => this.#remarks(threadId, record)) : null;
+      // Remarks begun before the detail would pair a comment list older than the checks it is told with.
+      const remarks = remarksDue ? await this.#shared('remarks', record, pass, { after: runtime.readSeq }, () => this.#remarks(threadId, record)) : null;
       if (remarks) runtime.readSeq = Math.max(runtime.readSeq, remarks.seq);
       // A stop or an unwatch that landed during the reads wins.
       if (this.#find(threadId, record.url) !== record) return 'OPEN';

@@ -1225,6 +1225,90 @@ test('a watch takes another\'s detail with a later fingerprint only while that f
   expect(harness!.core.pullRequestWatches.of(first)[0]!.seen?.behind).toBe(false);
 });
 
+/** Two watches of #7 whose fingerprint reads begun at the given offsets answer only when released, in that order. */
+async function heldFingerprints(offsets: number[], timing = { intervalMs: 60_000, coalesceMs: 20_000 }) {
+  const setup = await watchedThread(timing);
+  const { threadId: second } = await echoThread(harness!, setup.owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${setup.threadId}`));
+  const start = Date.now();
+  const clock = { at: start };
+  const now = spyOn(Date, 'now').mockImplementation(() => clock.at);
+  const gates: ReturnType<typeof Promise.withResolvers<void>>[] = [];
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(setup.github, args);
+    if (setup.github.calls.at(-1) === 'fingerprint' && offsets.includes(clock.at - start)) {
+      const gate = Promise.withResolvers<void>();
+      gates.push(gate);
+      await gate.promise;
+    }
+    return reply;
+  });
+  const held = async (count: number) => { for (let i = 0; i < 200 && gates.length < count; i++) await Bun.sleep(5); };
+  const iso = (offset: number) => new Date(Math.floor((start + offset) / 1_000) * 1_000).toISOString().replace('.000Z', 'Z');
+  return { ...setup, second: second as ThreadId, start, clock, now, gates, held, iso };
+}
+
+test('a watch takes remarks only begun after its own detail', async () => {
+  const { owner, threadId: first, second, github, drive, start, clock, now, gates, held, iso } = await heldFingerprints([79_000, 80_000]);
+  try {
+    github.mergeState = 'CLEAN';
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    // Behind at 60 s: the first watch reads again when the burst settles, at 80 s.
+    clock.at = start + 60_000;
+    github.mergeState = 'BEHIND';
+    await drive();
+    // A comment lands at 79 s, when a second watch starts; both fingerprints answer late.
+    clock.at = start + 79_000;
+    github.comments = [comment(1, 'reviewer', iso(79_000))];
+    const watching = owner.call('threads.watchPullRequest', { threadId: second });
+    await held(1);
+    clock.at = start + 80_000;
+    const pass = drive();
+    await held(2);
+    // The second reads its detail and the comment at 81 s; it is deleted before the first reads its detail at 83 s.
+    clock.at = start + 81_000;
+    gates[0]!.resolve();
+    await watching;
+    clock.at = start + 83_000;
+    github.comments = [];
+    gates[1]!.resolve();
+    await pass;
+  } finally { now.mockRestore(); }
+  await settled(first);
+  expect(wakes(first)).toHaveLength(1);
+  expect(wakeText(first, wakes(first)[0]!.id)).not.toContain('comment 1');
+});
+
+test('remarks a watch takes with another\'s fingerprint are read and told', async () => {
+  const { owner, threadId: first, second, github, drive, start, clock, now, gates, held, iso } = await heldFingerprints([60_000]);
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    // A push at 60 s: the first watch's fingerprint answers late. A comment
+    // lands at 61 s, when a second watch reads the push and the comment.
+    clock.at = start + 60_000;
+    github.head = 'b'.repeat(40);
+    const pass = drive();
+    await held(1);
+    clock.at = start + 61_000;
+    github.comments = [comment(1, 'reviewer', iso(61_000))];
+    await owner.call('threads.watchPullRequest', { threadId: second });
+    clock.at = start + 62_000;
+    gates[0]!.resolve();
+    await pass;
+    // The pull request is merged before the first watch's next read.
+    clock.at = start + 125_000;
+    github.state = 'MERGED';
+    github.closedBy = 'maintainer';
+    await drive();
+    clock.at = start + 145_000;
+    await drive();
+  } finally { now.mockRestore(); }
+  await settled(first);
+  const told = wakes(first).map(wake => wakeText(first, wake.id)).join('\n');
+  expect(told).toContain('maintainer');
+  expect(told).toContain('comment 1');
+});
+
 test('a first read that answers after its watch was stopped and started again leaves the new watch alone', async () => {
   const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
   const gate = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
