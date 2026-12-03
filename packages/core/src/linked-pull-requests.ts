@@ -147,7 +147,7 @@ export class LinkedPullRequests {
       // A head GitHub renamed moves the branch the link claims; an empty answer changes nothing.
       const moved = (pr: LinkedPullRequest) => (head?.head ? pr.head !== head.head : false) || (head?.headRepository ? pr.headRepository !== head.headRepository : false);
       const last = (pr: LinkedPullRequest) => Math.max(pr.checkedAt ?? 0, pr.observedAt ?? 0);
-      const ours = (pr: LinkedPullRequest) => pr.url.toLowerCase() === key && pr.state !== 'MERGED' && (state === 'MERGED' || last(pr) < readAt);
+      const ours = (pr: LinkedPullRequest) => pr.url.toLowerCase() === key && (state === 'MERGED' || (pr.state !== 'MERGED' && last(pr) < readAt));
       if (!list.some(pr => ours(pr) && (pr.state !== state || pr.error || moved(pr)))) {
         // The same answer, read later, still dates it: an older read cannot undo it.
         if (!list.some(pr => ours(pr) && last(pr) < readAt)) return list;

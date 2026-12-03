@@ -162,6 +162,11 @@ test('a watch read begun in the same millisecond as the link\'s last check leave
   harness.core.journal.setSetting(key, [{ ...pr(1), state: 'MERGED', checkedAt: 200 }]);
   for (const at of [200, 300]) await links.observe(threadId, pr(1).url, 'OPEN', undefined, at);
   expect(links.saved(threadId)[0]?.state).toBe('MERGED');
+  // A watch that reads the merge clears an error a failed check left on it.
+  harness.core.journal.setSetting(key, [{ ...pr(1), state: 'MERGED', checkedAt: 200, error: 'GitHub unavailable' }]);
+  await links.observe(threadId, pr(1).url, 'MERGED', undefined, 100);
+  expect(links.saved(threadId)[0]).toMatchObject({ state: 'MERGED' });
+  expect(links.saved(threadId)[0]?.error).toBeUndefined();
 });
 
 test('of two reads of one update, the repository index keeps the one begun later, so a new link takes the newer title', async () => {

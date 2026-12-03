@@ -472,13 +472,17 @@ export class PullRequestWatches {
 
   /**
    * Whatever the kind, only a read begun less than an interval before it is
-   * taken stands in for a read now: with no interval, every watch reads.
+   * taken stands in for a read now: with no interval, every watch reads. A
+   * detail that followed a later fingerprint brings that fingerprint too, so
+   * the same bound holds for it.
    */
   #usable(read: SharedRead, pass: ReadPass, wanted: Wanted): boolean {
+    const fresh = (begun: number) => Date.now() - begun < this.#timing.intervalMs;
     return read.seq > wanted.after && read.startedAt >= (wanted.notBefore ?? Number.NEGATIVE_INFINITY)
-      && Date.now() - read.startedAt < this.#timing.intervalMs
+      && fresh(read.startedAt)
       && (read.pass === pass.id || (read.settled && !read.failed))
-      && (wanted.basis === undefined || (read.basis?.seq ?? 0) >= wanted.basis);
+      && (wanted.basis === undefined || (read.basis !== undefined && read.basis.seq >= wanted.basis
+        && (read.basis.seq === wanted.basis || fresh(read.basis.startedAt))));
   }
 
   /** The detail read, with the check contexts past its first pages when the pull request is open. */

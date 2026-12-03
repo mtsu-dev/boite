@@ -1185,6 +1185,46 @@ test('news waits for a read begun once its burst settled, even when another watc
   } finally { now.mockRestore(); }
 });
 
+test('a watch takes another\'s detail with a later fingerprint only while that fingerprint is less than an interval old', async () => {
+  const { owner, threadId: first, github } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const gates: ReturnType<typeof Promise.withResolvers<void>>[] = [];
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (clock < start + 5_000 && github.calls.at(-1) === 'fingerprint') {
+      const gate = Promise.withResolvers<void>();
+      gates.push(gate);
+      await gate.promise;
+    }
+    return reply;
+  });
+  const held = async (count: number) => { for (let i = 0; i < 200 && gates.length < count; i++) await Bun.sleep(5); };
+  try {
+    // Two first reads answer late: the first watch's, begun at 0 s while the
+    // branch is up to date, and the second's, begun at 1 s once it fell behind.
+    github.mergeState = 'CLEAN';
+    const watchingFirst = owner.call('threads.watchPullRequest', { threadId: first });
+    await held(1);
+    clock = start + 1_000;
+    github.mergeState = 'BEHIND';
+    const watchingSecond = owner.call('threads.watchPullRequest', { threadId: second });
+    await held(2);
+    // The second answers at 59 s and reads its detail then; the first answers at 62 s, caught up.
+    clock = start + 59_000;
+    gates[1]!.resolve();
+    await watchingSecond;
+    clock = start + 62_000;
+    github.mergeState = 'CLEAN';
+    gates[0]!.resolve();
+    await watchingFirst;
+  } finally { now.mockRestore(); }
+  expect(harness!.core.pullRequestWatches.of(first)[0]!.seen?.behind).toBe(false);
+});
+
 test('a first read that answers after its watch was stopped and started again leaves the new watch alone', async () => {
   const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
   const gate = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
