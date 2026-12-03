@@ -83,6 +83,12 @@ export class DraftReservationLedger {
     for (const { path, staged, names, before, after } of [...patches].reverse()) {
       // An import recorded by an earlier build hashed its state without intent-to-add flags.
       const legacy = !before.startsWith('v2:');
+      if (staged === true) {
+        // Undoing the unstaged patch restores the indexed bytes with new file metadata.
+        // Refresh the index's stat cache before git apply --index checks those bytes.
+        const refreshed = await git(['update-index', '-q', '--refresh']);
+        if (refreshed.code !== 0) throw new Error(refreshed.stderr.trim() || 'could not refresh the checkout index');
+      }
       const state = await patchState(cwd, names, git, legacy);
       if (state !== before) {
         if (state !== after) throw new Error(`the files changed after import: ${names.join(', ')}`);

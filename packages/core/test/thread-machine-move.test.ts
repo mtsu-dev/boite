@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deviceAdmitInput } from '@boite/contracts';
@@ -484,6 +484,24 @@ test('discarding an imported worktree removes the transferred changes and preser
   let keepFile = false;
   let preparedPath: string | undefined;
   let preparedStatus = '';
+  let staleIndexStat = false;
+  const run = destination.core.worktrees.git.bind(destination.core.worktrees);
+  destination.core.worktrees.git = async (...args) => {
+    const result = await run(...args);
+    const command = args[2];
+    if (result.code === 0 && command[0] === '-C' && command.includes('--reverse') && command.at(-1)?.endsWith('unstaged.files.patch')) {
+      // Force another timestamp tick without changing the bytes restored by Git.
+      utimesSync(join(command[1]!, 'guide.txt'), 946684800, 946684800);
+      staleIndexStat = true;
+    }
+    return result;
+  };
+  const cleanupWarnings: string[] = [];
+  destination.core.bus.onAny((name, payload) => {
+    if (name === 'core.log' && 'message' in payload && /cleanup|checkout/i.test(String(payload.message))) {
+      cleanupWarnings.push(String(payload.message));
+    }
+  });
   source.core.coordination.request = async (peer, operation, payload) => {
     if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
       preparedPath = worktree();
@@ -498,7 +516,10 @@ test('discarding an imported worktree removes the transferred changes and preser
   expect(preparedStatus).toBe(git(thread.cwd, 'status', '--short'));
   expect(preparedPath).toBeDefined();
   const ledger = new DraftReservationLedger(destination.core);
-  await waitFor(() => !existsSync(preparedPath!) && ledger.list().length === 0, DRAFT_CLEANUP_TIMEOUT_MS);
+  await waitFor(() => !existsSync(preparedPath!) && ledger.list().length === 0, DRAFT_CLEANUP_TIMEOUT_MS).catch(error => {
+    throw new Error(`The destination did not discard the worktree: ${cleanupWarnings.join('\n')}`, { cause: error });
+  });
+  expect(staleIndexStat).toBe(true);
   expect(worktree()).toBeUndefined();
   expect(readFileSync(join(thread.cwd, 'guide.txt'), 'utf8')).toBe('Unstaged guide.\n');
 

@@ -185,7 +185,7 @@ export class PeerDesk {
         else if (envelope.operation === 'setting.changed') result = machineSettingChanged(this.#core, currentPeer, envelope.payload);
         else if ((BOT_OPERATIONS as readonly string[]).includes(envelope.operation)) result = await this.#core.workforce.group.peer(currentPeer, envelope.operation as BotOperation, envelope.payload);
         else if ((TEAM_OPERATIONS as readonly string[]).includes(envelope.operation)) result = await this.#core.teams.peers.answer(currentPeer, envelope.operation as TeamOperation, envelope.payload);
-        else throw invalidParams(member ? 'operation: expected directory, deliver, receipt, search, read, group.sync, group.push, relay.*, thread.start, project.add, delegation.*, setting.*, bot.* or team.*' : 'operation: expected directory, deliver, receipt, search, read, group.sync or group.push');
+        else throw invalidParams(member ? 'operation: expected directory, deliver, receipt, search, read, group.sync, group.push, relay.*, thread.start, thread.move, project.add, delegation.*, setting.*, bot.* or team.*' : 'operation: expected directory, deliver, receipt, search, read, group.sync or group.push');
         // An asynchronous contact lookup must not return data after access was withdrawn.
         policedRoutes(this.#core, currentPeer, envelope.operation);
       } catch (reason) {
