@@ -1961,6 +1961,31 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(reach.mock.calls.flatMap(([addresses]) => addresses)).toContain('http://10.0.0.7:1/group/relay/b');
   }));
 
+  it('takes the own address of a member its new group lists there though the group it left marked it', () => race(async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 3, group: 'old' }, 'member old b': { at: Date.now(), epoch: 3 } }));
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { workspace: ws, added } = workspace([c]);
+    const { reach } = racing({ direct: [50, DIRECT], relay: [null, null] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(added.map((entry) => entry.endpoint.url)).toEqual([DIRECT]);
+  }));
+
+  it('falls back on its own address the group it left marked once a relay of its new group failed', () => race(async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 3, group: 'old' }, 'member old b': { at: Date.now(), epoch: 3 } }));
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { stub, workspace: ws } = workspace([c]);
+    let fail!: (ok: boolean) => void;
+    stub.add.mockImplementation((endpoint: Endpoint) => (endpoint.url === through ? new Promise<boolean>((resolve) => { fail = resolve; }) : Promise.resolve(true)));
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, through] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1520);
+    fail(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storeOf(c).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+  }));
+
   it('asks the ticket of its own address of another member once the one that vouched left the group, still connected', () => race(async () => {
     const through = 'http://10.0.0.7:1/group/relay/b';
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });

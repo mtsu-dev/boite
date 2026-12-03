@@ -284,9 +284,10 @@ export async function resolveEndpoint(
   const before = readStoredEndpoint();
   const linked = takeFromQuery();
   if (linked && (await followLink(linked, approve))) return linked;
-  // A key the group brought over plain HTTP that another window stored while the owner answered the link was vetted by nobody.
+  // A key the group brought over plain HTTP that another window stored while the owner answered the link was vetted by nobody:
+  // the window opens on the core the start read.
   const read = readStoredEndpoint();
-  const stored = linked !== null && read?.coreId !== undefined && read.url.startsWith('http://') && (read.url !== before?.url || read.token !== before.token) ? null : read;
+  const stored = linked !== null && read?.coreId !== undefined && read.url.startsWith('http://') && (read.url !== before?.url || read.token !== before.token) ? before : read;
 
   if (insideTauri()) {
     if (stored?.paired && !preferLocal) return stored;

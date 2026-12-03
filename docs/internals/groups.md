@@ -675,9 +675,10 @@ drop recorded through a member is the member mark, which names its group: a
 route's own mark holds that route alone, so one written in a group the member
 left says nothing of its admission in another. The mark at one of the
 machine's own addresses names the group that dropped it there too, and keeps
-that group's relays closed to the admission dropped. Another group counts its
-admissions apart, starting over at the same address: that mark neither closes
-its relays nor keeps the key they brought, and a drop that group records there
+that group's routes closed to the admission dropped, the address itself and the
+relays. Another group counts its admissions apart, starting over at the same
+address: that mark neither closes its routes nor keeps the key they brought,
+and a drop that group records there
 replaces it rather than rising to its admission. A mark written with no group
 known holds for every group. A
 mark at one of the machine's addresses, as any hand-paired machine of the group
@@ -697,7 +698,10 @@ the window elsewhere; a key of another machine renewed during the start is
 vetted before it is connected;
 a refused key that another window replaced meanwhile leaves the replacement
 where it is. A link the owner refuses falls back on the stored core only when
-that is the core the start read, or a key no vetting holds back. A key saved
+that is the core the start read, or a key no vetting holds back; otherwise on
+the core the start read. A key the window opened on whose entry went during the
+start is written back under its own admission, not that of another key the
+start read at the same address. A key saved
 without its group, reached through a member, is vetted against the roster of
 that member, and a mark of the member itself at that admission holds it back too,
 even when no roster answers; a key held back that way is let go, so a link naming

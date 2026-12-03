@@ -139,6 +139,8 @@ describe('resolveEndpoint', () => {
     });
 
     expect(endpoint?.token).not.toBe('dropped');
+    // It opens on the core the start read, not on the page's origin.
+    expect(endpoint).toEqual({ url: 'https://my-core.example', token: 'session-key', paired: true });
   });
 
   test('with nobody to ask, a link to an unknown core is refused', async () => {

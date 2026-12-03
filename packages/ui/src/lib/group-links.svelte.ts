@@ -200,7 +200,7 @@ export class GroupLinks {
       if (group === null) continue;
       if ((relay !== null && store.endpointUrl === relay.member) || group.cores.some((listed) => listed.coreId === coreId && coreId !== group.self)) groups.add(group.id);
     }
-    const refused = isDropped(machine.id, machine.epoch) || [...groups].some((groupId) => {
+    const refused = isDropped(machine.id, machine.epoch, machine.groupId) || [...groups].some((groupId) => {
       if (isMemberDropped(groupId, coreId, machine.epoch)) return true;
       const anchors = this.#anchors(groupId);
       if (anchors.length === 0) return false;
@@ -314,7 +314,7 @@ export class GroupLinks {
     // By its address or by what it is: the machine may be held here under another address than the one that was marked.
     for (const machine of [...this.workspace.machines]) {
       if (machine.coreId === undefined) continue;
-      if (!isDropped(machine.id, machine.epoch) && !isMemberDropped(machine.groupId, machine.coreId, machine.epoch)) continue;
+      if (!isDropped(machine.id, machine.epoch, machine.groupId) && !isMemberDropped(machine.groupId, machine.coreId, machine.epoch)) continue;
       // Under a mark that outlived its hold it goes all the same, but marks no address anew: that would hide the machine, should the group list it, for one more hold.
       await this.#drop(machine, machine.groupId === undefined || !this.#outlived(memberDroppedAt(machine.groupId, machine.coreId)));
     }
@@ -357,7 +357,7 @@ export class GroupLinks {
         }
         // An address the group dropped that machine at is not dialled on the word of a member still listing
         // the admission that was dropped: a later admission, the machine having come back, opens it again, as does that hold.
-        const addresses = this.#agreed(core.coreId, group.id, anchors).filter((address) => this.#open(address, core.epoch));
+        const addresses = this.#agreed(core.coreId, group.id, anchors).filter((address) => this.#open(address, core.epoch, group.id));
         // Held through a member, or anywhere else but an address still open, for an admission dropped at one of the addresses
         // any roster of the group lists it at: it goes, its key was for that admission. One a later admission let in stays.
         const listing = anchors.filter((machine) => machine.store.group?.id === group.id);
@@ -469,7 +469,7 @@ export class GroupLinks {
     const admit = (): boolean => {
       const groupId = via.store.group?.id;
       // Check both the roster's admission and the saved key's admission before sending. A group key with no epoch is refused by any mark.
-      const marked = (epoch?: number): boolean => isDropped(machine.id, epoch) || isMemberDropped(groupId, core.coreId, epoch);
+      const marked = (epoch?: number): boolean => isDropped(machine.id, epoch, groupId) || isMemberDropped(groupId, core.coreId, epoch);
       if (groupId === undefined || !this.workspace.machines.includes(machine) || machine.id !== machine.store.endpointUrl
         || marked(core.epoch) || machine.coreId !== undefined && marked(machine.epoch) || this.#superseded(machine)) return false;
       // Nobody of that group answering for now: the routes its last pass heard (`#routes`) hold until one answers again.
@@ -682,7 +682,7 @@ export class GroupLinks {
     const anchors = this.#anchors(groupId), last = this.#routes.get(coreId);
     const routes = spent && anchors.length === 0 && last?.groupId === groupId ? last.urls : relayed ? this.#relays(coreId, groupId, anchors) : this.#allowed(coreId, groupId);
     if (!routes.includes(url)) return false;
-    if (isDropped(url, epoch) && !this.#outlived(droppedAt(url))) return false;
+    if (isDropped(url, epoch, groupId) && !this.#outlived(droppedAt(url))) return false;
     return !isMemberDropped(groupId, coreId, epoch) || this.#outlived(memberDroppedAt(groupId, coreId));
   }
 
@@ -844,7 +844,7 @@ export class GroupLinks {
       // Refused there on a second look (`moved`), a relay leaves its own addresses running while the group lists the member at an admission still open there.
       const took = await take(route.url, route.relayed ? route.url : null), group = issuerOf().store.group, listed = group?.cores.find((entry) => entry.coreId === coreId);
       const stands = group != null && listed !== undefined && !this.#memberMarked(group.id, coreId, listed.epoch)
-        && this.#allowed(coreId, group.id).some((address) => addresses.includes(address) && this.#open(address, listed.epoch));
+        && this.#allowed(coreId, group.id).some((address) => addresses.includes(address) && this.#open(address, listed.epoch, group.id));
       if (took && (settled || route.direct === undefined || !stands)) return;
       // The member that carried the probe could not take the client there: its own addresses, should one answer, get their turn.
       const direct = route.direct === undefined ? null : await route.direct;

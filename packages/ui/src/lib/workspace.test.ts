@@ -713,6 +713,24 @@ test('the stored core paired by hand stays when the group\'s key another window 
   expect(opened).toEqual(['own']);
 });
 
+test('an entry that went during the start comes back under the admission of the key the window opened on', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  // The list has the key of the machine's second admission where this window opens on the first's.
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'later', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+  endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'earlier', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+  vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    a.endpointUrl = endpoints.readStoredEndpoint()?.url ?? null;
+    // Another window let go of the entry meanwhile.
+    endpoints.removeEnvironment('http://10.0.0.8:1');
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect(endpoints.readEnvironments().find((env) => env.url === 'http://10.0.0.8:1')).toMatchObject({ token: 'earlier', epoch: 1 });
+});
+
 test('a machine the group brings again under a later admission is held under that admission', async () => {
   const { w } = await setup();
   const pc = 'f'.repeat(64);

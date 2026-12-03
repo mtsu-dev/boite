@@ -305,7 +305,9 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   if (!store.localCore && primaryEndpoint?.url === store.endpointUrl && opens(primaryEndpoint) && !superseded) {
     // An entry that went during the boot comes back as what it was: a machine the group brought is not made
     // the owner's by being written again. One still there says what it is itself, a pairing by hand included.
-    const was = readEnvironments().some((e) => e.url === primaryEndpoint.url) ? undefined : saved.find((e) => e.url === primaryEndpoint.url);
+    // The start may have read two keys there, the list's and the one the window opened on: the admission is that key's.
+    const was = readEnvironments().some((e) => e.url === primaryEndpoint.url) ? undefined
+      : saved.find((e) => e.url === primaryEndpoint.url && e.token === primaryEndpoint.token) ?? saved.find((e) => e.url === primaryEndpoint.url);
     upsertEnvironment({
       ...primaryEndpoint, paired: primaryEndpoint.paired ?? false, label: workspace.machines[0]!.label,
       ...(typedName(workspace.machines[0]!, readEnvironments().find((e) => e.url === primaryEndpoint.url) ?? was) ? { named: true as const } : {}),
