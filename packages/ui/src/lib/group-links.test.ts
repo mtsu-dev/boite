@@ -1933,8 +1933,28 @@ describe('a member whose own addresses are slow to answer', () => {
 
   it('dials a member of its new group through its relays though the group it left marked its own address', () => race(async () => {
     // b, reached at its own address, was dropped from the old group; it joined c's group since, at the same address and its first admission there.
-    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 }, 'member old b': { at: Date.now(), epoch: 1 } }));
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1, group: 'old' }, 'member old b': { at: Date.now(), epoch: 1 } }));
     const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { reach } = racing({ direct: [null, null], relay: [null, null] });
+    await new GroupLinks(workspace([c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(reach.mock.calls.flatMap(([addresses]) => addresses)).toContain('http://10.0.0.7:1/group/relay/b');
+  }));
+
+  it('at start, keeps the key of a member reached through a member of its new group though the group it left marked its own address', async () => {
+    const pc = 'f'.repeat(64);
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1, group: 'old' }, [`member old ${pc}`]: { at: Date.now(), epoch: 1 } }));
+    const anchor: Endpoint = { url: 'http://10.0.0.1:1', token: 'a-key' };
+    const relayed = { url: groupRelayUrl(anchor.url, pc), label: 'PC', token: 'key', paired: true, coreId: pc, groupId: 'grp', epoch: 1 };
+    const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
+    const links = new GroupLinks(ws, { secure: () => false, ask: async () => group('a', [members[0]!, core(pc, [DIRECT], 1)]) });
+    expect(await links.vet([relayed], [anchor])).toEqual([relayed]);
+  });
+
+  it('dials a member its group let in again through its relays though the group it left marked its own address at a later admission', () => race(async () => {
+    // b was dropped from the old group at its third admission there, reached at its own address; its new group dropped its first and let in its second.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 3, group: 'old' }, 'member old b': { at: Date.now(), epoch: 3 }, 'member grp b': { at: Date.now(), epoch: 1 } }));
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 2)]) });
     const { reach } = racing({ direct: [null, null], relay: [null, null] });
     await new GroupLinks(workspace([c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
     await vi.advanceTimersByTimeAsync(1300);

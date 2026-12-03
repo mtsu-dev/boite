@@ -13,6 +13,7 @@ import {
   keepDropped,
   rememberSession,
   removeBrought,
+  setDropped,
   removeEnvironment,
   resolveEndpoint,
   storeEndpoint,
@@ -353,6 +354,17 @@ describe('environments', () => {
     expect(await resolveEndpoint(false, approve)).toMatchObject({ url: 'https://hand.example', grant: 'g' });
     expect(asked).toEqual([url, url]);
     at('/');
+  });
+
+  test('an address mark is of the group that dropped the machine there: another group\'s admissions neither meet it nor raise it', () => {
+    setDropped('http://10.0.0.8:9000', 3, 'a');
+    expect([isDropped('http://10.0.0.8:9000', 1, 'a'), isDropped('http://10.0.0.8:9000', 1, 'b'), isDropped('http://10.0.0.8:9000', 1)]).toEqual([true, false, true]);
+    // The next group restarts its admissions: its drop of the first one there ends at that one, not at the other group's third.
+    setDropped('http://10.0.0.8:9000', 1, 'b');
+    expect([isDropped('http://10.0.0.8:9000', 1, 'b'), isDropped('http://10.0.0.8:9000', 2, 'b')]).toEqual([true, false]);
+    // A mark written with no group known holds for every group.
+    setDropped('http://10.0.0.9:9000', 1);
+    expect(isDropped('http://10.0.0.9:9000', 1, 'b')).toBe(true);
   });
 
   test('the group\'s mark stays with the core the window opens on, and that core goes with its machine whatever key it holds', () => {

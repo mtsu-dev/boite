@@ -269,7 +269,7 @@ export function removeBrought(url: string, machine: { coreId: string; groupId?: 
   if (dropped === undefined) return removeEnvironment(url, (saved ?? stored)?.token);
   // The address is marked first: a key another window left for that machine, in the list or as the core
   // it opens on, is not read again either.
-  setDropped(url, dropped);
+  setDropped(url, dropped, groupId);
   void threadSnapshots()?.purgeUrl(withoutTrailingSlashes(url));
   if (rawStoredUrl() === withoutTrailingSlashes(url)) clearStoredEndpoint();
   return readEnvironments();

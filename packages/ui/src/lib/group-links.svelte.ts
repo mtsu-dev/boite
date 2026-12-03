@@ -2,7 +2,7 @@ import { groupRelayUrl, parseGroupRelayUrl, withoutTrailingSlashes, type Group, 
 import { WsClient, type SocketFactory } from './client';
 import { browserSocket } from './ws-client-utils';
 import { askGroup, FAST_PROBE_MS, firstReachable, firstRoute, gainsRoute, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
-import { clearMemberDropped, DROPPED_HOLD_MS, droppedAt, droppedElsewhere, isDropped, isMemberDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
+import { clearMemberDropped, DROPPED_HOLD_MS, droppedAt, isDropped, isMemberDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
 import { watchGroupSignals } from './group-signals.svelte';
 import type { Machine, Workspace } from './workspace.svelte';
@@ -124,7 +124,7 @@ export class GroupLinks {
       const stands = voices.length === 0 ? !this.#memberMarked(entry.groupId, entry.coreId, entry.epoch ?? 0) : voices.every((voice) => {
         const core = voice.cores.find((listed) => listed.coreId === entry.coreId);
         return core !== undefined && (relayed
-          ? core.addresses.every((address) => this.#open(address, entry.epoch ?? 0))
+          ? core.addresses.every((address) => this.#open(address, entry.epoch ?? 0, voice.id))
             && !this.#memberMarked(voice.id, core.coreId, entry.epoch ?? 0)
           : usableAddresses(core.addresses, this.#secure()).includes(entry.url));
       });
@@ -509,9 +509,9 @@ export class GroupLinks {
     return at !== undefined && this.#now() - at >= DROPPED_HOLD_MS;
   }
 
-  /** Whether this address may be dialled for that admission: unmarked, or its mark ended now for having stood its hold. */
-  #open(address: string, epoch: number): boolean {
-    if (!isDropped(address, epoch)) return true;
+  /** Whether this address may be dialled for that admission, of `groupId` if given: unmarked, or its mark ended now for having stood its hold. */
+  #open(address: string, epoch: number, groupId?: string): boolean {
+    if (!isDropped(address, epoch, groupId)) return true;
     if (!this.#outlived(droppedAt(address))) return false;
     setDropped(address, null);
     return true;
@@ -561,10 +561,10 @@ export class GroupLinks {
 
   /**
    * Whether another window recorded the group dropping admission `epoch` of the member listed as `listed` at one of the addresses listed with
-   * it, unless only another group's drop marked it: that group's admissions are not this one's. A route's own mark holds that route alone.
+   * it by this group, or by one not known: another group's admissions are not this one's. A route's own mark holds that route alone.
    */
   #marked(listed: GroupCore, groupId: string, epoch = listed.epoch): boolean {
-    return !droppedElsewhere(groupId, listed.coreId) && listed.addresses.some((address) => !this.#open(address, epoch));
+    return listed.addresses.some((address) => !this.#open(address, epoch, groupId));
   }
 
   /** Whether this machine lists the member at an admission dropped at one of its addresses, or for the member itself: a carrier that has not caught up. */
