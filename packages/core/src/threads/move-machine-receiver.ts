@@ -1,4 +1,5 @@
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import type { CoordinationPeer, MoveNotice, Project, ThreadLink, ThreadSummary } from '@boite/contracts';
 import { integer, object, oneOf, text } from '../agents/validation.ts';
 import { gitRemoteOf } from '../contacts/git-remote.ts';
@@ -18,6 +19,7 @@ import { checkStoredSpeed } from './selection.ts';
 
 const LEASE_MS = 120_000;
 const MAX_PENDING = 8;
+const CHECKOUT_TIMEOUT_MS = 4_000;
 const RECEIPT = 'thread-machine-receipt:';
 const TARGET_SEARCH = 'thread-machine-move';
 
@@ -40,6 +42,7 @@ interface Prepared {
   ownership?: DraftOwnership;
   project: Project;
   thread: ThreadSummary;
+  directory: BigIntStats;
   offer: MoveOffer;
   machine: string;
 }
@@ -190,7 +193,8 @@ export class ThreadMoveReceiver {
         { projectId: project.id, title: offer.from.title, ...route, cwd: moved?.cwd ?? project.path },
         { id, branch: moved?.placed.branch ?? null }, false,
       );
-      incoming.prepared = { project, ownership, thread: { ...thread, titleSource: 'user', sessionGeneration: 1 }, offer, machine: peer.name };
+      const directory = statSync(thread.cwd, { bigint: true });
+      incoming.prepared = { project, ownership, thread: { ...thread, titleSource: 'user', sessionGeneration: 1 }, directory, offer, machine: peer.name };
       incoming.changedAt = Date.now();
       return { thread: this.#link(incoming.prepared) };
     } catch (error) {
@@ -224,12 +228,39 @@ export class ThreadMoveReceiver {
     return { threadId: prepared.thread.id, title: prepared.thread.title, projectId: prepared.project.id, project: prepared.project.name };
   }
 
-  #activate(peer: CoordinationPeer, key: string): MoveActivation {
+  async #checkoutMatches({ thread, ownership, offer }: Prepared): Promise<boolean> {
+    if (!ownership || !offer.workspace) return true;
+    const git = (args: string[]) => this.core.worktrees.git(thread.id, thread.cwd, args, CHECKOUT_TIMEOUT_MS);
+    const [branch, checkout] = await Promise.all([
+      git(['symbolic-ref', '-q', 'HEAD']),
+      git(['rev-parse', '--show-toplevel', 'HEAD^{commit}']),
+    ]);
+    const output = checkout.stdout.trimEnd().replace(/\r\n/g, '\n');
+    const end = output.lastIndexOf('\n');
+    return branch.code === 0 && checkout.code === 0
+      && branch.stdout.trim() === `refs/heads/${thread.branch}`
+      && output.slice(end + 1) === offer.workspace.head
+      && realpathSync(output.slice(0, end)) === realpathSync(ownership.path);
+  }
+
+  async #activate(peer: CoordinationPeer, key: string): Promise<MoveActivation> {
     const prepared = this.#uploads.get(key)?.prepared;
     if (!prepared) return this.#reject(key, 'The prepared move expired or the destination restarted. Try moving the thread again.');
-    const { thread, project, offer } = prepared;
+    const { thread, project, offer, directory } = prepared;
     try { this.#checkProject(peer, project); }
     catch (error) { return this.#reject(key, messageOf(error)); }
+    const checkoutMatches = await this.#checkoutMatches(prepared).catch(() => false);
+    // A concurrent activation or discard may have decided while Git was running.
+    const decided = this.core.journal.getSetting(key) as MoveActivation | undefined;
+    if (decided) return decided;
+    if (this.#uploads.get(key)?.prepared !== prepared) return this.#reject(key, 'The prepared move expired. Try moving the thread again.');
+    try {
+      this.#checkProject(peer, project);
+      const current = statSync(thread.cwd, { bigint: true, throwIfNoEntry: false });
+      if (!checkoutMatches || !current?.isDirectory() || (directory.ino !== 0n && (current.ino !== directory.ino || current.dev !== directory.dev))) {
+        return this.#reject(key, 'The destination checkout changed during the move');
+      }
+    } catch (error) { return this.#reject(key, messageOf(error)); }
     const receipt = { thread: this.#link(prepared) };
     const notice: MoveNotice = {
       from: { projectId: offer.from.projectId, name: offer.from.project, cwd: '' },

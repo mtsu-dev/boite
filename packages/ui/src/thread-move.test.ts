@@ -392,6 +392,10 @@ test('a move to Builder leaves the source read-only and opens the new conversati
   expect(document.querySelector('[aria-label="Message Echo"]')).toBeNull();
   const move = store.openThread?.machineMove;
   if (move?.status !== 'moved') throw Error('missing destination thread');
+  await store.client!.call('threads.archive', { threadId: 't-trace' });
+  await workspace.select(store, 't-trace');
+  await waitFor(() => store.openThread?.archived === true);
+  expect(document.querySelector(`${receipt} button`)?.textContent?.trim()).toBe('Open thread');
   // Builder already has a fixture with the old ID. The receipt opens the new one.
   expect(builder.threads.some(thread => thread.id === 't-trace')).toBe(true);
   query<HTMLButtonElement>(`${receipt} button`).click();
@@ -428,4 +432,13 @@ test('a move to Builder leaves the source read-only and opens the new conversati
   await waitFor(() => document.querySelector(receipt) !== null);
   expect(store.error).toBeNull();
   expect(builder.threads.filter(thread => thread.title === store.openThread?.title)).toHaveLength(2);
+  builder.connection = 'closed';
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((method, params) => {
+    if (method === 'collaboration.directory') return Promise.resolve({ agents: [] }) as never;
+    return call(method, params);
+  });
+  query<HTMLButtonElement>(`${receipt} button`).click();
+  await waitFor(() => store.error !== null);
+  expect(store.error).toBe('Connect to this machine in Settings to open its thread.');
 });

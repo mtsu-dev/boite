@@ -51,19 +51,29 @@ export const ROUTE = '/agent-messages';
 /** How long a peer has to answer one request. */
 export const REQUEST_MS = 5000;
 /**
- * A thread move's `find` inspects every project of the destination and its
- * `prepare` checks out and patches a worktree: both may take more than
- * `REQUEST_MS` on a large repository. They get longer, still bounded below
- * the 60 s a core keeps an idle HTTP connection open (`server.ts`).
+ * A thread move's `prepare` checks out and patches a worktree, and the `find`
+ * of a move under way inspects every project of the destination: both may
+ * take more than `REQUEST_MS` on a large repository. They get longer, still
+ * bounded below the 60 s a core keeps an idle HTTP connection open
+ * (`server.ts`). The machine picker's `find` keeps `REQUEST_MS`: a slow
+ * machine is left out of the list rather than holding it. Only the move
+ * knows which `find` is its own, so it asks for the longer one
+ * (`RequestOptions.ms`); a move without Git sends no candidate commits.
  */
 export const THREAD_MOVE_WORK_MS = 50_000;
 
-/** The deadline of one request: `REQUEST_MS`, except for the move phases that do real work on the peer. */
+/** The deadline of one request: `REQUEST_MS`, except for a move's `prepare`. */
 export function deadlineOf(operation: Operation, payload: unknown): number {
   if (operation !== 'thread.move') return REQUEST_MS;
-  const phase = (payload as { phase?: unknown } | null)?.phase;
-  return phase === 'find' || phase === 'prepare' ? THREAD_MOVE_WORK_MS : REQUEST_MS;
+  return (payload as { phase?: unknown } | null)?.phase === 'prepare' ? THREAD_MOVE_WORK_MS : REQUEST_MS;
 }
+
+/**
+ * `ms`: how long the peer has to answer, `deadlineOf` when absent. `signal`:
+ * the caller gave up, so every address and the owner app's relay stop
+ * waiting, and none is asked after it.
+ */
+export type RequestOptions = { ms?: number; signal?: AbortSignal };
 
 /** The peer signed a refusal: asking again would get the same one. */
 export class PeerRefusal extends Error {}
@@ -177,10 +187,12 @@ export async function firstAnswer<T>(routes: readonly string[], send: (url: stri
 /**
  * One signed request to one address of a peer, sealed when `sealing` says the body is. `funnel`: the address may be
  * a contact's Funnel name, asked of its zone when the system's resolver does not know it yet (`contacts/public-dns.ts`).
- * `ms`: how long the peer has to answer (`deadlineOf`).
+ * `ms`: how long the peer has to answer (`deadlineOf`); `signal`: the caller gave up. A Funnel name
+ * is a contact's, never a member's, so `thread.move` never takes that path; it is checked before sending only.
  */
-export async function post(url: string, from: string, publicKey: string, body: string, signature: string, nonce: string, sealing: Sealing | null = null, funnel = false, ms = REQUEST_MS): Promise<Answer> {
-  const send = funnel ? funnelFetch : (target: string, init: RequestInit, ms: number) => fetch(target, { ...init, signal: AbortSignal.timeout(ms) });
+export async function post(url: string, from: string, publicKey: string, body: string, signature: string, nonce: string, sealing: Sealing | null = null, funnel = false, ms = REQUEST_MS, signal?: AbortSignal): Promise<Answer> {
+  signal?.throwIfAborted();
+  const send = funnel ? funnelFetch : (target: string, init: RequestInit, ms: number) => fetch(target, { ...init, signal: signal ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : AbortSignal.timeout(ms) });
   const response = await send(`${url}${ROUTE}`, {
     method: 'POST',
     redirect: 'error',

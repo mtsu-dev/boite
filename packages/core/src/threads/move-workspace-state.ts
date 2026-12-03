@@ -1,19 +1,98 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, readFile, readlink, realpath } from 'node:fs/promises';
+import { lstat, open, readFile, readlink, realpath, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { CheckoutGit } from '../checkout-recovery.ts';
 import { refused } from '../errors.ts';
 
+/**
+ * How a move patch is applied: `true` to the index and files, `false` to the files,
+ * `'intent'` to the index as intent-to-add entries, `'raw'` as files with the source's exact bytes.
+ */
+export type PatchApply = boolean | 'intent' | 'raw';
+
 export interface ImportedPatch {
   path: string;
-  staged: boolean;
+  staged: PatchApply;
   names: string[];
   before: string;
   after?: string;
 }
 
-export const applyArgs = (staged: boolean) => ['apply', '--whitespace=nowarn', ...(staged ? ['--index'] : [])];
+// Untracked files are written without the destination's line-ending or filter attributes.
+// `attr.tree` (Git 2.43+) reads none from the empty tree once that object exists, but Git 2.47
+// crashes when it also reads a worktree file, so only the forward apply, which creates every
+// file, gets it. Older Git, SHA-256 repositories or .git/info/attributes can still convert,
+// which `rawMismatch` reports after the apply.
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+export const RAW_CREATE = ['-c', `attr.tree=${EMPTY_TREE}`];
+const RAW = ['-c', 'core.autocrlf=false', '-c', 'core.attributesFile='];
+
+// `git apply --intent-to-add` drops the rest of the index (Git 2.47): intent-to-add entries are
+// added with `git add -N` and removed by reversing an index-only patch.
+export const applyArgs = (staged: PatchApply) => [
+  ...(staged === 'raw' ? RAW : []), 'apply', '--whitespace=nowarn',
+  ...(staged === true ? ['--index'] : staged === 'intent' ? ['--cached'] : []),
+];
+
+/**
+ * The intent-to-add entries behind an unstaged patch, as `git diff --cached --ita-visible-in-index`
+ * shows them. An unstaged diff only shows such entries as new files; a new file right after the
+ * deletion of the same path is a type change.
+ */
+export function intentPatch(patch: Buffer): Buffer {
+  const sections = patch.toString('latin1').split(/^(?=diff --git )/m);
+  const intent: string[] = [];
+  for (const [index, section] of sections.entries()) {
+    const [header = '', mode = '', blob = ''] = section.split('\n', 3);
+    const previous = sections[index - 1]?.split('\n', 2);
+    if (!header.startsWith('diff --git ') || !/^new file mode \d{6}$/.test(mode)
+      || (previous?.[0] === header && previous[1]!.startsWith('deleted file mode '))) continue;
+    const id = /^index 0+\.\.([a-f0-9]{40}|[a-f0-9]{64})$/.exec(blob)?.[1];
+    if (!id) throw refused('A move patch must name the full blob of each new file');
+    intent.push(`${header}\n${mode}\nindex ${'0'.repeat(id.length)}..${id.length === 40 ? EMPTY_BLOB_SHA1 : EMPTY_BLOB_SHA256}\n`);
+  }
+  return Buffer.from(intent.join(''), 'latin1');
+}
+
+const EMPTY_BLOB_SHA1 = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
+const EMPTY_BLOB_SHA256 = '473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813';
+
+async function inside(root: string, name: string): Promise<string> {
+  const path = resolve(root, name);
+  const parent = relative(root, await realpath(dirname(path)));
+  if (isAbsolute(parent) || parent === '..' || parent.startsWith(`..${sep}`)) throw refused(`Move patch path leaves its checkout: ${name}`);
+  return path;
+}
+
+/** The first file whose bytes differ from the blob a patch gave it, from `ls-files --stage -z`. */
+export async function rawMismatch(checkout: string, staged: string): Promise<string | null> {
+  const root = await realpath(checkout);
+  for (const entry of staged.split('\0').filter(Boolean)) {
+    const match = /^(\d{6}) ([a-f0-9]{40}|[a-f0-9]{64}) 0\t([\s\S]+)$/.exec(entry);
+    if (!match) throw refused('Cannot read the untracked files of a move patch');
+    const [, , id, name] = match;
+    const path = await inside(root, name!).catch(error => { if (!missing(error)) throw error; return null; });
+    const info = path && await lstat(path).catch(error => { if (!missing(error)) throw error; return null; });
+    if (!path || !info || (!info.isFile() && !info.isSymbolicLink())) return name!;
+    const bytes = info.isSymbolicLink() ? await readlink(path, { encoding: 'buffer' }) : await readFile(path);
+    const blob = createHash(id!.length === 40 ? 'sha1' : 'sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    if (blob !== id) return name!;
+  }
+  return null;
+}
+
+/**
+ * Remove the files a patch just created. A reverse apply would read them back through the
+ * same attributes that changed them, and the rollback finds the state before the patch.
+ */
+export async function removeCreated(checkout: string, names: string[]): Promise<void> {
+  const root = await realpath(checkout);
+  for (const name of names) {
+    const path = await inside(root, name).catch(error => { if (!missing(error)) throw error; return null; });
+    if (path) await rm(path, { force: true });
+  }
+}
 
 export async function changedNames(path: string, git: CheckoutGit): Promise<string[]> {
   const patch = await readFile(path, 'utf8');

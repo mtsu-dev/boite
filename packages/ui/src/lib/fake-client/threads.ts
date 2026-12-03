@@ -559,13 +559,13 @@ export function threadMethods(ctx: FakeContext) {
       if (params.archived !== false && params.onlyIfIdle === true) assertIdleFamily(ctx, thread.id, true);
       if (params.archived === false && removing.has(thread.id)) throw refusal('threadId: this conversation is being deleted', { threadId: thread.id, field: 'threadId', expected: 'a conversation not being deleted' });
       if (params.archived === false) dismissMergedPr(ctx, thread.id);
+      else if (['waiting', 'proposed', 'failed'].includes(thread.machineMove?.status ?? '')) thread.machineMove = null;
       const was = thread.archived;
       thread.archived = params.archived ?? true;
       thread.doneAt = thread.archived && params.onlyIfIdle === true ? thread.doneAt ?? Date.now() : null;
       thread.archivedAt = thread.archived ? (was ? thread.archivedAt ?? null : Date.now()) : null;
       if (thread.archived) {
         delete thread.archiveReason;
-        // As the core: archive and Mark done end the thread's pull request watches.
         thread.pullRequestWatches = [];
         cancelFamilySideQuestions(ctx, thread.id);
         // As the core: a conversation put away stops its runs, a paused one included.

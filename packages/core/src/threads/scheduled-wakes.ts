@@ -71,7 +71,7 @@ export class ScheduledWakes {
     let changed = false;
     for (const [threadId, entry] of Object.entries(record)) {
       const thread = this.#core.journal.getThread(threadId);
-      if (thread === null || thread.archived) {
+      if (thread === null || thread.archived || this.threads.machineMoves.state(threadId)?.status === 'moved') {
         delete record[threadId];
         changed = true;
         continue;

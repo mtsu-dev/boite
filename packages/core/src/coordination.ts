@@ -7,12 +7,12 @@ import { checkRemoteContact } from './coordination-lookup.ts';
 import { coordinationScope, type CoordinationScope } from './coordination-scope.ts';
 import { CoordinationLookups } from './coordination-directory.ts';
 import { PeerDesk } from './coordination-peer.ts';
-import { askContact, CoordinationBridge } from './coordination-bridge.ts';
+import { askContact, askMember, CoordinationBridge } from './coordination-bridge.ts';
 import { dropGroupRead, policedRoutes, policyAllowsLetter } from './coordination-group.ts';
 import { address, coordinationGuide, coordinationUrl, LETTER_TTL_MS, RESIDENT_LETTER_TTL_MS, same, text, SWEEP_PROBES } from './coordination-letter.ts';
 import { withProjects, withRelations } from './coordination-relation.ts';
 import { pauseInterruptedCoordination, replaceAutoPause, wakesAfterRestart, wakesOnNewLetter, type AutoPauseReason } from './coordination-recovery.ts';
-import { deadlineOf, firstAnswer, PeerBusy, PeerGone, PeerRefusal, post, settle, type Answer, type Envelope, type Operation } from './coordination-wire.ts';
+import { deadlineOf, PeerGone, PeerRefusal, post, settle, type Answer, type Envelope, type Operation, type RequestOptions } from './coordination-wire.ts';
 import { checkTailnetName } from './contacts/invite.ts';
 import { outgoingContact, incomingContact } from './contacts/human-letters.ts';
 import {contactMailGate, protectLetters} from './contacts/letter-scopes.ts';
@@ -815,17 +815,18 @@ export class Coordination {
       }
   }
 
-  /** One signed request to a member of this core's group. */
-  request(peer: CoordinationPeer, operation: Operation, payload: unknown): Promise<unknown> { return this.exchange(peer, operation, payload); }
+  /** One signed request to a member of this core's group; `options`: its deadline and the caller's signal (`RequestOptions`). */
+  request(peer: CoordinationPeer, operation: Operation, payload: unknown, options?: RequestOptions): Promise<unknown> { return this.exchange(peer, operation, payload, options); }
 
   /**
    * A member of a group answers on several addresses and this core cannot know
    * which one reaches it today: the one that answered last is asked first, the
    * others when it fails or stays silent, and the first verified reply counts
    * (`firstAnswer`). When none answers, the owner's app relays, if it holds
-   * both machines.
+   * both machines (`askMember`). Once `signal` aborts, no route is asked after it.
    */
-  private async exchange(peer: CoordinationPeer, operation: Operation, payload: unknown): Promise<unknown> {
+  private async exchange(peer: CoordinationPeer, operation: Operation, payload: unknown, { ms = deadlineOf(operation, payload), signal }: RequestOptions = {}): Promise<unknown> {
+    signal?.throwIfAborted();
     this.#identityKey();
     const routes = policedRoutes(this.#core, peer, operation);
     // A contact another member of the group holds is asked through that member.
@@ -839,8 +840,8 @@ export class Coordination {
     // A contact this core hosts is reached only down the link its core keeps open.
     const contact = routes === null && this.#core.contacts.has(peer.coreId);
     if (contact && !this.#core.contacts.linked(peer.coreId)) throw unavailable(`${peer.name} is not linked right now; its core dials this one again by itself`);
-    const ms = deadlineOf(operation, payload);
     const once = async (url: string | null): Promise<Answer> => {
+      signal?.throwIfAborted();
       policedRoutes(this.#core, peer, operation);
       const nonce = randomUUID();
       const body = JSON.stringify({ from: this.#coreId, to: peer.coreId, at: this.clocks.now(peer.coreId), nonce, operation, payload } satisfies Envelope);
@@ -856,32 +857,15 @@ export class Coordination {
         // A contact's name is checked again at each request: its DNS answer may have left the tailnet since the join.
         if (contact) await checkTailnetName(url, 'contact.url');
         policedRoutes(this.#core, peer, operation);
-        return post(url, this.#coreId, peer.publicKey, wire, signature, nonce, sealing, contact, ms);
+        return post(url, this.#coreId, peer.publicKey, wire, signature, nonce, sealing, contact, ms, signal);
       }
-      const response = await this.bridge.request(peer.coreId, { fromCoreId: this.#coreId, toCoreId: peer.coreId, body: wire, signature }, ms);
+      const response = await this.bridge.request(peer.coreId, { fromCoreId: this.#coreId, toCoreId: peer.coreId, body: wire, signature }, ms, signal);
       return settle(null, peer.publicKey, nonce, response.status, response.body, response.signature, sealing);
     };
     const attempt = (url: string | null): Promise<Answer> => datedByPeer(this.clocks, peer, message => this.#core.log('warn', `coordination: ${message}`, { source: 'coordination' }), () => once(url));
-    let answer: Answer;
-    if (routes === null) answer = await askContact(peer, contact, this.bridge.available(peer.coreId), attempt);
-    else {
-      try { answer = await firstAnswer(routes, attempt); }
-      catch (error) {
-        // A thread move waits out a signed quota refusal (`threads/move-machine.ts`): whichever address heard it, its hint is kept.
-        const moving = operation === 'thread.move';
-        const errors = error instanceof AggregateError ? error.errors : [error];
-        const direct = (moving ? errors.find(reason => reason instanceof PeerBusy) : undefined) ?? errors[0] ?? new Error('peer unreachable');
-        // The quota is the peer's, whatever the route: asked through the owner app, a move would only spend more of it.
-        if (!this.bridge.available(peer.coreId) || (moving && direct instanceof PeerBusy)) throw direct;
-        // The relay is a last try: when it fails too, why the addresses did comes first, or the relay's word hides it.
-        try { answer = await attempt(null); }
-        catch (relayed) {
-          if (moving && relayed instanceof PeerBusy) throw relayed;
-          const both = `${messageOf(direct)}; through the owner app: ${messageOf(relayed)}`;
-          throw relayed instanceof RpcFailure ? new RpcFailure(relayed.code, both, relayed.data) : new Error(both, { cause: relayed });
-        }
-      }
-    }
+    const answer = routes === null
+      ? await askContact(peer, contact, this.bridge.available(peer.coreId), attempt)
+      : await askMember(routes, operation === 'thread.move', () => this.bridge.available(peer.coreId), attempt, signal);
     policedRoutes(this.#core, peer, operation);
     if (answer.url !== null) this.#core.group.reached(peer.coreId, answer.url);
     if (answer.gone) throw new PeerGone('removed from the group');

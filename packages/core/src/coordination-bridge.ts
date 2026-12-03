@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { CoordinationBridgeResponse, RpcEvents } from '@boite/contracts';
 import type { Connection } from './router.ts';
-import { invalidParams, refused, RpcFailure, unavailable } from './errors.ts';
+import { invalidParams, messageOf, refused, RpcFailure, unavailable } from './errors.ts';
 import { RpcErrorCode } from '@boite/contracts';
-import { MAX_ANSWER, REQUEST_MS } from './coordination-wire.ts';
+import { firstAnswer, MAX_ANSWER, PeerBusy, REQUEST_MS } from './coordination-wire.ts';
 
 /**
  * Where a relayed request goes: an owner app's connection, or a contact's
@@ -39,8 +39,12 @@ export class CoordinationBridge {
 
   available(coreId: string): boolean { return (this.routes.get(coreId)?.size ?? 0) > 0; }
 
-  /** `ms`: how long the app has to bring the answer back (`deadlineOf` in `coordination-wire.ts`). */
-  request(coreId: string, envelope: Omit<RpcEvents['collaboration.bridge.request'], 'requestId'>, ms = REQUEST_MS): Promise<CoordinationBridgeResponse> {
+  /**
+   * `ms`: how long the app has to bring the answer back (`deadlineOf` in `coordination-wire.ts`).
+   * `signal`: the asker gave up; the app may still carry the request, its answer is dropped.
+   */
+  request(coreId: string, envelope: Omit<RpcEvents['collaboration.bridge.request'], 'requestId'>, ms = REQUEST_MS, signal?: AbortSignal): Promise<CoordinationBridgeResponse> {
+    signal?.throwIfAborted();
     const connections = [...(this.routes.get(coreId)?.values() ?? [])];
     const connection = connections.at(-1);
     if (!connection) throw unavailable('open the owner app connected to both machines to read this client');
@@ -48,12 +52,15 @@ export class CoordinationBridge {
     const requestId = randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => finish(unavailable(`owner app did not relay the request within ${ms / 1000} seconds`)), ms);
+      const abort = () => finish(signal!.reason instanceof Error ? signal!.reason : new Error('request called off'));
       const finish = (response: CoordinationBridgeResponse | Error) => {
         if (!this.pending.delete(requestId)) return;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
         if (response instanceof Error) reject(response); else resolve(response);
       };
       this.pending.set(requestId, { coreId, connectionId: connection.id, finish });
+      signal?.addEventListener('abort', abort, { once: true });
       try { connection.sendEvent('collaboration.bridge.request', { ...envelope, requestId }); }
       catch { finish(unavailable('owner app connection closed')); }
     });
@@ -105,5 +112,30 @@ export async function askContact<T>(peer: { name: string; url: string; viaClient
     if (contact && peer.viaClient && error instanceof RpcFailure && error.code === RpcErrorCode.Unavailable) throw unavailable(`${peer.name} did not answer on its link to this machine; its core dials again by itself`);
     if (!contact || peer.viaClient || !link) throw error;
     return attempt(peer.url);
+  }
+}
+
+/**
+ * One request to a member of this core's group: its addresses (`firstAnswer`),
+ * then `attempt(null)`, the owner app's relay, as a last try while `relays()`.
+ * Once `signal` aborts, the attempts stopped for that reason and the relay is
+ * not asked in their place. `moving`: a thread move, which waits out a signed
+ * quota refusal (`threads/move-machine.ts`), so that refusal is kept from
+ * whichever route heard it and never spent again through the relay.
+ */
+export async function askMember<T>(routes: readonly string[], moving: boolean, relays: () => boolean, attempt: (url: string | null) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  try { return await firstAnswer(routes, attempt); }
+  catch (error) {
+    signal?.throwIfAborted();
+    const errors = error instanceof AggregateError ? error.errors : [error];
+    const direct = (moving ? errors.find(reason => reason instanceof PeerBusy) : undefined) ?? errors[0] ?? new Error('peer unreachable');
+    if (!relays() || (moving && direct instanceof PeerBusy)) throw direct;
+    // When the relay fails too, why the addresses did comes first, or the relay's word hides it.
+    try { return await attempt(null); }
+    catch (relayed) {
+      if (moving && relayed instanceof PeerBusy) throw relayed;
+      const both = `${messageOf(direct)}; through the owner app: ${messageOf(relayed)}`;
+      throw relayed instanceof RpcFailure ? new RpcFailure(relayed.code, both, relayed.data) : new Error(both, { cause: relayed });
+    }
   }
 }

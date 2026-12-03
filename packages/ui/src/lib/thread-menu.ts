@@ -96,11 +96,17 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
   // or moves it, and deleting it is what leaving does anyway.
   const kept = !thread.incognito;
   const own = options.tools ?? [];
-  const opening: MenuItem[] = options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }, separator('sep-open')];
+  const locked = machineMoveLocks(thread.machineMove);
+  const mention = options.mention && !locked ? mentionItems(workspace.active, { kind: 'thread', store, threadId: thread.id }) : [];
+  const opening: MenuItem[] = options.open === undefined && !mention.length ? [] : [
+    ...(options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }]),
+    ...mention,
+    separator('sep-open')
+  ];
   const canExport = Boolean(options.exportConversation && !thread.councilId);
   // While the transfer runs or confirms, nothing but reading. Once moved, the
   // read-only source is pinned, archived and deleted like any thread.
-  if (machineMoveLocks(thread.machineMove)) {
+  if (locked) {
     const managed = kept && thread.machineMove?.status === 'moved';
     return [
       ...opening, ...own, ...(canExport ? [threadExportItem()] : []),
@@ -113,13 +119,6 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
   const group = threadToolItems(store, thread, options);
   const loose = group.length ? [] : manageParts(store, thread, options).rows;
   const retitling = store.retitling.includes(thread.id);
-  const mention = options.mention ? mentionItems(workspace.active, { kind: 'thread', store, threadId: thread.id }) : [];
-  const opening: MenuItem[] = options.open === undefined && !mention.length ? [] : [
-    ...(options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }]),
-    ...mention,
-    separator('sep-open')
-  ];
-  const canExport = Boolean(options.exportConversation && !thread.councilId);
   const movesToMachine = canMoveToMachine(store, thread);
   const items: MenuItem[] = [
     ...opening,

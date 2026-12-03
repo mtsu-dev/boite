@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, readlink, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Project } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -7,7 +7,7 @@ import { checkNormalizedRemote, gitRemoteOf } from '../contacts/git-remote.ts';
 import { messageOf, refused } from '../errors.ts';
 import { integer, object, oneOf, text } from '../agents/validation.ts';
 import type { PlacedWorktree } from '../worktree.ts';
-import { applyArgs, changedNames, patchState, type ImportedPatch } from './move-workspace-state.ts';
+import { applyArgs, changedNames, patchState, rawMismatch, RAW_CREATE, removeCreated, intentPatch, type ImportedPatch, type PatchApply } from './move-workspace-state.ts';
 
 // Keep the total below the group receiver's per-minute request allowance
 // even if the request crosses the relay. Each chunk is sealed separately.
@@ -107,8 +107,8 @@ function tooLarge(): Error {
 }
 
 function gitFor(core: Core, threadId: string, cwd: string) {
-  return async (args: string[], index?: string): Promise<string> => {
-    const result = await core.worktrees.git(threadId, cwd, args, GIT_TIMEOUT, undefined, index, process.env);
+  return async (args: string[], index?: string, input?: string): Promise<string> => {
+    const result = await core.worktrees.git(threadId, cwd, args, GIT_TIMEOUT, input, index, process.env);
     if (result.code !== 0) throw refused(`git ${args[0]} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
     return result.stdout.trim();
   };
@@ -147,7 +147,9 @@ export async function packMoveWorkspace(core: Core, threadId: string, project: P
     if (!present) {
       await rootGit(['bundle', 'create', paths[0]!, 'HEAD', ...(known ? [`^${base}`] : [])]);
     } else await writeFile(paths[0]!, '');
-    const diff = ['diff', '--binary', '--full-index', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '--src-prefix=a/', '--dst-prefix=b/'];
+    // Intent-to-add entries stay out of the staged patch and arrive as unstaged new files.
+    const diff = ['diff', '--binary', '--full-index', '--no-renames', '--no-ext-diff', '--no-textconv', '--ita-invisible-in-index',
+      '--ignore-submodules=none', '--src-prefix=a/', '--dst-prefix=b/'];
     await rootGit([...diff, '--cached', `--output=${paths[1]}`, 'HEAD', '--']);
     await rootGit([...diff, `--output=${paths[2]}`, '--']);
     const names = await core.worktrees.git(threadId, top, ['ls-files', '--others', '--exclude-standard', '-z'], GIT_TIMEOUT);
@@ -157,18 +159,54 @@ export async function packMoveWorkspace(core: Core, threadId: string, project: P
         throw refused('An untracked Git repository or filename cannot be transferred safely');
       }
       const index = join(directory, 'index');
-      const list = join(directory, 'paths');
-      await writeFile(list, names.stdout);
       const empty = await core.worktrees.git(threadId, top, ['hash-object', '-t', 'tree', '-w', '--stdin'], GIT_TIMEOUT, '');
       if (empty.code !== 0) throw refused('Could not create an empty Git tree for the untracked files');
       await rootGit(['read-tree', '--empty'], index);
-      await rootGit(['--literal-pathspecs', 'add', `--pathspec-from-file=${list}`, '--pathspec-file-nul'], index);
+      await rootGit(['update-index', '-z', '--index-info'], index, await untrackedEntries(rootGit, top, names.stdout.split('\0').filter(Boolean)));
       await rootGit([...diff, '--cached', `--output=${paths[3]}`, checkMoveCommit(empty.stdout.trim(), 'empty tree'), '--'], index);
     } else await writeFile(paths[3]!, '');
     const sizes = await Promise.all(paths.map(async path => (await stat(path)).size));
     if (sizes.reduce((total, size) => total + size, 0) > MAX_WORKSPACE_BYTES) throw tooLarge();
     return { workspace: checkMoveGit({ head, branch, subdirectory, sizes })!, data: Buffer.concat(await Promise.all(paths.map(path => readFile(path)))) };
   });
+}
+
+/**
+ * `update-index -z --index-info` records of untracked files with their exact bytes:
+ * `git add` would run their filters and line-ending conversion.
+ */
+async function untrackedEntries(git: ReturnType<typeof gitFor>, top: string, names: string[]): Promise<string> {
+  const executable = await git(['config', '--type=bool', '--default=true', 'core.fileMode']) === 'true';
+  const files: string[] = [];
+  const modes: string[] = [];
+  const entries: string[] = [];
+  for (const name of names) {
+    const path = join(top, name);
+    const info = await lstat(path);
+    if (info.isFile()) {
+      files.push(name);
+      modes.push(executable && info.mode & 0o100 ? '100755' : '100644');
+    }
+    else if (info.isSymbolicLink()) {
+      const target = await readlink(path, { encoding: 'buffer' });
+      if (!Buffer.from(target.toString('utf8')).equals(target)) throw refused(`An untracked Git link target cannot be transferred safely: ${name}`);
+      entries.push(`120000 ${checkMoveCommit(await git(['hash-object', '-w', '--stdin'], undefined, target.toString('utf8')), 'link')}\t${name}\0`);
+    } else throw refused(`An untracked Git path is not a file: ${name}`);
+  }
+  // Batches keep each command line short on Windows.
+  for (let start = 0; start < files.length;) {
+    const batch: string[] = [];
+    for (let length = 0; start < files.length && (!batch.length || length + files[start]!.length < 16_000); start++) {
+      length += files[start]!.length + 1;
+      batch.push(files[start]!);
+    }
+    const ids = (await git(['hash-object', '-w', '--no-filters', '--', ...batch])).split('\n');
+    if (ids.length !== batch.length) throw refused('Could not read untracked Git files');
+    for (const [index, name] of batch.entries()) {
+      entries.push(`${modes[start - batch.length + index]} ${checkMoveCommit(ids[index], 'untracked file')}\t${name}\0`);
+    }
+  }
+  return entries.join('');
 }
 
 /**
@@ -207,13 +245,18 @@ export async function placeMoveWorkspace(
     }
     await git(['cat-file', '-e', `${workspace.head}^{commit}`]);
     // Keep the user's branch when possible. A return trip may find the old
-    // checkout still using that branch, in which case it gets its own branch.
-    const wanted = workspace.branch;
-    const fallback = `boite/moved-${threadId.slice(4)}`;
-    const branch = wanted && /^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,62}$/.test(wanted)
-      && !existsSync(core.worktrees.pathFor(project, wanted))
-      && (await core.worktrees.git(threadId, project.path, ['check-ref-format', `refs/heads/${wanted}`], GIT_TIMEOUT)).code === 0
-      && await branchFree(git, wanted) ? wanted : fallback;
+    // checkout still using that branch, in which case it gets its own branch,
+    // outside `boite/` if a `boite` branch blocks that folder.
+    const id = threadId.slice(4);
+    const names = [`boite/moved-${id}`, `boite-moved-${id}`, ...[2, 3, 4, 5].map(n => `boite-moved-${id}-${n}`)];
+    if (workspace.branch && /^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,62}$/.test(workspace.branch)) names.unshift(workspace.branch);
+    let branch: string | undefined;
+    for (const name of names) {
+      if (!existsSync(core.worktrees.pathFor(project, name))
+        && (await core.worktrees.git(threadId, project.path, ['check-ref-format', `refs/heads/${name}`], GIT_TIMEOUT)).code === 0
+        && await branchFree(git, name)) { branch = name; break; }
+    }
+    if (!branch) throw refused('No free branch name for the moved checkout');
     const placed = await core.worktrees.add(threadId, project, branch, undefined, {
       assertActive, beforeMutation: placed => {
         const abandon = reserve(placed, directory);
@@ -224,19 +267,43 @@ export async function placeMoveWorkspace(
     const checkout = gitFor(core, threadId, placed.path);
     const patchGit = (args: string[]) => core.worktrees.git(threadId, placed.path, args, GIT_TIMEOUT, undefined, undefined, process.env);
     if (workspace.sizes[1]) await checkout(['update-index', '--refresh']);
-    for (const [index, path] of paths.entries()) {
-      if (index && workspace.sizes[index]) {
-        assertActive();
-        const staged = index === 1;
-        const args = applyArgs(staged);
-        const names = await changedNames(path, patchGit);
-        const before = await patchState(placed.path, names, patchGit);
-        await checkout([...args, '--check', '--', path]);
-        assertActive();
-        const patch = { path, staged, names, before };
-        recordPatch(patch);
-        await checkout([...args, '--', path]);
-        recordPatch({ ...patch, after: await patchState(placed.path, names, patchGit) });
+    const steps: { path: string; staged: PatchApply }[] = [];
+    if (workspace.sizes[1]) steps.push({ path: paths[1]!, staged: true });
+    if (workspace.sizes[2]) {
+      steps.push({ path: paths[2]!, staged: false });
+      // Its new files were intent-to-add entries: they get that entry back.
+      const intent = intentPatch(await readFile(paths[2]!));
+      if (intent.length) {
+        await writeFile(join(directory, 'intent.patch'), intent);
+        steps.push({ path: join(directory, 'intent.patch'), staged: 'intent' });
+      }
+    }
+    if (workspace.sizes[3]) {
+      await git(['hash-object', '-t', 'tree', '-w', '--stdin'], undefined, '');
+      steps.push({ path: paths[3]!, staged: 'raw' });
+    }
+    for (const { path, staged } of steps) {
+      assertActive();
+      const args = [...(staged === 'raw' ? RAW_CREATE : []), ...applyArgs(staged)];
+      const names = await changedNames(path, patchGit);
+      const before = await patchState(placed.path, names, patchGit);
+      await checkout([...args, '--check', '--', path]);
+      // The blobs of the patch itself, read without the destination's attributes.
+      const blobs = join(directory, 'untracked.index');
+      if (staged === 'raw') await checkout(['apply', '--cached', '--', path], blobs);
+      assertActive();
+      const patch = { path, staged, names, before };
+      recordPatch(patch);
+      if (staged === 'intent') {
+        const list = join(directory, 'intent.paths');
+        await writeFile(list, names.join('\0'));
+        await checkout(['--literal-pathspecs', 'add', '--force', '--intent-to-add', `--pathspec-from-file=${list}`, '--pathspec-file-nul']);
+      } else await checkout([...args, '--', path]);
+      recordPatch({ ...patch, after: await patchState(placed.path, names, patchGit) });
+      const changed = staged === 'raw' && await rawMismatch(placed.path, await checkout(['ls-files', '--stage', '-z'], blobs));
+      if (changed) {
+        await removeCreated(placed.path, names);
+        throw refused(`Git on this machine would change the bytes of the untracked file ${changed}. Update Git to 2.43 or later, or remove its line-ending attributes, before trying again.`);
       }
     }
     const cwd = await realpath(resolve(placed.path, workspace.subdirectory));

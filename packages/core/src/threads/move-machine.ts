@@ -2,7 +2,7 @@ import type { CoordinationPeer, RpcParams, ThreadMachineMove, ThreadMoveMachine,
 import { text } from '../agents/validation.ts';
 import type { Core } from '../core.ts';
 import { setTimeout as delay } from 'node:timers/promises';
-import { PeerBusy } from '../coordination-wire.ts';
+import { PeerBusy, THREAD_MOVE_WORK_MS } from '../coordination-wire.ts';
 import { messageOf, refused, RpcFailure } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
@@ -33,6 +33,14 @@ export class ThreadMachineMoves {
   readonly #closing = new AbortController();
   /** How a move waits out the destination's quota; a test moves its clock instead. */
   wait = (ms: number, signal: AbortSignal): Promise<void> => delay(ms, undefined, { signal });
+  /**
+   * How long `threads.moveToMachine` waits for the transfer before answering
+   * with the state journaled so far: under the 120 s a client gives an RPC
+   * (`client.ts`, the UI's `ws-client.ts`), while a large move can spend 50 s
+   * searching, 50 s preparing and a quota minute between. The transfer goes
+   * on and `thread.updated` carries its end; a test shortens it.
+   */
+  replyMs = 90_000;
 
   constructor(private readonly core: Core, private readonly threads: ThreadStore) {
     this.receiver = new ThreadMoveReceiver(core);
@@ -111,6 +119,13 @@ export class ThreadMachineMoves {
     if (this.state(threadId)?.status === 'waiting') this.#clear(threadId);
   }
 
+  forgetOnArchive(threadId: string): void {
+    const status = this.state(threadId)?.status;
+    if (status === 'waiting' || status === 'proposed' || status === 'failed') {
+      this.core.journal.deleteSetting(`${OUT}${threadId}`);
+    }
+  }
+
   cancel(threadId: string): ThreadSummary {
     this.threads.require(threadId);
     this.assertWritable(threadId);
@@ -145,8 +160,7 @@ export class ThreadMachineMoves {
     const requestedProject = text(projectId, 'projectId', 160);
     const current = this.#record(threadId);
     if (current?.view.status === 'confirming' && current.view.target.coreId === coreId && current.view.target.projectId === requestedProject) {
-      await this.#run(threadId, current);
-      return this.#announce(threadId);
+      return this.#reply(threadId, this.#run(threadId, current));
     }
     this.#source(threadId);
     this.#assertNoQueue(threadId);
@@ -154,7 +168,16 @@ export class ThreadMachineMoves {
     const target = { coreId, machine: peer.name, projectId: requestedProject, project: '' };
     if (this.threads.isBusy(threadId)) return this.#save(threadId, id, { status: 'waiting', target });
     this.#save(threadId, id, { status: 'moving', target });
-    await this.#run(threadId, { id, view: { status: 'moving', target } });
+    return this.#reply(threadId, this.#run(threadId, { id, view: { status: 'moving', target } }));
+  }
+
+  /** The thread once the transfer ends, or as journaled when it outlasts `replyMs`; a late failure is logged, the journal already holds it. */
+  async #reply(threadId: string, running: Promise<void>): Promise<ThreadSummary> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), this.replyMs); });
+    try {
+      if (await Promise.race([running, late]) === 'late') running.catch(error => this.core.log('warn', `Thread move: ${messageOf(error)}`));
+    } finally { clearTimeout(timer); }
     return this.#announce(threadId);
   }
 
@@ -180,7 +203,7 @@ export class ThreadMachineMoves {
         // Only a confirming record may reuse the old destination receipt.
         const { target } = record.view;
         const peer = this.core.group.peers().find(entry => entry.coreId === target.coreId);
-        if (peer) await this.core.coordination.request(peer, 'thread.move', { phase: 'discard', id: record.id }).catch(() => undefined);
+        if (peer) await this.core.coordination.request(peer, 'thread.move', { phase: 'discard', id: record.id }, { signal: this.#closing.signal }).catch(() => undefined);
         await this.#run(threadId, { ...record, id: newId('tm_') });
       }
     }
@@ -210,8 +233,9 @@ export class ThreadMachineMoves {
     if (work || remoteWork || this.core.workflows.active(id) || this.threads.moves.pendingOf(id)) throw refused('Stop the background work, subagents or other move before moving this thread');
   }
 
-  async #matches(peer: CoordinationPeer, identity: MoveProjectIdentity, candidates: string[] = []): Promise<MoveMatch[]> {
-    const result = await this.core.coordination.request(peer, 'thread.move', { phase: 'find', identity, candidates });
+  /** `ms`: the picker keeps the ordinary deadline; the move's own search, Git or not, gets `THREAD_MOVE_WORK_MS`. */
+  async #matches(peer: CoordinationPeer, identity: MoveProjectIdentity, candidates: string[] = [], ms?: number): Promise<MoveMatch[]> {
+    const result = await this.core.coordination.request(peer, 'thread.move', { phase: 'find', identity, candidates }, { ms, signal: this.#closing.signal });
     if (!Array.isArray(result) || !result.every(match => typeof match?.projectId === 'string' && typeof match?.project === 'string')) {
       throw refused('The destination returned an unreadable project list');
     }
@@ -239,7 +263,7 @@ export class ThreadMachineMoves {
       // The destination may have advanced past what this checkout fetched: it
       // names the newest of these commits it holds, and the bundle starts there.
       const candidates = identity.kind === 'git' ? await moveCandidates(this.core, threadId, thread.cwd) : [];
-      const match = (await this.#matches(peer, identity, candidates)).find(item => item.projectId === target.projectId);
+      const match = (await this.#matches(peer, identity, candidates, THREAD_MOVE_WORK_MS)).find(item => item.projectId === target.projectId);
       if (!match) throw refused('The destination no longer has a matching project');
       target = { ...target, project: match.project };
       this.#save(threadId, id, { status: 'moving', target });
@@ -271,7 +295,7 @@ export class ThreadMachineMoves {
       if (this.state(threadId)?.status === 'confirming') this.#save(threadId, id, { status: 'confirming', target, reason });
       else if (this.core.journal.getThread(threadId)) {
         this.#save(threadId, id, { status: 'failed', target, reason });
-        if (peer) void this.core.coordination.request(peer, 'thread.move', { phase: 'discard', id }).catch(() => undefined);
+        if (peer) void this.core.coordination.request(peer, 'thread.move', { phase: 'discard', id }, { signal: this.#closing.signal }).catch(() => undefined);
       }
     } finally { this.#working.delete(threadId); }
   }
@@ -291,12 +315,13 @@ export class ThreadMachineMoves {
    * second refusal fails the move.
    */
   async #upload(peer: CoordinationPeer, payload: Record<string, unknown>): Promise<unknown> {
-    try { return await this.core.coordination.request(peer, 'thread.move', payload); }
+    const signal = this.#closing.signal;
+    try { return await this.core.coordination.request(peer, 'thread.move', payload, { signal }); }
     catch (error) {
       if (!(error instanceof PeerBusy) || this.core.stopping || this.#closing.signal.aborted) throw error;
       await this.wait(error.retryMs, this.#closing.signal);
       if (this.core.stopping || this.#closing.signal.aborted) throw error;
-      return this.core.coordination.request(peer, 'thread.move', payload);
+      return this.core.coordination.request(peer, 'thread.move', payload, { signal });
     }
   }
 
@@ -307,10 +332,12 @@ export class ThreadMachineMoves {
 
   async #activate(threadId: string, id: string, target: ThreadMoveMachine, peer?: CoordinationPeer): Promise<void> {
     if (!peer) throw refused('The destination left the group before confirming the move');
-    const reply = await this.core.coordination.request(peer, 'thread.move', { phase: 'activate', id }) as MoveActivation;
+    // Called off by a drain or close, the reply is unknown: the move stays confirming and the next core asks again.
+    const reply = await this.core.coordination.request(peer, 'thread.move', { phase: 'activate', id }, { signal: this.#closing.signal }) as MoveActivation;
     if (this.core.journal.isClosed()) return;
     if (this.#isReceipt(reply, target)) {
       this.#save(threadId, id, { status: 'moved', target, thread: { ...reply.thread, machine: target.machine } });
+      this.core.wakes.cancel(threadId, 'the thread moved to another machine');
       return;
     }
     const reason = (reply as { refused?: unknown } | null)?.refused;

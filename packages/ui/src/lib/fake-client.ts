@@ -209,7 +209,10 @@ export class FakeClient implements ObservableClient {
     const peer = new FakeClient({ ...options, composerState: this.#ctx.composer });
     // A new connection sees the current core snapshot, including newly created conversations.
     peer.#ctx.threads.clear();
-    for (const [id, thread] of this.#ctx.threads) peer.#ctx.threads.set(id, structuredClone(thread));
+    for (const [id, thread] of this.#ctx.threads) {
+      // An agent's writes to its own conversation are visible to the owner.
+      peer.#ctx.threads.set(id, options.principal === 'agent' && options.agentThreadId === id ? thread : structuredClone(thread));
+    }
     peer.#ctx.projects.splice(0, peer.#ctx.projects.length, ...structuredClone(this.#ctx.projects));
     peer.#ctx.seq = Math.max(peer.#ctx.seq, this.#ctx.seq);
     return peer;

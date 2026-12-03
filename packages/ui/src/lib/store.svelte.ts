@@ -730,9 +730,7 @@ export class Store {
   closeImports(...args: Parameters<Imports['closeImports']>) { return this.#ctx.imports.closeImports(...args); }
   importSession(...args: Parameters<Imports['importSession']>) { return this.#ctx.imports.importSession(...args); }
 
-  // -------------------------------------------------------------------------
   // The composer and the send path: store/composer.svelte.ts
-  // -------------------------------------------------------------------------
 
   get composerStates() { return this.#ctx.composer.composerStates; }
   get draftEntries() { return this.#ctx.drafts.entries; }

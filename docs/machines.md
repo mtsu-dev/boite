@@ -92,14 +92,16 @@ agent and model when available. For Git projects, the new worktree carries the
 current commit, staged and unstaged changes, and untracked files. Git transfers
 can carry up to 8 MiB. Ignored files stay in the original checkout.
 
-A move requested during a turn waits for it to finish. Sending a message in
-the meantime cancels the request. While messages wait in the queue, the move
-is refused: send or clear them first. If the destination stops answering
-while it confirms the move, the original conversation stays locked and the
-move resumes once that machine reconnects. When the move succeeds, the
-original conversation stays readable and links to the new one. You can still
-pin, archive or delete it, and it stays read-only when restored. An agent can
-propose a move in chat. You choose the machine.
+A move requested during a turn waits for it to finish. Sending a message or
+archiving the conversation in the meantime cancels the request. Send or clear
+any queued messages before moving. If the destination stops answering while
+it confirms the move, the original conversation stays locked and the move
+resumes once that machine reconnects. If the destination's prepared checkout
+has disappeared or switched branches or commits, the conversation stays on
+the original machine. After a successful move, the source stays read-only
+and **Open thread** opens the destination, even from the archive. You can
+still pin, archive or delete the source. An agent can propose a move in chat.
+You choose the machine.
 
 ## When a machine is off
 

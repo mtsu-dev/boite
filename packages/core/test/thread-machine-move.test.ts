@@ -65,6 +65,10 @@ async function repositories(dataDir?: string) {
 test('a group thread carries its commits, staged and unstaged files, and recent conversation to a new thread', async () => {
   const { source, destination, owner, remoteOwner, coreId, here, project, target, thread, move } = await repositories();
   writeFileSync(join(thread.cwd, 'guide.txt'), 'committed\n');
+  // Untracked files keep their exact bytes, whatever their line-ending or filter attributes say.
+  writeFileSync(join(thread.cwd, '.gitattributes'), '*.crlf text eol=crlf\n*.auto text=auto\n*.shout filter=shout\n');
+  git(here, 'config', 'filter.shout.clean', 'tr a-z A-Z');
+  git(thread.cwd, 'add', '.gitattributes');
   git(thread.cwd, 'commit', '-qam', 'Local guide work');
   const head = git(thread.cwd, 'rev-parse', 'HEAD').trim();
   writeFileSync(join(thread.cwd, 'guide.txt'), 'staged\n');
@@ -74,6 +78,17 @@ test('a group thread carries its commits, staged and unstaged files, and recent 
   writeFileSync(join(thread.cwd, 'sample.bin'), Buffer.from([0, 7, 255]));
   const sample = Buffer.concat(Array.from({ length: 8192 }, (_, index) => createHash('sha256').update(String(index)).digest()));
   writeFileSync(join(thread.cwd, 'scan.bin'), sample);
+  const raw = { 'mixed.crlf': 'one\ntwo\r\n', 'windows.auto': 'a\r\nb\r\n', 'quiet.shout': 'keep me lower\n' };
+  for (const [name, bytes] of Object.entries(raw)) writeFileSync(join(thread.cwd, name), bytes);
+  writeFileSync(join(thread.cwd, 'planned.txt'), 'Planned work.\n');
+  writeFileSync(join(thread.cwd, 'empty-plan.txt'), '');
+  git(thread.cwd, 'add', '--intent-to-add', 'planned.txt', 'empty-plan.txt');
+  const exact = (cwd: string) => {
+    expect(git(cwd, 'status', '--short', '--', 'planned.txt', 'empty-plan.txt')).toBe(' A empty-plan.txt\n A planned.txt\n');
+    expect(readFileSync(join(cwd, 'planned.txt'), 'utf8')).toBe('Planned work.\n');
+    for (const [name, bytes] of Object.entries(raw)) expect(readFileSync(join(cwd, name), 'latin1')).toBe(bytes);
+  };
+  exact(thread.cwd);
   const first = await owner.call('turns.start', { threadId: thread.id, prompt: 'Remember the blue notebook.' });
   await waitFor(() => source.core.journal.getTurn(first.id)?.status === 'done');
 
@@ -101,6 +116,7 @@ test('a group thread carries its commits, staged and unstaged files, and recent 
   expect(readFileSync(join(arrived.cwd, 'keep-local.txt'), 'utf8')).toBe('Keep the file outside the index.\n');
   expect(readFileSync(join(arrived.cwd, 'sample.bin'))).toEqual(Buffer.from([0, 7, 255]));
   expect(readFileSync(join(arrived.cwd, 'scan.bin'))).toEqual(sample);
+  exact(arrived.cwd);
   expect(git(arrived.cwd, 'status', '--short')).toBe(git(thread.cwd, 'status', '--short'));
   expect(arrived.messages.some(message => message.role === 'user' && message.parts.some(part => part.type === 'text' && part.text.includes('blue notebook')))).toBe(true);
   expect(destination.core.journal.listTurns(arrived.id).every(turn => turn.usage === null)).toBe(true);
@@ -132,6 +148,7 @@ test('a group thread carries its commits, staged and unstaged files, and recent 
   expect(bundled).toBe(0);
   expect(back.branch).not.toBe(thread.branch);
   expect(git(back.cwd, 'rev-parse', 'HEAD').trim()).toBe(head);
+  exact(back.cwd);
   expect(git(back.cwd, 'status', '--short')).toBe(git(thread.cwd, 'status', '--short'));
 });
 
@@ -154,6 +171,8 @@ test('a diverged clone with large shared history receives only the local commit,
   git(there, 'commit', '-qm', 'Advance the destination');
   // A destination branch named like a folder of the source branch: Git cannot hold both refs.
   git(there, 'branch', 'feat');
+  // Nor the fallback branch below a `boite` branch.
+  git(there, 'branch', 'boite');
   const project = await owner.call('projects.add', { path: here, name: 'Field guide' });
   const target = await remoteOwner.call('projects.add', { path: there, name: 'Guide clone' });
   const thread = await owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Update the guide', worktree: {} });
@@ -174,7 +193,7 @@ test('a diverged clone with large shared history receives only the local commit,
   if (moved.machineMove?.status !== 'moved') throw Error(JSON.stringify(moved.machineMove));
   const arrived = await remoteOwner.call('threads.get', { threadId: moved.machineMove.thread.threadId });
   expect(git(arrived.cwd, 'rev-parse', 'HEAD').trim()).toBe(head);
-  expect(git(arrived.cwd, 'symbolic-ref', '--short', 'HEAD').trim()).toBe(`boite/moved-${arrived.id.slice(4)}`);
+  expect(git(arrived.cwd, 'symbolic-ref', '--short', 'HEAD').trim()).toBe(`boite-moved-${arrived.id.slice(4)}`);
   expect(readFileSync(join(arrived.cwd, 'note.txt'), 'utf8')).toBe('Source only.\n');
   expect(git(arrived.cwd, 'status', '--short')).toBe('');
   expect(gitBytes).toBeGreaterThan(0);
@@ -259,6 +278,35 @@ test('a refusal leaves the source usable, and a lost activation reply keeps it l
   expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'moved', thread: { threadId: arrived!.id } } });
   expect(await remoteOwner.call('threads.list', { projectId: target.id })).toHaveLength(1);
 });
+
+test.each(['missing directory', 'changed branch', 'changed commit'] as const)(
+  'activation refuses a prepared checkout with a %s and leaves the source usable', async change => {
+    const { source, destination, owner, thread, target, move } = await repositories();
+    const request = source.core.coordination.request.bind(source.core.coordination);
+    let replay: (() => Promise<unknown>) | undefined;
+    let preparedPath = '';
+    source.core.coordination.request = async (peer, operation, payload) => {
+      if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate' && !replay) {
+        preparedPath = new DraftReservationLedger(destination.core).list()[0]!.path;
+        if (change === 'missing directory') rmSync(preparedPath, { recursive: true });
+        if (change === 'changed branch') git(preparedPath, 'switch', '-qc', 'local-save');
+        if (change === 'changed commit') git(preparedPath, 'commit', '--allow-empty', '-qm', 'Destination edit');
+        replay = () => request(peer, operation, payload);
+        const reply = await replay();
+        expect(reply).toMatchObject({ refused: expect.stringMatching(/destination checkout changed/i) });
+        throw Error('test: activation reply lost');
+      }
+      return request(peer, operation, payload);
+    };
+    expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'confirming' } });
+    expect(await replay!()).toMatchObject({ refused: expect.stringMatching(/destination checkout changed/i) });
+    expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+    expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
+    const continued = await owner.call('turns.start', { threadId: thread.id, prompt: 'Continue on the source.' });
+    await waitFor(() => source.core.journal.getTurn(continued.id)?.status === 'done');
+    if (change !== 'missing directory') expect(existsSync(preparedPath)).toBe(true);
+  },
+);
 
 test('a restarted source replaces a prepared copy with its current checkout', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'boite-move-restart-'));
@@ -488,6 +536,36 @@ test('a moved source is archived, pinned, deleted and its project removed like a
   expect(source.core.threads.machineMoves.state(thread.id)).toBeNull();
 });
 
+test('archiving a thread cancels a waiting move before stopping the turn', async () => {
+  const { source, destination, owner, thread, target, move } = await folders();
+  await owner.call('threads.subscribe', { threadId: thread.id });
+  const requested = owner.next('permission.requested', card => card.threadId === thread.id);
+  await owner.call('turns.start', { threadId: thread.id, prompt: '[permission]' });
+  await requested;
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'waiting' } });
+  expect(await owner.call('threads.archive', { threadId: thread.id })).toMatchObject({ archived: true, machineMove: null });
+  await waitFor(() => !source.core.threads.isBusy(thread.id));
+  await owner.call('threads.archive', { threadId: thread.id, archived: false });
+  await source.core.threads.machineMoves.recover();
+  expect((await owner.call('threads.get', { threadId: thread.id })).machineMove).toBeNull();
+  expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
+});
+
+test('a successful move cancels a source wake that was scheduled by the agent', async () => {
+  const { source, owner, thread, move } = await folders();
+  const turn = await owner.call('turns.start', { threadId: thread.id, prompt: 'Check the guide.' });
+  await waitFor(() => source.core.journal.getTurn(turn.id)?.status === 'done');
+  const message = source.core.journal.listMessages(thread.id).find(row => row.role === 'assistant')!;
+  source.core.bus.emit('message.part', {
+    threadId: thread.id, messageId: message.id, partIndex: 0,
+    part: { type: 'tool', toolId: 'schedule-guide', name: 'ScheduleWakeup', status: 'done',
+      input: { delaySeconds: 240, prompt: 'Check the guide again.' }, output: 'Next wakeup scheduled for 13:55:00 (in 240s).' },
+  });
+  expect(source.core.wakes.of(thread.id)?.turnId).toBe(turn.id);
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'moved' }, wake: null });
+  expect(source.core.wakes.of(thread.id)).toBeNull();
+});
+
 test('a move refuses while a message waits in the queue and leaves the queue to run here', async () => {
   const { source, destination, owner, thread, target, move } = await folders();
   await owner.call('threads.subscribe', { threadId: thread.id });
@@ -566,4 +644,112 @@ test('a core that drains during a quota wait stops waiting and keeps the move fo
   expect(waiting).toBeGreaterThan(5_000);
   expect(left.machineMove).toMatchObject({ status: 'moving' });
   expect(source.core.journal.getSetting(`thread-machine-out:${thread.id}`)).toMatchObject({ view: { status: 'moving' } });
+});
+
+/** What `promise` settled to within `ms`, or `'pending'`: a request left running would hold the test for its whole deadline. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<{ value: T } | 'pending'> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<'pending'>(resolve => { timer = setTimeout(() => resolve('pending'), ms); });
+  try { return await Promise.race([promise.then(value => ({ value })), late]); }
+  finally { clearTimeout(timer); }
+}
+
+test('a core that drains while the destination prepares calls the request off and keeps the move for its restart', async () => {
+  const { source, destination, owner, thread, move } = await repositories();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'Prepared during the drain.\n');
+  const receiver = destination.core.threads.machineMoves.receiver;
+  const receive = receiver.receive.bind(receiver);
+  let preparing = false;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  receiver.receive = async (peer, raw) => {
+    if ((raw as { phase?: string }).phase === 'prepare') { preparing = true; await held; }
+    return receive(peer, raw);
+  };
+  try {
+    const moving = owner.call('threads.moveToMachine', move);
+    await waitFor(() => preparing);
+    await source.core.drain();
+    // The prepare deadline is 50 s: only the drain's signal ends the wait this early.
+    const left = await within(moving, 3_000);
+    if (left === 'pending') throw Error('the move still waits for the destination after the drain');
+    expect(left.value.machineMove).toMatchObject({ status: 'moving' });
+    expect(source.core.journal.getSetting(`thread-machine-out:${thread.id}`)).toMatchObject({ view: { status: 'moving' } });
+  } finally { release(); }
+});
+
+test('a move closed during its activation keeps the source locked and never asks the owner app to relay it', async () => {
+  const { source, destination, owner, thread, move } = await folders();
+  const receiver = destination.core.threads.machineMoves.receiver;
+  const receive = receiver.receive.bind(receiver);
+  let activating = false;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  receiver.receive = async (peer, raw) => {
+    if ((raw as { phase?: string }).phase === 'activate') { activating = true; await held; }
+    return receive(peer, raw);
+  };
+  // An owner app holds both machines: a failed direct request would be asked again through it.
+  const bridge = source.core.coordination.bridge;
+  let relayed = 0;
+  bridge.available = coreId => coreId === move.coreId;
+  bridge.request = async () => { relayed++; throw Error('test: relay unavailable'); };
+  try {
+    const moving = owner.call('threads.moveToMachine', move);
+    await waitFor(() => activating);
+    // The first step of `core.close()`, before the drain closes the bridge.
+    source.core.threads.machineMoves.close();
+    const left = await within(moving, 2_000);
+    if (left === 'pending') throw Error('the activation still waits for the destination after close');
+    // The destination may have published the thread: the source stays read-only until it answers.
+    expect(left.value.machineMove).toMatchObject({ status: 'confirming' });
+    expect(source.core.journal.getSetting(`thread-machine-out:${thread.id}`)).toMatchObject({ view: { status: 'confirming' } });
+    expect(await thrown(owner.call('turns.start', { threadId: thread.id, prompt: 'Must stay locked' }))).toThrow(/moving/);
+    expect(relayed).toBe(0);
+  } finally { release(); }
+});
+
+test('the machine picker gives a slow destination the ordinary 5 s, and a move without Git still waits for its search', async () => {
+  const { destination, owner, remoteOwner, move } = await folders();
+  const receiver = destination.core.threads.machineMoves.receiver;
+  const receive = receiver.receive.bind(receiver);
+  let finds = 0;
+  receiver.receive = async (peer, raw) => {
+    if ((raw as { phase?: string }).phase === 'find') { finds++; await Bun.sleep(5_500); }
+    return receive(peer, raw);
+  };
+  const started = performance.now();
+  expect(await owner.call('threads.moveMachines', { threadId: move.threadId })).toEqual([]);
+  expect(performance.now() - started).toBeLessThan(5_500);
+  const moved = await owner.call('threads.moveToMachine', move);
+  if (moved.machineMove?.status !== 'moved') throw Error(`missing destination link: ${JSON.stringify(moved.machineMove)}`);
+  expect(finds).toBe(2);
+  expect(await remoteOwner.call('threads.get', { threadId: moved.machineMove.thread.threadId })).toMatchObject({ archived: false });
+}, 30_000);
+
+test('a transfer that outlasts the reply bound answers as journaled and still finishes the same move', async () => {
+  const { source, destination, owner, remoteOwner, thread, move } = await repositories();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'A long preparation.\n');
+  const receiver = destination.core.threads.machineMoves.receiver;
+  const receive = receiver.receive.bind(receiver);
+  let preparing = false;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  receiver.receive = async (peer, raw) => {
+    if ((raw as { phase?: string }).phase === 'prepare') { preparing = true; await held; }
+    return receive(peer, raw);
+  };
+  // The production bound is 90 s, under the client's 120 s RPC deadline.
+  (source.core.threads.machineMoves as unknown as { replyMs: number }).replyMs = 500;
+  try {
+    const left = await within(owner.call('threads.moveToMachine', move), 3_000);
+    if (left === 'pending') throw Error('the RPC still waits for the whole transfer');
+    expect(preparing).toBe(true);
+    expect(left.value.machineMove).toMatchObject({ status: 'moving' });
+    expect(await thrown(owner.call('turns.start', { threadId: thread.id, prompt: 'Must wait for the move' }))).toThrow(/moving/);
+  } finally { release(); }
+  await waitFor(() => source.core.threads.machineMoves.state(thread.id)?.status === 'moved');
+  const state = source.core.threads.machineMoves.state(thread.id);
+  if (state?.status !== 'moved') throw Error(JSON.stringify(state));
+  expect(readFileSync(join((await remoteOwner.call('threads.get', { threadId: state.thread.threadId })).cwd, 'guide.txt'), 'utf8')).toBe('A long preparation.\n');
 });

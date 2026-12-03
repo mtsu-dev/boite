@@ -11,16 +11,13 @@ export const USAGE = `usage: boite <command> [args] [--json]
 
   mcp                            serve bounded thread-scoped tools over MCP stdio
   where                          this thread, project, cwd, branch
-  thread move <project>          move this thread to another project (name,
-                                 id or folder) when this turn ends
-  thread new <project> <brief>   start a thread and receive its first answer
+  thread move <project>          move this thread after the turn (name, id or folder)
   thread propose-move <reason>   ask the owner to move this thread to another machine
-                                 (--worktree, --title <title>, --core <url> in a terminal).
-                                 Agents use --machine <name> with owner permission.
+  thread new <project> <brief>   start a thread and receive its first answer
+                                 Terminal options: --worktree, --title <title>, --core <url>.
+                                 Agents need permission for --machine <name>.
                                  Mochis use <machine>/<project> for entrusted projects.
-                                 Get --model <provider/model>, --effort <level> and
-                                 --speed <tier> from delegate models for that machine.
-                                 Unsupported routes fail.
+                                 Get --model, --effort and --speed from delegate models.
   projects                       the projects added to Boite
   projects add <folder>          add an existing folder (--name <name>).
                                  Agents can use --machine <name> and an absolute

@@ -211,6 +211,7 @@
       {#if store.openProject?.missing === true && !thread.agentSessionId}<FolderGoneNotice {store} project={store.openProject} replaces={false} />{/if}
       <!-- No box to carry it: a saved copy says so over the done notice. -->
       {#if store.offlineCopyNotice}<ThreadOfflineNotice {store} copy />{/if}
+      {#if thread.machineMove?.status === 'moved'}<ThreadMachineMoveNotice {store} threadId={thread.id} move={thread.machineMove} />{/if}
       <DoneThreadNotice {store} threadId={thread.id} removal={thread.worktreeRemoved ?? null} />
     {:else}
       {#if thread?.machineMove}<ThreadMachineMoveNotice {store} threadId={thread.id} move={thread.machineMove} />{/if}

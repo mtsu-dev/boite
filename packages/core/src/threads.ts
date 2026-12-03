@@ -433,6 +433,7 @@ export class ThreadStore {
         const dismissed = [...new Set([...(state.dismissed ?? []), ...(state.binding ? [state.binding.url] : [])])];
         this.#core.journal.setSetting(archiveStateKey(threadId), { ...state, reason: undefined, generation: state.generation + 1, dismissed, restoredCheckout: { projectId: thread.projectId, cwd: thread.cwd, branch: thread.branch } });
       } else {
+        this.machineMoves.forgetOnArchive(threadId);
         const state = archiveState(this.#core.journal, threadId);
         // A plugin's archive (threads/plugin-archive.ts) names it; any other drops an automatic one's reason.
         const reason = plugin ? { type: 'plugin' as const, ...plugin, archivedAt: Date.now() } : undefined;

@@ -164,6 +164,21 @@ async function unavailable(env: ContractEnv): Promise<{ provider: ProviderSummar
 }
 
 export const SCENARIOS: Record<string, Scenario> = {
+  'an agent proposes a machine move and only the owner can choose or dismiss it': async env => {
+    const { id: threadId } = await thread(env, await echo(env));
+    const agent = await env.peer({ agentThreadId: threadId });
+    const destination = { threadId, coreId: 'f'.repeat(64), projectId: 'absent-project' };
+    try {
+      same(await agent.call('agent.proposeMachineMove', { threadId, reason: 'Continue on another machine.' }), { ok: true }, 'the proposal');
+      same((await summary(env, threadId)).machineMove?.status, 'proposed', 'the proposal is visible to the owner');
+      await refusedWith(agent.call('threads.moveMachines', { threadId }), RpcErrorCode.Refused);
+      await refusedWith(agent.call('threads.moveToMachine', destination), RpcErrorCode.Refused);
+      await refusedWith(agent.call('threads.moveMachineCancel', { threadId }), RpcErrorCode.Refused);
+      same(await env.call('threads.moveMachines', { threadId }), [], 'no eligible destination');
+      await refusedWith(env.call('threads.moveToMachine', destination), RpcErrorCode.Refused);
+      same((await env.call('threads.moveMachineCancel', { threadId })).machineMove, null, 'the owner dismissed the proposal');
+    } finally { agent.disconnect(); }
+  },
   ...SHARED_SCENARIOS,
   ...COMPOSER_SCENARIOS,
   ...CONTACT_MAIL_SCENARIOS,
