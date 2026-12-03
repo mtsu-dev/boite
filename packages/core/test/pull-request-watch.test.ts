@@ -1578,6 +1578,37 @@ test('news waiting when the closer read finds the pull request open again waits 
   expect(wakes(threadId).map(wake => wakeText(threadId, wake.id)).join('\n')).not.toContain('bbbbbbb');
 });
 
+test('a pull request open again when asked who closed it is saved open over a refresh that saw it closed', async () => {
+  const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  spyOn(core.pullRequests, 'detail').mockImplementation(async () => ({ url: URL, repository: 'example/repo', number: 7, title: 'Change', state: github.state, draft: false,
+    head: 'feature', base: 'main', headRepository: 'example/repo', checkedAt: Date.now() }));
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    // Closed when the watch reads at 60 s, a refresh saves that at 61 s, reopened before the closer read at 63 s.
+    if (clock === start + 60_000 && github.calls.at(-1) === 'fingerprint' && github.state === 'CLOSED') {
+      clock = start + 61_000;
+      expect((await owner.call('threads.pullRequests', { threadId, refresh: true }))[0]?.state).toBe('CLOSED');
+      github.state = 'OPEN';
+      clock = start + 63_000;
+    }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    clock = start + 60_000;
+    github.state = 'CLOSED';
+    github.closedBy = 'maintainer';
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  expect(github.calls).toContain('closer');
+  expect(watches.of(threadId)).toHaveLength(1);
+  expect(core.linkedPullRequests.saved(threadId)[0]?.state).toBe('OPEN');
+});
+
 test('a pull request reopened and merged before the closer read is told merged', async () => {
   const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
   const core = harness!.core;

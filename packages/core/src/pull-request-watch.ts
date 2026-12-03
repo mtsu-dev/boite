@@ -409,9 +409,12 @@ export class PullRequestWatches {
     if (this.#find(threadId, record.url) !== record) return true;
     // The closer read answered too, and it is the latest word on the state.
     runtime.readSeq = Math.max(runtime.readSeq, closerSeq);
-    // Open again when asked who closed it: nothing ends, and what waits to be
-    // told waits for the next fingerprint, read after this one, to say what holds.
+    // Open again when asked who closed it: nothing ends, the link says open
+    // over any older read that saw it closed, and what waits to be told waits
+    // for the next fingerprint, read after this one, to say what holds.
     if (closer.state === 'OPEN') {
+      await this.core.linkedPullRequests.observe(threadId, record.url, 'OPEN', { head: closer.head, headRepository: closer.headRepository }, closerAt);
+      if (this.#find(threadId, record.url) !== record) return true;
       this.#answered(runtime, record);
       runtime.unread = true;
       runtime.settleAt = closerAt;
