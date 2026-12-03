@@ -1,7 +1,7 @@
 // The Windows installer hooks (apps/shell/src-tauri/windows/hooks.nsh), built
 // with the NSIS Tauri downloaded and run silently over processes this test
 // starts. It needs what a Windows `bun run build:shell` leaves behind: makensis
-// under %LOCALAPPDATA%\tauri\NSIS and the generated installer.nsi under the
+// under %LOCALAPPDATA%\tauri\NSIS-3.13 and the generated installer.nsi under the
 // cargo target directory (CARGO_TARGET_DIR, else apps/shell/src-tauri/target).
 // Without them it skips locally and fails when BOITE_CI_INSTALLER_REQUIRED=1.
 // Nothing it runs opens a window: the installers
