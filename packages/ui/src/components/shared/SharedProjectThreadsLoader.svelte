@@ -9,15 +9,19 @@
   let { children: localThreads, ...props }: ComponentProps<typeof SharedProjectThreads> = $props();
 </script>
 
-{#if props.active && contactsParts}
-  <Deferred part={sharedProjectThreads}>
-    {#snippet pending()}{@render localThreads()}{/snippet}
-    {#snippet failure(retry)}
-      {@render localThreads()}
-      <p role="alert">{strings.parts.failed} <button type="button" onclick={retry}>{strings.common.retry}</button></p>
-    {/snippet}
-    {#snippet children(SharedProjectThreads)}<SharedProjectThreads {...props} children={localThreads} />{/snippet}
-  </Deferred>
-{:else}
-  {@render localThreads()}
-{/if}
+<div class="threads">
+  {@render localThreads?.()}
+  {#if props.active && contactsParts}
+    <Deferred part={sharedProjectThreads} quiet>
+      {#snippet failure(retry)}
+        <p role="alert">{strings.parts.failed} <button type="button" onclick={retry}>{strings.common.retry}</button></p>
+      {/snippet}
+      {#snippet children(SharedProjectThreads)}<SharedProjectThreads {...props} />{/snippet}
+    </Deferred>
+  {/if}
+</div>
+
+<style>
+  .threads { display: flex; flex-direction: column; min-width: 0; }
+  .threads > :global(.shared-local-person) { order: -1; }
+</style>

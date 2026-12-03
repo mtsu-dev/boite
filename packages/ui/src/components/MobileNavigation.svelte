@@ -46,7 +46,7 @@
   import ThreadListNotice from './ThreadListNotice.svelte';
   import ProjectRollup from './ProjectRollup.svelte';
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
-  import { activeProject, archiveCount, projectSections, projectThreadView } from '../lib/project-threads.svelte';
+  import { activeProject, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
   import { workingThread } from '../lib/recent.svelte';
   import { compareEntries, compareRecent } from '../lib/thread-order';
   import { rowPlaces, type RowPlace } from '../lib/row-place';
@@ -147,13 +147,6 @@
   let machines = $derived(workspace.machinesOr(store));
   let machine = $derived(machines.find(m => m.store === store));
   let several = $derived(machines.length > 1);
-  /** The project cards whose quiet threads were asked for, by project key, for this session. */
-  let unfolded = $state<Record<string, true>>({});
-  /** Shows a card's quiet threads, or folds them back. */
-  function toggleFold(key: string) {
-    const { [key]: was, ...rest } = unfolded;
-    unfolded = was ? rest : { ...rest, [key]: true };
-  }
   /**
    * The machine line names where the page reads: worth a line only once there is another to pick, or this one is not
    * there. Activity, Bots and Contacts gather every machine's rows, so there it only says trouble.
@@ -209,7 +202,6 @@
     return !grouped && inRecent ? places(row) : undefined;
   }
   const recentGroups = $derived(selected ? [selected] : groups);
-  let workingOpen = $state(false);
   const groupWorking = $derived(inRecent && recentPreferences.groupWorking && !query);
   /** Recent's rows whose agent, sub-agents or background work are still going: the "at work" filter. */
   const atWorkRows = $derived(inRecent && !query ? rows.filter(row => workingThread(row.machine.store, row.thread)) : []);
@@ -422,15 +414,15 @@
       {#snippet projectRows(projects: ProjectEntry[])}
       {#each projects as group (projectKey(group))}
         {@const groupRows = rowsByProject.get(group.machine.id)?.get(group.project.id) ?? []}
-        {@const workingOpen = projectThreadView.isOpen(group, 'working')}
-        {@const doneOpen = archiveCount(group.project, 'done') > 0 && (doneFilter.shown || projectThreadView.isOpen(group, 'done'))}
-        {@const archivedOpen = archiveCount(group.project, 'archived') > 0 && projectThreadView.isOpen(group, 'archived')}
+        {@const workingOpen = projectGroupOpen(group, 'working')}
+        {@const doneOpen = archiveCount(group.project, 'done') > 0 && (doneFilter.shown || projectGroupOpen(group, 'done'))}
+        {@const archivedOpen = archiveCount(group.project, 'archived') > 0 && projectGroupOpen(group, 'archived')}
         {@const workingRows = groupRows.filter(row => workingThread(row.machine.store, row.thread))}
         {@const needsHere = needsCount(group)}
         {@const waitingHere = needsHere.count}
         {@const attentionAll = query || !recentPreferences.groupWorking ? groupRows : groupRows.filter(row => workingOpen ? !workingThread(row.machine.store, row.thread) : !groupWorkingThread(group.machine.store, row.thread))}
         {@const fold = query ? { shown: attentionAll, folded: [] } : foldQuiet(attentionAll, row => row.thread.pinned === true || threadState(row.thread, rowAsks(row.machine.store, row.thread.id)) !== null)}
-        {@const foldOpen = !!unfolded[projectKey(group)] && fold.folded.length > 0}
+        {@const foldOpen = projectGroupOpen(group, 'quiet') && fold.folded.length > 0}
         {@const attentionRows = foldOpen ? attentionAll : fold.shown}
         {@const controls = `mobile-project-${encodeURIComponent(projectKey(group))}`}
         {@const drafts = group.machine.store.draftEntries.filter(entry => entry.projectId === group.project.id)}
@@ -442,7 +434,7 @@
             <!-- The tile and the name fold the project, as its header does on the desktop; the counters and menus beside them keep their own action.
                  A search lists every match, folded or not, as the desktop's search does: the header folds again once it is cleared. -->
             <h2><button type="button" class="ghost project-toggle" data-testid="mobile-project-toggle" aria-expanded={!folded} aria-controls="{controls}-body" disabled={!!query}
-              onclick={() => projectThreadView.toggleProject(group, { working: workingRows.map(row => row.thread), attention: attentionRows.map(row => row.thread) }, drafts.length)}>
+              onclick={() => toggleProject(group, { working: workingRows.map(row => row.thread), attention: attentionRows.map(row => row.thread) }, drafts.length)}>
               <ProjectTile project={group.project} store={group.machine.store} /><span class="name">{projectName(group.project)}</span>{#if folded}<ProjectThreadCount entry={group} />{/if}<span class="fold-caret" class:open={!folded} aria-hidden="true"><ChevronRight size={16} /></span>{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && workingRows.length === 0}<ProjectRollup {rollup} />{/if}{#if hostName(group.machine, machines, home?.id)}<MachinePlace host={{ ...hostName(group.machine, machines, home?.id)!, away: false }} dim={group.machine.store.connection !== 'ready'} testid="mobile-project-host" />{/if}
             </button></h2>
             <ProjectThreadCounters entry={group} working={group.machine.store.threadsOf(group.project.id).filter(thread => workingThread(group.machine.store, thread)).length} waiting={waitingHere} failed={needsHere.failed} listed={attentionRows.filter(row => needsYou(threadState(row.thread, rowAsks(row.machine.store, row.thread.id)))).length} {controls} collapsed={folded} searching={!!query} away={group.machine.store.connection !== 'ready'} />
@@ -464,7 +456,7 @@
           <WindowList items={attentionRows} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} active={!folded} estimate={66} measurements={measurements(projectKey(group))}>
             {#snippet row(entry)}{@render threadRow(entry, true)}{/snippet}
           </WindowList>
-          {#if fold.folded.length}<div class="fold-more"><FoldMore count={fold.folded.length} open={foldOpen} ontoggle={() => toggleFold(projectKey(group))} /></div>{/if}
+          {#if fold.folded.length}<div class="fold-more"><FoldMore count={fold.folded.length} open={foldOpen} ontoggle={() => toggleProjectGroup(group, 'quiet')} /></div>{/if}
           <ProjectThreadCounters entry={group} working={workingRows.length} waiting={waitingHere} {controls} searching={!!query} away={group.machine.store.connection !== 'ready'} place="fold" />
           <div id="{controls}-working" hidden={!workingOpen || !!query || workingRows.length === 0} data-testid="project-working">
             {#if workingOpen && !query && workingRows.length > 0}
@@ -531,13 +523,13 @@
         {#if doneFilter.shown}<div class="recent-done" data-testid="recent-done-rows"><RecentDone entries={recentGroups} {scrollRoot} {now} {query} open header={false} onopen={() => show('chat')} /></div>{/if}
         <div class="recent-folds">
           {#if working.length > 0}
-            <RecentGroup kind="working" count={working.length} bind:open={workingOpen}>
+            <RecentGroup kind="working" count={working.length} bind:open={projectThreadView.recent.working}>
               <WindowList items={working} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('recent-working')}>
                 {#snippet row(entry)}{@render threadRow(entry)}{/snippet}
               </WindowList>
             </RecentGroup>
           {/if}
-          <RecentDone kind="archived" entries={recentGroups} {scrollRoot} {now} {query} onopen={() => show('chat')} />
+          <RecentDone kind="archived" bind:open={projectThreadView.recent.archived} entries={recentGroups} {scrollRoot} {now} {query} onopen={() => show('chat')} />
         </div>
         {#if !query}{@render contacts()}{/if}
       {/if}

@@ -1,5 +1,5 @@
 import { startDiagnosticsReport } from './diagnostics-report';
-import { RpcErrorCode, type AgentShape, type Message, type MessageId, type PermissionMode, type ProjectId, type ProviderId, type RpcParams, type ThreadId } from '@boite/contracts';
+import { RpcErrorCode, type AgentShape, type Message, type MessageId, type PermissionMode, type ProjectId, type ProviderId, type RpcParams, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { Client } from './client';
 import { RpcFailure, wasClosed, wasDropped } from './rpc-error';
 import { strings } from './strings';
@@ -137,6 +137,21 @@ export class Store {
   }
   get clientGeneration(): number { return this.#ctx.clientGeneration; }
   get navigationGeneration(): number { return this.#ctx.threads.navigationGeneration; }
+  /** `navigationGeneration` without the moves the app makes alone (`automatic`): a pending tap gives way only to the user's. */
+  get userNavigation(): number { return this.#ctx.threads.navigationGeneration - this.#automaticMoves; }
+  #automaticMoves = 0;
+  #moving = false;
+  /** Runs `move`, a landing the app chooses alone: what it navigates synchronously is not the user's. */
+  automatic<T>(move: () => T): T {
+    const outer = !this.#moving, before = this.#ctx.threads.navigationGeneration;
+    this.#moving = true;
+    try { return move(); } finally {
+      if (outer) {
+        this.#moving = false;
+        this.#automaticMoves += this.#ctx.threads.navigationGeneration - before;
+      }
+    }
+  }
   get shared() { return this.#ctx.shared; }
   get serverUpdater() { return this.#ctx.serverUpdater; }
   /** The draft preparation whose new worktree exists now, or null. */
@@ -146,9 +161,9 @@ export class Store {
   // Wiring
   // -------------------------------------------------------------------------
 
-  attach(client: Client): void {
+  attach(client: Client, keepStartup = false): void {
     const ctx = this.#ctx;
-    this.detach();
+    if (!keepStartup) this.detach();
     ctx.threads.readingThreads.clear();
     ctx.displayImages.clear();
     this.readingPositions.clear();
@@ -197,7 +212,8 @@ export class Store {
     ctx.models.flushModels();
     // A write still waiting for its page would land after the machine went.
     ctx.threads.snapshots.stop();
-    void ctx.threads.unsubscribe();
+    ctx.connection.startup.stop();
+    void this.automatic(() => ctx.threads.unsubscribe());
     ctx.threads.loadingThreadId = null;
     this.retitling = [];
     ctx.serverUpdater.reset();
@@ -260,6 +276,14 @@ export class Store {
   get machineStates() { return this.#ctx.connection.machineStates; }
   set machineStates(value) { this.#ctx.connection.machineStates = value; }
   get booted() { return this.#ctx.connection.booted; }
+  get startupListPainted() { return this.#ctx.connection.startup.painted; }
+  get startupProjectIdentity() { return this.#ctx.connection.startup.projectIdentity; }
+  get startupHistory() { return this.#ctx.connection.startup.history; }
+  rememberStartupHistory(projects: readonly string[], rows: ThreadSummary[]): void {
+    this.#ctx.connection.startup.rememberHistory(projects, rows);
+  }
+  rememberStartupList(): void { this.#ctx.connection.startup.changed(); }
+  purgeLocalSnapshots(keep?: ReadonlySet<string>): Promise<void> { return this.#ctx.connection.startup.purgeLocal(keep); }
   set booted(value) { this.#ctx.connection.booted = value; }
   get owner(): boolean { return this.#ctx.connection.owner; }
   get addsProjects(): boolean { return this.#ctx.connection.addsProjects; }
@@ -267,6 +291,11 @@ export class Store {
 
   suspend(...args: Parameters<Connection['suspend']>) { return this.#ctx.connection.suspend(...args); }
   connectEndpoint(...args: Parameters<Connection['connectEndpoint']>) { return this.#ctx.connection.connectEndpoint(...args); }
+  /** A remembered machine the boot has not reached: drawn from this device's copy, with no client and no request. */
+  previewEndpoint(endpoint: Parameters<Connection['connectEndpoint']>[0]): Promise<boolean> {
+    this.#ctx.connection.endpointUrl = endpoint.url;
+    return this.#ctx.connection.startup.preview(endpoint);
+  }
   boot(...args: Parameters<Connection['boot']>) { return this.#ctx.connection.boot(...args); }
   connect(...args: Parameters<Connection['connect']>) { return this.#ctx.connection.connect(...args); }
   connectTo(...args: Parameters<Connection['connectTo']>) { return this.#ctx.connection.connectTo(...args); }
@@ -535,7 +564,7 @@ export class Store {
   // -------------------------------------------------------------------------
 
   get projects() { return this.#ctx.projects.projects; }
-  set projects(value) { this.#ctx.projects.projects = value; }
+  set projects(value) { this.#ctx.projects.projects = value; this.#ctx.connection.startup.changed(); }
   get draft() { return this.#ctx.projects.draft; }
   set draft(value) { this.#ctx.projects.draft = value; }
   get collapsedProjects() { return this.#ctx.projects.collapsedProjects; }
@@ -575,12 +604,12 @@ export class Store {
   // -------------------------------------------------------------------------
 
   get threads() { return this.#ctx.threads.threads; }
-  set threads(value) { this.#ctx.threads.threads = value; }
+  set threads(value) { this.#ctx.threads.threads = value; this.#ctx.connection.startup.changed(); }
   get openThread() { return this.#ctx.threads.openThread; }
   get subscribedThreadId() { return this.#ctx.threads.subscribedThreadId; }
   /** Where a thread opens: an agent's own on the Agents page, any other in the chat. */
   pageOf(thread: Parameters<Threads['pageOf']>[0]) { return this.#ctx.threads.pageOf(thread); }
-  set openThread(value) { this.#ctx.threads.openThread = value; }
+  set openThread(value) { this.#ctx.threads.openThread = value; this.#ctx.connection.startup.changed(); }
   get loadingOlder() { return this.#ctx.threads.loadingOlder; }
   set loadingOlder(value) { this.#ctx.threads.loadingOlder = value; }
   get retitling() { return this.#ctx.threads.retitling; }
