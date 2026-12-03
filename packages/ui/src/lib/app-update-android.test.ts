@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { androidBackend, builtAt, candidateOf, compareVersions, offers, portUpdater, type AndroidUpdater, type AndroidUpdaterPort, type GithubRelease } from './app-update-android';
+import { androidBackend, builtAt, candidateOf, compareVersions, NIGHTLY_CONSENT_MISSING, offers, portUpdater, type AndroidUpdater, type AndroidUpdaterPort, type GithubRelease } from './app-update-android';
 
 function release(tag: string, files: string[], extra: Partial<GithubRelease> = {}): GithubRelease {
   return {
@@ -20,6 +20,9 @@ const answer = (releases: GithubRelease[]) => vi.fn(async () => new Response(JSO
 afterEach(() => {
   window.localStorage.clear();
 });
+
+/** The owner confirmed Switch to Nightly? on an earlier run. */
+const consented = () => window.localStorage.setItem('boite.app-update-nightly-consent', JSON.stringify({ at: '2026-11-15T08:00:00.000Z', version: '2.0.0-nightly.20261115.1' }));
 
 test('versions order like semver, nightlies by date then counter', () => {
   expect(compareVersions('2.0.0-nightly.20261116.2', '2.0.0-nightly.20261116.1')).toBeGreaterThan(0);
@@ -58,6 +61,7 @@ test('a channel offers a higher version; a switch only a build published after t
 });
 
 test('the offer opens its APK in the browser, and is offered again when the owner comes back', async () => {
+  consented();
   const opened: string[] = [];
   const fetcher = answer([release('v2.0.0-nightly.20261116.1', [apk('2.0.0-nightly.20261116.1')])]);
   const backend = androidBackend(bridge(), fetcher, async (url) => { opened.push(url); });
@@ -87,11 +91,40 @@ test('the offer opens its APK in the browser, and is offered again when the owne
 });
 
 test('a failed list rejects with its reason, and nothing opens without an offer', async () => {
+  consented();
   const opened: string[] = [];
   const offline = androidBackend(bridge(), vi.fn(async () => new Response('{}', { status: 403 })), async (url) => { opened.push(url); });
   await expect(offline.check('nightly')).rejects.toThrow('the release list answered 403');
   await expect(offline.install()).rejects.toThrow('no APK to open');
   expect(opened).toEqual([]);
+});
+
+test('a nightly without consent starts on Release once, says so until seen, and Nightly needs the confirmation', async () => {
+  window.localStorage.setItem('boite.app-update-channel', 'nightly');
+  const fetcher = answer([release('v2.0.0', [apk('2.0.0')]), release('v2.0.0-nightly.20261116.1', [apk('2.0.0-nightly.20261116.1')])]);
+  const first = androidBackend(bridge(), fetcher);
+  const moved = (await first.status()).movedToRelease;
+  expect(await first.status()).toMatchObject({ channel: 'stable', currentChannel: 'nightly' });
+  expect(moved).toMatchObject({ from: '2.0.0-nightly.20261115.1', seen: false });
+  expect(window.localStorage.getItem('boite.app-update-channel')).toBe('stable');
+
+  // A check of Nightly that does not carry the confirmation is refused, and records nothing.
+  await expect(first.check('nightly', true)).rejects.toThrow(NIGHTLY_CONSENT_MISSING);
+  expect(window.localStorage.getItem('boite.app-update-nightly-consent')).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+
+  // Seen, the marker stays; the next start moves nothing and writes nothing new.
+  expect((await first.markMovedSeen!()).movedToRelease).toEqual({ ...moved, seen: true });
+  expect((await androidBackend(bridge(), fetcher).status()).movedToRelease).toEqual({ ...moved, seen: true });
+
+  // Confirmed, Nightly holds across starts; Release withdraws the consent.
+  const second = androidBackend(bridge(), fetcher);
+  await second.check('nightly', true, true);
+  expect(window.localStorage.getItem('boite.app-update-nightly-consent')).toContain('2.0.0-nightly.20261115.1');
+  expect(await androidBackend(bridge(), fetcher).status()).toMatchObject({ channel: 'nightly', movedToRelease: { ...moved, seen: true } });
+  await second.check('nightly');
+  await second.check('stable', true);
+  expect(window.localStorage.getItem('boite.app-update-nightly-consent')).toBeNull();
 });
 
 test('the channel the owner picks is kept for the next start', async () => {

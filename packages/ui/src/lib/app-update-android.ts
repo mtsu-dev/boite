@@ -6,7 +6,7 @@
  * that held REQUEST_INSTALL_PACKAGES and installed its own updates. `AppUpdates.kt` (`window.BoiteUpdater`)
  * only says which build is installed. docs/internals/android-native.md#updates.
  */
-import type { AppUpdateBackend, UpdateChannel, UpdateSnapshot } from './app-update.svelte';
+import type { AppUpdateBackend, MovedToRelease, UpdateChannel, UpdateSnapshot } from './app-update.svelte';
 import { openExternal } from './links';
 import { MOBILE_BUILD, tauriApp } from './shell-platform';
 
@@ -54,6 +54,11 @@ const PAGES = 3;
 /** An answer this recent is reused unless the owner asks. */
 const REUSE_MS = 5 * 60 * 1_000;
 const CHANNEL_KEY = 'boite.app-update-channel';
+/** What a Nightly check without the owner's consent is refused with, here and in the desktop shell. */
+export const NIGHTLY_CONSENT_MISSING = 'Nightly needs your consent: choose Nightly in Settings, Machines and updates and confirm Switch to Nightly';
+/** The desktop shell's `nightly-consent.json` and `moved-to-release.json`, kept by this app's page. */
+const CONSENT_KEY = 'boite.app-update-nightly-consent';
+const MOVED_KEY = 'boite.app-update-moved-to-release';
 /**
  * Release builds number their version code in minutes since this instant
  * (`mobile.yml`), so a code is also the build's time. A build made by hand
@@ -170,6 +175,41 @@ function saveChannel(channel: UpdateChannel): void {
   try { window.localStorage.setItem(CHANNEL_KEY, channel); } catch { /* the choice lasts this run */ }
 }
 
+function read(key: string): unknown {
+  try { return JSON.parse(window.localStorage.getItem(key) ?? 'null'); } catch { return null; }
+}
+
+function write(key: string, value: unknown): void {
+  try {
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, JSON.stringify(value));
+  } catch { /* lasts this run */ }
+}
+
+/** Whether the owner confirmed Switch to Nightly?: a date and the build that recorded it. */
+function consented(): boolean {
+  const value = read(CONSENT_KEY) as { at?: unknown; version?: unknown } | null;
+  return typeof value?.at === 'string' && value.at !== '' && typeof value.version === 'string' && value.version !== '';
+}
+
+function readMoved(): MovedToRelease | null {
+  const value = read(MOVED_KEY) as Partial<MovedToRelease> | null;
+  return typeof value?.at === 'string' && typeof value.from === 'string' && typeof value.seen === 'boolean'
+    ? { at: value.at, from: value.from, seen: value.seen } : null;
+}
+
+/**
+ * The desktop shell's rule (docs/internals/updates.md#consent-to-nightly):
+ * Nightly in force without consent becomes Release, and the move is written
+ * once, never replaced.
+ */
+export function settleChannel(inForce: UpdateChannel, version: string, now = new Date()): { channel: UpdateChannel; moved: MovedToRelease | null } {
+  if (inForce !== 'nightly' || consented()) return { channel: inForce, moved: readMoved() };
+  saveChannel('stable');
+  if (!readMoved()) write(MOVED_KEY, { at: now.toISOString(), from: version, seen: false });
+  return { channel: 'stable', moved: readMoved() };
+}
+
 async function releasePages(fetcher: typeof fetch, channel: UpdateChannel): Promise<GithubRelease[]> {
   const all: GithubRelease[] = [];
   for (let page = 1; page <= PAGES; page += 1) {
@@ -207,7 +247,8 @@ export function androidBackend(
   const known = bridge.info().then((info) => {
     installed = info;
     const currentChannel = trackOf(info.version);
-    snapshot = { ...snapshot, currentVersion: info.version, currentChannel, channel: readChannel(currentChannel) };
+    const { channel, moved } = settleChannel(readChannel(currentChannel), info.version);
+    snapshot = { ...snapshot, currentVersion: info.version, currentChannel, channel, movedToRelease: moved };
   });
   let candidate: Candidate | null = null;
   let checkedAt = 0;
@@ -227,9 +268,12 @@ export function androidBackend(
       await known;
       return snapshot;
     },
-    check: async (channel, force = false) => {
+    check: async (channel, force = false, consent = false) => {
       await known;
+      if (channel === 'nightly' && !consent && !consented()) throw new Error(NIGHTLY_CONSENT_MISSING);
+      if (channel === 'nightly' && !consented()) write(CONSENT_KEY, { at: new Date().toISOString(), version: installed.version });
       if (channel !== snapshot.channel) saveChannel(channel);
+      if (channel === 'stable') write(CONSENT_KEY, null);
       // Only a list just read is reused, never the state of an install.
       if (!force && channel === snapshot.channel && ['available', 'current'].includes(snapshot.phase) && Date.now() - checkedAt < REUSE_MS) return snapshot;
       publish({ ...snapshot, phase: 'checking', channel, error: null });
@@ -250,6 +294,12 @@ export function androidBackend(
       if (!candidate || candidate.version !== snapshot.version) throw new Error(`${snapshot.version ?? 'update'}: no APK to open`);
       await open(candidate.url);
       publish({ ...snapshot, phase: 'installing', error: null });
+    },
+    markMovedSeen: async () => {
+      await known;
+      const moved = readMoved();
+      if (moved && !moved.seen) write(MOVED_KEY, { ...moved, seen: true });
+      return publish({ ...snapshot, movedToRelease: readMoved() });
     },
     listen: async (handler) => {
       handlers.add(handler);

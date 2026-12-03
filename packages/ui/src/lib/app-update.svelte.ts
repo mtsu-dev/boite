@@ -2,7 +2,9 @@ import { errorText } from './errors';
 import { strings } from './strings';
 import { updateStale } from './update-freshness';
 import { desktopShell, MOBILE_BUILD } from './shell-platform';
-import { androidBackend, androidUpdater } from './app-update-android';
+import { androidBackend, androidUpdater, NIGHTLY_CONSENT_MISSING } from './app-update-android';
+
+export { NIGHTLY_CONSENT_MISSING };
 
 export type UpdateChannel = 'stable' | 'nightly';
 
@@ -19,6 +21,19 @@ export type UpdatePhase =
   | 'blocked'
   | 'error';
 
+/**
+ * The automatic move of an app that followed Nightly without consent to
+ * Release (`moved-to-release.json`). It stays once seen, so a list of
+ * messages can show it as read.
+ */
+export interface MovedToRelease {
+  /** When the move happened, ISO 8601. */
+  at: string;
+  /** The build that moved. */
+  from: string;
+  seen: boolean;
+}
+
 export interface UpdateSnapshot {
   phase: UpdatePhase;
   currentVersion: string;
@@ -31,15 +46,19 @@ export interface UpdateSnapshot {
   total: number | null;
   error: string | null;
   supported: boolean;
+  /** Absent from shells older than the move, which is the same as null. */
+  movedToRelease?: MovedToRelease | null;
 }
 
 export interface AppUpdateBackend {
   status(): Promise<UpdateSnapshot>;
   /**
    * `force` is the owner asking: the shell otherwise reuses an answer of the
-   * last few minutes and waits out GitHub's rate limit.
+   * last few minutes and waits out GitHub's rate limit. `consent` is the
+   * owner's confirmation of Switch to Nightly?: a Nightly check without it,
+   * before any was recorded, is refused.
    */
-  check(channel: UpdateChannel, force?: boolean): Promise<UpdateSnapshot>;
+  check(channel: UpdateChannel, force?: boolean, consent?: boolean): Promise<UpdateSnapshot>;
   download(): Promise<UpdateSnapshot>;
   install(): Promise<void>;
   /**
@@ -48,6 +67,8 @@ export interface AppUpdateBackend {
    */
   installQuietly?(): Promise<boolean>;
   cancelInstall?(): Promise<boolean>;
+  /** Marks the notice of the move to Release as seen; the marker stays. */
+  markMovedSeen?(): Promise<UpdateSnapshot>;
   listen(handler: (snapshot: UpdateSnapshot) => void): Promise<() => void>;
 }
 
@@ -63,6 +84,8 @@ export interface AppUpdateTestFixture {
   checks?: Partial<Record<UpdateChannel, UpdateSnapshot>>;
   download?: UpdateSnapshot;
   waitForIdle?: boolean;
+  /** Whether the owner already confirmed Nightly; a Nightly check without consent is refused otherwise. */
+  nightlyConsent?: boolean;
 }
 
 const FIRST_CHECK_MS = 8_000;
@@ -102,11 +125,12 @@ function tauriBackend(): AppUpdateBackend {
   };
   return {
     status: () => invoke<UpdateSnapshot>('app_update_status'),
-    check: (channel, force = false) => invoke<UpdateSnapshot>('app_update_check', { channel, force }),
+    check: (channel, force = false, consent = false) => invoke<UpdateSnapshot>('app_update_check', { channel, force, consent }),
     download: () => invoke<UpdateSnapshot>('app_update_download'),
     install: () => invoke<void>('app_update_install'),
     installQuietly: () => invoke<boolean>('app_update_install_quietly'),
     cancelInstall: () => invoke<boolean>('app_update_cancel_install'),
+    markMovedSeen: () => invoke<UpdateSnapshot>('app_update_moved_seen'),
     listen: async (handler) => {
       const { listen } = await import('@tauri-apps/api/event');
       return listen<UpdateSnapshot>('app-update', (event) => handler(event.payload));
@@ -116,6 +140,7 @@ function tauriBackend(): AppUpdateBackend {
 
 function testBackend(fixture: AppUpdateTestFixture): AppUpdateBackend {
   let current = fixture.snapshot;
+  let consented = fixture.nightlyConsent ?? fixture.snapshot.channel === 'nightly';
   let finishInstall: (() => void) | undefined;
   const handlers = new Set<(snapshot: UpdateSnapshot) => void>();
   const publish = (snapshot: UpdateSnapshot): UpdateSnapshot => {
@@ -125,7 +150,13 @@ function testBackend(fixture: AppUpdateTestFixture): AppUpdateBackend {
   };
   return {
     status: async () => current,
-    check: async (channel) => publish(fixture.checks?.[channel] ?? { ...current, phase: 'current', channel, version: null, notes: null, publishedAt: null, error: null }),
+    // The shell's rule: Nightly once confirmed, and Release withdraws the confirmation.
+    check: async (channel, _force, consent = false) => {
+      if (channel === 'nightly' && !consent && !consented) throw new Error(NIGHTLY_CONSENT_MISSING);
+      consented = channel === 'nightly';
+      return publish({ ...(fixture.checks?.[channel] ?? { ...current, phase: 'current', channel, version: null, notes: null, publishedAt: null, error: null }),
+        movedToRelease: current.movedToRelease ?? null });
+    },
     download: async () => publish(fixture.download ?? {
       ...current,
       phase: 'ready',
@@ -152,6 +183,7 @@ function testBackend(fixture: AppUpdateTestFixture): AppUpdateBackend {
       finishInstall = undefined;
       return true;
     },
+    markMovedSeen: async () => publish({ ...current, movedToRelease: current.movedToRelease ? { ...current.movedToRelease, seen: true } : null }),
     listen: async (handler) => {
       handlers.add(handler);
       return () => handlers.delete(handler);
@@ -164,11 +196,14 @@ function queryFixture(): AppUpdateTestFixture | undefined {
   if (!import.meta.env.DEV || query.get('fake') !== '1') return undefined;
   if (window.__BOITE_APP_UPDATE_TEST__) return window.__BOITE_APP_UPDATE_TEST__;
   const phase = query.get('appUpdate');
-  if (!['checking', 'available', 'ready', 'waiting', 'downloading', 'error'].includes(phase ?? '')) return undefined;
+  if (!['checking', 'available', 'ready', 'waiting', 'downloading', 'error', 'current', 'blocked'].includes(phase ?? '')) return undefined;
   const channel: UpdateChannel = query.get('appUpdateChannel') === 'nightly' ? 'nightly' : 'stable';
   const currentChannel: UpdateChannel = query.get('appUpdateCurrentChannel') === 'nightly' ? 'nightly' : 'stable';
   // A running check has found nothing yet: the shell clears the offer when it starts one.
-  const offered = phase !== 'checking';
+  const offered = phase !== 'checking' && phase !== 'current';
+  // `appUpdateMoved=1`: this app was moved from Nightly to Release, and the notice is not seen yet.
+  const movedToRelease = query.get('appUpdateMoved') === '1'
+    ? { at: '2026-12-03T09:00:00Z', from: '2.0.0-nightly.7', seen: false } : null;
   const snapshot: UpdateSnapshot = {
     phase: phase as UpdatePhase,
     currentVersion: currentChannel === 'nightly' ? '2.0.0-nightly.7' : '2.0.0-beta.1',
@@ -180,7 +215,8 @@ function queryFixture(): AppUpdateTestFixture | undefined {
     received: phase === 'downloading' ? 38_000_000 : 0,
     total: phase === 'downloading' ? 100_000_000 : null,
     error: phase === 'error' ? 'The release server did not answer.' : null,
-    supported: true
+    supported: true,
+    movedToRelease
   };
   // From a nightly, Release finds an older stable build; `appUpdateRelease=blocked`
   // makes it one that cannot read this nightly's data.
@@ -189,7 +225,8 @@ function queryFixture(): AppUpdateTestFixture | undefined {
     ...snapshot, phase: release, channel: 'stable', version: '2.0.0-beta.2', received: 0, total: null, error: null,
     notes: '## What changed\n\n- The first stable release', publishedAt: '2026-09-22T12:00:00Z'
   } satisfies UpdateSnapshot } : undefined;
-  return { snapshot, checks };
+  // `appUpdateConsent=1`: the owner already confirmed Nightly once.
+  return { snapshot, checks, nightlyConsent: query.get('appUpdateConsent') === '1' || channel === 'nightly' };
 }
 
 const fixture = queryFixture();
@@ -232,8 +269,10 @@ export class AppUpdater {
   #firstCheck: unknown = null;
   #interval: unknown = null;
   #active: Promise<void> | null = null;
-  /** The next check, and whether the owner asked for it (`checkNow`). */
-  #pendingCheck: { channel: UpdateChannel; force: boolean } | null = null;
+  /** The next check, whether the owner asked for it (`checkNow`) and confirmed Nightly (`switchChannel`). */
+  #pendingCheck: { channel: UpdateChannel; force: boolean; consent: boolean } | null = null;
+  /** The notice of the move was dismissed here: a snapshot sent before the shell saved it cannot bring it back. */
+  #movedSeen = $state(false);
   #downloadRequested = false;
 
   constructor(
@@ -267,6 +306,29 @@ export class AppUpdater {
     this.#dismissedUpdate = this.#offerKey;
     try { window.localStorage.setItem(DISMISSED_UPDATE_KEY, this.#dismissedUpdate); }
     catch { /* Keep the dismissal for this session when storage is unavailable. */ }
+  }
+
+  /**
+   * The move from Nightly to Release, while its notice is not seen: the
+   * updates card shows it and opens for it once. Another component can read
+   * `snapshot.movedToRelease` for the move itself, seen or not.
+   */
+  get movedNotice(): MovedToRelease | null {
+    const moved = this.snapshot.movedToRelease ?? null;
+    return moved && !moved.seen && !this.#movedSeen ? moved : null;
+  }
+
+  /** The owner dismissed the notice or acted on the card that showed it. */
+  async markMovedSeen(): Promise<void> {
+    if (!this.movedNotice) return;
+    this.#movedSeen = true;
+    const generation = this.#generation;
+    try {
+      const next = await this.#backend.markMovedSeen?.();
+      if (next && generation === this.#generation) this.snapshot = { ...this.snapshot, movedToRelease: next.movedToRelease ?? null };
+    } catch {
+      // The shell shows it again at the next start; dismissed here it stays dismissed.
+    }
   }
 
   get busy(): boolean {
@@ -326,19 +388,21 @@ export class AppUpdater {
    * The owner picked a channel. Checks it now and, when that brings a build of
    * the other channel, downloads it at once: the card's next button restarts
    * into it. The Android app has nothing to download ahead: its Update button
-   * opens the APK.
+   * opens the APK. Nightly needs `consent`, the confirmed Switch to Nightly?
+   * dialog, unless the owner already gave it; Release asks nothing.
    */
-  async switchChannel(channel: UpdateChannel): Promise<void> {
+  async switchChannel(channel: UpdateChannel, consent = false): Promise<void> {
     if (channel === this.snapshot.channel) return;
-    this.checkNow(channel);
+    this.#queueCheck(channel, true, consent && channel === 'nightly');
     await this.settled();
     const { phase, channel: checked, currentChannel } = this.snapshot;
     if (phase === 'available' && checked === channel && currentChannel !== channel && !androidApp()) this.download();
   }
 
-  #queueCheck(channel: UpdateChannel, force: boolean): void {
+  #queueCheck(channel: UpdateChannel, force: boolean, consent = false): void {
     if (!this.snapshot.supported || ['waiting', 'installing'].includes(this.snapshot.phase)) return;
-    this.#pendingCheck = { channel, force: force || this.#pendingCheck?.force === true };
+    const queued = this.#pendingCheck;
+    this.#pendingCheck = { channel, force: force || queued?.force === true, consent: consent || (queued?.consent === true && queued.channel === channel) };
     this.#pump(this.#generation);
   }
 
@@ -503,7 +567,7 @@ export class AppUpdater {
     if (!this.#started || generation !== this.#generation || this.#active) return;
 
     if (this.#pendingCheck !== null) {
-      const { channel, force } = this.#pendingCheck;
+      const { channel, force, consent } = this.#pendingCheck;
       if (['waiting', 'installing', 'checking'].includes(this.snapshot.phase)) return;
       if (this.snapshot.phase === 'downloading') {
         if (channel === this.snapshot.channel) this.#pendingCheck = null;
@@ -515,7 +579,7 @@ export class AppUpdater {
       }
       this.#pendingCheck = null;
       this.#downloadRequested = false;
-      this.#run(generation, () => this.#backend.check(channel, force), true);
+      this.#run(generation, () => this.#backend.check(channel, force, consent), true);
       return;
     }
 

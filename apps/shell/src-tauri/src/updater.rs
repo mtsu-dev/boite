@@ -6,6 +6,7 @@ use tauri_plugin_updater::UpdaterExt;
 use crate::update_throttle::{rate_limit, Admit, Throttle};
 
 mod cache;
+mod consent;
 mod pending;
 use pending::Pending;
 #[cfg(test)]
@@ -49,12 +50,15 @@ pub struct Snapshot {
     total: Option<u64>,
     error: Option<String>,
     supported: bool,
+    /// The automatic move from Nightly to Release, kept once seen (`consent`).
+    moved_to_release: Option<consent::Moved>,
 }
 
 pub struct AppUpdater {
     snapshot: Mutex<Snapshot>,
     pending: Mutex<Option<Pending>>,
     busy: AtomicBool,
+    directory: PathBuf,
     preference: PathBuf,
     cache: PathBuf,
     quiet_restart: PathBuf,
@@ -85,7 +89,7 @@ impl AppUpdater {
         let current_channel = Track::of(&version);
         let preference = directory.join("update-channel.json");
         let mut error = None;
-        let channel = match std::fs::read(&preference) {
+        let in_force = match std::fs::read(&preference) {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(track) => track,
                 Err(e) => { error = Some(format!("{}: expected stable or nightly: {e}", preference.display())); current_channel }
@@ -93,6 +97,7 @@ impl AppUpdater {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => current_channel,
             Err(e) => { error = Some(format!("{}: {e}", preference.display())); current_channel }
         };
+        let (channel, moved_to_release) = consent::start(supported, &directory, &preference, in_force, &version, &mut error);
         let _ = std::fs::remove_file(directory.join("pending-update.bin"));
         let cache = directory.join("verified-update.bin");
         if supported {
@@ -100,13 +105,13 @@ impl AppUpdater {
             #[cfg(windows)]
             crate::platform::windows_installer::discard(&cache.with_extension("exe"));
         }
+        let quiet_restart = directory.join(crate::autostart::QUIET_RESTART_FILE);
         Self { snapshot: Mutex::new(Snapshot {
             phase: if error.is_some() { "error" } else { "idle" }.into(), current_version: version,
             current_channel, channel, version: None, notes: None, published_at: None,
-            received: 0, total: None, error, supported,
-        }), pending: Mutex::new(None), busy: AtomicBool::new(false), preference, cache,
-            quiet_restart: directory.join(crate::autostart::QUIET_RESTART_FILE),
-            install: Arc::new(Mutex::new(crate::update_stop::InstallState::Idle)), throttle: Mutex::new(Throttle::default()),
+            received: 0, total: None, error, supported, moved_to_release,
+        }), pending: Mutex::new(None), busy: AtomicBool::new(false), directory, preference, cache,
+            quiet_restart, install: Arc::new(Mutex::new(crate::update_stop::InstallState::Idle)), throttle: Mutex::new(Throttle::default()),
             feeds: Mutex::new(HashMap::new()) }
     }
     fn begin(&self) -> Result<Operation<'_>, String> {
@@ -433,9 +438,13 @@ fn app_updates_blocked(automatic_install: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn app_update_check(webview: Webview, app: AppHandle, state: State<'_, AppUpdater>, channel: Track, force: Option<bool>) -> Result<Snapshot, String> {
+pub async fn app_update_check(webview: Webview, app: AppHandle, state: State<'_, AppUpdater>, channel: Track, force: Option<bool>,
+    consent: Option<bool>) -> Result<Snapshot, String> {
     crate::browser::only_main(&webview)?;
     app_updates_blocked(false)?;
+    // Only the confirmed Switch to Nightly? dialog passes `consent`; once
+    // recorded, the automatic checks of Nightly need none.
+    if let Some(refusal) = consent::refusal(&state.directory, channel, consent == Some(true)) { return Err(refusal); }
     // Only the owner's Check for updates passes `force`: an automatic check
     // reuses a recent answer and waits out GitHub's rate limit (#991).
     let current = state.snapshot.lock().unwrap().clone();
@@ -455,9 +464,7 @@ pub async fn app_update_check(webview: Webview, app: AppHandle, state: State<'_,
     state.change(&app, |s| { s.phase = "checking".into(); s.channel = channel; s.error = None;
         s.version = None; s.notes = None; s.published_at = None; s.received = 0; s.total = None; });
     let result: Result<Snapshot, Lookup> = unwinding(async {
-        let temporary = state.preference.with_extension("tmp");
-        std::fs::write(&temporary, serde_json::to_vec(&channel).unwrap()).map_err(|e| format!("Cannot save update channel: {e}"))?;
-        std::fs::rename(temporary, &state.preference).map_err(|e| format!("Cannot save update channel: {e}"))?;
+        consent::save_channel(&state.directory, &state.preference, channel, &current.current_version, crate::shell_log::unix_ms())?;
         let Some(release) = find_release(channel, &current.current_version, &state.feeds).await? else {
             return Ok(state.change(&app, |s| { s.phase = "current".into(); }));
         };
@@ -496,6 +503,15 @@ pub async fn app_update_check(webview: Webview, app: AppHandle, state: State<'_,
         Err(Lookup::Limited(named)) => { let wait = state.throttle.lock().unwrap().refused(named, now); state.limited(&app, wait) }
         Err(Lookup::Failed(e)) => { state.throttle.lock().unwrap().failed(); state.fail(&app, e) }
     })
+}
+
+/// The owner saw the notice of the move to Release, or acted on the card that
+/// showed it. The marker stays, read, for a later list of messages.
+#[tauri::command]
+pub fn app_update_moved_seen(webview: Webview, app: AppHandle, state: State<'_, AppUpdater>) -> Result<Snapshot, String> {
+    crate::browser::only_main(&webview)?;
+    let moved = consent::mark_seen(&state.directory)?;
+    Ok(state.change(&app, |s| s.moved_to_release = moved))
 }
 
 #[tauri::command]
