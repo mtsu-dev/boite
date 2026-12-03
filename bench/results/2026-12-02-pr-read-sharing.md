@@ -48,14 +48,14 @@ the manual refresh and the merge proof.
 
 | Read | Launches | Equivalent < 15 s | < 60 s |
 | --- | ---: | ---: | ---: |
-| Watch fingerprint | 575 (-64%) | 17 (3%) | 90 (16%) |
+| Watch fingerprint | 567 (-65%) | 9 (2%) | 82 (14%) |
 | Watch detail | 129 (-58%) | 5 (4%) | 18 (14%) |
 | Watch remarks, each of 3 lists | 80 (-55%) | 1 (1%) | 5 (6%) |
 | Who merged | 10 (-67%) | 0 | 0 |
 | Repository page | 1101 | 0 | 1091 (99%) |
-| All `gh` reads | 2165 (-41%) | 25 (1%) | 1214 (56%) |
+| All `gh` reads | 2157 (-42%) | 17 (1%) | 1206 (56%) |
 
-With the restart: 2182 reads (-42%), fingerprints 582. The fingerprints that
+With the restart: 2174 reads (-42%), fingerprints 574. The fingerprints that
 still repeat within 15 s include a new watch's first read, which never takes
 an earlier one, and the read that ends a burst, which takes only one begun
 after the burst was over.
@@ -69,4 +69,6 @@ group them differently: agent 70 to 72, parent 74 to 72, third thread 66 to
 median, between 54 s earlier and 58 s later: a watch may take a read another
 watch began up to an interval before its own was due. Median delay from a
 GitHub event to the wake: 39 s before, 43 s after (42 s with the restart);
-the longest is 79 s in both.
+the longest is 79 s before and 78 s after. The items were compared on an
+earlier revision of this branch; the after numbers above come from a rerun on
+2026-12-03, whose wake counts per thread are the same.
