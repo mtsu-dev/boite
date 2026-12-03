@@ -360,6 +360,28 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     };
     const place = () => windows.evaluate<string>(`document.querySelector('${id('panel-titlebar')}').contains(document.querySelector('${id('delegation-head')}')) ? 'strip' : 'body'`);
     const shot = (name: string) => windows.screenshot(join(import.meta.dir, '.artifacts', `polish-windows-delegation-${name}.png`));
+    // A real wheel over the list, then whether the head's actions are still what a click there reaches.
+    const scrollList = async (by: number) => {
+      const { x, y } = await windows.evaluate<{ x: number; y: number }>(`(() => {
+        const r = document.querySelector('${id('delegation-surface')}').getBoundingClientRect();
+        return { x: (r.left + r.right) / 2, y: r.top + r.height * 0.75 };
+      })()`);
+      await windows.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: by });
+      await windows.waitFor(`document.querySelector('${id('delegation-surface')}').scrollTop >= ${by - 1}`);
+      await settle();
+    };
+    const reach = () => windows.evaluate<{ scrolled: boolean; stop: boolean; settings: boolean; close: boolean }>(`(() => {
+      const hit = (selector) => {
+        const node = document.querySelector(selector), r = node?.getBoundingClientRect();
+        return !!r && r.width > 0 && node.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+      };
+      return { scrolled: document.querySelector('${id('delegation-surface')}').scrollTop >= 599, stop: hit('${id('delegation-stop-all')}'), settings: hit('${id('delegation-settings-toggle')}'), close: hit('${id('panel-close')}') };
+    })()`);
+    const key = async (code: 'Tab' | 'Enter', modifiers = 0) => {
+      const named = { key: code, code, windowsVirtualKeyCode: code === 'Tab' ? 9 : 13 };
+      await windows.send('Input.dispatchKeyEvent', { type: code === 'Enter' ? 'keyDown' : 'rawKeyDown', modifiers, ...named, ...(code === 'Enter' ? { text: '\r' } : {}) });
+      await windows.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers, ...named });
+    };
     await windows.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
 
     // Three trips between 300 and 420 px raise no ResizeObserver loop error.
@@ -402,9 +424,35 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     await shot('revisited-350');
     const opened = await place();
 
+    // At 1280 px, a 420 px panel with its one tab and 62 rows: after 600 px of real scroll, the head's actions still answer.
+    await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => store.panel.close('files'))`);
+    await set(420, false);
+    await windows.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 1`);
+    await settle();
+    await scrollList(600);
+    await shot('scrolled-420');
+    const scrolled = await reach();
+    if (JSON.stringify(scrolled) === JSON.stringify({ scrolled: true, stop: true, settings: true, close: true })) {
+      // A click on the settings opens them where the list was, and Shift+Tab then Enter from there is Stop all.
+      await press(id('delegation-settings-toggle'));
+      await windows.waitFor(`document.querySelector('${id('delegation-settings-toggle')}').getAttribute('aria-pressed') === 'true' && document.querySelector('${id('delegation-settings')}')`);
+      await settle();
+      await shot('scrolled-420-settings');
+      await press(id('delegation-settings-toggle'));
+      await windows.waitFor(`document.querySelector('${id('delegation-settings-toggle')}').getAttribute('aria-pressed') === 'false'`);
+      const before = await windows.evaluate<number>('window.__stops');
+      await press(id('delegation-stop-all'));
+      await windows.waitFor(`window.__stops === ${before + 1}`);
+      await windows.evaluate(`document.querySelector('${id('delegation-settings-toggle')}').focus()`);
+      await key('Tab', 8);
+      await windows.waitFor(`document.activeElement?.getAttribute('data-testid') === 'delegation-stop-all'`);
+      await key('Enter');
+      await windows.waitFor(`window.__stops === ${before + 2}`);
+    }
+
     // A window narrowed from desktop (eight tabs, 420 px, paused) to a 360 px phone: Stop all keeps its words.
     await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
-      for (const kind of ['changes', 'trace', 'tasks', 'messages', 'browser', 'browser']) store.panel.open(kind);
+      for (const kind of ['files', 'changes', 'trace', 'tasks', 'messages', 'browser', 'browser']) store.panel.open(kind);
       store.panel.open('agents');
     })`);
     await windows.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 8`);
@@ -420,7 +468,7 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       text: document.querySelector('${id('delegation-stop-all')}').innerText.trim()
     }))()`);
     // Each of the four, red or green, in one report.
-    expect({ trips, focus, closed, phoneStop }).toEqual({ trips: [], focus: 'delegation-stop-all', closed: opened, phoneStop: { label: 'block', text: 'Tout arrêter' } });
+    expect({ trips, focus, closed, phoneStop, scrolled }).toEqual({ trips: [], focus: 'delegation-stop-all', closed: opened, phoneStop: { label: 'block', text: 'Tout arrêter' }, scrolled: { scrolled: true, stop: true, settings: true, close: true } });
     await set(420, false);
 
     // A phone keeps its toolbar under the strip: the count wraps as before and Stop all keeps its words.
@@ -434,6 +482,16 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       text: document.querySelector('${id('delegation-stop-all')}').innerText.trim()
     }))()`);
     expect(phone).toEqual({ wrap: 'normal', label: 'block', text: 'Tout arrêter' });
+    // On the phone too, 600 px down the list, Stop all and the settings answer a real tap.
+    await scrollList(600);
+    await shot('scrolled-phone');
+    const { close: _close, ...phoneReach } = await reach();
+    expect(phoneReach, 'phone, after 600 px of scroll').toEqual({ scrolled: true, stop: true, settings: true });
+    const tapped = await windows.evaluate<number>('window.__stops');
+    await press(id('delegation-stop-all'));
+    await windows.waitFor(`window.__stops === ${tapped + 1}`);
+    await press(id('delegation-settings-toggle'));
+    await windows.waitFor(`document.querySelector('${id('delegation-settings-toggle')}').getAttribute('aria-pressed') === 'true'`);
   } finally {
     await windows.close();
   }

@@ -232,7 +232,7 @@
     <WorkflowRunPane {store} {run} onback={() => showRun(undefined)} />
   {:else}
     <!-- Its head says what it holds (the door already names the panel), then its one set of actions: a bar of its own under the strip. -->
-    <div class="panel-toolbar" class:desk={!!tools?.slot} data-testid="delegation-bar">
+    <div class="panel-toolbar bar" class:desk={!!tools?.slot} data-testid="delegation-bar">
       <h2 class="ui-label delegation-head" title={headline} data-testid="delegation-head"><span class="head-first">{headParts[0]}</span>{#if headParts.length > 1}<span class="head-rest">{`, ${headParts.slice(1).join(', ')}`}</span>{/if}</h2>
       {#if view && (!config.enabled || config.paused)}<span class="state ui-label-box" data-testid="delegation-state"><span class="ui-label">{config.enabled ? strings.delegation.paused : strings.delegation.off}</span></span>{/if}
       <span class="spacer"></span>
@@ -319,6 +319,8 @@
      buttons, then took the tabs' room and the close's. Under a desktop strip its bar keeps one line, "1 at work"
      whole and the rest cut at its end; in a narrow panel Stop all is its square, named by its tooltip. A phone's
      toolbar wraps and keeps the words. */
+  /* The list scrolls under it: its actions stay in reach 600 px down 62 rows. */
+  .bar { position: sticky; top: 0; z-index: 1; background: var(--color-surface); }
   .desk h2 { display: flex; flex: 1 1 auto; white-space: nowrap; }
   .desk .head-first { flex: none; }
   .desk .head-rest { width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
