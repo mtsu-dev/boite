@@ -35,12 +35,27 @@ import { join } from 'node:path';
 import { instructionsOf } from './history.ts';
 import { codexReplay, replayPause } from './replay.ts';
 
-const DIRECTIVE = /\[(agents|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut)\]/g;
+/** The last token info a compaction sent, which `replay-last` sends again. */
+let lastTokenUsage: Record<string, unknown> | null = null;
+
+/** Keeps the token info Codex may send again, for this process and, in the thread's history, a new one. */
+function keepUsage(usage: Record<string, unknown>): Record<string, unknown> {
+  lastTokenUsage = usage;
+  if (process.env['CODEX_FAKE_LOG']) writeFileSync(`${process.env['CODEX_FAKE_LOG']}.last-usage`, JSON.stringify(usage));
+  return usage;
+}
+
+/** The token info kept, which a new process restores from the thread's history. */
+function keptUsage(): Record<string, unknown> | null {
+  lastTokenUsage ??= existsSync(`${process.env['CODEX_FAKE_LOG']}.last-usage`) ? JSON.parse(readFileSync(`${process.env['CODEX_FAKE_LOG']}.last-usage`, 'utf8')) : null;
+  return lastTokenUsage;
+}
+const DIRECTIVE = /\[(agents|background-work|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut|replay-last|usage-big|usage-same|usage-after)\]/g;
 const CHUNKS = 3;
 
 type Directive =
-  | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
-  | 'elicit' | 'elicit-url' | 'permissions' | 'time' | 'hook-block' | 'agents' | 'limits' | 'flood' | 'cut';
+  | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'replay-last' | 'usage-big' | 'usage-same' | 'usage-after' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
+  | 'elicit' | 'elicit-url' | 'permissions' | 'time' | 'hook-block' | 'agents' | 'background-work' | 'limits' | 'flood' | 'cut';
 
 let threadCounter = 0;
 let turnCounter = 0;
@@ -105,6 +120,18 @@ function log(line: string): void {
   const file = process.env['CODEX_FAKE_LOG'];
   if (file === undefined || file.length === 0) return;
   appendFileSync(file, `${line}\n`, 'utf8');
+}
+
+const limitRefusals = new Set<string>();
+
+/** Fail once per marker, across server restarts when a log is configured. */
+function hitLimitOnce(marker: string): boolean {
+  if (limitRefusals.has(marker)) return false;
+  const file = process.env['CODEX_FAKE_LOG'];
+  if (file && existsSync(file) && readFileSync(file, 'utf8').includes(`${marker}\n`)) return false;
+  limitRefusals.add(marker);
+  log(marker);
+  return true;
 }
 
 /** The `model_provider` this process was started with, `openai` without one, as the real server reads it. */
@@ -313,8 +340,10 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
     return;
   }
+  // `[usage-limited-once]`: as `[usage-limited]` the first time only, so a resume that carries the request does not hit it again.
+  const limitedOnce = instructions.includes('[usage-limited-once]') && hitLimitOnce('usage limited once');
   // A spent five-hour window, reported the way the app-server does before the turn fails on it.
-  if (instructions.includes('[usage-limited]')) {
+  if (instructions.includes('[usage-limited]') || limitedOnce) {
     notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 4_102_444_800 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 4_102_444_000 } } });
     const error = { message: 'You\'ve hit your usage limit. Try again at 3:45 PM.', codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
@@ -329,6 +358,22 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     const expiredSec = Math.floor(Date.now() / 1000) - 3600;
     notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: expiredSec } } });
     const error = { message: "You've hit your usage limit. Try again in 3 hours.", codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
+    notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
+    return;
+  }
+  // `CODEX_FAKE_BUCKET_RESETS={"spark":<s>,"codex":<s>}`: Spark's bucket and the general one both spent, each with both windows, then a limit that names no reset.
+  if (instructions.includes('[usage-limited-buckets]')) {
+    const resets = JSON.parse(process.env['CODEX_FAKE_BUCKET_RESETS'] ?? '{}') as { spark: number; codex: number };
+    const windows = (resetsAt: number) => ({ primary: { usedPercent: 100, windowDurationMins: 300, resetsAt }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: resetsAt + 86_400 } });
+    notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', ...windows(resets.spark) } });
+    notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', limitName: null, ...windows(resets.codex) } });
+    const error = { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
+    notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
+    return;
+  }
+  // A limit that names no reset: the core reads the reset from the account's quota.
+  if (instructions.includes('[usage-limited-no-reset]')) {
+    const error = { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded', additionalDetails: null };
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
     return;
   }
@@ -426,6 +471,18 @@ async function runTurn(turnId: string, text: string): Promise<void> {
 
   for (const directive of directives) {
     switch (directive) {
+      case 'background-work': {
+        notify('item/completed', { threadId, turnId, item: {
+          type: 'collabAgentToolCall', id: 'spawn-async', tool: 'spawnAgent', status: 'completed',
+          receiverThreadIds: ['native-async'], prompt: 'Review the async parser', agentsStates: { 'native-async': { status: 'running' } },
+        } });
+        for (const [command, processId] of [['watch the build', '123'], ['already ended', '456']] as const) {
+          const item = { type: 'commandExecution', id: `exec-${processId}`, command, source: 'unifiedExecStartup', processId };
+          notify('item/started', { threadId, turnId, item: { ...item, exitCode: null, status: 'inProgress' } });
+          if (processId === '456') notify('item/completed', { threadId, turnId, item: { ...item, processId: null, exitCode: 0, status: 'completed' } });
+        }
+        break;
+      }
       case 'agents': {
         const item = { type: 'collabAgentToolCall', id: 'spawn-reviewer', tool: 'spawnAgent', status: 'completed', senderThreadId: threadId, receiverThreadIds: ['native-reviewer'], prompt: 'Review parser boundaries', model: 'fake-smart', agentsStates: { 'native-reviewer': { status: 'running', message: null } } };
         notify('item/completed', { threadId, turnId, item });
@@ -590,6 +647,29 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         notify('item/completed', { item: commandItem(itemId, 'completed', 'flood done'), threadId, turnId, completedAtMs: Date.now() });
         break;
       }
+      case 'usage-big':
+      case 'usage-same': {
+        // One request billed after a cut whose reading is above the count before it (a large attachment), or
+        // exactly that count and naming no window.
+        const last = directive === 'usage-big'
+          ? { inputTokens: 105000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 110000 }
+          : { inputTokens: 90000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 95000 };
+        const total = { inputTokens: 400000, cachedInputTokens: 0, outputTokens: 20000, totalTokens: 420000 };
+        notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { modelContextWindow: directive === 'usage-big' ? 200000 : null, total, last } });
+        break;
+      }
+      case 'usage-after': {
+        // The request after `usage-same`, naming no window either.
+        const last = { inputTokens: 92000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 97000 };
+        const total = { inputTokens: 492000, cachedInputTokens: 0, outputTokens: 25000, totalTokens: 517000 };
+        notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { modelContextWindow: null, total, last } });
+        break;
+      }
+      case 'replay-last':
+        // Codex sends its token info again (with a rate-limit update): the last reading under this turn, no request billed.
+        // A new process restores it from the thread's history (`<log>.last-usage`).
+        if (keptUsage()) notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: keptUsage() });
+        break;
       case 'partial-usage':
       case 'late-context': {
         if (directive === 'partial-usage') {
@@ -747,7 +827,8 @@ function handle(method: string, raw: unknown): unknown {
       };
     case 'account/read':
       log(`account/read refresh=${params['refreshToken'] === true}`);
-      return { account: existsSync(join(process.cwd(), 'fake-login.json')) ? { type: 'chatgpt', email: 'work@example.com', planType: 'plus' } : null, requiresOpenaiAuth: true };
+      // `CODEX_FAKE_LOGIN_EMAIL`: another login signed in to the same account folder.
+      return { account: existsSync(join(process.cwd(), 'fake-login.json')) ? { type: 'chatgpt', email: process.env['CODEX_FAKE_LOGIN_EMAIL'] ?? 'work@example.com', planType: 'plus' } : null, requiresOpenaiAuth: true };
     case 'account/login/start':
       log('account/login/start ' + params['type']);
       if (process.env['CODEX_FAKE_LOGIN_WAIT'] !== '1') setTimeout(() => {
@@ -763,14 +844,16 @@ function handle(method: string, raw: unknown): unknown {
       return slow > 0 ? new Promise((resolve) => setTimeout(() => resolve(page), slow)) : page;
     }
     case 'config/read': {
-      log(`config/read cwd=${textOf(params['cwd'])} noPlugins=${process.argv.includes('features.plugins=false') && process.argv.includes('features.apps=false')}`);
+      // A process launched under another model provider (a gateway's) says which.
+      log(`config/read cwd=${textOf(params['cwd'])} noPlugins=${process.argv.includes('features.plugins=false') && process.argv.includes('features.apps=false')}${providerOf() === 'openai' ? '' : ` provider=${providerOf()}`}`);
       if (process.env['CODEX_FAKE_CONFIG_READ_ERROR'] === '1') throw new Error('unknown method config/read');
       // `CODEX_FAKE_CONFIG_READ_HANG=1`: a Codex that never answers it.
       if (process.env['CODEX_FAKE_CONFIG_READ_HANG'] === '1') return new Promise(() => undefined);
       // `CODEX_FAKE_MCP=<json>`: the `mcp_servers` table of the effective config.
       // `CODEX_FAKE_GRACE=<ms>`: the user's own `mcp_optional_startup_grace_ms`; Codex answers null when unset.
+      // `CODEX_FAKE_CONFIG=<json>`: further keys of the effective config, `model`, `profile` and `profiles` as Codex names them; null and empty when unset.
       const grace = process.env['CODEX_FAKE_GRACE'];
-      return { config: { mcp_servers: JSON.parse(process.env['CODEX_FAKE_MCP'] ?? '{}'), mcp_optional_startup_grace_ms: grace === undefined ? null : Number(grace) }, origins: {}, layers: null };
+      return { config: { model: null, profile: null, profiles: {}, mcp_servers: JSON.parse(process.env['CODEX_FAKE_MCP'] ?? '{}'), mcp_optional_startup_grace_ms: grace === undefined ? null : Number(grace), ...JSON.parse(process.env['CODEX_FAKE_CONFIG'] ?? '{}') }, origins: {}, layers: null };
     }
     case 'thread/unarchive':
       log(`thread/unarchive ${textOf(params['threadId'])}`);
@@ -833,8 +916,11 @@ function handle(method: string, raw: unknown): unknown {
         if (process.env['CODEX_FAKE_ARCHIVED'] === '1' && !unarchived.has(threadId)) {
           throw new Error(`session ${threadId} is archived. Run \`codex unarchive ${threadId}\` to unarchive it.`);
         }
-        return { thread: threadRecord(), model: 'fake-codex', modelProvider: 'fake', serviceTier: null };
+        // `CODEX_FAKE_RESUMED_MODEL`: the model the resumed session keeps, which can differ from what config/read names.
+        return { thread: threadRecord(), model: process.env['CODEX_FAKE_RESUMED_MODEL'] ?? 'fake-codex', modelProvider: 'fake', serviceTier: null };
       };
+      // `CODEX_FAKE_RESUME_USAGE=1`: Codex sends its kept token info again soon after the thread resumes, before any turn.
+      if (process.env['CODEX_FAKE_RESUME_USAGE'] === '1') setTimeout(() => { if (keptUsage()) notify('thread/tokenUsage/updated', { threadId, tokenUsage: keptUsage() }); log('resume usage sent'); }, 20);
       const slow = Number(process.env['CODEX_FAKE_SLOW_START'] ?? '0');
       if (slow > 0) return Bun.sleep(slow).then(answer);
       return answer();
@@ -842,11 +928,51 @@ function handle(method: string, raw: unknown): unknown {
     case 'thread/compact/start': {
       log('thread/compact/start');
       const compactId = `compact-${++turnCounter}`;
+      // Like Codex 0.172: after the summary request it counts the compacted
+      // history again (`recompute_token_usage`) and reports that count before
+      // the compaction item completes: every component of `last` is zero and
+      // only its total holds the estimate.
+      // `CODEX_FAKE_COMPACT=silent` sends no reading inside the item; `summary`
+      // sends only the summary request's own reading; `cold` sends that one
+      // alone, with no reading before it; `billed-zero` sends a reading shaped
+      // like the recount whose cumulative total grew; `billed-zero-twice` sends
+      // that notification again; `billed-zero-new-turn` sends the reading before
+      // it under an earlier turn; `recount-twice` sends two recounts, 32000 then 10000;
+      // `silent-late` is `silent`, then a late reading of an earlier turn arrives after the item;
+      // `silent-resend` counts nothing and sends the token info it kept again inside the item.
+      const mode = process.env['CODEX_FAKE_COMPACT'];
+      const kept = mode === 'silent-resend' ? keptUsage() : null;
       setTimeout(() => {
-        send({ method: 'turn/started', params: { threadId, turn: turnRecord(compactId, 'inProgress') } });
-        send({ method: 'item/completed', params: { threadId, item: { id: 'compact-item', type: 'contextCompaction' } } });
-        send({ method: 'thread/tokenUsage/updated', params: { threadId, tokenUsage: { modelContextWindow: 200000, last: { inputTokens: 30000, outputTokens: 2000, totalTokens: 32000 } } } });
-        send({ method: 'turn/completed', params: { threadId, turn: turnRecord(compactId, 'completed') } });
+        const item = { id: 'compact-item', type: 'contextCompaction' };
+        const before = { inputTokens: 90000, cachedInputTokens: 0, outputTokens: 5000, totalTokens: 95000 };
+        notify('turn/started', { threadId, turn: turnRecord(compactId, 'inProgress') });
+        const beforeTurn = mode === 'billed-zero-new-turn' ? 'codex-fake-earlier' : compactId;
+        if (mode !== 'cold' && mode !== 'silent-resend') notify('thread/tokenUsage/updated', { threadId, turnId: beforeTurn, tokenUsage: keepUsage({ modelContextWindow: 200000, total: before, last: before }) });
+        notify('item/started', { threadId, turnId: compactId, item });
+        if (kept) notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: kept });
+        if (mode === 'summary' || mode === 'cold') {
+          const summary = { inputTokens: 95000, cachedInputTokens: 0, outputTokens: 3000, totalTokens: 98000 };
+          const total = { inputTokens: 185000, cachedInputTokens: 0, outputTokens: 8000, totalTokens: 193000 };
+          // The summary request's reading is the last token info Codex keeps, and sends again.
+          notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: keepUsage({ modelContextWindow: 200000, total, last: summary }) });
+        } else if (mode?.startsWith('billed-zero')) {
+          // Shaped like the recount, but the thread's total grew: a request was billed, so it is no recount.
+          const total = { ...before, inputTokens: 122000, totalTokens: 127000 };
+          // It is the last token info Codex keeps, and sends again.
+          const billed = { threadId, turnId: compactId, tokenUsage: keepUsage({ modelContextWindow: 200000, total, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } }) };
+          notify('thread/tokenUsage/updated', billed);
+          if (mode === 'billed-zero-twice') notify('thread/tokenUsage/updated', billed);
+        } else if (mode !== 'silent' && mode !== 'silent-late' && mode !== 'silent-resend') {
+          notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 32000 } } });
+          if (mode === 'recount-twice') notify('thread/tokenUsage/updated', { threadId, turnId: compactId, tokenUsage: { modelContextWindow: 200000, total: before, last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 10000 } } });
+        }
+        log('compaction counted');
+        notify('item/completed', { threadId, turnId: compactId, item });
+        if (mode === 'silent-late') {
+          const late = { inputTokens: 70000, cachedInputTokens: 0, outputTokens: 1000, totalTokens: 71000 };
+          notify('thread/tokenUsage/updated', { threadId, turnId: `codex-fake-turn-${turnCounter - 1}`, tokenUsage: { modelContextWindow: 200000, total: { ...before, inputTokens: 160000, totalTokens: 166000 }, last: late } });
+        }
+        notify('turn/completed', { threadId, turn: turnRecord(compactId, 'completed') });
       }, 0);
       return {};
     }
@@ -855,6 +981,8 @@ function handle(method: string, raw: unknown): unknown {
       const turnId = `codex-fake-turn-${turnCounter}`;
       activeTurns.add(turnId);
       log(`turn/start model=${textOf(params['model'])} effort=${textOf(params['effort'])}`);
+      // The login the turn spends, when a test signs another one in (`CODEX_FAKE_LOGIN_EMAIL`).
+      if (process.env['CODEX_FAKE_LOGIN_EMAIL']) log(`turn/login ${process.env['CODEX_FAKE_LOGIN_EMAIL']}`);
       log(JSON.stringify({ serviceTier: params['serviceTier'] }));
       for (const url of imageUrlsOf(params)) log(`image ${url}`);
       for (const skill of Array.isArray(params['input']) ? params['input'] : []) if (skill['type'] === 'skill') log(`skill ${skill['name']} ${skill['path']} text=${promptOf(params)}`);
@@ -867,8 +995,12 @@ function handle(method: string, raw: unknown): unknown {
       }
       // After the response is written, never before: a real server answers the
       // request and streams the turn afterwards.
+      // `CODEX_FAKE_LIMITED_MODEL`: the first turn sent on that model fails on a usage limit that names no reset.
+      const limitedModel = process.env['CODEX_FAKE_LIMITED_MODEL'];
+      const limitedNow = limitedModel !== undefined && params['model'] === limitedModel
+        && hitLimitOnce(`limited model ${limitedModel}`);
       setTimeout(() => {
-        void runTurn(turnId, promptOf(params)).finally(() => activeTurns.delete(turnId));
+        void runTurn(turnId, limitedNow ? `${promptOf(params)}\n[usage-limited-no-reset]` : promptOf(params)).finally(() => activeTurns.delete(turnId));
       }, 0);
       return { turn: turnRecord(turnId, 'inProgress') };
     }

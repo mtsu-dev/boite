@@ -24,7 +24,7 @@
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { projectActivity, projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { projectDrag, startProjectDrag } from '../lib/project-drag.svelte';
-  import { activeProject, archiveCount, projectListMap, projectSections, projectThreadView, type ArchiveKind } from '../lib/project-threads.svelte';
+  import { activeProject, archiveCount, projectListMap, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView, type ArchiveKind } from '../lib/project-threads.svelte';
   import ProjectViews from './ProjectViews.svelte';
   import SharedProjectThreads from './shared/SharedProjectThreadsLoader.svelte';
   import RecentGroup from './RecentGroup.svelte';
@@ -143,7 +143,6 @@
   );
   /** Recent's second line: where each row lives, once the tiles alone may not tell them apart; this app's own machine goes unsaid. */
   const places = $derived(workspace.view === 'recent' ? rowPlaces(recent, machines.find(machine => machine.store === workspace.primary)?.id) : () => undefined);
-  let workingOpen = $state(false);
   let doneRows = $state.raw<{ store: Store; threadId: ThreadId }[]>([]);
   let archivedRows = $state.raw<{ store: Store; threadId: ThreadId }[]>([]);
   /** Conversations drawn under idle projects whose history is unfolded, after the listed projects. */
@@ -163,24 +162,17 @@
   let working = $derived(workspace.view === 'recent' && recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
   let attention = $derived(workspace.view === 'recent' ? (recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : recent) : []);
   const listsFor = projectListMap();
-  /** The cards whose quiet threads the user unfolded, by project key, for this session. */
-  let unfolded = $state<Record<string, true>>({});
   /** A card's rows as drawn: what has something to say, then its quiet threads, folded on a big card until asked for.
       `folded` keeps naming the quiet threads once shown (`open`), so the card can fold them back. */
   function cardRows(entry: ProjectEntry, attention: ThreadSummary[]): { shown: ThreadSummary[]; folded: ThreadSummary[]; open: boolean } {
     const owner = entry.machine.store;
     const fold = foldQuiet(attention, thread => thread.pinned === true || threadState(thread, rowAsks(owner, thread.id)) !== null
       || (owner === workspace.active && owner.openThread?.id === thread.id));
-    const open = !!unfolded[projectKey(entry)] && fold.folded.length > 0;
+    const open = projectGroupOpen(entry, 'quiet') && fold.folded.length > 0;
     return open ? { shown: attention, folded: fold.folded, open } : { ...fold, open };
   }
-  /** Shows a card's quiet threads, or folds them back. */
-  function toggleFold(key: string) {
-    const { [key]: was, ...rest } = unfolded;
-    unfolded = was ? rest : { ...rest, [key]: true };
-  }
   /** A card lists its done threads under the display menu's switch, or once its own Done count is pressed. */
-  const doneShown = (entry: ProjectEntry) => doneFilter.shown || projectThreadView.isOpen(entry, 'done');
+  const doneShown = (entry: ProjectEntry) => doneFilter.shown || projectGroupOpen(entry, 'done');
   /** Each listed project's sorted rows, shared by its section and by Alt+digit. */
   let projectLists = $derived(workspace.view === 'recent' ? listsFor([]) : listsFor(activeGroups));
   /** The rows of the listed projects in drawn order, read only as far as the ninth: projects below it cost nothing. */
@@ -191,19 +183,19 @@
       if (entry.machine.store.isCollapsed(entry.project.id)) continue;
       const fold = sections.working.includes(entry) ? 'working' : sections.paused.includes(entry) ? 'paused' : null;
       if (fold && !projectThreadView.foldOpen(fold)) continue;
-      const open = projectThreadView.isOpen(entry, 'working');
+      const open = projectGroupOpen(entry, 'working');
       const { lists } = projectLists.get(projectKey(entry))!;
       const { shown } = cardRows(entry, lists.attention);
       for (const thread of open ? [...shown, ...lists.working] : shown) rows.push({ store: entry.machine.store, threadId: thread.id });
       if (doneShown(entry)) rows.push(...projectDoneRows[JSON.stringify(['done', projectKey(entry)])] ?? []);
-      if (projectThreadView.isOpen(entry, 'archived')) rows.push(...projectDoneRows[JSON.stringify(['archived', projectKey(entry)])] ?? []);
+      if (projectGroupOpen(entry, 'archived')) rows.push(...projectDoneRows[JSON.stringify(['archived', projectKey(entry)])] ?? []);
     }
     return rows;
   }
   // Alt+1 to Alt+9 count the rows as drawn: this view, open projects, then unfolded idle history.
   $effect(() => {
     sidebarRows.list = (workspace.view === 'recent'
-      ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (workingOpen ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
+      ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
       : projectRows().concat(idleRows)
     ).slice(0, 9);
   });
@@ -291,13 +283,13 @@
         </p>{/if}
       <div class="recent-folds">
         {#if working.length > 0}
-          <RecentGroup kind="working" count={working.length} bind:open={workingOpen}>
+          <RecentGroup kind="working" count={working.length} bind:open={projectThreadView.recent.working}>
             <WindowList items={working} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={34} measurements={measurements('recent-working')}>
               {#snippet row(entry)}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/snippet}
             </WindowList>
           </RecentGroup>
         {/if}
-        <RecentDone kind="archived" entries={recentGroups} {scrollRoot} {now} onrows={rows => archivedRows = rows} />
+        <RecentDone kind="archived" bind:open={projectThreadView.recent.archived} entries={recentGroups} {scrollRoot} {now} onrows={rows => archivedRows = rows} />
       </div>
     {:else}
       {#each visible as machine (machine.id)}
@@ -308,9 +300,9 @@
       {#snippet card(entry: ProjectEntry, list: ProjectEntry[])}
         {@const { machine, project } = entry}
         {@const owner = machine.store}
-        {@const workingOpen = projectThreadView.isOpen(entry, 'working')}
+        {@const workingOpen = projectGroupOpen(entry, 'working')}
         {@const doneOpen = archiveCount(project, 'done') > 0 && doneShown(entry)}
-        {@const archivedOpen = archiveCount(project, 'archived') > 0 && projectThreadView.isOpen(entry, 'archived')}
+        {@const archivedOpen = archiveCount(project, 'archived') > 0 && projectGroupOpen(entry, 'archived')}
         {@const { lists } = projectLists.get(projectKey(entry))!}
         {@const fold = cardRows(entry, lists.attention)}
         {@const controls = `sidebar-project-${encodeURIComponent(projectKey(entry))}`}
@@ -350,7 +342,7 @@
               aria-expanded={!collapsed}
               aria-controls="{controls}-body"
               title={multi ? `${project.path} · ${machine.label}` : project.path}
-              onclick={() => projectThreadView.toggleProject(entry, lists, draftsHere.length)}
+              onclick={() => toggleProject(entry, lists, draftsHere.length)}
             >
               {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<span class="mark"><ProjectTile {project} store={owner} size={18} /><span class="fold-caret" class:open={!collapsed} aria-hidden="true"><ChevronRight size={16} /></span></span
               >{#if multi}<span class="host" data-testid="project-host" class:away={owner.connection !== 'ready'}
@@ -376,7 +368,7 @@
               <WindowList items={fold.shown} keyOf={thread => JSON.stringify([machine.id, thread.id])} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(JSON.stringify([machine.id, project.id]))}>
                 {#snippet row(thread)}<ThreadCard {machine} {project} {thread} {now} classic showDone placed={!!host(machine)?.away} />{/snippet}
               </WindowList>
-              {#if fold.folded.length}<FoldMore count={fold.folded.length} open={fold.open} ontoggle={() => toggleFold(key)} />{/if}
+              {#if fold.folded.length}<FoldMore count={fold.folded.length} open={fold.open} ontoggle={() => toggleProjectGroup(entry, 'quiet')} />{/if}
               <ProjectThreadCounters {entry} working={lists.working.length} waiting={needs.count} {controls} {collapsed} {away} place="fold" />
               <div id="{controls}-working" hidden={!workingOpen || lists.working.length === 0} data-testid="project-working">
                 {#if workingOpen && lists.working.length > 0}

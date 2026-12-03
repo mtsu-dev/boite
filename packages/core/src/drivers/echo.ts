@@ -79,7 +79,8 @@ type Segment =
   | { kind: 'permission'; count: number }
   | { kind: 'question' }
   | { kind: 'think' }
-  | { kind: 'compact' }
+  /** `[compact-unmeasured]` compacts and names no size after, like an agent that measures only at its next request. */
+  | { kind: 'compact'; measured: boolean }
   | { kind: 'spawn'; command: string }
   /** `[process]`: the turn's text from here on comes through a child, as a real agent's does (`echo-process.ts`). */
   | { kind: 'process' }
@@ -125,7 +126,7 @@ const TOOL_CONTEXT_TOKENS = 25;
  * one whenever a prompt mentions it, which is what the end to end run types.
  */
 const DIRECTIVE =
-  /\[(?:sleep:\d+|tool-stream|tool(?::\d+)?|command:\d+|diff|doc|image|permission(?::\d+)?|question|think|compact|spawn:[^\]]*|process|flood:\d+|error|notice|capacity:\d+|usage-limit:-?\d+)\]|\bquestion\b/g;
+  /\[(?:sleep:\d+|tool-stream|tool(?::\d+)?|command:\d+|diff|doc|image|permission(?::\d+)?|question|think|compact(?:-unmeasured)?|spawn:[^\]]*|process|flood:\d+|error|notice|capacity:\d+|usage-limit:-?\d+)\]|\bquestion\b/g;
 
 function parsePrompt(prompt: string): Segment[] {
   const segments: Segment[] = [];
@@ -154,7 +155,7 @@ function parsePrompt(prompt: string): Segment[] {
     }
     else if (body === 'question') segments.push({ kind: 'question' });
     else if (body === 'think') segments.push({ kind: 'think' });
-    else if (body === 'compact') segments.push({ kind: 'compact' });
+    else if (body === 'compact' || body === 'compact-unmeasured') segments.push({ kind: 'compact', measured: body === 'compact' });
     else if (body === 'notice') segments.push({ kind: 'notice' });
     else if (body.startsWith('capacity:')) segments.push({ kind: 'capacity', times: Number(body.slice('capacity:'.length)) });
     else if (body.startsWith('usage-limit:')) segments.push({ kind: 'usage-limit', inMs: Number(body.slice('usage-limit:'.length)) });
@@ -282,6 +283,8 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
   let textIndex: number | null = null;
   let streamed = '';
   let contextTokens = CONTEXT_FLOOR + ctx.prompt.length;
+  /** False after `[compact-unmeasured]` until a tool's request measures again. */
+  let measured = true;
 
   const usage = (): Usage => ({
     inputTokens: countWords(ctx.prompt),
@@ -394,9 +397,10 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           // threads.compact sends `[compact]` too: that one is the user's.
           trigger: ctx.turn.execution?.operation === 'compact' ? 'manual' : 'auto',
           preTokens: COMPACT_PRE_TOKENS,
-          postTokens: COMPACT_POST_TOKENS,
+          postTokens: segment.measured ? COMPACT_POST_TOKENS : null,
         });
         contextTokens = COMPACT_POST_TOKENS;
+        measured = segment.measured;
         break;
       case 'tool': {
         const index = takeIndex();
@@ -420,6 +424,7 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           status: 'done',
         });
         contextTokens += TOOL_CONTEXT_TOKENS;
+        measured = true;
         // The step's tool result is in; the next model request would go out now.
         if (ctx.step) {
           ctx.context({ tokens: contextTokens, window: CONTEXT_WINDOW });
@@ -427,7 +432,9 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           // The compacted session goes on from here: the summary, then the tail as its first message.
           if (decision) {
             sessionId = decision.swap.sessionId;
+            // A copy that named no size leaves the meter pending until a later request measures it.
             contextTokens = decision.swap.postTokens ?? COMPACT_POST_TOKENS;
+            measured = decision.swap.postTokens !== null;
           }
         }
         break;
@@ -644,6 +651,6 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
 
   state.ended = true;
   ctx.emit.complete(messageId, 'complete');
-  ctx.context({ tokens: contextTokens, window: CONTEXT_WINDOW });
+  if (measured) ctx.context({ tokens: contextTokens, window: CONTEXT_WINDOW });
   return { status: state.stopped ? 'stopped' : 'done', sessionId, usage: usage(), promptCache: PROMPT_CACHE };
 }

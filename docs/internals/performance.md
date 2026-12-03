@@ -192,6 +192,37 @@ command printing a line every 5 ms, `bench/codex-live-output.ts` measured 25
 redraws carrying 381,400 characters before, 7 carrying 28,000 now
 ([results](../../bench/results/2026-10-15-perf-drivers.md)).
 
+## Event loop stalls
+
+One thread runs every request, event and timer of the core. While a
+synchronous read or pass holds it, a thread the user clicks waits too,
+whatever its own cost. On 2026-12-02, with about 40 agents running on a
+16-thread Linux box (CPU pressure about 90%), a client calling the
+synchronous `delegation.get` every 50 ms for 4 minutes saw a p99 of 236 ms,
+about 30 waits over 0.5 s and one of 17.6 s. `rpc.slow` named some of them
+(`delegation.get` 3.3 s, `agents.snapshot` 2.0 s); most, the 17.6 s one
+included, matched no request.
+
+The core now logs each stall of a second or more as `core.stall` (`info`, a
+warning from 5 s, `loop-watch.ts`): how late a 250 ms tick came, the CPU the
+process spent meanwhile and the labelled work that ran in it, an RPC's
+handler up to its first await or its throw, or the deletion retention pass.
+The CPU counts every thread of the process, Workers included, so it hints at
+the cause without settling it: far below the stall's length suggests the core
+was not running (a starved CPU, swap, a blocking system call); close to it,
+unlabelled JavaScript or SQL, or a Worker busy while the main thread waited.
+
+`EXPLAIN QUERY PLAN` over the 1,060 distinct statements the core test suites
+run, captured that day, found one full scan of `turns` on the event loop:
+`sessionReferenced`, asked before each provider session file is removed
+(deleted threads, a dropped background compaction, the transcript passes).
+The deletion purge asked it for every session of an expired family in one
+synchronous loop. Indexes on the session each turn's `execution` and
+`checkpoint` name replace that scan: `bun bench/session-referenced.ts 200000 20`
+went from a median of 193.5 ms (max 324 ms, 4.1 s for the 20 asks) to under
+0.2 ms. Building both indexes on those 200,000 turns took 750 ms, once, at the
+first start of a core that has them.
+
 ## Concurrent agent stress
 
 ```sh
@@ -1224,6 +1255,17 @@ average near 45, and each new thread's start logs a `state db returned stale
 rollout path` line per missing rollout. Codex keeps each thread's first user
 message in that database.
 
+## Watching a pull request from several threads
+
+`bun bench/pr-read-sharing.ts` runs scripted 55 minute sessions where three
+threads watch one pull request, the UI polls its badges and the user
+refreshes and merges, and counts every `gh` launch by read type with how many
+repeat an equivalent read made shortly before. The
+[2026-12-02 run](../../bench/results/2026-12-02-pr-read-sharing.md) found
+30% of all reads repeated within 15 s, all of them watch reads, and measured
+41% fewer reads once watches shared them across passes, with every thread told
+the same news.
+
 ## Core startup
 
 The entry loads the CLI for commands and the Core/server graph for server
@@ -1901,6 +1943,55 @@ same command on a prebuilt `--bundle` measures 51.3 MiB at minute 0, then 45.3
 to 47.2 MiB from minute 1 to 9 (46.8 at minute 9), 28 to 68 messages held and
 140 to 146 MiB private in the renderer.
 
+## Script text at launch
+
+Chrome keeps the text of every script a page ran, for V8 to compile lazy
+functions from (Blink's `parkable_strings`), and JavaScriptCore does the same.
+A string holding only Latin-1 takes one byte a character; one character past
+U+00FF (a curly quote, an arrow, `…`) makes the whole string two bytes a
+character. Before this, six chunks a cold start loads (the boot, the
+conversations, the settings, the right panel, the terminal and the English
+catalogue) each held a few such characters, in strings, patterns and a
+library's tables: 5.43 MiB of the 6.03 MiB of script text the page kept.
+
+`one-byte-scripts.ts` sets Rolldown's `charset: 'ascii'` on the app and on each
+worker bundle, so the bundler writes those characters as `\u` escapes: the
+same values in strings, templates, identifiers and patterns (a pattern's
+`.source` shows the escape, and no code reads one with such a character).
+What the bundler cannot escape fails the build with the file and the
+character: the text of a tagged template like `String.raw`, a script imported
+with `?url` and emitted as a file, and a script under `public/`, links
+followed as Vite follows them, which are copied as written. A `?url` script small enough to be inlined becomes a base64
+`data:` address the check does not decode. The Latin-1
+letters of the French catalogue are escaped too, which grows the raw bundle
+0.4 % (30 KB) and the Brotli bundle 0.02 % (349 bytes).
+
+`bun bench/ui-script-memory.ts --bundle <dir> --runs 1 [--phone | --android <emulator serial>]`,
+2026-12-02, base `2c6644ec8` and the same commit with this change, one run of
+each bundle in turn: six pairs on Linux x64 in chrome-headless-shell, five on
+an Android 16 emulator (x86_64, 2.4 GB) in Chrome 133 with low-end mode on,
+where each phase is a fresh page measured 25 s after it loads (the bench says
+why). Since these runs, the bench also refuses to measure such a page unless
+its traffic shows it listed the conversation, and for `open` that the core
+answered its opening. Script text is what the page fetched, at the width the engine stores
+it; parkable is Blink's own count; private is the renderer's Private_Clean +
+Private_Dirty, median:
+
+| Where | Phase | Script text, MiB | Parkable strings, MiB | Renderer private, MiB |
+| --- | --- | ---: | ---: | ---: |
+| Desktop 1280x860 | cold | 6.03, then 3.32 | 5.85, then 3.13 | 82.54, then 80.07 |
+| Desktop 1280x860 | conversation open | 6.03, then 3.32 | 5.85, then 3.13 | 87.87, then 84.63 |
+| Phone 390x844, low-end mode | cold | 6.06, then 3.35 | 5.89, then 3.17 | 80.30, then 78.73 |
+| Phone 390x844, low-end mode | conversation open | 6.06, then 3.35 | 5.89, then 3.17 | 86.27, then 84.33 |
+| Android Chrome, low-end mode | cold | 3.47, then 1.85 | 3.42, then 1.79 | 59.20, then 55.12 |
+| Android Chrome, low-end mode | conversation open | 3.48, then 1.84 | 3.42, then 1.79 | 57.02, then 56.18 |
+
+A few runs of either build put the headless renderer near 40 MiB private
+instead of 80, so the medians sit among the 80 MiB runs. The French
+catalogue, the math renderer, the code highlighting and Markdown workers and
+the terminal's WebGL addon held 0.95 MiB more such text, loaded when used, now
+one byte a character too. Not measured in WebView2 or WKWebView.
+
 ## Browser tools and review bundle size
 
 Measured on Windows with Bun 1.4.2 on 2026-10-02, using `bun run build:ui`
@@ -2423,6 +2514,7 @@ BOITE_BENCH_HARNESS=1 bun run bench/harness-startup.ts --ab-titles   # first wor
 bun run bench/continuation.ts 100 1024 25 1100            # history a fresh session carries: messages, tool KiB, files, file KiB
 bun run bench/queue-admission.ts 1024 16                  # one scheduler pass over held child turns: turns, teams
 bun bench/ui-heap.ts --machines --load 4 --tick 25 --switch 0 --minutes 9   # heap, DOM and private bytes of a page left open on busy agents
+bun bench/ui-script-memory.ts --runs 5 --phone            # script text a cold start and an open conversation keep; --android emulator-5554 on an emulator
 bun bench/process-log-replay.ts <logs directory>          # process records a log directory holds, and what this store writes of them
 bun run bench/checkpoint-store.ts --source <checkpoints>  # store passes and retention on a copy: bytes, inodes, 20 rewinds
 bun bench/pr-review-context.ts [commit ...]               # bytes of each pull request file page, from real commits, no network

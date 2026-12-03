@@ -97,6 +97,25 @@ if (!process.argv.includes('serve')) {
         return Response.json({ data: inbox });
       }
       event('session.inbox.delivered', { inboxID: inbox.id });
+      if (instructions.includes('[background-work]')) {
+        event('session.created', { sessionID: 'ses_child', parentID: sessionID, title: 'Review the async parser' });
+        event('session.execution.started', { sessionID: 'ses_child' });
+        event('experimental.job.updated', { info: { sessionID, id: 'child-job', kind: 'subagent', childSessionID: 'ses_child', description: 'Review the async parser', status: 'running' } });
+        for (const [id, command] of [['shell-live', 'Watch the build'], ['shell-done', 'Already ended']] as const) {
+          const info = { id, kind: 'shell', sessionID, command };
+          event('experimental.job.updated', { info: { ...info, status: 'running' } });
+          if (id === 'shell-done') event('experimental.job.updated', { info: { ...info, status: 'completed' } });
+        }
+      }
+      if (instructions.includes('[child-work]')) {
+        event('session.created', { sessionID: 'ses_followup', parentID: sessionID, title: 'Review the follow-up' });
+        event('session.execution.started', { sessionID: 'ses_followup' });
+        event('session.text.delta', { delta: 'child started' });
+      }
+      if (instructions.includes('[interrupted]')) {
+        event('session.execution.interrupted', {});
+        return Response.json({ data: inbox });
+      }
       if (body.text === '[child-permission]') {
         event('session.created', { sessionID: 'ses_child', parentID: sessionID });
         event('permission.asked', { sessionID: 'ses_child', id: 'permission_child', action: 'shell', metadata: { command: 'git status' } });
@@ -128,9 +147,40 @@ if (!process.argv.includes('serve')) {
         };
         setTimeout(() => void tool(), 400);
         if (!process.env['OPENCODE_FIXTURE_TOOL_GATE']) timer = setTimeout(() => { charge(0.01); event('session.execution.succeeded', {}); }, 4000);
+      } else if (instructions.includes('[idle-compact]')) {
+        // A run on the old conversation, then, once it ended and the trace holds
+        // `later`, a compaction OpenCode ends between runs and (at `later-measure`)
+        // a step on what is left.
+        event('session.step.ended', { tokens: { input: 25000, output: 500 } });
+        event('session.execution.succeeded', {});
+        void (async () => {
+          while (!existsSync(traceFile!) || !readFileSync(traceFile!, 'utf8').includes('later\n')) await Bun.sleep(10);
+          event('session.compaction.started', {});
+          event('session.compaction.ended', {});
+          trace('idle-compacted');
+          while (!readFileSync(traceFile!, 'utf8').includes('later-measure\n')) await Bun.sleep(10);
+          event('session.step.ended', { tokens: { input: 4000, output: 200 } });
+          trace('idle-measured');
+        })();
+      } else if (instructions.includes('[compact]')) {
+        // An automatic compaction inside the run: a step on the old conversation,
+        // the compaction, then (once the trace holds `measure`) a step on what is left.
+        event('session.execution.started', {});
+        void (async () => {
+          event('session.step.ended', { tokens: { input: 25000, output: 500 } });
+          event('session.compaction.started', {});
+          event('session.compaction.ended', {});
+          trace('compacted');
+          while (!readFileSync(traceFile!, 'utf8').includes('measure\n')) await Bun.sleep(10);
+          event('session.step.ended', { tokens: { input: 4000, output: 200 } });
+          trace('measured');
+          while (!readFileSync(traceFile!, 'utf8').includes('end\n')) await Bun.sleep(10);
+          event('session.text.delta', { delta: 'compacted' });
+          event('session.execution.succeeded', {});
+        })();
       } else {
         event('session.text.delta', { delta: `Received: ${body.text}; images: ${body.files?.length ?? 0}\n` });
-        if (body.text.includes('[done]')) {
+        if (body.text.includes('[done]') || body.text.includes('Background work did not finish')) {
           if (instructions.includes('[fail-cost-read]')) failedCostReadsLeft = 1;
           if (instructions.includes('[fail-two-cost-reads]')) failedCostReadsLeft = 2;
           if (instructions.includes('[hold-cost-reload]')) holdCostReload = true;

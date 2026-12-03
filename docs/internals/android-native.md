@@ -58,6 +58,15 @@ What the app does not do yet, or what nobody has checked on a phone:
   after its first mount, which calls `reportFullyDrawn()`: that is the time
   `am start -W` and Play vitals report as fully drawn. `BoiteAndroid.leave()`
   sends the app to the background ([Back](#back)).
+  `window.BoiteScreen` (`KeepScreen.kt`) takes `on` or `off` and sets or
+  clears the window's `FLAG_KEEP_SCREEN_ON`: Android's WebView grants no Screen
+  Wake Lock, so the phone's Keep the screen on switch
+  (`lib/keep-screen-on.svelte.ts`) holds the screen through it. Like
+  `BoiteUpdater`, it is a web message listener on the app's origin that heeds
+  only the main frame, so an HTML view framed in the chat cannot reach it.
+  Android applies the flag only while the app is in front. The flag belongs to
+  the window and outlives a reload, so each new page sends `off` once when it
+  finds the port.
 - The page answers the Back button itself ([Back](#back)).
 
 ## Back

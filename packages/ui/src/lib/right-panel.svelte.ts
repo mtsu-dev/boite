@@ -240,6 +240,8 @@ export class RightPanelStore {
   maximized = $state(false);
   /** A movable panel inside the app, never a separate operating-system window. */
   floating = $state(false);
+  /** The panel lies over the chat (`panelOverChat`), a narrow window's or a phone's: set by `RightPanel` while it shows. */
+  over = $state(false);
 
   /**
    * The files the editors show, per thread and path, with the edit over each.

@@ -8,7 +8,7 @@
   import { sameSharedProject } from '../../lib/shared-ui';
   import { fill, strings } from '../../lib/strings';
   import ProviderLogo from '../ProviderLogo.svelte';
-  let { store, projectId, active, children }: { store: Store; projectId: string; active: boolean; children: Snippet } = $props();
+  let { store, projectId, active, children }: { store: Store; projectId: string; active: boolean; children?: Snippet } = $props();
   let thread = $derived(store.projectBoardThread(projectId) ?? store.threadsOf(projectId).find(t => !t.archived && !t.incognito));
   let projects = $derived(thread ? (store.shared.projects[thread.id] ?? []).filter(p => p.shared.state === 'active') : []);
   let localMachine = $derived(projects.map(p => store.shared.view({threadId: thread!.id, sharedProjectId: p.shared.id})?.threads.find(row => sameSharedProject(row.ref.project, p.local))?.machine).find(Boolean) ?? store.core?.hostname ?? strings.machines.local);
@@ -44,8 +44,8 @@
   markFeature('boite-feature:contacts');
 </script>
 
-{#if projects.length}<div class="person" data-testid="shared-local-person">{strings.shared.you} · {localMachine}</div>{/if}
-{@render children()}
+{#if projects.length}<div class="person shared-local-person" data-testid="shared-local-person">{strings.shared.you} · {localMachine}</div>{/if}
+{@render children?.()}
 {#if active && thread}
   {#each projects as project (project.shared.id)}
     {@const scope = {threadId: thread.id, sharedProjectId: project.shared.id}}

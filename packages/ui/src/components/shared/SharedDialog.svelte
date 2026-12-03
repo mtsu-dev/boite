@@ -4,10 +4,13 @@
   import { X } from '@lucide/svelte';
   import { focusedElement, restoreFocus } from '../../lib/focus';
   import { mobileOverlay } from '../../lib/mobile-history';
+  import { coverChat } from '../../lib/keep-screen-on.svelte';
   import { strings } from '../../lib/strings';
   let { title, onclose, children, testid, compact = false }: { title: string; onclose: () => void; children: Snippet; testid: string; compact?: boolean } = $props();
   const uid = $props.id();
   let dialog: HTMLDialogElement;
+  // Over the chat: the screen hold lets go under it (`lib/keep-screen-on.svelte.ts`).
+  onMount(coverChat);
   onMount(() => {
     const previous = focusedElement();
     dialog.showModal();

@@ -732,7 +732,7 @@
   {#if store.owner}<SubscriptionProxySettings {store} />{/if}
   <!-- What agents sign in with beyond a provider: the keys they ask for in a card.
        The browser's logins have their own entry (BrowserPage.svelte). -->
-  <SecretsCard />
+  <SecretsCard {store} />
 </div>
 
 <style>

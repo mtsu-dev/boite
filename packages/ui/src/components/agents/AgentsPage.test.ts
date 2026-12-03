@@ -5,10 +5,12 @@ import { test } from '../../test/fake-client';
 import { AgentsView, agentOfThread, agentRows, openAgent } from '../../lib/agents.svelte';
 import { rightPanel } from '../../lib/right-panel.svelte';
 import { strings } from '../../lib/strings';
-import { newBot } from '../../lib/agents-view.svelte';
+import { newBot, newTeam } from '../../lib/agents-view.svelte';
+import { setExperiment } from '../../lib/experiments';
 import { mochiLayout } from '../../lib/mochi-layout.svelte';
 import AgentsPage from './AgentsPage.svelte';
 import TitleBar from '../TitleBar.svelte';
+import { agentsChat } from '../../lib/keep-screen-on.svelte';
 
 test('an agent named on the way in opens alone: the default agent of the visit gives way to it', async ({ ready }) => {
   let page: ReturnType<typeof mount> | null = null;
@@ -86,6 +88,8 @@ test('an open settings sheet stays open while the snapshot and the thread row ch
     flushSync();
     const sheet = () => document.querySelector('[data-testid="agent-sheet"]');
     await vi.waitFor(() => expect(sheet()).not.toBeNull());
+    // The sheet covers the conversation: the screen's hold does not count it as on screen.
+    expect(agentsChat.shown).toBe(false);
     // A status tick: the same agent, a new snapshot object.
     const before = view.snapshot;
     await view.refresh();
@@ -166,6 +170,15 @@ test("a desktop's column is the open mochi's: who it is, its conversation, its t
     await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
     await view.refresh();
     await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=bot-handling]')).not.toBeNull(); });
+    expect(agentsChat.shown).toBe(true);
+    // The New team form over the conversation: not on screen for the screen's hold until it closes.
+    setExperiment('teams', true);
+    newTeam(store);
+    await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=team-dialog]')).not.toBeNull(); });
+    expect(agentsChat.shown).toBe(false);
+    document.querySelector<HTMLButtonElement>('[data-testid=team-dialog-close]')!.click();
+    await vi.waitFor(() => { flushSync(); expect(agentsChat.shown).toBe(true); });
+    setExperiment('teams', false);
 
     // Its head names it and says what it does; no list of bots, no search, no Teams or Bots heading.
     const head = document.querySelector('[data-testid=bot-column-head]')!;
@@ -199,6 +212,8 @@ test("a desktop's column is the open mochi's: who it is, its conversation, its t
     newBot(store);
     await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=agent-editor]')).not.toBeNull(); });
     expect(store.page).toBe('agents');
+    // The form stands in the conversation's place, whatever thread the Store keeps open.
+    expect(agentsChat.shown).toBe(false);
   } finally {
     if (bar) unmount(bar);
     if (page) unmount(page);
@@ -347,5 +362,114 @@ test('re-selecting the already open mochi cancels an in-flight open for a differ
     document.body.innerHTML = '';
     localStorage.clear();
     mochiLayout.load();
+  }
+});
+
+test.for([
+  { how: 'retapping its row', settings: false },
+  { how: 'following a link to its settings', settings: true },
+])('on a phone, $how after the mochi\'s reread failed on a reconnect reads its conversation again', async ({ settings }, { ready }) => {
+  let page: ReturnType<typeof mount> | null = null;
+  const origMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: query.includes('max-width: 720px'), media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  try {
+    const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+    const view = AgentsView.of(store);
+    await view.refresh();
+    const mira = view.snapshot!.profiles.find(p => p.name === 'Mira')!;
+    store.showAgents();
+    page = mount(AgentsPage, { target: document.body, props: { store } });
+    flushSync();
+    const row = () => document.querySelector<HTMLButtonElement>(`[data-testid="agent-entry-${mira.id}"]`)!;
+    row().click();
+    flushSync();
+    await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
+    await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+    const threadId = store.openThread!.id;
+    document.querySelector<HTMLButtonElement>('.agent-mobile-back')!.click();
+    flushSync();
+    // The link drops and its reread of the mochi's conversation fails: what it shows may predate the gap.
+    const rawCall = client.call.bind(client);
+    let failing = true;
+    const reads: string[] = [];
+    vi.spyOn(client, 'call').mockImplementation(((method: string, params: { threadId?: string }) => {
+      if (method === 'threads.get' && params?.threadId === threadId) {
+        reads.push(threadId);
+        if (failing) { failing = false; return Promise.reject(new Error('threads.get: the core is busy')); }
+      }
+      return rawCall(method as never, params as never);
+    }) as typeof client.call);
+    client.drop();
+    await client.restore();
+    await vi.waitFor(() => expect(failing).toBe(false));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(store.connection).toBe('ready');
+    expect(store.caughtUp).toBe(false);
+    if (settings) store.showAgents(mira.id, 'settings');
+    else row().click();
+    flushSync();
+    await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+    expect(reads.length).toBe(2);
+    if (settings) await vi.waitFor(() => expect(document.querySelector('[data-testid="agent-sheet"]')).not.toBeNull());
+  } finally {
+    if (page) unmount(page);
+    window.matchMedia = origMatchMedia;
+    document.body.innerHTML = '';
+  }
+});
+
+test('on a phone, back from Settings opened during a reconnect, the mochi shown again is read again', async ({ ready }) => {
+  let page: ReturnType<typeof mount> | null = null;
+  const origMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: query.includes('max-width: 720px'), media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  try {
+    const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+    const view = AgentsView.of(store);
+    await view.refresh();
+    const mira = view.snapshot!.profiles.find(p => p.name === 'Mira')!;
+    store.showAgents();
+    page = mount(AgentsPage, { target: document.body, props: { store } });
+    flushSync();
+    document.querySelector<HTMLButtonElement>(`[data-testid="agent-entry-${mira.id}"]`)!.click();
+    flushSync();
+    await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
+    await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+    const threadId = store.openThread!.id;
+    document.querySelector<HTMLButtonElement>('.agent-mobile-back')!.click();
+    flushSync();
+    const rawCall = client.call.bind(client);
+    let answerReread: (() => void) | null = null;
+    let reads = 0;
+    vi.spyOn(client, 'call').mockImplementation(((method: string, params: { threadId?: string }) => {
+      if (method === 'threads.get' && params?.threadId === threadId && reads++ === 0) {
+        return rawCall(method as never, params as never).then(answer => new Promise(resolve => { answerReread = () => resolve(answer); }));
+      }
+      return rawCall(method as never, params as never);
+    }) as typeof client.call);
+    client.drop();
+    await client.restore();
+    await vi.waitFor(() => expect(answerReread).not.toBeNull());
+    // Settings open while the mochi's conversation is read again: that read no longer counts.
+    unmount(page); page = null;
+    store.showSettings();
+    answerReread!();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(store.caughtUp).toBe(false);
+    store.showAgents();
+    page = mount(AgentsPage, { target: document.body, props: { store } });
+    flushSync();
+    await vi.waitFor(() => expect(store.caughtUp).toBe(true));
+    expect(reads).toBe(2);
+    expect(store.openThread?.id).toBe(threadId);
+  } finally {
+    if (page) unmount(page);
+    window.matchMedia = origMatchMedia;
+    document.body.innerHTML = '';
   }
 });

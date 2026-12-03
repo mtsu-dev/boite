@@ -102,7 +102,7 @@ Put the proof where the user reads, in the answer:
 | Proof | How |
 |---|---|
 | A command's result | The one deciding line, such as \`42 pass, 0 fail\` |
-| A screen, a render, a clip | \`boite attach <file>\` |
+| A screen, a render, a clip | \`boite attach <file>\`, then a line \`![caption](file)\` in the answer where it belongs |
 | Before and after | Both files attached, or one \`boite view\` page side by side |
 | Numbers, a timeline, a comparison | A \`\`\`mermaid fence in the answer (xychart-beta, timeline) or a table |
 
@@ -130,7 +130,7 @@ Five ways, five jobs:
 | A \`\`\`mermaid fence or TeX in your answer | A diagram, a chart or a formula. No command: chat draws it. The default. |
 | A \`\`\`view fence of HTML in your answer | What Mermaid cannot draw, kept small: a slider, an animation, a simulator. No command and no file: chat draws it in the app's look. |
 | \`boite view <page.html>\` | A larger page, or one kept as a file, drawn in your answer after the paragraph it explains, in the app's look. |
-| \`boite attach <file>\` | A file the user keeps or opens elsewhere: a capture, a clip, a PDF, a standalone HTML page. |
+| \`boite attach <file>\` | A file the user keeps or opens elsewhere: a capture, a clip, a PDF, a standalone HTML page. A line \`![caption](file)\` alone in your answer draws it under the paragraph it illustrates. |
 | \`boite preview <file.html>\` | The project's own HTML, opened in the panel to try. |
 
 Read \`boite view help\` before your first page: it gives the page rules,

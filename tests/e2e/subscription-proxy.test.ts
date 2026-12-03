@@ -49,8 +49,9 @@ async function expectOpenCodeGateways(name: 'Douane' | 'CLIProxyAPI') {
   }
 }
 
-async function expectNoNativeOpenCode() {
-  expect(await page.evaluate('document.querySelectorAll("[data-testid=quota-monitor][aria-label^=OpenCode]").length')).toBe(0);
+async function expectNativeOpenCodeGo() {
+  const accounts = await page.evaluate(`Array.from(document.querySelectorAll('[data-testid=quota-monitor][aria-label^="OpenCode Go"]'), row => row.dataset.accountId).sort()`);
+  expect(accounts).toEqual(['a-opencode', 'a-opencode-v2']);
 }
 
 test('disabled mode retains the native glance; Douane brings its quota bars and one gateway account', async () => {
@@ -118,7 +119,7 @@ test('disabled mode retains the native glance; Douane brings its quota bars and 
   expect(await page.evaluate('Array.from(document.querySelectorAll("[data-testid=gateway-quotas]"), group => group.dataset.provider)')).toEqual(['claude', 'codex', 'antigravity', 'meta']);
   expect(await page.text('[data-testid=gateway-quotas][data-provider=meta]')).toContain('Muse Code subscription');
   expect(await page.evaluate('document.querySelectorAll("[data-testid=gateway-quotas][data-provider=meta] [role=meter]").length')).toBe(0);
-  await expectNoNativeOpenCode();
+  await expectNativeOpenCodeGo();
   expect(await page.evaluate('document.querySelector("iframe[data-browser-id]") === null')).toBe(true);
   expect(await page.text('[data-testid=gateway-quotas][data-provider=antigravity]')).toContain('Antigravity · 10 accounts');
   await capture('boite-proxy-gateway-quotas-desktop.png');
@@ -161,7 +162,7 @@ test('disabled mode retains the native glance; Douane brings its quota bars and 
   expect(await page.evaluate('document.querySelector("iframe[data-browser-id]").getBoundingClientRect().width > 600')).toBe(true);
   await page.click('[data-testid="subscription-proxy-native"]');
   await page.waitFor('document.querySelector("[data-testid=quota-monitor][data-account-id=a-grok]")');
-  await expectNoNativeOpenCode();
+  await expectNativeOpenCodeGo();
   expect(await page.evaluate('document.querySelector("[data-testid=quota-monitor][data-account-id=a-claude-main]") === null')).toBe(true);
   expect(await page.evaluate('document.querySelector("iframe[data-browser-id]") === null')).toBe(true);
   await page.click('[data-testid="quota-monitor"][data-account-id="a-grok"]');
@@ -188,7 +189,7 @@ test('phone Limits opens the same gateway and disabling it restores the native p
   await capture('boite-proxy-dashboard-phone.png');
   await page.click('[data-testid="subscription-proxy-native"]');
   await page.waitFor('document.querySelector("[data-testid=quota-monitor][data-account-id=a-grok]")');
-  await expectNoNativeOpenCode();
+  await expectNativeOpenCodeGo();
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   expect(await page.evaluate('document.querySelector("[data-testid=subscription-proxy-show-dashboard]").getBoundingClientRect().top >= document.querySelector("[data-testid=mobile-settings-header]").getBoundingClientRect().bottom')).toBe(true);
   await capture('boite-proxy-native-limits-phone.png');
@@ -207,7 +208,7 @@ test('phone Limits opens the same gateway and disabling it restores the native p
   await openLimitsTab(page);
   await page.waitFor('document.querySelector("[data-testid=quota-monitor][data-account-id=a-opencode]")?.checked === true');
   await page.waitFor('document.querySelector("[data-testid=quota-monitor][data-account-id=a-grok]")?.checked === true');
-  expect(await page.evaluate('document.querySelectorAll("[data-testid=quota-monitor][aria-label^=OpenCode]").length')).toBe(2);
+  await expectNativeOpenCodeGo();
   expect(await page.evaluate('document.querySelector("[data-testid=subscription-proxy-dashboard-page]") === null')).toBe(true);
   expect(await page.evaluate('document.querySelector("iframe[data-browser-id]") === null')).toBe(true);
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);

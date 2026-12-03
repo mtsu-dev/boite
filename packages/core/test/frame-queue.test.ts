@@ -7,7 +7,7 @@ import type { ServerConnection } from '../src/server/connection.ts';
 
 test('a synchronous snapshot is sent before a later mutation from another connection', async () => {
   const router = new Router();
-  const core = { router, logs: { record() {} } } as unknown as Core;
+  const core = { router, logs: { record() {} }, loopWatch: { run: (_label: string, fn: () => unknown) => fn() } } as unknown as Core;
   const frames: unknown[] = [];
   const connection = (sendResponse: (frame: unknown) => void) => ({
     authenticated: true, identity: { principal: 'owner', threadId: null }, sendResponse,

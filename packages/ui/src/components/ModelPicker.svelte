@@ -58,10 +58,11 @@
 
   let provider = $derived(choice ? store.providerOf(choice.providerId) : null);
   let selectedModel = $derived(store.modelOf(choice));
+  const loading = $derived(!provider && store.startupListPainted && !store.booted && store.connection !== 'closed');
   // The model's name, or its agent's while the agent picks the model itself;
   // the login only when the agent has several to tell apart.
   let label = $derived.by(() => {
-    if (!choice || !provider) return strings.composer.noProvider;
+    if (!choice || !provider) return loading ? strings.composer.model : strings.composer.noProvider;
     return selectedModel && isNamedModel(selectedModel) ? selectedModel.name : provider.name;
   });
   /** The chip names the model; the account only when it is another seat than the provider's own login. */
@@ -73,6 +74,7 @@
 
   /** Opens the popover once its chunk is there (a slash command, a removed account's chip); a read-only chip says why instead. */
   export async function reveal() {
+    if (loading) return;
     if (readonly) { note.show(); return; }
     if (!popover.open) toggle();
     await parts.ModelPickerMenu.load().catch(() => undefined);
@@ -99,13 +101,13 @@
 <svelte:window onpointerdown={popover.outside} />
 
 <div class="picker" bind:this={root}>
-  {#if !choice && store.owner}
+  {#if !choice && store.owner && !loading}
     <!-- Nothing to pick from yet: the chip is the way to get something. -->
     <button type="button" class="ui-chip trigger connect" data-testid="composer-connect" data-preload-view="connect" onclick={() => store.openConnect()}>
       <Plug size={14} strokeWidth={1.75} />
       <span class="label ui-label">{strings.connect.button}</span>
     </button>
-  {:else if readonly}
+  {:else if readonly && !loading}
   <button type="button" class="ui-chip trigger readonly" data-testid="composer-picker" title={hint || label} aria-label={[label, hint].filter(Boolean).join(', ')} aria-expanded={note.open} bind:this={readonlyTrigger} onclick={() => note.toggle()}>
     {#if provider}<ProviderLogo providerId={provider.id} size={14} />{/if}
     <span class="label ui-label">{label}</span>
@@ -120,7 +122,7 @@
     aria-label={actionLabel ?? [label, accountLabel].filter(Boolean).join(', ')}
     title={actionLabel ?? (hint || (locked ? strings.composer.lockedHint : strings.composer.picker))}
     data-testid={actionLabel ? 'recovery-model-picker' : 'composer-picker'}
-    {disabled}
+    disabled={disabled || loading}
     bind:this={trigger}
     data-preload-view="model"
     onclick={toggle}

@@ -42,6 +42,7 @@ import { DraftPreparations } from './threads/draft-preparations.ts';
 import { ScheduledWakes } from './threads/scheduled-wakes.ts';
 import { AttachmentUploads } from './attachment-uploads.ts';
 import { scheduleThreadDeletionRetention } from './threads/deletion-retention.ts';
+import { describeStall, LoopWatch } from './loop-watch.ts';
 import { Transcripts } from './transcripts/engine.ts';
 import { scheduleDoneRetention } from './threads/done-retention.ts';
 import { WorktreeCleanup } from './worktree-cleanup.ts';
@@ -177,6 +178,8 @@ export class Core {
 
   readonly bus: Bus;
   readonly logs: DiagnosticLogs;
+  /** Names what held the event loop when a stall happens (`loop-watch.ts`). */
+  readonly loopWatch: LoopWatch;
   /** The administrator's policy file, read before anything it locks starts. */
   readonly policy: PolicyStore;
   readonly diagnostics: Diagnostics;
@@ -393,6 +396,10 @@ export class Core {
 
     this.bus = new Bus();
     this.logs = new DiagnosticLogs(this.dataDir, [this.token]);
+    this.loopWatch = new LoopWatch(stall => {
+      const { level, message } = describeStall(stall);
+      this.logs.record(level, message, { source: 'core', event: 'core.stall', durationMs: stall.ms, data: { cpuMs: stall.cpuMs, held: stall.held.map(entry => `${entry.label} ${entry.ms} ms`).join(', ') || null } });
+    });
     this.logs.attach(this.bus);
     this.bus.onError = (message) => this.log('error', message);
     this.policy = new PolicyStore(policyFileFor(options.policyFile), {
@@ -520,6 +527,7 @@ export class Core {
     dropRetiredAccounts(this);
     this.accounts.ensureDefaults();
     this.accounts.recheckSignedOut();
+    this.loopWatch.start();
     this.#stopDeletionRetention = scheduleThreadDeletionRetention(this, options.retentionPassMs);
     this.#stopDoneRetention = scheduleDoneRetention(this);
     // A sandbox started before a rollback may still hold the data it moved aside (`stale-binds.ts`).
@@ -607,7 +615,7 @@ export class Core {
       version: this.version,
       ...(this.bundleHash ? { bundleHash: this.bundleHash } : {}),
       protocolVersion: PROTOCOL_VERSION,
-      features: { threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, draftPreparation: true, attachmentUploads: true, composerPersistence: true, composerPages: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, listChanges: true, threadListPages: true, messageSearch: true, streamChannels: true, browserStream: true, diffOnlyToolParts: true },
+      features: { threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, composerPersistence: true, composerPages: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, listChanges: true, threadListPages: true, messageSearch: true, streamChannels: true, browserStream: true, diffOnlyToolParts: true },
       coreId: this.coordination.card().coreId,
       hostname: machineName(),
       os: currentOs(),
@@ -657,6 +665,7 @@ export class Core {
     this.threads.cacheKeepalive.close();
     this.threads.resumes.close();
     this.wakes.close();
+    this.threads.backgroundLosses.close();
     this.threads.autoContinue.close();
     this.quotas.alerts.close();
     this.#drainPromise = this.agentRuntime.close().then(() => this.scheduler.drain(timeoutMs));
@@ -683,6 +692,8 @@ export class Core {
 
   async close(): Promise<void> {
     this.#closing = true;
+    // Before any await: a recovery timer must not start a turn during teardown.
+    this.threads.backgroundLosses.close();
     this.composer.stop();
     const closingAt = performance.now();
     await this.browser.close();
@@ -759,6 +770,7 @@ export class Core {
     this.#stopMoves();
     this.#stopSearchBackfill();
     this.#stopDeletionRetention();
+    this.loopWatch.stop();
     await this.stopArtifactRetention();
     if (!this.journal.isClosed()) {
       // Incognito conversations end with the core. Their rows go now, while the

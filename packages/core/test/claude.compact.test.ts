@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { answerEach, assistant, calls, claudeThread, harness, init, queries, runTurn, scripted, sdk, success, toolResult, useClaudeHarness } from './fixtures/claude-query.ts';
+import { answerEach, assistant, calls, claudeThread, harness, init, queries, runTurn, scripted, sdk, streamEvent, success, toolResult, useClaudeHarness } from './fixtures/claude-query.ts';
 import { waitFor } from './harness.ts';
 import { STEP_HOOK_TIMEOUT_S } from '../src/drivers/claude/step.ts';
 import { ClaudeTurn } from '../src/drivers/claude/turn.ts';
@@ -229,8 +229,18 @@ const STEP_LIMIT = 200_000;
  * copy's `/compact` (a resume cut at an entry) and the turn going on on the
  * copy answer too. `preCompact`: after the second batch, the CLI's own
  * threshold is crossed and it runs `PreCompact(auto)` before compacting.
+ * The second message streams when it has `secondFinalUsage`; `order` places
+ * its delta as the CLI can: before the first snapshot, or between the results
+ * of a batch of two reads, the first of which ran while the stream was open
+ * (as the SDK interleaves them against a local endpoint), even before the
+ * snapshot of its call. A `bareSnapshot` carries no usage; `perBlock`, one
+ * snapshot for each block, as the CLI yields them.
  */
-function stepTurn(plan: { first: number; second: number; preCompact?: boolean; copyResult?: object; resumedResult?: object }) {
+function stepTurn(plan: {
+  first: number; second: number; secondFinalUsage?: object; finalInSnapshot?: boolean; secondContent?: unknown[]; firstOutput?: string; anonymous?: boolean;
+  secondOutput?: string; order?: 'result before delta' | 'result before snapshot' | 'delta before snapshot'; bareSnapshot?: boolean; perBlock?: boolean;
+  preCompact?: boolean; copyResult?: object; resumedResult?: object;
+}) {
   const hooks: { event: string; output: unknown }[] = [];
   scripted(() => undefined, (fake, prompt) => {
     const { options } = calls[queries.indexOf(fake)]!;
@@ -255,11 +265,39 @@ function stepTurn(plan: { first: number; second: number; preCompact?: boolean; c
       return output;
     };
     const batch = async (index: number, tokens: number): Promise<unknown> => {
-      fake.emit(sdk({ type: 'assistant', session_id: 'sess-main', parent_tool_use_id: null, uuid: `call-${index}`,
-        message: { id: `msg_${index}`, role: 'assistant', model: 'claude-opus-5', usage: { input_tokens: tokens, output_tokens: 10 },
-          content: [{ type: 'tool_use', id: `tool-${index}`, name: 'Bash', input: { command: `echo ${index}` } }] } }));
-      fake.emit(sdk({ ...(toolResult('sess-main', `tool-${index}`, `${index}`) as object), uuid: `entry-${index}` }));
-      return hook('PostToolBatch', { tool_calls: [{ tool_name: 'Bash', tool_input: { command: `echo ${index}` }, tool_use_id: `tool-${index}` }] });
+      const usage = { input_tokens: tokens, output_tokens: 10 };
+      // An API message the CLI reports without an ID.
+      const id = plan.anonymous ? undefined : `msg_${index}`;
+      const finalUsage = index === 2 ? plan.secondFinalUsage : undefined;
+      // Without partial messages, the snapshot itself carries the per-pass usage.
+      const streams = finalUsage !== undefined && !plan.finalInSnapshot;
+      const order = index === 2 && streams ? plan.order : undefined;
+      const call = { type: 'tool_use', id: `tool-${index}`, name: 'Bash', input: { command: `echo ${index}` } };
+      const late = { type: 'tool_use', id: `tool-${index}-late`, name: 'Bash', input: { command: 'echo late' } };
+      const twoReads = order === 'result before delta' || order === 'result before snapshot';
+      const calls = twoReads ? [call, late] : [call];
+      const snapshotUsage = index === 2 && plan.bareSnapshot ? undefined : streams ? usage : finalUsage ?? usage;
+      const content = [...(index === 2 ? plan.secondContent ?? [] : []), ...calls];
+      const snapshot = (): void => {
+        for (const blocks of index === 2 && plan.perBlock ? content.map(block => [block]) : [content]) {
+          fake.emit(sdk({ type: 'assistant', session_id: 'sess-main', parent_tool_use_id: null, uuid: `call-${index}`,
+            message: { id, role: 'assistant', model: 'claude-opus-5', usage: snapshotUsage, content: blocks } }));
+        }
+      };
+      const delta = (): void => {
+        fake.emit(streamEvent('sess-main', { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: finalUsage }));
+        fake.emit(streamEvent('sess-main', { type: 'message_stop' }));
+      };
+      const output = index === 1 ? plan.firstOutput ?? '1' : plan.secondOutput ?? `${index}`;
+      const result = (): void => fake.emit(sdk({ ...(toolResult('sess-main', `tool-${index}`, output) as object), uuid: `entry-${index}` }));
+      const lateResult = (): void => fake.emit(sdk({ ...(toolResult('sess-main', late.id, 'late') as object), uuid: `entry-${index}-late` }));
+      if (streams) fake.emit(streamEvent('sess-main', { type: 'message_start', message: { id, usage } }));
+      const sequence = order === 'delta before snapshot' ? [delta, snapshot, result]
+        : order === 'result before delta' ? [snapshot, result, delta, lateResult]
+          : order === 'result before snapshot' ? [result, snapshot, delta, lateResult]
+            : streams ? [snapshot, delta, result] : [snapshot, result];
+      for (const step of sequence) step();
+      return hook('PostToolBatch', { tool_calls: calls.map(entry => ({ tool_name: 'Bash', tool_input: entry.input, tool_use_id: entry.id })) });
     };
     void (async () => {
       expect(prompt).toBe('work');
@@ -321,6 +359,119 @@ test('a tool batch past the limit swaps in the copy forked at a tool result, and
     expect(parts.some(part => part.type === 'error')).toBe(false);
     await waitFor(() => finished.length > 0);
     expect(finished).toEqual(['done']);
+  } finally { client.close(); }
+});
+
+test.each(['a delta', 'a delta before its snapshot', 'an anonymous snapshot'])('advisor usage from %s does not trigger a Claude step compaction below the limit', async (source) => {
+  const client = await harness.connect();
+  try {
+    const { threadId } = await stepThread(client);
+    // About 5 000 tokens of advice, which the final pass already read as input.
+    const advice = 'Run the migration before the backfill, then check the index again. '.repeat(300);
+    const hooks = stepTurn({
+      first: 175_000, second: 190_000, finalInSnapshot: source === 'an anonymous snapshot', anonymous: source === 'an anonymous snapshot',
+      ...(source === 'a delta before its snapshot' ? { order: 'delta before snapshot' as const } : {}),
+      secondContent: [
+        { type: 'text', text: 'Checking the plan with the advisor.' },
+        { type: 'server_tool_use', id: 'srvtoolu_1', name: 'advisor', input: {} },
+        { type: 'advisor_tool_result', tool_use_id: 'srvtoolu_1', content: { type: 'advisor_result', text: advice, stop_reason: 'end_turn' } },
+        { type: 'text', text: 'The advisor agrees, running it.' },
+      ],
+      secondFinalUsage: {
+        input_tokens: 576_000, output_tokens: 5_450,
+        iterations: [
+          { type: 'message', input_tokens: 190_000, output_tokens: 300 },
+          { type: 'advisor_message', input_tokens: 190_300, output_tokens: 5_000 },
+          { type: 'message', input_tokens: 195_700, output_tokens: 150 },
+        ],
+      },
+    });
+    expect(await runTurn(client, threadId, 'work')).toBe('done');
+    expect(hooks).toEqual([
+      { event: 'PostToolBatch', output: {} },
+      { event: 'PostToolBatch', output: {} },
+    ]);
+    expect((await client.call('threads.get', { threadId })).sessionId).toBe('sess-main');
+  } finally { client.close(); }
+});
+
+/** Per-pass usage of a second request whose final pass, after the advisor, names no output. */
+const ADVISED_NO_OUTPUT = {
+  input_tokens: 576_600, output_tokens: 5_300,
+  iterations: [
+    { type: 'message', input_tokens: 190_000, output_tokens: 300 },
+    { type: 'advisor_message', input_tokens: 190_300, output_tokens: 5_000 },
+    { type: 'message', input_tokens: 196_300 },
+  ],
+};
+
+/** About 5 000 tokens of advice, which the final pass already read as input. */
+const ADVISOR_BLOCKS = [
+  { type: 'server_tool_use', id: 'srvtoolu_1', name: 'advisor', input: {} },
+  { type: 'advisor_tool_result', tool_use_id: 'srvtoolu_1', content: {
+    type: 'advisor_result', text: 'Run the migration before the backfill, then check the index again. '.repeat(300), stop_reason: 'end_turn' } },
+];
+
+test.each(['a result before its delta', 'a result before its first snapshot', 'what the final pass wrote after the advisor'])('a Claude step past the limit counts %s', async (source) => {
+  const client = await harness.connect();
+  try {
+    const { threadId } = await stepThread(client);
+    const advised = source.endsWith('advisor');
+    // About 6 000 tokens of output, which the tool returned while the stream was still open; 3 000 beside
+    // the 2 000 the final pass wrote after the advice, its output unknown.
+    const output = 'src/build/step.ts: compiled in 12 ms, no warnings\n'.repeat(advised ? 240 : 480);
+    const plan = 'Migrate the orders table, then backfill the totals column. '.repeat(140);
+    const hooks = stepTurn({
+      // The copy starts near enough that the tail stays within `BACKGROUND_COMPACT.tailTokens`.
+      first: 178_000, second: 190_000, secondOutput: output,
+      order: source.endsWith('snapshot') ? 'result before snapshot' : 'result before delta',
+      ...(advised ? { bareSnapshot: true, perBlock: true, secondContent: [...ADVISOR_BLOCKS, { type: 'text', text: plan }], secondFinalUsage: ADVISED_NO_OUTPUT } : {
+        secondFinalUsage: { input_tokens: 386_300, output_tokens: 450, iterations: [
+          { type: 'message', input_tokens: 190_000, output_tokens: 300 },
+          { type: 'message', input_tokens: 196_300, output_tokens: 150 },
+        ] },
+      }),
+    });
+    expect(await runTurn(client, threadId, 'work')).toBe('done');
+    expect(hooks).toEqual([
+      { event: 'PostToolBatch', output: {} },
+      { event: 'PostToolBatch', output: { continue: false, stopReason: expect.any(String) } },
+    ]);
+    expect((await client.call('threads.get', { threadId })).sessionId).toBe('sess-copy');
+  } finally { client.close(); }
+});
+
+test('an advisor result the final pass read does not reach the Claude step limit when its output is unknown', async () => {
+  const client = await harness.connect();
+  try {
+    const { threadId } = await stepThread(client);
+    const hooks = stepTurn({
+      first: 175_000, second: 190_000, secondOutput: 'src/build/step.ts: compiled in 12 ms, no warnings\n'.repeat(240),
+      order: 'result before delta', bareSnapshot: true, perBlock: true,
+      secondContent: [...ADVISOR_BLOCKS, { type: 'text', text: 'The advisor agrees, running it.' }], secondFinalUsage: ADVISED_NO_OUTPUT,
+    });
+    expect(await runTurn(client, threadId, 'work')).toBe('done');
+    expect(hooks).toEqual([
+      { event: 'PostToolBatch', output: {} },
+      { event: 'PostToolBatch', output: {} },
+    ]);
+    expect((await client.call('threads.get', { threadId })).sessionId).toBe('sess-main');
+  } finally { client.close(); }
+});
+
+test('API messages without an ID each restart the Claude step estimate', async () => {
+  const client = await harness.connect();
+  try {
+    const { threadId } = await stepThread(client);
+    // About 12 000 tokens of output, which the second request already carries.
+    const output = 'src/build/step.ts: compiled in 12 ms, no warnings\n'.repeat(960);
+    const hooks = stepTurn({ first: 180_000, second: 192_100, firstOutput: output, anonymous: true });
+    expect(await runTurn(client, threadId, 'work')).toBe('done');
+    expect(hooks).toEqual([
+      { event: 'PostToolBatch', output: {} },
+      { event: 'PostToolBatch', output: {} },
+    ]);
+    expect((await client.call('threads.get', { threadId })).sessionId).toBe('sess-main');
   } finally { client.close(); }
 });
 
@@ -427,7 +578,7 @@ test('a boundary the core answers with no swap leaves the loop and the native co
 });
 
 test('a boundary wait that timed out leaves no waiter for the next entry to wake', async () => {
-  const turn = new ClaudeTurn({ log: () => undefined } as unknown as TurnContext);
+  const turn = new ClaudeTurn({ log: () => undefined, thread: { context: null } } as unknown as TurnContext);
   const timers: unknown[] = [];
   const cleared: unknown[] = [];
   let polling = false;
@@ -450,4 +601,135 @@ test('a boundary wait that timed out leaves no waiter for the next entry to wake
   expect(timers).toHaveLength(3);
   // A wait that ended on its timer is gone: the entry that came after wakes nothing of it.
   expect(cleared.filter(timer => timers.includes(timer))).toEqual([]);
+});
+
+/** A main-loop turn on session `fixture-session` fed by hand, and the meter reading its result gives. */
+function lateTurn(): { turn: ClaudeTurn; stream: (event: object) => void; meter: () => number | null } {
+  const noop = (): undefined => undefined;
+  let tokens: number | null = null;
+  const turn = new ClaudeTurn({
+    thread: { id: 'thread-late', model: 'claude-sonnet-5' }, turn: { id: 'turn-late' }, sessionId: 'fixture-session',
+    context: (context: { tokens: number }) => { tokens = context.tokens; }, log: noop, commands: noop,
+    emit: { startMessage: () => 'message-late', part: noop, delta: noop, complete: noop, patchTool: noop },
+  } as unknown as TurnContext);
+  const stream = (event: object): void => turn.handle(sdk({ type: 'stream_event', session_id: 'fixture-session', parent_tool_use_id: null, event }));
+  const meter = (): number | null => {
+    turn.handle(sdk({ type: 'result', subtype: 'success', session_id: 'fixture-session', usage: { input_tokens: 199_000 }, modelUsage: {}, result: '' }));
+    return tokens;
+  };
+  return { turn, stream, meter };
+}
+
+const lateTool = (id: string): object => ({ type: 'tool_use', id, name: 'Read', input: { file_path: `${id}.txt` } });
+const lateSnapshot = (turn: ClaudeTurn, uuid: string, content: object[], id = 'msg_named'): void => turn.handle(sdk({
+  type: 'assistant', uuid, session_id: 'fixture-session', parent_tool_use_id: null, message: { id, content, usage: { input_tokens: 190_000 } },
+}));
+const lateResult = (turn: ClaudeTurn, uuid: string, id: string, output: string): void => turn.handle(sdk({
+  type: 'user', uuid, session_id: 'fixture-session', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: output }] },
+}));
+
+test.each([['alone', false], ['after a text block of it', true]] as const)(
+  'a late named snapshot of an unnamed stream %s keeps the step boundary at its tool result',
+  (_name, textFirst) => {
+    const { turn, stream, meter } = lateTurn();
+    stream({ type: 'message_start', message: {} });
+    stream({ type: 'content_block_start', index: 0, content_block: lateTool('tool-a') });
+    stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { iterations: [{ type: 'message', input_tokens: 199_000, output_tokens: 100 }] } });
+    stream({ type: 'message_stop' });
+    lateResult(turn, 'entry-result', 'tool-a', 'a'.repeat(16_000));
+    const handoff = { checkpoint: { sessionId: 'fixture-session', entry: 'entry-result' }, tokens: 199_000 + 100 + 4_000, window: null };
+    expect(turn.boundary(['tool-a'], 0)).toEqual(handoff);
+    // The SDK yields the message's snapshots only now: the chain already holds them before the result.
+    if (textFirst) lateSnapshot(turn, 'entry-text', [{ type: 'text', text: 'Read the fixture' }]);
+    lateSnapshot(turn, 'entry-snapshot', [lateTool('tool-a')]);
+    expect(turn.boundary(['tool-a'], 0)).toEqual(handoff);
+    expect(meter()).toBe(199_000);
+  },
+);
+
+test('a late snapshot of a batch with a call still running hands no step boundary over, then the stream\'s reading', () => {
+  const { turn, stream, meter } = lateTurn();
+  stream({ type: 'message_start', message: {} });
+  stream({ type: 'content_block_start', index: 0, content_block: lateTool('tool-a') });
+  stream({ type: 'content_block_start', index: 1, content_block: lateTool('tool-b') });
+  stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { iterations: [{ type: 'message', input_tokens: 199_000, output_tokens: 100 }] } });
+  stream({ type: 'message_stop' });
+  lateResult(turn, 'entry-a', 'tool-a', 'a'.repeat(16_000));
+  // A text block of the message first: the streamed calls its next snapshot carries name it, B still running.
+  lateSnapshot(turn, 'entry-text', [{ type: 'text', text: 'Read both fixtures' }]);
+  lateSnapshot(turn, 'entry-snapshot', [lateTool('tool-a'), lateTool('tool-b')]);
+  expect(turn.boundary(['tool-a'], 0)).toBeNull();
+  expect(turn.boundary(['tool-a', 'tool-b'], 0)).toBeNull();
+  lateResult(turn, 'entry-b', 'tool-b', 'b'.repeat(4_000));
+  expect(turn.boundary(['tool-a', 'tool-b'], 0)).toMatchObject({ checkpoint: { entry: 'entry-b' }, tokens: 199_000 + 100 + 5_000 });
+  expect(meter()).toBe(199_000);
+});
+
+/** An unnamed stream that opened `calls`, its final pass 199,000 tokens in and 100 out, and its stop. */
+function lateStream(stream: (event: object) => void, calls: string[]): void {
+  stream({ type: 'message_start', message: {} });
+  calls.forEach((id, index) => stream({ type: 'content_block_start', index, content_block: lateTool(id) }));
+  stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { iterations: [{ type: 'message', input_tokens: 199_000, output_tokens: 100 }] } });
+  stream({ type: 'message_stop' });
+}
+
+test('a result of the stream between its late text and tool snapshots moves the step boundary to it', () => {
+  const { turn, stream, meter } = lateTurn();
+  lateStream(stream, ['tool-a', 'tool-b']);
+  lateResult(turn, 'entry-a', 'tool-a', 'a'.repeat(16_000));
+  lateSnapshot(turn, 'entry-text', [{ type: 'text', text: 'Read both fixtures' }]);
+  lateResult(turn, 'entry-b', 'tool-b', 'b'.repeat(4_000));
+  // The call the stream opened names the text's message only now: both results are that message's.
+  lateSnapshot(turn, 'entry-snapshot', [lateTool('tool-b')]);
+  expect(turn.boundary(['tool-a', 'tool-b'], 0)).toMatchObject({ checkpoint: { entry: 'entry-b' }, tokens: 199_000 + 100 + 5_000 });
+  expect(meter()).toBe(199_000);
+});
+
+test.each([
+  ['a result of another call', (turn: ClaudeTurn): void => lateResult(turn, 'entry-x', 'tool-x', 'x'.repeat(4_000))],
+  ['a new request', (_turn: ClaudeTurn, stream: (event: object) => void): void => stream({ type: 'message_start', message: {} })],
+  ['a compaction', (turn: ClaudeTurn): void => turn.handle(sdk({ type: 'system', subtype: 'compact_boundary', uuid: 'entry-compact', session_id: 'fixture-session',
+    compact_metadata: { trigger: 'auto', pre_tokens: 199_000 } }))],
+] as const)('%s after a late named text snapshot leaves it its own message', (_name, between) => {
+  const { turn, stream, meter } = lateTurn();
+  lateStream(stream, ['tool-a']);
+  lateResult(turn, 'entry-a', 'tool-a', 'a'.repeat(16_000));
+  lateSnapshot(turn, 'entry-text', [{ type: 'text', text: 'Read the fixture' }]);
+  between(turn, stream);
+  lateSnapshot(turn, 'entry-snapshot', [lateTool('tool-a')]);
+  expect(turn.boundary(['tool-a'], 0)?.checkpoint?.entry).not.toBe('entry-a');
+  expect(meter()).not.toBe(199_000);
+});
+
+test('a late text snapshot with the ID a tool snapshot gave the stream keeps the step boundary, another ID ends it', () => {
+  const { turn, stream, meter } = lateTurn();
+  lateStream(stream, ['tool-a']);
+  lateResult(turn, 'entry-a', 'tool-a', 'a'.repeat(16_000));
+  lateSnapshot(turn, 'entry-snapshot', [lateTool('tool-a')]);
+  lateSnapshot(turn, 'entry-text', [{ type: 'text', text: 'Read the fixture' }]);
+  expect(turn.boundary(['tool-a'], 0)).toEqual({ checkpoint: { sessionId: 'fixture-session', entry: 'entry-a' }, tokens: 199_000 + 100 + 4_000, window: null });
+  lateSnapshot(turn, 'entry-other', [{ type: 'text', text: 'Something else' }], 'msg_other');
+  expect(turn.boundary(['tool-a'], 0)).toBeNull();
+  expect(meter()).toBe(190_000);
+});
+
+test('a swap to a copy that named no size writes the first request\'s last model pass at once', () => {
+  const readings: number[] = [];
+  const turn = new ClaudeTurn({
+    log: () => undefined, sessionId: 'sess-old', provider: {}, turn: { id: 'trn', startedAt: 1 },
+    thread: { context: { tokens: 150_000, window: 200_000, at: 1 }, sessionGeneration: 0 },
+    emit: { startMessage: () => 'msg', part: () => undefined, delta: () => undefined },
+    context: (use: { tokens: number }) => readings.push(use.tokens),
+  } as unknown as TurnContext);
+  turn.beginSwap({ sessionId: 'sess-copy', tail: 'go on', attachments: [], postTokens: null });
+  turn.takeSwap();
+  turn.handle(sdk({ type: 'assistant', uuid: 'a-1', session_id: 'sess-copy', parent_tool_use_id: null,
+    message: { id: 'm-1', role: 'assistant', content: [], usage: {
+      input_tokens: 50_000, output_tokens: 25,
+      iterations: [
+        { type: 'message', input_tokens: 20_000, output_tokens: 20 },
+        { type: 'message', input_tokens: 29_000, cache_read_input_tokens: 1_000, output_tokens: 5 },
+      ],
+    } } }));
+  expect(readings).toEqual([30_000]);
 });

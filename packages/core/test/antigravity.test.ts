@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Attachment, Settings, ThreadId, ThreadRetry } from '@boite/contracts';
 import { readAntigravityQuota, type Fetch } from '../src/antigravity-quota.ts';
 import type { CoreClient } from '../src/client.ts';
@@ -25,6 +25,7 @@ import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import * as fsRetry from '../src/fs-retry.ts';
 import { startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
+import { holdStdoutUntilExit } from './scripted-provider.ts';
 import { thrown } from './settle.ts';
 
 /** The fake Antigravity server: a real ACP process over stdio, run by bun. */
@@ -633,6 +634,23 @@ describe('antigravity', () => {
     expect(parts.filter((part) => part.type === 'text').map((part) => part.text).join('')).toContain('synthesis: the disk filled up');
   }, 30000);
 
+  test('an idle process whose turn launched workers is kept once its agent changed, even after they all reported', async () => {
+    const client = await startCore({ warmProcessMinutes: 5 });
+    const models = join(harness!.dataDir, 'agent-models');
+    mkdirSync(models);
+    const { threadId } = await agyThread(client);
+    const provider = harness!.core.providers.require('agy-fake');
+    const profiles = Object.fromEntries(Object.entries(provider.profiles).map(([os, profile]) => [os, { ...profile, env: { ...profile.env, AGY_FAKE_MODELS: models } }]));
+    Object.assign(provider, { profiles, modelSources: [{ variable: 'AGY_FAKE_MODELS', path: 'models.json' }] });
+    const before = fakeLog().split('\n').filter((line) => line === 'initialize').length;
+    await runTurn(client, threadId, 'investigate scenario:swarm');
+    expect(fakeLog().split('\n')).toEqual(expect.arrayContaining(['worker reported', 'synthesized']));
+    writeFileSync(join(models, 'models.json'), '{"models":["fake-new"]}');
+    await runTurn(client, threadId, 'after the update');
+    // The records cannot say for sure that no child is left: one not on disk yet, or parked, would die with the old process.
+    expect(fakeLog().split('\n').filter((line) => line === 'initialize').length - before).toBe(1);
+  }, 40000);
+
   test('a permission the woken reply asks keeps the turn open past the answer', async () => {
     const client = await startCore({ warmProcessMinutes: 0 });
     const { threadId } = await agyThread(client);
@@ -663,6 +681,35 @@ describe('antigravity', () => {
     const pid = Number(fakeLog().split('\n').find((line) => line.startsWith('pid:'))?.slice('pid:'.length));
     expect(Number.isInteger(pid) && pid > 0).toBe(true);
     await waitFor(() => !alive(pid), 10_000);
+  }, 30000);
+
+  test.each(['swarm-exit', 'swarm-exit-before-answer', 'swarm-exit-before-answer-late-launch'])('a worker that reported before exit is not reported lost (%s)', async (scenario) => {
+    const client = await startCore({ warmProcessMinutes: 0 });
+    const { threadId } = await agyThread(client);
+    const procs = harness!.core.procs;
+    const spawn = procs.spawnChild.bind(procs);
+    let closePipes: (() => void) | undefined;
+    const intercepted = scenario.endsWith('late-launch') ? spyOn(procs, 'spawnChild').mockImplementation((...args) => {
+      const child = spawn(...args);
+      if (args[0] === threadId) closePipes = holdStdoutUntilExit(child, ':swarm"', false);
+      return child;
+    }) : undefined;
+    try {
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+      await client.call('turns.start', { threadId, prompt: `investigate scenario:${scenario}` });
+      expect((await finished).error).toContain('exited with code 3');
+    } finally {
+      closePipes?.();
+      intercepted?.mockRestore();
+    }
+    const [done, busy] = fakeLog().split('\n').filter(line => line.startsWith('worker:')).map(line => line.slice('worker:'.length));
+    const { messages } = await client.call('threads.get', { threadId });
+    const notices = messages.filter(message => message.role === 'system'
+      && message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')));
+    expect(notices).toHaveLength(1);
+    const text = JSON.stringify(notices[0]!.parts);
+    expect(text).toContain(busy!);
+    expect(text).not.toContain(done!);
   }, 30000);
 
   test.each(['short-command', 'short-command-other-kind'])('a command that ends after its turn leaves the background list on its own (%s)', async (scenario) => {

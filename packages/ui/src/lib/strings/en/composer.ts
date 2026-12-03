@@ -9,6 +9,11 @@ export const strings = {
     editUnavailable: "This thread's provider is unavailable. Reconnect it before editing a sent message.",
     filesUnavailable: 'The messages were rewound, but this edit has no complete file backup. The code could not be restored.',
     filesBusy: 'The messages were rewound. Another agent is still working in this folder, so the files were left as they are.',
+    /** After an edit of a sent message, when files may hold work a Git operation of the removed turns brought (a pull, a merge, a popped stash) beside other edits: they stay as they are, on purpose. Git may not have changed them itself (a dropped stash entry is read as popped), hence "may". A notice, not an error. `{paths}`: the first names, then filesGitMore. */
+    filesGitTitle: 'Files left as they are',
+    filesGitRefusedOne: '{paths} may hold work from a Git operation of the removed turns (a pull, a merge, a stash), so it was not put back.',
+    filesGitRefusedMany: '{count} files may hold work from a Git operation of the removed turns (a pull, a merge, a stash), so they were not put back: {paths}.',
+    filesGitMore: 'and {count} more',
     editingCancel: 'Stop editing (Esc)',
     /** The box while the agent works: what is written answers. One line on a 360 px phone. */
     replyPlaceholder: 'Reply to {name}',
@@ -52,6 +57,13 @@ export const strings = {
     /** The notice over the box of a thread whose machine is out of reach, with Reconnect. */
     machineOffline: '{machine} is offline',
     machineOfflineHint: 'Messages sent now wait on this device and go out in order once {machine} answers again.',
+    /** The same notice before any answer from the machine: the conversation is the copy this device kept, read-only. */
+    machineOfflineCopy: '{machine} is offline: saved copy',
+    machineOfflineCopyHint: 'This conversation is the copy kept on this device. It is read-only and updates once {machine} answers.',
+    /** The field under that notice, and on a new conversation then: nothing sends from the copy. */
+    placeholderCopy: 'Read-only until {machine} answers',
+    /** A prompt put to the queue while that copy shows, whatever asked: it is refused rather than kept to send unseen. */
+    copyNotQueued: 'This conversation is a saved copy: nothing is sent or kept to send until its machine answers.',
     /** The foot's row while a permission waits out of view: what waits, by its title, and the way back to it. */
     footDecision: 'Waiting for approval:',
     footDecisions: '{count} decisions waiting:',

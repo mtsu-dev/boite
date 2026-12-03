@@ -5,6 +5,7 @@ import { writtenPlan } from './plan';
 import { textSlotEstimate } from './message-window';
 import { placedPath } from './inline-view';
 import { textRevision } from './text-revisions';
+import { ITEM } from './markdown';
 
 /**
  * What the timeline's window counts and measures. A message is one row, except
@@ -80,7 +81,7 @@ export const SPLIT_FROM = 8192;
 export const ROW_CHARS = 4096;
 
 /** A line that continues a list, an indented block or a table: never the first line of a row. */
-const CONTINUES = /^(?:[ \t]{2,}|\t|[-*+][ \t]|\d+[.)][ \t]|\|)/;
+const CONTINUES = /^(?:[ \t]{2,}|\t|\|)/;
 
 /**
  * Where a long text is cut into rows: the offsets of the lines that start a
@@ -127,7 +128,7 @@ class TextCutScan {
         if (trimmed.startsWith(this.#fence) && trimmed.replaceAll(this.#fence[0]!, '') === '') this.#fence = '';
         this.#blank = false;
       } else {
-        const continues = CONTINUES.test(line);
+        const continues = CONTINUES.test(line) || ITEM.test(line);
         if (this.#blank && trimmed && !this.#afterList && start - this.#rowStart >= ROW_CHARS && !continues) {
           const paths = cutPaths(this.#previousLine, line);
           if (slices === this.#slices) slices = slices.slice();

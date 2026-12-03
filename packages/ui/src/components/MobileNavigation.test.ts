@@ -436,6 +436,33 @@ test("a subagent's conversation on a phone has one back arrow, and it returns to
   expect(document.querySelector('[data-testid=mobile-back]')).not.toBeNull();
 });
 
+test('a phone opened on a machine with no AI keeps its Back to the list, where the other machine\'s threads are', async () => {
+  everyQueryMatches();
+  // The phone paired to a machine with no AI, beside one that has threads.
+  client = new FakeClient({ delayMs: 0, uninstalled: true, principal: 'session' });
+  store = new Store(); store.attach(client); await store.connect();
+  const otherClient = new FakeClient({ delayMs: 0 });
+  const other = new Store(); other.attach(otherClient); await other.connect();
+  try {
+    workspace.machines = [{ id: 'm3', label: 'm3', store }, { id: 'm1', label: 'm1', store: other }];
+    workspace.active = store;
+    store.startDraft();
+    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'chat' } });
+    await settle();
+    // The first run's header: the machine named, no thread heading.
+    expect(document.querySelector('[data-testid=mobile-connection]')?.textContent).toContain('m3');
+    expect(document.querySelector('[data-testid=mobile-title]')).toBeNull();
+    const back = document.querySelector<HTMLButtonElement>('[data-testid=mobile-back]');
+    expect(back).not.toBeNull();
+    back!.click(); await settle();
+    expect(document.querySelector('[data-testid=mobile-list]:not(.covered)')?.getAttribute('aria-label')).toBe('Threads');
+    const row = other.threads.find(t => !t.parentThreadId && !t.archived && t.projectId !== null)!;
+    expect(document.querySelector(`[data-testid=mobile-row][data-thread-id="${row.id}"]`)).not.toBeNull();
+  } finally {
+    other.detach(); otherClient.close();
+  }
+});
+
 test("a tap on a project's header folds it as the sidebar does, and the fold outlives a restart", async () => {
   everyQueryMatches();
   const { projectView } = await import('../lib/project-view.svelte');

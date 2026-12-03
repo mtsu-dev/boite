@@ -53,11 +53,15 @@ test('an unencrypted session refuses values even when bypassing the field', asyn
   expect((await asked).outcome).toBe('declined');
 });
 
-test('temporary refs belong to their thread and are consumed on the first attempt, even when the fake refuses execution', async ({ createClient }) => {
+test('temporary refs belong to their thread, survive a use the fake refuses before any delivery, and end when revoked', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const ref = await answer(client, 'single-use');
   await expect(client.call('secrets.use', { threadId: 't-bench', ref, use })).rejects.toMatchObject({ code: RpcErrorCode.NotFound });
   await expect(client.call('secrets.use', { threadId: request.threadId, ref, use })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+  await expect(client.call('secrets.use', { threadId: request.threadId, ref, use })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+  expect(await client.call('secrets.held', { threadId: request.threadId })).toMatchObject({ held: [{ ref, name: 'API_KEY', lifetime: 'once' }] });
+  expect(await client.call('secrets.revoke', { threadId: 't-bench', ref })).toEqual({ revoked: false });
+  expect(await client.call('secrets.revoke', { threadId: request.threadId, ref })).toEqual({ revoked: true });
   await expect(client.call('secrets.use', { threadId: request.threadId, ref, use })).rejects.toMatchObject({ code: RpcErrorCode.NotFound });
   await expect(client.call('secrets.use', { threadId: request.threadId, ref: 'secret:project/API_KEY', use })).rejects.toMatchObject({ code: RpcErrorCode.NotFound });
 });

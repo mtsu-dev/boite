@@ -24,6 +24,7 @@ type Pending = {
   awaitingInbox: Set<string>;
   earlyInbox: Set<string> | null;
   receivedTerminal: boolean;
+  runningChildren: Set<string>;
 };
 type Notify = (notification: SessionNotification) => void;
 type Terminal = { stopReason: 'end_turn' | 'cancelled'; error?: string };
@@ -44,13 +45,20 @@ export class OpenCodeConnection {
   #pending: Pending | null = null;
   #tokens = { inputTokens: 0, outputTokens: 0, thoughtTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, totalTokens: 0 };
   #lastTokens = 0;
+  /** Compactions OpenCode ended between runs, which name none: each gets its own id for the session. */
+  #idleCompactions = 0;
   #compacting = false;
   #inputCommitted: Promise<void> | null = null;
   #commitInput: (() => void) | null = null;
   readonly #permissions = new Map<string, PermissionTicket>();
   readonly #children = new Set<string>();
+  readonly #childNames = new Map<string, string>();
+  /** Running children no prompt waits for: started while idle, or still running when the prompt that started them succeeded. */
+  readonly #backgroundChildren = new Set<string>();
+  readonly #jobs = new Map<string, { label: string; child: string }>();
   readonly #inbox = new Set<string>();
   #deferredTerminal: Terminal | null = null;
+  readonly #readerEnded = Promise.withResolvers<void>();
 
   readonly #url: string;
   readonly #authorization: string;
@@ -88,7 +96,11 @@ export class OpenCodeConnection {
     return bridge;
   }
 
+  /** Settles once the event stream ended or the connection closed: no event of this server is read after it. */
+  get ended(): Promise<void> { return this.#readerEnded.promise; }
+
   close(): void {
+    this.#readerEnded.resolve();
     this.#commitInput?.();
     this.#abort.abort();
     for (const ticket of this.#permissions.values()) ticket.withdraw();
@@ -106,6 +118,13 @@ export class OpenCodeConnection {
   }
 
   get sessionCost(): number | null { return this.#sessionCost; }
+
+  lostWork(): string[] {
+    const jobs = [...this.#jobs.values()];
+    const jobChildren = new Set(jobs.map(job => job.child));
+    const children = [...this.#backgroundChildren].filter(id => !jobChildren.has(id));
+    return [...children.map(id => this.#childNames.get(id) ?? `subagent ${id}`), ...jobs.map(job => job.label)];
+  }
 
   async readSessionCost(turn: AcpTurn): Promise<number | null> {
     try {
@@ -168,7 +187,7 @@ export class OpenCodeConnection {
     const response = Promise.withResolvers<PromptResponse>();
     const pending: Pending = {
       ...response, admitted: false, cancelSent: false, output: Promise.resolve(), buffered: 0,
-      awaitingInbox: new Set(), earlyInbox: null, receivedTerminal: false,
+      awaitingInbox: new Set(), earlyInbox: null, receivedTerminal: false, runningChildren: new Set(),
     };
     this.#pending = pending;
     void this.#submit(pending, params['prompt'] as ContentBlock[], true).catch(error => {
@@ -261,22 +280,47 @@ export class OpenCodeConnection {
     void consume().catch(error => {
       clearTimeout(timer); failed(error);
       this.#pending?.reject(error); this.close();
-    });
+    }).finally(() => this.#readerEnded.resolve());
     try { await ready; } finally { clearTimeout(timer); }
   }
 
   #receive(type: string, data: Record<string, unknown>, size: number): void {
-    if (type === 'session.created' && (data['parentID'] === this.#sessionId || this.#children.has(text(data['parentID'])))) {
-      this.#children.add(text(data['sessionID']));
+    if (type === 'experimental.job.updated') {
+      this.#noteJob(object(data['info']));
       return;
+    }
+    const sessionId = text(data['sessionID']);
+    if (type === 'session.created' && (data['parentID'] === this.#sessionId || this.#children.has(text(data['parentID'])))) {
+      if (sessionId) {
+        this.#children.add(sessionId);
+        const title = text(data['title']);
+        if (title) this.#childNames.set(sessionId, title);
+      }
+      return;
+    }
+    if (this.#children.has(sessionId)) {
+      if (type === 'session.execution.started') {
+        if (this.#pending) this.#pending.runningChildren.add(sessionId);
+        else this.#backgroundChildren.add(sessionId);
+      } else if (type === 'session.execution.succeeded' || type === 'session.execution.failed' || type === 'session.execution.interrupted') this.#childEnded(sessionId);
     }
     const pending = this.#pending;
     const turn = this.#current();
-    if (!pending || !turn) return;
+    if (!pending || !turn) {
+      if (data['sessionID'] === this.#sessionId) this.#betweenRuns(type, data);
+      return;
+    }
     if (data['sessionID'] === this.#sessionId) {
       if (type === 'session.step.ended' || type === 'session.step.failed') {
         this.#noteTokens(object(data['tokens']));
+        // The first step after a compaction measures what is left: the meter takes it at once.
+        if (this.#lastTokens > 0) turn.noteContext(this.#lastTokens, this.#controls.contextWindow());
         return;
+      }
+      // At receipt, ahead of the next step's tokens: the step before measured the old conversation.
+      if (type === 'session.compaction.ended') {
+        this.#lastTokens = 0;
+        turn.compacted();
       }
       this.#noteReceipt(pending, type, data);
       if (turn.isStopped) {
@@ -299,6 +343,44 @@ export class OpenCodeConnection {
       pending.reject(error);
       this.close();
     }).finally(() => { pending.buffered -= size; });
+  }
+
+  #noteJob(info: Record<string, unknown>): void {
+    const id = text(info['id']);
+    const sessionId = text(info['sessionID']);
+    if (!id || (sessionId !== this.#sessionId && !this.#children.has(sessionId))) return;
+    const child = text(info['childSessionID']);
+    if (info['status'] === 'running') {
+      if (child) this.#children.add(child);
+      const label = text(info['description']) || text(info['command']) || text(info['title']) || id;
+      this.#jobs.set(id, { label, child });
+    } else {
+      // A terminal update can omit the child the running one named.
+      const known = child || this.#jobs.get(id)?.child;
+      this.#jobs.delete(id);
+      if (known) this.#childEnded(known);
+    }
+  }
+
+  #childEnded(id: string): void {
+    this.#pending?.runningChildren.delete(id);
+    this.#backgroundChildren.delete(id);
+  }
+
+  /**
+   * A compaction OpenCode ends between runs, and a step's tokens there, reach
+   * the session as ACP's `compaction_update` and `usage_update`: the meter goes
+   * pending, then takes the first reading after it. Nothing is billed here.
+   */
+  #betweenRuns(type: string, data: Record<string, unknown>): void {
+    if (type === 'session.compaction.ended') {
+      this.#lastTokens = 0;
+      this.#idleCompactions += 1;
+      this.#notify({ sessionId: this.#sessionId, update: { sessionUpdate: 'compaction_update', compactionId: `opencode-between-${this.#idleCompactions}`, status: 'completed' } });
+    } else if (type === 'session.step.ended') {
+      const used = Object.values(stepTokens(object(data['tokens']))).reduce((sum, n) => sum + n, 0);
+      if (used > 0) this.#notify({ sessionId: this.#sessionId, update: { sessionUpdate: 'usage_update', used, size: this.#controls.contextWindow() } });
+    }
   }
 
   /** Track the execution and its inbox at receipt, while drawing stays ordered. */
@@ -420,10 +502,7 @@ export class OpenCodeConnection {
   }
 
   #noteTokens(tokens: Record<string, unknown>): void {
-    const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
-    const cache = object(tokens['cache']);
-    const input = number(tokens['input']), output = number(tokens['output']), reasoning = number(tokens['reasoning']);
-    const read = number(cache['read']), write = number(cache['write']);
+    const { input, output, reasoning, read, write } = stepTokens(tokens);
     this.#tokens.inputTokens += input; this.#tokens.outputTokens += output; this.#tokens.thoughtTokens += reasoning;
     this.#tokens.cachedReadTokens += read; this.#tokens.cachedWriteTokens += write;
     this.#lastTokens = input + output + reasoning + read + write;
@@ -438,6 +517,10 @@ export class OpenCodeConnection {
       return;
     }
     if (terminal.error) this.#current()?.fail(terminal.error);
+    // A child that outlives a prompt which succeeded runs in the background; a failed or stopped prompt promotes none.
+    else if (terminal.stopReason === 'end_turn' && this.#pending && !this.#current()?.isStopped) {
+      for (const id of this.#pending.runningChildren) this.#backgroundChildren.add(id);
+    }
     void this.#finish(terminal.stopReason);
   }
 
@@ -454,4 +537,11 @@ export class OpenCodeConnection {
     }
     pending.resolve({ stopReason: turn?.isStopped ? 'cancelled' : stopReason, usage: this.#tokens });
   }
+}
+
+/** A step's token counts, each a whole count or 0. */
+function stepTokens(tokens: Record<string, unknown>): { input: number; output: number; reasoning: number; read: number; write: number } {
+  const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+  const cache = object(tokens['cache']);
+  return { input: number(tokens['input']), output: number(tokens['output']), reasoning: number(tokens['reasoning']), read: number(cache['read']), write: number(cache['write']) };
 }

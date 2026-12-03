@@ -262,6 +262,13 @@ export interface TurnContext {
    * many minutes of idleness and give the next turn of the thread the same one.
    */
   warmProcessMinutes: number;
+  /**
+   * What the agent's model list depends on as it stands now (`catalogIdentity`),
+   * null when it cannot be read. A host kept warm records it when it starts and
+   * answers discovery only under the same identity. Absent for setups that
+   * keep no host.
+   */
+  readCatalogIdentity?: () => string | null;
   /** Claude labels each batch of tool calls, one small-model request each (`Settings.toolSummaries`). Absent means off. */
   toolSummaries?: boolean;
   /**
@@ -298,6 +305,8 @@ export interface TurnContext {
   openLateUsage?<T>(): LateUsageReports<T>;
   /** The running turn can now accept native user input. Does not report model progress. */
   inputReady?(): void;
+  /** The background loss notices this attempt's prompt carries, cleared when the turn settles done. */
+  backgroundLossSent?(): readonly string[];
   /** Native output or acknowledgement proves the first prompt belongs to this resumable session. */
   sessionAccepted?(sessionId: string): void;
   /** A native authentication refusal invalidates the account's passive status. */
@@ -318,6 +327,8 @@ export interface TurnContext {
   background?(list: import('@boite/contracts').BackgroundTask[]): void;
   /** Explicit native terminal outcome, reported through the task's original context. */
   backgroundFinished?(taskId: string, state: 'completed' | 'error' | 'cancelled'): void;
+  /** Named work still owed when the session process unexpectedly became unusable. */
+  backgroundLost?(work: readonly string[], nativeCrons?: readonly NativeScheduledJob[]): void;
   /**
    * The agent resumed on its own after the turn ended (a background shell
    * finished and it went on). The core opens a turn for it with `text` as its
@@ -386,11 +397,17 @@ export interface TurnContext {
   killTree?(): void;
 }
 
+export interface NativeScheduledJob {
+  prompt: string;
+  recurring: boolean;
+  schedule: string;
+}
+
 /** Native session setup without a prompt, a turn or a message sink. */
 export type SessionContext = Pick<TurnContext,
   'thread' | 'account' | 'provider' | 'sessionId' | 'resumeAt' | 'sessionBefore' |
-  'accountEnv' | 'catalog' | 'systemGuide' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
-  'background' | 'backgroundFinished' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'captureChildTree' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
+  'accountEnv' | 'catalog' | 'readCatalogIdentity' | 'systemGuide' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
+  'background' | 'backgroundFinished' | 'backgroundLost' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'captureChildTree' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
 
 type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error';
 /** Scalars only: never a prompt, a tool input or output, a command line or a token. */
@@ -461,7 +478,13 @@ export interface TurnResult {
   cwdGone?: true;
 }
 
-export type TurnRefusal = { kind: 'capacity' } | { kind: 'usage-limit'; resetsAt: number | null };
+/**
+ * `model` on a usage limit: the model the agent actually served the turn, when
+ * the selection left it to the agent (Codex's own model, whose resumed session
+ * can keep another than its configuration names). Its bucket is the one spent,
+ * and a resume runs it again. A driver that asks for its model leaves it out.
+ */
+export type TurnRefusal = { kind: 'capacity' } | { kind: 'usage-limit'; resetsAt: number | null; model?: string };
 
 export type PromptCacheLife = Pick<import('@boite/contracts').PromptCache, 'ttlSeconds' | 'maxSeconds' | 'source'>;
 
@@ -516,6 +539,12 @@ export interface ProbeContext {
   cwd: string;
   /** Core-selected composing/viewed workspace whose already prepared host may answer discovery. */
   catalogThread?: ThreadSummary;
+  /**
+   * The identity this read started under. A host started under another one
+   * may run the program or configuration as it was before a change, so it does
+   * not answer. Absent when the core could not read it.
+   */
+  catalogIdentity?: string;
   /** Also read this model's own effort scale, for an agent that names it per model. */
   model?: string;
   /** Refuses publication if the catalog's captured configuration changed during discovery. */
@@ -608,6 +637,12 @@ export interface Driver {
   prepare?(ctx: SessionContext, options?: { forTurn?: boolean }): Promise<void>;
   /** Keep a viewed session resident; releasing the last viewer starts its idle grace. */
   setViewed?(threadId: ThreadId, viewed: boolean): void;
+  /**
+   * The thread's agent process exited on its own and its last output is still
+   * being read, within a bounded grace: settles once the work it lost was
+   * reported (`backgroundLost`), so the next prompt can carry that loss.
+   */
+  exiting?(threadId: ThreadId): Promise<void> | undefined;
   /**
    * The models the agent itself lists, for a protocol whose descriptor cannot
    * know them. Cached per provider and account; two callers at once share one

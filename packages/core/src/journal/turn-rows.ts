@@ -13,9 +13,10 @@ export function writeTurn(db: Database, turn: Turn): void {
   // The usage page's slots move with the turn, in one transaction (`usage-slots.ts`).
   db.transaction(() => {
     writeTurnUsage(db, { id: turn.id, thread_id: turn.threadId, finished_at: turn.finishedAt, usage, execution });
+    // A Turn carries no Stop (`requestStop`): the row keeps the one it has, whatever Turn object is written over it.
     db.query(
-      `INSERT OR REPLACE INTO turns (id, thread_id, status, queued_at, started_at, finished_at, usage, error, execution, checkpoint, queue_hold, agent_totals, quiet, switched)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO turns (id, thread_id, status, queued_at, started_at, finished_at, usage, error, execution, checkpoint, queue_hold, agent_totals, quiet, switched, stop_requested)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE((SELECT stop_requested FROM turns WHERE id = ?1), 0))`,
     ).run(
       turn.id,
       turn.threadId,
@@ -33,6 +34,20 @@ export function writeTurn(db: Database, turn: Turn): void {
       turn.switched ? JSON.stringify(turn.switched) : null,
     );
   })();
+}
+
+/**
+ * Records the user's explicit Stop on its turn's row (`Journal.requestStop`): no
+ * settlement or stale write clears it, and removing the turn takes it. False
+ * when no such turn is in the journal.
+ */
+export function requestTurnStop(db: Database, turnId: string): boolean {
+  return db.query('UPDATE turns SET stop_requested = 1 WHERE id = ?').run(turnId).changes > 0;
+}
+
+/** Whether the user stopped this turn: its continuations, cuts and dispatch are refused, whatever settled since. */
+export function turnStopRequested(db: Database, turnId: string): boolean {
+  return (db.query('SELECT stop_requested FROM turns WHERE id = ?').get(turnId) as { stop_requested: number } | null)?.stop_requested === 1;
 }
 
 /**

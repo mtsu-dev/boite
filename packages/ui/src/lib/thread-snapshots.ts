@@ -11,7 +11,7 @@
  * thread ids as additional data, so a record moved to another slot does not
  * decrypt. A record that does not decrypt or parse is dropped.
  *
- * Never kept: an incognito thread, a thread whose page holds a secret card
+ * Never kept: an incognito thread or one below it, a thread whose page holds a secret card
  * (pending or not: the card is the only thing that names a secret), and any
  * thread of a connection that is not this owner's (a contact never reaches a
  * Store, and only `owner` and `session` connections write here).
@@ -23,17 +23,27 @@
  * it is asked, before it takes its page, encrypts outside any transaction, and
  * commits in one transaction that stores nothing unless both generations and
  * the key are unchanged. Making a missing key checks the purge generation the
- * same way. A purge is also told to the other windows on a `BroadcastChannel`,
- * only so they let their waiting writes go early.
+ * same way, record generations included. A purge is also told to the other windows on a
+ * `BroadcastChannel` once its transaction committed, so a window that hears it reads what is left, and
+ * lets its waiting writes go early.
  *
  * A browser without IndexedDB or `crypto.subtle` skips all of it.
  */
 
-import type { MessageId, Thread } from '@boite/contracts';
+import type { CoreInfo, MessageId, Principal, Project, Thread, ThreadSummary } from '@boite/contracts';
+import type { ProjectGroupLayout } from './project-thread-view.svelte';
 
 export const SNAPSHOT_THREADS = 8;
 export const SNAPSHOT_BYTES = 512 * 1024;
 export const SNAPSHOT_TOTAL = 4 * 1024 * 1024;
+export const STARTUP_LIST_BYTES = 2 * 1024 * 1024;
+const STARTUP_LIST_TOTAL = 4 * 1024 * 1024;
+const LIST_PREFIX = 'startup-list:';
+const listKey = (scope: string) => LIST_PREFIX + encodeURIComponent(scope);
+const isList = (meta: SnapshotMeta) => meta.threadId.startsWith(LIST_PREFIX);
+const TRANSCRIPT_PREFIX = 'transcript:';
+const transcriptPrefix = (scope: string) => TRANSCRIPT_PREFIX + encodeURIComponent(scope) + ':';
+const inScope = (threadId: string, scope: string) => threadId === listKey(scope) || threadId.startsWith(transcriptPrefix(scope));
 /** How long a page must stay settled before it is written, and the longest an open waits for a snapshot read. */
 export const SNAPSHOT_WRITE_DELAY_MS = 1000;
 export const SNAPSHOT_READ_WAIT_MS = 250;
@@ -54,13 +64,13 @@ export interface SnapshotData { iv: Uint8Array; data: ArrayBuffer }
  * reaches the machine at, none for 0) and of a drop of its thread, and the id
  * of the machine's key then, null when it had none.
  */
-export interface SnapshotMark { all: number; purge: number; url: number; drop: number; address: string | null; keyId: string | null }
+export interface SnapshotMark { all: number; purge: number; url: number; scope: number; drop: number; address: string | null; keyId: string | null }
 
 /** The generations a mark compares with what is stored. */
-type Generations = Pick<SnapshotMark, 'all' | 'purge' | 'url' | 'drop'>;
+type Generations = Pick<SnapshotMark, 'all' | 'purge' | 'url' | 'scope' | 'drop'>;
 
 /** A mark that never matches: what a write carries when its mark could not be read. */
-const UNREADABLE: SnapshotMark = { all: Number.NaN, purge: Number.NaN, url: Number.NaN, drop: Number.NaN, address: null, keyId: '' };
+const UNREADABLE: SnapshotMark = { all: Number.NaN, purge: Number.NaN, url: Number.NaN, scope: Number.NaN, drop: Number.NaN, address: null, keyId: '' };
 
 /** The storage the snapshots sit in: IndexedDB in the app, a Map in tests. Each method is one atomic step. */
 export interface SnapshotDb {
@@ -69,20 +79,18 @@ export interface SnapshotDb {
   /** The generations and key a write of `threadId`, reaching the machine at `address`, starts from. */
   mark(machine: string, threadId: string, address: string | null): Promise<SnapshotMark>;
   /**
-   * Keeps `entry` unless the machine has a key already, and only while no
-   * purge of everything, of the machine or of the mark's address came since
-   * `mark`; the address is recorded with the key in the same step: answers the key kept, so two windows making a
+   * Keeps `entry` unless the machine has a key already, and only while nothing
+   * `mark` was read for, the record `threadId` included (its credential, its drop), moved since;
+   * the address is recorded with the key in the same step: answers the key kept, so two windows making a
    * machine's first key at once both use the one that won, or undefined.
    */
-  addMachine(entry: SnapshotMachine, mark: SnapshotMark): Promise<SnapshotMachine | undefined>;
-  /** Adds `url` to the machine's addresses, only while the machine has a key. */
-  noteUrl(machine: string, url: string): Promise<void>;
+  addMachine(entry: SnapshotMachine, mark: SnapshotMark, threadId: string): Promise<SnapshotMachine | undefined>;
   metas(): Promise<SnapshotMeta[]>;
   data(machine: string, threadId: string): Promise<SnapshotData | undefined>;
   /**
    * Stores the record only while no purge or drop of it came since `mark` and
    * the machine's stored key is the one with id `keyId`, all checked in the
-   * same step as the write. Answers whether it was stored.
+   * same step as the write, which also adds the mark's address to the machine's. Answers whether it was stored.
    */
   put(meta: SnapshotMeta, data: SnapshotData, mark: SnapshotMark, keyId: string): Promise<boolean>;
   /** The thread's record goes and its drop generation moves on, unless an optional mark is stale. */
@@ -91,6 +99,8 @@ export interface SnapshotDb {
   deleteMachine(machine: string): Promise<void>;
   /** `deleteMachine` for every machine reached at `url`, and the address's generation moves on, even with no machine at it yet; answers which. */
   deleteUrl(url: string): Promise<string[]>;
+  /** Deletes one credential's records and invalidates writes already waiting for it. */
+  deleteScope(scope: string): Promise<void>;
   /** Everything goes, and the generation of a purge of everything moves on. */
   clear(): Promise<void>;
 }
@@ -98,19 +108,61 @@ export interface SnapshotDb {
 /** What a snapshot gives back: the page and the cursor the catch-up asks from. */
 export interface ThreadSnapshot { thread: Thread; after: MessageId | null }
 
+export interface StartupList {
+  principal: Extract<Principal, 'owner' | 'session'>;
+  projectIdentity?: Pick<CoreInfo, 'hostname' | 'dataDir' | 'channel'>;
+  layout?: ProjectGroupLayout;
+  projects: Project[];
+  threads: ThreadSummary[];
+  history?: ThreadSummary[];
+  collapsed: string[];
+  open: string | null;
+}
+
+export function transcriptKey(threadId: string, scope?: string): string {
+  return scope === undefined ? threadId : transcriptPrefix(scope) + threadId;
+}
+
+/** The credential a token caches under at `url` (`local` for the shell's own core). */
+export async function tokenScope(url: string, token: string): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([url, token])));
+  return 'token:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** The credential a device key `keyId` signing for `coreId` at `url` caches under. */
+export function deviceScope(url: string, coreId: string, keyId: string): string {
+  return 'device:' + JSON.stringify([url, coreId, keyId]);
+}
+
 const recordKey = (machine: string, threadId: string) => JSON.stringify([machine, threadId]);
 
 /** The keys of the generations: one for everything, one per machine, one per address, one per thread. */
-type GenerationKey = ['all'] | ['purge', string] | ['url', string] | ['drop', string, string];
+type GenerationKey = ['all'] | ['purge', string] | ['url', string] | ['scope', string] | ['drop', string, string];
 const allKey = (): GenerationKey => ['all'];
 const purgeKey = (machine: string): GenerationKey => ['purge', machine];
 /** No address reads the generation of '', which no purge moves. */
 const urlKey = (url: string | null): GenerationKey => ['url', url ?? ''];
+const scopeKey = (encoded: string): GenerationKey => ['scope', encoded];
+function recordScope(threadId: string): GenerationKey | undefined {
+  if (threadId.startsWith(LIST_PREFIX)) return scopeKey(threadId.slice(LIST_PREFIX.length));
+  if (threadId.startsWith(TRANSCRIPT_PREFIX)) return scopeKey(threadId.split(':', 2)[1]!);
+  return undefined;
+}
 const dropKey = (machine: string, threadId: string): GenerationKey => ['drop', machine, threadId];
+/** What a revoked credential takes: its own records, and on the machines it reached, those written before copies had a credential, which none reads now. */
+function revokedRows<T extends { machine: string; threadId: string }>(rows: Iterable<T>, scope: string): T[] {
+  const all = [...rows], reached = new Set(all.filter(row => inScope(row.threadId, scope)).map(row => row.machine));
+  return all.filter(row => inScope(row.threadId, scope) || (reached.has(row.machine) && recordScope(row.threadId) === undefined));
+}
+
+/** The machine's entry with `address` added, or undefined when it has it already. */
+function withAddress(entry: SnapshotMachine, address: string | null): SnapshotMachine | undefined {
+  return address === null || entry.urls.includes(address) ? undefined : { ...entry, urls: [...entry.urls, address] };
+}
 
 /** Whether a write marked `mark` may still land, given what is stored now. */
 function unchanged(mark: SnapshotMark, now: Generations): boolean {
-  return mark.all === now.all && mark.purge === now.purge && mark.url === now.url && mark.drop === now.drop;
+  return mark.all === now.all && mark.purge === now.purge && mark.url === now.url && mark.scope === now.scope && mark.drop === now.drop;
 }
 
 /** A Map behind the same interface; what tests and a page without IndexedDB would use. Each method runs without an await, so it is atomic. */
@@ -122,26 +174,26 @@ export class MemorySnapshotDb implements SnapshotDb {
   #gen(key: GenerationKey): number { return this.generations.get(JSON.stringify(key)) ?? 0; }
   #bump(key: GenerationKey): void { this.generations.set(JSON.stringify(key), this.#gen(key) + 1); }
   #now(machine: string, threadId: string, address: string | null): Generations {
-    return { all: this.#gen(allKey()), purge: this.#gen(purgeKey(machine)), url: this.#gen(urlKey(address)), drop: this.#gen(dropKey(machine, threadId)) };
+    const scope = recordScope(threadId);
+    return { all: this.#gen(allKey()), purge: this.#gen(purgeKey(machine)), url: this.#gen(urlKey(address)), scope: scope ? this.#gen(scope) : 0, drop: this.#gen(dropKey(machine, threadId)) };
   }
   async machine(machine: string) { return this.keys.get(machine); }
   async machines() { return [...this.keys.values()]; }
   async mark(machine: string, threadId: string, address: string | null) { return { ...this.#now(machine, threadId, address), address, keyId: this.keys.get(machine)?.id ?? null }; }
-  async addMachine(entry: SnapshotMachine, mark: SnapshotMark) {
-    if (!unchanged(mark, { ...this.#now(entry.machine, '', mark.address), drop: mark.drop })) return undefined;
+  async addMachine(entry: SnapshotMachine, mark: SnapshotMark, threadId: string) {
+    if (!unchanged(mark, this.#now(entry.machine, threadId, mark.address))) return undefined;
     const held = this.keys.get(entry.machine);
     if (held) return held;
     this.keys.set(entry.machine, entry);
     return entry;
   }
-  async noteUrl(machine: string, url: string) {
-    const entry = this.keys.get(machine);
-    if (entry && !entry.urls.includes(url)) this.keys.set(machine, { ...entry, urls: [...entry.urls, url] });
-  }
   async metas() { return [...this.meta.values()]; }
   async data(machine: string, threadId: string) { return this.records.get(recordKey(machine, threadId)); }
   async put(meta: SnapshotMeta, data: SnapshotData, mark: SnapshotMark, keyId: string) {
-    if (!unchanged(mark, this.#now(meta.machine, meta.threadId, mark.address)) || this.keys.get(meta.machine)?.id !== keyId) return false;
+    const entry = this.keys.get(meta.machine);
+    if (!unchanged(mark, this.#now(meta.machine, meta.threadId, mark.address)) || !entry || entry.id !== keyId) return false;
+    const aliased = withAddress(entry, mark.address);
+    if (aliased) this.keys.set(meta.machine, aliased);
     const key = recordKey(meta.machine, meta.threadId);
     this.meta.set(key, meta);
     this.records.set(key, data);
@@ -168,6 +220,16 @@ export class MemorySnapshotDb implements SnapshotDb {
     const machines = [...this.keys.values()].filter(entry => entry.urls.includes(url)).map(entry => entry.machine);
     for (const machine of machines) this.#deleteMachine(machine);
     return machines;
+  }
+  async deleteScope(scope: string) {
+    this.#bump(scopeKey(encodeURIComponent(scope)));
+    for (const { machine, threadId } of revokedRows(this.meta.values(), scope)) {
+      // Old unscoped records do not see the credential's generation move.
+      this.#bump(dropKey(machine, threadId));
+      const key = recordKey(machine, threadId);
+      this.meta.delete(key);
+      this.records.delete(key);
+    }
   }
   async clear() {
     this.#bump(allKey());
@@ -256,10 +318,11 @@ export class IndexedSnapshotDb implements SnapshotDb {
   /** The generations as stored now, read inside `t`. */
   #now(t: IDBTransaction, machine: string, threadId: string, address: string | null, then: (now: Generations, entry: SnapshotMachine | undefined) => void): void {
     const generations = t.objectStore('generations');
+    const scope = recordScope(threadId);
     const asks = [allKey(), purgeKey(machine), urlKey(address), dropKey(machine, threadId)].map(key => () => generations.get(key));
-    readAll([...asks, () => t.objectStore('machines').get(machine)], ([all, purge, url, drop, entry]) => {
+    readAll([...asks, () => t.objectStore('machines').get(machine), ...(scope ? [() => generations.get(scope)] : [])], ([all, purge, url, drop, entry, scoped]) => {
       const count = (value: unknown) => (value as number | undefined) ?? 0;
-      then({ all: count(all), purge: count(purge), url: count(url), drop: count(drop) }, entry as SnapshotMachine | undefined);
+      then({ all: count(all), purge: count(purge), url: count(url), scope: count(scoped), drop: count(drop) }, entry as SnapshotMachine | undefined);
     });
   }
 
@@ -285,10 +348,10 @@ export class IndexedSnapshotDb implements SnapshotDb {
       this.#now(t, machine, threadId, address, (now, entry) => answer({ ...now, address, keyId: entry?.id ?? null }));
     }, UNREADABLE);
   }
-  addMachine(entry: SnapshotMachine, mark: SnapshotMark) {
+  addMachine(entry: SnapshotMachine, mark: SnapshotMark, threadId: string) {
     return this.#write<SnapshotMachine | undefined>(['machines', 'generations'], 'readwrite', (t, answer) => {
-      this.#now(t, entry.machine, '', mark.address, (now, held) => {
-        if (!unchanged(mark, { ...now, drop: mark.drop })) return;
+      this.#now(t, entry.machine, threadId, mark.address, (now, held) => {
+        if (!unchanged(mark, now)) return;
         if (held) { answer(held); return; }
         // add, never put: should another window's key be there by now, nothing is replaced and the stored one is the answer.
         const adding = t.objectStore('machines').add(entry);
@@ -302,23 +365,15 @@ export class IndexedSnapshotDb implements SnapshotDb {
       });
     }, undefined);
   }
-  noteUrl(machine: string, url: string) {
-    return this.#write<void>(['machines'], 'readwrite', t => {
-      const store = t.objectStore('machines');
-      const reading = store.get(machine) as IDBRequest<SnapshotMachine | undefined>;
-      reading.onsuccess = () => {
-        const entry = reading.result;
-        if (entry && !entry.urls.includes(url)) store.put({ ...entry, urls: [...entry.urls, url] });
-      };
-    }, undefined);
-  }
   metas() { return this.#read<SnapshotMeta[]>('meta', store => store.getAll()); }
   data(machine: string, threadId: string) { return this.#read<SnapshotData | undefined>('data', store => store.get([machine, threadId])); }
   put(meta: SnapshotMeta, data: SnapshotData, mark: SnapshotMark, keyId: string) {
     // One transaction over the generations, the key and the record: no other window's purge, drop or new key comes between the check and the write.
     return this.#write<boolean>(STORES, 'readwrite', (t, answer) => {
       this.#now(t, meta.machine, meta.threadId, mark.address, (now, entry) => {
-        if (!unchanged(mark, now) || entry?.id !== keyId) return;
+        if (!unchanged(mark, now) || !entry || entry.id !== keyId) return;
+        const aliased = withAddress(entry, mark.address);
+        if (aliased) t.objectStore('machines').put(aliased);
         t.objectStore('meta').put(meta);
         t.objectStore('data').put(data, [meta.machine, meta.threadId]);
         answer(true);
@@ -352,6 +407,22 @@ export class IndexedSnapshotDb implements SnapshotDb {
       };
     }, []);
   }
+  deleteScope(scope: string) {
+    return this.#write<void>(STORES, 'readwrite', t => {
+      this.#bump(t, scopeKey(encodeURIComponent(scope)));
+      const meta = t.objectStore('meta');
+      const reading = meta.getAll() as IDBRequest<SnapshotMeta[]>;
+      reading.onsuccess = () => {
+        const data = t.objectStore('data');
+        for (const { machine, threadId } of revokedRows(reading.result, scope)) {
+          this.#bump(t, dropKey(machine, threadId));
+          const key = [machine, threadId];
+          meta.delete(key);
+          data.delete(key);
+        }
+      };
+    }, undefined);
+  }
   clear() {
     return this.#write<void>(STORES, 'readwrite', t => {
       this.#bump(t, allKey());
@@ -361,9 +432,9 @@ export class IndexedSnapshotDb implements SnapshotDb {
   }
 }
 
-/** Why a thread is never written: incognito, or its page holds a secret card. */
-function snapshotAllowed(thread: Pick<Thread, 'incognito' | 'messages'>): boolean {
-  if (thread.incognito) return false;
+/** Why a thread is never written: incognito or below an incognito conversation, or its page holds a secret card. */
+function snapshotAllowed(thread: Pick<Thread, 'incognito' | 'incognitoParent' | 'messages'>): boolean {
+  if (thread.incognito || thread.incognitoParent) return false;
   return !thread.messages.some(message => message.parts.some(part => part.type === 'secret_request'));
 }
 
@@ -382,10 +453,10 @@ export interface SnapshotOptions {
 }
 
 /** What a purge tells the other windows. */
-export interface PurgeNotice { machines: string[]; urls: string[]; all: boolean }
+export interface PurgeNotice { machines: string[]; urls: string[]; all: boolean; scope?: string }
 
-/** A key this page holds, and the addresses it knows the machine's entry has. */
-interface HeldKey { id: string; key: CryptoKey; urls: Set<string> }
+/** A key this page holds. */
+interface HeldKey { id: string; key: CryptoKey }
 
 const CHANNEL = 'boite-thread-snapshots-v1';
 
@@ -416,7 +487,7 @@ export class ThreadSnapshots {
       const notice = event.data;
       if (!notice || typeof notice !== 'object') return;
       const strings = (list: unknown) => Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string') : [];
-      this.#purged({ machines: strings(notice.machines), urls: strings(notice.urls), all: notice.all === true });
+      this.#purged({ machines: strings(notice.machines), urls: strings(notice.urls), all: notice.all === true, scope: typeof notice.scope === 'string' ? notice.scope : undefined });
     });
   }
 
@@ -433,11 +504,22 @@ export class ThreadSnapshots {
   #purged(notice: PurgeNotice): void {
     if (notice.all) { this.#keys.clear(); this.#known?.clear(); }
     for (const machine of notice.machines) { this.#keys.delete(machine); this.#known?.delete(machine); }
+    if (notice.scope !== undefined && this.#known) {
+      for (const ids of this.#known.values()) for (const id of ids) if (inScope(id, notice.scope)) ids.delete(id);
+    }
     for (const listener of [...this.#listeners]) listener(notice);
   }
 
-  #told(notice: PurgeNotice): void {
+  /**
+   * This window hears of a purge at once, before the deletion: what it shows goes now. The other windows hear once
+   * `deletion` committed, so one still working out what it reads finds the records gone or hears after it read them.
+   */
+  #told(notice: PurgeNotice, deletion: () => Promise<unknown>): Promise<void> {
     this.#purged(notice);
+    return this.#serial(deletion).then(() => this.#announce(notice)).catch(() => undefined);
+  }
+
+  #announce(notice: PurgeNotice): void {
     try { this.#channel?.postMessage(notice); } catch { /* A closed channel: the generations still hold. */ }
   }
 
@@ -499,11 +581,11 @@ export class ThreadSnapshots {
   /**
    * The machine's key: the one `mark` names, or for a write whose machine had
    * none, the one stored since or one made now, non-extractable, unless a
-   * purge came since. Without a
+   * purge, or a revocation or drop of the record the mark was read for, came since. Without a
    * mark (a read), whichever is held, or with `stored` the one read from the
-   * database again. `url` is where this device reaches it.
+   * database again. The address a write reaches it at is recorded by the write itself (`put`).
    */
-  async #key(machine: string, url: string | null, mark: SnapshotMark | null, stored = false): Promise<HeldKey | undefined> {
+  async #key(machine: string, threadId: string, mark: SnapshotMark | null, stored = false): Promise<HeldKey | undefined> {
     const cached = stored ? undefined : await this.#keys.get(machine)?.catch(() => undefined);
     let held = cached && (!mark || cached.id === mark.keyId) ? cached : undefined;
     if (!held) {
@@ -513,16 +595,15 @@ export class ThreadSnapshots {
       if (!entry && mark?.keyId === null) {
         const key = await this.#subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
         // Another window may make this machine's first key at the same time: the one stored first is everyone's.
-        // Made for the mark's address: a purge of that address since keeps it out, before any key maps the address to the machine.
-        const made = { machine, id: crypto.randomUUID(), key, urls: mark.address === null ? [] : [mark.address] };
+        // With no address yet: the mark's goes on with the first record put (`put`), so a write that never lands maps none.
+        const made = { machine, id: crypto.randomUUID(), key, urls: [] };
         // Should the add fail, another window's key being stored first, the stored one is read back: the commit still checks the mark.
-        kept = await this.#db.addMachine(made, mark).catch(() => this.#db.machine(machine));
+        kept = await this.#db.addMachine(made, mark, threadId).catch(() => this.#db.machine(machine));
       }
       if (!kept) return undefined;
-      held = { id: kept.id, key: kept.key, urls: new Set(kept.urls) };
+      held = { id: kept.id, key: kept.key };
       this.#keys.set(machine, Promise.resolve(held));
     }
-    if (url !== null && !held.urls.has(url)) { await this.#db.noteUrl(machine, url); held.urls.add(url); }
     return held;
   }
 
@@ -535,22 +616,30 @@ export class ThreadSnapshots {
    * thread since, or another key, keeps it out.
    */
   write(machine: string, url: string | null, thread: Thread, after: MessageId | null, mark: Promise<SnapshotMark> = this.mark(machine, thread.id, url)): Promise<boolean> {
-    return this.#write(machine, url, thread.id, mark, () => snapshotAllowed(thread) ? bytes(JSON.stringify({ thread, after })) : null, () => true);
+    return this.#write(machine, thread.id, mark, () => snapshotAllowed(thread) ? bytes(JSON.stringify({ thread, after })) : null, () => true);
   }
 
-  /** A page prepared in idle slices uses the same encrypted record and generation checks. */
-  writePrepared(machine: string, url: string | null, threadId: string, mark: Promise<SnapshotMark>, plain: Uint8Array<ArrayBuffer> | null, current: () => boolean): Promise<boolean> {
-    return this.#write(machine, url, threadId, mark, () => plain, current);
+  /** A page prepared in idle slices uses the same encrypted record and generation checks. The mark carries the address. */
+  writePrepared(machine: string, threadId: string, mark: Promise<SnapshotMark>, plain: Uint8Array<ArrayBuffer> | null, current: () => boolean): Promise<boolean> {
+    return this.#write(machine, threadId, mark, () => plain, current);
   }
 
-  #write(machine: string, url: string | null, threadId: string, mark: Promise<SnapshotMark>, prepare: () => Uint8Array<ArrayBuffer> | null, current: () => boolean): Promise<boolean> {
+  markList(machine: string, scope: string, url: string): Promise<SnapshotMark> {
+    return this.mark(machine, listKey(scope), url);
+  }
+
+  writeList(machine: string, scope: string, mark: Promise<SnapshotMark>, list: StartupList, current: () => boolean): Promise<boolean> {
+    return this.#write(machine, listKey(scope), mark, () => bytes(JSON.stringify(list)), current, STARTUP_LIST_BYTES);
+  }
+
+  #write(machine: string, threadId: string, mark: Promise<SnapshotMark>, prepare: () => Uint8Array<ArrayBuffer> | null, current: () => boolean, maxBytes = SNAPSHOT_BYTES): Promise<boolean> {
     return this.#serial(async () => {
       try {
         const marked = await mark;
         if (!current()) return false;
         const plain = prepare();
-        if (!plain || plain.byteLength > SNAPSHOT_BYTES) { await this.#drop(machine, threadId, marked); return false; }
-        const held = await this.#key(machine, url, marked);
+        if (!plain || plain.byteLength > maxBytes) { await this.#drop(machine, threadId, marked); return false; }
+        const held = await this.#key(machine, threadId, marked);
         if (!held || !current()) return false;
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const data = await this.#subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(recordKey(machine, threadId)) }, held.key, plain);
@@ -571,15 +660,16 @@ export class ThreadSnapshots {
   }
 
   async #evict(machine: string, newest: string): Promise<void> {
-    const metas = (await this.#db.metas()).sort((a, b) => a.openedAt - b.openedAt);
+    const list = newest.startsWith(LIST_PREFIX);
+    const metas = (await this.#db.metas()).filter(meta => isList(meta) === list).sort((a, b) => a.openedAt - b.openedAt);
     const gone = new Set<SnapshotMeta>();
     const mine = metas.filter(meta => meta.machine === machine);
     // Never the record just written, even should a clock stepped back date it before the others.
     const older = mine.filter(meta => meta.threadId !== newest);
-    for (const meta of older.slice(0, Math.max(0, mine.length - SNAPSHOT_THREADS))) gone.add(meta);
+    if (!list) for (const meta of older.slice(0, Math.max(0, mine.length - SNAPSHOT_THREADS))) gone.add(meta);
     let total = metas.reduce((sum, meta) => sum + (gone.has(meta) ? 0 : meta.bytes), 0);
     for (const meta of metas) {
-      if (total <= SNAPSHOT_TOTAL) break;
+      if (total <= (list ? STARTUP_LIST_TOTAL : SNAPSHOT_TOTAL)) break;
       if (gone.has(meta) || (meta.machine === machine && meta.threadId === newest)) continue;
       gone.add(meta);
       total -= meta.bytes;
@@ -596,30 +686,57 @@ export class ThreadSnapshots {
    * parse with the key held here is tried once more with the key stored now,
    * which another window may have made since; failing again, it is dropped.
    */
-  async read(machine: string, threadId: string): Promise<ThreadSnapshot | undefined> {
+  read(machine: string, threadId: string, scope?: string): Promise<ThreadSnapshot | undefined> {
+    const key = transcriptKey(threadId, scope);
+    // A page an earlier build kept of an incognito conversation, or of one below it, is not shown: it is dropped.
+    return this.#read<ThreadSnapshot>(machine, key, parsed =>
+      parsed?.thread?.id === threadId && Array.isArray(parsed.thread.messages) && !parsed.thread.incognito && !parsed.thread.incognitoParent);
+  }
+
+  /** The authenticated endpoint can locate its record before hello reports a core id. */
+  async readList(scope: string, expectedCore?: string): Promise<{ machine: string; list: StartupList } | undefined> {
     try {
-      await this.#loadIndex();
-      if (!this.mayHold(machine, threadId)) return undefined;
+      const key = listKey(scope);
+      const metas = (await this.#db.metas()).filter(meta => meta.threadId === key && (expectedCore === undefined || meta.machine === expectedCore));
+      // If the same address and credential ever named two cores, wait for hello.
+      if (metas.length !== 1) return undefined;
+      const machine = metas[0]!.machine;
+      const list = await this.#read<StartupList>(machine, key, parsed =>
+        (parsed?.principal === 'owner' || parsed?.principal === 'session') &&
+        Array.isArray(parsed.projects) && Array.isArray(parsed.threads) && Array.isArray(parsed.collapsed) &&
+        (parsed.open === null || typeof parsed.open === 'string'));
+      return list && { machine, list };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async #read<T>(machine: string, threadId: string, valid: (parsed: T) => boolean): Promise<T | undefined> {
+    try {
+      const mark = await this.#db.mark(machine, threadId, null);
+      if (!mark.keyId) return undefined;
       const record = await this.#db.data(machine, threadId);
       if (!record) { this.#noteIndex(machine, threadId, false); return undefined; }
-      const open = async (key: CryptoKey): Promise<ThreadSnapshot | undefined> => {
+      const open = async (key: CryptoKey): Promise<T | undefined> => {
         try {
           const plain = await this.#subtle.decrypt({ name: 'AES-GCM', iv: record.iv as Uint8Array<ArrayBuffer>, additionalData: bytes(recordKey(machine, threadId)) }, key, record.data);
-          const parsed = JSON.parse(decoder.decode(plain)) as ThreadSnapshot;
-          return parsed?.thread?.id === threadId && Array.isArray(parsed.thread.messages) ? parsed : undefined;
+          const parsed = JSON.parse(decoder.decode(plain)) as T;
+          return valid(parsed) ? parsed : undefined;
         } catch {
           return undefined;
         }
       };
-      const held = await this.#key(machine, null, null);
+      const held = await this.#key(machine, threadId, null);
       let parsed = held && await open(held.key);
       if (!parsed) {
         // The key held here may be stale: another window may have purged the machine and written under a new one.
         this.#keys.delete(machine);
-        const stored = await this.#key(machine, null, null, true);
+        const stored = await this.#key(machine, threadId, null, true);
         if (stored && stored.id !== held?.id) parsed = await open(stored.key);
       }
-      if (!parsed) await this.drop(machine, threadId);
+      const now = await this.#db.mark(machine, threadId, null);
+      if (!unchanged(mark, now) || mark.keyId !== now.keyId) return undefined;
+      if (!parsed) await this.#serial(() => this.#drop(machine, threadId, mark));
       return parsed;
     } catch {
       return undefined;
@@ -635,24 +752,38 @@ export class ThreadSnapshots {
     return this.#serial(() => this.#drop(machine, threadId)).catch(() => undefined);
   }
 
-  /** Forgets a machine: its key and every record of it. */
-  purgeMachine(machine: string): Promise<void> {
-    this.#told({ machines: [machine], urls: [], all: false });
-    return this.#serial(() => this.#db.deleteMachine(machine)).catch(() => undefined);
+  /** The single machine this credential cached, at whatever address. */
+  async machineForScope(scope: string): Promise<string | undefined> {
+    try {
+      const machines = new Set((await this.#db.metas()).filter(meta => inScope(meta.threadId, scope)).map(meta => meta.machine));
+      return machines.size === 1 ? [...machines][0] : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
-  /** Forgets every machine this device reached at `url`. */
+  /** Forgets a machine: its key and every record of it. */
+  purgeMachine(machine: string): Promise<void> {
+    return this.#told({ machines: [machine], urls: [], all: false }, () => this.#db.deleteMachine(machine));
+  }
+
+  /** Forgets every machine this device reached at `url`: which ones, this window learns with the others, once they are gone. */
   purgeUrl(url: string): Promise<void> {
-    return this.#serial(async () => {
-      const machines = await this.#db.deleteUrl(url);
-      this.#told({ machines, urls: [url], all: false });
-    }).catch(() => undefined);
+    const notice: PurgeNotice = { machines: [], urls: [url], all: false };
+    return this.#told(notice, async () => {
+      notice.machines = await this.#db.deleteUrl(url);
+      if (notice.machines.length) this.#purged({ ...notice, urls: [] });
+    });
+  }
+
+  /** A rejected credential cannot evict other credentials of the same machine. */
+  purgeScope(scope: string): Promise<void> {
+    return this.#told({ machines: [], urls: [], all: false, scope }, () => this.#db.deleteScope(scope));
   }
 
   /** Forgets everything on this device. */
   purgeAll(): Promise<void> {
-    this.#told({ machines: [], urls: [], all: true });
-    return this.#serial(() => this.#db.clear()).catch(() => undefined);
+    return this.#told({ machines: [], urls: [], all: true }, () => this.#db.clear());
   }
 }
 

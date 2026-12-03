@@ -257,6 +257,126 @@ test('partial resume keeps failed admissions and reuses a durably accepted queue
   } finally { await first?.close(); await next?.stop(); await h.stop().catch(() => undefined); }
 });
 
+// Before, `turns.stop` matched a top-level continuation whose dispatch failed by its ID but neither marked nor settled it, and the next core ran it.
+test('the owner stops a top-level restart continuation whose dispatch failed by its exact ID, and the next core does not run it', async () => {
+  const { h, turns } = await stoppedHandoff();
+  const threadId = turns[0]!.threadId;
+  const first = new Core({ dataDir: h.dataDir, token: h.token });
+  let server: RunningServer | undefined;
+  let next: Next | undefined;
+  const enqueue = first.scheduler.enqueue.bind(first.scheduler);
+  const interrupted = spyOn(first.scheduler, 'enqueue').mockImplementation((turn, accountId) => {
+    if (turn.threadId === threadId) throw new Error('synthetic crash after durable admission');
+    enqueue(turn, accountId);
+  });
+  try {
+    first.threads.handoff.resume();
+    const admitted = first.journal.listTurns(threadId)[1]!.id;
+    expect(first.scheduler.stopTarget(threadId)).toBeUndefined();
+    const finished: string[] = [];
+    first.bus.onAny((name, payload) => { if (name === 'turn.finished' && (payload as Turn).threadId === threadId) finished.push((payload as Turn).id); });
+    server = startServer({ core: first, host: '127.0.0.1', port: 0 });
+    const client = await connect(server.url, h.token);
+    const stale = await client.call('turns.stop', { threadId, expectedTurnId: turns[0]!.id });
+    const staleStatus = first.journal.getTurn(admitted)?.status;
+    const stopped = await client.call('turns.stop', { threadId, expectedTurnId: admitted });
+    const settled = { status: first.journal.getTurn(admitted)?.status, finished: [...finished] };
+    interrupted.mockRestore();
+    client.close();
+    await first.threads.handoff.begin(0);
+    await server.stop();
+    server = undefined;
+    await first.close();
+    next = startNext(h);
+    await Bun.sleep(300);
+    expect({ stale, staleStatus, stopped, settled, turns: next.core.journal.listTurns(threadId).map(turn => turn.status), resumed: next.core.threads.handoff.resume() })
+      .toEqual({ stale: { stopped: false }, staleStatus: 'queued', stopped: { stopped: true }, settled: { status: 'stopped', finished: [admitted] }, turns: ['stopped', 'stopped'], resumed: 0 });
+  } finally { interrupted.mockRestore(); await server?.stop(); if (!first.journal.isClosed()) await first.close(); await next?.stop(); await h.stop().catch(() => undefined); }
+});
+
+// Before, a Stop whose handoff clearing failed left the continuation it named unmarked in the queue, which then ran it.
+test('a Stop naming a queued restart continuation holds when clearing the handoff fails', async () => {
+  const { h, turns } = await stoppedHandoff();
+  const threadId = turns[0]!.threadId;
+  const first = new Core({ dataDir: h.dataDir, token: h.token });
+  let server: RunningServer | undefined;
+  const blocksAccount = first.plugins.blocksAccount;
+  first.plugins.blocksAccount = () => true;
+  const clear = first.journal.deleteSetting.bind(first.journal);
+  try {
+    expect(first.threads.handoff.resume()).toBe(1);
+    const admitted = first.journal.listTurns(threadId)[1]!.id;
+    expect(first.scheduler.stopTarget(threadId)).toBe(admitted);
+    server = startServer({ core: first, host: '127.0.0.1', port: 0 });
+    const client = await connect(server.url, h.token);
+    const stale = await client.call('turns.stop', { threadId, expectedTurnId: turns[0]!.id });
+    first.journal.deleteSetting = ((key: string) => {
+      if (key === 'restart-handoff') throw new Error('injected handoff clearing failure');
+      return clear(key);
+    }) as typeof first.journal.deleteSetting;
+    const failure = await client.call('turns.stop', { threadId, expectedTurnId: admitted }).then(() => 'stopped', () => 'failed');
+    first.journal.deleteSetting = clear;
+    const marker = first.journal.stopRequested(admitted);
+    first.plugins.blocksAccount = blocksAccount;
+    first.scheduler.onSettingsChanged();
+    await waitFor(() => first.journal.getTurn(admitted)?.status !== 'queued', 3_000).catch(() => undefined);
+    await Bun.sleep(100);
+    expect({ stale, failure, marker, status: first.journal.getTurn(admitted)?.status, turns: first.journal.listTurns(threadId).length })
+      .toEqual({ stale: { stopped: false }, failure: 'failed', marker: true, status: 'stopped', turns: 2 });
+    client.close();
+  } finally { first.journal.deleteSetting = clear; await server?.stop(); if (!first.journal.isClosed()) await first.close(); await h.stop().catch(() => undefined); }
+});
+
+// Before, a Stop of a conversation whose cut waited for its quota read recorded nothing when clearing the handoff failed: the next core admitted it.
+test('a Stop of a conversation whose quota continuation waits for its room read holds through a failed clearing and a restart', async () => {
+  const { h, turns } = await stoppedHandoff();
+  const cut = turns[0]!;
+  const threadId = cut.threadId;
+  // A cut usage limit resume, on a selection other than the one it ran: its room is read before it goes.
+  const opened = new Core({ dataDir: h.dataDir, token: h.token });
+  opened.journal.putTurn({ ...cut, status: 'stopped', execution: { ...cut.execution!, operation: 'resume', quotaResume: true, accountId: 'acct_before_switch' } });
+  await opened.close();
+  const first = new Core({ dataDir: h.dataDir, token: h.token });
+  const read = Promise.withResolvers<{ model?: string } | null>();
+  const reads = spyOn(first.threads.limitResumes, 'roomOn').mockImplementation(() => read.promise);
+  let server: RunningServer | undefined;
+  let next: Next | undefined;
+  const clear = first.journal.deleteSetting.bind(first.journal);
+  try {
+    expect(first.threads.handoff.resume()).toBe(0);
+    expect(reads).toHaveBeenCalledTimes(1);
+    server = startServer({ core: first, host: '127.0.0.1', port: 0 });
+    const client = await connect(server.url, h.token);
+    const stale = await client.call('turns.stop', { threadId, expectedTurnId: cut.id });
+    first.journal.deleteSetting = ((key: string) => {
+      if (key === 'restart-handoff') throw new Error('injected handoff clearing failure');
+      return clear(key);
+    }) as typeof first.journal.deleteSetting;
+    const failure = await client.call('turns.stop', { threadId }).then(() => 'stopped', () => 'failed');
+    first.journal.deleteSetting = clear;
+    read.resolve({});
+    await Bun.sleep(100);
+    client.close();
+    await server.stop();
+    server = undefined;
+    await first.close();
+    next = startNext(h, core => { spyOn(core.threads.limitResumes, 'roomOn').mockResolvedValue({}); });
+    await Bun.sleep(300);
+    const decided = () => ({ marker: next!.core.journal.stopRequested(cut.id), receipt: next!.core.journal.turnRequest(threadId, `restart_${cut.id}`) !== null, turns: next!.core.journal.listTurns(threadId).length });
+    expect({ stale, failure, ...decided() }).toEqual({ stale: { stopped: false }, failure: 'failed', marker: true, receipt: false, turns: 1 });
+    // The decision is on the cut turn, which settled long ago: a later restart, with a record a failure might still leave, continues nothing either.
+    // Closed without `stop()`, which removes the data directory.
+    await next.server.stop();
+    await next.core.close();
+    const left = new Core({ dataDir: h.dataDir, token: h.token });
+    left.journal.setSetting('restart-handoff', { at: Date.now(), turns: [{ turnId: cut.id, threadId, was: 'running' }] });
+    await left.close();
+    next = startNext(h, core => { spyOn(core.threads.limitResumes, 'roomOn').mockResolvedValue({}); });
+    await Bun.sleep(300);
+    expect(decided()).toEqual({ marker: true, receipt: false, turns: 1 });
+  } finally { first.journal.deleteSetting = clear; read.resolve(null); await server?.stop(); if (!first.journal.isClosed()) await first.close(); await next?.stop(); await h.stop().catch(() => undefined); }
+});
+
 test('a failed continuation remains pending while an already started entry is consumed once', async () => {
   const { h, turns } = await stoppedHandoff(2);
   const first = new Core({ dataDir: h.dataDir, token: h.token });
