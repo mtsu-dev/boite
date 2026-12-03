@@ -75,11 +75,13 @@ export * from './mcp-input';
 export * from './plugin-source';
 export * from './projects';
 export * from './threads';
+export * from './rewind';
 export * from './owner-thread';
 export * from './agent-tasks';
 export * from './prompt-suggestions';
 export * from './usage';
 export * from './turns';
+export * from './limit-quota';
 export * from './messages';
 export * from './message-search';
 export * from './permissions';
@@ -242,7 +244,7 @@ export interface RpcEvents extends
 
 export type RpcEventName = keyof RpcEvents;
 
-export { attachmentError, answerAttachmentError, decodedBytes } from './attachment-validation.ts';
+export { attachmentError, answerAttachmentError, decodedBytes, imageAttachmentBlocker } from './attachment-validation.ts';
 export { AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, DEFAULT_AUTO_COMPACT, AUTO_GOAL_MIN_CHARS, CACHE_KEEPALIVE_HOURS, MODEL_FAVORITES_MAX, checkSettingsPatch, compareModelFavorites, keepLaterFavorites, type AutoCompact, type AutoCompactMoment, type CacheKeepalive } from './settings-validation.ts';
 export { checkRpcParams } from './rpc-params.ts';
 export { defaultTitleModel } from './title-models.ts';
@@ -274,7 +276,7 @@ export {
   BOT_CARD_NOTE, checkAgentCreate,
   type AgentCreateApproveParams, type AgentCreateAsked, type AgentCreateContext, type AgentCreated, type AgentCreateParams, type AgentCreateResult, type AgentCreation,
 } from './agent-create.ts';
-export { SPEECH_CATALOGUE, SPEECH_CUSTOM_ID, SPEECH_DEFAULT_MODEL, isSpeechModelId, speechUrlProblem, type SpeechCatalogueModel } from './speech-models.ts';
+export { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_CATALOGUE, SPEECH_COHERE_MIN_MEMORY, SPEECH_CUSTOM_ID, isSpeechModelId, speechDefaultModel, speechUrlProblem, type SpeechBackend, type SpeechCatalogueModel, type SpeechModelTier } from './speech-models.ts';
 
 export { sideQuestionSnapshot } from './side-question-snapshot.ts';
 export { acpSteeringKind, deriveThreadCapabilities, providerSupportsSteering, type ThreadCapabilitySnapshot } from './thread-capabilities.ts';

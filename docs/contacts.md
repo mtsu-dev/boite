@@ -119,6 +119,16 @@ owner must Accept. Manage then has three tabs:
 Lending a machine needs protected execution on the host, which exists on
 Linux and Windows. macOS refuses it.
 
+## When a contact's Boite moves
+
+When the owner who invited you renames their machine or moves Boite to
+another one, your Boite follows it by itself while the two are connected. If
+the contact already shows Offline for good, ask its owner for the new address
+of their Boite, such as `http://their-machine.their-tailnet.ts.net:3773`. On
+the contact's page, under This contact, press the pencil beside Address,
+enter it and press Enter: your Boite connects there at once, and trust,
+shared projects and requests stay. Only the side that joined has an Address.
+
 ## Remove a contact
 
 Remove, on the contact's page, closes every shared project, rejects letters

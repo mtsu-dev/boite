@@ -5,10 +5,11 @@
  * stored ones at every start, so a new version's text reaches a bot made by
  * an older one. The owner keeps its name, robot, route and pause; a save that
  * touches the rest is refused (`AgentStore.saveProfile`), and the only way back
- * is `agents.builtin.reset`.
+ * is `agents.builtin.reset`. Only a copy the group does not use is archived
+ * (`archive`): the group's live one is reset, never put away.
  */
 import { join } from 'node:path';
-import { AGENT_BUILTINS, type Account, type AgentBuiltin, type AgentProfile, type AgentSelection, type AgentSession, type RpcParams } from '@boite/contracts';
+import { AGENT_BUILTINS, builtinSettingRefusal, type Account, type AgentBuiltin, type AgentProfile, type AgentSave, type AgentSelection, type AgentSession, type RpcParams } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { assertContacts } from '../contacts/switch.ts';
 import { refused } from '../errors.ts';
@@ -131,7 +132,13 @@ export class BuiltinBots {
     const name = params.name === undefined ? undefined : text(params.name, 'name', 100);
     if (params.selection !== undefined) object(params.selection, 'selection');
     // Only a new bot takes this route, chosen once so the save runs on the account the read listed; one made before keeps its own.
-    if (this.#store.records.list('profile').some(agent => agent.builtin === kind)) return this.#ensure(kind, name, null);
+    const made = this.#store.records.list('profile').filter(agent => agent.builtin === kind);
+    // This machine's copy was put away while another member runs the group's: it stays away.
+    if (kind === 'contacts' && made.length > 0 && this.live(kind) === null && this.#core.group.roster !== null) {
+      const elsewhere = await this.#core.contacts.groupLink.botElsewhere();
+      if (elsewhere !== null) throw refused(`agents.builtin.ensure: ${elsewhere} runs the group's Contacts mochi; the copy here stays archived`, { field: 'kind', expected: `a machine of the group with no Contacts mochi elsewhere` });
+    }
+    if (made.length > 0) return this.#ensure(kind, name, null);
     const selection = params.selection ?? this.#defaultSelection(kind);
     await this.#readModels(selection);
     return this.#ensure(kind, name, selection);
@@ -140,8 +147,9 @@ export class BuiltinBots {
   /** `selection` is the new bot's route, null when one existed before the wait for its models. */
   #ensure(kind: AgentBuiltin, name: string | undefined, selection: AgentSelection | null): AgentProfile {
     if (kind === 'contacts') assertContacts(this.#core);
-    const existing = this.#store.records.list('profile').find(agent => agent.builtin === kind);
-    if (existing !== undefined) {
+    // The live one first: a copy archived beside it (a spare put away, one moved in) never comes back over it.
+    const existing = this.live(kind) ?? this.#store.records.list('profile').find(agent => agent.builtin === kind);
+    if (existing !== undefined && existing !== null) {
       if (existing.status !== 'archived') {
         this.#store.open(existing.id);
         return existing;
@@ -153,6 +161,28 @@ export class BuiltinBots {
     return this.#store.saveProfile({
       value: { name: name ?? shipped.name, domain: shipped.domain, instructions: shipped.instructions, avatar: shipped.avatar, status: 'active', projectIds: [], selection: selection ?? this.#defaultSelection(kind) },
     }, kind);
+  }
+
+  /** Whether this save puts away a live built-in bot, which only `archive` does. */
+  archiving(params: AgentSave<AgentProfile>): boolean {
+    if (typeof params?.id !== 'string' || params.value?.status !== 'archived') return false;
+    const agent = this.#store.records.find('profile', params.id);
+    return agent !== null && agent.builtin !== undefined && agent.status !== 'archived';
+  }
+
+  /**
+   * `agents.profile.save` archiving a built-in bot: only a copy that is not
+   * the group's live one. The Contacts bot's home refuses the group's own and
+   * first hands what this copy serves to the Mochis machine
+   * (`contacts/bot-home.ts`); the asks that waited for it go there after. The
+   * last one of a kind keeps Reset.
+   */
+  async archive(params: AgentSave<AgentProfile>, auto = false): Promise<AgentProfile> {
+    const agent = this.#store.records.get('profile', text(params.id, 'id', 160));
+    // Alone, a machine's built-in bot is its only one: reset, never put away.
+    if (agent.builtin !== 'contacts' || agent.status === 'archived' || this.#core.group.roster === null) throw refused(builtinSettingRefusal(agent, 'status', 'archived') ?? `agents.profile.save: ${agent.name} is no live built-in mochi`, { field: 'status', expected: ['active', 'paused'] });
+    // The write runs inside the bot's home's checks, so nothing changes between the last one and the save.
+    return this.#core.contacts.groupLink.retireBot(agent, auto, () => this.#store.saveProfile(params, undefined, { retire: true }));
   }
 
   /**

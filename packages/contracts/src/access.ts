@@ -151,6 +151,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'threads.get',
   'threads.search', // Read-only search of the owner's conversations for the desktop and phone palette.
   'threads.capabilities', // Read-only controls for the conversation already visible; never prepares or probes a runtime.
+  'drafts.images', // Whether a phone draft's images can go, read from files of a project the phone already drafts in; starts nothing.
   'threads.previewAccountSwitch', // A phone confirms model picks for its conversations, including account switches.
   'threads.stats', // Two counts over the conversation the phone already reads in full through threads.get pages.
   // A phone can manage continued prompts in the same thread it can already send to.
@@ -232,6 +233,9 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // LAN in clear. The list carries names and dates, never a value.
   'secrets.answer', 'secrets.list',
   'secrets.pending', // Restore open cards independently of history; metadata only, never values.
+  // What conversations hold (names, lifetimes, use counts) and revoking one: taking a key back
+  // from the phone only removes access, and the list carries no value.
+  'secrets.held', 'secrets.revoke',
   // A phone says its own language and experiments, so the agent reads the screen the user reads; nothing the core trusts.
   'client.preferences',
   // Read-only Changes and Files panels on the phone: the thread's own changes and files.
@@ -296,11 +300,11 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'thread.load',
   'thread.progress', // The active turn's progress already visible in thread.updated.
   'turn.started', 'turn.finished',
-  'turn.switched', // The divider of a turn the device already reads, with what its new session was handed.
+  'turn.switched', // An update to the divider of a turn the device already reads.
   'turn.toolCompleted',
   'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated',
   'permission.requested', 'permission.resolved', 'question.asked', 'question.answered',
-  'secret.requested', 'secret.resolved', // Names, reasons and refs, never a value.
+  'secret.requested', 'secret.resolved', 'secret.held', // Names, reasons, refs and lifetimes, never a value.
   'scheduler.updated', 'accounts.updated', 'accounts.removed',
   'quotas.updated', 'quotas.progress', 'subscriptionProxy.quotasUpdated', // What quotas.list and subscriptionProxy.quotas answer.
   'quotas.alerted', // One window of a row quotas.list already answers the device.
@@ -312,7 +316,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'group.presence', // Invalidation only, as group.updated: a device reads its own dates.
   'teams.changed', // A team's id and version only; the device reads it again with teams.list.
   'council.changed', // A council's ids and version only; the device reads it again with council.get.
-  'providers.updated', 'providers.installProgress', 'providers.probed',
+  'providers.updated', 'providers.installProgress', 'providers.probed', 'providers.catalogsDropped',
   'plugins.uiUpdated', // A digest only; the device reads the interfaces again with plugins.ui.
 ]);
 
@@ -462,11 +466,14 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   // watching, a screenshot already gives the agent the screen, and the device's clipboard can hold what that person copied.
   ['questions.ask','a question card on its own thread that it does not wait on; the answer comes back as a message'],
   ['questions.list', 'read pending question cards on its own thread without creating another card; answers remain the user\'s'],
-  // Ask returns a temporary ref; use consumes it once in its requesting turn (secrets/use.ts).
+  // Ask returns a ref that lives as long as the user chose on the card (once, the turn, an hour or
+  // the conversation); use spends a once ref only when the value reaches its recipient (secrets/store.ts).
   // List remains metadata-only compatibility for older clients and guides.
   ['secrets.ask', 'a masked card on its own thread asking the user for a key; it gets back a ref, never the value'],
-  ['secrets.use', 'consuming a temporary ref of its own running turn: written to an ignored file of its folder, or handed to one command whose output comes back masked'],
+  ['secrets.use', 'using a ref its own thread received, within the lifetime the user chose: written to an ignored file of its folder, or handed to one command whose output comes back masked'],
   ['secrets.list', 'compatibility metadata for its own thread, always an empty list with no values'],
+  ['secrets.held', 'the names, lifetimes and refs of the keys its own thread holds, so it finds a ref again; never a value'],
+  ['secrets.revoke', 'erasing a key its own thread holds once it no longer needs it; it only removes access'],
   ['agent.state', 'what the user sees in Boite, read-only: version, limits by account label, machines, failing updates, its Activity rows and the task manager; no token, key, address credential or full email'],
   ['agent.settings', 'the settings it may ask the user about, with their values and pages; credentials, accounts and browser profiles are not among them'],
   ['settings.request', 'a settings card on its own thread proposing a change or pointing at a page; only the owner applies it, through settings.set'],

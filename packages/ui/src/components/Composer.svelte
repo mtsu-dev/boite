@@ -8,17 +8,20 @@
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import { routeGone, saveDefaultRoute } from '../lib/agent-route';
   import { composerPlaceholder } from '../lib/composer-placeholder';
-  import { readyToSend, receiveDroppedFiles, takeFiles } from '../lib/composer-attachments';
+  import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles } from '../lib/composer-attachments';
   import { rewindComposerEdit } from '../lib/composer-edit';
   import { editWhole } from '../lib/reading-window';
   import { fitHeight, selfSizing } from '../lib/composer-size';
-  import { editComposerInput, removeImageReferences, sameSend, sendShape, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
+  import { bringsPictures, ResumedImages } from '../lib/resumed-images.svelte';
+  import { editComposerInput, imageRefusalOf, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
   import { checkpoint, editKind, recordEdit, resetHistory, settled } from '../lib/composer-history';
   import { boxSelection, closeDraftUndo, copySelection, offerDraftUndo, pasteImages, travel, type EditingHost } from '../lib/composer-editing';
   import { ComposerMentions } from '../lib/composer-mentions.svelte';
+  import { mentionDropTarget } from '../lib/composer-mention.svelte';
   import { isLoading, unresolvedAssetId } from '../lib/draft-attachments';
   import { focusInitial, focusWithin } from '../lib/focus';
   import { touchScreen } from '../lib/device';
+  import { machineAway } from '../lib/machine-away';
   import { noteTyping, pickOption, repliesOf, replyTarget, sendAnswer } from '../lib/question-reply.svelte';
   import { emptyBox, returnPrompt, sendNowAction, sentPrompts, type ComposerState, type SentPrompt } from '../lib/composer-queue';
   import { rankItems, type PaletteItem } from '../lib/palette';
@@ -64,10 +67,8 @@
   let previewReferences = $derived(composer?.previewReferences ?? []);
   let choice = $state<Choice | null>(null);
   let picking = $state(false);
-  /** Files still being read into this prompt: their tiles show, Send waits for them. */
-  let loadingFiles = $derived(attachments.some(isLoading));
   /** Send pressed while files were still being read: it goes once they are ready, unless the user types on. */
-  let sendWhenLoaded = $state.raw<{ store: Store; key: string; state: ComposerState; shape: SendShape; nextDraft: boolean } | null>(null);
+  let sendWhenLoaded = $state.raw<{ store: Store; key: string; state: ComposerState; shape: SendShape; nextDraft: boolean; to: string } | null>(null);
   let dictating = $state(false);
   let speechPreview = $state(''), speechStatus = $state(''), speechError = $state(false);
   let box = $state<HTMLTextAreaElement | undefined>(undefined);
@@ -138,14 +139,12 @@
       untrack(() => void store.probeModelEffort(id, accountId, model));
     }
   });
-  /**
-   * A thread whose machine dropped still takes prompts: they wait in its queue on the device and go out
-   * once the machine is back. The core starts a draft's conversation from its queue; an
-   * incognito draft is never kept on the device, so it waits for the machine.
-   */
+  // A thread whose machine dropped still takes prompts: they wait in its queue on the device and go out once the machine
+  // is back. The core starts a draft's conversation from its queue; an incognito draft is never kept, so it waits for it.
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
-  /** Out of reach past its first hello: the notice over the box says so once, with Reconnect. */
-  let away = $derived(offline && !!thread && (store.connection === 'closed' || store.booted));
+  let away = $derived(offline && !!thread && (machineAway(store) || store.offlineCopyNotice));
+  let copy = $derived(offline && store.offlineCopy || !!thread && store.fromCopy(thread.id)); // A saved copy shows, possibly stale, until the machine's page replaces it: nothing sends, not even queued.
+  let connecting = $derived(offline && store.startupListPainted && (thread ? !away : copy && !store.offlineCopyNotice));
   let machineLabel = $derived.by(() => { const found = workspace.machines.find((machine) => machine.store === store); return found ? machineName(found) : strings.machines.local; });
   /**
    * A question waiting for a written answer makes the box its free field: Send
@@ -153,15 +152,21 @@
    * (`lib/question-reply.svelte.ts`). Editing a sent message takes precedence.
    */
   let reply = $derived(replyTarget(store));
+  const resumed = new ResumedImages(() => store, () => thread, () => choice, () => Boolean(composer?.editing));
+  /** Files still being read into this prompt, or a picture pi's own model may refuse while the core reads it (`ResumedImages`): Send waits. */
+  let loadingFiles = $derived(attachments.some(isLoading) || (resumed.images === null && attachments.some(item => item.kind === 'image')));
+  let imageRefusal = $derived(imageRefusalOf(store, choice, reply !== null, resumed.images));
+  let imageWarning = $derived(imageRefusal !== null && attachments.some(item => item.kind === 'image') ? imageRefusal : null);
   /** The open thread's first page is still on its way: the field says so and Send waits (ChatView draws the shapes meanwhile). */
   let loadingThread = $derived(!!thread && store.loadingThreadId === thread.id && thread.messages.length === 0);
   // An answer counts the card's picks, needs no model and cannot wait in the outbox.
   let sendable = $derived(
     (text.trim().length > 0 || attachments.length > 0 || (reply ? !!repliesOf(store).picks[reply.id]?.length : previewReferences.length > 0)) &&
       recallRead === null &&
+      imageWarning === null &&
       !attachments.some(unresolvedAssetId) &&
       (reply !== null || choice !== null) &&
-      (store.connection === 'ready' || (offline && !reply)) &&
+      !copy && (store.connection === 'ready' || (offline && !reply)) &&
       !picking && !dictating && !loadingThread &&
       // A prompt on its way holds back an edit, an answer and a draft's second prompt; on a thread the next one queues.
       !(composer?.sending && (composer.editing || reply !== null || !thread))
@@ -169,7 +174,7 @@
   let canSend = $derived(sendable && !loadingFiles);
   $effect(() => {
     const waiting = sendWhenLoaded;
-    if (waiting && !loadingFiles) untrack(() => { sendWhenLoaded = null; if (waiting.store === store && waiting.key === key && waiting.state === store.composerStates[key] && sameSend(waiting.shape, sendShape(text, attachments))) void submit(waiting.nextDraft); });
+    if (waiting && !loadingFiles) untrack(() => { sendWhenLoaded = null; if (waiting.store === store && waiting.key === key && waiting.state === store.composerStates[key] && sameSend(waiting.shape, sendShape(text, attachments)) && waiting.to === sendTarget(choice, thread ? null : store.draft)) void submit(waiting.nextDraft); });
   });
   // Another conversation or machine on screen: the waiting send stays with the box it was pressed in, unsent.
   $effect(() => { void key; void store; untrack(() => { sendWhenLoaded = null; }); });
@@ -204,7 +209,7 @@
 
   // What Send does to the question at the top of the box (composerPlaceholder's `answer`) or to a waiting permission.
   let answer = $derived(reply ? (reply.options.length ? 'options' as const : 'text' as const) : docked && docked.threadId === thread?.id && !docked.async && store.busy ? 'after' as const : null);
-  let placeholder = $derived(composerPlaceholder({ replying: !!thread && store.busy, answer, permission: !reply ? permission : null, bot, offline, away, accountGone, onThread: !!thread, machine: machineLabel, provider: provider?.name ?? null }));
+  let placeholder = $derived(connecting ? strings.machines.adding : composerPlaceholder({ replying: !!thread && store.busy, answer, permission: !reply ? permission : null, bot, offline, away, copy, accountGone, onThread: !!thread, machine: machineLabel, provider: provider?.name ?? null }));
 
   // -- the slash menu -----------------------------------------------------------
   // `/` on an empty box, then the word being typed: nothing else opens it, and a
@@ -384,9 +389,9 @@
     requestAnimationFrame(grow);
   }
 
-  /** What the composer's own edits write to (`lib/composer-editing.ts`). An answer's files reach the agent as paths, so it takes images whatever the provider reads. */
+  /** What the composer's own edits write to (`lib/composer-editing.ts`). */
   function editing(): EditingHost {
-    return { store, key, box, state: stateForInput(), provider: reply ? null : provider,
+    return { store, key, box, state: stateForInput(), imageRefusal,
       moved: (at) => { caret = at; recall = null; if (!sizesItself) grow(); else syncInput(); }, shown: () => key };
   }
 
@@ -412,9 +417,9 @@
   }
 
   async function submit(nextDraft = false) {
-    if (stopped) return;
+    if (stopped || imageWarning !== null) return;
     if (attachments.some(unresolvedAssetId)) { store.error = strings.errors.draftAttachment; return; }
-    if (loadingFiles) { if (sendable) sendWhenLoaded = { store, key, state: stateForInput(), shape: sendShape(text, attachments), nextDraft }; return; }
+    if (loadingFiles) { if (sendable) sendWhenLoaded = { store, key, state: stateForInput(), shape: sendShape(text, attachments), nextDraft, to: sendTarget(choice, thread ? null : store.draft) }; return; }
     if (reply) {
       const answeredKey = key;
       if (canSend && await sendAnswer(store, reply)) {
@@ -481,10 +486,9 @@
   /** Each file shows at once as a loading tile, its `[Image N]` at the caret, and is read behind the box. */
   function take(files: File[]) {
     if (files.length === 0) return;
-    track();
-    // An answer's files reach the agent as paths, so it takes images whatever the provider reads.
+    track(); resumed.refresh(bringsPictures(files));
     const taken = stateForInput();
-    void takeFiles(store, taken, files, reply ? null : provider, () => { if (sendWhenLoaded?.state === taken) sendWhenLoaded = null; });
+    void takeFiles(store, taken, files, imageRefusal, () => { if (sendWhenLoaded?.state === taken) sendWhenLoaded = null; });
   }
 
   function onpaste(event: ClipboardEvent) {
@@ -492,26 +496,13 @@
       .filter((item) => item.kind === 'file')
       .map((item) => item.getAsFile())
       .filter((file): file is File => file !== null);
-    if (files.length === 0) { pasteImages(editing(), event); return; }
+    if (files.length === 0) { resumed.refresh(bringsPictures([], event.clipboardData)); pasteImages(editing(), event); return; }
     // The text of a clipboard that also carries an image stays out of the box.
     event.preventDefault();
     void take(files);
   }
 
   $effect(() => receiveDroppedFiles(take)); // File drops belong to the composer, in the shell too (`lib/native-drop.ts`).
-  function ondragover(event: DragEvent) {
-    if (!Array.from(event.dataTransfer?.items ?? []).some((item) => item.kind === 'file')) return;
-    event.preventDefault();
-    event.stopPropagation();
-  }
-
-  function ondrop(event: DragEvent) {
-    const files = Array.from(event.dataTransfer?.files ?? []);
-    if (files.length === 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    void take(files);
-  }
 
   function removeAttachment(at: number) {
     const state = stateForInput();
@@ -770,11 +761,11 @@
   }
 }}>
   <ComposerStrip />
-  {#if away && !stopped}<ThreadOfflineNotice {store} machine={machineLabel} />{/if}
+  {#if away && (!stopped || copy)}<ThreadOfflineNotice {store} machine={machineLabel} {copy} />{/if}
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} data-testid="composer" tabindex="-1" bind:this={shell} hidden={stopped} {ondragover} {ondrop} onkeydown={(event) => {
+  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" tabindex="-1" bind:this={shell} hidden={stopped} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
     if (event.target !== event.currentTarget || event.key !== 'Escape') return;
     // The touch focus target shares the box's Escape handling, including pending questions.
     onkeydown(event);
@@ -785,7 +776,7 @@
 
     {#if side.current && side.current.threadId === thread?.id}<SideAnswer {...side.current} {store} onclose={() => { side.clear(); focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]')); }} />{/if}
     {#if attachments.length > 0}
-      {#key composer}<ComposerAttachments bind:this={attachmentStrip} {attachments} highlighted={highlightedImage} onremove={removeAttachment} onfocus={() => focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'))} />{/key}
+      {#key composer}<ComposerAttachments bind:this={attachmentStrip} {attachments} highlighted={highlightedImage} warning={imageWarning} onremove={removeAttachment} onfocus={() => focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'))} />{/key}
     {/if}
 
     <ComposerField bind:box {store} {key} {text} {highlighted} {keywords} command={commandToken} references={previewReferences} {attachments}

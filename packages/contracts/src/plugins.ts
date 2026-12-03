@@ -73,7 +73,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   // `projects.list` too: a row names its project, and plugins asking for threads.read before the domains used it.
   'threads.read': {
     methods: [
-      'projects.list', 'threads.list', 'threads.listChanges', 'threads.get', 'threads.capabilities', 'threads.stats', 'threads.subscribe', 'threads.unsubscribe',
+      'projects.list', 'threads.list', 'threads.listChanges', 'threads.get', 'threads.capabilities', 'drafts.images', 'threads.stats', 'threads.subscribe', 'threads.unsubscribe',
       'threads.search', 'threads.pullRequest', 'threads.pullRequests', 'threads.pullRequestReview', 'threads.pullRequestFiles',
       'messages.list', 'messages.toolOutput', 'messages.toolPart', 'messages.attachment', 'artifacts.read', 'artifacts.viewBlock',
       'composer.list', 'composer.asset.get', 'permissions.list', 'questions.list',
@@ -142,7 +142,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
     methods: ['resources.usage', 'resources.machine', 'scheduler.get', 'usage.get', 'usage.history', 'quotas.list', 'subscriptionProxy.quotas', 'providers.list', 'settings.get', 'keybindings.get'],
     events: [
       'scheduler.updated', 'quotas.updated', 'quotas.progress', 'quotas.alerted', 'subscriptionProxy.quotasUpdated',
-      'settings.updated', 'keybindings.updated', 'providers.updated', 'providers.installProgress', 'providers.probed',
+      'settings.updated', 'keybindings.updated', 'providers.updated', 'providers.installProgress', 'providers.probed', 'providers.catalogsDropped',
     ],
   },
   // Brings a conversation, a bot or the app updates to the front of the owner's desktop window.

@@ -17,6 +17,10 @@ interface Settlement {
   result: TurnResult;
   started: boolean;
   stageResume?: () => (() => void) | undefined;
+  /** Background loss notices the agent received during this turn. */
+  backgroundLossSent?: ReadonlySet<string>;
+  /** A failed turn's result owed to its parent, staged with its terminal write (a quota resume refused before an attempt), unless a resume was planned. */
+  stageResult?: () => void;
 }
 interface Completion { next: ThreadSummary | null; sameSession: boolean; threadOwned: boolean }
 
@@ -24,7 +28,6 @@ interface Completion { next: ThreadSummary | null; sameSession: boolean; threadO
 export type TurnClose = 'settled' | 'never-started' | 'crashed' | 'handed-over' | 'user-stop';
 
 /** Explicit Stop survives the gap between its acknowledgement and native settlement. */
-export function userStopKey(turnId: TurnId): string { return `turn-user-stop:${turnId}`; }
 export function userStopResultKey(turnId: TurnId): string { return `turn-user-stop-result:${turnId}`; }
 
 interface Finished { thread: ThreadSummary | null; owned: boolean; toolsClosed: number }
@@ -42,7 +45,7 @@ export function finishTurn(core: Core, finished: Turn, cause: TurnClose, patch?:
   const toolsClosed = finished.status !== 'done' ? closeTools(core, threadId, finished.id) : 0;
   const type = cause !== 'settled' && finished.status === 'stopped' ? 'turn.stopped' : 'turn.finished';
   core.journal.append({ type, threadId, version: 1, payload: finished }, () => core.journal.putTurn(finished));
-  core.journal.deleteSetting(userStopKey(finished.id));
+  // A Stop stays on the turn (`Journal.requestStop`): a handoff or a cut a failed write left continues none of it.
   if (finished.status === 'stopped' && finished.startedAt !== null) core.journal.deleteSetting(userStopResultKey(finished.id));
   // In the same transaction: the next turn knows whether the brain's instructions go again.
   brainContextEnded(core, finished);
@@ -78,8 +81,11 @@ export function announceFinished(core: Core, finished: Turn, { thread, owned }: 
   if (owned && thread) core.bus.emit('thread.updated', withLoad(core, thread));
 }
 
-/** Finish an admitted turn before provider execution, including a held prompt. A turn that already left the queue is not this writer's to close: a closed turn never transitions again. */
-export function markQueuedStopped(core: Core, turnId: TurnId): void {
+/**
+ * Finish an admitted turn before provider execution, including a held prompt. A turn that already left the queue is not this
+ * writer's to close: a closed turn never transitions again. `stage` writes what the close owes (a parent's result) in its transaction.
+ */
+export function markQueuedStopped(core: Core, turnId: TurnId, stage?: (finished: Turn) => void): void {
   const turn = core.journal.getTurn(turnId);
   if (turn === null || turn.status !== 'queued') return;
   const next: Turn = { ...turn, status: 'stopped', queueHold: null, finishedAt: Date.now() };
@@ -88,6 +94,7 @@ export function markQueuedStopped(core: Core, turnId: TurnId): void {
     const done = core.journal.db.transaction(() => {
       const finished = finishTurn(core, next, 'never-started');
       if (turn.execution?.operation === 'coordination') core.coordination.queuedCancelled(turn.threadId, turn.id);
+      stage?.(next);
       return finished;
     })();
     announceFinished(core, next, done);
@@ -180,7 +187,7 @@ export async function settleTurn(core: Core, state: Settlement): Promise<Complet
           return null;
         }
         // Stop can arrive after the driver has returned, even between persistence attempts.
-        if (core.journal.getSetting(userStopKey(running.id)) === true) {
+        if (core.journal.stopRequested(running.id)) {
           const error = state.result.status === 'stopped' ? state.result.error : undefined;
           state.result = {
             ...state.result,
@@ -196,11 +203,17 @@ export async function settleTurn(core: Core, state: Settlement): Promise<Complet
         }
         // A driver can revise its usage after returning while the same execution is still settling.
         finished.usage = owned!.usage ?? finished.usage;
+        // Only the answer that settles here clears them: a Stop or a rollback leaves them for the next prompt.
+        const { result } = state;
+        if (state.backgroundLossSent && finished.status === 'done' && !result.queuedInputCancelled && !result.queuedInputInterrupted) {
+          core.threads.backgroundLosses.acknowledge(running.threadId, state.backgroundLossSent);
+        }
         let announceResume: (() => void) | undefined;
         // Committed observers of tool and mail changes must already see the resume.
         if (state.stageResume) core.bus.whenCommitted(() => announceResume?.());
         const { toolsClosed, ...completion } = finishThread(core, state);
-        if (completion.threadOwned && finished.status === 'error') announceResume = state.stageResume?.();
+        // A resume planned in this write is the continuation: no result is owed for it.
+        if (completion.threadOwned && finished.status === 'error') { announceResume = state.stageResume?.(); if (!announceResume) state.stageResult?.(); }
         if (toolsClosed > 0) notes.push(() => core.logs.info(`${toolsClosed} tool calls still running were marked failed because the turn ended ${state.result.status}`, { source: 'turns', event: 'turn.tools-closed', threadId: running.threadId, turnId: running.id, data: { tools: toolsClosed, status: state.result.status } }));
         const attempts = retry;
         if (attempts > 0) notes.push(() => core.logs.info(`Turn settled after ${attempts} failed persistence attempts`, { source: 'turns', event: 'turn.settlement.recovered', threadId: running.threadId, turnId: running.id, durationMs: performance.now() - settleAt, data: { retries: attempts } }));

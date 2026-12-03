@@ -41,7 +41,7 @@ export class SpeechStreams {
     }, { once: true });
     const config = this.config();
     try {
-      session.engine = await this.local.native.ensure(this.local.nativeRuntime, dirname(this.local.modelFile(config)), controller.signal);
+      session.engine = await this.local.native.ensure(this.local.nativeRuntime, dirname(this.local.modelFile(config)), 'nemotron', controller.signal);
       controller.signal.throwIfAborted();
       await this.local.native.request('start', { language: config.language }, controller.signal, session.engine);
       controller.signal.throwIfAborted();

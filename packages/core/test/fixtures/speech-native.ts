@@ -7,7 +7,7 @@ let chunks = 0;
 let model = '';
 for await (const line of createInterface({ input: process.stdin })) {
   const request = JSON.parse(line);
-  appendFileSync(join(process.cwd(), 'native-requests.jsonl'), `${JSON.stringify({ operation: request.operation, audioBytes: request.audio ? Buffer.from(request.audio, 'base64').length : 0 })}\n`);
+  appendFileSync(join(process.cwd(), 'native-requests.jsonl'), `${JSON.stringify({ operation: request.operation, audioBytes: request.audio ? Buffer.from(request.audio, 'base64').length : 0, kind: request.kind, language: request.language })}\n`);
   if (request.operation === 'init' && process.argv.includes('--slow-load')) await Bun.sleep(200);
   if (request.operation === 'chunk' && process.argv.includes('--slow-decode')) await Bun.sleep(200);
   if (request.operation === 'init') model = request.model;

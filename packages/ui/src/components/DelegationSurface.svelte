@@ -4,7 +4,7 @@
   import { untrack } from 'svelte';
   import AgentExecutionRow from './AgentExecutionRow.svelte';
   import MachineIcon from './MachineIcon.svelte';
-  import { Pause, Play, Plus, RotateCcw, Settings, Square, Trash2 } from '@lucide/svelte';
+  import { MessageSquare, Pause, Play, Plus, RotateCcw, Settings, Square, Trash2 } from '@lucide/svelte';
   import { DEFAULT_DELEGATION_CONFIG, threadActive, threadBusy, type DelegationConfig, type DelegationProfile } from '@boite/contracts';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
@@ -18,6 +18,10 @@
   import NativeAgents from './NativeAgents.svelte';
   import WorkflowRunPane from './WorkflowRunPane.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
+  import { contextMenu } from '../lib/context-menu.svelte';
+  import { longPress } from '../lib/long-press';
+  import { separator } from '../lib/menu';
+  import { ADD_MENTION, addMentionFromPanel, mentionItems, startMentionDrag, type MentionSource } from '../lib/composer-mention.svelte';
   import { agentProgress } from '../lib/delegation-progress';
   import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
 
@@ -154,6 +158,24 @@
     if (!there) void store.open(agent.thread.id);
     else if (there.store) void workspace.select(there.store, agent.thread.id);
   }
+
+  /** A subagent named in the message box as its conversation, on the machine that runs it. */
+  function mentionOf(agent: Agent): MentionSource {
+    return { kind: 'thread', store, threadId: agent.thread.id, coreId: agent.machine?.coreId ?? null };
+  }
+
+  /** A row's menu, from a right click, a long press or the menu key: open it, or name it in the message. */
+  function memberMenu(event: MouseEvent, agent: Agent): void {
+    const source = mentionOf(agent);
+    const there = remoteOf(agent);
+    contextMenu.open(event, [
+      { id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: there !== null && there.store === null },
+      ...mentionItems(store, source).flatMap((item) => [separator('sep-mention'), item])
+    ], (action) => {
+      if (action === 'open') openChild(agent);
+      else if (action === ADD_MENTION) addMentionFromPanel(store, source, panel);
+    });
+  }
 </script>
 
 {#snippet runRow(entry: (typeof runs)[number])}
@@ -175,7 +197,9 @@
   {@const away = there && !there.store ? fill(strings.delegation.machineAway, { machine: there.name }) : null}
   <button type="button" class="member" class:away={away !== null} data-testid="delegation-member" data-agent-id={agent.thread.id} data-status={progress.status}
     data-preload-thread={away === null ? agent.thread.id : undefined} data-machine-id={there?.store ? there.machine!.id : undefined}
-    aria-disabled={away === null ? undefined : 'true'} title={away ?? undefined} onclick={() => openChild(agent)}>
+    aria-disabled={away === null ? undefined : 'true'} title={away ?? undefined} onclick={() => openChild(agent)}
+    oncontextmenu={(event) => memberMenu(event, agent)} use:longPress
+    onpointerdown={(event) => startMentionDrag(event, store, mentionOf(agent), { label: agent.thread.title, kind: 'thread' })}>
     <AgentExecutionRow title={agent.thread.title} route={executionRoute(there?.store ?? store, agent.thread)}
       context={agent.thread.contextMode} mark={progress.active ? markOf(agent) : undefined}
       {outcome} status={progress.status} startedAt={progress.startedAt} finishedAt={progress.finishedAt} active={progress.active}

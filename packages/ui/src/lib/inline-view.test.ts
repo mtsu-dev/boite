@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'vitest';
 import type { Message } from '@boite/contracts';
 import { answerPieces, placeViews, placedCaption, placedPath, turnViews, viewAt, viewPart, viewTheme, ViewPlacement } from './inline-view';
 import { filesLast } from './message-order';
+import { paragraphBlocks } from './message-display';
 
 let at = 0;
 const text = (id: string, turnId: string, role: Message['role'] = 'assistant', body = id): Message =>
@@ -82,6 +83,12 @@ test('a placing line finds its view by the path the command printed, or a longer
   expect(viewAt(views, 'views/bars.html')?.id).toBe('v3');
   expect(viewAt(views, 'my%20bars.html')).toBeNull();
   expect(viewAt(views, 'gone.html')).toBeNull();
+});
+
+test('an answer that places a view preserves the indent of a numbered list containing a link', () => {
+  const list = '  4. [First](https://example.com)\n\n   - Detail\n\n  1. Second';
+  const pieces = answerPieces(paragraphBlocks(`${list}\n\n![Orbit](orbit.html)`, false));
+  expect(pieces).toMatchObject([{ kind: 'text', block: list }, { kind: 'view', path: 'orbit.html' }]);
 });
 
 test('a view its answer places is drawn there, even while the turn runs, and the others still go after the answer', () => {

@@ -1,7 +1,7 @@
-import type { Account, MessageId, ProviderDescriptor, ProviderId, RpcEvents, ThreadId, ThreadRetry, ThreadSummary, Turn, TurnId, Usage } from '@boite/contracts';
+import { ranModel, type Account, type MessageId, type ProviderDescriptor, type ProviderId, type RpcEvents, type ThreadId, type ThreadRetry, type ThreadSummary, type Turn, type TurnId, type Usage } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { assertDriverRunnable, releaseThread } from '../drivers/index.ts';
-import type { Driver, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
+import type { Driver, PiCatalog, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
 import type { Resume } from '../providers/update-resume.ts';
 import type { ThreadStore } from '../threads.ts';
 import { costOrRates, implausibleCost, sumUsage, totalTokens } from '../usage.ts';
@@ -13,9 +13,12 @@ import { RESUME_TEXT, modeRestartPrompt } from './resume-text.ts';
 import { forgetBrainContext } from './brain-context.ts';
 import { coordinationGuideUnsent } from './coordination-context.ts';
 import type { CarriedInput, TurnContinuation } from './turn-context.ts';
-import { userStopKey } from './turn-settlement.ts';
 import { TurnSteering } from './steering.ts';
 import { abortable } from '../abortable.ts';
+import { messageOf } from '../errors.ts';
+import { logMessageOf } from '../log-errors.ts';
+import { reconcileTurnSwitch } from './switch-notice.ts';
+import { logAttemptEnd, quiet } from './turn-attempt-log.ts';
 
 /** The current attempt snapshots, shared with live controls and final settlement. */
 export interface TurnAttemptState {
@@ -23,9 +26,13 @@ export interface TurnAttemptState {
   readonly turnId: TurnId;
   readonly stop: AbortController;
   stopReason?: 'restart';
+  /** A quota resume's guard, queued until first launch and refused when it denies a later attempt. */
+  quota?: { waited: boolean; queued: boolean; refused: boolean; authorize(): Promise<void>; start(): void };
   finishing: boolean;
   thread: ThreadSummary;
   running: Turn;
+  /** Background loss notices the live native session received, acknowledged by a done settlement. */
+  backgroundLossSent?: Set<string>;
 }
 
 /** Resolved once from the admitted execution target, before native preparation yields. */
@@ -68,6 +75,8 @@ function sameSelectionTarget(a: ThreadSummary, b: ThreadSummary): boolean {
 /** Native attempts and their active controls belong to one visible turn. */
 export class TurnAttempts {
   readonly handles = new Map<ThreadId, TurnHandle>();
+  /** The model list each running attempt was given: what its pi process runs, which input steered into it must suit. */
+  readonly catalogs = new WeakMap<TurnHandle, PiCatalog | null>();
   readonly steering = new TurnSteering();
   readonly #livePermissions = new Map<ThreadId, LivePermissions>();
   readonly #liveSettings = new Map<ThreadId, { state: TurnAttemptState; settings: LiveSettings; selectionVersion: number }>();
@@ -111,7 +120,7 @@ export class TurnAttempts {
     }, mode => {
       state.thread.permissionMode = mode;
       if (state.running.execution) state.running.execution = { ...state.running.execution, permissionMode: mode };
-      this.#core.journal.putTurn(state.running);
+      this.#putLive(state);
       this.threads.cards.applyPermissionMode(threadId, mode);
     });
     this.#livePermissions.set(threadId, permissions);
@@ -119,10 +128,21 @@ export class TurnAttempts {
       state.thread = { ...state.thread, ...taken };
       // The transcript stated what the turn started on: the next turn's divider starts from that.
       if (state.running.execution) state.running.execution = { startedOn: { effort: state.running.execution.effort, speed: state.running.execution.speed ?? null }, ...state.running.execution, ...taken };
-      this.#core.journal.putTurn(state.running);
+      this.#putLive(state);
     });
     this.#liveSettings.set(threadId, { state, settings, selectionVersion: state.running.execution?.selectionVersion ?? 0 });
     return permissions;
+  }
+
+  /**
+   * A live control's change to the turn. A quota resume not launched yet is
+   * still the queued row the journal owns: only its execution moves, and
+   * only while it is still queued and not stopped.
+   */
+  #putLive(state: TurnAttemptState): void {
+    if (!state.quota?.queued) { this.#core.journal.putTurn(state.running); return; }
+    const current = this.#core.journal.getTurn(state.turnId);
+    if (current?.status === 'queued' && !state.stop.signal.aborted) this.#core.journal.putTurn({ ...current, execution: state.running.execution });
   }
 
   /**
@@ -179,6 +199,39 @@ export class TurnAttempts {
     }).catch(error => quiet(() => this.#core.logs.warn(`could not confirm live selection: ${String(error)}`, { source: 'turns', threadId: state.threadId })));
   }
 
+  /**
+   * The launch guard of a quota resume (`TurnRunner.#quotaLaunch`): its
+   * reads and answers, then its last check, which commits it running. A
+   * refusal releases what a still queued turn's preparation took; a later
+   * attempt's is the running turn's to settle.
+   */
+  async #launchQuota(state: TurnAttemptState): Promise<void> {
+    try { await state.quota!.authorize(); } catch (error) { if (state.quota!.queued) this.#unprepare(state); throw error; }
+  }
+
+  /** `#launchQuota`'s last check after `launchable`, synchronous: the caller builds the context and starts the driver in the same step. */
+  #startQuota(state: TurnAttemptState, launchable: () => void): void {
+    try {
+      launchable();
+      state.quota!.start();
+    } catch (error) {
+      if (state.quota!.queued) this.#unprepare(state);
+      throw error;
+    }
+  }
+
+  #assertShared(threadId: ThreadId): void {
+    this.#core.sharedCompute?.assertTurn(threadId);
+    this.#core.sharedAccess?.assertTurn(threadId);
+  }
+
+  #unprepare(state: TurnAttemptState): void {
+    if (state.stop.signal.aborted) return;
+    releaseThread(state.threadId);
+    void this.#core.sharedAccess.execution.revoke(state.threadId).catch(() => {});
+    this.#core.procs.killTree(state.threadId);
+  }
+
   async run(queued: Turn, state: TurnAttemptState, target: TurnAttemptTarget, permissions: LivePermissions): Promise<TurnResult> {
     const { threadId, turnId } = state;
     const { provider, driver } = target;
@@ -187,10 +240,11 @@ export class TurnAttempts {
     signal.throwIfAborted();
     try {
       const protection = this.#core.sharedAccess.execution.prepare(threadId);
-      if (protection) await abortable(protection, signal);
+      if (protection) { if (state.quota) state.quota.waited = true; await abortable(protection, signal); }
       signal.throwIfAborted();
       const checkpoint = this.threads.codeCheckpoints.begin(state.thread, turnId, signal);
-      if (checkpoint && driver.prepare) {
+      // A quota resume warms nothing before its launch guard.
+      if (checkpoint && driver.prepare && !state.quota) {
         const account = this.#core.accounts.require(accountId);
         assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
         const context = this.threads.contexts.makeSessionContext(state.thread, provider, account);
@@ -198,7 +252,7 @@ export class TurnAttempts {
           if (!signal.aborted) this.#core.log('warn', `preparing the turn failed: ${String(error)}`, { source: provider.id, threadId, event: 'provider.prepareFailed' });
         });
       }
-      if (checkpoint) await abortable(checkpoint, signal);
+      if (checkpoint) { if (state.quota) state.quota.waited = true; await abortable(checkpoint, signal); }
     } catch (error) {
       if (!signal.aborted) {
         releaseThread(threadId);
@@ -221,6 +275,7 @@ export class TurnAttempts {
     let afterUpdate: Resume | null = null;
     let retryContinuation: TurnContinuation | undefined;
     let promptDispatched = false;
+    let promptEffortConfirmed = false;
     let attempt = 0;
     /** What started the next attempt, set where the loop goes round again. */
     let because = 'first attempt';
@@ -232,10 +287,9 @@ export class TurnAttempts {
       signal.throwIfAborted();
       attempt += 1;
       // A retry or delayed provider preparation cannot outlive shared host consent.
-      this.#core.sharedCompute?.assertTurn(threadId);
-      this.#core.sharedAccess?.assertTurn(threadId);
+      this.#assertShared(threadId);
       const protection = this.#core.sharedAccess.execution.prepare(threadId);
-      if (protection) await abortable(protection, signal);
+      if (protection) { if (state.quota) state.quota.waited = true; await abortable(protection, signal); }
       signal.throwIfAborted();
       state.thread.permissionMode = permissions.mode;
       const note = afterUpdate;
@@ -249,18 +303,34 @@ export class TurnAttempts {
         : !beforeDispatch && note ? { prompt: note.prompt } : undefined);
       retryContinuation = undefined;
       afterCapacity = false;
-      const prepared = this.threads.contexts.makeContext(
+      // A process that exited on its own is still reading its last frames: the prompt waits, within that bounded drain,
+      // for the work it lost, which the context reads into the prompt. A Stop still ends the wait.
+      const exiting = driver.exiting?.(threadId);
+      if (exiting) { if (state.quota) state.quota.waited = true; await abortable(exiting, signal); }
+      const prepared = this.threads.contexts.prepareContext(
         state.thread, provider, this.#core.accounts.require(accountId), state.running,
         resume !== undefined || continuing ? { memory: '', deferred: '', letters: '' } : carried,
         resume, signal, { deferInterruptedInput: !continuing && (!resumed || beforeDispatch), interrupted },
       );
-      const context = prepared instanceof Promise ? await abortable(prepared, signal) : prepared;
+      // History images are prepared first: a quota resume is still queued while they are.
+      if (prepared.ready) { if (state.quota) state.quota.waited = true; await abortable(prepared.ready, signal); }
       signal.throwIfAborted();
-      this.#core.sharedCompute?.assertTurn(threadId);
-      this.#core.sharedAccess?.assertTurn(threadId);
+      let account: Account;
+      try {
+        if (state.quota) await this.#launchQuota(state);
+        // Check and record the route in the same step that builds the context and starts the driver.
+        account = this.#core.accounts.require(accountId);
+        const launchable = () => { assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account); this.#assertShared(threadId); this.threads.limitResumes.noteLaunch(state.running); };
+        if (state.quota) this.#startQuota(state, launchable);
+        else launchable();
+      } catch (error) {
+        if (!state.quota?.refused) throw error;
+        // Earlier attempts still count when the quota guard refuses a retry.
+        result = { status: 'error', sessionId: state.thread.sessionId, usage: null, error: messageOf(error), diagnosticError: logMessageOf(error) };
+        break;
+      }
+      const context = prepared.build(account);
       state.thread.permissionMode = context.thread.permissionMode = permissions.mode;
-      // Preparation, capacity waits and lost-session retries can all outlive an admin edit or sign-out.
-      const account = this.#core.accounts.require(accountId);
       // Whether this attempt writes anything but an error: the agent's session then holds work a new try must not repeat.
       let wrote = false;
       const sink = context.emit;
@@ -332,6 +402,7 @@ export class TurnAttempts {
         if (!recoverAfterCapacity && (resume === undefined || context.sessionId !== null)) {
           context.prompt = CAPACITY_CONTINUE_PROMPT;
           context.attachments = [];
+          context.ownImages = 0;
         }
         // The brain this context may have taken stays out of the prompt: the next turn sends it whole.
         forgetBrainContext(this.#core, threadId);
@@ -343,7 +414,7 @@ export class TurnAttempts {
         context.prompt = modeRestartPrompt(permissions.mode, context.prompt);
       }
       // A later attempt resumes a session that already holds the earlier ones, refused or not.
-      if (attempt > 1 && state.thread.sessionId !== null) context.sessionBefore = sessionAfter(context.sessionBefore, usage, totals, state.running.execution?.model ?? null);
+      if (attempt > 1 && state.thread.sessionId !== null) context.sessionBefore = sessionAfter(context.sessionBefore, usage, totals, ranModel(state.running));
       if (state.running.execution) state.running.execution = { ...state.running.execution, permissionMode: permissions.mode };
       this.#core.journal.putTurn(state.running);
       const attemptAt = performance.now();
@@ -352,14 +423,32 @@ export class TurnAttempts {
         source: 'turns', event: 'turn.attempt.started', threadId, turnId, providerId: provider.id, ...(state.thread.model ? { model: state.thread.model } : {}),
         data: { attempt, why, protocol: provider.protocol, accountId: account.id, resume: state.thread.sessionId !== null, permissionMode: permissions.mode, effort: state.thread.effort ?? null, speed: state.thread.speed ?? null },
       }));
-      assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
       const settings = this.#liveSettings.get(threadId)?.settings;
+      if (settings) context.promptEffort = {
+        read: () => settings.readEffort(),
+        confirm: effort => {
+          const first = !promptEffortConfirmed;
+          promptEffortConfirmed = true;
+          if (state.thread.effort === effort) return;
+          state.thread = { ...state.thread, effort };
+          const execution = state.running.execution;
+          if (execution) {
+            state.running.execution = first ? { ...execution, effort } : {
+              startedOn: { effort: execution.effort, speed: execution.speed ?? null }, ...execution, effort,
+            };
+            if (first) reconcileTurnSwitch(this.#core, state.running);
+          }
+          this.#core.journal.putTurn(state.running);
+          if (first && execution) this.#core.bus.emit('turn.switched', { threadId, turnId, switched: state.running.switched ?? null, effort });
+        },
+      };
       try {
         signal.throwIfAborted();
         // Before the turn starts: the title waits for the agent's first message, which may come at once.
         if (!resumed && !retriedLostSession && capacityTries === 0 && !queued.execution?.operation) this.threads.titles.autoTitle(threadId, turnId);
         const handle = driver.startTurn(context);
         this.handles.set(threadId, handle);
+        if (context.catalog !== undefined) this.catalogs.set(handle, context.catalog);
         permissions.attach(handle);
         settings?.attach(handle);
         this.#reconcileSelection(state, permissions);
@@ -380,6 +469,8 @@ export class TurnAttempts {
         this.steering.end(threadId);
       }
       totals = result.agentTotals ?? totals;
+      // The session that answers holds every notice an earlier attempt in it received.
+      for (const id of context.backgroundLossSent?.() ?? []) (state.backgroundLossSent ??= new Set()).add(id);
       logAttemptEnd(this.#core, threadId, turnId, attempt, result, performance.now() - attemptAt);
       permissions.detach();
       settings?.detach();
@@ -408,14 +499,19 @@ export class TurnAttempts {
       }
       // The composer owns the follow-up. Settle the interrupted input before any retry can send it.
       if (result.queuedInputCancelled || result.queuedInputInterrupted) break;
+      // A background work recovery is one try: a later prompt carries its notice again.
+      if (queued.execution?.backgroundRecovery) break;
       // A keepalive on a fresh session would write the whole history to warm nothing: it fails, and the wait ends.
       if (fresh !== null && result.status === 'error' && queued.execution?.operation !== 'keepalive') {
         // A refused ACP load never sent this note. The new session also needs this turn's recorded work.
         if (provider.protocol === 'acp' && !attemptDispatched) retryContinuation = resume;
         state.thread = fresh;
+        // The new session never received what the lost one did.
+        state.backgroundLossSent = undefined;
         retriedLostSession = true;
         totals = undefined;
         state.running = { ...state.running, ...(state.running.execution ? { execution: { ...state.running.execution, sessionId: null, sessionGeneration: fresh.sessionGeneration ?? 0 } } : {}) };
+        this.#core.journal.putTurn(state.running);
         because = 'retry on a fresh session';
         continue;
       }
@@ -468,7 +564,7 @@ export class TurnAttempts {
       because = 'after a permission mode change';
     }
     // The drivers hand over canonical buckets: the turn records that it holds them.
-    const spent = guardCost(this.#core, threadId, turnId, provider.protocol, state.running.execution?.model ?? null, sumAttempts(usage, result.usage));
+    const spent = guardCost(this.#core, threadId, turnId, provider.protocol, ranModel(state.running), sumAttempts(usage, result.usage));
     result = { ...result, usage: spent === null ? null : { ...spent, buckets: 1 }, ...(totals ? { agentTotals: totals } : {}) };
     if (state.running.execution) state.running.execution = { ...state.running.execution, permissionMode: state.thread.permissionMode };
     return result;
@@ -698,7 +794,7 @@ export class TurnAttempts {
     if (!state) return false;
     if (state.stop.signal.aborted) {
       // Shutdown can also stop an already aborted turn. Only the user's Stop overrides the handoff.
-      if (state.stopReason === 'restart' && reason === undefined && this.#core.journal.getSetting(userStopKey(state.turnId)) === true) {
+      if (state.stopReason === 'restart' && reason === undefined && this.#core.journal.stopRequested(state.turnId)) {
         state.stopReason = undefined;
         const handle = this.handles.get(threadId);
         if (handle?.cancelForQueuedInput) handle.stop();
@@ -763,20 +859,6 @@ export class TurnAttempts {
     }, STOP_DEADLINE.ms);
     deadline.timer.unref?.();
   }
-}
-
-/** One line per driver attempt: how it ended and, for a failure, the cause the driver gave. */
-function logAttemptEnd(core: Core, threadId: ThreadId, turnId: TurnId, attempt: number, result: TurnResult, ms: number): void {
-  const cause = result.status === 'error' ? `: ${result.diagnosticError ?? result.error ?? 'no reason given'}` : '';
-  quiet(() => core.logs.record(result.status === 'error' ? 'warn' : 'info', `Attempt ${attempt} ended ${result.status} after ${Math.round(ms / 100) / 10} s${result.sessionLost ? ', the agent lost its session' : ''}${cause}`, {
-    source: 'turns', event: 'turn.attempt.finished', threadId, turnId, durationMs: ms,
-    data: { attempt, status: result.status, sessionLost: result.sessionLost === true, ...(result.usage ? { outputTokens: result.usage.outputTokens } : {}) },
-  }));
-}
-
-/** A diagnostic storage failure must not break a turn: its result, its retries or its pause. */
-function quiet(write: () => void): void {
-  try { write(); } catch { /* the turn goes on without the record */ }
 }
 
 /**

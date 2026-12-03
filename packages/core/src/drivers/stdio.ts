@@ -7,12 +7,13 @@ import { EXIT_GRACE_MS } from './exit.ts';
 export interface StdioRequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
-  onAccepted?(): void;
+  onAccepted?(value: unknown): void;
+  onWrite?(): void;
   writeKind?: 'steer' | 'stop';
 }
 
 type WriteKind = StdioRequestOptions['writeKind'];
-interface Outbound<Id> { id?: Id; line: string; kind: WriteKind }
+interface Outbound<Id> { id?: Id; line: string; kind: WriteKind; onWrite?: () => void }
 
 interface Pending {
   method: string;
@@ -75,7 +76,7 @@ export class StdioTransport<Id extends string | number> {
         method, reject,
         resolve: value => {
           // One read can carry both the acknowledgement and ensuing output.
-          try { options.onAccepted?.(); resolve(value as T); }
+          try { options.onAccepted?.(value); resolve(value as T); }
           catch (error) { reject(error); }
         },
         cleanup: () => { clearTimeout(timer); options.signal?.removeEventListener('abort', cancel); },
@@ -85,7 +86,7 @@ export class StdioTransport<Id extends string | number> {
         timer = setTimeout(() => this.take(id)?.reject(new Error(`${this.#label}: request timed out`)), options.timeoutMs);
         timer.unref?.();
       }
-      this.write(payload, options.writeKind, id);
+      this.write(payload, options.writeKind, id, options.onWrite);
     });
   }
 
@@ -100,25 +101,26 @@ export class StdioTransport<Id extends string | number> {
     return entry;
   }
 
-  write(payload: unknown, kind?: WriteKind, id?: Id): void {
+  write(payload: unknown, kind?: WriteKind, id?: Id, onWrite?: () => void): void {
     if (this.#closed || this.#drainingStdout) return;
     try {
-      const line = `${JSON.stringify(payload)}\n`;
+      const outgoing = { id, line: `${JSON.stringify(payload)}\n`, kind, onWrite };
       if (!this.#writeBlocked) {
-        this.#writeLine(line);
+        this.#writeLine(outgoing);
         return;
       }
       // Stop can pass unsent steering. An initial prompt, a reply or another
       // control still keeps its place, and a line in the pipe always finishes.
       let at = this.#outbox.length;
       if (kind === 'stop') while (this.#outbox[at - 1]?.kind === 'steer') at -= 1;
-      this.#outbox.splice(at, 0, { line, kind, id });
+      this.#outbox.splice(at, 0, outgoing);
     } catch {
       this.#break('stdin write failed');
     }
   }
 
-  #writeLine(line: string): void {
+  #writeLine({ line, onWrite }: Outbound<Id>): void {
+    onWrite?.();
     this.#writeBlocked = !this.child.stdin.write(line, error => {
       if (error) this.#break('stdin write failed');
     });
@@ -128,7 +130,7 @@ export class StdioTransport<Id extends string | number> {
     if (this.#closed || this.#drainingStdout) return;
     this.#writeBlocked = false;
     try {
-      while (!this.#writeBlocked && this.#outbox.length > 0) this.#writeLine(this.#outbox.shift()!.line);
+      while (!this.#writeBlocked && this.#outbox.length > 0) this.#writeLine(this.#outbox.shift()!);
     } catch {
       this.#break('stdin write failed');
     }

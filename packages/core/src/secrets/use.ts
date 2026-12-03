@@ -3,6 +3,7 @@
  * an ignored env file, or hands it to a command in an env var or on stdin,
  * and gives back only the masked output.
  */
+import { randomBytes } from 'node:crypto';
 import { closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { SecretExecUse, SecretUseResult, SecretWriteUse, ThreadId } from '@boite/contracts';
@@ -23,6 +24,14 @@ export class SecretLauncherVersionRefusal extends RpcFailure {
     super(RpcErrorCode.Refused, `BoiteOS version mismatch: update ${component} and retry with the same ref (${diagnostic.trim()})`);
   }
 }
+
+/**
+ * Set by a use at the moment the value leaves the core: the write starts, the
+ * command is spawned with it, or stdin gets it. A refusal before then leaves a
+ * single-use ref unspent. `live` runs right before that moment and throws when
+ * the ref was revoked or expired during the checks and launches before it.
+ */
+export interface SecretDelivery { delivered: boolean; live?: () => void }
 
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);
@@ -73,7 +82,7 @@ function envValue(value: Uint8Array): Uint8Array {
  * Writes `KEY=<value>` into an env file the repository ignores, setting it on
  * every line that sets the key or adding one, every other line as it was.
  */
-export async function writeSecret(core: Core, threadId: ThreadId, cwd: string, use: SecretWriteUse, value: Uint8Array): Promise<SecretUseResult> {
+export async function writeSecret(core: Core, threadId: ThreadId, cwd: string, use: SecretWriteUse, value: Uint8Array, delivery?: SecretDelivery): Promise<SecretUseResult> {
   if (typeof use.key !== 'string' || !VARIABLE.test(use.key)) throw refused('key: expected an env variable name, letters, digits and _', { field: 'key', expected: VARIABLE.source });
   const { root, path } = containedPath(cwd, use.path);
   const rel = relative(root, path).split(sep).join('/');
@@ -114,7 +123,9 @@ export async function writeSecret(core: Core, threadId: ThreadId, cwd: string, u
     const secret = quoted = envValue(value);
     // The mode applies only to a new file: an existing one readable by others is narrowed too.
     if (process.platform !== 'win32') fchmodSync(fd, 0o600);
+    delivery?.live?.();
     ftruncateSync(fd, 0);
+    if (delivery) delivery.delivered = true;
     let offset = 0;
     for (const part of parts) {
       const bytes = part === null ? secret : encoder.encode(part);
@@ -125,6 +136,39 @@ export async function writeSecret(core: Core, threadId: ThreadId, cwd: string, u
     closeSync(fd);
     quoted?.fill(0);
   }
+}
+
+/** The first line of a stream, up to 4 KB, and a stream of everything after it. */
+async function firstLine(stream: ReadableStream<Uint8Array>): Promise<{ line: string | null; rest: ReadableStream<Uint8Array> }> {
+  const reader = stream.getReader();
+  let head = new Uint8Array(0);
+  let line: string | null = null;
+  for (;;) {
+    const newline = head.indexOf(10);
+    if (newline >= 0) {
+      line = new TextDecoder().decode(head.subarray(0, newline));
+      head = head.subarray(newline + 1);
+      break;
+    }
+    if (head.length > 4096) break;
+    const { done, value } = await reader.read();
+    if (done) break;
+    const next = new Uint8Array(head.length + value.length);
+    next.set(head);
+    next.set(value, head.length);
+    head = next;
+  }
+  let pending: Uint8Array | null = head.length > 0 ? head : null;
+  const rest = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (pending) { controller.enqueue(pending); pending = null; return; }
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel(reason) { return reader.cancel(reason); },
+  });
+  return { line, rest };
 }
 
 /** Reads a stream whole up to the cap, dropping the rest so the child never blocks on a full pipe. */
@@ -166,7 +210,10 @@ export function prepareSecretExec(cwd: string, use: SecretExecUse): PreparedSecr
   try { root = realpathSync(cwd); } catch { throw refused(`cwd: the conversation's folder ${cwd} does not exist`, { field: 'cwd', expected: cwd }); }
   let real: string;
   try { real = realpathSync(workdir); } catch { throw refused(`cwd: ${use.cwd} does not exist`, { field: 'cwd', expected: `a folder inside ${root}` }); }
-  if (real !== root && !inside(root, real)) throw refused(`cwd: ${use.cwd} is outside the conversation's folder`, { field: 'cwd', expected: `a folder inside ${root}` });
+  if (real !== root && !inside(root, real)) {
+    // The usual cause is a shell left in a scratch folder: the command itself may stay there.
+    throw refused(`cwd: ${use.cwd} is outside the conversation's folder ${root}; run it from ${root} (cd there first), naming a program or script elsewhere by absolute path. The ref was not used`, { field: 'cwd', expected: `a folder inside ${root}` });
+  }
   const base = use.env !== undefined && typeof use.env === 'object' ? use.env : process.env;
   return { ...use, cwd: real, threadCwd: root, timeoutMs, env: { ...base } };
 }
@@ -179,33 +226,68 @@ export async function checkSecretRecipient(core: Core, threadId: ThreadId, use: 
   }
 }
 
-/** With no value, the same launcher checks the pipe recipient with empty stdin. */
-export async function execSecret(core: Core, threadId: ThreadId, use: PreparedSecretExec, value: Uint8Array | undefined, mask: (text: string) => string, connection: Connection | undefined): Promise<Extract<SecretUseResult, { action: 'run' | 'pipe' }>> {
+/**
+ * With no value, the same launcher checks the pipe recipient with empty stdin.
+ * A launcher refusal its route can avoid (`retryOn`) runs the use once more.
+ */
+export async function execSecret(
+  core: Core, threadId: ThreadId, use: PreparedSecretExec, value: Uint8Array | undefined, mask: (text: string) => string,
+  connection: Connection | undefined, delivery?: SecretDelivery, retried = false,
+): Promise<Extract<SecretUseResult, { action: 'run' | 'pipe' }>> {
   const recipient = use.action === 'pipe'
-    ? core.procs.platform.secretPipeRecipient?.(use.command, use.args, use.env, use.threadCwd)
+    ? core.procs.platform.secretPipeRecipient?.(use.command, use.args, use.env, use.threadCwd, use.cwd)
     : undefined;
   const { command, args } = recipient ?? use;
   const env = { ...(recipient?.env ?? use.env) };
   // Bun takes its own copy at spawn. Drop the transient JS string even if spawn throws.
   if (use.action === 'run' && value !== undefined) env[use.as!] = new TextDecoder().decode(value);
   let spawned;
-  try { spawned = core.procs.spawnPiped(threadId, command, args, { cwd: use.cwd, env, agentRoot: false, extraPipes: recipient?.versionRefusal ? 1 : 0 }); }
-  finally { if (use.action === 'run') delete env[use.as!]; }
+  try {
+    if (use.action === 'run' && value !== undefined) delivery?.live?.();
+    spawned = core.procs.spawnPiped(threadId, command, args, { cwd: recipient?.cwd ?? use.cwd, env, agentRoot: false, extraPipes: recipient?.versionRefusal ? 1 : 0 });
+    if (use.action === 'run' && value !== undefined && delivery) delivery.delivered = true;
+  } finally { if (use.action === 'run') delete env[use.as!]; }
   let timedOut = false;
   const stop = (): void => { try { spawned.stop(); } catch { /* already gone */ } };
   const timer = setTimeout(() => { timedOut = true; stop(); }, use.timeoutMs);
   const detach = connection?.onClose?.(stop);
   const reportFd = recipient?.versionRefusal ? spawned.proc.stdio[3] : null;
+  let retry = false;
   try {
+    const stderrRead = capped(spawned.proc.stderr);
+    let stdoutStream: ReadableStream<Uint8Array> = spawned.proc.stdout;
+    // Behind a gate, nothing goes on stdin before the launcher has started it.
+    let gate: 'open' | 'host' | 'unstarted' = 'open';
+    const nonce = recipient?.gate ? randomBytes(16).toString('hex') : '';
+    if (recipient?.gate) {
+      const first = await firstLine(spawned.proc.stdout);
+      stdoutStream = first.rest;
+      const word = `${recipient.gate} ready `;
+      const landed = first.line?.startsWith(word) ? first.line.slice(word.length) : null;
+      gate = landed === null ? 'unstarted' : landed === '' && recipient.needsThread ? 'host' : 'open';
+    }
+    // A ref revoked or expired while the launcher started keeps its value.
+    let stale: unknown;
+    if (gate === 'open' && use.action === 'pipe' && value !== undefined) {
+      try { delivery?.live?.(); } catch (error) { stale = error; }
+    }
     const stdin = spawned.proc.stdin;
     let inputError: unknown;
     try {
-      if (use.action === 'pipe' && value !== undefined) stdin.write(value);
+      if (gate === 'open' && stale === undefined) {
+        if (recipient?.gate) stdin.write(`go ${nonce}\n`);
+        if (use.action === 'pipe' && value !== undefined) {
+          if (delivery) delivery.delivered = true;
+          stdin.write(value);
+        }
+      }
       await stdin.end();
     } catch (error) { inputError = error; }
-    const [stdout, stderr, exitCode] = await Promise.all([capped(spawned.proc.stdout), capped(spawned.proc.stderr), spawned.exited]);
+    const [stdout, stderr, exitCode] = await Promise.all([capped(stdoutStream), stderrRead, spawned.exited]);
     const decoder = new TextDecoder();
     const rawStderr = decoder.decode(stderr.bytes);
+    // The gate's exec failed after the go: the recipient never ran and never read the value.
+    if (recipient?.gate && gate === 'open' && decoder.decode(stdout.bytes) === `${recipient.gate} ${nonce} unstarted\n`) gate = 'unstarted';
     const result = {
       action: use.action, exitCode, timedOut,
       stdout: mask(decoder.decode(stdout.bytes)), stderr: mask(rawStderr),
@@ -214,12 +296,29 @@ export async function execSecret(core: Core, threadId: ThreadId, use: PreparedSe
     stdout.bytes.fill(0);
     stderr.bytes.fill(0);
     const refusal = reportFd != null && recipient?.versionRefusal?.(reportFd, exitCode, rawStderr);
-    if (refusal) throw new SecretLauncherVersionRefusal(refusal, result.stderr);
-    if (inputError !== undefined) throw inputError;
-    return result;
+    if (refusal) {
+      // The launcher refused before the recipient started: the value went nowhere.
+      if (delivery) delivery.delivered = false;
+      if (retried || refusal !== recipient?.retryOn) throw new SecretLauncherVersionRefusal(refusal, result.stderr);
+      retry = true;
+    } else {
+      if (stale !== undefined) throw stale;
+      if (gate === 'host') {
+        throw refused(`cwd: this BoiteOS os cannot confirm that the host may run this recipient (${use.threadCwd} is in no project's thread here); update BoiteOS or add the project (os project add) and retry. The ref was not used`, { field: 'cwd', expected: 'a folder BoiteOS maps to this conversation\'s thread' });
+      }
+      if (gate === 'unstarted') {
+        if (delivery) delivery.delivered = false;
+        const why = timedOut ? 'timed out' : exitCode === null ? 'was stopped' : `exited with code ${exitCode}`;
+        const said = result.stderr.trim();
+        throw refused(`command: the recipient never started (its launcher ${why}${said ? `: ${said}` : ''}); the ref was not used`, { field: 'command', expected: 'a program the conversation can run' });
+      }
+      if (inputError !== undefined) throw inputError;
+      return result;
+    }
   } finally {
     if (reportFd != null) closeSync(reportFd);
     clearTimeout(timer);
     detach?.();
   }
+  return execSecret(core, threadId, use, value, mask, connection, delivery, retry);
 }

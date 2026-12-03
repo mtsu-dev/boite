@@ -7,7 +7,7 @@ const BATCH = 16;
 
 /** Build the existing JSON format in bounded slices. Undefined means the page moved while it was being read. */
 export async function snapshotPayload(thread: Thread, transport: TransportOptions | undefined, pause: () => Promise<boolean>): Promise<Uint8Array<ArrayBuffer> | null | undefined> {
-  if (thread.incognito) return null;
+  if (thread.incognito || thread.incognitoParent) return null;
   const { messages, turns, ...metadata } = thread;
   const payload = new Uint8Array(SNAPSHOT_BYTES);
   let length = 0;

@@ -1,5 +1,5 @@
 /**
- * The `secrets.*` methods. Agents ask, use and list for their own thread
+ * The `secrets.*` methods. Agents ask, use, list and revoke for their own thread
  * (`AGENT_METHODS`); answering with a value from a paired device needs a link
  * nobody reads on the way (`Connection.encrypted`).
  */
@@ -17,6 +17,17 @@ export function registerSecretMethods(core: Core): void {
   core.router.register('secrets.ask', (params, ctx) => core.secrets.ask(params, ctx.connection));
   core.router.register('secrets.answer', (params, ctx) => core.secrets.answer(params, ctx.connection.encrypted === true));
   core.router.register('secrets.use', (params, ctx) => core.secrets.use(params, ctx.connection, ctx.signal));
+  core.router.register('secrets.held', (params) => {
+    if (params.threadId !== undefined) {
+      if (typeof params.threadId !== 'string') throw refused('secrets.held: threadId must be a string', { field: 'threadId', expected: 'a thread id' });
+      core.threads.require(params.threadId);
+    }
+    return { held: core.secrets.held(params.threadId) };
+  });
+  core.router.register('secrets.revoke', (params) => {
+    if (typeof params.threadId !== 'string') throw refused('secrets.revoke: threadId must be a string', { field: 'threadId', expected: 'a thread id' });
+    return core.secrets.revoke(params.threadId, params.ref);
+  });
   core.router.register('secrets.list', async (params, ctx) => {
     for (const field of ['threadId', 'projectId'] as const) {
       if (field in params && typeof (params as Record<string, unknown>)[field] !== 'string') throw refused(`secrets.list: ${field} must be a string`, { field, expected: field === 'threadId' ? 'a thread id' : 'a project id' });

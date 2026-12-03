@@ -13,13 +13,14 @@ import { loginFolders, publishLoginCatalog } from './account-login.ts';
 import { AccountOperations } from './account-operations.ts';
 import { openCodeBackgroundCompaction } from './providers/opencode.ts';
 import { activeSubscriptionProxy, subscriptionProxyEnv } from './subscription-proxy.ts';
-import { agentEnv, hostAgentsEnabled, profileFor, resolveExecutable, resolveLaunch } from './providers/resolve.ts';
+import { agentEnv, hostAgentsEnabled, profileFor, resolveLaunch } from './providers/resolve.ts';
 import { sqliteHasRows } from './providers/sqlite-login.ts';
 import { providerLoginHome, providerSessionFiles } from './providers/session-paths.ts';
 import { browserNoopPath, browserNoopScript, currentOs, homePath } from './paths.ts';
 import { shareKeys, shareProfile, unshareProfile, type ShareProblem } from './profile-share.ts';
 import type { SpawnedPipedProcess } from './procs.ts';
 import { logAccountStatus, logLoginState } from './account-log.ts';
+import { dropLoginRevision, noteLogin, noteSignIn } from './account-login-revision.ts';
 
 /** The thread a login process is traced under. It is a name, never a real thread. */
 function loginThreadId(accountId: AccountId): string {
@@ -216,6 +217,7 @@ export class AccountStore {
           this.#core.journal.deleteAccount(accountId);
           if (account.isolationDir === null) this.#core.journal.setSetting(`account-default-removed:${account.providerId}`, true);
           this.#core.journal.deleteSetting(`account-auth-rejected:${accountId}`);
+          dropLoginRevision(this.#core, accountId);
           // A stale grant would make every later agents.accounts.set refuse the whole list.
           const grants = this.#core.workforce.resident.grants();
           if (grants.some(g => g.accountId === accountId)) this.#core.journal.setSetting('agents:account-grants', grants.filter(g => g.accountId !== accountId));
@@ -232,7 +234,7 @@ export class AccountStore {
    * for a new account and after a login, which may change what an unchanged
    * status stands for.
    */
-  check(accountId: AccountId, announce = false): Account {
+  check(accountId: AccountId, announce = false, signedIn = false): Account {
     const account = this.require(accountId);
     const provider = this.#core.providers.get(account.providerId);
     let status = provider === undefined ? 'error' : this.#sessionStatus(account, provider);
@@ -242,6 +244,7 @@ export class AccountStore {
     const next: Account = { ...account, status };
     this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => {
       this.#core.journal.putAccount(next);
+      if (signedIn && status === 'ok') noteSignIn(this.#core, accountId); // A status names no login.
     });
     // Logged once stored, so the log never shows a change the journal refused.
     if (status !== account.status) logAccountStatus(this.#core, account, status);
@@ -259,21 +262,24 @@ export class AccountStore {
     return next;
   }
 
-  async verify(accountId: AccountId): Promise<Account> {
+  /** `signedIn`: right after a successful sign-in, which a check begun before it cannot answer for. */
+  async verify(accountId: AccountId, signedIn = false): Promise<Account> {
     const pending = this.#checks.get(accountId);
-    if (pending) return pending;
-    const promise = this.#verifyConnection(accountId).finally(() => this.#checks.delete(accountId));
+    if (pending && !signedIn) return pending;
+    const check = () => this.#verifyConnection(accountId, signedIn);
+    const checking = pending ? pending.then(check, check) : check();
+    const promise = checking.finally(() => { if (this.#checks.get(accountId) === promise) this.#checks.delete(accountId); });
     this.#checks.set(accountId, promise);
     return promise;
   }
 
-  async #verifyConnection(accountId: AccountId): Promise<Account> {
+  async #verifyConnection(accountId: AccountId, signedIn: boolean): Promise<Account> {
     const account = this.require(accountId);
     const provider = this.#core.providers.require(account.providerId);
-    if (activeSubscriptionProxy(this.#core, provider)) return this.check(accountId);
+    if (activeSubscriptionProxy(this.#core, provider)) return this.check(accountId, signedIn, signedIn);
     // The check starts the agent: for a provider turned off, the files answer alone.
-    if (!this.#core.providers.enabled(provider.id)) return this.check(accountId);
-    if (provider.protocol !== 'codex-appserver' && provider.protocol !== 'claude-sdk') return this.check(accountId);
+    if (!this.#core.providers.enabled(provider.id)) return this.check(accountId, signedIn, signedIn);
+    if (provider.protocol !== 'codex-appserver' && provider.protocol !== 'claude-sdk') return this.check(accountId, signedIn, signedIn);
     const profile = profileFor(provider);
     const launch = resolveLaunch(profile);
     if (!launch) throw refused(`${provider.name} is not installed`, { accountId, field: 'executable' });
@@ -294,15 +300,17 @@ export class AccountStore {
       this.#saveCheck(accountId, { status: 'error', identity: null });
       throw refused(`connection check failed: ${messageOf(error)}`, { accountId });
     } finally { await operation.close(); }
-    return this.#saveCheck(accountId, result);
+    return this.#saveCheck(accountId, result, signedIn);
   }
 
-  #saveCheck(accountId: AccountId, result: Pick<Account, 'status' | 'identity'>): Account {
+  /** A sign-in that left the account usable is a login, whatever login it names: its credentials may be new. */
+  #saveCheck(accountId: AccountId, result: Pick<Account, 'status' | 'identity'>, signedIn = false): Account {
     const current = this.require(accountId);
     if (result.status === 'ok') this.#core.journal.deleteSetting(`account-auth-rejected:${accountId}`);
-    if (current.status === result.status && current.identity === result.identity) return current;
+    const login = signedIn && result.status === 'ok';
+    if (!login && current.status === result.status && current.identity === result.identity) return current;
     const next = { ...current, ...result };
-    this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => this.#core.journal.putAccount(next));
+    this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => { this.#core.journal.putAccount(next); if (login) noteSignIn(this.#core, accountId); else noteLogin(this.#core, current, next); });
     if (current.status !== result.status) logAccountStatus(this.#core, current, result.status);
     this.#core.bus.emit('accounts.updated', next);
     return next;
@@ -328,9 +336,18 @@ export class AccountStore {
    * agent's own and lands in the account's directory, whatever the proxy is.
    */
   accountEnv(account: Account, provider: ProviderDescriptor, thread: Pick<ThreadSummary, 'parentThreadId' | 'agentSessionId'> = {}, { gateway = true }: { gateway?: boolean } = {}): Record<string, string> {
+    if (profileFor(provider) === undefined) return {};
+    this.prepare(account, provider);
+    const env = this.profileEnv(account, provider);
+    if (provider.quirks?.includes('antigravity') === true) Object.assign(env, antigravityCertificates(currentOs(), process.env, existsSync));
+    // OpenCode 2's own background compaction follows the thread type, off included; the driver adds the limit once it knows the window.
+    return openCodeBackgroundCompaction(provider.id, effectiveCompaction(this.#core.settings.get(), thread).backgroundCompaction, { ...env, ...(gateway ? subscriptionProxyEnv(this.#core, provider) : {}) });
+  }
+
+  /** The profile's own variables for this account, `{isolationDir}` filled in; reads and writes nothing. */
+  profileEnv(account: Account, provider: ProviderDescriptor): Record<string, string> {
     const profile = profileFor(provider);
     if (profile === undefined) return {};
-    this.prepare(account, provider);
     const isolationDir = account.isolationDir;
     const env: Record<string, string> = { ...profile.env };
     if (isolationDir !== null) {
@@ -341,9 +358,7 @@ export class AccountStore {
     for (const [key, value] of Object.entries(env)) {
       env[key] = isolationDir === null ? value : value.split('{isolationDir}').join(isolationDir);
     }
-    if (provider.quirks?.includes('antigravity') === true) Object.assign(env, antigravityCertificates(currentOs(), process.env, existsSync));
-    // OpenCode 2's own background compaction follows the thread type, off included; the driver adds the limit once it knows the window.
-    return openCodeBackgroundCompaction(provider.id, effectiveCompaction(this.#core.settings.get(), thread).backgroundCompaction, { ...env, ...(gateway ? subscriptionProxyEnv(this.#core, provider) : {}) });
+    return env;
   }
 
   /**
@@ -461,17 +476,17 @@ export class AccountStore {
 
     const [first, ...args] = command;
     if (first === undefined) throw refused('the login command is empty', { accountId, field: 'login.command' });
-    const executable = this.#loginExecutable(provider, first);
+    const [executable, ...launchArgs] = this.#loginCommand(provider, first, args);
 
     let spawned: SpawnedPipedProcess;
     this.#core.providers.installs.acquire(provider.id);
     try {
-      spawned = this.#core.procs.spawnPiped(loginThreadId(accountId), executable, args, { cwd: isolationDir, env });
+      spawned = this.#core.procs.spawnPiped(loginThreadId(accountId), executable, launchArgs, { cwd: isolationDir, env });
     } catch (error) {
       this.#core.providers.installs.release(provider.id);
       throw refused(`the login command ${executable} did not start: ${messageOf(error)}`, {
         accountId,
-        command: [executable, ...args].join(' '),
+        command: [executable, ...launchArgs].join(' '),
       });
     }
 
@@ -522,15 +537,12 @@ export class AccountStore {
         env,
         cols,
         rows,
-        type: [this.#loginExecutable(provider, first), ...args],
+        type: this.#loginCommand(provider, first, args),
         onExit: () => {
           this.#core.providers.installs.release(provider.id);
           if (this.#core.journal.isClosed()) return;
-          try {
-            this.check(accountId, true);
-          } catch {
-            // the account was removed while its terminal ran
-          }
+          // A usable account after the login shell is a login: it may be another one.
+          try { this.check(accountId, true, true); } catch { /* the account was removed while its terminal ran */ }
         },
       });
     } catch (error) {
@@ -667,10 +679,10 @@ export class AccountStore {
       try {
         const provider = this.#core.providers.require(this.require(accountId).providerId);
         if (!run.cancelled && provider.protocol === 'codex-appserver') {
-          const checked = await this.verify(accountId);
+          const checked = await this.verify(accountId, failure === null);
           if (failure === null && checked.status !== 'ok') failure = 'Codex finished signing in but the account is not connected. Retry the connection.';
         } else {
-          const checked = this.check(accountId, true);
+          const checked = this.check(accountId, true, !run.cancelled && failure === null);
           if (!run.cancelled && failure === null && checked.status === 'ok' && catalog !== null) void publishLoginCatalog(this.#core, checked, provider, catalog, loginThreadId(accountId));
         }
       } catch (error) { failure ??= messageOf(error); }
@@ -766,15 +778,16 @@ export class AccountStore {
 
   /**
    * A descriptor names its executable the way a shell would (`claude`). When the
-   * OS profile already resolved that same name to a real file, use the file: the
-   * CLI here is an install the PATH does not always carry.
+   * OS profile names it, use the resolved launch. An npm install may only have
+   * a package script, so the command also needs its runtime and script prefix.
    */
-  #loginExecutable(provider: ProviderDescriptor, first: string): string {
+  #loginCommand(provider: ProviderDescriptor, first: string, args: string[]): [string, ...string[]] {
     const profile = profileFor(provider);
-    if (profile === undefined) return first;
-    const named = profile.executable.some((candidate) => candidate.kind === 'path' && candidate.value === first);
-    if (!named) return first;
-    return resolveExecutable(profile) ?? first;
+    const named = profile?.executable.some((candidate) =>
+      (candidate.kind === 'path' && candidate.value === first)
+      || (candidate.kind === 'npm' && candidate.value.endsWith(`#${first}`)));
+    const launch = named ? resolveLaunch(profile) : null;
+    return launch === null ? [first, ...args] : [launch.executable, ...launch.prefix, ...args];
   }
 
   #emitLogin(
@@ -803,9 +816,9 @@ export class AccountStore {
     try {
       const provider = this.#core.providers.require(this.require(accountId).providerId);
       if (!run.cancelled && exitCode === 0 && provider.protocol === 'claude-sdk') {
-        const checked = await this.verify(accountId);
+        const checked = await this.verify(accountId, failure === null);
         if (failure === null && checked.status !== 'ok') failure = 'The sign-in finished but the account is not connected. Retry the connection.';
-      } else this.check(accountId, true);
+      } else this.check(accountId, true, !run.cancelled && exitCode === 0);
     } catch (error) { failure ??= messageOf(error); }
     this.#logins.delete(accountId);
     if (run.cancelled) failure = 'Sign-in cancelled';

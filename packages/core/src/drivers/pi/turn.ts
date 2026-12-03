@@ -10,6 +10,8 @@ import type { PiUsage, ToolView } from './protocol.ts';
  */
 export class PiTurn extends DecidedTurnParts {
   readonly #tools = new ToolCards(this);
+  readonly #settingsReady = Promise.withResolvers<boolean>();
+  readonly settingsReady = this.#settingsReady.promise;
 
   #status: TurnResult['status'] = 'done';
   #error: string | null = null;
@@ -17,11 +19,19 @@ export class PiTurn extends DecidedTurnParts {
 
   /** The pi session id the process was launched with, kept as the thread's. */
   sessionId: string | null;
+  checkpoint?: TurnResult['checkpoint'];
   usage: Usage | null = null;
   /** The prompt cache lifetime of the last request that named one. */
   cacheLife: PromptCacheLife | null = null;
   /** When the last assistant message started streaming, a little after its request left (`TurnResult.cacheAt`). */
   requestAt: number | null = null;
+  /**
+   * pi compacted the context, in this run or one that left the meter pending:
+   * the next answer's usage is the first measure of what is left, written at
+   * once, since `get_session_stats` reads null until then and the meter would
+   * wait for the run's end.
+   */
+  measureNext = false;
   /** The error of the last assistant message, promoted only if the run settles on it. */
   pendingError: string | null = null;
   /** Set once the stop deadline runs for this turn. */
@@ -37,10 +47,15 @@ export class PiTurn extends DecidedTurnParts {
   constructor(ctx: TurnContext) {
     super(ctx);
     this.sessionId = ctx.sessionId;
+    this.measureNext = ctx.thread.context?.pending === true;
   }
 
   noteSession(sessionId: string): void {
     this.sessionId = sessionId;
+  }
+
+  allowLiveSettings(): void {
+    this.#settingsReady.resolve(!this.isStopped && !this.decided);
   }
 
   /**
@@ -92,11 +107,13 @@ export class PiTurn extends DecidedTurnParts {
     if (this.settled) return;
     this.settled = true;
     this.decided = true;
+    this.#settingsReady.resolve(false);
     this.wake();
     this.decide();
     this.resolve(this.#status, () => ({
       status: this.#status,
       sessionId: this.sessionId,
+      ...(this.#status === 'done' && this.checkpoint ? { checkpoint: this.checkpoint } : {}),
       usage: this.usage,
       error: this.#error ?? undefined,
       ...(this.#diagnosticError === undefined ? {} : { diagnosticError: this.#diagnosticError }),

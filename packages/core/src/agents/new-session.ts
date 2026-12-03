@@ -96,14 +96,16 @@ export class AgentNewSessions {
     };
     const start: Started = { messageId: message.id, turnId: message.turnId, at: now, by: request.by };
     const next: ThreadSummary = { ...thread, sessionId: null, sessionResumeAt: null, sessionGeneration: (thread.sessionGeneration ?? 0) + 1, context: null, promptCache: null };
-    core.journal.append({ type: 'agent.session.new', threadId, version: 1, payload: { messageId: message.id, by: request.by, note: request.note !== null, sessionGeneration: next.sessionGeneration } }, () => {
+    core.bus.afterCommit(() => core.journal.append({ type: 'agent.session.new', threadId, version: 1, payload: { messageId: message.id, by: request.by, note: request.note !== null, sessionGeneration: next.sessionGeneration } }, () => {
       core.journal.putMessage(message);
       core.journal.setSetting(`${HISTORY_START_PREFIX}${threadId}`, start);
       core.journal.setSetting(`${HANDOFF_PREFIX}${threadId}`, { by: request.by, note: request.note, turnId: null } satisfies Handoff);
       // Nothing of the conversation left may come back: not a session this account
       // left before, the tail of a compaction or the context block it read.
       for (const prefix of ['account-sessions:', 'compaction-tail:', 'agents:context:']) core.journal.deleteSetting(`${prefix}${threadId}`);
-    });
+      // Work the old conversation lost is no task of the new one.
+      core.threads.backgroundLosses.forget(threadId);
+    }));
     core.bus.emit('message.started', message);
     core.bus.emit('message.completed', { threadId, messageId: message.id, state: 'complete' });
     // The warm process holds the old session; a turn queued meanwhile took that session too.

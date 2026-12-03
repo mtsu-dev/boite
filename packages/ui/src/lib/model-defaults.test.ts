@@ -28,6 +28,35 @@ test('a paired device discovers every available provider and the selected ACP mo
   } finally { vi.restoreAllMocks(); }
 });
 
+test("an agent's new list that drops a model's effort scale asks for that scale again", async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  try {
+    const model: ModelInfo = { id: 'vendor/native-model', name: 'Native model' };
+    const original = client.call.bind(client);
+    const asked: unknown[] = [];
+    vi.spyOn(client, 'call').mockImplementation((method, params) => {
+      if (method !== 'providers.probe') return original(method, params);
+      // OpenCode lists no scale until a session is on the model.
+      if ((params as { model?: string }).model === undefined) return Promise.resolve({ models: [model], probedAt: Date.now() }) as never;
+      asked.push(params);
+      return Promise.resolve({ models: [{ ...model, effort: { levels, default: 'high' } }], probedAt: Date.now() }) as never;
+    });
+    const scale = () => store.modelsOf('opencode', 'a-opencode').find(row => row.id === model.id)?.effort?.default;
+    await store.probeModels('opencode', 'a-opencode', true);
+    await store.probeModelEffort('opencode', 'a-opencode', model.id);
+    expect(scale()).toBe('high');
+    // Asked once per model while the list keeps its scale.
+    await store.probeModelEffort('opencode', 'a-opencode', model.id);
+    expect(asked).toHaveLength(1);
+    // The agent was updated outside Boite: its new list names no scale for that model yet.
+    await store.probeModels('opencode', 'a-opencode', true);
+    expect(scale()).toBeUndefined();
+    await store.probeModelEffort('opencode', 'a-opencode', model.id);
+    expect(asked).toHaveLength(2);
+    expect(scale()).toBe('high');
+  } finally { vi.restoreAllMocks(); }
+});
+
 test('Claude never offers descriptor placeholders before discovery or after a failed read', async ({ ready }) => {
   const { store, client } = await ready({ delayMs: 0 });
   const provider = store.providerOf('claude')!;
@@ -296,4 +325,104 @@ test('a draft on a model the core already listed is created without reading the 
   // A refresh still reading behind the send must not hold it.
   expect(await store.prepareDraftChoice(choice)).toEqual(choice);
   expect(calls.mock.calls.some(([method]) => method === 'providers.probe')).toBe(false);
+});
+
+test('a new prompt never opens on an obsolete provider while its replacement can run', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  // The core lists OpenCode before OpenCode 2; both are signed in and nothing is remembered.
+  store.providers = ['opencode', 'opencode-v2'].map((id) => store.providerOf(id)!);
+  store.prefs.providerId = null;
+  expect(store.accountsOf('opencode-v2').length).toBeGreaterThan(0);
+  expect(store.defaultChoice()?.providerId).toBe('opencode-v2');
+});
+
+test("another agent's lists dropped while a draft's first send checks its model leave that check standing", async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const provider = store.providerOf('opencode')!;
+  const account = store.accountsOf(provider.id)[0]!;
+  store.prefs.providerId = provider.id;
+  store.prefs.accountId = account.id;
+  store.startDraft();
+  const choice = { ...store.defaultChoice()!, effort: null };
+  expect(choice.model).toBeTruthy();
+  let answer!: () => void;
+  const answered = { promise: new Promise<void>((resolve) => { answer = resolve; }), resolve: () => answer() };
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'providers.probe' && (params as { providerId: string }).providerId === provider.id) {
+      await answered.promise;
+      return { models: [{ id: choice.model!, name: 'Listed', default: true }], probedAt: Date.now() } as never;
+    }
+    return original(method, params as never) as never;
+  });
+  const prepared = store.prepareDraftChoice(choice);
+  // Claude switched off meanwhile: the core drops Claude's lists only.
+  await client.call('providers.setEnabled', { providerId: 'claude', enabled: false });
+  answered.resolve();
+  expect(await prepared).toMatchObject({ providerId: provider.id, model: choice.model });
+  expect(store.error).toBeNull();
+});
+
+test('a picker opened after the core dropped its lists asks again instead of joining the read the drop outdated', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const provider = store.providerOf('opencode')!;
+  const account = store.accountsOf(provider.id)[0]!;
+  const listed: ModelInfo[] = [{ id: 'vendor/new-release', name: 'New release', default: true }];
+  let refuse!: () => void;
+  const outdated = new Promise<void>((resolve) => { refuse = resolve; });
+  const original = client.call.bind(client);
+  let reads = 0;
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method !== 'providers.probe' || (params as { providerId: string }).providerId !== provider.id) return original(method, params as never) as never;
+    // The first read began under the old release: the core refuses it once the update dropped its lists.
+    if (++reads === 1) {
+      await outdated;
+      throw new Error('the provider or account changed during discovery; refresh models');
+    }
+    return { models: listed, probedAt: Date.now() } as never;
+  });
+  const first = store.probeModels(provider.id, account.id, true);
+  await vi.waitFor(() => expect(reads).toBe(1));
+  // Switched off and on again: the core drops OpenCode's lists, as an update from Boite does.
+  let drops = 0;
+  client.on('providers.catalogsDropped', ({ providerIds }) => { if (providerIds.includes(provider.id)) drops++; });
+  await client.call('providers.setEnabled', { providerId: provider.id, enabled: false });
+  await client.call('providers.setEnabled', { providerId: provider.id, enabled: true });
+  await vi.waitFor(() => expect(drops).toBe(2));
+  const reopened = store.probeModels(provider.id, account.id, false, { look: true });
+  refuse();
+  await Promise.all([first, reopened]);
+  expect(reads).toBe(2);
+  expect(store.modelsOf(provider.id, account.id).map((model) => model.id)).toEqual([listed[0]!.id]);
+  expect(store.error).toBeNull();
+});
+
+test('a core that drops no lists by name has every list dropped when its providers change', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const provider = store.providerOf('opencode')!;
+  const account = store.accountsOf(provider.id)[0]!;
+  await store.probeModels(provider.id, account.id, true);
+  expect(store.probedModels[`${provider.id}::${account.id}`]).toBeDefined();
+  // A newer core names the lists it drops: the list stands across an announcement that drops none.
+  client.announceProvidersOnly();
+  await vi.waitFor(() => expect(store.providers.length).toBeGreaterThan(0));
+  expect(store.probedModels[`${provider.id}::${account.id}`]).toBeDefined();
+  // An older core announces no drop: the client drops every list, as it did with that core.
+  store.core = { ...store.core!, features: { ...store.core!.features, catalogDrops: undefined } };
+  client.announceProvidersOnly();
+  await vi.waitFor(() => expect(store.probedModels[`${provider.id}::${account.id}`]).toBeUndefined());
+});
+
+test('a look takes the list the core answers, even when no event follows it', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const provider = store.providerOf('opencode')!;
+  const account = store.accountsOf(provider.id)[0]!;
+  await store.probeModels(provider.id, account.id, true);
+  const listed: ModelInfo[] = [{ id: 'vendor/answered', name: 'Answered', default: true }];
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => method === 'providers.probe'
+    ? { models: listed, probedAt: Date.now() } as never
+    : original(method, params as never) as never);
+  store.lookModels(provider.id, account.id);
+  await vi.waitFor(() => expect(store.modelsOf(provider.id, account.id).map((model) => model.id)).toEqual(['vendor/answered']));
 });

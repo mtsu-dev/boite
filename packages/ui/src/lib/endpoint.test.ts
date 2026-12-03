@@ -13,6 +13,7 @@ import {
   keepDropped,
   rememberSession,
   removeBrought,
+  setDropped,
   removeEnvironment,
   resolveEndpoint,
   storeEndpoint,
@@ -125,6 +126,36 @@ describe('resolveEndpoint', () => {
     expect(endpoint).toEqual({ url: 'https://my-core.example', token: 'session-key', paired: true });
     expect(readStoredEndpoint()).toEqual({ url: 'https://my-core.example', token: 'session-key', paired: true });
     expect(window.location.search).toBe('');
+  });
+
+  test('a refused link opens on no key the group brought that another window stored while the owner answered', async () => {
+    storeEndpoint({ url: 'https://my-core.example', token: 'session-key', paired: true });
+    at('/?core=https://other.example');
+
+    const endpoint = await resolveEndpoint(false, async () => {
+      // Nobody vetted it: the start read the core stored before.
+      storeEndpoint({ url: 'http://10.0.0.8:1', token: 'dropped', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+      return false;
+    });
+
+    expect(endpoint?.token).not.toBe('dropped');
+    // It opens on the core the start read, not on the page's origin.
+    expect(endpoint).toEqual({ url: 'https://my-core.example', token: 'session-key', paired: true });
+  });
+
+  test('a refused link falls back on no core the start read that the group dropped while the owner answered', async () => {
+    storeEndpoint({ url: 'http://10.0.0.5:1', token: 'a-key', paired: true, coreId: 'a', groupId: 'grp', epoch: 1 });
+    at('/?core=https://other.example');
+
+    const endpoint = await resolveEndpoint(false, async () => {
+      // Another window heard the group drop it, then opened another member nobody vetted.
+      setDropped('http://10.0.0.5:1', 1, 'grp');
+      storeEndpoint({ url: 'http://10.0.0.8:1', token: 'b-key', paired: true, coreId: 'b', groupId: 'grp', epoch: 1 });
+      return false;
+    });
+
+    expect(endpoint?.token).not.toBe('a-key');
+    expect(endpoint?.token).not.toBe('b-key');
   });
 
   test('with nobody to ask, a link to an unknown core is refused', async () => {
@@ -342,6 +373,25 @@ describe('environments', () => {
     at('/');
   });
 
+  test('an address mark is of the group that dropped the machine there: another group\'s admissions neither meet it nor raise it', () => {
+    setDropped('http://10.0.0.8:9000', 3, 'a');
+    expect([isDropped('http://10.0.0.8:9000', 1, 'a'), isDropped('http://10.0.0.8:9000', 1, 'b'), isDropped('http://10.0.0.8:9000', 1)]).toEqual([true, false, true]);
+    // The next group restarts its admissions: its drop of the first one there ends at that one, not at the other group's third.
+    setDropped('http://10.0.0.8:9000', 1, 'b');
+    expect([isDropped('http://10.0.0.8:9000', 1, 'b'), isDropped('http://10.0.0.8:9000', 2, 'b')]).toEqual([true, false]);
+    // A mark written with no group known holds for every group.
+    setDropped('http://10.0.0.9:9000', 1);
+    expect(isDropped('http://10.0.0.9:9000', 1, 'b')).toBe(true);
+  });
+
+  test('letting go of an admission whose later key the list keeps still lets go of the core the window opens on with the earlier one', () => {
+    upsertEnvironment({ url: 'http://10.0.0.4:1', token: 'second', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+    storeEndpoint({ url: 'http://10.0.0.4:1', token: 'first', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
+    removeBrought('http://10.0.0.4:1', { coreId: 'c', groupId: 'grp', epoch: 1 }, 1);
+    expect(readStoredEndpoint()).toBeNull();
+    expect(readEnvironments().find((env) => env.url === 'http://10.0.0.4:1')).toMatchObject({ token: 'second', epoch: 2 });
+  });
+
   test('the group\'s mark stays with the core the window opens on, and that core goes with its machine whatever key it holds', () => {
     const url = 'http://10.0.0.5:9000';
     // Two windows each got a key for the same machine of the group: one is the stored core, the other the saved entry.
@@ -375,6 +425,8 @@ describe('environments', () => {
     expect(droppedSince('http://10.0.0.7:9000', began)).toBe(false);
     removeBrought('http://10.0.0.7:9000', { coreId: 'e', groupId: 'grp' }, 1);
     expect([isDropped('http://10.0.0.7:9000'), droppedSince('http://10.0.0.7:9000', began), droppedSince('http://10.0.0.7:9000', Date.now() + 1000)]).toEqual([true, true, false]);
+    // A key of a later admission than the one dropped meanwhile is not refused by it; one of that admission or with none known is.
+    expect([1, 2, undefined].map((epoch) => droppedSince('http://10.0.0.7:9000', began, { coreId: 'e', groupId: 'grp', epoch }))).toEqual([true, false, true]);
     // And so does the group bringing the machine back at that address.
     rememberSession({ url: 'http://10.0.0.6:9000', token: '', ticket: 't', coreId: 'c', groupId: 'grp' }, 'one');
     removeBrought('http://10.0.0.6:9000', { coreId: 'c', groupId: 'grp' }, 1);
@@ -385,7 +437,7 @@ describe('environments', () => {
     // The machine is marked as what it is too, for a window that holds it under another address, until a later admission brings it back.
     removeBrought('http://10.0.0.6:9000', { coreId: 'c', groupId: 'grp' }, 2);
     expect([isMemberDropped('grp', 'c'), isMemberDropped('grp', 'c', 2), isMemberDropped('grp', 'c', 3), isMemberDropped('other', 'c')]).toEqual([true, true, false, false]);
-    expect(droppedSince('http://10.0.0.9:9000', began, { coreId: 'c', groupId: 'grp' })).toBe(true);
+    expect([undefined, 2, 3].map((epoch) => droppedSince('http://10.0.0.9:9000', began, { coreId: 'c', groupId: 'grp', epoch }))).toEqual([true, true, false]);
     rememberSession({ url: 'http://10.0.0.6:9000', token: '', ticket: 't', coreId: 'c', groupId: 'grp', epoch: 3 }, 'three');
     expect(isMemberDropped('grp', 'c')).toBe(false);
     // Many later removals make room among the addresses, never among the machines: a removal stays known.
@@ -413,8 +465,20 @@ describe('environments', () => {
     expect([isMemberDropped('grp', 'c', 3), isDropped('http://10.1.299.1:9000'), isDropped('http://10.1.298.1:9000')]).toEqual([true, false, true]);
     rememberSession({ url: 'http://10.0.0.6:9000', token: '', ticket: 't', coreId: 'c', groupId: 'grp', epoch: 4 }, 'four');
     // A machine that only moved leaves no mark: it may come back to the address it had.
-    removeBrought('http://10.0.0.6:9000', { coreId: 'c', groupId: 'grp' });
+    removeBrought('http://10.0.0.6:9000', { coreId: 'c', groupId: 'grp', epoch: 4 });
     expect([isDropped('http://10.0.0.6:9000'), readEnvironments().some((env) => env.url === 'http://10.0.0.6:9000')]).toEqual([false, false]);
+  });
+
+  test('letting go of a key whose admission is unknown keeps the one another window saved there for a known admission', () => {
+    const route = `http://10.0.0.1:1/group/relay/${'f'.repeat(64)}`;
+    rememberSession({ url: route, token: '', ticket: 't', coreId: 'pc', groupId: 'grp', epoch: 2 }, 'two');
+    // A window still holding the machine from a key saved with no admission sees it move, or the group drop an earlier admission.
+    removeBrought(route, { coreId: 'pc', groupId: 'grp' });
+    removeBrought(route, { coreId: 'pc', groupId: 'grp' }, 1);
+    expect(readEnvironments().find((env) => env.url === route)).toMatchObject({ token: 'two', epoch: 2 });
+    // The group dropping that very admission lets it go.
+    removeBrought(route, { coreId: 'pc', groupId: 'grp' }, 2);
+    expect(readEnvironments().some((env) => env.url === route)).toBe(false);
   });
 
   test('the core a link names is read before the link is taken, whatever key the link brings', () => {

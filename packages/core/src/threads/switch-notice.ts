@@ -30,6 +30,14 @@ export function turnSwitch(core: Core, turn: Turn): TurnSwitch | undefined {
   return { from: side(core, from), to: side(core, to), ...(execution.accountLeft ? { reason: execution.accountLeft } : {}) };
 }
 
+/** The effort can still change during native preparation. Keep any history the prompt already carries. */
+export function reconcileTurnSwitch(core: Core, turn: Turn): void {
+  const switched = turnSwitch(core, turn);
+  const handover = turn.switched?.handover;
+  if (!switched) delete turn.switched;
+  else turn.switched = handover === undefined ? switched : { ...switched, handover };
+}
+
 /**
  * The prompt of `turn` was built for a new native session: its divider gains
  * what that session was handed. Only a change of account or agent starts one;

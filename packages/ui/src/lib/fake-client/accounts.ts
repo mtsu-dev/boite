@@ -59,13 +59,19 @@ function gatewayRows(state: SubscriptionProxyQuotas): AccountQuota[] {
   })));
 }
 
+/** As the core's `isOpenCode`: OpenCode 1 or 2, whose Go login is read beside any gateway. */
+export function isOpenCodeProvider(providerId: string): boolean {
+  return providerId === 'opencode' || providerId === 'opencode-v2';
+}
+
 export function quotas(ctx: FakeContext): AccountQuota[] {
   return [...accountQuotas(ctx), ...gatewayRows(gatewayQuotas(ctx))].map(row => ctx.quotaAlerts[row.accountId] ? { ...row, alerts: { ...ctx.quotaAlerts[row.accountId] } } : row);
 }
 
 function accountQuotas(ctx: FakeContext): AccountQuota[] {
   const accounts = ctx.accounts;
-  const proxied = (providerId: string) => subscriptionProxyOf(ctx.settings, ctx.providers.find(provider => provider.id === providerId), gatewayQuotas(ctx)) !== null;
+  // As `QuotaStore`: OpenCode keeps its Go login beside a gateway, so its reading stays its own.
+  const proxied = (providerId: string) => !isOpenCodeProvider(providerId) && subscriptionProxyOf(ctx.settings, ctx.providers.find(provider => provider.id === providerId), gatewayQuotas(ctx)) !== null;
   // As the core: a managed Antigravity account reads its own sign-in, so one
   // not signed in yet reports why instead of limits.
   const signedOut = (account: (typeof accounts)[number]) => account.providerId === 'antigravity'
@@ -78,7 +84,7 @@ function accountQuotas(ctx: FakeContext): AccountQuota[] {
         ? { kind: 'budget' as const, enabled: true, remaining: 75, limit: 100, unlimited: false }
         : { kind: 'balance' as const, enabled: null, remaining: 42, limit: null, unlimited: false },
     } : {}),
-    accountId: account.id, providerId: account.providerId, providerName: account.providerId === 'opencode' || account.providerId === 'opencode-v2' ? 'OpenCode Go' : ctx.providers.find((p) => p.id === account.providerId)?.name ?? account.providerId,
+    accountId: account.id, providerId: account.providerId, providerName: isOpenCodeProvider(account.providerId) ? 'OpenCode Go' : ctx.providers.find((p) => p.id === account.providerId)?.name ?? account.providerId,
     label: account.label, enabled: enabled(account.id),
     status: proxied(account.providerId) || ctx.providers.find(provider => provider.id === account.providerId)?.enabled === false || account.providerId === 'echo' || account.providerId === 'pi' ? 'unsupported' : !enabled(account.id) ? 'disabled' : signedOut(account) ? 'unavailable' : 'ready',
     checkedAt: signedOut(account) ? null : Date.now(), error: signedOut(account) && ctx.quotaEnabled[account.id] !== false ? 'Sign in to Antigravity in Providers to see its limits.' : null,
@@ -217,7 +223,6 @@ export function accountMethods(ctx: FakeContext) {
         identity: null,
         createdAt: ctx.now()
       };
-      // As the core's `check`: a fresh isolated account is signed out until a login runs in it.
       account.status = sessionStatus(provider, account, false);
       account.identity = account.status === 'ok' ? 'you@example.com' : null;
       ctx.accounts.push(account);
@@ -326,7 +331,10 @@ export function accountMethods(ctx: FakeContext) {
       const id = `login:${account.id}`;
       const cwd = account.isolationDir ?? 'C:\\Users\\you';
       if (!ctx.terminals.has(id)) {
-        ctx.terminals.set(id, { cwd, output: `PS ${cwd}> & ${provider.id} auth login\r\n${FAKE_LOGIN_MENU}`, line: '', history: [] });
+        const output = provider.protocol === 'pi'
+          ? `PS ${cwd}> & pi --no-session\r\npi\r\n`
+          : `PS ${cwd}> & ${provider.id} auth login\r\n${FAKE_LOGIN_MENU}`;
+        ctx.terminals.set(id, { cwd, output, line: '', history: [] });
       }
       const shell = ctx.terminals.get(id)!;
       return { id, cwd: shell.cwd, output: shell.output };

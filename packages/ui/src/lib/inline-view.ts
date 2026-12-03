@@ -9,6 +9,7 @@ import { glides } from './motion';
 import { paragraphBlocks, visibleAnswer } from './message-display';
 import { FenceScan } from './fences';
 import { writtenPlan } from './plan';
+import { blockText } from './markdown';
 
 export type ViewPart = Extract<MessagePart, { type: 'artifact' }> & { view: InlineView };
 
@@ -79,7 +80,7 @@ export function answerPieces(blocks: readonly string[]): AnswerPiece[] | null {
     let from = 0;
     let piece = 0;
     const text = (to: number) => {
-      const part = lines.slice(from, to).join('\n').trim();
+      const part = blockText(lines.slice(from, to).join('\n'));
       if (part) pieces.push({ kind: 'text', key: piece === 0 && to === lines.length ? String(index) : `${index}.${piece}`, block: part });
       piece += 1;
     };

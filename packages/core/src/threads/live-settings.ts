@@ -1,7 +1,4 @@
-import type { LiveTurnSettings, TurnHandle } from '../drivers/types.ts';
-
-/** A setter that never answers must not hold the changes queued behind it. */
-const UPDATE_TIMEOUT_MS = 3_000;
+import { LIVE_SETTINGS_TIMEOUT_MS, type LiveTurnSettings, type TurnHandle } from '../drivers/types.ts';
 
 /** The effort and the speed a running turn is on, or should move to. */
 export interface TurnSettings {
@@ -19,14 +16,17 @@ export interface TurnSettings {
 export class LiveSettings {
   private handle: TurnHandle | null = null;
   private wanted: TurnSettings | null = null;
+  private effortChange = new AbortController();
   private pending = Promise.resolve();
   private finished = Promise.withResolvers<void>();
+  private unconfirmed: LiveTurnSettings = {};
 
   constructor(private readonly current: () => TurnSettings, private readonly applied: (taken: LiveTurnSettings) => void) {}
 
   attach(handle: TurnHandle): void {
     this.handle = handle;
     this.finished = Promise.withResolvers<void>();
+    this.unconfirmed = {};
     if (this.wanted !== null) this.change(this.wanted);
   }
 
@@ -35,28 +35,50 @@ export class LiveSettings {
     this.finished.resolve();
   }
 
+  readEffort(): { effort: string | null; superseded: AbortSignal } {
+    return { effort: this.wanted === null ? this.current().effort : this.wanted.effort, superseded: this.effortChange.signal };
+  }
+
   change(wanted: TurnSettings): void {
+    const previous = this.readEffort().effort;
     this.wanted = wanted;
+    if (previous !== wanted.effort) {
+      const superseded = this.effortChange;
+      this.effortChange = new AbortController();
+      superseded.abort();
+    }
     const handle = this.handle;
     const finished = this.finished.promise;
+    const unconfirmed = this.unconfirmed;
     if (!handle?.applySettings) return;
     this.pending = this.pending.then(async () => {
+      if (handle.settingsReady && !await Promise.race([handle.settingsReady.catch(() => false), finished.then(() => false)])) return;
       if (this.handle !== handle || this.wanted === null) return;
-      const change = difference(this.current(), this.wanted);
+      const change = difference(this.current(), this.wanted, unconfirmed);
       if (change === null) return;
+      const attempt = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), UPDATE_TIMEOUT_MS); });
+        const cancel = () => { attempt.abort(); return null; };
+        const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(cancel()), LIVE_SETTINGS_TIMEOUT_MS); });
         timer?.unref?.();
-        const taken = await Promise.race([handle.applySettings!(change), finished.then(() => null), timeout]);
+        const taken = await Promise.race([handle.applySettings!(change, attempt.signal), finished.then(cancel), timeout]);
+        attempt.signal.throwIfAborted();
         if (this.handle !== handle || taken === null) return;
         // Only what was asked for counts, whatever else the driver names.
         const kept: LiveTurnSettings = {};
-        if ('effort' in change && 'effort' in taken) kept.effort = change.effort ?? null;
-        if ('speed' in change && 'speed' in taken) kept.speed = change.speed ?? null;
+        if ('effort' in change && 'effort' in taken) {
+          kept.effort = change.effort ?? null;
+          delete unconfirmed.effort;
+        }
+        if ('speed' in change && 'speed' in taken) {
+          kept.speed = change.speed ?? null;
+          delete unconfirmed.speed;
+        }
         if ('effort' in kept || 'speed' in kept) this.applied(kept);
       } catch {
-        // A refused setter leaves the turn as it started; the next turn carries the selection.
+        // A setter can apply before answering. Reassert even the previous value on a later selection.
+        Object.assign(unconfirmed, change);
       } finally {
         clearTimeout(timer);
       }
@@ -72,9 +94,9 @@ export class LiveSettings {
   }
 }
 
-function difference(from: TurnSettings, to: TurnSettings): LiveTurnSettings | null {
+function difference(from: TurnSettings, to: TurnSettings, unconfirmed: LiveTurnSettings): LiveTurnSettings | null {
   const change: LiveTurnSettings = {};
-  if (to.effort !== from.effort) change.effort = to.effort;
-  if (to.speed !== from.speed) change.speed = to.speed;
+  if (to.effort !== from.effort || 'effort' in unconfirmed) change.effort = to.effort;
+  if (to.speed !== from.speed || 'speed' in unconfirmed) change.speed = to.speed;
   return 'effort' in change || 'speed' in change ? change : null;
 }

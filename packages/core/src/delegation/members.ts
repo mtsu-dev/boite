@@ -2,6 +2,7 @@ import { delegationNeeds, threadBusy, type AgentLetter, type DelegatedAgent, typ
 import type { Core } from '../core.ts';
 import { withLoad } from '../threads/records.ts';
 import { pendingChildFollowUp, taskTurn } from './completion.ts';
+import { restartCuts } from './restart-cut.ts';
 import type { ChildState, RemoteChild } from './remote-wire.ts';
 import { turnResult } from './results.ts';
 
@@ -75,7 +76,8 @@ export function closeRemoteQuestions(core: Core, sender: string, state: ChildSta
 /** An unfinished turn or a child between turns with work still pending. */
 export function childBusy(core: Core, thread: ThreadSummary): boolean {
   if (threadBusy(thread) || (core.threads.agentState.background.get(thread.id)?.length ?? 0) > 0) return true;
-  if (thread.archived || (!core.threads.resumes.planned(thread.id) && !core.composer.hasQueuedInput(thread.id) && !core.activity.composerFollowUp(thread.id))) return false;
+  if (thread.archived || (!core.threads.resumes.planned(thread.id) && !core.composer.hasQueuedInput(thread.id) && !core.activity.composerFollowUp(thread.id)
+    && !restartCuts(core).some(cut => cut.childId === thread.id))) return false;
   const last = taskTurn(core, thread.id);
   return last !== null && pendingChildFollowUp(core, last);
 }

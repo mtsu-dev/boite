@@ -11,7 +11,7 @@ const UI_INDEX = join(UI_DIST, 'index.html');
  * moves whenever an installed dependency the bundle carries does.
  */
 const UI_INPUTS = [
-  ...['src', 'public', 'index.html', 'vite.config.ts', 'svelte.config.js', 'package.json'].map((name) => join(UI, name)),
+  ...['src', 'public', 'index.html', 'vite.config.ts', 'one-byte-scripts.ts', 'svelte.config.js', 'package.json'].map((name) => join(UI, name)),
   ...['src', 'package.json'].map((name) => join(ROOT, 'packages', 'contracts', name)),
   join(ROOT, 'bun.lock'),
 ];

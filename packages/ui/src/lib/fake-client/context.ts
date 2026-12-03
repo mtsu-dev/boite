@@ -15,7 +15,6 @@ import {
   ChangeLog,
   defaultSettings,
   PROTOCOL_VERSION,
-  SPEECH_DEFAULT_MODEL,
   normalizeCoreLogText,
   normalizeCoreLogOutput,
   normalizeLogData,
@@ -79,6 +78,7 @@ function closedAgents(): boolean {
 }
 import { RpcFailure } from '../client';
 import { FakeAgents } from '../fake-agents';
+import { BUILTIN_NEVER_ARCHIVED } from './builtin-bots';
 import { assertFakeContacts } from './contacts';
 import { checkEffort, checkModel, defaultModel } from './checks';
 import { fakeFirewall, fakeFirewallKind, fakeLan, type FakeFirewall } from './lan';
@@ -93,7 +93,7 @@ import { delegationConfig, watchSubagentParents, workflowAnswer, workflowAgain, 
 import { FakePlugins } from './plugins';
 import { initialHarnessUpdates } from './provider-installs';
 import { DATA_DIR, T0, toSummary } from './shared';
-import { fakeSpeechModels } from './speech';
+import { FAKE_SPEECH_MODEL, fakeSpeechModels } from './speech';
 import { createAgentSession, threadMethods } from './threads';
 import { startTurn, stopTurn } from './turns';
 import { FakeWorkflows } from './workflows';
@@ -172,6 +172,8 @@ export interface FakeClientOptions {
   suggestDemo?: boolean;
   /** Two pull request watches on the trace thread, one paused by GitHub's rate limit, on `?fake=1&watch=1`. */
   watchDemo?: boolean;
+  /** A Secret Drop card waiting on the trace thread, on `?fake=1&secret=1`. */
+  secretDemo?: boolean;
   /** Window captures, consent cards in each state and a watched Unity window on the trace thread, on `?fake=1&windows=1`. */
   windowsDemo?: boolean;
   /** A thread that started a finished council, one under way and an older debate, with their salons, on `?fake=1&council=1`. */
@@ -383,7 +385,7 @@ export class FakeContext {
     return holdExperimentalSettings({ ...this.settings }, this.core.version);
   }
 
-  speech: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: SPEECH_DEFAULT_MODEL };
+  speech: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: FAKE_SPEECH_MODEL };
   readonly speechStatus: SpeechStatus = { revision: 'fake-voice', engine: 'local', ready: true, localReady: true, groqKeySet: false, openrouterKeySet: false, installing: false, downloadedBytes: 0, totalBytes: 0, error: null, canInstallRuntime: true, models: fakeSpeechModels(), downloading: null, runtimeOutdated: false };
   readonly speechRequests = new Map<string, symbol>();
   /** A file with one moved chord, one taken away, and one line the core refused. */
@@ -525,6 +527,20 @@ export class FakeContext {
         return { coreId: core.coreId, name: core.name, botMove: member?.core.features?.botMove === true, agents: member?.agents };
       },
       selfName: () => this.identity.name,
+      // As the core's `ContactBotHome.retire`: the group's own Contacts bot stays; a copy beside it goes.
+      spare: agent => {
+        const roster = this.roster, self = this.identity.coreId;
+        const refuse = (message: string) => `agents.profile.save: ${message}`;
+        if (roster === null || agent.builtin !== 'contacts') return BUILTIN_NEVER_ARCHIVED;
+        const live = (coreId: string) => fakeCore(coreId)?.agents.builtin('contacts') ?? null;
+        if (roster.botsHome === self) return refuse(`${agent.name} is the group's Contacts mochi on its Mochis machine; pause or reset it`);
+        if (roster.botsHome !== undefined) {
+          const host = roster.cores.find(core => core.coreId === roster.botsHome);
+          return live(roster.botsHome) !== null ? null : refuse(`${host?.name ?? roster.botsHome} holds no Contacts mochi yet; ${agent.name} moves there by itself`);
+        }
+        return roster.cores.some(core => core.coreId !== self && live(core.coreId) !== null) ? null
+          : refuse(`${agent.name} is the group's Contacts mochi: no other machine of the group that answers runs one; pause or reset it`);
+      },
       // As the core's status: a bot on a provider turned off says how to let its wakes run.
       // The thread's own provider first: a move in the composer can set it apart from the profile's.
       problem: (agent, thread) => {
@@ -626,7 +642,7 @@ export class FakeContext {
       version: options.version ?? '2.0.0-beta.1',
       coreId,
       protocolVersion: PROTOCOL_VERSION,
-      features: { draftPreparation: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
+      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
       os,
       channel: 'stable',
       pid: 4242,

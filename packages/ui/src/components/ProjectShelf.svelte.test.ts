@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
-import { projectThreadView } from '../lib/project-threads.svelte';
+import { toggleProjectGroup, projectThreadView } from '../lib/project-threads.svelte';
 import type { ProjectEntry } from '../lib/project-view.svelte';
 import ProjectShelf from './ProjectShelf.svelte';
 
@@ -31,12 +31,12 @@ test('history rows an idle project reported leave Alt+digit once the fold emptie
   mounted = mount(ProjectShelf, { target: document.body, props });
   projectThreadView.folds.idle = true;
   await settle();
-  projectThreadView.toggle(entry, 'done');
+  toggleProjectGroup(entry, 'done');
   await settle();
   expect(onrows).toHaveBeenLastCalledWith([{ store, threadId: 't-trace' }]);
   // The project leaves the fold, the fold's rows go with it, and so does what they lent Alt+digit.
   props.projects = [];
   await settle();
   expect(onrows).toHaveBeenLastCalledWith([]);
-  projectThreadView.toggle(entry, 'done');
+  toggleProjectGroup(entry, 'done');
 });

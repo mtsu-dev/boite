@@ -252,6 +252,32 @@ export class Composer {
     catch (error) { if (client && this.ctx.currentClient(client, generation)) this.ctx.fail(error); }
   }
 
+  /**
+   * A mention given from outside the box (`lib/composer-mention.svelte.ts`):
+   * `token` at the caret, the end of a selection when there is one, which it
+   * keeps (the box is not focused, so a selection there is not on screen to
+   * replace), or at the end when the box never had a caret. A space before it
+   * when a word ends there and one after it, as the `@` menu's pick writes it;
+   * a space or tab already there serves, a line break does not. One undo step;
+   * the box puts its caret after that space.
+   */
+  insertComposerMention(key: string, token: string): void {
+    this.composerStates[key] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
+    const draft = this.composerStates[key]!;
+    const text = draft.text;
+    const at = Math.min(text.length, draft.selection?.end ?? text.length);
+    const lead = at > 0 && !/\s/.test(text[at - 1]!) ? ' ' : '';
+    const tail = at < text.length && /[ \t]/.test(text[at]!) ? '' : ' ';
+    const piece = lead + token + tail;
+    checkpoint(draft);
+    this.editComposerText(key, text.slice(0, at) + piece + text.slice(at), false, { start: at, end: at });
+    // Past the space that ends the mention, the text's own when it had one: a caret on the
+    // mention's last letter would reopen the `@` menu and glue the next word to the path.
+    const caret = at + piece.length + (tail === '' ? 1 : 0);
+    draft.selection = { start: caret, end: caret };
+    draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
+  }
+
   /** Add reviewed context to this machine's unsent draft without queuing a turn. */
   appendComposerText(threadId: string, text: string): void {
     if (!text.trim()) return;
@@ -501,6 +527,8 @@ export class Composer {
    * device's journal writes it at once rather than after the typing pause.
    */
   queuePrompt(threadId: string, entry: QueuedPrompt, outbox?: { choice: Choice | null; id?: string; head?: boolean }): boolean {
+    // A saved copy is read-only for every caller, not only the box: a prompt written against it never waits to go out.
+    if (this.ctx.store.offlineCopy || this.ctx.store.fromCopy(threadId)) { this.ctx.store.error = strings.composer.copyNotQueued; return false; }
     if (!this.ctx.sync.admitQueue()) return false;
     this.composerStates[threadId] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
     const state = this.composerStates[threadId]!;

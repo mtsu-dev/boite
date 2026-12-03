@@ -114,14 +114,17 @@
     await tick();
     row?.focus({ preventScroll: true });
   }
-  /** A row moves to another project when dragged onto its section, under the menu's rule, unless a sub-thread still works. */
+  /** A row moves to another project when dragged onto its section, under the menu's rule, unless a sub-thread still works.
+      Any row also goes into the message box on screen, which then names the conversation. */
   let movable = $derived(canMove(thread) && !moveBlocked(owner, thread.id));
   function dragStart(event: PointerEvent) {
-    if (movable) startThreadDrag(event, owner, { machineId: machine.id, threadId: thread.id, projectId: thread.projectId }, { title: thread.title, providerId: thread.providerId });
+    // The row's own buttons, its pull request link and an Activity action keep their press: a small drift stays a click.
+    if (event.target instanceof Element && event.target.closest('.actions, .done, .feed-actions, a')) return;
+    startThreadDrag(event, owner, { machineId: machine.id, threadId: thread.id, projectId: thread.projectId, movable }, { title: thread.title, providerId: thread.providerId }, workspace.active);
   }
   /** The common actions first; All tools opens the rest in the same place, and Back returns. */
   function menu(event: MouseEvent) {
-    const options = { open, showDone, prLoading: pr.loading };
+    const options = { open, showDone, prLoading: pr.loading, mention: true };
     const main = threadMenuItems(owner, thread, options);
     const pick = (action: string): void => {
       if (action === 'more') return contextMenu.follow(threadToolItems(owner, thread, options), pick);

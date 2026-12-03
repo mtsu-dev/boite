@@ -1,5 +1,5 @@
 import { inline, mathHtml } from './markdown-inline';
-import { FenceScan, closesFence, fenceLanguage, openFence } from './fences';
+import { FenceScan, closesFence, fenceLanguage, openFence, type Fence } from './fences';
 import { workerIdle } from './worker-idle';
 /**
  * The markdown an agent answer needs: paragraphs, headings, nested and task
@@ -55,30 +55,68 @@ export function headingAt(text: string, id: string): number {
   return -1;
 }
 export const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-export const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
-const BULLET_MARK = /^\s*[-*+]\s/;
+export const ITEM = /^(\s*)(?:[-*+]|(\d+)([.)]))\s+(.*)\r?$/;
+export const LIST_CONT = /^\s{2,}\S/;
 const TASK = /^\[([ xX])\]\s+(.*)$/;
 /** A quoted line: its text is a document of its own once the mark is off (`readQuote`). */
 export const QUOTE = /^\s*>\s?(.*)$/;
 const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 
-interface ListItem {
+export interface ListMarker {
   indent: number;
-  kind: 'ul' | 'ol';
+  delimiter: string | undefined;
+}
+
+interface ListLine extends ListMarker {
+  ordinal: string | undefined;
   text: string;
+}
+
+export function listLine(line: string): ListLine | null {
+  const item = ITEM.exec(line);
+  return item ? { indent: item[1]!.length, ordinal: item[2], delimiter: item[3], text: item[4]! } : null;
+}
+
+export function continuesOrderedList(list: ListMarker, item: ListMarker): boolean {
+  return list.delimiter !== undefined
+    && (item.indent > list.indent || (item.indent === list.indent && item.delimiter === list.delimiter));
+}
+
+/** Strip outside space without changing the nesting of a list or the indent of a fence. */
+export function blockText(text: string): string {
+  const block = text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+  const cut = block.indexOf('\n');
+  const first = cut < 0 ? block : block.slice(0, cut);
+  return openFence(first.trimStart()) || ITEM.test(first) ? block : block.trimStart();
+}
+
+interface ListItem extends ListLine {
   task: 'open' | 'done' | null;
   children: ListItem[];
 }
 
 function renderItems(items: ListItem[], rich = false): string {
-  const kind = items[0]?.kind ?? 'ul';
-  const rows = items.map((item) => {
+  const html: string[] = [];
+  let tag: 'ul' | 'ol' | undefined;
+  let delimiter: string | undefined;
+  for (const item of items) {
+    if (!tag || item.delimiter !== delimiter) {
+      if (tag) html.push(`</${tag}>`);
+      delimiter = item.delimiter;
+      tag = delimiter === undefined ? 'ul' : 'ol';
+      const start = item.ordinal !== undefined && Number(item.ordinal) !== 1 ? ` start="${item.ordinal}"` : '';
+      html.push(`<${tag}${start}>`);
+    }
     const nested = item.children.length > 0 ? renderItems(item.children, rich) : '';
-    if (item.task === null) return `<li>${inline(item.text, rich)}${nested}</li>`;
-    const checked = item.task === 'done' ? ' checked' : '';
-    return `<li class="task"><input type="checkbox" disabled${checked}> ${inline(item.text, rich)}${nested}</li>`;
-  });
-  return `<${kind}>${rows.join('')}</${kind}>`;
+    const content = inline(item.text, rich);
+    if (item.task === null) html.push(`<li>${content}${nested}</li>`);
+    else {
+      const checked = item.task === 'done' ? ' checked' : '';
+      html.push(`<li class="task"><input type="checkbox" disabled${checked}> ${content}${nested}</li>`);
+    }
+  }
+  if (tag) html.push(`</${tag}>`);
+  return html.join('');
 }
 
 /** Cells of one table row, the outer pipes optional, a `\|` kept as a pipe. */
@@ -235,18 +273,37 @@ export function knownBlock(source: string, rich = false): boolean {
 }
 
 export function renderMarkdown(source: string, rich = false): string {
-  const lines = source.replaceAll('\r\n', '\n').split('\n');
   const html: string[] = [];
+  walkMarkdown(source, rich, html);
+  return html.join('');
+}
+
+interface OrderedListTail {
+  startLine: number;
+  marker: ListMarker;
+}
+
+/** Locate the list that can continue in the next paragraph, using the rendering grammar. */
+export function trailingOrderedList(source: string, previous: ListMarker | null): OrderedListTail | null {
+  return walkMarkdown(source, false, null, previous);
+}
+
+function walkMarkdown(source: string, rich: boolean, html: string[] | null, previous: ListMarker | null = null): OrderedListTail | null {
+  const lines = source.replaceAll('\r\n', '\n').split('\n');
   let paragraph: string[] = [];
-  const list = new MarkdownList(rich);
+  const list = html ? new MarkdownList(rich) : null;
+  let root = previous;
+  let listStart = 0;
+  let blank = false;
 
   const flushParagraph = (): void => {
-    if (paragraph.length === 0) return;
+    if (!html || paragraph.length === 0) return;
     html.push(`<p>${inline(paragraph.join('\n'), rich)}</p>`);
     paragraph = [];
   };
   const flushList = (): void => {
-    html.push(list.flush());
+    root = null;
+    if (html && list) html.push(list.flush());
   };
   const flushAll = (): void => {
     flushParagraph();
@@ -255,48 +312,55 @@ export function renderMarkdown(source: string, rich = false): string {
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? '';
-    // An indented line under an open item belongs to the item, a fence included, as it always has.
-    const fence = list.takes(line) ? null : readFence(lines, index, rich);
-    if (fence) {
-      flushAll();
-      html.push(fence.html);
-      index = fence.end;
+    if (line.trim() === '') {
+      flushParagraph();
+      blank = true;
       continue;
     }
+    const item = listLine(line);
+    if (blank && !(root && item && continuesOrderedList(root, item))) flushList();
+    blank = false;
 
-    if (line.trim() === '') {
+    // An indented line under an open item belongs to the item, a fence included, as it always has.
+    const followsItem = root !== null && LIST_CONT.test(line);
+    const fence = followsItem ? null : readFence(lines, index, rich);
+    if (fence) {
       flushAll();
+      html?.push(fence.html());
+      index = fence.end;
       continue;
     }
 
     const math = readDisplayMath(lines, index);
     if (math) {
       flushAll();
-      html.push(math.html);
+      html?.push(math.html());
       index = math.end;
       continue;
     }
 
     if (RULE.test(line)) {
       flushAll();
-      html.push('<hr>');
+      html?.push('<hr>');
       continue;
     }
 
     const heading = HEADING.exec(line);
     if (heading) {
       flushAll();
-      const level = Math.min(6, (heading[1]?.length ?? 1) + 2);
-      const title = heading[2] ?? '';
-      const id = rich ? ` id="${escape(headingId(title))}"` : '';
-      html.push(`<h${level}${id}>${inline(title, rich)}</h${level}>`);
+      if (html) {
+        const level = Math.min(6, (heading[1]?.length ?? 1) + 2);
+        const title = heading[2] ?? '';
+        const id = rich ? ` id="${escape(headingId(title))}"` : '';
+        html.push(`<h${level}${id}>${inline(title, rich)}</h${level}>`);
+      }
       continue;
     }
 
     const quote = readQuote(lines, index, rich);
     if (quote) {
       flushAll();
-      html.push(quote.html);
+      html?.push(quote.html());
       index = quote.end;
       continue;
     }
@@ -305,53 +369,64 @@ export function renderMarkdown(source: string, rich = false): string {
     const table = readTable(lines, index, rich);
     if (table) {
       flushAll();
-      html.push(table.html);
+      html?.push(table.html());
       index = table.end;
       continue;
     }
 
-    const item = parseListItem(line);
     if (item) {
       flushParagraph();
-      html.push(list.add(item));
+      if (!root || item.indent <= root.indent) {
+        if (!root || item.delimiter !== root.delimiter) listStart = index;
+        root = item;
+      }
+      list?.add(item);
       continue;
     }
 
     // Indented text under an item continues that item.
-    if (list.continue(line)) continue;
+    if (followsItem) {
+      list?.appendText(line);
+      continue;
+    }
 
     flushList();
-    paragraph.push(line);
+    if (html) paragraph.push(line);
   }
 
+  const tail = root?.delimiter === undefined ? null
+    : { startLine: listStart, marker: { indent: root.indent, delimiter: root.delimiter } };
   flushAll();
-  return html.join('');
+  return tail;
 }
 
-interface Block { html: string; end: number }
+interface Block { html: () => string; end: number }
 
 /** A fenced block under the grammar of `lib/fences.ts`, its code shifted left by the opening line's indent. */
 function readFence(lines: string[], start: number, rich: boolean): Block | null {
   const fence = openFence(lines[start] ?? '');
   if (!fence) return null;
-  const outdent = new RegExp(`^ {0,${fence.indent}}`);
-  const code: string[] = [];
   let end = start + 1;
-  while (end < lines.length && !closesFence(lines[end] ?? '', fence)) code.push((lines[end++] ?? '').replace(outdent, ''));
-  const source = code.join('\n');
+  while (end < lines.length && !closesFence(lines[end] ?? '', fence)) end++;
+  return { html: () => renderFence(lines, start, end, fence, rich), end };
+}
+
+function renderFence(lines: string[], start: number, end: number, fence: Fence, rich: boolean): string {
+  const outdent = new RegExp(`^ {0,${fence.indent}}`);
+  const source = lines.slice(start + 1, end).map(line => line.replace(outdent, '')).join('\n');
   // Only a closed block is drawn: one still being written stays code.
   const closed = end < lines.length;
   const name = fenceLanguage(fence);
   const kind = name.toLowerCase();
   if (closed && kind === 'math' && source.trim()) {
-    return { html: mathHtml('div', source.trim(), lines.slice(start, end + 1).join('\n'), true), end };
+    return mathHtml('div', source.trim(), lines.slice(start, end + 1).join('\n'), true);
   }
   const language = name ? ` data-language="${escape(name)}"` : '';
   const pre = `<pre${language}><code>${escape(source)}</code></pre>`;
   const mark = fence.marker === '```' ? '' : ` data-fence="${escape(fence.marker)}"`;
-  if (closed && (kind === 'mermaid' || kind === 'view') && source.trim()) return { html: `<div class="md-${kind}"${mark} data-source="${escape(source)}">${pre}</div>`, end };
-  if (closed && rich && NATIVE.has(kind) && source.trim()) return { html: `<div class="md-native md-native-${kind}" data-kind="${kind}"${mark} data-source="${escape(source)}">${pre}</div>`, end };
-  return { html: pre, end };
+  if (closed && (kind === 'mermaid' || kind === 'view') && source.trim()) return `<div class="md-${kind}"${mark} data-source="${escape(source)}">${pre}</div>`;
+  if (closed && rich && NATIVE.has(kind) && source.trim()) return `<div class="md-native md-native-${kind}" data-kind="${kind}"${mark} data-source="${escape(source)}">${pre}</div>`;
+  return pre;
 }
 
 /** The blocks `lib/native-blocks.ts` draws from plain lines; without rich rendering they stay code. */
@@ -373,7 +448,7 @@ function readDisplayMath(lines: string[], start: number): Block | null {
     const tex = source.slice(2, -2).trim();
     // `$$a$$ and $$b$$` on one line is two formulas in a paragraph, not one from `a` to `b`.
     if (!tex || tex.includes(close === '$$' ? '$$' : '\\]')) return null;
-    return { html: mathHtml('div', tex, source, true), end };
+    return { html: () => mathHtml('div', tex, source, true), end };
   }
   return null;
 }
@@ -387,7 +462,7 @@ function readQuote(lines: string[], start: number, rich: boolean): Block | null 
     quoted.push(match[1] ?? '');
     cursor++;
   }
-  return quoted.length ? { html: `<blockquote>${renderMarkdown(quoted.join('\n'), rich)}</blockquote>`, end: cursor - 1 } : null;
+  return quoted.length ? { html: () => `<blockquote>${renderMarkdown(quoted.join('\n'), rich)}</blockquote>`, end: cursor - 1 } : null;
 }
 
 function readTable(lines: string[], start: number, rich: boolean): Block | null {
@@ -402,21 +477,7 @@ function readTable(lines: string[], start: number, rich: boolean): Block | null 
     body.push(line);
     cursor++;
   }
-  return { html: renderTable(head, delimiter, body, rich), end: cursor - 1 };
-}
-
-function parseListItem(line: string): ListItem | null {
-  const item = ITEM.exec(line);
-  if (!item) return null;
-  const text = item[2] ?? '';
-  const task = TASK.exec(text);
-  return {
-    indent: (item[1] ?? '').length,
-    kind: BULLET_MARK.test(line) ? 'ul' : 'ol',
-    text: task ? task[2] ?? '' : text,
-    task: task ? (task[1] === ' ' ? 'open' : 'done') : null,
-    children: []
-  };
+  return { html: () => renderTable(head, delimiter, body, rich), end: cursor - 1 };
 }
 
 /** Open ancestors retain the list nesting while blocks consume source lines. */
@@ -425,29 +486,23 @@ class MarkdownList {
   private items: ListItem[] = [];
   private stack: ListItem[] = [];
 
-  add(entry: ListItem): string {
+  add(item: ListLine): void {
+    const task = TASK.exec(item.text);
+    const entry: ListItem = {
+      ...item,
+      text: task ? task[2]! : item.text,
+      task: task ? (task[1] === ' ' ? 'open' : 'done') : null,
+      children: [],
+    };
     while (this.stack.length && this.stack[this.stack.length - 1]!.indent >= entry.indent) this.stack.pop();
     const parent = this.stack[this.stack.length - 1];
-    let previous = '';
     if (parent) parent.children.push(entry);
-    else {
-      const first = this.items[0];
-      if (first && first.kind !== entry.kind && first.indent === entry.indent) previous = this.flush();
-      this.items.push(entry);
-    }
+    else this.items.push(entry);
     this.stack.push(entry);
-    return previous;
   }
 
-  /** Whether `continue` would add this line to the open item. */
-  takes(line: string): boolean {
-    return this.stack.length > 0 && /^\s{2,}\S/.test(line);
-  }
-
-  continue(line: string): boolean {
-    if (!this.takes(line)) return false;
+  appendText(line: string): void {
     this.stack[this.stack.length - 1]!.text += ` ${line.trim()}`;
-    return true;
   }
 
   flush(): string {

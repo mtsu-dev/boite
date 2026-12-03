@@ -11,7 +11,7 @@ import type {
   SessionNotification,
 } from '@agentclientprotocol/sdk/unstable';
 import { antigravityLaunchKind, isAntigravityAccountUnavailable, isAntigravityQuestion } from '../antigravity.ts';
-import { usdCostOf, type AcpTurn } from './turn.ts';
+import { usdCostOf, type AcpTurn, type BetweenTurns } from './turn.ts';
 
 type Update = SessionNotification['update'];
 type Fields = Record<string, unknown>;
@@ -202,7 +202,8 @@ export function drawUpdate(turn: AcpTurn, update: Update, sessionId = turn.sessi
     case 'usage_update': {
       const cost = usdCostOf(update);
       if (cost !== null) turn.costUsdEquivalent = cost;
-      turn.noteContext(update.used, update.size);
+      // A subagent's session measures its own context, not this thread's.
+      if (ownSession) turn.noteContext(update.used, update.size);
       break;
     }
     case 'plan':
@@ -214,6 +215,7 @@ export function drawUpdate(turn: AcpTurn, update: Update, sessionId = turn.sessi
       if (status === 'in_progress') turn.activeCompactions.add(compactionId);
       else if (status === 'completed' || status === 'failed' || status === 'cancelled') turn.activeCompactions.delete(compactionId);
       else break;
+      if (status === 'completed') endCompaction(turn, compactionId);
       turn.outputRevision += 1;
       turn.ctx.reportProgress?.(turn.activeCompactions.size > 0 ? 'compacting' : 'working', error ?? null);
       break;
@@ -282,4 +284,39 @@ function pickOption(options: PermissionOption[], decision: 'allow' | 'deny'): st
     if (found !== undefined) return found.optionId;
   }
   return null;
+}
+
+/** A completed compaction: its first report empties the meter, a later patch of it (its summary) ends nothing. */
+function endCompaction(turn: AcpTurn, compactionId: string): void {
+  if (turn.endedCompactions.has(compactionId)) return;
+  turn.endedCompactions.add(compactionId);
+  turn.compacted();
+}
+
+/**
+ * The session's own compaction or reading after the prompt answered, while its
+ * turn has not settled yet (a failure still being reported): the turn keeps
+ * the meter, so the reading it writes when it settles is not the old one.
+ */
+export function drawUnsettled(turn: AcpTurn, update: Update): void {
+  if (update.sessionUpdate === 'compaction_update' && update.status === 'completed') endCompaction(turn, update.compactionId);
+  else if (update.sessionUpdate === 'usage_update') turn.noteContext(update.used, update.size);
+}
+
+/**
+ * A compaction the agent ends, or the reading it sends, once no turn runs: the
+ * meter goes pending, and the first reading after that is written at once.
+ * Any reading names the window a later compaction keeps.
+ */
+export function drawBetweenTurns(meter: BetweenTurns, ended: Set<string>, update: Update): void {
+  if (update.sessionUpdate === 'compaction_update' && update.status === 'completed' && !ended.has(update.compactionId)) {
+    ended.add(update.compactionId);
+    meter.pending = true;
+    meter.write({ tokens: 0, window: meter.window, pending: true });
+  } else if (update.sessionUpdate === 'usage_update' && Number.isFinite(update.used) && update.used >= 0) {
+    if (Number.isFinite(update.size) && update.size > 0) meter.window = update.size;
+    if (!meter.pending) return;
+    meter.pending = false;
+    meter.write({ tokens: update.used, window: meter.window });
+  }
 }

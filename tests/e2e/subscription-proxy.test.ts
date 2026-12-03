@@ -34,22 +34,24 @@ const showGatewayRow = `void (${gatewayRow} || document.querySelector("[data-tes
 const grokRow = 'document.querySelector("[data-testid=provider-settings][data-provider-id=grok]")';
 
 async function expectOpenCodeGateways(name: 'Douane' | 'CLIProxyAPI') {
+  const row = 'document.querySelector("[data-testid=provider-settings][data-provider-id=opencode]")';
+  await page.waitFor(row);
+  await page.evaluate(`void (${row}.querySelector("[data-testid=provider-details]") || ${row}.querySelector("[data-testid=provider-details-toggle]").click())`);
   for (const provider of ['opencode', 'opencode-v2']) {
-    const row = `document.querySelector("[data-testid=provider-settings][data-provider-id=${provider}]")`;
+    const member = `${row}.querySelector("[data-testid=provider-member][data-provider-id=${provider}]")`;
     const gateway = `[data-testid=account-gateway][data-provider=${provider}]`;
-    await page.waitFor(row);
-    await page.evaluate(`void (document.querySelector(${JSON.stringify(gateway)}) || ${row}.querySelector("[data-testid=provider-details-toggle]").click())`);
     await page.waitFor(`document.querySelector(${JSON.stringify(gateway)})?.textContent.includes(${JSON.stringify(name)})`);
     expect(await page.evaluate(`document.querySelectorAll(${JSON.stringify(gateway)}).length`)).toBe(1);
     expect(await page.text(gateway)).toContain(dashboard);
-    expect(await page.evaluate(`${row}.querySelectorAll("[data-testid=account-row], [data-testid=account-add], [data-testid=account-gateway] button").length`)).toBe(0);
-    await page.evaluate(`${row}.scrollIntoView({ block: 'center' })`);
+    expect(await page.evaluate(`${member}.querySelectorAll("[data-testid=account-row], [data-testid=account-add], [data-testid=account-gateway] button").length`)).toBe(0);
+    await page.evaluate(`${member}.scrollIntoView({ block: 'center' })`);
     await capture(`boite-proxy-${provider}-${name.toLowerCase()}-desktop.png`);
   }
 }
 
-async function expectNoNativeOpenCode() {
-  expect(await page.evaluate('document.querySelectorAll("[data-testid=quota-monitor][aria-label^=OpenCode]").length')).toBe(0);
+async function expectNativeOpenCodeGo() {
+  const accounts = await page.evaluate(`Array.from(document.querySelectorAll('[data-testid=quota-monitor][aria-label^="OpenCode Go"]'), row => row.dataset.accountId).sort()`);
+  expect(accounts).toEqual(['a-opencode', 'a-opencode-v2']);
 }
 
 test('disabled mode retains the native glance; Douane brings its quota bars and one gateway account', async () => {
@@ -59,10 +61,6 @@ test('disabled mode retains the native glance; Douane brings its quota bars and 
   await page.click('[data-testid="nav-settings"]');
   await page.click('[data-testid="settings-tab-accounts"]');
   await page.waitFor('document.querySelector("[data-testid=subscription-proxy-settings]")');
-  // The experimental OpenCode member is off in the fixture until enabled here.
-  await page.click('[data-testid="provider-settings"][data-provider-id="opencode"] [data-testid="provider-details-toggle"]');
-  await page.click('[data-testid="provider-enabled"][data-provider-id="opencode-v2"]');
-  await page.waitFor('document.querySelector("[data-testid=provider-enabled][data-provider-id=opencode-v2]")?.checked === true');
   // Off, the section is its switch and one line; the form opens with the switch.
   expect(await page.evaluate('!!document.querySelector("[data-testid=subscription-proxy-off]") && !document.querySelector("[data-testid=subscription-proxy-url]")')).toBe(true);
   await page.click('[data-testid="subscription-proxy-enabled"]');
@@ -121,7 +119,7 @@ test('disabled mode retains the native glance; Douane brings its quota bars and 
   expect(await page.evaluate('Array.from(document.querySelectorAll("[data-testid=gateway-quotas]"), group => group.dataset.provider)')).toEqual(['claude', 'codex', 'antigravity', 'meta']);
   expect(await page.text('[data-testid=gateway-quotas][data-provider=meta]')).toContain('Muse Code subscription');
   expect(await page.evaluate('document.querySelectorAll("[data-testid=gateway-quotas][data-provider=meta] [role=meter]").length')).toBe(0);
-  await expectNoNativeOpenCode();
+  await expectNativeOpenCodeGo();
   expect(await page.evaluate('document.querySelector("iframe[data-browser-id]") === null')).toBe(true);
   expect(await page.text('[data-testid=gateway-quotas][data-provider=antigravity]')).toContain('Antigravity · 10 accounts');
   await capture('boite-proxy-gateway-quotas-desktop.png');
@@ -164,7 +162,7 @@ test('disabled mode retains the native glance; Douane brings its quota bars and 
   expect(await page.evaluate('document.querySelector("iframe[data-browser-id]").getBoundingClientRect().width > 600')).toBe(true);
   await page.click('[data-testid="subscription-proxy-native"]');
   await page.waitFor('document.querySelector("[data-testid=quota-monitor][data-account-id=a-grok]")');
-  await expectNoNativeOpenCode();
+  await expectNativeOpenCodeGo();
   expect(await page.evaluate('document.querySelector("[data-testid=quota-monitor][data-account-id=a-claude-main]") === null')).toBe(true);
   expect(await page.evaluate('document.querySelector("iframe[data-browser-id]") === null')).toBe(true);
   await page.click('[data-testid="quota-monitor"][data-account-id="a-grok"]');
@@ -191,7 +189,7 @@ test('phone Limits opens the same gateway and disabling it restores the native p
   await capture('boite-proxy-dashboard-phone.png');
   await page.click('[data-testid="subscription-proxy-native"]');
   await page.waitFor('document.querySelector("[data-testid=quota-monitor][data-account-id=a-grok]")');
-  await expectNoNativeOpenCode();
+  await expectNativeOpenCodeGo();
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   expect(await page.evaluate('document.querySelector("[data-testid=subscription-proxy-show-dashboard]").getBoundingClientRect().top >= document.querySelector("[data-testid=mobile-settings-header]").getBoundingClientRect().bottom')).toBe(true);
   await capture('boite-proxy-native-limits-phone.png');
@@ -210,7 +208,7 @@ test('phone Limits opens the same gateway and disabling it restores the native p
   await openLimitsTab(page);
   await page.waitFor('document.querySelector("[data-testid=quota-monitor][data-account-id=a-opencode]")?.checked === true');
   await page.waitFor('document.querySelector("[data-testid=quota-monitor][data-account-id=a-grok]")?.checked === true');
-  expect(await page.evaluate('document.querySelectorAll("[data-testid=quota-monitor][aria-label^=OpenCode]").length')).toBe(2);
+  await expectNativeOpenCodeGo();
   expect(await page.evaluate('document.querySelector("[data-testid=subscription-proxy-dashboard-page]") === null')).toBe(true);
   expect(await page.evaluate('document.querySelector("iframe[data-browser-id]") === null')).toBe(true);
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);

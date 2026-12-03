@@ -101,6 +101,7 @@ client. Development fixtures spend no provider tokens:
 | `?fake=1&readability=1&open=recent` | A request over three days: narration between calls, a mid-turn and an automatic compaction, pull-request and review wakes, day dividers |
 | `?fake=1&council=1` | A thread with a running and a finished council and an older debate, with their cards and salon ([council](council.md)) |
 | `?fake=1&asks=1&open=recent` | The opened thread asked the Contacts mochi four times: one request with the mochi, one sent to Chris, one answered, one refused ([contacts](contacts.md#in-the-conversation)) |
+| `?fake=1&machines=1&spare=1` | A second machine, Builder, in the group Home; each runs its own Contacts mochi and this window's machine is the Mochis machine, so Builder's is a copy its menu archives ([mochis](mochis.md#built-in-mochis)) |
 | `?fake=1&pluginArchive=1` | "Finish the trace tab" is done, marked by the plugin Bureau through `threads.archive`, permission `threads.write` ([plugins](plugins.md#permissions)) |
 | `?fake=1&uninstalled=1` | No connected provider |
 | `?fake=1&policy=managed` | An admin policy that locks every key a control shows; `broken` adds problems, `closed` fails closed ([enterprise](enterprise.md)) |
@@ -1093,7 +1094,7 @@ Real-provider tests use CLI logins and spend tokens. Run selected cases from
 | --- | --- |
 | `BOITE_E2E_CLAUDE=1` | `test/claude.live.test.ts`: turn, resume, native import and warm process |
 | `BOITE_E2E_OPENCODE=1` | `test/opencode.live.test.ts`: ACP turn and cold resume |
-| `BOITE_E2E_OPENCODE2=1` | `test/opencode2.live.test.ts`: OpenCode 2 turned on, native API turn, cold resume and plan mode; `BOITE_E2E_OPENCODE2_MODEL` names the model |
+| `BOITE_E2E_OPENCODE2=1` | `test/opencode2.live.test.ts`: OpenCode 2 native API turn, cold resume and plan mode; `BOITE_E2E_OPENCODE2_MODEL` names the model |
 | `BOITE_E2E_GROK=1` | `test/grok.live.test.ts`: default login, model/effort and cold resume; empty isolated homes can open sign-in |
 | `BOITE_E2E_GROK_QUOTA=1` | `test/grok-quota.live.test.ts`: quota for the existing default login |
 | `BOITE_E2E_GROK_PROXY=1` | `test/grok-proxy.live.test.ts`: Grok behind a Douane gateway, on an isolated account that never signed in; `BOITE_E2E_GROK_PROXY_URL` is the gateway's API URL, `BOITE_E2E_GROK_PROXY_KEY` its key |

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { ChevronRight, KeyRound, LockKeyhole } from '@lucide/svelte';
-  import type { MessagePart } from '@boite/contracts';
+  import { SECRET_DEFAULT_LIFETIME, SECRET_LIFETIMES, type MessagePart, type SecretHeld, type SecretLifetime } from '@boite/contracts';
   import { errorText } from '../lib/errors';
+  import { dayClock } from '../lib/format';
   import { keepFocus } from '../lib/focus';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
@@ -11,7 +12,8 @@
    * A key the agent asked for with `boite secret ask`. The value goes from this
    * field to the core's memory in one call and is dropped right after: it is
    * never drawn again, kept in a draft or handed to the composer. The agent
-   * only ever gets a ref.
+   * only ever gets a ref, for as long as the user picks on the card; the
+   * receipt says until when and revokes it early.
    */
   let { store, threadId, part, docked = false }: {
     /** The store of the machine that owns the thread: the answer goes to its core. */
@@ -26,6 +28,9 @@
 
   /** What is typed, held only until Save sends it. */
   let value = $state('');
+  let picked = $state<SecretLifetime>(SECRET_DEFAULT_LIFETIME);
+  /** A core older than lifetimes spends a key on its first use whatever is sent: its card offers no choice and says so. */
+  const lifetime = $derived<SecretLifetime>(store.secrets.secretLifetimes ? picked : 'once');
   let busy = $state(false);
   let error = $state<string | null>(null);
   /** Whether this connection may carry a value (`secrets.list`); null until it answers. */
@@ -35,8 +40,19 @@
   const expired = $derived(part.expiresAt !== undefined && part.expiresAt <= now);
   const open = $derived(part.status === 'pending' && !expired);
   const plain = $derived(encrypted === false);
+  /** The key while this conversation still holds it; gone once used up, expired or revoked. */
+  const held = $derived(part.status === 'saved' && part.ref !== null ? store.secrets.heldSecrets.find(row => row.ref === part.ref) : undefined);
+
+  function keptText(row: SecretHeld): string {
+    const name = part.name;
+    if (row.lifetime === 'once') return fill(s.saved, { name });
+    if (row.lifetime === 'turn') return fill(s.keptTurn, { name });
+    if (row.lifetime === 'conversation' || row.expiresAt === null) return fill(s.keptConversation, { name });
+    return fill(s.keptUntil, { name, time: dayClock(row.expiresAt) });
+  }
+
   const outcome = $derived(
-    part.status === 'saved' ? fill(s.saved, { name: part.name })
+    part.status === 'saved' ? (held ? keptText(held) : part.lifetime === undefined || part.lifetime === 'once' ? fill(s.saved, { name: part.name }) : fill(s.erased, { name: part.name }))
       : part.status === 'declined' ? fill(s.declined, { name: part.name })
       : part.status === 'cancelled' ? fill(s.cancelled, { name: part.name })
       : fill(s.timedOut, { name: part.name })
@@ -71,7 +87,7 @@
     if (!open || plain || busy || value.length === 0 || !client) return;
     busy = true;
     error = null;
-    const sending = client.call('secrets.answer', { threadId, requestId: part.requestId, value });
+    const sending = client.call('secrets.answer', { threadId, requestId: part.requestId, value, ...(store.secrets.secretLifetimes ? { lifetime } : {}) });
     value = '';
     try {
       await sending;
@@ -95,6 +111,12 @@
     } finally {
       busy = false;
     }
+  }
+
+  async function revoke(): Promise<void> {
+    if (!held || busy) return;
+    busy = true;
+    try { await store.secrets.revokeSecret(threadId, held.ref); } finally { busy = false; }
   }
 
   /** Keys and pastes in the field are the field's: no shortcut, composer or live view sees them. */
@@ -160,8 +182,16 @@
     {#if error}
       <p class="error note" role="alert" data-testid="secret-error">{error}</p>
     {/if}
+    {#if store.secrets.secretLifetimes}
+      <div class="segmented lifetime" role="group" aria-label={s.lifetimeLabel} data-testid="secret-lifetime">
+        {#each SECRET_LIFETIMES as step (step)}
+          <button type="button" class:on={lifetime === step} aria-pressed={lifetime === step} data-testid="secret-lifetime-{step}" disabled={busy}
+            onmousedown={keepFocus} onclick={() => (picked = step)}><span class="ui-label">{s.lifetimes[step]}</span></button>
+        {/each}
+      </div>
+    {/if}
     <div class="actions">
-      <p class="muted note" data-testid="secret-transit">{s.transit}</p>
+      <p class="muted note" data-testid="secret-transit">{s.lifetimeNotes[lifetime]}</p>
       <button type="button" class="ghost" data-testid="secret-decline" disabled={busy} onmousedown={keepFocus} onclick={decline}
         ><span class="ui-label">{s.decline}</span></button
       >
@@ -171,6 +201,11 @@
   <div class="secret closed" data-testid="secret-card" data-state={part.status === 'pending' ? 'timed_out' : part.status}>
     <span class="glyph"><KeyRound size={15} strokeWidth={1.75} /></span>
     <span class="outcome ui-label" data-testid="secret-outcome" title={outcome}>{outcome}</span>
+    {#if held}
+      <button type="button" class="ghost revoke" data-testid="secret-revoke" aria-label={fill(s.revokeLabel, { name: part.name })} disabled={busy} onclick={revoke}
+        ><span class="ui-label">{s.revoke}</span></button
+      >
+    {/if}
   </div>
 {/if}
 
@@ -258,6 +293,10 @@
   }
 
   .actions > button { margin-inline-start: auto; color: var(--color-muted-foreground); }
+  /* Four steps share the card's width, so none runs past it on a phone. */
+  .lifetime { display: flex; align-self: stretch; min-width: 0; }
+  .lifetime button { flex: 1 1 0; min-width: 0; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .revoke { flex: none; margin-inline-start: auto; height: var(--control-sm); color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .field-row { display: flex; align-items: center; gap: 8px; position: relative; }
   .field-row > button { flex: none; }
   .field-glyph { display: flex; position: absolute; inset-inline-start: 11px; color: var(--color-muted-foreground); pointer-events: none; }
@@ -271,5 +310,9 @@
     white-space: nowrap;
     text-overflow: ellipsis;
     font-size: var(--text-sm);
+  }
+  /* A phone wraps the receipt rather than cut the time it is kept until. */
+  @media (max-width: 720px) {
+    .outcome { white-space: normal; overflow-wrap: anywhere; }
   }
 </style>

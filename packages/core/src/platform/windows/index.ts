@@ -43,6 +43,7 @@ export const platform: ProcessPlatform = {
   terminate: jobs.terminateThreadJob,
   terminateProcess: jobs.terminateJobProcess,
   terminateSubtree: jobs.terminateJobSubtree,
+  captureProcessTree: jobs.captureThreadSubtree,
   // Only a pid captured by the registry may reach this fallback. Async, so
   // taskkill's start (tens to hundreds of ms) does not hold the event loop.
   // The registry also calls the child's own kill method.

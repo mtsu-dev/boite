@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest';
-import { RpcErrorCode, type RpcEventName } from '@boite/contracts';
+import { LIMIT_SWITCH_NO_QUOTA, RpcErrorCode, type RpcEventName } from '@boite/contracts';
 import { FakeClient } from './fake-client';
 
 /*
@@ -27,6 +27,87 @@ function heard(client: FakeClient, names: RpcEventName[]): string[] {
   for (const name of names) client.on(name, (payload) => lines.push(`${name} ${JSON.stringify(payload)}`));
   return lines;
 }
+
+/** The quota check a switch starts runs after the update answers, as the core's planner fires after its commit. */
+const checked = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test.each([false, true])('a later switch resumes only while automatic retry is not cancelled (%s)', async cancel => {
+  const url = location.href;
+  try {
+    history.replaceState(null, '', '?retry=usage-limit');
+    const client = await fake();
+    const threadId = 't-trace';
+    const original = await client.call('threads.get', { threadId });
+    const accounts = await client.call('accounts.list', {});
+    const unavailable = accounts.find(account => account.providerId === 'echo')!;
+    // As `threads/limit-resume.ts`: the update answers the quota check, with the old reset forgotten.
+    const changed = await client.call('threads.update', { threadId, accountId: unavailable.id });
+    expect(changed.retry).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    expect(changed.recovery).toEqual({ kind: 'usage-limit', turnId: original.recovery!.turnId, resetsAt: null });
+    await checked();
+    const refused = await client.call('threads.get', { threadId });
+    expect(refused.retry).toBeNull();
+    expect(refused.recovery).toMatchObject({ kind: 'usage-limit', resetsAt: null, detail: LIMIT_SWITCH_NO_QUOTA });
+    if (cancel) expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
+    await client.call('threads.update', { threadId, accountId: original.accountId, model: original.model });
+    await checked();
+    await client.settled();
+    const resumed = await client.call('threads.get', { threadId });
+    expect(resumed.retry).toBeNull();
+    expect(resumed.turns).toHaveLength(original.turns.length + (cancel ? 0 : 1));
+    if (!cancel) expect(resumed.turns.at(-1)?.execution).toMatchObject({ operation: 'resume', accountId: original.accountId });
+  } finally { history.replaceState(null, '', url); }
+});
+
+test.each(['resume', 'stop', 'off'] as const)('a limit with no reset time resumes on a switch with quota unless Stop or turning automatic resume off ends it (%s)', async ending => {
+  const url = location.href;
+  try {
+    history.replaceState(null, '', '?retry=usage-unknown');
+    const client = await fake();
+    const threadId = 't-trace';
+    const read = () => client.call('threads.get', { threadId });
+    const original = await read();
+    expect(original.retry).toBeNull();
+    expect(original.recovery).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    // As `LimitResumes`: turning the setting off cancels what a switch could still resume.
+    if (ending === 'off') {
+      await client.call('settings.set', { autoResumeLimitedThreads: false });
+      expect((await read()).recovery?.detail).toBe('automatic resume was turned off');
+      await client.call('settings.set', { autoResumeLimitedThreads: true });
+    }
+    const switched = await client.call('threads.update', { threadId, model: 'claude-opus-5-5' });
+    if (ending === 'off') expect(switched.retry).toBeNull();
+    else expect(switched.retry).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    if (ending === 'stop') expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true });
+    await checked();
+    await client.settled();
+    const after = await read();
+    expect(after.retry).toBeNull();
+    expect(after.turns).toHaveLength(original.turns.length + (ending === 'resume' ? 1 : 0));
+    if (ending === 'resume') expect(after.turns.at(-1)?.execution).toMatchObject({ operation: 'resume', model: 'claude-opus-5-5' });
+    else expect(after.recovery?.detail).toBe(ending === 'stop' ? 'the user stopped the thread' : 'automatic resume was turned off');
+  } finally { history.replaceState(null, '', url); }
+});
+
+test.each(['stop', 'cancel'] as const)('a limit no resume is planned for ends its eligibility, and only Cancel reports it (%s)', async ending => {
+  const url = location.href;
+  try {
+    history.replaceState(null, '', '?retry=usage-unknown');
+    const client = await fake();
+    const threadId = 't-trace';
+    const read = () => client.call('threads.get', { threadId });
+    const original = await read();
+    expect([original.retry, original.recovery?.kind]).toEqual([null, 'usage-limit']);
+    // As `ThreadStore.stopThreadWork`: no turn ran and no resume was planned, so nothing stopped.
+    if (ending === 'stop') expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: false });
+    else expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
+    expect((await read()).recovery?.detail).toBe(ending === 'stop' ? 'the user stopped the thread' : 'the user cancelled automatic resume');
+    const switched = await client.call('threads.update', { threadId, model: 'claude-opus-5-5' });
+    expect(switched.retry).toBeNull();
+    await client.settled();
+    expect((await read()).turns).toHaveLength(original.turns.length);
+  } finally { history.replaceState(null, '', url); }
+});
 
 async function code(call: Promise<unknown>): Promise<number | 'answered'> {
   try {
@@ -307,16 +388,39 @@ test('a provider turned off refuses a turn and reports provider-disabled, as dri
   await client.call('turns.stop', { threadId: thread.id });
 });
 
-test('an experimental provider is off until its owner turns it on, and a paired device may not, as providers/loader.ts and access.ts', async () => {
+test('a read under way when its provider is switched off and on again is neither published nor kept, as the core refuses it', async () => {
   const client = await fake();
-  const listed = (await client.call('providers.list', {})).loaded.find(provider => provider.id === 'opencode-v2');
-  expect(listed).toMatchObject({ name: 'OpenCode 2', protocol: 'acp', experimental: true, enabled: false, available: true });
+  const published: string[] = [];
+  client.on('providers.probed', (event) => { if (event.accountId === 'a-codex') published.push(event.accountId); });
+  const read = client.call('providers.probe', { providerId: 'codex', accountId: 'a-codex' }).then(() => 'answered', (error: Error) => error.message);
+  await client.call('providers.setEnabled', { providerId: 'codex', enabled: false });
+  await client.call('providers.setEnabled', { providerId: 'codex', enabled: true });
+  expect(await read).toMatch(/changed during discovery/);
+  expect(published).toEqual([]);
+});
+
+test('a list read before its provider is switched off and on again is read again before a model it named is checked', async () => {
+  const client = await fake();
+  await client.call('providers.probe', { providerId: 'codex', accountId: 'a-codex' });
+  await client.call('providers.setEnabled', { providerId: 'codex', enabled: false });
+  await client.call('providers.setEnabled', { providerId: 'codex', enabled: true });
+  let reads = 0;
+  client.on('providers.probed', (event) => { if (event.accountId === 'a-codex') reads++; });
+  await client.call('threads.create', { projectId: 'p-boite', providerId: 'codex', accountId: 'a-codex', model: 'codex-demo', speed: 'fast' });
+  expect(reads).toBe(1);
+});
+
+test('both OpenCode versions are on by default and only the owner can turn them off', async () => {
+  const client = await fake();
+  const listed = (await client.call('providers.list', {})).loaded;
+  expect(listed.find(provider => provider.id === 'opencode-v2')).toMatchObject({ name: 'OpenCode 2', protocol: 'acp', enabled: true, available: true });
+  expect(listed.find(provider => provider.id === 'opencode')).toMatchObject({ enabled: true, deprecated: { replacedBy: 'opencode-v2' } });
   expect(await code(client.call('providers.setEnabled', { providerId: 'nope', enabled: true }))).toBe(RpcErrorCode.NotFound);
   expect(await code(client.call('providers.setEnabled', { providerId: 'opencode-v2', enabled: 'yes' as unknown as boolean }))).toBe(RpcErrorCode.InvalidParams);
   const phone = await fake({ principal: 'session' });
-  expect(await code(phone.call('providers.setEnabled', { providerId: 'opencode-v2', enabled: true }))).toBe(RpcErrorCode.Refused);
-  const { loaded } = await client.call('providers.setEnabled', { providerId: 'opencode-v2', enabled: true });
-  expect(loaded.find(provider => provider.id === 'opencode-v2')?.enabled).toBe(true);
+  expect(await code(phone.call('providers.setEnabled', { providerId: 'opencode-v2', enabled: false }))).toBe(RpcErrorCode.Refused);
+  const { loaded } = await client.call('providers.setEnabled', { providerId: 'opencode-v2', enabled: false });
+  expect(loaded.find(provider => provider.id === 'opencode-v2')?.enabled).toBe(false);
 });
 
 test('an archived thread with no project reports archived before agent-session, as threads/capabilities.ts', async () => {

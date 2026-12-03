@@ -8,7 +8,10 @@ export interface LinkedPullRequest {
   head: string;
   base: string;
   headRepository: string;
+  /** When the read that gave these fields began. */
   checkedAt: number;
+  /** When a pull request watch's later read of the state and head began; those two fields come from it. */
+  observedAt?: number;
   error?: string;
 }
 export interface PullRequestsRpcMethods {

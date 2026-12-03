@@ -943,25 +943,40 @@ test('file events arriving during cooldown coalesce and dispatch once cooldown e
   expect(read(trigger).lastOutcome).toBe('fired');
 });
 
-test('writes during a mochi\'s own file-trigger turn do not re-wake that trigger', async () => {
+test('file events observed during a mochi\'s own file-trigger turn do not re-wake that trigger', async () => {
   driver.restore();
   driver = scripted(ctx => ({ text: '[quiet] tested', hold: ctx.prompt.includes('first.txt') }));
   const folder = join(h.dataDir, 'project');
   mkdirSync(folder);
   const project = await owner.call('projects.add', { path: folder, name: 'Project' });
   const { agent, threadId } = await makeAgent(h, owner, { projectIds: [project.id] });
-  const { trigger } = await saveWatching(folder, agent.id, { kind: 'file', projectId: project.id, patterns: ['*.txt'], debounceMs: 50 });
+  const { listeners, restore } = controlFileEvents(folder);
+  try {
+    const { trigger } = await save(agent.id, { kind: 'file', projectId: project.id, patterns: ['*.txt'], debounceMs: 50 });
+    await waitFor(() => listeners.has(folder));
+    const notify = listeners.get(folder)!;
 
-  writeFileSync(join(folder, 'first.txt'), '');
-  await waitFor(() => driver.held.length === 1);
-  oldEnough(trigger);
-  writeFileSync(join(folder, 'self-edit.txt'), '');
-  await Bun.sleep(120);
-  driver.release();
-  await waitFor(() => settled(h, threadId));
-  await Bun.sleep(120);
-  expect(turnsOf(h, threadId)).toHaveLength(2);
-  expect(read(trigger).lastOutcome).toBe('fired');
+    writeFileSync(join(folder, 'first.txt'), '');
+    notify('change', 'first.txt');
+    await waitFor(() => driver.held.length === 1);
+    oldEnough(trigger);
+
+    // The watcher observes the edit while the turn is held, independent of OS delivery timing.
+    writeFileSync(join(folder, 'self-edit.txt'), '');
+    notify('change', 'self-edit.txt');
+    driver.release();
+    await waitFor(() => settled(h, threadId));
+    expect(turnsOf(h, threadId)).toHaveLength(2);
+    expect(read(trigger).lastOutcome).toBe('fired');
+
+    writeFileSync(join(folder, 'external.txt'), '');
+    notify('change', 'external.txt');
+    await waitFor(() => driver.prompts.get(threadId)?.length === 3 && settled(h, threadId));
+    const prompt = driver.prompts.get(threadId)!.at(-1)!;
+    expect(prompt).toContain('external.txt');
+    expect(prompt).not.toContain('self-edit.txt');
+    expect(read(trigger).lastOutcome).toBe('fired');
+  } finally { restore(); }
 });
 
 test('file triggers anchor symlinked project roots, reject ancestor symlink escape, and ignore symlinked .gitignore', async () => {

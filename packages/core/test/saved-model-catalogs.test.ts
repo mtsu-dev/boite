@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import { removeDir } from '../src/fs-retry.ts';
 import { RETRY_CATALOG_MS, STALE_CATALOG_MS } from '../src/providers/probe.ts';
 import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import type { CoreClient } from '../src/client.ts';
+import { activeSubscriptionProxy } from '../src/subscription-proxy.ts';
 import { startTestCore } from './harness.ts';
 
 const before: ModelInfo[] = [{ id: 'saved', name: 'Saved', default: true }];
@@ -26,6 +28,22 @@ test.each(['claude/claude-fable-5-2', 'claude-fable-5-2'])('a saved Claude catal
       { id: 'claude-fable-5-2', name: 'Fable', aliases: [{ id: 'claude/claude-fable-5-2' }] },
       { id: 'openrouter/claude-fable-5-2', name: 'OpenRouter Fable' },
     ]);
+  } finally {
+    await core.stop();
+  }
+});
+
+test('another protocol\'s saved list keeps the key it was saved under before pi\'s folder joined it', async () => {
+  const core = await startTestCore();
+  try {
+    const account = await (await core.connect()).call('accounts.add', { providerId: 'claude', label: 'Saved before the folder' });
+    const provider = core.core.providers.require('claude');
+    const stored = core.core.journal.getAccount(account.id)!;
+    const executable = core.core.providers.list().loaded.find(summary => summary.id === 'claude')?.executable ?? null;
+    const login = { status: stored.status, identity: stored.identity, isolationDir: stored.isolationDir };
+    const context = createHash('sha256').update(JSON.stringify([provider, executable, activeSubscriptionProxy(core.core, provider), login])).digest('base64url');
+    core.core.journal.setSetting(`model-catalog:${JSON.stringify(['claude', account.id])}`, { context, models: before, probedAt: 1 });
+    expect(readSavedCatalog(core.core, 'claude', account.id)?.models).toEqual(before);
   } finally {
     await core.stop();
   }
@@ -113,11 +131,14 @@ test('a saved model list shown while a refresh reads is the one model checks acc
   expect(reads()).toBe(1);
 }));
 
-test('a list the driver already holds after a restart wins over the saved one and starts no agent', () => restarted(async ({ client, accountId, reads }) => {
+test('a list the driver already holds after a restart wins over the saved one while one fresh read runs', () => restarted(async ({ client, accountId, reads, answer }) => {
   const session: ModelInfo[] = [{ id: 'session', name: 'From the sign-in', default: true }];
-  const probe = client.call('providers.probe', { providerId: 'echo', accountId });
-  expect((await answered(probe, 2000))?.models).toEqual(session);
-  expect(reads()).toBe(0);
+  const fresh = client.next('providers.probed', event => event.accountId === accountId && event.models.some(model => model.id === after[0]!.id), 5000);
+  expect((await answered(client.call('providers.probe', { providerId: 'echo', accountId }), 2000))?.models).toEqual(session);
+  answer();
+  expect((await fresh).models).toEqual(after);
+  expect((await client.call('providers.probe', { providerId: 'echo', accountId })).models).toEqual(after);
+  expect(reads()).toBe(1);
 }, [{ id: 'session', name: 'From the sign-in', default: true }]));
 
 test('a refresh that fails after a restart leaves the saved model list answering at once', () => restarted(async ({ client, accountId }) => {

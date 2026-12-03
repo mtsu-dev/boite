@@ -299,6 +299,19 @@ export interface ProviderHookSource {
 }
 
 /**
+ * A configuration file the agent's model list depends on (providers, model
+ * aliases, a default endpoint). The core keeps a cheap identity of it with the
+ * account's cached list, so an edit made outside Boite starts one fresh read.
+ * Resolved like a hook source; for an isolated account the user's own copy
+ * counts too when `shared` copies it there before every spawn.
+ */
+export interface ProviderModelSource {
+  /** An isolation variable, resolved like `ProviderShare.variable`. Absent means `path` starts with `~/`. */
+  variable?: string;
+  path: string;
+}
+
+/**
  * Quirks a driver applies to one agent's dialect of a protocol. A value the
  * core does not know is refused at load time rather than ignored.
  */
@@ -325,6 +338,10 @@ export interface ModelInfo {
   legacy?: boolean;
   /** A small mark next to the name in the picker. */
   badge?: 'new';
+  /** False when this model reads no images although its agent does. Absent follows the agent. */
+  images?: false;
+  /** A pi router that answers through other models, which a session resumes on while it is registered. */
+  virtual?: true;
   /**
    * Reasoning effort this model offers. A model without it has no effort control.
    * `default` is the level the agent runs this model on when none is picked;
@@ -372,6 +389,7 @@ export interface ThreadCapabilities {
   plan: ThreadCapability;
   approvals: ThreadCapability;
   questions: ThreadCapability;
+  btw: ThreadCapability;
   fork: { native: ThreadCapability; seeded: ThreadCapability };
   rewind: { native: ThreadCapability; seeded: ThreadCapability };
   sessionPreparation: ThreadCapability;
@@ -407,6 +425,8 @@ export interface ProviderDescriptor {
   sharedKeys?: ProviderSharedKeys[];
   /** Where the user's own hooks live. Only with `capabilities.hooks`. */
   hookSources?: ProviderHookSource[];
+  /** Configuration files the agent's model list depends on, besides its program. */
+  modelSources?: ProviderModelSource[];
   /** Dialect fixes the driver of this protocol applies for this agent only. */
   quirks?: ProviderQuirk[];
   /**
@@ -414,6 +434,8 @@ export interface ProviderDescriptor {
    * user turns it on in Providers, and its row says so.
    */
   experimental?: boolean;
+  /** Still runs and shows as Obsolete. The model picker and Connect an AI prefer its replacement. */
+  deprecated?: { replacedBy?: ProviderId };
   /** Native protocols may leave this empty; providers.probe supplies the account's catalog. */
   models: ModelInfo[];
   capabilities: ProviderCapabilities;
@@ -456,6 +478,8 @@ export interface ProviderSummary {
   policy?: PolicyRefusalData;
   /** The descriptor's `experimental`. Missing reads as false. */
   experimental?: boolean;
+  /** The descriptor's `deprecated`. */
+  deprecated?: { replacedBy?: ProviderId };
 }
 
 /** Whether a provider is turned on. A summary from a core older than the switch has no field and is on. */
@@ -485,7 +509,7 @@ export interface ProviderRejected {
 
 /** Protocols that can answer a side question with tools disabled. */
 export function supportsSideQuestions(protocol: Protocol): boolean {
-  return protocol === 'claude-sdk' || protocol === 'echo';
+  return protocol === 'claude-sdk' || protocol === 'echo' || protocol === 'pi';
 }
 
 export interface ProvidersRpcMethods {
@@ -604,6 +628,12 @@ export interface ProvidersRpcEvents {
   'providers.installProgress': ProviderInstallState & { providerId: ProviderId };
   /** The whole list, each time a check, an update or a skip changed one entry. */
   'providers.updatesChanged': HarnessUpdate[];
+  /**
+   * The model lists the core dropped after `providers.updated`: those of each
+   * provider whose descriptor, switch or policy changed. A client drops the
+   * same lists and keeps every other one, as the core does.
+   */
+  'providers.catalogsDropped': { providerIds: ProviderId[] };
   /** Every `providers.probe` that completed, so a second client sees the same models. */
   'providers.probed': {
     providerId: ProviderId;

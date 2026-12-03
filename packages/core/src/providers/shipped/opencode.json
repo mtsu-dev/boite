@@ -4,6 +4,7 @@
   "name": "OpenCode",
   "shortName": "OpenCode",
   "protocol": "acp",
+  "deprecated": { "replacedBy": "opencode-v2" },
   "roots": ["{home}/.local/share/opencode", "{home}/.config/opencode", "{isolationDir}"],
   "env": { "OPENCODE_CONFIG_CONTENT": "{\"permission\":{\"task\":\"deny\"}}" },
   "profiles": {
@@ -62,6 +63,11 @@
   ],
   "hookSources": [
     { "variable": "XDG_CONFIG_HOME", "path": "opencode/plugins", "format": "modules" }
+  ],
+  "modelSources": [
+    {"variable": "XDG_CONFIG_HOME", "path": "opencode/config.json"},
+    {"variable": "XDG_CONFIG_HOME", "path": "opencode/opencode.json"},
+    {"variable": "XDG_CONFIG_HOME", "path": "opencode/opencode.jsonc"}
   ],
   "models": [{ "id": "default", "name": "OpenCode default", "default": true }],
   "capabilities": {

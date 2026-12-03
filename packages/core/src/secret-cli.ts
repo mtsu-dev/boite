@@ -4,13 +4,14 @@
  * hands it to a command, and prints the command's output masked.
  */
 import { resolve } from 'node:path';
-import { SECRET_ASK_TIMEOUT_MINUTES, type SecretUseResult } from '@boite/contracts';
+import { SECRET_ASK_TIMEOUT_MINUTES, type SecretHeld, type SecretLifetime, type SecretUseResult } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import type { CliIo } from './cli.ts';
 import { Usage } from './cli-args.ts';
 
 export const SECRET_HELP = `boite secret: ask the user for a key on a card, then use it by ref without ever seeing it.
-  boite secret list                                   compatibility: reports that no keys are stored
+  boite secret list                                   the keys this conversation holds: ref, name, how long
+  boite secret revoke <ref>                           erase a key now, once you no longer need it
   boite secret ask <NAME> --why "<reason>" [--placeholder "<example>"] [--timeout <minutes>]
                                                       prints: saved secret:<ref> | declined | cancelled | timed_out
   boite secret write <ref> --env-file <path> --key <VAR> [--allow-unignored]
@@ -19,7 +20,9 @@ export const SECRET_HELP = `boite secret: ask the user for a key on a card, then
   boite secret pipe <ref> [--check <arg>] -- <cmd> [args...]
                                                       runs cmd with the value on stdin, output masked
                                                       --check runs cmd <arg> with empty stdin first
-Never ask for a secret in chat. Refs: secret:<id>, single-use, in memory for at most 10 minutes and only during the requesting turn.
+Never ask for a secret in chat. Refs: secret:<id>, in memory only. The user picks on the card how long one works:
+once (one use, 10 minutes, this turn), this turn, 1 hour or this conversation (until revoked or archived).
+A use refused before the value reaches the command (bad path, cwd outside this conversation) does not spend it.
 This is not a sandbox: a value written to a file can be read back with a shell, and then it reaches the model.`;
 
 export interface SecretCliResult {
@@ -48,6 +51,18 @@ function flags(args: string[], known: { values: string[]; booleans: string[] }):
   return { positional, values, booleans };
 }
 
+const LIFETIME_NOTES: Record<SecretLifetime, string> = {
+  once: 'one use, within 10 minutes and this turn',
+  turn: 'any number of uses until this turn ends',
+  hour: 'any number of uses for an hour',
+  conversation: 'any number of uses until revoked or this conversation is archived',
+};
+
+function heldLine(held: SecretHeld): string {
+  const until = held.expiresAt === null ? '' : `, until ${new Date(held.expiresAt).toISOString()}`;
+  return `${held.ref} ${held.name}: ${LIFETIME_NOTES[held.lifetime]}${until}; used ${held.uses}x`;
+}
+
 function useLines(result: SecretUseResult): string[] {
   if (result.action === 'write') return [`${result.replaced ? 'replaced' : 'added'} in ${result.path}`];
   return [];
@@ -58,8 +73,14 @@ export async function secretCommand(args: string[], io: CliIo, client: CoreClien
   if (action === undefined || action === 'help' || action === '--help') return { lines: [SECRET_HELP], value: { help: SECRET_HELP } };
   if (action === 'list') {
     if (rest.length > 0) throw new Usage('boite secret list takes no arguments');
-    const result = await client.call('secrets.list', { threadId });
-    return { lines: ['Secret Drop stores no project keys; ask for a new single-use ref'], value: result };
+    const result = await client.call('secrets.held', { threadId });
+    return { lines: result.held.length === 0 ? ['no keys held; ask for one with boite secret ask'] : result.held.map(heldLine), value: result };
+  }
+  if (action === 'revoke') {
+    const [ref, ...extra] = rest;
+    if (ref === undefined || extra.length > 0) throw new Usage('boite secret revoke needs one ref');
+    const result = await client.call('secrets.revoke', { threadId, ref });
+    return { lines: [result.revoked ? `revoked ${ref}` : `${ref} was already erased`], value: result };
   }
   if (action === 'ask') {
     const parsed = flags(rest, { values: ['why', 'placeholder', 'timeout', 'request-id'], booleans: [] });
@@ -77,7 +98,8 @@ export async function secretCommand(args: string[], io: CliIo, client: CoreClien
       ...(placeholder === undefined ? {} : { placeholder }),
     });
     const line = result.outcome === 'saved' ? `saved ${result.ref}` : result.outcome;
-    const memory = result.outcome === 'saved' ? ['note: single-use ref; expires in 10 minutes, when this turn ends or when Boite stops'] : [];
+    const lifetime = result.lifetime ?? 'once';
+    const memory = result.outcome === 'saved' ? [`note: ${LIFETIME_NOTES[lifetime]}, or until Boite stops; boite secret list shows it again`] : [];
     return { lines: [line, ...memory], value: result };
   }
   if (action === 'write') {
@@ -114,5 +136,5 @@ export async function secretCommand(args: string[], io: CliIo, client: CoreClien
       output: { stdout: result.stdout, stderr: result.stderr + (notes.length ? `${notes.join('\n')}\n` : ''), exitCode: result.timedOut ? 124 : result.exitCode ?? 1 },
     };
   }
-  throw new Usage(`boite secret: unknown action ${action}; expected list, ask, write, run or pipe`);
+  throw new Usage(`boite secret: unknown action ${action}; expected list, ask, write, run, pipe or revoke`);
 }

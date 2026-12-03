@@ -21,7 +21,7 @@ import { ARTIFACT_ROW } from './artifact-references.ts';
 import { STATED_TURN } from './turn-rows.ts';
 import { createMessageSearch, ensureMessageSearchTriggers } from './message-search.ts';
 
-export const SCHEMA_VERSION = 54;
+export const SCHEMA_VERSION = 55;
 
 /** Raised when the journal was written by a newer core than this one. */
 export class JournalTooNewError extends Error {
@@ -530,6 +530,16 @@ export function migrate(db: Database, file: string): { from: number; to: number 
   // The usage page's sums per 15 minutes, kept by the turn and thread writers and built once from every finished turn (`usage-slots.ts`).
   // Some version 53 journals have interruption receipts but no usage slots.
   if (!objects.has('usage_slots')) createUsageSlots(db);
+  // An explicit Stop is a decision on its turn (`Journal.requestStop`), which
+  // no settlement clears and the turn's removal takes with it. A schema 54
+  // journal kept it in a `turn-user-stop:<id>` setting: it moves to its turn's
+  // row, and a setting whose turn is gone decided nothing left.
+  if (!hasColumn('turns', 'stop_requested')) {
+    db.exec(`ALTER TABLE turns ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0;
+      UPDATE turns SET stop_requested = 1 WHERE id IN (SELECT substr(key, 16) FROM settings WHERE substr(key, 1, 15) = 'turn-user-stop:' AND value = 'true');
+      DELETE FROM settings WHERE substr(key, 1, 15) = 'turn-user-stop:';`);
+    version = 55;
+  }
   if (!objects.has('messages_fts')) createMessageSearch(db);
   else ensureMessageSearchTriggers(db);
   createSharedProjects(db);

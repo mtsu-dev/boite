@@ -7,7 +7,7 @@ import {createPiDriver} from '../src/drivers/pi.ts';
 import {createAcpDriver} from '../src/drivers/acp.ts';
 import type {Driver, TurnContext} from '../src/drivers/types.ts';
 import {protectedTools} from '../src/protected-tools.ts';
-import {protectedProviderApi} from './fixtures/protected-provider-api.ts';
+import {OPENCODE_FIXTURE_ENV, protectedProviderApi} from './fixtures/protected-provider-api.ts';
 import {startTestCore, waitFor, type TestCore} from './harness.ts';
 
 let harness: TestCore | undefined, driver: Driver | undefined;
@@ -63,6 +63,8 @@ describe.skipIf(!native)('native protected extensions', () => {
     const workspaces: string[] = [];
     const processes: {pid: number | undefined; command: string; args: string[]; cwd: string | undefined; events: Record<string, unknown>[]}[] = [];
     const tracePiStartup = protocol === 'pi' && process.platform === 'win32';
+    // The profile's stderr milestones reach `logs`, printed on failure.
+    const openCodeFixtureEnv = protocol === 'opencode' ? OPENCODE_FIXTURE_ENV : {};
     const ctx: TurnContext = {thread: {...thread, contextMode: {...TOOL_FREE_CONTEXT}}, account, provider, accountEnv, protectedExecution, prompt: 'Run the deterministic fixture.', attachments: [], sessionId: null,
       turn: {id: 'synthetic-turn', threadId: thread.id} as TurnContext['turn'], warmProcessMinutes: 1,
       emit: {startMessage: () => 'synthetic-message', delta: () => {}, part: () => {}, patchTool: () => {}, complete: () => {}},
@@ -73,7 +75,7 @@ describe.skipIf(!native)('native protected extensions', () => {
         spawns++; if (opts?.cwd) workspaces.push(opts.cwd);
         const tracedArgs = tracePiStartup ? ['--import', pathToFileURL(join(import.meta.dir, 'fixtures/native-pi-startup.mjs')).href, ...args] : args;
         const child = core.procs.spawnChild(control, cmd, tracedArgs, {...opts,
-          env: {PATH: process.env.PATH, SystemRoot: process.env['SystemRoot'], HOME: accountDir, LANG: 'C.UTF-8', ...accountEnv, ...opts?.env, ...(tracePiStartup ? {PI_TIMING: '1'} : {})}});
+          env: {PATH: process.env.PATH, SystemRoot: process.env['SystemRoot'], HOME: accountDir, LANG: 'C.UTF-8', ...accountEnv, ...openCodeFixtureEnv, ...opts?.env, ...(tracePiStartup ? {PI_TIMING: '1'} : {})}});
         const captured = {pid: child.pid, command: cmd, args: tracedArgs, cwd: opts?.cwd, events: [] as Record<string, unknown>[]};
         processes.push(captured);
         child.once('spawn', () => captured.events.push({event: 'spawn', at: Date.now()}));

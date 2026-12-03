@@ -370,6 +370,44 @@ describe('accounts', () => {
     expect(after.status).toBe('ok');
   });
 
+  test('an isolated pi account is runnable before pi has written its credential store', async () => {
+    const client = await harness.connect();
+    const account = await client.call('accounts.add', { providerId: 'pi', label: 'Second', useDefaultLocation: false });
+    const auth = join(account.isolationDir!, 'auth.json');
+
+    // Keys may come from the environment or models.json: no file is no proof of a missing login.
+    expect(existsSync(auth)).toBe(false);
+    expect(account.status).toBe('unknown');
+    expect((await client.call('accounts.check', { accountId: account.id })).status).toBe('unknown');
+
+    // pi writes its store on its first start, from the sign-in terminal too: the account then reads signed in.
+    writeFileSync(auth, '{}', 'utf8');
+    expect((await client.call('accounts.check', { accountId: account.id })).status).toBe('ok');
+  });
+
+  test('an isolated pi account copies global prompts and keeps its own models', () => {
+    const source = join(harness.dataDir, 'pi-profile');
+    mkdirSync(source);
+    const prompts = ['AGENTS.md', 'APPEND_SYSTEM.md', 'SYSTEM.md'];
+    for (const file of prompts) writeFileSync(join(source, file), file, 'utf8');
+    writeFileSync(join(source, 'models.json'), '{}', 'utf8');
+
+    const originalDir = process.env.PI_CODING_AGENT_DIR;
+    const hostAgents = process.env.BOITE_HOST_AGENTS;
+    process.env.PI_CODING_AGENT_DIR = source;
+    process.env.BOITE_HOST_AGENTS = '1';
+    try {
+      const account = harness.core.accounts.add({ providerId: 'pi', label: 'Second', useDefaultLocation: false });
+      for (const file of prompts) expect(readFileSync(join(account.isolationDir!, file), 'utf8')).toBe(file);
+      expect(existsSync(join(account.isolationDir!, 'models.json'))).toBe(false);
+    } finally {
+      if (originalDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = originalDir;
+      if (hostAgents === undefined) delete process.env.BOITE_HOST_AGENTS;
+      else process.env.BOITE_HOST_AGENTS = hostAgents;
+    }
+  });
+
   test('a check that finds the same status writes nothing and tells nobody, and a changed one does both', async () => {
     const client = await harness.connect();
     const account = await client.call('accounts.add', { providerId: 'claude', label: 'Checked', useDefaultLocation: false });
@@ -570,6 +608,28 @@ describe('accounts', () => {
     expect(turn.execution?.accountId).toBe(second.id);
     expect((await client.call('threads.get', { threadId: thread.id })).accountId).toBe(second.id);
     await harness.core.scheduler.stopAndWait(thread.id);
+  });
+
+  test('a completed sign-in gives the account a new login revision that a routine check keeps and its removal drops', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const script = join(harness.dataDir, 'quick-login.ts');
+    writeFileSync(script, 'process.exit(0);');
+    harness.core.providers.require(providerId).login = { command: [process.execPath, script] };
+    const account = await client.call('accounts.add', { providerId, label: 'Signed in' });
+    writeFileSync(join(account.isolationDir!, '.credentials.json'), '{}');
+    const { accountLoginRevision } = await import('../src/account-login-revision.ts');
+    expect(await client.call('accounts.check', { accountId: account.id })).toMatchObject({ status: 'ok' });
+    expect(accountLoginRevision(harness.core, account.id)).toBeNull();
+    const finished = client.next('account.login', event => event.accountId === account.id && event.state === 'done', 5000);
+    await client.call('accounts.login', { accountId: account.id });
+    await finished;
+    const signedIn = accountLoginRevision(harness.core, account.id);
+    expect(signedIn).toEqual(expect.any(String));
+    expect(await client.call('accounts.check', { accountId: account.id, refresh: true })).toMatchObject({ status: 'ok' });
+    expect(accountLoginRevision(harness.core, account.id)).toBe(signedIn);
+    await client.call('accounts.remove', { accountId: account.id });
+    expect(accountLoginRevision(harness.core, account.id)).toBeNull();
   });
 
   test('a running login can be listed and cancelled', async () => {

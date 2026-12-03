@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import type { OsProfile } from '@boite/contracts';
 import { openCode2Key } from '../src/providers/opencode.ts';
@@ -137,6 +137,75 @@ test.skipIf(process.platform === 'win32')('a program replaced in place is asked 
   expect(resolveCommand(silent)).toBeNull();
 });
 
+test.skipIf(process.platform === 'win32')('a replacement that keeps the size and the modification time is asked again, as is a reading an older core kept', async () => {
+  // npm unpacks every file with one fixed date.
+  const npmDate = new Date('1985-10-26T08:15:00Z');
+  const file = program('agent', 'agent 1.4.0');
+  utimesSync(file, npmDate, npmDate);
+  const state = host();
+  const gated = profile({ kind: 'file', value: file, major: 2 });
+  expect(resolveCommand(gated)).toBeNull();
+  await versionsSettled();
+  expect(resolveCommand(gated)).toBeNull();
+  // The next release, the same size and date, put in place the way an installer does.
+  writeFileSync(`${file}.new`, '#!/bin/sh\necho "agent 2.4.0"\n', { mode: 0o755 });
+  utimesSync(`${file}.new`, npmDate, npmDate);
+  renameSync(`${file}.new`, file);
+  expect(resolveCommand(gated)).toBeNull();
+  await versionsSettled();
+  expect(resolveCommand(gated)?.executable).toBe(file);
+  expect(state.runs).toEqual([file, file]);
+
+  // A reading kept by a core that noted neither the change time nor the inode is checked once.
+  const stored = JSON.parse(readFileSync(state.file, 'utf8')) as Record<string, Record<string, unknown>>;
+  delete stored[file]!['ctimeMs'];
+  delete stored[file]!['ino'];
+  writeFileSync(state.file, JSON.stringify(stored));
+  forgetVersions();
+  loadVersions(state.file);
+  expect(resolveCommand(gated)).toBeNull();
+  await versionsSettled();
+  expect(resolveCommand(gated)?.executable).toBe(file);
+  expect(state.runs.length).toBe(3);
+});
+
+test.skipIf(process.platform === 'win32')('a wrapper first on PATH is asked again once the program behind it changes', async () => {
+  const installed = program('installed', 'agent 1.0.0');
+  const wrappers = join(dir, 'wrappers');
+  mkdirSync(wrappers);
+  const wrapper = join(wrappers, 'agent');
+  writeFileSync(wrapper, `#!/bin/sh\nexec "${installed}" "$@"\n`, { mode: 0o755 });
+  // Another install further down PATH, not a script: the wrapper's text names neither, so both count.
+  const other = join(dir, 'other');
+  mkdirSync(other);
+  writeFileSync(join(other, 'agent'), 'not a script', { mode: 0o755 });
+  // A third one past that native build, which the wrapper may pick as well.
+  const third = program('third', 'agent 2.0.0');
+  const path = process.env['PATH'];
+  process.env['PATH'] = [wrappers, join(dir, 'installed'), other, dirname(third), path].join(':');
+  try {
+    const state = host();
+    const gated = profile({ kind: 'path', value: 'agent', major: 2 });
+    expect(resolveCommand(gated)).toBeNull();
+    await versionsSettled();
+    expect(resolveCommand(gated)).toBeNull();
+    // The update replaces only the program behind the wrapper, whose own file stays as it was.
+    writeFileSync(installed, '#!/bin/sh\necho "agent 2.0.0"\n');
+    expect(resolveCommand(gated)).toBeNull();
+    await versionsSettled();
+    expect(resolveCommand(gated)?.executable).toBe(wrapper);
+    // Still asked through the wrapper, which is what runs.
+    expect(state.runs).toEqual([wrapper, wrapper]);
+    // The wrapper may run the install past the native build instead: its update asks again too.
+    writeFileSync(third, '#!/bin/sh\necho "agent 3.0.0"\n');
+    expect(resolveCommand(gated)).toBeNull();
+    await versionsSettled();
+    expect(state.runs).toEqual([wrapper, wrapper, wrapper]);
+  } finally {
+    process.env['PATH'] = path;
+  }
+});
+
 test.skipIf(process.platform === 'win32')('a program that cannot be run is passed over for the candidate behind it', async () => {
   const broken = program('broken', 'agent 2.0.0');
   const plain = program('plain', 'agent 9.9.9');
@@ -197,18 +266,22 @@ function rejection(raw: unknown): { field: string; message: string } {
   throw new Error('the descriptor loaded');
 }
 
-test('a descriptor names a major, an experimental flag and a SQLite login, each refused with its field when wrong', () => {
+test('a descriptor accepts version, status and SQLite login metadata and rejects invalid fields', () => {
   const os = (executable: unknown[]) => ({ detect: {}, executable, isolation: { LAB_HOME: '{isolationDir}' } });
   const good = validateDescriptor(descriptor({
     experimental: true,
+    deprecated: { replacedBy: 'lab-v2' },
     profiles: { linux: os([{ kind: 'path', value: 'lab', major: 2 }]) },
     auth: { kind: 'oauth-cli', sqlite: { file: 'lab/login.db', tables: ['credential'] } },
   }), 'lab.json', new Set(), dir);
   expect(good.experimental).toBe(true);
+  expect(good.deprecated).toEqual({ replacedBy: 'lab-v2' });
   expect(good.profiles.linux?.executable[0]?.major).toBe(2);
   expect(good.auth.sqlite).toEqual({ file: 'lab/login.db', tables: ['credential'] });
 
   expect(rejection(descriptor({ experimental: 'yes' })).field).toBe('experimental');
+  expect(rejection(descriptor({ deprecated: true })).field).toBe('deprecated');
+  expect(rejection(descriptor({ deprecated: { replacedBy: '' } })).field).toBe('deprecated.replacedBy');
   expect(rejection(descriptor({ profiles: { linux: os([{ kind: 'path', value: 'lab', major: 0 }]) } })).field).toBe('profiles.linux.executable[0].major');
   expect(rejection(descriptor({ profiles: { linux: os([{ kind: 'npm', value: '@lab/agent', major: 2 }]) } }))).toEqual({
     field: 'profiles.linux.executable[0].major',

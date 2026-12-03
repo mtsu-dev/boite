@@ -8,6 +8,7 @@ export function protectedTools(procs: ProcRegistry, id: string, check: () => voi
   let queue: Promise<unknown> = Promise.resolve();
   const execution: ProtectedDriverExecution = {fingerprint: policy.fingerprint, toolsAllowed,
     check: () => {check(); procs.protection.assert(id, policy.capabilityId);},
+    revoke: () => procs.protection.revoke(id, policy.capabilityId),
     execute: (command, args, cwd) => {
       const run = queue.then(async () => {
         execution.check();

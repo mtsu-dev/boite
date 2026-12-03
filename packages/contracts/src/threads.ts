@@ -1,11 +1,13 @@
 import type { AgentTask, AgentTaskChange } from './agent-tasks';
 import type { WorkingChildren } from './activity';
 import type { ContextPreset, ContextRequest, ThreadContextMode } from './context-mode';
+import type { ContextUse } from './context-use';
 import type { AgentLetter } from './coordination';
 import type { AccountId, MessageId, ProjectId, ProviderId, ThreadId, Timestamp, TurnId } from './ids';
 import type { AgentShape } from './imports';
 import type { JournalInspection, JournalInspectionCursor } from './journal-inspection';
-import type { Attachment, Message, MoveNotice, PendingMove, PreviewReference } from './messages';
+import type { Attachment, Message, MoveNotice, PendingMove } from './messages';
+import type { ThreadRewind } from './rewind';
 import type { ThreadMessageMatch } from './message-search';
 import type { OwnerThreadRequest } from './owner-thread';
 import type { PermissionRequest } from './permissions';
@@ -20,6 +22,7 @@ import type { MessageSync } from './thread-sync';
 import type { ThreadRecovery, Turn } from './turns';
 
 export * from './journal-inspection';
+export * from './context-use';
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'yolo' | 'plan' | 'dontAsk';
 
@@ -45,20 +48,6 @@ export interface ThreadLoad {
  * `threads.update` with a title, after which nothing rewrites it unasked.
  */
 export type TitleSource = 'prompt' | 'agent' | 'user';
-
-/**
- * How full the agent's context is, as of the last request it made: `tokens`
- * is what that request carried (input plus cache reads and writes), `window`
- * the model's context window when the agent says it, null when it does not.
- * Null on a thread whose agent never reported it.
- */
-export interface ContextUse {
-  /** Disjoint counts from the last request, when the provider reports them. */
-  breakdown?: { input: number; cache: number; output: number };
-  tokens: number;
-  window: number | null;
-  at: Timestamp;
-}
 
 /**
  * How long the provider keeps the conversation's prompt prefix cached after the
@@ -345,8 +334,8 @@ export interface ThreadWake {
  * `capacity`: the model was at capacity; the same turn tries again at `at`,
  * the `attempt`th of `attempts` tries, and the thread stays running meanwhile.
  * `usage-limit`: the subscription window was spent and `autoResumeLimitedThreads`
- * is on; a new turn resumes the thread at `at`, shortly after `resetsAt`, and
- * the plan survives a core restart. `auto-continue`: a turn stopped before its
+ * is on; a new turn resumes after `resetsAt` or after a quota check on a new
+ * selection. The plan survives a core restart. `auto-continue`: a turn stopped before its
  * answer (an error, a crash, a compaction, interrupted background work); a
  * new turn resumes the thread at `at`, the `attempt`th of `attempts` resumes
  * in a row (`docs/internals/restart-handoff.md`). `turns.cancelRetry` or Stop cancels any.
@@ -360,7 +349,7 @@ export interface ThreadRetry {
   /** This try's number, from 1; always 1 for a usage limit. */
   attempt: number;
   attempts: number;
-  /** When the spent window resets, for a usage limit; null for capacity. */
+  /** When the spent window resets; null for other retries and a quota check after switching. */
   resetsAt: Timestamp | null;
 }
 
@@ -543,30 +532,6 @@ export interface Thread extends ThreadSummary {
 /** An opt-in opening reads requests and changes this socket's subscription in the same RPC. */
 export interface ThreadSnapshot extends Thread {
   opened?: { permissions?: PermissionRequest[]; questions?: QuestionRequest[] };
-}
-
-/** What `threads.rewind` answers: the thread after the cut and the removed message, ready for the composer. */
-export interface ThreadRewind {
-  /** As `threads.get` would answer now: the last page of what is left. */
-  thread: Thread;
-  /** What the user typed, without the page context a preview reference added to it. */
-  prompt: string;
-  /** The images and files the removed message carried, as `turns.start` takes them. */
-  attachments: Attachment[];
-  /** The page elements the removed message referred to, empty when none. */
-  previewReferences: PreviewReference[];
-  /**
-   * How the agent forgets the removed part. `native`: the driver resumes its
-   * own transcript at the cut. `seeded`: the next turn starts a fresh session
-   * carrying the kept history, as a change of account does.
-   */
-  session: 'native' | 'seeded';
-  /**
-   * File changes restored before the cut. Missing on older cores. `busy`:
-   * another turn was working in the same folder, so the files were left as
-   * they are and only the messages were rewound.
-   */
-  files?: { status: 'restored' | 'unchanged' | 'unavailable'; count: number; reason?: string; busy?: true };
 }
 
 /**
@@ -755,11 +720,11 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods {
   /**
    * A title written from the thread's first prompt and first answer. The
    * model `Settings.titleModel` names writes it, else the thread's own agent
-   * on its small model when its driver can (Claude and Codex on one short
-   * call, echo in memory); the core cuts the first line of the prompt
-   * otherwise. Refused by name on a thread that has no prompt yet, or while
-   * a title is already being written for it. The answer is the thread as
-   * saved, `titleSource` saying which of the two wrote it.
+   * on its small model when available (pi uses the thread's model); the core
+   * cuts the first line of the prompt when the driver cannot write a title.
+   * Refused by name on a thread that has no prompt yet, or while a title is
+   * already being written for it. The answer is the thread as saved,
+   * `titleSource` saying which of the two wrote it.
    */
   'threads.retitle': { params: { threadId: ThreadId }; result: ThreadSummary };
   'threads.compact': { params: { threadId: ThreadId; expectedSelectionVersion?: number }; result: Turn };
@@ -778,8 +743,11 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods {
    * persistent agent session, each naming the field and what it expected.
    * Every client subscribed to the thread gets `message.truncated`. The journal
    * keeps the removed messages' events; the removed turns keep their usage.
+   * `images: true`: the replacing prompt carries images, so a session left on a
+   * model that reads none (pi's own, or the folder's for a new session) refuses
+   * the rewind with the send's message before anything is cut or restored.
    */
-  'threads.rewind': { params: { threadId: ThreadId; messageId: MessageId }; result: ThreadRewind };
+  'threads.rewind': { params: { threadId: ThreadId; messageId: MessageId; images?: boolean }; result: ThreadRewind };
   /**
    * A new thread holding a copy of this thread's history up to and including
    * `messageId`, whose next turn continues from there; the original thread is

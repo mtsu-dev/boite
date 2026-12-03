@@ -351,6 +351,24 @@ test('machines list each execution host and disconnect only the selected host', 
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
   // Removal is the last item of the machine's row menu, which only a machine other than this one offers.
   await page.click(`[data-testid="machine-card"][data-machine-id="http://builder.test"] ${id('machine-menu')}`);
+  // The menu shows its switches whole: no scroll hides a row, the heading clears the first row, and each name
+  // holds one line above its hint. The long hints and the heading's pulled-in box once broke all three.
+  await page.waitFor(`document.querySelector('${id('machine-group-threads-switch')}')`);
+  await settled();
+  expect(await page.evaluate(`(() => {
+    const menu = document.querySelector('${id('machine-menu-menu')}');
+    const box = (node) => node.getBoundingClientRect();
+    const rows = [...menu.querySelectorAll('${id('machine-group-threads-switch')}, ${id('machine-group-bots-switch')}')];
+    const name = (row) => row.querySelector('.label .ui-label');
+    const lines = (node) => { const range = document.createRange(); range.selectNodeContents(node); return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size; };
+    return {
+      scrolls: menu.scrollHeight > menu.clientHeight + 1,
+      headingClear: box(menu.querySelector('.heading')).bottom <= box(rows[0]).top,
+      namesOneLine: rows.every(row => lines(name(row)) === 1),
+      hintsBelow: rows.every(row => box(name(row)).bottom < box(row.querySelector('.hint')).top)
+    };
+  })()`)).toEqual({ scrolls: false, headingClear: true, namesOneLine: true, hintsBelow: true });
+  await capture('machine-menu.png');
   await page.click(id('machine-remove'));
   await page.waitFor(`document.querySelector('${id('confirm-ok')}')`);
   await page.click(id('confirm-ok'));

@@ -84,9 +84,11 @@ export interface SpeechRpcMethods {
    * PCM WAV, mono 16 kHz. Each connection may have one request in flight. Audio is never journalled.
    * `preview` marks a provisional window, which a local engine may decode faster and less exactly.
    * `language` passes back what a preview of the same recording heard, used when the configured
-   * language is automatic, so the final request skips its own detection.
+   * language is automatic, so the final request skips its own detection. `appLanguage` is the
+   * two-letter language the client speaks: a model that cannot detect the language (Cohere
+   * Transcribe) uses it when none is configured.
    */
-  'speech.transcribe': { params: { requestId: string; revision: string; audio: string; preview?: boolean; language?: string }; result: { text: string; language?: string } };
+  'speech.transcribe': { params: { requestId: string; revision: string; audio: string; preview?: boolean; language?: string; appLanguage?: string }; result: { text: string; language?: string } };
   'speech.cancel': { params: { requestId: string }; result: { ok: true } };
   'speech.streamStart': { params: { requestId: string; revision: string }; result: { ok: true } };
   /** A bounded, non-overlapping PCM WAV chunk; sequence starts at zero. */

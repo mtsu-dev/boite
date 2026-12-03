@@ -1,13 +1,17 @@
 import { secureId } from '../secure-id';
 /** Voice input: its configuration, the local models, their downloads and a transcription. */
-import { RpcErrorCode, SPEECH_CATALOGUE, SPEECH_DEFAULT_MODEL, isSpeechModelId, speechUrlProblem, type SpeechModel, type SpeechStatus } from '@boite/contracts';
+import { RpcErrorCode, SPEECH_CATALOGUE, isSpeechModelId, speechDefaultModel, speechUrlProblem, type SpeechModel, type SpeechStatus } from '@boite/contracts';
+
 import { RpcFailure } from '../client';
 import { policyRefusal } from './policy';
 import type { FakeContext, FakeMethods } from './context';
 
+/** The fake core runs on a 16 GiB machine, so it starts on the model such a core picks. */
+export const FAKE_SPEECH_MODEL = speechDefaultModel(16 * 1024 ** 3);
+
 /** The catalogue as the fake core first holds it, with the default model installed. */
 export function fakeSpeechModels(): SpeechModel[] {
-  return SPEECH_CATALOGUE.map(entry => ({ id: entry.id, kind: 'catalogue', name: entry.name, bytes: entry.bytes, tier: entry.tier, installed: entry.id === SPEECH_DEFAULT_MODEL, ...(entry.backend ? { backend: entry.backend } : {}), ...(entry.streaming ? { streaming: true } : {}), ...(entry.legacy ? { legacy: true } : {}) }));
+  return SPEECH_CATALOGUE.map(entry => ({ id: entry.id, kind: 'catalogue', name: entry.name, bytes: entry.bytes, tier: entry.tier, installed: entry.id === FAKE_SPEECH_MODEL, ...(entry.backend ? { backend: entry.backend } : {}), ...(entry.streaming ? { streaming: true } : {}), ...(entry.legacy ? { legacy: true } : {}) }));
 }
 
 /** What a fake link weighs once its server answers: a large-v3-turbo at q8_0. */
@@ -37,7 +41,7 @@ function settle(ctx: FakeContext): void {
   status.localReady = ctx.speech.modelPath !== '' || status.models.some(model => model.id === ctx.speech.model && model.installed);
   status.engine = ctx.speech.engine;
   status.streaming = ctx.speech.engine === 'local' && !ctx.speech.modelPath && ctx.speech.model === 'nemotron-streaming';
-  status.previewIntervalMs = ctx.speech.engine === 'api' ? 2500 : ctx.speech.model === 'whistle' ? 1000 : 1500;
+  status.previewIntervalMs = ctx.speech.engine === 'api' ? 2500 : ctx.speech.model === 'whistle' ? 1000 : ctx.speech.model === 'cohere-transcribe' ? 3000 : 1500;
   status.ready = ctx.speech.engine === 'local' ? status.localReady : ctx.speech.apiProvider === 'groq' ? status.groqKeySet : status.openrouterKeySet;
 }
 
@@ -135,7 +139,7 @@ export function speechMethods(ctx: FakeContext) {
           .filter(model => model.kind === 'catalogue' || model.id !== params.model)
           .map(model => (model.id === params.model ? { ...model, installed: false } : model));
         if (ctx.speech.model === params.model) {
-          const next = status.models.find(model => model.installed)?.id ?? (params.model.startsWith('custom-') ? SPEECH_DEFAULT_MODEL : params.model);
+          const next = status.models.find(model => model.installed)?.id ?? (params.model.startsWith('custom-') ? FAKE_SPEECH_MODEL : params.model);
           if (next !== params.model) activate(ctx, next);
         }
       }

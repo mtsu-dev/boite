@@ -172,3 +172,20 @@ test('a handoff note is bounded, and a turn that failed leaves it for the next',
   expect(await run('Second try')).toContain('Keep the draft.');
   expect(await run('Third try')).not.toContain('Keep the draft.');
 });
+
+test('a new conversation drops the lost-work line of the old one and its recovery wake', async () => {
+  const driver = recording();
+  const { agent, threadId } = await makeAgent(h, client);
+  await ask(driver, threadId, 'Start the nightly build');
+  const count = driver.prompts.get(threadId)!.length;
+  const generation = h.core.threads.require(threadId).sessionGeneration ?? 0;
+  h.core.threads.backgroundLosses.report(threadId, { providerId: 'echo', sessionGeneration: generation, parentTurnId: null }, ['nightly build']);
+  expect(h.core.threads.backgroundLosses.owed(threadId)).toBe(true);
+  expect(await client.call('agents.session.new', { agentId: agent.id })).toEqual({ agentId: agent.id, threadId, when: 'done' });
+  expect(h.core.threads.backgroundLosses.owed(threadId)).toBe(false);
+  await Bun.sleep(400);
+  expect(driver.prompts.get(threadId)).toHaveLength(count);
+  const fresh = await ask(driver, threadId, 'What now?');
+  expect(fresh.prompt).toContain(NEW);
+  expect(fresh.prompt).not.toContain('nightly build');
+});

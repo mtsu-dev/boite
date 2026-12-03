@@ -1,3 +1,4 @@
+import { contextTokens } from '@boite/contracts';
 import { logMessageOf } from '../../log-errors.ts';
 import { resolve } from 'node:path';
 import { messageOf } from '../../errors.ts';
@@ -111,7 +112,9 @@ export class MuseSession {
    * Item ids are per turn: the map is emptied when a turn ends, and an item of
    * another turn is never recorded, so its deltas find nothing.
    */
-  readonly #items = new Map<string, { kind: string; revision: number }>();
+  readonly #items = new Map<string, { kind: string; revision: number; ended?: boolean }>();
+  /** Compaction items this host already drew, kept across its turns: the map above is cleared at each turn's end. */
+  readonly #drawnCompactions = new Set<string>();
   readonly #approvals = new Map<string, OpenApproval>();
   readonly #questions = new Map<string, OpenQuestion>();
   readonly #turns = new SessionTurns<MuseTurn>(turn => this.#runTurn(turn), (turn, error) => {
@@ -277,8 +280,11 @@ export class MuseSession {
       }
       if (turn.compacting) {
         const result = await rpc.command<{ status?: string; reason?: string }>('session/compact', { sessionId });
+        // Nothing to summarize is no failure: the conversation stays as it was,
+        // and no compaction item will come to end the turn.
         if (result.status === 'noop') {
-          turn.fail(`Muse had nothing to compact${result.reason === undefined ? '' : ` (${result.reason})`}`);
+          turn.part(turn.takeIndex(), { type: 'notice', notice: { kind: 'nothing_to_compact' }, detail: `Muse had nothing to compact${result.reason === undefined || /nothing to compact/i.test(result.reason) ? '' : ` (${result.reason})`}` });
+          turn.finish('completed', null);
         }
       } else {
         let prompt = ctx.prompt, attachments = ctx.attachments;
@@ -652,7 +658,11 @@ export class MuseSession {
     const terminal = item.status !== undefined && item.status !== 'inProgress';
 
     if (item.kind === 'compaction') {
-      this.#items.set(item.itemId, { kind: item.kind, revision });
+      // An earlier turn's item (the map is cleared at each turn's end) was drawn there; a manual compaction carries no turn.
+      if (item.turnId !== undefined && item.turnId !== null && turn.turnId !== null && item.turnId !== turn.turnId) return;
+      // A completed item sent again (a later revision, in its turn or a later one) is the same compaction: one divider, and the meter measured since stays.
+      if (seen?.ended === true || this.#drawnCompactions.has(item.itemId)) return;
+      this.#items.set(item.itemId, { kind: item.kind, revision, ended: terminal });
       if (!terminal) return;
       if (item.outcome === 'failed') {
         const reason = item.reason ?? item.failureReason ?? 'Muse could not compact the context';
@@ -660,17 +670,14 @@ export class MuseSession {
         else turn.ctx.log('warn', `muse: automatic compaction failed: ${reason}`);
         return;
       }
+      this.#drawnCompactions.add(item.itemId);
       turn.part(turn.takeIndex(), {
         type: 'compaction',
         trigger: item.trigger === 'auto' ? 'auto' : 'manual',
-        preTokens: typeof item.tokensBefore === 'number' ? item.tokensBefore : (turn.ctx.thread.context?.tokens ?? null),
+        preTokens: typeof item.tokensBefore === 'number' ? item.tokensBefore : contextTokens(turn.ctx.thread.context),
         postTokens: typeof item.tokensAfter === 'number' ? item.tokensAfter : null,
       });
-      // The item already names the new size: the meter moves with the part
-      // instead of waiting for a contextUsage that may land after the turn ended.
-      if (typeof item.tokensAfter === 'number') {
-        turn.ctx.context({ tokens: item.tokensAfter, window: turn.ctx.thread.context?.window ?? null });
-      }
+      // The core moves the meter with the part: to `tokensAfter`, or pending until a contextUsage names the new size.
       if (turn.compacting) turn.finish('completed', null);
       return;
     }

@@ -17,6 +17,7 @@ class MainActivity : TauriActivity() {
     // the Play vitals report as time to full display.
     webView.addJavascriptInterface(PageSignals(), "BoiteAndroid")
     AppUpdates(this, webView).attach()
+    KeepScreen(this, webView).attach()
   }
 
   private inner class PageSignals {

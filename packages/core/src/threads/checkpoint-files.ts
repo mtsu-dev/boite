@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, type BigIntStats } from 'node:fs';
+import { constants, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, type BigIntStats } from 'node:fs';
 import { chmod, copyFile, link, lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import type { Core } from '../core.ts';
+import { DISK_VIEW, type FileView } from '../file-view.ts';
 import type { SharedFilePermit } from '../contacts/access-policy.ts';
 import { refused, RpcFailure } from '../errors.ts';
 import { git } from '../git/read.ts';
-import { BLOB_BYTE_LIMIT, decodeBlob, encodeBlob, errno, NO_LINK, readBlob, sharedBlob } from './checkpoint-store.ts';
+import { BLOB_BYTE_LIMIT, decodeBlob, encodeBlob, errno, NO_LINK, readBlob, readBlobSync, sharedBlob } from './checkpoint-store.ts';
 
 export { sharedBlob };
 
@@ -30,6 +31,11 @@ function metadataOf(info: BigIntStats): string {
   return [info.dev, info.ino, info.size, info.mode, info.mtimeNs, info.ctimeNs].join(':');
 }
 
+/** The scope a checkpoint's own git runs in: fixed host bookkeeping belongs to provider control, never the model's tool sandbox. */
+export function gitScope(core: Core, threadId: string): string {
+  return core.procs.protection.policy(threadId) ? core.procs.protection.control(threadId) : threadId;
+}
+
 export function contains(root: string, path: string): boolean {
   const child = relative(resolve(root), resolve(path));
   return child === '' || (!isAbsolute(child) && child !== '..' && !child.startsWith(`..${sep}`));
@@ -51,7 +57,7 @@ export async function overlap(core: Core, threadId: string, a: string, b: string
 async function listsAny(core: Core, threadId: string, root: string, path: string): Promise<boolean> {
   const inner = relative(root, path);
   if (!inner) return true;
-  const scope = core.procs.protection.policy(threadId) ? core.procs.protection.control(threadId) : threadId;
+  const scope = gitScope(core, threadId);
   const listed = await git(core, scope, root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', inner.split(sep).join('/')], 5000);
   // Same fallback as `snapshot`: without git, every folder but the skipped ones is walked.
   if (listed.code !== 0) return !inner.split(sep).some(part => SKIP.has(part));
@@ -170,8 +176,7 @@ async function plainFiles(root: string, signal?: AbortSignal): Promise<string[]>
 export async function snapshot(core: Core, threadId: string, root: string, objects: string, previous?: SnapshotCache, shared?: string, signal?: AbortSignal): Promise<FileSnapshot> {
   signal?.throwIfAborted();
   if (contains(root, core.dataDir)) throw new Error('workspace contains the core data directory');
-  // Fixed host bookkeeping belongs to provider control, never the model's tool sandbox.
-  const scope = core.procs.protection.policy(threadId) ? core.procs.protection.control(threadId) : threadId;
+  const scope = gitScope(core, threadId);
   const listed = await git(core, scope, root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], 5000);
   signal?.throwIfAborted();
   const names = listed.code === 0 ? [...new Set(listed.stdout.split('\0').filter(Boolean))] : await plainFiles(root, signal);
@@ -375,6 +380,233 @@ async function writeEntry(root: string, objects: string, name: string, entry: Fi
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     await rename(temporary, path);
   } finally { await rm(temporary, { force: true }); }
+}
+
+const LINKED = { state: 'linked' } as const;
+const MISSING = { state: 'missing' } as const;
+type Spot = typeof LINKED | typeof MISSING | { state: 'file' | 'dir'; at: string; restored: boolean };
+
+function within(dir: string, path: string): boolean {
+  const rest = relative(dir, path);
+  return rest === '' || (rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
+}
+
+function real(path: string): string {
+  try { return realpathSync.native(path); } catch { return resolve(path); }
+}
+
+const flip = (name: string) => name === name.toLowerCase() ? name.toUpperCase() : name.toLowerCase();
+
+/**
+ * Whether the names in `dir` ignore case: an entry there and its other case are one file. Each folder has its own
+ * rule (an ext4 folder with casefold, an NTFS folder made case-sensitive). False where two entries differ only by
+ * case, null when no entry has a letter to try.
+ */
+function caseless(dir: string): boolean | null {
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return null; }
+  const seen = new Set<string>();
+  for (const name of names) {
+    if (seen.has(name.toLowerCase())) return false;
+    seen.add(name.toLowerCase());
+  }
+  const probe = names.find(name => flip(name) !== name);
+  if (probe === undefined) return null;
+  try {
+    const [own, other] = [lstatSync(join(dir, probe), { bigint: true }), lstatSync(join(dir, flip(probe)), { bigint: true })];
+    return own.ino === other.ino && own.dev === other.dev;
+  } catch { return false; }
+}
+
+/** Whether a file the restore writes with `mode` is readable to this process, which then owns it. */
+const ownReadable = (mode: number) => process.platform === 'win32' || process.getuid?.() === 0 || (mode & 0o400) !== 0;
+
+const split = (path: string) => path.split(process.platform === 'win32' ? /[\\/]/ : sep).filter(Boolean);
+
+/**
+ * The files under `root` as `restoreFiles(root, objects, changes)` will leave them, read without writing anything:
+ * each change's `before`, a parent its deleted files leave empty gone, every other path as the disk holds it. A path
+ * spelled under `cwd`, the thread's spelling of `root` that `realpath` expands, reads under `root`. In a folder whose
+ * names ignore case (`ignoresCase`, read in each folder; a folder the restore makes keeps its parent's rule, and
+ * one it empties and makes again a rule it holds whether `rmdir` removed it or not, else none known), any
+ * case of a name reads the entry the restore writes; a restored file this process would own without its read bit
+ * reads as unreadable.
+ *
+ * The view follows no link inside the workspace. A path whose way there crosses a symbolic link or a junction, on
+ * disk or restored, or names an entry the restore writes under two spellings in a folder that may ignore case (or
+ * under another case, where the folder's rule is unknown), is `linked` and reads as missing; so is one spelled
+ * outside `cwd` and `root` whose way enters the workspace under any case. Any other path outside reads from the
+ * disk, which the restore leaves alone.
+ */
+export function restoredView(root: string, objects: string, changes: readonly FileChange[], cwd = root, ignoresCase = caseless): FileView {
+  const base = real(root);
+  const lower = (path: string) => path.toLowerCase();
+  const planned = new Map(changes.map(change => [join(base, change.name), change.before]));
+  /** Each spelling the restore writes, and every folder above one, by its path without case. */
+  const spellings = new Map<string, Set<string>>();
+  for (const change of changes) {
+    for (let at = join(base, change.name); at !== base && within(base, at); at = dirname(at)) {
+      const seen = spellings.get(lower(at)) ?? new Set<string>();
+      seen.add(at);
+      spellings.set(lower(at), seen);
+    }
+  }
+  const rules = new Map<string, boolean | null>();
+  const ruleOf = (dir: string): boolean | null => {
+    if (!rules.has(dir)) rules.set(dir, ignoresCase(dir));
+    return rules.get(dir) ?? null;
+  };
+  /**
+   * The entry `part` names in `here`, a folder with case rule `rule`, spelled as the restore writes it; null when the
+   * name may reach another spelling the restore writes there, or another case of one where the rule is unknown.
+   */
+  const child = (here: string, rule: boolean | null, part: string): string | null => {
+    const next = join(here, part);
+    const kin = [...spellings.get(lower(next)) ?? []].filter(at => dirname(at) === here);
+    if (rule === false || kin.length === 0) return next;
+    if (rule === true) return kin.length === 1 ? kin[0]! : null;
+    return kin.length === 1 && kin[0] === next ? next : null;
+  };
+  const below = (dir: string) => dir.endsWith(sep) ? dir : dir + sep;
+  /** Whether the restore puts any entry below `dir`, which then stands as a directory. */
+  const created = (dir: string) => [...planned].some(([path, entry]) => entry !== undefined && path.startsWith(below(dir)));
+  const touched = (dir: string) => [...planned.keys()].some(path => path.startsWith(below(dir)));
+  /** A folder's names, or null when it cannot be listed (a folder may open its files by name and list none). */
+  const names = (dir: string): string[] | null => { try { return readdirSync(dir); } catch { return null; } };
+  /** Whether an entry stands at `path` itself, a link not followed, every directory above it standing. */
+  const present = (path: string): boolean => {
+    if (planned.has(path)) return planned.get(path) !== undefined || created(path);
+    let directory: boolean;
+    try { directory = lstatSync(path).isDirectory(); } catch { return created(path); }
+    if (!directory) return true;
+    // `writeEntry` removes only the parents a deleted file leaves empty: a directory empty before stays.
+    return created(path) || holds(path) || !touched(path);
+  };
+  /**
+   * Whether the restore's deletions, which run before its writes, leave the folder `dir` on disk empty, so `rmdir`
+   * removes it: a write below then makes it again, under its parent's case rule.
+   */
+  const emptied = (dir: string): boolean => [...planned].some(([path, entry]) => entry === undefined && path.startsWith(below(dir)))
+    && (names(dir)?.every(name => {
+      const at = child(dir, ruleOf(dir), name);
+      if (at === null) return false;
+      if (planned.has(at)) return planned.get(at) === undefined;
+      try { const info = lstatSync(at); return info.isDirectory() && emptied(at); } catch { return true; }
+    }) ?? false);
+  /** Whether a folder on disk keeps an entry, one whose spelling is unsure counted, and one it cannot list. */
+  const holds = (dir: string) => names(dir)?.some(name => { const at = child(dir, ruleOf(dir), name); return at === null || present(at); }) ?? true;
+  // Any case: a folder on the way may ignore it, and a path counted inside is only left to pi.
+  const inWorkspace = (path: string) => within(lower(base), lower(path));
+  /**
+   * A path spelled outside the workspace: `linked` when its way, each link followed as the disk holds it, enters the
+   * workspace, where the restore may change a link it crosses; else null, as the disk holds it.
+   */
+  const outside = (full: string): Spot | null => {
+    let at = parse(full).root;
+    const queue = split(full.slice(at.length));
+    let hops = 0;
+    while (queue.length) {
+      const part = queue.shift()!;
+      if (part === '.') continue;
+      if (part === '..') { at = dirname(at); continue; }
+      const next = join(at, part);
+      if (inWorkspace(next)) return LINKED;
+      let info;
+      try { info = lstatSync(next); } catch { break; }
+      if (!info.isSymbolicLink()) { at = next; continue; }
+      if (++hops > 40) return LINKED;
+      let target: string;
+      // A Windows target may carry the `\\?\` or `\??\` prefix, `UNC\` for a share.
+      try { target = readlinkSync(next).replace(/^(\\\\\?\\|\\\?\?\\)UNC\\/i, '\\\\').replace(/^\\\\\?\\|^\\\?\?\\/, ''); } catch { return LINKED; }
+      if (isAbsolute(target)) {
+        at = parse(target).root;
+        if (!at) return LINKED;
+        queue.unshift(...split(target.slice(at.length)));
+      } else queue.unshift(...split(target));
+    }
+    try { return inWorkspace(at) || inWorkspace(realpathSync.native(at)) ? LINKED : null; } catch { return null; }
+  };
+  const locate = (path: string): Spot | null => {
+    const full = resolve(path);
+    const spelled = resolve(cwd);
+    let at: string;
+    if (within(spelled, full)) {
+      // A spelling inside the workspace is a link the restore may change.
+      if (relative(base, spelled) !== '' && within(base, spelled)) return LINKED;
+      at = join(base, relative(spelled, full));
+    } else if (within(base, full)) at = full;
+    else if (within(resolve(root), full)) at = join(base, relative(resolve(root), full));
+    else return outside(full);
+    const parts = split(relative(base, at));
+    let here = base;
+    let rule = ruleOf(base);
+    let restored = false;
+    for (const [index, part] of parts.entries()) {
+      const next = child(here, rule, part);
+      if (next === null) return LINKED;
+      const last = index === parts.length - 1;
+      // A folder the restore makes keeps its parent's rule; one on disk has its own.
+      if (planned.has(next)) {
+        const entry = planned.get(next);
+        if (entry === undefined) {
+          if (!created(next)) return MISSING;
+          here = next; restored = true; continue;
+        }
+        if (entry.link !== undefined) return LINKED;
+        return last ? { state: 'file', at: next, restored } : MISSING;
+      }
+      if (restored) {
+        if (!created(next)) return MISSING;
+        here = next; continue;
+      }
+      let info;
+      try { info = lstatSync(next); } catch {
+        if (!created(next)) return MISSING;
+        here = next; restored = true; continue;
+      }
+      if (info.isSymbolicLink()) return LINKED;
+      if (!info.isDirectory()) return last ? { state: 'file', at: next, restored } : MISSING;
+      if (emptied(next)) {
+        // Nothing of the folder outlives the deletions; a write below makes it again, under its parent's rule when
+        // `rmdir` removed it, else its own (a sticky parent may refuse): where those differ, only pi can tell.
+        if (!created(next)) return MISSING;
+        if (ruleOf(next) !== rule) rule = null;
+        here = next; restored = true; continue;
+      }
+      rule = ruleOf(next);
+      here = next;
+    }
+    // The restore never removes the root, even when it empties it.
+    return here === base || restored || present(here) ? { state: 'dir', at: here, restored } : MISSING;
+  };
+  return {
+    read: path => {
+      const spot = locate(path);
+      if (spot === null) return DISK_VIEW.read(path);
+      if (spot.state !== 'file') return null;
+      const entry = planned.get(spot.at);
+      if (entry) return ownReadable(entry.mode) ? readBlobSync(join(objects, entry.hash), entry.hash)?.toString('utf8') ?? null : null;
+      try { return readFileSync(spot.at, 'utf8'); } catch { return null; }
+    },
+    exists: path => {
+      const spot = locate(path);
+      return spot === null ? DISK_VIEW.exists(path) : spot.state === 'file' || spot.state === 'dir';
+    },
+    listsAny: path => {
+      const spot = locate(path);
+      if (spot === null) return DISK_VIEW.listsAny(path);
+      if (spot.state !== 'dir') return false;
+      return created(spot.at) || (!spot.restored && holds(spot.at));
+    },
+    linked: path => locate(path)?.state === 'linked',
+  };
+}
+
+/** The disk as `restoredView` reads it with nothing to restore, so a send and an edit read `cwd`'s folder alike. */
+export function diskView(cwd: string): FileView {
+  let root: string;
+  try { root = realpathSync.native(cwd); } catch { return DISK_VIEW; }
+  return restoredView(root, '', [], cwd);
 }
 
 /** Check all conflicts before writing; put the original files back if a write fails. */

@@ -7,7 +7,7 @@ import { MemoryGuard } from './memory-guard.ts';
 import type { MemoryProcess } from './memory-guard-logic.ts';
 import { registryPlatform } from './platform/index.ts';
 import { type KnownProcess, type ProcessIdentity, unseenIdentity } from './process-identity.ts';
-import type { GuardStatus, NativeProcessExit, NativeProcessInfo, ProcessPlatform, SubtreeLineage } from './platform/types.ts';
+import type { CapturedProcessTree, GuardStatus, NativeProcessExit, NativeProcessInfo, ProcessPlatform, SubtreeLineage } from './platform/types.ts';
 import { bunUsage, ResourceCollection } from './resource-usage.ts';
 import { traceWrite } from './trace-writes.ts';
 import { orphansOf, parentAtStart } from './process-orphans.ts';
@@ -72,7 +72,7 @@ export class ProcRegistry {
   readonly #sweepTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
   /** Pending group, tree and fallback stops, by the thread they stop when it is known. */
   readonly #stops = new Map<Promise<void>, ThreadId | undefined>();
-  readonly #childStops = new WeakMap<SpawnedChild, ManagedStop>();
+  readonly #childStops = new WeakMap<SpawnedChild, {threadId: ThreadId; record: ProcessRecord; stop: ManagedStop}>();
   #reapOrphans = true;
   readonly #orphanGraceMs: number;
   readonly #forgetDelayMs: number;
@@ -323,7 +323,7 @@ export class ProcRegistry {
   adopt(threadId: ThreadId, pid: number, cmd: string, args: string[], control: { running: () => boolean; kill: () => Promise<void> | undefined; exited: Promise<number | null>; root?: boolean; startup?: boolean; child?: SpawnedChild }): { record: ProcessRecord; exited: Promise<number | null> } {
     this.#admitted({});
     const record = this.#register(threadId, pid, cmd, args, { root: control.root === true, startup: control.startup === true, running: control.running, kill: control.kill, usage: () => null }, false);
-    if (control.child !== undefined) this.#childStops.set(control.child, this.#managedStop(threadId, record.pid, control.running, control.kill, control.exited));
+    if (control.child !== undefined) this.#childStops.set(control.child, {threadId, record, stop: this.#managedStop(threadId, record.pid, control.running, control.kill, control.exited)});
     return { record, exited: control.exited.then((code) => { this.onExit(threadId, record.pid, code, undefined, record); return code; }) };
   }
 
@@ -393,7 +393,7 @@ export class ProcRegistry {
       child.once('exit', () => resolve());
       child.once('error', () => resolve());
     });
-    this.#childStops.set(child, this.#managedStop(threadId, record.pid, running(child), kill, exited));
+    this.#childStops.set(child, {threadId, record, stop: this.#managedStop(threadId, record.pid, running(child), kill, exited)});
 
     child.once('exit', (code) => this.onExit(threadId, record.pid, code, undefined, record));
     // A started child may emit 'error' and no 'exit'; without this it would stay live all session.
@@ -421,12 +421,21 @@ export class ProcRegistry {
     };
   }
 
-  /** The captured parent links under the live root `pid` (`lineageOf`). */
   #lineage(threadId: ThreadId, pid: number): SubtreeLineage { return lineageOf(this.#live.get(threadId)?.get(pid), this.known.get(threadId)?.values() ?? []); }
 
-  /** The `ManagedStop` of a child `spawnChild` returned, whose SDK-shaped type has no field for it. */
   stopChild(child: SpawnedChild): Promise<void> {
-    return this.#childStops.get(child)?.() ?? Promise.resolve();
+    return this.#childStops.get(child)?.stop() ?? Promise.resolve();
+  }
+
+  captureChildTree(child: SpawnedChild): CapturedProcessTree | undefined {
+    const binding = this.#childStops.get(child);
+    if (!binding) return;
+    const {threadId, record} = binding, entry = this.#live.get(threadId)?.get(record.pid);
+    if (entry?.record !== record || !entry.running()) return;
+    const tree = this.platform.captureProcessTree?.(threadId, record.pid, this.#lineage(threadId, record.pid));
+    if (tree) return { release: () => tree.release(), stop: () => {
+      const stop = tree.stop() ?? undefined; this.#trackStop(stop, threadId); return stop;
+    } };
   }
 
   #register(

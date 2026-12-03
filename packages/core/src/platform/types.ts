@@ -162,6 +162,12 @@ export interface SubtreeLineage {
   descendants: ReadonlySet<string>;
 }
 
+/** A verified snapshot whose members can still be stopped after its root leaves. */
+export interface CapturedProcessTree {
+  stop(): Promise<void> | void;
+  release(): void;
+}
+
 /** OS services used by the shared process registry. No native imports here. */
 /**
  * A mount another process holds on data this core moved aside: a sandbox bound
@@ -174,10 +180,23 @@ export interface ProcessPlatform {
   /** Model tool execution only. Trusted account/control processes never gain authority from this descriptor. */
   protectedExecution?: NativeExecutionBoundary;
   /** Resolve a stdin-only recipient into the OS route of the core-owned thread checkout. */
-  secretPipeRecipient?(command: string, args: string[], env: Record<string, string | undefined>, threadCwd: string): {
+  secretPipeRecipient?(command: string, args: string[], env: Record<string, string | undefined>, threadCwd: string, cwd: string): {
     command: string; args: string[]; env: Record<string, string | undefined>;
+    /** The launcher's folder when it differs from the recipient's `cwd`; the gate moves to that one. */
+    cwd?: string;
     /** Interpret the launcher's private report on fd 3, which the recipient cannot inherit. */
     versionRefusal?: (reportFd: number, exitCode: number, stderr: string) => 'os' | 'osd' | null;
+    /** A refusal from this component left the value undelivered and the next route avoids it: run the use again once. */
+    retryOn?: 'os' | 'osd';
+    /**
+     * The recipient starts behind a gate that prints `<gate> ready <thread>` (an
+     * empty thread on the host) as its first stdout line, then waits for
+     * `go <nonce>` on stdin; an exec that fails after it prints only
+     * `<gate> <nonce> unstarted` (linux-secret-pipe.ts).
+     */
+    gate?: string;
+    /** The launcher cannot confirm a host landing is allowed: the gate must name a thread, or nothing is sent. */
+    needsThread?: boolean;
   };
   serverUpdates?: ServerUpdatePlatform;
   /** Mounts of other processes still on the data directory moved aside or deleted; Linux only (`linux-mounts.ts`). */
@@ -223,6 +242,7 @@ export interface ProcessPlatform {
   terminateProcess(threadId: string, pid: number, startedAt?: number | null): boolean;
   /** Stop this assigned root and its live descendants using handles in the same job. */
   terminateSubtree?(threadId: string, pid: number, lineage?: SubtreeLineage): void;
+  captureProcessTree?(threadId: string, pid: number, lineage?: SubtreeLineage): CapturedProcessTree | undefined;
   /** Stop descendants that may have left a POSIX process group, while their root can still identify them. */
   stopDescendants?(threadId: string, pid: number): Promise<void> | undefined;
   /**

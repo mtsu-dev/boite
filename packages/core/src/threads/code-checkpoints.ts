@@ -1,14 +1,27 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { ThreadRewind, ThreadSummary } from '@boite/contracts';
+import { REWIND_GIT_PATHS, type ThreadRewind, type ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
+import type { FileView } from '../file-view.ts';
 import { messageOf, refused } from '../errors.ts';
-import { collectSharedBlobs, contains, overlap, restoreFiles, same, snapshot, workspaceRoot, type FileChange, type FileSnapshot, type SnapshotCache } from './checkpoint-files.ts';
+import { collectSharedBlobs, contains, diskView, gitScope, overlap, restoredView, restoreFiles, same, snapshot, workspaceRoot, type FileChange, type FileSnapshot, type SnapshotCache } from './checkpoint-files.ts';
+import { provenance, readHead, StashUnreadable, stashDropped, unstashed, type GitHead, type GitProvenance, type ReadHead } from './checkpoint-git.ts';
 import { decodeManifest, encodeManifest, StoreMigration, trimFolder } from './checkpoint-store.ts';
 
 type FileResult = NonNullable<ThreadRewind['files']>;
-interface Checkpoint { root: string; messages?: string[]; before?: FileSnapshot; after?: FileSnapshot; reason?: string }
-interface Active { threadId: string; turnId: string; checkpoint: Checkpoint; beforeReady: boolean; beforeSignal?: AbortSignal; afterSignal?: AbortSignal }
+/**
+ * `git`: HEAD beside each snapshot, in a repository; when it moved, the files
+ * the move changed (`checkpoint-git.ts`), which a rewind leaves as they are.
+ */
+interface Checkpoint { root: string; messages?: string[]; before?: FileSnapshot; after?: FileSnapshot; reason?: string; git?: CheckpointGit }
+interface CheckpointGit { before: GitHead; after?: GitHead; moved?: GitProvenance }
+/** How the removed turns changed one file: by the agent alone, by a Git operation alone, or both. */
+type Origin = 'agent' | 'incoming' | 'mixed';
+interface Active {
+  threadId: string; turnId: string; checkpoint: Checkpoint; beforeReady: boolean; beforeSignal?: AbortSignal; afterSignal?: AbortSignal;
+  /** Without `checkpoint.git`, what Git said at the start: the folder was in no repository, or nothing it could stand by. */
+  start?: 'outside' | 'unknown';
+}
 
 function saving(active: Active): boolean {
   return (active.beforeReady || !active.beforeSignal?.aborted) && !active.afterSignal?.aborted;
@@ -20,6 +33,11 @@ const CACHED_FILES = 100_000;
 const COLLECT_GRACE_MS = 10 * 60_000;
 /** The shared blob store, beside the thread folders; never a thread id. */
 const SHARED = 'objects';
+/** A head as a manifest keeps it, without the reflog's path. */
+function storedHead({ head, branch, log, reftable, stash, stashTotal, stashTail }: GitHead): GitHead {
+  return { head, branch, log, ...(reftable ? { reftable } : {}), ...(stash ? { stash } : {}), ...(stashTotal ? { stashTotal, stashTail } : {}) };
+}
+
 /** Turns of one thread that keep their checkpoints; older ones lose their rewind. */
 export const KEEP_TURNS = 50;
 /** A thread archived or done longer than this keeps no checkpoint. */
@@ -140,7 +158,20 @@ export class CodeCheckpoints {
       this.#pruned ??= this.#prune();
       await this.#pruned;
       await this.#trims.get(thread.id);
-      checkpoint.before = await this.#cachedSnapshot(thread.id, root, signal);
+      // HEAD is read beside the snapshot: nothing moves it before the turn starts.
+      // A Git that cannot answer here (a dubious owner, a broken HEAD) keeps the rewind it had before Git was read,
+      // unless the end reads a repository that the start could not see. A repository whose stash Git cannot list
+      // keeps none: a pop during the turn would go unseen whatever the end reads.
+      const [head, before] = await Promise.all([
+        readHead(this.#core, gitScope(this.#core, thread.id), root).then(read => read ?? 'outside' as const, error => {
+          if (error instanceof StashUnreadable) throw error;
+          return 'unknown' as const;
+        }),
+        this.#cachedSnapshot(thread.id, root, signal),
+      ]);
+      if (typeof head === 'string') active.start = head;
+      else checkpoint.git = { before: storedHead(head) };
+      checkpoint.before = before;
       signal?.throwIfAborted();
       await this.#save(thread.id, turnId, checkpoint);
       signal?.throwIfAborted();
@@ -164,7 +195,41 @@ export class CodeCheckpoints {
     try {
       const { checkpoint, threadId } = active;
       const signal = active.afterSignal;
-      if (!checkpoint.reason) checkpoint.after = await this.#cachedSnapshot(threadId, checkpoint.root, signal);
+      if (!checkpoint.reason) {
+        // Check the Git authority before launching either promise: revocation can throw synchronously. A folder whose
+        // Git could not answer at the start either keeps its rewind without it, as before Git was read at all.
+        let scope: string | undefined;
+        try { scope = gitScope(this.#core, threadId); } catch (error) { if (active.start !== 'unknown') throw error; }
+        // HEAD is read before and after the files: a Git operation still running (left in the background) that lands
+        // in between would make its files read as the turn's edits.
+        const readNow = () => scope === undefined ? Promise.resolve(undefined) : readHead(this.#core, scope, checkpoint.root);
+        const [head] = await Promise.allSettled([readNow()]);
+        const after = await this.#cachedSnapshot(threadId, checkpoint.root, signal);
+        checkpoint.after = after;
+        signal?.throwIfAborted();
+        // A folder outside any repository is read again too: a clone or `git init` and a pull may land meanwhile.
+        if (head.status === 'fulfilled' && scope !== undefined) {
+          const first = head.value;
+          const again = await readNow().then(value => ({ value }), () => undefined);
+          const now = again?.value;
+          if (!again || (first ? !now || now.head !== first.head || now.log !== first.log || now.stashAll.join() !== first.stashAll.join() : now)) {
+            throw new Error('Git moved HEAD while the turn\'s files were read');
+          }
+        }
+        // A repository made during the turn (`git init`, then a pull; a clone into the folder) starts from no commit;
+        // a folder that was in none and that Git can no longer read may hold one.
+        if (active.start === 'outside' && head.status === 'rejected') {
+          throw new Error(`Git could not say whether a repository was made during this turn: ${messageOf(head.reason)}`);
+        }
+        // A stash Git cannot list is in a repository HEAD confirms, as much as a HEAD that reads.
+        if (active.start === 'unknown' && (head.status === 'fulfilled' ? head.value : head.reason instanceof StashUnreadable)) {
+          throw new Error('Git could not read HEAD when the turn began, so what Git changed during it is unknown');
+        }
+        if (active.start === 'outside' && head.status === 'fulfilled' && head.value?.head) {
+          checkpoint.git = { before: { head: '', branch: null, log: 0, ...(head.value.reftable ? { reftable: true as const } : {}) } };
+        }
+        if (checkpoint.git) await this.#provenance(threadId, checkpoint, head, signal);
+      }
       signal?.throwIfAborted();
       await this.#save(threadId, turnId, checkpoint);
       signal?.throwIfAborted();
@@ -177,20 +242,54 @@ export class CodeCheckpoints {
     void this.#trimFull(active.threadId);
   }
 
-  /** Hold the workspace through both the file restoration and the journal cut. */
-  async rewind<T>(thread: ThreadSummary, turnIds: string[], messageId: string, cut: (files: FileResult) => T): Promise<T> {
+  /**
+   * Record HEAD after the turn and, when it moved, which changed files came
+   * from that Git operation. Git that cannot answer leaves the turn without a
+   * file rewind, never one that might undo what was pulled.
+   */
+  async #provenance(threadId: string, checkpoint: Checkpoint, read: PromiseSettledResult<ReadHead | undefined>, signal?: AbortSignal): Promise<void> {
+    const git = checkpoint.git!;
+    const scope = gitScope(this.#core, threadId);
+    try {
+      if (read.status === 'rejected') throw read.reason;
+      const head = read.value;
+      if (!head) throw new Error('HEAD can no longer be read');
+      git.after = storedHead(head);
+      // HEAD where it was and no reflog entry since: nothing moved it. An entry since, even back to the same
+      // commit (a pull, then a soft reset), is read like any move.
+      const still = head.head === git.before.head && head.log === git.before.log && !head.reftable === !git.before.reftable;
+      const moved = still ? undefined : await provenance(this.#core, scope, checkpoint.root, git.before, head, checkpoint.before!, checkpoint.after!);
+      const dropped = stashDropped(git.before, head);
+      const restashed = dropped.length ? await unstashed(this.#core, scope, checkpoint.root, dropped, checkpoint.before!, checkpoint.after!) : [];
+      if (!moved && !restashed.length) return;
+      const mixed = new Set([...moved?.mixed ?? [], ...restashed]);
+      git.moved = { incoming: (moved?.incoming ?? []).filter(name => !mixed.has(name)), mixed: [...mixed] };
+    } catch (error) {
+      signal?.throwIfAborted();
+      checkpoint.reason = `Git moved HEAD during this turn and its changes could not be read: ${messageOf(error)}`;
+    }
+  }
+
+  /**
+   * Hold the workspace through both the file restoration and the journal cut. `admit` first reads the files as the
+   * restoration will leave them, before anything is written: a throw there leaves the disk and the journal untouched.
+   */
+  async rewind<T>(thread: ThreadSummary, turnIds: string[], messageId: string, cut: (files: FileResult) => T, admit: (files: FileView) => void = () => {}): Promise<T> {
     this.#core.sharedAccess.denyTool(thread.id);
     this.#rewinding.add(thread.id);
     try {
       await this.#trims.get(thread.id);
-      return await this.#rewindHeld(thread, turnIds, messageId, cut);
+      return await this.#rewindHeld(thread, turnIds, messageId, cut, admit);
     } finally { this.#rewinding.delete(thread.id); }
   }
 
-  async #rewindHeld<T>(thread: ThreadSummary, turnIds: string[], messageId: string, cut: (files: FileResult) => T): Promise<T> {
+  async #rewindHeld<T>(thread: ThreadSummary, turnIds: string[], messageId: string, cut: (files: FileResult) => T, admit: (files: FileView) => void): Promise<T> {
     let root: string;
     try { root = await workspaceRoot(thread.cwd); }
-    catch (error) { return cut({ status: 'unavailable', count: 0, reason: `the working directory is unavailable: ${messageOf(error)}` }); }
+    catch (error) {
+      admit(diskView(thread.cwd));
+      return cut({ status: 'unavailable', count: 0, reason: `the working directory is unavailable: ${messageOf(error)}` });
+    }
     this.assertAvailable(root);
     // Held before comparing, so no turn starts here while the files are restored.
     this.#restoring.add(root);
@@ -202,10 +301,13 @@ export class CodeCheckpoints {
       for (const active of [...this.#active.values()]) {
         if (!saving(active)) continue;
         if (await overlap(this.#core, thread.id, root, active.checkpoint.root)) {
+          admit(diskView(thread.cwd));
           return cut({ status: 'unavailable', count: 0, reason: 'another turn is working in this folder; files were left as they are', busy: true });
         }
       }
-      const { files, changes } = await this.#restore(thread, root, turnIds, messageId);
+      const { files, changes } = await this.#plan(thread, root, turnIds, messageId);
+      admit(restoredView(root, this.#objects(thread.id), changes, thread.cwd));
+      if (changes.length) await restoreFiles(root, this.#objects(thread.id), changes);
       try { return cut(files); }
       catch (error) {
         await restoreFiles(root, this.#objects(thread.id), changes.map(change => ({ name: change.name, before: change.after, after: change.before })));
@@ -215,9 +317,14 @@ export class CodeCheckpoints {
     finally { this.#restoring.delete(root); }
   }
 
-  async #restore(thread: ThreadSummary, root: string, turnIds: string[], messageId: string): Promise<{ files: FileResult; changes: FileChange[] }> {
+  /**
+   * The changes that put the files back as they were before `turnIds`, and what the edit reports of them. A file a Git
+   * operation of those turns changed stays as it is: kept when only Git changed it, refused when another edit did too.
+   */
+  async #plan(thread: ThreadSummary, root: string, turnIds: string[], messageId: string): Promise<{ files: FileResult; changes: FileChange[] }> {
     const unavailable = (reason: string) => ({ files: { status: 'unavailable' as const, count: 0, reason }, changes: [] });
     const changes = new Map<string, FileChange>();
+    const origins = new Map<string, Set<Origin>>();
     for (const turnId of turnIds) {
       let checkpoint: Checkpoint;
       try { checkpoint = await decodeManifest<Checkpoint>(await readFile(join(this.#folder(thread.id), `${turnId}.json`))); }
@@ -228,6 +335,8 @@ export class CodeCheckpoints {
       if (this.#core.journal.getMessage(messageId)?.turnId === turnId && !checkpoint.messages?.includes(messageId)) {
         return unavailable('no file checkpoint inside a running turn');
       }
+      const incoming = new Set(checkpoint.git?.moved?.incoming);
+      const mixed = new Set(checkpoint.git?.moved?.mixed);
       for (const name of new Set([...Object.keys(checkpoint.before), ...Object.keys(checkpoint.after)])) {
         const before = Object.hasOwn(checkpoint.before, name) ? checkpoint.before[name] : undefined;
         const after = Object.hasOwn(checkpoint.after, name) ? checkpoint.after[name] : undefined;
@@ -237,13 +346,27 @@ export class CodeCheckpoints {
         }
         if (previous) previous.after = after;
         else if (!same(before, after)) changes.set(name, { name, before, after });
+        if (same(before, after)) continue;
+        const origin = origins.get(name) ?? new Set<Origin>();
+        origin.add(mixed.has(name) ? 'mixed' : incoming.has(name) ? 'incoming' : 'agent');
+        origins.set(name, origin);
       }
     }
     const modified = [...changes.values()].filter(change => !same(change.before, change.after));
-    const unbacked = modified.find(change => change.before?.unbacked || change.after?.unbacked);
+    const restored: FileChange[] = [];
+    let kept = 0;
+    const refusedPaths: string[] = [];
+    for (const change of modified) {
+      const origin = origins.get(change.name);
+      if (!origin?.has('incoming') && !origin?.has('mixed')) restored.push(change);
+      else if (origin.size === 1 && origin.has('incoming')) kept += 1;
+      else refusedPaths.push(change.name);
+    }
+    const unbacked = restored.find(change => change.before?.unbacked || change.after?.unbacked);
     if (unbacked) return unavailable(`${unbacked.name} had a version over the 16 MiB checkpoint limit, which has no backup`);
-    await restoreFiles(root, this.#objects(thread.id), modified);
-    return { files: { status: modified.length ? 'restored' : 'unchanged', count: modified.length }, changes: modified };
+    refusedPaths.sort();
+    const git = kept || refusedPaths.length ? { git: { kept, refused: refusedPaths.length, refusedPaths: refusedPaths.slice(0, REWIND_GIT_PATHS) } } : {};
+    return { files: { status: restored.length ? 'restored' : 'unchanged', count: restored.length, ...git }, changes: restored };
   }
 
   /** Whether `turnId` is older than the turns whose checkpoints a thread keeps. */

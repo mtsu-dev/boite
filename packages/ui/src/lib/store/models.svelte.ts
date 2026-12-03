@@ -74,6 +74,9 @@ export function sameJson(live: unknown, stored: unknown): boolean {
  * What the composer runs on: the remembered choice, the per-provider model
  * defaults, the favorites, and what each agent answered `providers.probe` with.
  */
+
+/** A model read in flight, with the drops it was asked under (`epochOf`). */
+interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown }
 export class Models {
   prefs = $state<ComposerPrefs>(defaultPrefs());
   modelDefaults = $state<ModelDefaults>({});
@@ -90,6 +93,21 @@ export class Models {
   #probed = $state<Record<string, ModelInfo[]>>({});
   get probedModels(): Record<string, ModelInfo[]> { return this.#probed; }
   set probedModels(value: Record<string, ModelInfo[]>) { this.#probed = value; remember(value); }
+
+  /**
+   * A list the core answered for a provider and account. When it no longer
+   * carries a scale the previous one had (an agent updated outside Boite that
+   * names scales per session, as OpenCode does), the efforts already asked for
+   * on that account may be asked again.
+   */
+  takeProbed(key: string, models: ModelInfo[]): void {
+    const before = this.probedModels[key] ?? [];
+    // A model the list no longer has is no lost scale: only one still listed without its scale counts.
+    if (before.some(model => model.effort !== undefined && models.some(row => row.id === model.id && row.effort === undefined))) {
+      for (const attempt of [...this.effortAttempts]) if (attempt.startsWith(`${key}::`)) this.effortAttempts.delete(attempt);
+    }
+    this.probedModels = { ...this.probedModels, [key]: models };
+  }
   probeAttempts = new Set<string>();
   /**
    * The keys whose list came from the connected core itself, by a probe answer
@@ -100,8 +118,20 @@ export class Models {
   probeTimes = new Map<string, number>();
   /** One per-model effort read per provider, account and model, see `probeModelEffort`. */
   effortAttempts = new Set<string>();
-  probeRequests = new Map<string, { request: Promise<void>; reportFailure: boolean; error?: unknown }>();
+  probeRequests = new Map<string, ProbeRequest>();
+  /** Bumped when every list goes (a new connection): a read started before answers nothing. */
   probeEpoch = 0;
+  /** Bumped per provider (`p:<id>`) or account (`a:<id>`) whose lists alone were dropped. */
+  #dropped = new Map<string, number>();
+
+  /** What a read for this provider and account started under: any drop of its lists since outdates it, another's does not. */
+  epochOf(providerId: ProviderId, accountId: string): string {
+    return `${this.probeEpoch}:${this.#dropped.get(`p:${providerId}`) ?? 0}:${this.#dropped.get(`a:${accountId}`) ?? 0}`;
+  }
+
+  #drop(scope: string): void {
+    this.#dropped.set(scope, (this.#dropped.get(scope) ?? 0) + 1);
+  }
   /** The keys a probe is running for, so the picker can say it is reading. */
   probingModels = $state<string[]>([]);
 
@@ -279,21 +309,21 @@ export class Models {
     const client = this.ctx.client;
     if (!client) return;
     const key = `${probeKey(providerId, accountId)}::${model}`;
+    const epoch = this.epochOf(providerId, accountId);
     const held = this.probeRequests.get(key);
-    if (held) return held.request;
+    if (held && held.epoch === epoch) return held.request;
     if (this.effortAttempts.has(key)) return;
-    const epoch = this.probeEpoch;
-    const pending = { request: Promise.resolve(), reportFailure: false };
+    const pending: ProbeRequest = { request: Promise.resolve(), reportFailure: false, epoch };
     pending.request = (async () => {
       await s.probeModels(providerId, accountId);
-      if (client !== this.ctx.client || epoch !== this.probeEpoch) return;
+      if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
       const listed = resolveModelSelection(s.modelsOf(providerId, accountId), model)?.model;
       if (!listed || listed.effort !== undefined || this.effortAttempts.has(key)) return;
       this.effortAttempts.add(key);
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, model: listed.id });
-        if (client !== this.ctx.client || epoch !== this.probeEpoch) return;
-        this.probedModels = { ...this.probedModels, [probeKey(providerId, accountId)]: models };
+        if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
+        this.takeProbed(probeKey(providerId, accountId), models);
         this.confirmed.add(probeKey(providerId, accountId));
         this.saveModels();
       } catch (error) {
@@ -335,32 +365,41 @@ export class Models {
   /**
    * Ask the agent what it can run. Reopening after five minutes forces a fresh
    * catalog; cached rows stay visible while it reads, including after a failure.
+   * `look` is the user opening the picker: before five minutes it still asks
+   * the core, which answers from its cache and reads again behind the answer
+   * only when the agent was updated or reconfigured outside Boite; the new list
+   * then arrives as `providers.probed`.
    */
-  probeModels(providerId: ProviderId, accountId: string, refresh = false, options: { validate?: boolean; model?: string } = {}): Promise<void> {
+  probeModels(providerId: ProviderId, accountId: string, refresh = false, options: { validate?: boolean; model?: string; look?: boolean } = {}): Promise<void> {
     const client = this.ctx.client;
     const key = probeKey(providerId, accountId);
+    // A request the core dropped this list under is refused there: a look since asks again rather than join it.
     const existing = this.probeRequests.get(key);
-    if (existing) {
+    if (existing && existing.epoch === this.epochOf(providerId, accountId)) {
       // A refresh can join automatic discovery while its agent is still answering.
       if (refresh) existing.reportFailure = true;
       return options.validate ? existing.request.then(() => { if (existing.error !== undefined) throw existing.error; }) : existing.request;
     }
     const attempted = this.probeAttempts.has(key);
     const stale = attempted && Date.now() - (this.probeTimes.get(key) ?? 0) >= MODEL_CATALOG_MAX_AGE_MS;
-    if (!client || (!refresh && attempted && !stale && !(options.validate && !this.confirmed.has(key)))) return Promise.resolve();
+    if (!client) return Promise.resolve();
+    if (!refresh && attempted && !stale && !(options.validate && !this.confirmed.has(key))) {
+      if (options.look) this.lookModels(providerId, accountId);
+      return Promise.resolve();
+    }
     const account = this.ctx.store.accountOf(accountId);
     if (!refresh && (account?.status === 'unauthenticated' || account?.status === 'error')) return Promise.resolve();
     this.probeAttempts.add(key);
     this.probeTimes.set(key, Date.now());
     const force = refresh || (!options.validate && (stale || (!attempted && this.probedModels[key] !== undefined)));
-    const epoch = this.probeEpoch;
-    this.probingModels = [...this.probingModels, key];
-    const pending: { request: Promise<void>; reportFailure: boolean; error?: unknown } = { request: Promise.resolve(), reportFailure: refresh };
+    const epoch = this.epochOf(providerId, accountId);
+    if (!this.probingModels.includes(key)) this.probingModels = [...this.probingModels, key];
+    const pending: ProbeRequest = { request: Promise.resolve(), reportFailure: refresh, epoch };
     pending.request = (async () => {
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, ...(force ? { refresh: true } : {}), ...(options.model ? { model: options.model } : {}) });
-        if (client !== this.ctx.client || epoch !== this.probeEpoch) return;
-        this.probedModels = { ...this.probedModels, [key]: models };
+        if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
+        this.takeProbed(key, models);
         this.confirmed.add(key);
         this.saveModels();
       } catch (error) {
@@ -368,7 +407,10 @@ export class Models {
         if (client !== this.ctx.client) return;
         // The account or the descriptors changed while the agent answered: the
         // core refused a stale list, and the next look asks again.
-        if (epoch !== this.probeEpoch) this.probeAttempts.delete(key);
+        if (epoch !== this.epochOf(providerId, accountId)) {
+          // Unless a look since asked again and holds the attempt.
+          if (this.probeRequests.get(key) === pending) this.probeAttempts.delete(key);
+        }
         else if (pending.reportFailure) this.ctx.fail(error);
         // Discovery also runs when the composer mounts, before any user action.
         // An agent may still need a login even when its descriptor has no auth check.
@@ -383,6 +425,27 @@ export class Models {
     })();
     this.probeRequests.set(key, pending);
     return options.validate ? pending.request.then(() => { if (pending.error !== undefined) throw pending.error; }) : pending.request;
+  }
+
+  /**
+   * The user looked at a list the core already answered here: the core answers
+   * from its cache and reads again behind the answer only when the agent was
+   * updated or reconfigured outside Boite; the new list then arrives as
+   * `providers.probed`. Without such a list the look would start the agent at
+   * every opening, so nothing is asked, nor while a read runs.
+   */
+  lookModels(providerId: ProviderId, accountId: string): void {
+    const client = this.ctx.client;
+    const key = probeKey(providerId, accountId);
+    if (!client || !this.confirmed.has(key) || this.probeRequests.has(key)) return;
+    // As for a probe, an account signed out or failing starts no agent.
+    const status = this.ctx.store.accountOf(accountId)?.status;
+    if (status === 'unauthenticated' || status === 'error') return;
+    // A newer list follows as `providers.probed`; an older core answers it here alone.
+    const epoch = this.epochOf(providerId, accountId);
+    void client.call('providers.probe', { providerId, accountId }).then(({ models }) => {
+      if (client === this.ctx.client && epoch === this.epochOf(providerId, accountId)) this.takeProbed(key, models);
+    }).catch(() => undefined);
   }
 
   defaultModelOf(provider: ProviderSummary, accountId?: string): string | null {
@@ -536,20 +599,21 @@ export class Models {
     if (!known && ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi'].includes(provider.protocol)) {
       const client = this.ctx.client;
       if (!client) return null;
-      const epoch = this.probeEpoch;
+      const epoch = this.epochOf(choice.providerId, choice.accountId);
+      const unchanged = () => client === this.ctx.client && epoch === this.epochOf(choice.providerId, choice.accountId);
       try {
         // Join the composer's discovery request; typing and Send must not
         // launch a second catalog read while the first one is pending.
         await this.probeModels(choice.providerId, choice.accountId, false, { validate: true,
           ...(provider.protocol === 'acp' && choice.effort !== null ? { model: choice.model } : {}) });
-        if (client !== this.ctx.client || epoch !== this.probeEpoch) return null;
+        if (!unchanged()) return null;
         if (provider.protocol === 'acp' && choice.effort !== null) {
           await s.probeModelEffort(choice.providerId, choice.accountId, choice.model);
-          if (client !== this.ctx.client || epoch !== this.probeEpoch) return null;
+          if (!unchanged()) return null;
         }
 
       } catch (error) {
-        const current = client === this.ctx.client && epoch === this.probeEpoch;
+        const current = unchanged();
         // An effort probe can fail for a model the catalog already lists. The
         // draft still starts. Any other probe failure still stops it.
         const known = this.#resolve(provider.id, s.modelsOf(provider.id, choice.accountId), choice.model);
@@ -570,9 +634,25 @@ export class Models {
     return this.resolvedChoice(choice);
   }
 
+  /** What was probed for these providers, dropped: the core dropped the same lists. */
+  dropProviderProbes(providerIds: readonly ProviderId[]): void {
+    const prefixes = providerIds.map((id) => `${id}::`);
+    const dropped = (key: string) => prefixes.some((prefix) => key.startsWith(prefix));
+    for (const id of providerIds) this.#drop(`p:${id}`);
+    for (const key of this.probeAttempts) if (dropped(key)) this.probeAttempts.delete(key);
+    for (const key of this.confirmed) if (dropped(key)) this.confirmed.delete(key);
+    for (const key of this.probeTimes.keys()) if (dropped(key)) this.probeTimes.delete(key);
+    for (const key of this.effortAttempts) if (dropped(key)) this.effortAttempts.delete(key);
+    const kept = Object.entries(this.probedModels).filter(([key]) => !dropped(key));
+    if (kept.length !== Object.keys(this.probedModels).length) {
+      this.probedModels = Object.fromEntries(kept);
+      this.saveModels();
+    }
+  }
+
   /** What was probed for one account, dropped: the account itself changed. */
   dropProbes(accountId: string): void {
-    this.probeEpoch++;
+    this.#drop(`a:${accountId}`);
     for (const key of this.probeAttempts) if (key.endsWith(`::${accountId}`)) this.probeAttempts.delete(key);
     for (const key of this.confirmed) if (key.endsWith(`::${accountId}`)) this.confirmed.delete(key);
     for (const key of this.probeTimes.keys()) if (key.endsWith(`::${accountId}`)) this.probeTimes.delete(key);

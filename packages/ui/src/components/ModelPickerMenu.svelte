@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { Check, ChevronRight, Star, RefreshCw } from '@lucide/svelte';
   import { orderedModels } from '../lib/model-order';
@@ -182,14 +182,34 @@
 
   // An ACP agent owns its model list, so the descriptor cannot carry it: the
   // core reads it from one short-lived agent process. Reopening also refreshes
-  // a catalog whose cached answer has expired.
+  // a catalog whose cached answer has expired, and asks the core to check the
+  // agent behind a fresh one.
   // Nothing is asked of a provider whose executable is not on the machine.
   $effect(() => {
     if (!popover.open || favoritesOpen || !shown || needsInstall) return;
     if (!agentListed(shown.protocol)) return;
     const accountId = shownAccountId;
     if (accountId === null) return;
-    void store.probeModels(shown.id, accountId);
+    const id = shown.id;
+    // A sign-in elsewhere keeps the account shown: its status asks again.
+    void store.accountOf(accountId)?.status;
+    // What the store reads while asking is not what this look depends on.
+    untrack(() => void store.probeModels(id, accountId, false, { look: true }));
+  });
+
+  // The favorites span several agents: each one the core already listed is
+  // checked the same way, once per opening of the view.
+  $effect(() => {
+    if (!popover.open || !favoritesOpen) return;
+    untrack(() => {
+      const seen = new Set<string>();
+      for (const entry of favorites) {
+        const key = entry.providerId + '::' + entry.accountId;
+        if (seen.has(key) || !agentListed(store.providerOf(entry.providerId)?.protocol)) continue;
+        seen.add(key);
+        store.lookModels(entry.providerId, entry.accountId);
+      }
+    });
   });
 
   // Keep the shown provider visible in the vertical rail or phone strip.
@@ -409,7 +429,7 @@
       </div>
     {:else}
     <div class="head provider-head">
-      <AccountSeats name={shown ? shown.name : strings.composer.models} {shown} {seats} {shownAccountId} {choice} {locked} {disabled} busy={disabled || pickPending} onpick={pickSeat} onsignin={store.owner ? signInSeat : undefined} />
+      <AccountSeats name={shown?.deprecated ? `${shown.name} · ${strings.providerSettings.obsolete}` : shown?.name ?? strings.composer.models} {shown} {seats} {shownAccountId} {choice} {locked} {disabled} busy={disabled || pickPending} onpick={pickSeat} onsignin={store.owner ? signInSeat : undefined} />
       <!-- The search shares the name's line, so the list keeps that row for models. -->
       {#if !needsInstall && !pending}<div class="head-search"><ModelSearch bind:value={modelQuery} bind:input={searchBox} /></div>{/if}
     </div>

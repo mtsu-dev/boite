@@ -29,11 +29,17 @@ export class CliStderr {
     });
   }
 
+  get exited(): boolean { return this.#exited; }
+
   /** `reason` ending on the last stderr line once the pipe drained, when the CLI has exited. */
   async explain(reason: string): Promise<string> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([this.#closed, new Promise<void>(resolve => { timer = setTimeout(resolve, EXIT_GRACE_MS); })]);
     clearTimeout(timer);
+    return this.diagnostic(reason);
+  }
+
+  diagnostic(reason: string): string {
     if (!this.#exited || this.#last.length === 0 || reason.includes(this.#last)) return reason;
     return `${reason}: ${this.#last}`;
   }

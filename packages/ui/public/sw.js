@@ -190,6 +190,10 @@ self.addEventListener('push', (event) => {
     });
     // The icon's count of threads waiting for the user, as the core counted it when it sent this.
     await setBadge(payload.badge);
+    if (core !== null) {
+      const clients = await self.clients.matchAll({ type: 'window' });
+      for (const client of clients) client.postMessage({ type: 'boite.member-seen', core });
+    }
   })());
 });
 

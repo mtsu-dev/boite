@@ -7,7 +7,7 @@ import type { PluginActor } from './plugins';
 import type { MessageId, ProjectId, RequestId, ThreadId, Timestamp, TurnId } from './ids';
 import type { RpcMethods } from './index';
 import type { QuestionAnswer, QuestionOption } from './questions';
-import type { SecretRequestStatus } from './secrets';
+import type { SecretLifetime, SecretRequestStatus } from './secrets';
 import type { AppLanguage, SettingCardAsk } from './setting-requests.ts';
 import type { ActivityTurn } from './threads';
 import type { TeamAsk, TeamPostRef } from './teams';
@@ -30,8 +30,8 @@ export type ToolDocument =
 /**
  * An image sent with a prompt. `data` is base64 with no `data:` prefix. The
  * core refuses one over `ATTACHMENT_MAX_BYTES`, more than `ATTACHMENTS_PER_TURN`
- * of them, a format outside `IMAGE_MIME_TYPES`, and any of them on a provider
- * whose `capabilities.images` is false, each by name.
+ * of them, a format outside `IMAGE_MIME_TYPES`, and any of them when the agent
+ * or its selected model reports that it takes no images.
  */
 export interface ImageAttachment {
   kind: 'image';
@@ -138,7 +138,9 @@ export type AgentNotice =
   | { kind: 'writes_lost'; cause: 'disk_full' | 'quota' | 'other'; transcript: boolean }
   | { kind: 'attachments_missing'; missing: number; sent: number }
   | { kind: 'instructions_large'; chars: number; limit: number; files: number }
-  | { kind: 'mirror_failed' };
+  | { kind: 'mirror_failed' }
+  /** A Compact the user asked for found too little to summarize: the conversation is unchanged. */
+  | { kind: 'nothing_to_compact' };
 
 /**
  * The marker a mochi's new conversation leaves in its thread
@@ -151,8 +153,11 @@ export type MessagePart =
   /**
    * `omitted`: characters a page left out of the end of `text` because the
    * message was too heavy to send whole (`MESSAGE_SENT_MAX_BYTES`). Never persisted.
+   * `backgroundLost`: Boite's line naming work an agent process lost. The next
+   * prompt carries it until a turn that received it answers, so a history a
+   * new session reads leaves it out.
    */
-  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true }
+  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true; backgroundLost?: true }
   /**
    * An image the user sent with the prompt, journalled with the message. A page
    * asked with `compactImages` leaves a large one's `data` empty, with
@@ -255,6 +260,8 @@ export type MessagePart =
       /** The user kept it for the project. */
       kept?: boolean;
       expiresAt?: Timestamp;
+      /** How long the user let the agent reuse it, once saved. Absent on cards saved before lifetimes: `once`. */
+      lifetime?: SecretLifetime;
     }
   /**
    * The agent compacted its context mid-turn: what it held before, what is
@@ -310,6 +317,8 @@ export interface Message {
   createdAt: Timestamp;
 }
 
+/** How long a `drafts.prepare` reservation lives after the core accepts it, unless Send claims it first. */
+export const DRAFT_PREPARATION_LIFETIME_MS = 10 * 60_000;
 /** The default page size of `threads.get` and `messages.list` when no limit is supplied. */
 export const MESSAGE_PAGE = 120;
 /** The first paint needs a small tail; older history uses the ordinary page size. */

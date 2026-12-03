@@ -29,11 +29,17 @@ A plugin you install is a program of its own and may reach any address.
 
 ## What stays on this device
 
-To open recent conversations at once, each phone or computer keeps the last
-page of the 8 conversations you opened most recently on each machine, at most
-4 MiB in all, encrypted with a key that never leaves the browser. Incognito
-conversations and conversations with a secret request are never kept. Remove
-machine deletes that machine's copies and their key.
+Each phone or computer keeps a copy of the conversation list so it can draw
+projects, pinned conversations and open groups while it connects. The list
+remembers the last conversation you had open. The device also keeps the last
+page of the 8 conversations you opened most recently on each machine.
+
+The lists and pages each use up to 4 MiB on the device. Both are encrypted
+with a key that stays in the browser or desktop app, and are scoped to the
+machine and the credential used to connect. Incognito conversations stay
+out of the cache, and pages with a secret request are excluded. Removing a
+machine deletes its copies and their key. A revoked connection deletes the
+copies made with it; another connection to the same machine keeps its own.
 
 ## Usage analytics
 

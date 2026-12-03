@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import type { MessagePart } from '@boite/contracts';
+import type { MessagePart, SecretLifetime } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { MemoryVault } from '../src/platform/secret-vault.ts';
 import { waitFor, type TestCore } from './harness.ts';
@@ -82,10 +82,10 @@ export async function openCard(h: TestCore, client: CoreClient, threadId: string
   return { requestId, asked };
 }
 
-/** Asks, answers with `value` from `owner` and gives back the ref. */
-export async function saveSecret(h: TestCore, owner: CoreClient, threadId: string, name: string, value: string): Promise<string> {
+/** Asks, answers with `value` from `owner` and gives back the ref; no `lifetime` answers as an older client, once. */
+export async function saveSecret(h: TestCore, owner: CoreClient, threadId: string, name: string, value: string, lifetime?: SecretLifetime): Promise<string> {
   const { requestId, asked } = await openCard(h, owner, threadId, name);
-  await owner.call('secrets.answer', { threadId, requestId, value });
+  await owner.call('secrets.answer', { threadId, requestId, value, ...(lifetime === undefined ? {} : { lifetime }) });
   const result = await asked;
   if (result.outcome !== 'saved' || result.ref === null) throw new Error(`the card closed as ${result.outcome}`);
   return result.ref;

@@ -25,7 +25,9 @@
  * slow tool and answers again with no prompt open (`synthesized`);
  * `scenario:swarm-ask` asks a permission there instead and answers 2 s after
  * the user (`permission answered`). `scenario:swarm-stuck` adds one
- * that never reports.
+ * that never reports. `scenario:swarm-exit` adds two workers (`worker:<id>`
+ * each), answers, and 300 ms later files the first one's report and exits 3
+ * at once, before a held turn's next read.
  */
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -313,6 +315,21 @@ const app = agent({ name: 'agy-fake' })
           void update({ sessionUpdate: 'tool_call_update', toolCallId: id, ...kind, status: 'completed', rawOutput: { combinedOutput: 'done', exitCode: 0 } });
         }, 300);
       }
+    }
+    if (text.includes('scenario:swarm-exit')) {
+      const id = `${params.sessionId}:swarm`;
+      await update({ sessionUpdate: 'tool_call', toolCallId: id, title: 'Running swarm', kind: 'other', status: 'in_progress', rawInput: { action: 'add', name: 'reader' } });
+      const [done, busy] = [addWorker(params.sessionId, id), addWorker(params.sessionId, id)];
+      log(`worker:${done}`);
+      log(`worker:${busy}`);
+      await update({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', rawOutput: 'Added @reader-1' });
+      setTimeout(() => {
+        writeRecord(params.sessionId, ['messages', 'report.json'], { id: 'report', sender: done, priority: 'MESSAGE_PRIORITY_HIGH', content: 'Done.' });
+        process.exit(3);
+      }, 300);
+      if (text.includes('scenario:swarm-exit-before-answer')) await new Promise<void>(() => {});
+      await say('pong');
+      return { stopReason: 'end_turn' as const };
     }
     if (text.includes('scenario:swarm')) {
       const id = `${params.sessionId}:swarm`;

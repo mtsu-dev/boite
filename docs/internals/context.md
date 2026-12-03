@@ -27,7 +27,7 @@ compaction still waits for a selected moment, as described below.
 
 ## What is measured
 
-`ThreadSummary.context` is `{ tokens, window, at, breakdown? }` or null:
+`ThreadSummary.context` is `{ tokens, window, at, breakdown?, pending? }` or null:
 
 - `tokens` is what the last API request of the last turn carried: its input
   tokens, plus what it read from the prompt cache and what it wrote there.
@@ -43,22 +43,64 @@ compaction still waits for a selected moment, as described below.
 - `breakdown`, when available, contains disjoint input, cached-input and output
   counts. The UI displays a single segmented bar and exact counts. Providers
   without this detail show used and available capacity only.
+- `pending: true` means the agent compacted and has not measured what is left.
+  `tokens` is then 0 and measures nothing; read the count through
+  `contextTokens`, which returns null. The window stays. The ring draws a broken
+  track (four arcs) with nothing filled, shows no percentage, and its name and the popup say
+  the new size is not measured yet. Automatic compaction and background copies
+  treat a pending thread as unmeasured, never as full.
 
 The core writes the meter at the end of every turn that reports one, through
 `thread.updated`, and keeps it in the journal (`threads.context`, schema 7),
 so a restart shows the last reading. A driver that hands a number that is not
 finite or below zero writes nothing.
 
+## After a compaction
+
+The core moves the meter when a compaction divider is drawn
+(`threads/turn-context.ts`), at once and before the turn ends, for every agent
+that draws one: to the divider's `postTokens`, or to pending when the agent
+gave no size. A divider drawn again for the same slot moves nothing. The next
+reading the agent reports replaces the pending state, written as soon as it
+comes, in the same turn or the next: a turn that starts pending waits for no
+turn end. ACP agents draw no divider: a completed `compaction_update` marks the
+meter pending once per `compactionId` in the session, so a later patch of the
+same compaction (its summary) leaves a newer reading in place. Between turns, a
+completed compaction and the reading after it move the meter the same way, a
+reading there sets the window a later compaction and a first reading without
+a size keep (between turns or in the next turn before its first reading), any
+reading without a size keeps the last window the agent named, and a subagent
+session's `usage_update` never does. A compaction that ends after a failed
+prompt but before its turn settles empties that turn's reading, so the settle
+does not write the old count back; one that ends while the next turn is being
+prepared lets that turn's first reading in at once. A background
+copy swapped in without a size also leaves the meter pending, even in the
+middle of a turn, and only a reading taken after the copy's cut can size it.
+
+| Agent | Right after a compaction | Then |
+|---|---|---|
+| Claude | `post_tokens` of `compact_boundary`, else pending; the result does not bring the old count back | the next request's `usage`, written at once, from the stream's `message_start` or the `assistant` message, whichever comes first |
+| Codex | the recount Codex sends inside the `contextCompaction` item (`recompute_token_usage`: every component of `last` is 0, only `totalTokens` holds the estimate, and the thread's cumulative `total` equals the last notification's; a zero-shaped notification whose total grew, sent again with the same total and estimate, is still no recount; after a cut with no recount, token info whose cumulative total is one Codex already sent billed no request and is an old reading sent again, so it moves nothing, while a request billed after the cut is measured whatever its size. The pending meter keeps Codex's total at the cut as `billed`, so a new process that resumes the thread applies the same rule, and the count from before the cut as `before`, across a second uncounted cut and from a background copy's own cut: with no total to compare, a reading not below it is the old one. The first reading after the cut keeps the window the pending meter had when it names none); pending when none came, since a request's usage there is the summary request, the old context | the next `thread/tokenUsage/updated` of a turn begun after the compaction; a late one from an earlier turn, or the summary request's inside the compaction, is billed only |
+| Muse Code | `tokensAfter` of the completed item, else pending; the same item sent again as a later revision, or an earlier turn's item, draws nothing and moves nothing | the next `session/contextUsage` |
+| pi | `estimatedTokensAfter` of `compaction_end` or the `compact` response; pending for a copy Boite's extension swapped in, which carries no estimate | the first assistant answer's usage after an automatic compaction (input, output and both cache counts), or after any cut that left the meter pending, in that turn or the next; then `get_session_stats` at the turn's end, which also replaces a manual compact's estimate |
+| OpenCode 2 | pending at `session.compaction.ended`, in a run or between runs | the next `session.step.ended` tokens, written at once |
+| ACP (Antigravity, Grok, other agents) | pending at a completed `compaction_update` | the next `usage_update`, written at once |
+| echo | `[compact]` 300; `[compact-unmeasured]` pending | a later `[tool]` or the next turn |
+
+Codex has no request that reads the size on demand: `ThreadTokenUsage` is only a
+notification and a thread record carries no usage. pi's `getContextUsage` stays
+null until the next answer, so the driver does not ask it after a compaction.
+
 ## Where each agent's reading comes from
 
 | Provider | The reading | The window | The divider |
 |---|---|---|---|
-| Claude | `usage` on each `assistant` message of the SDK stream, the last one wins; `conversation_reset` (`/clear`) sets it to 0 at once and `compact_boundary` to its `post_tokens`, both keeping the window; a request after a compaction measures again | `modelUsage[<model>].contextWindow` on the result message, the thread's model first, else the one model the turn ran on | the `compact_boundary` system message, with `pre_tokens` and `post_tokens` |
-| echo | 100 plus one token per character of the prompt | 2000 | `[compact]` in the prompt draws one, 1800 to 300 tokens, and lowers the reading to 300 |
-| Codex | `tokenUsage.last.totalTokens` in `thread/tokenUsage/updated` | `tokenUsage.modelContextWindow` when reported | completed `contextCompaction` items |
+| Claude | `usage` on the last SDK `assistant` message. The last `message` in `usage.iterations` supplies the main-model reading when present, including in the final `message_delta`. `conversation_reset` (`/clear`) sets the reading to 0 at once, keeping the window. See [After a compaction](#after-a-compaction) for the next reading. | `modelUsage[<model>].contextWindow` on the result message, the thread's model first, else the one model the turn ran on | the `compact_boundary` system message, with `pre_tokens` and `post_tokens` |
+| echo | 100 plus one token per character of the prompt | 2000 | `[compact]` in the prompt draws one, 1800 to 300 tokens, and lowers the reading to 300; `[compact-unmeasured]` draws one with no size after |
+| Codex | `tokenUsage.last.totalTokens` in `thread/tokenUsage/updated` | `tokenUsage.modelContextWindow` when reported | completed `contextCompaction` items, with the last reading before the item and Codex's recount inside it |
 | Muse Code | `usedTokens` in `session/contextUsage` | `windowTokens` when reported | completed `compaction` items, with `tokensBefore` and `tokensAfter` |
-| pi | `contextUsage.tokens` of `get_session_stats`, read once after each turn; nothing right after a compaction, where pi reports null until its next answer | `contextUsage.contextWindow` | `compaction_end` of an automatic compaction (`threshold` or `overflow`), with `tokensBefore` and `estimatedTokensAfter`; the manual `compact` response, with the same two |
-| OpenCode, Antigravity, Grok | `used` in the last ACP `usage_update` of the turn, once at the end | `size` when above zero | none |
+| pi | `contextUsage.tokens` of `get_session_stats`, read once after each turn, and the first answer's usage after a compaction, where pi reports null until that answer | `contextUsage.contextWindow` | `compaction_end` of an automatic compaction (`threshold` or `overflow`), with `tokensBefore` and `estimatedTokensAfter`; the manual `compact` response, with the same two |
+| OpenCode, Antigravity, Grok | `used` in the last ACP `usage_update` of the turn, once at the end, and at once after a compaction; OpenCode 2's `session.step.ended` tokens | `size` when above zero | none |
 
 Codex's count includes the last request's output. When `totalTokens` is absent,
 the driver adds the reported input and output counts. Context notifications
@@ -68,6 +110,11 @@ uncached input segment. Counts remain the last
 reported reading, not a prediction of the next request. An ACP turn whose
 agent sent no `usage_update` leaves the meter as it was; an unknown reading
 never becomes a guessed percentage.
+
+OpenCode 1 supplies its own context count through ACP. Its Anthropic adapter
+can sum several model passes before OpenCode computes `used` and checks its
+native compaction threshold. ACP exposes the resulting count without the
+individual passes, so correcting it requires a change in OpenCode.
 
 ## Manual compaction
 
@@ -80,8 +127,8 @@ The existing Stop action cancels the maintenance turn. Paired devices may call i
 |---|---|
 | Claude | `/compact` through the SDK prompt, without prompt-only reasoning suffixes |
 | Codex | `thread/compact/start`, completed by normal turn notifications |
-| Muse | `session/compact`; a `noop` fails with the host's reason |
-| pi | `compact` RPC, completed by its response, whose `estimatedTokensAfter` is pi's own estimate of what is left; Stop closes the process because prompt abort does not cancel this RPC |
+| Muse | `session/compact`; a `noop` ends the turn with a `nothing_to_compact` notice carrying the host's reason |
+| pi | `compact` RPC, completed by its response, whose `estimatedTokensAfter` is pi's own estimate of what is left; Stop closes the process because prompt abort does not cancel this RPC; its refusals `Nothing to compact (session too small)` and `Already compacted` end the turn with a `nothing_to_compact` notice, not an error |
 | ACP | `/compact` only when the session advertised that command |
 | echo | `[compact]`, a deterministic test operation; the divider it draws says `manual`, while `[compact]` inside a prompt draws an `auto` one |
 
@@ -102,7 +149,8 @@ request.
 
 The control is disabled while a turn runs, before a native session exists, or
 when the driver cannot compact. ACP must advertise the command. Compaction can make a provider
-call and incur usage. The driver does not invent a post-compaction token count.
+call and incur usage. No driver invents a post-compaction token count: without
+one the meter is pending ([After a compaction](#after-a-compaction)).
 The protocol operations follow the [Codex app-server
 documentation](https://learn.chatgpt.com/docs/app-server#trigger-thread-compaction)
 and [pi RPC
@@ -366,6 +414,11 @@ thrown away. Compaction and keepalive turns have no step boundary. While a
 turn runs, the context it is judged by, for growth or shrink, is the one its
 last step boundary reported, since Claude reports the thread's own only with
 the turn's final result.
+
+When Claude reports per-pass usage, its step check adds the final main-model
+pass's output and an estimate of the following tool results to the input
+count. It estimates the assistant output from its content when the pass has
+no output count.
 
 An idle moment that is due (the token limit, `turn-end`, `background`,
 `cache-expiry` or a mochi's cold wake) uses a copy when the setting is on and
@@ -657,7 +710,34 @@ device reports input. See
 after it, then returns the new thread with the removed prompt, attachments and
 element references for the composer. It refuses a thread with a turn running or
 queued (`reason: 'turn-in-flight'`) and any message that is not a user message
-of that thread (`field: 'messageId'`). The journal keeps a `thread.rewound`
+of that thread (`field: 'messageId'`). The composer sends `images: true` when
+the prompt that replaces the message carries images: the core then checks the
+model the cut leaves the thread on, as the send would, and refuses
+(`field: 'images'`) before it writes a file or cuts the conversation. For pi
+that model can differ from the current session's: a native cut resumes on the
+model at that point, a new session starts on the folder's settings as the
+restored files will leave them. The check reads those files from the
+checkpoint (`restoredView` in `threads/checkpoint-files.ts`), under the
+thread's own spelling of its folder, so a refusal leaves the folder as it was,
+its empty directories and hard links included. The view follows no link: a
+pi settings, trust or extensions path the launch lets pi read that crosses a
+symbolic link or a junction in the folder, on disk or restored, or enters the
+folder from outside through one, leaves the model to pi, at an edit as at a
+send (`diskView`). Each directory has its own case rule (an ext4 directory
+with casefold, an NTFS directory made case-sensitive), and one the restore
+makes keeps its parent's. One it empties before its writes is gone, or made
+again under its parent's rule, unless `rmdir` fails there (a sticky parent):
+when the two rules differ, its names are left to pi. A directory Boite
+cannot list (one that opens its files by name only) may hold more, so it
+stays, with the files it holds. Where a directory's names
+ignore case, any case of a name reads the file the restore writes; where Boite
+cannot tell, another case is left to pi. A restored file the core would own without its read bit reads as
+unreadable, as pi will find it. Wherever only pi can tell the model, the edit goes
+through; if pi then runs a text-only model, the driver fails the turn before
+the prompt with the same sentence, and the edited prompt stays in the
+conversation to send again without its images.
+While editing, the composer leaves that answer to the core instead of the
+current session's. The journal keeps a `thread.rewound`
 event naming every removed message and turn. The projection drops those
 messages, so `threads.get` and `messages.list` no longer return them. The turn
 rows stay, so the usage history still counts what they spent. Every subscribed
@@ -756,7 +836,8 @@ ways, and the rewind result's `session` field says which one applied:
 |---|---|
 | Claude | Exact. Each turn records `checkpoint: { sessionId, entry }`, the uuid of the last transcript entry it wrote. The next turn resumes that session with `resumeSessionAt: entry` and `forkSession: true`, so the CLI keeps the transcript up to the cut under a new session id and the original transcript is never shortened. A rewind closes the warm process first. |
 | Codex | Exact at a completed native turn boundary on the same account and session generation. A traced appserver, started without plugins or connectors, calls `thread/fork` with the retained native turn ID as an inclusive boundary and every MCP server turned off for that call only. Rewind prepares a new native session before restoring files and committing the journal cut. The source native transcript is unchanged. |
-| ACP, Muse, pi and echo | Seeded. The thread drops its native session. The next turn starts a fresh one carrying the kept history as bounded excerpts, the same [context transfer](model-switching.md#context-transfer) a change of account uses. |
+| pi | Exact at a completed native turn boundary on the same account and session generation. Boite copies the saved JSONL entry and its ancestors into a new session in the destination thread's folder. Rewind adopts the copy after file restore and journal validation. |
+| ACP, Muse and echo | Seeded. The thread drops its native session. The next turn starts a fresh one carrying the kept history as bounded excerpts, the same [context transfer](model-switching.md#context-transfer) a change of account uses. |
 
 Claude falls back to the seeded path in four cases: the kept turn left no
 checkpoint (it ran before checkpoints existed, failed early, or was stopped
@@ -848,8 +929,8 @@ with a fixture shape written for it.
 
 ## Side questions
 
-In an existing Claude conversation, `/btw <question>` asks a temporary question
-while the main turn continues, including while it waits for a permission. The
+In an existing Claude Code or pi conversation, `/btw <question>` asks a temporary
+question while the main turn continues, including while it waits for input. The
 answer appears beneath `/btw` and the question above the composer, and closes
 with Escape or its close button.
 Closing it or leaving the chat cancels an unfinished request. It works from
@@ -867,6 +948,11 @@ and says when earlier context was omitted. This is a separate request, so native
 is not guaranteed. Neither the question nor its answer enters the conversation,
 changes its native session or updates the main context meter.
 
+pi uses an RPC process limited to its read-only tools on a temporary copy at
+the latest matching settled checkpoint. Active conversations and older sessions without a matching
+checkpoint use the same text snapshot as Claude. The temporary file, when used,
+is deleted after the request.
+
 The echo driver supplies offline test answers. Other protocols currently refuse
 side questions by provider name, and their slash menu omits `/btw`. Merely
 forwarding `/btw` to a provider would queue it as a normal turn instead of
@@ -878,7 +964,7 @@ serialized WebSocket request queue. One side request runs per thread; dismissal
 cancels only its request ID. Archive and core shutdown cancel pending requests.
 
 After a successful answer, the compact "Fork" button creates and opens
-an idle fork. It carries exactly the bounded text snapshot sent to the side
+an idle fork. It carries the bounded text snapshot captured for the side
 request, followed by its question and answer. Later output from the original
 thread stays there. The fork uses a fresh native session, the original selection
 and folder, and normal tool permissions on its next turn. It does not create a

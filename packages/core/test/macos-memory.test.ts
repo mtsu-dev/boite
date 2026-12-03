@@ -78,6 +78,19 @@ test('macOS refuses reused roots, reused sampled workers, unknown threads and re
   expect(stopped).toEqual([]);
 });
 
+test('macOS captures descendants still linked to the root and can stop them after reparenting', () => {
+  const { nodes, load, stopped } = tree();
+  nodes.set(13, { parentPid: 10, birth: 13n, bytes: 50 });
+  load.add('agent', 10);
+  expect(load.sample('agent')?.processes).toBe(4);
+  nodes.get(13)!.parentPid = 1;
+  const captured = load.captureTree(10, 'agent')!;
+  nodes.delete(10);
+  nodes.get(11)!.parentPid = 1;
+  expect(captured('SIGTERM')).toEqual([12, 11]);
+  expect(stopped).toEqual([12, 11]);
+});
+
 test('macOS rechecks tree members before signalling and tolerates a disappearing worker', () => {
   const { nodes, load } = tree();
   const stopped: number[] = [];
