@@ -207,7 +207,8 @@ test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TES
 test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TEST_NATIVE_EXECUTION !== '1').each(nativeProviders.flatMap(protocol => (['letter', 'board'] as const).map(route => [protocol, route] as const)))('protected %s %s scopes retire ordinary warm control, inherit, replace overrides and stop tools', async (protocol, route) => {
   const {a, b, sharedProjectId, job, agent} = await fixture(); agent.close();
   await a.client.call('sharedCompute.cancel', {sharedProjectId, threadId: a.threadId, jobId: job.id, requestId: 'cancel-initial'});
-  const api = protectedProviderApi(protocol === 'pi' || protocol === 'opencode' ? 'claude' : protocol, [], body => protocol !== 'codex' && protocol !== 'muse' && !JSON.stringify((body as {tools?: unknown}).tools ?? []).includes('boite_exec'));
+  // A concurrent title request must leave queued actions for the scoped turn.
+  const api = protectedProviderApi(protocol === 'pi' || protocol === 'opencode' ? 'claude' : protocol, [], body => protocol !== 'muse' && !JSON.stringify((body as {tools?: unknown}).tools ?? []).includes('boite_exec'));
   try {
     const account = await nativeHost(b, protocol, api);
     await b.client.call('settings.set', {warmProcessMinutes: 5});
