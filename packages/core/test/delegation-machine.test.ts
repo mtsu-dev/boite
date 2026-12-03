@@ -20,6 +20,9 @@ const cores: TestCore[] = [];
 const restores: (() => void)[] = [];
 afterEach(async () => { for (const h of cores.splice(0)) await h.stop(); for (const restore of restores.splice(0)) restore(); });
 
+// Let the original failure settle on slow runners before the quota window ends.
+const REMOTE_QUOTA_RESET_MS = 1_500;
+
 /** An echo driver that records every prompt and answers with its folder's name; a prompt with HOLD-ON waits until released or stopped, and a stopped turn ends once `stopping` settles. */
 function answering(stopping?: () => Promise<void>) {
   const prompts = new Map<string, string[]>();
@@ -351,7 +354,7 @@ test.each(['stopped', 'approved'] as const)('a restart continues a remote child\
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
     const cut = pc.core.journal.listTurns(agentId)[1]!;
     expect(pc.core.journal.turnRequest(agentId, `limit-resume_${pc.core.journal.listTurns(agentId)[0]!.id}`)?.turn_id).toBe(cut.id);
@@ -406,7 +409,7 @@ test('a targeted Stop of a remote child while its handoff continuation waits for
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
     const cut = pc.core.journal.listTurns(agentId)[1]!;
     await pc.core.threads.handoff.begin(0);
@@ -448,7 +451,7 @@ test.each(['cleared', 'its handoff clearing fails'] as const)('a Stop on the chi
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
     const cut = pc.core.journal.listTurns(agentId)[1]!;
     await pc.core.threads.handoff.begin(0);
@@ -501,7 +504,7 @@ test('a committed Stop of a queued remote continuation keeps it from running aft
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
     const cut = pc.core.journal.listTurns(agentId)[1]!;
     await pc.core.threads.handoff.begin(0);
@@ -581,7 +584,7 @@ test.each(['the parent stops it', 'automatic resume is turned off', 'the new acc
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
     const cut = pc.core.journal.listTurns(agentId)[1]!;
     await pc.core.threads.handoff.begin(0);
@@ -626,7 +629,7 @@ async function cutOnSwitchedSeat(s: Awaited<ReturnType<typeof setup>>, held: Ret
   const child = await s.spawn('Review the index HOLD-ON', '--project', 'notes');
   const agentId = child.thread.id;
   await waitFor(() => held.has(agentId));
-  held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+  held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
   await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
   const cut = s.pc.core.journal.listTurns(agentId)[1]!;
   await s.pc.core.threads.handoff.begin(0);
@@ -1838,9 +1841,6 @@ test('a restart of the child\'s machine keeps the child at work for its parent u
   expect((await owner.call('delegation.get', { threadId })).settlement).toBe('settled');
 });
 
-
-// Let the original failure settle on slow runners before the quota window ends.
-const REMOTE_QUOTA_RESET_MS = 1_500;
 
 // Before, a parent away left the planner's check standing on an unchanged selection: after the seat reconnected as the same login with no room, it asked again and resumed.
 test.each(['planner', 'handoff'] as const)('a remote child\'s quota resume reads its room again after its parent was away, even on the same selection (%s)', async mode => {
