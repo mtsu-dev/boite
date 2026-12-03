@@ -123,14 +123,19 @@ export function watchPage(
   });
   // The desktop app relays only these fields of the network events (`HOST_PAGE_EVENTS` in packages/ui/src/lib/browser-host.ts): read another, compact it there too.
   on('Network.requestWillBeSent', params => {
+    const request = params.request as { url: string; isSameSite?: boolean };
+    const url = String(request.url);
+    // Only the site's own scripts count, by Chrome's own same-site rule: a third
+    // party's that fails (a tracker an ad-blocking DNS refuses, a dead tag link)
+    // leaves the page working. A redirect reuses the id: its new address decides.
     if (params.type === 'Script') {
-      const state = healthForDocument(params.loaderId, params.frameId);
+      scripts.delete(params.requestId);
+      const state = request.isSameSite === true ? healthForDocument(params.loaderId, params.frameId) : undefined;
       if (state) {
         if (scripts.size >= 500) scripts.delete(scripts.keys().next().value);
         scripts.set(params.requestId, state);
       }
     }
-    const url = String((params.request as { url: string }).url);
     // An inline `data:` or `blob:` address can weigh megabytes, and a failure there names no server.
     if (url.startsWith('data:') || url.startsWith('blob:')) return;
     tab.requests.set(String(params.requestId), bareUrl(url));
@@ -148,11 +153,17 @@ export function watchPage(
     const { status, statusText, url } = params.response as { status: number; statusText?: string; url: string };
     if (status >= 400) note({ kind: 'network', level: 'error', text: `HTTP ${status} ${statusText ?? ''}`.trim(), url: bareUrl(url) });
     if (typeof status !== 'number' || status < 400) return;
-    const state = healthForDocument(params.loaderId, params.frameId);
+    let state: DocumentHealth | undefined;
+    if (params.type === 'Document') {
+      state = healthForDocument(params.loaderId, params.frameId);
+      if (state) state.httpError = status;
+    } else if (params.type === 'Script') {
+      // Only the site's own scripts were kept when they were requested.
+      state = scripts.get(params.requestId);
+      scripts.delete(params.requestId);
+      if (state) state.failedScripts++;
+    }
     if (!state) return;
-    if (params.type === 'Document') state.httpError = status;
-    else if (params.type === 'Script') { state.failedScripts++; scripts.delete(params.requestId); }
-    else return;
     if (state === health) changed();
   });
   on('Network.loadingFailed', params => {

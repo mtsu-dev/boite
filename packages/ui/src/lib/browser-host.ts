@@ -67,11 +67,11 @@ export function compactPageEvent(method: string, params: Record<string, unknown>
   const document = { frameId: params.frameId, loaderId: params.loaderId, type: params.type };
   if (method === 'Page.lifecycleEvent' && params.name !== 'load' && params.name !== 'DOMContentLoaded') return null;
   if (method === 'Network.requestWillBeSent') {
-    const request = params.request as { url?: unknown; method?: unknown; headers?: unknown; hasPostData?: unknown; postData?: unknown } | undefined;
+    const request = params.request as { url?: unknown; isSameSite?: unknown; method?: unknown; headers?: unknown; hasPostData?: unknown; postData?: unknown } | undefined;
     if (!call && !script) return { requestId: params.requestId, request: { url: request?.url } };
     calls.add(params.requestId);
     if (calls.size > OPEN_CALLS_MAX) calls.delete(calls.values().next().value);
-    if (script) return { requestId: params.requestId, ...document, request: { url: request?.url } };
+    if (script) return { requestId: params.requestId, ...document, request: { url: request?.url, isSameSite: request?.isSameSite } };
     const redirect = params.redirectResponse as { status?: unknown; headers?: unknown; mimeType?: unknown } | undefined;
     return {
       requestId: params.requestId, type: params.type, documentURL: params.documentURL,
