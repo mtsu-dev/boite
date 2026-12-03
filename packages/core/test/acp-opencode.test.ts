@@ -177,7 +177,7 @@ test('OpenCode empties the context meter at a compaction between runs and takes 
   await waitFor(() => context()?.pending === true);
   appendFileSync(traceFile, 'later-measure\n');
   await waitFor(() => trace().includes('idle-measured'));
-  await waitFor(() => context()?.pending !== true);
+  await waitFor(() => readings.at(-1) === 4200);
   expect(context()).toMatchObject({ tokens: 4200 });
   expect(readings.slice(readings.indexOf('pending'))).toEqual(['pending', 4200]);
 }, 12_000);
