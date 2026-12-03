@@ -48,11 +48,12 @@
   let liveRuns = $derived(runs.filter(isLive));
   let doneRuns = $derived(runs.filter(entry => !isLive(entry)));
   /** "2 at work, 3 done": the head's words, the panel's own name being on its door. */
-  let headline = $derived.by(() => {
+  let headParts = $derived.by(() => {
     const live = liveAgents.length + liveRuns.length, done = doneAgents.length + doneRuns.length;
-    const parts = [live && fill(strings.delegation.headLive, { count: String(live) }), done && fill(strings.delegation.headDone, { count: String(done) })].filter(Boolean);
-    return parts.length ? parts.join(', ') : strings.delegation.headNone;
+    const parts = [live && fill(strings.delegation.headLive, { count: String(live) }), done && fill(strings.delegation.headDone, { count: String(done) })].filter(Boolean) as string[];
+    return parts.length ? parts : [strings.delegation.headNone];
   });
+  let headline = $derived(headParts.join(', '));
   let busy = $derived(agents.some(agent => threadBusy(agent.thread)) || runs.some(isLive));
   /** The interrupted subagents a Resume was just sent to: the button stays off until the core answers. */
   let resuming = $state(new Set<string>());
@@ -230,7 +231,7 @@
   {:else}
     <!-- Its head says what it holds (the door already names the panel), then its one set of actions. -->
     <SurfaceHead>
-      <h2 class="ui-label delegation-head" title={headline} data-testid="delegation-head">{headline}</h2>
+      <h2 class="ui-label delegation-head" title={headline} data-testid="delegation-head"><span class="head-first">{headParts[0]}</span>{#if headParts.length > 1}<span class="head-rest">{`, ${headParts.slice(1).join(', ')}`}</span>{/if}</h2>
       {#if view && (!config.enabled || config.paused)}<span class="state ui-label-box" data-testid="delegation-state"><span class="ui-label">{config.enabled ? strings.delegation.paused : strings.delegation.off}</span></span>{/if}
       <span class="spacer"></span>
       {#if busy}
@@ -312,11 +313,14 @@
 <style>
   .delegation { container-type: inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
   h2 { min-width: 0; margin: 0; color: var(--color-foreground); font-size: inherit; font-weight: 500; }
-  /* In a desktop panel strip (RightPanel.svelte) the count keeps one line and cuts its end: wrapped, it rose
-     above the strip over the window's caption buttons (issue 1318). Its zero width leaves it out of the head's
-     min-content, which keeps the actions' room: with many tabs the tabs scroll, Stop all stays whole. Short of
-     room, Stop all is its square, named by its tooltip, so the count keeps the words. */
-  :global(.surface-head) h2 { width: 0; flex-basis: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* In a desktop panel strip (RightPanel.svelte) the count keeps one line: wrapped, it rose above the strip over
+     the window's caption buttons (issue 1318). Its first part ("1 at work") and the actions are the head's
+     min-content, the room the scrolling tabs leave it; the rest of the count fills up to the actions and cuts its end.
+     Short of room, Stop all is its square, named by its tooltip, so the count keeps the words. */
+  :global(.surface-head) h2 { display: flex; flex: 1 1 auto; white-space: nowrap; }
+  :global(.surface-head) .head-first { flex: none; }
+  :global(.surface-head) .head-rest { width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  :global(.surface-head) .spacer { display: none; }
   :global(.surface-head:has(> .in-strip > .delegation-head)) { min-width: min-content; }
   :global(.surface-head.tight) .stop-all .ui-label { display: none; }
   .on { background: var(--color-active); color: var(--color-foreground); }

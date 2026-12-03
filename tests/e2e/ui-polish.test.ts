@@ -262,7 +262,7 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       await windows.waitFor(`document.querySelector('${id('panel-titlebar')}').getBoundingClientRect().right <= ${width}`);
       await windows.settleAnimations();
       await windows.screenshot(join(import.meta.dir, '.artifacts', `polish-windows-delegation-head-${width}.png`));
-      const layout = await windows.evaluate<{ text: string; lines: number; head: DOMRect; strip: DOMRect; controls: DOMRect; blocked: string[]; stop: { name: string; inStrip: boolean; inHead: boolean; hit: boolean; x: number; y: number } }>(`(() => {
+      const layout = await windows.evaluate<{ counter: { visible: number; readable: boolean }; text: string; lines: number; head: DOMRect; strip: DOMRect; controls: DOMRect; blocked: string[]; stop: { name: string; inStrip: boolean; inHead: boolean; hit: boolean; x: number; y: number } }>(`(() => {
         const box = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
         const head = document.querySelector('${id('delegation-head')}');
         const strip = box('${id('panel-titlebar')}');
@@ -273,9 +273,26 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
         }).map((button) => button.getAttribute('aria-label'));
         const stop = document.querySelector('${id('delegation-stop-all')}');
         const s = stop.getBoundingClientRect(), x = (s.left + s.right) / 2, y = (s.top + s.bottom) / 2;
+        // Its first words, "1 au travail", drawn whole inside the head's visible box and left of the actions.
+        const shown = head.getBoundingClientRect();
+        const leaf = document.createTreeWalker(head, NodeFilter.SHOW_TEXT).nextNode();
+        const words = document.createRange();
+        words.setStart(leaf, 0);
+        words.setEnd(leaf, '1 au travail'.length);
+        const w = words.getBoundingClientRect();
         return {
+          counter: { visible: Math.round(shown.width), readable: shown.width > 0 && w.left >= shown.left - 0.5 && w.right <= shown.right + 0.5 && w.right <= s.left },
           text: head.textContent,
-          lines: Math.round(head.getBoundingClientRect().height / parseFloat(getComputedStyle(head).lineHeight)),
+          // Lines its words are drawn on: one text box per line and text node.
+          lines: (() => {
+            const tops = new Set();
+            for (const walk = document.createTreeWalker(head, NodeFilter.SHOW_TEXT); walk.nextNode();) {
+              const range = document.createRange();
+              range.selectNodeContents(walk.currentNode);
+              for (const r of range.getClientRects()) if (r.width > 0) tops.add(Math.round(r.top));
+            }
+            return tops.size;
+          })(),
           head: slot, strip, controls: box('${id('titlebar-controls')}'), blocked,
           stop: { name: stop.getAttribute('aria-label') ?? stop.textContent.trim(), inStrip: s.width > 0 && s.top >= strip.top && s.bottom <= strip.bottom,
             inHead: s.left >= slot.left && s.right <= slot.right, hit: stop.contains(document.elementFromPoint(x, y)), x, y }
@@ -283,6 +300,8 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       })()`);
       expect(layout.text).toBe('1 au travail, 61 terminés');
       expect(layout.lines, `${width}px`).toBeLessThanOrEqual(1);
+      expect(layout.counter.visible, `${width}px: the count has no visible width`).toBeGreaterThan(0);
+      expect(layout.counter.readable, `${width}px: "1 au travail" is cut`).toBe(true);
       expect(layout.head.top).toBeGreaterThanOrEqual(layout.strip.top);
       expect(layout.head.bottom).toBeLessThanOrEqual(layout.strip.bottom);
       expect(layout.head.top).toBeGreaterThanOrEqual(layout.controls.bottom);
