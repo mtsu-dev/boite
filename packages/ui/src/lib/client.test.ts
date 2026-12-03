@@ -208,6 +208,44 @@ describe('reconnect timing', () => {
     } finally { random.mockRestore(); client.close(); vi.useRealTimers(); }
   });
 
+  test('a reconnection keeps how each failed attempt ended: before the socket opened, at its deadline, or after it opened', async () => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const { client, sockets } = withSockets('https://core.test', 'secret', 0);
+    const answer = (socket: FakeSocket) => { socket.open(); socket.receive({ id: socket.frame(0).id, result: { core: CORE, principal: 'session' } }); };
+    try {
+      await handshake(client, sockets, 'session');
+      expect(client.outage).toBeNull();
+      take(sockets, 0).close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sockets).toHaveLength(2);
+      // A name that does not resolve: the socket fails at once, never open.
+      await vi.advanceTimersByTimeAsync(30);
+      take(sockets, 1).close();
+      await vi.advanceTimersByTimeAsync(1);
+      // A machine that lets the socket in and drops it before the hello is answered.
+      take(sockets, 2).open();
+      await vi.advanceTimersByTimeAsync(400);
+      take(sockets, 2).close();
+      await vi.advanceTimersByTimeAsync(1);
+      // A path that loses every packet: nothing until the deadline.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(take(sockets, 3).closed).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      answer(take(sockets, 4));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.state).toBe('ready');
+      expect(client.outage).toEqual({ attempts: 3, beforeOpen: 1, timedOut: 1, afterOpen: 1, fastestMs: 30, hidden: 0, offline: 0 });
+      // The next drop that comes back at once has no failed attempt to tell.
+      take(sockets, 4).close();
+      await vi.advanceTimersByTimeAsync(250);
+      answer(take(sockets, 5));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.state).toBe('ready');
+      expect(client.outage).toBeNull();
+    } finally { random.mockRestore(); client.close(); vi.useRealTimers(); }
+  });
+
   test('offline, a loopback client keeps retrying: its core is on this machine', async () => {
     vi.useFakeTimers();
     const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
