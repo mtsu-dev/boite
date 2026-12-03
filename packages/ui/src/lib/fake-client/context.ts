@@ -172,6 +172,8 @@ export interface FakeClientOptions {
   suggestDemo?: boolean;
   /** Two pull request watches on the trace thread, one paused by GitHub's rate limit, on `?fake=1&watch=1`. */
   watchDemo?: boolean;
+  /** A Secret Drop card waiting on the trace thread, on `?fake=1&secret=1`. */
+  secretDemo?: boolean;
   /** Window captures, consent cards in each state and a watched Unity window on the trace thread, on `?fake=1&windows=1`. */
   windowsDemo?: boolean;
   /** A thread that started a finished council, one under way and an older debate, with their salons, on `?fake=1&council=1`. */

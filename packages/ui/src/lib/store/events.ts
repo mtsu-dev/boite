@@ -316,6 +316,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     threads.invalidateSync(threadId);
     requests.resolveSecret(requestId);
   });
+  on('secret.held', ({ threadId, held }) => requests.mergeHeldSecrets(threadId, held));
 
   // An agent's shell loop starts and ends dozens of processes a second. Only
   // the trace surface draws them, and it reads `trace.get` whenever it shows,
