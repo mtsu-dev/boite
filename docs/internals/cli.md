@@ -372,7 +372,7 @@ who merged or closed it) serves every watch of that PR. Reads are ordered by
 when they began: a watch takes a finished read begun after the last one it
 took and less than a minute before it takes it, then reads again a minute
 after that read began, so watches started at different times fall into one
-schedule within a minute. No watch sees GitHub later than its own minute would
+schedule within a minute. No watch sees GitHub older than its own minute would
 allow. A read still running is joined only by watches of the same pass, and a
 failed read serves only that pass, so one failure counts once. A watch's first
 read is always its own, begun after Watch was pressed; news is told only after
