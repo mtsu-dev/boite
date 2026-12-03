@@ -1,15 +1,20 @@
 import { ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, decodedBytes, type Attachment, type RpcEventName, type RpcEvents, type ThreadId, type ThreadSummary, type Turn, type TurnId, type Usage } from '@boite/contracts';
 import { admittedComposerTurn } from '../composer-storage.ts';
-import { messageExcerpt } from '../continuation.ts';
+import { plannedFileReference } from '../attachments.ts';
+import { messageExcerpt, switchBackImageParts } from '../continuation.ts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { waitForVersion } from '../providers/versions.ts';
 import type { ThreadStore } from '../threads.ts';
+import { stageComposerResult } from '../delegation/composer-results.ts';
+import { ADMITTED_RESUME_RECEIPT, RESTART_REQUEST } from '../delegation/restart-cut.ts';
+import { HandoffAdmission } from './handoff-admission.ts';
+import { RESUME_TIMING } from './resume.ts';
 import { RESUME_TEXT } from './resume-text.ts';
 import { composerOwnsFollowUp } from './stopped-input.ts';
 import type { TurnInput } from './turn-origin.ts';
 import { STOP_DEADLINE } from './turn-runner.ts';
-import { reportSettlementError, userStopKey, userStopResultKey } from './turn-settlement.ts';
+import { reportSettlementError, userStopResultKey } from './turn-settlement.ts';
 
 /**
  * `graceMs`: how long a running tool call may take to finish before its turn is
@@ -24,6 +29,8 @@ export const HANDOFF = { graceMs: 30_000, longToolMs: 30_000, maxAgeMs: 3_600_00
 
 /** The journal setting the stopping core leaves for the next one. */
 const KEY = 'restart-handoff';
+/** How many times one core decides again a refused continuation whose commit failed (`RestartHandoff.#retryRefusal`). */
+const REFUSAL_RETRIES = 3;
 const REQUEST_START = '\n\nThe request that turn was answering, as conversation history:\n\n<interrupted-user-messages>\n';
 const REQUEST_END = '\n</interrupted-user-messages>';
 
@@ -116,6 +123,11 @@ export class RestartHandoff {
   /** Each inherited entry stays durable until its continuation starts or is explicitly excluded. */
   #inherited: HandoffRecord | null = null;
   readonly #versionReads = new Set<Promise<void>>();
+  /** Refused continuations whose consuming commit failed, by cut turn: how many retries this core gave them (`#retryRefusal`). */
+  readonly #refusalRetries = new Map<TurnId, number>();
+
+  /** Whether and how a continuation goes, for the threads this handoff carries and the subagents it cut. */
+  readonly admission: HandoffAdmission;
   /**
    * The previous core stopped through a handoff this core carries on, rather
    * than dying: what delegation and workflows cut then resumes too.
@@ -127,6 +139,7 @@ export class RestartHandoff {
 
   constructor(core: Core, threads: ThreadStore) {
     this.#core = core; this.#threads = threads;
+    this.admission = new HandoffAdmission(core, threads);
     const stored = core.journal.getSetting(KEY);
     if (stored !== undefined && stored !== null) {
       if (isRecord(stored) && Date.now() - stored.at <= HANDOFF.maxAgeMs) this.#inherited = stored;
@@ -178,12 +191,16 @@ export class RestartHandoff {
     this.#queuedInputOutcomes.delete(turnId);
   }
 
-  /** Cancel the continuation while preserving a known result's session and accounting. */
+  /**
+   * Cancel the continuation while preserving a known result's session and
+   * accounting. The Stop is a decision on the turn's row (`Journal.requestStop`):
+   * no settlement, stale write or failed cleanup after it takes it back.
+   */
   recordUserStop(turnId: TurnId): void {
     const { journal } = this.#core;
     const outcome = this.#queuedInputOutcomes.get(turnId) ?? this.#entries?.get(turnId)?.queuedInput;
     journal.db.transaction(() => {
-      journal.setSetting(userStopKey(turnId), true);
+      journal.requestStop(turnId);
       if (outcome) journal.setSetting(userStopResultKey(turnId), outcome);
     })();
   }
@@ -193,7 +210,8 @@ export class RestartHandoff {
     const { journal } = this.#core;
     if (journal.isClosed() || (result.sessionId === undefined && result.usage === null)) return;
     try {
-      if (journal.getSetting(userStopKey(turn.id)) === true) journal.setSetting(userStopResultKey(turn.id), result);
+      // Until its settlement, which reads the result once: a Stop outlives it, and a later result is no one's.
+      if (journal.stopRequested(turn.id) && journal.getTurn(turn.id)?.finishedAt === null) journal.setSetting(userStopResultKey(turn.id), result);
     } catch (error) {
       reportSettlementError(this.#core, turn.threadId, turn.id, 'user stop result', error);
     }
@@ -215,8 +233,14 @@ export class RestartHandoff {
     }
   }
 
-  /** The user stopped the thread himself: that turn is his to send again. */
+  /**
+   * The user stopped the thread himself: that turn is his to send again. Its
+   * Stop commits first, so a record a failed write below leaves continues none.
+   */
   forget(threadId: ThreadId): boolean {
+    const dropped = [...this.#entries?.values() ?? []].filter(entry => entry.threadId === threadId).map(entry => entry.turnId);
+    for (const entry of this.#inherited?.turns ?? []) if (entry.threadId === threadId) dropped.push(entry.turnId, ...[this.#admitted(entry) ?? []].flat());
+    if (dropped.length > 0) this.#core.journal.db.transaction(() => { for (const turnId of new Set(dropped)) this.recordUserStop(turnId); })();
     let changed = false;
     for (const entry of this.#entries?.values() ?? []) {
       if (entry.threadId !== threadId) continue;
@@ -245,8 +269,10 @@ export class RestartHandoff {
     const state = this.#core.scheduler.state();
     this.#entries = new Map();
     for (const run of state.running) {
-      // Post-turn work can hold the scheduler slot after the turn has settled.
-      if (this.#core.journal.getTurn(run.turnId)?.status !== 'running') continue;
+      // Post-turn work can hold the scheduler slot after the turn has settled; a quota resume's dispatch guard holds it while the turn is still queued.
+      const status = this.#core.journal.getTurn(run.turnId)?.status;
+      if (status === 'queued' && this.#handoffMode(run.turnId, run.threadId, 'queued') === 'resume') this.#entries.set(run.turnId, { turnId: run.turnId, threadId: run.threadId, was: 'queued' });
+      if (status !== 'running') continue;
       this.#pending.set(run.turnId, run.threadId);
       const mode = this.#handoffMode(run.turnId, run.threadId, 'running');
       if (mode !== null) {
@@ -257,6 +283,13 @@ export class RestartHandoff {
     for (const waiting of state.queued) {
       if (waiting.queueHold) continue;
       if (this.#handoffMode(waiting.turnId, waiting.threadId, 'queued') === 'resume') this.#entries.set(waiting.turnId, { turnId: waiting.turnId, threadId: waiting.threadId, was: 'queued' });
+    }
+    // A continuation a restart admitted (`resumeRestartCuts` for a subagent) whose dispatch then failed waits in no queue: it goes on as the same turn too.
+    const scheduled = new Set([...state.running, ...state.queued].map(entry => entry.turnId));
+    for (const turn of this.#core.journal.unfinishedTurns()) {
+      if (turn.status !== 'queued' || turn.queueHold || scheduled.has(turn.id) || this.#entries.has(turn.id) || this.#core.journal.stopRequested(turn.id)
+        || this.#core.journal.db.query(`SELECT 1 FROM turn_requests r WHERE r.thread_id = ? AND r.turn_id = ? AND ${ADMITTED_RESUME_RECEIPT}`).get(turn.threadId, turn.id) === null) continue;
+      if (this.#handoffMode(turn.id, turn.threadId, 'queued') === 'resume') this.#entries.set(turn.id, { turnId: turn.id, threadId: turn.threadId, was: 'queued' });
     }
     this.#save();
     const carried = [...this.#entries.keys()].filter(turnId => this.carries(turnId)).length;
@@ -342,9 +375,26 @@ export class RestartHandoff {
           }
           const read = this.#core.providers.pendingVersion(thread.providerId);
           if (waitForVersion(read, this.#versionReads, () => this.resume())) continue;
-          const continuation = this.#threads.startTurn(thread.id, this.continuation(turn), {
+          // What it waits for runs this again once it ended.
+          const decision = this.admission.decide(turn, thread, () => this.continuation(turn), () => this.resume());
+          if (decision.kind === 'wait') continue;
+          if (decision.kind === 'refuse') {
+            // A remote parent's child reports the stop as its result, once, as a cut here does (`resumeRestartCuts`).
+            // The result is owed in the commit that consumes the entry: a failed write leaves neither, and the entry to decide again.
+            // A committed Stop owns its result policy already.
+            const remote = this.#core.delegation.remote.parentOf(thread.id) !== undefined && !this.#core.journal.stopRequested(turn.id);
+            // Neither the entry nor an owed result committed: this core decides again, a bounded number of times.
+            try { this.#consume(entry, remote ? () => stageComposerResult(this.#core, turn) : undefined); }
+            catch (error) { this.#retryRefusal(turn.id); throw error; }
+            this.#refusalRetries.delete(turn.id);
+            this.#threads.resumes.offer(turn, { kind: 'interrupted', detail: decision.reason });
+            if (remote) this.#core.delegation.quotaResumeEnded(turn);
+            this.#core.log('info', `thread ${thread.id} was not resumed after the restart: ${decision.reason}`);
+            continue;
+          }
+          const continuation = this.#threads.startTurn(thread.id, decision.input, {
             kind: 'resume', reason: 'handoff', requestId: this.#requestId(entry),
-          });
+          }, decision.options);
           this.#remember(entry, continuation.id);
           resumed += 1;
         } else this.#consume(entry);
@@ -361,7 +411,22 @@ export class RestartHandoff {
     return resumed;
   }
 
-  #requestId(entry: Entry): string { return `restart_${entry.turnId}`; }
+  /**
+   * A refusal whose commit failed (a busy or failing journal) is decided again
+   * after `RESUME_TIMING.limit.maxStepMs`, at most `REFUSAL_RETRIES` times by
+   * this core: past that, the entry stays durable for a later wake or core.
+   */
+  #retryRefusal(turnId: TurnId): void {
+    const tries = (this.#refusalRetries.get(turnId) ?? 0) + 1;
+    if (tries > REFUSAL_RETRIES) return;
+    this.#refusalRetries.set(turnId, tries);
+    setTimeout(() => {
+      if (this.#core.stopping || this.#core.journal.isClosed()) return;
+      try { this.resume(); } catch (error) { this.#core.log('warn', `restart handoff: a refused continuation was not settled: ${messageOf(error)}`); }
+    }, RESUME_TIMING.limit.maxStepMs).unref?.();
+  }
+
+  #requestId(entry: Entry): string { return `${RESTART_REQUEST}${entry.turnId}`; }
 
   #admitted(entry: Entry): TurnId | null {
     return entry.admittedTurnId ?? (entry.was === 'running' ? this.#core.journal.turnRequest(entry.threadId, this.#requestId(entry))?.turn_id : undefined) ?? null;
@@ -373,10 +438,25 @@ export class RestartHandoff {
     this.#saveInherited();
   }
 
-  #consume(entry: Entry): void {
-    if (!this.#inherited?.turns.includes(entry)) return;
-    this.#inherited.turns = this.#inherited.turns.filter(item => item !== entry);
-    this.#saveInherited();
+  /**
+   * Drops the entry, in one commit with `alongside`. A failed write commits
+   * neither and keeps the entry here too, as the journal still has it.
+   */
+  #consume(entry: Entry, alongside?: () => void): void {
+    const record = this.#inherited;
+    if (!record?.turns.includes(entry)) return;
+    const turns = record.turns;
+    record.turns = turns.filter(item => item !== entry);
+    try {
+      this.#core.journal.db.transaction(() => {
+        alongside?.();
+        this.#saveInherited();
+      })();
+    } catch (error) {
+      record.turns = turns;
+      this.#inherited ??= record;
+      throw error;
+    }
   }
 
   #saveInherited(): void {
@@ -395,13 +475,9 @@ export class RestartHandoff {
    * continue the children a handoff cut with it too, and a crash resume
    * (`threads/auto-continue.ts`) leads with its own reason.
    */
-  continuation(turn: Turn, lead: string = RESUME_TEXT.handoff.prompt, options?: { includeDelegationPrompt: boolean }): TurnInput {
+  continuation(turn: Turn, lead: string = RESUME_TEXT.handoff.prompt, options?: { includeSystemOpening: boolean }): TurnInput {
     const journal = this.#core.journal;
-    const messages = [...journal.walkTurnMessages(turn.threadId, turn.id, { blobs: false })];
-    const operation = turn.execution?.operation;
-    const opening = operation === 'resume' || (options?.includeDelegationPrompt && operation === 'delegation')
-      ? messages.find(message => message.role === 'system') : undefined;
-    const requests = messages.filter(message => message.role === 'user');
+    const { opening, requests, resumeSourceTurnId, requestTurnId, attachmentMessages } = this.#request(turn, options?.includeSystemOpening === true);
     const previous = opening?.parts.find(part => part.type === 'text')?.text;
     const kept = previous?.includes(REQUEST_START) && previous.endsWith(REQUEST_END)
       ? previous.slice(previous.indexOf(REQUEST_START) + REQUEST_START.length, -REQUEST_END.length)
@@ -417,23 +493,16 @@ export class RestartHandoff {
       ? `\n\nThe thread's task list at resume:\n${tasks.map(task => `- [${task.status}] ${task.text}`).join('\n')}`
       : '';
     const prompt = `${lead}${checklist}${text ? `${REQUEST_START}${text}${REQUEST_END}` : ''}`;
-    const resumeSourceTurnId = turn.status === 'done' ? undefined
-      : turn.execution?.resumeSourceTurnId ?? (turn.execution?.operation === undefined ? turn.id : undefined);
-    const input: TurnInput = { prompt, ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }) };
+    const input: TurnInput = { prompt, ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }), ...(requestTurnId === undefined ? {} : { requestTurnId }) };
     const thread = journal.getThread(turn.threadId);
-    const attachments: Attachment[] = [];
     // A fresh session reads these messages through conversation history.
     if (!thread?.sessionId) return input;
-    const attachmentMessages = opening ? [opening, ...requests] : requests;
-    // The previous resume may have loaded its attachments from history when it opened a fresh session.
-    if (resumeSourceTurnId !== undefined && opening && !opening.parts.some(part => part.type === 'file' || part.type === 'image')) {
-      const original = [...journal.walkTurnMessages(turn.threadId, resumeSourceTurnId, { blobs: false })];
-      attachmentMessages.unshift(...original.filter(message => message.role === 'user'));
-    }
-    const images = this.#core.providers.require(thread.providerId).capabilities.images;
+    const provider = this.#core.providers.require(thread.providerId);
+    const images = provider.capabilities.images;
+    let selected: { key: string; attachment: Attachment }[] = [];
     let room = ATTACHMENTS_TOTAL_MAX_BYTES;
     for (const message of attachmentMessages.toReversed()) {
-      for (let index = message.parts.length - 1; index >= 0 && attachments.length < ATTACHMENTS_PER_TURN; index--) {
+      for (let index = message.parts.length - 1; index >= 0 && selected.length < ATTACHMENTS_PER_TURN; index--) {
         const stored = message.parts[index]!;
         if (stored.type !== 'file' && !(stored.type === 'image' && images)) continue;
         const part = journal.messagePart(message.id, index)?.part;
@@ -441,12 +510,56 @@ export class RestartHandoff {
         const bytes = decodedBytes(part.data);
         if (bytes > room) continue;
         room -= bytes;
-        attachments.unshift(part.type === 'image'
+        const attachment: Attachment = part.type === 'image'
           ? { kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt }
-          : { kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name });
+          : { kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name };
+        selected.unshift({ key: `${message.id}:${index}`, attachment });
       }
     }
-    return { ...input, attachments };
+    // Reserve room for the current request first. If the restored session's history also carries one of its images,
+    // it can take over that copy. Removing copies frees room for history, so a transferred image keeps its place.
+    const missed = images ? this.#threads.accountSessions.gap(thread) : null;
+    const cutoff = provider.protocol === 'acp' ? resumeSourceTurnId ?? null : null;
+    if (missed !== null) {
+      while (selected.some(({ attachment }) => attachment.kind === 'image')) {
+        const carried = switchBackImageParts(journal, turn.threadId, missed, cutoff, provider, selected.map(({ attachment }) => attachment),
+          file => plannedFileReference(this.#core.dataDir, file));
+        const remaining = selected.filter(({ key }) => !carried.has(key));
+        if (remaining.length === selected.length) break;
+        selected = remaining;
+      }
+    }
+    return { ...input, attachments: selected.map(({ attachment }) => attachment) };
+  }
+
+  /**
+   * The messages whose attachments a resume of `turn` carries: what a fresh
+   * session reading the history must send first, ahead of newer images.
+   */
+  requestMessageIds(turn: Turn): Set<string> {
+    return new Set(this.#request(turn, true).attachmentMessages.map(message => message.id));
+  }
+
+  #request(turn: Turn, includeSystemOpening: boolean) {
+    const journal = this.#core.journal;
+    const messages = [...journal.walkTurnMessages(turn.threadId, turn.id, { blobs: false })];
+    const operation = turn.execution?.operation;
+    // A usage limit resume keeps the delegation, routine or event that opened the turn: it is the request.
+    const opening = operation === 'resume' || (includeSystemOpening && (operation === 'delegation' || operation === 'routine' || operation === 'event'))
+      ? messages.find(message => message.role === 'system') : undefined;
+    const requests = messages.filter(message => message.role === 'user');
+    const own = turn.execution?.operation === undefined ? turn.id : undefined;
+    // ACP's: where its stopped input and switch-back images start.
+    const resumeSourceTurnId = turn.status === 'done' ? undefined : turn.execution?.resumeSourceTurnId ?? own;
+    // Any provider's: the user turn whose request the continuation carries, through any number of resumes.
+    const requestTurnId = turn.status === 'done' ? undefined : turn.execution?.resumeSourceTurnId ?? turn.execution?.requestTurnId ?? own;
+    const attachmentMessages = opening ? [opening, ...requests] : requests;
+    // The previous resume may have loaded its attachments from history when it opened a fresh session.
+    if (requestTurnId !== undefined && opening && !opening.parts.some(part => part.type === 'file' || part.type === 'image')) {
+      const original = [...journal.walkTurnMessages(turn.threadId, requestTurnId, { blobs: false })];
+      attachmentMessages.unshift(...original.filter(message => message.role === 'user'));
+    }
+    return { opening, requests, resumeSourceTurnId, requestTurnId, attachmentMessages };
   }
 
   /**
@@ -460,11 +573,16 @@ export class RestartHandoff {
     const turn = this.#core.journal.getTurn(turnId);
     const thread: ThreadSummary | null = this.#core.journal.getThread(threadId);
     if (turn === null || thread === null || thread.archived) return null;
-    if (was === 'running' && this.#core.journal.getSetting(userStopKey(turnId)) === true) return null;
+    // A turn the user stopped goes on in neither mode, whatever a failed clearing left recorded.
+    if (this.#core.journal.stopRequested(turnId)) return null;
     // A background work recovery is one try; its notice waits for the next prompt.
     if (turn.execution?.backgroundRecovery) return null;
     const operation = turn.execution?.operation;
     if (thread.parentThreadId) {
+      // A subagent's quota continuation admitted but still queued goes back in line as it is, not again; a workflow's or council's step stays theirs.
+      // Asked before delegation exists at startup (`Activity`), so its table is read here.
+      if (was === 'queued' && operation === 'resume' && this.admission.quotaOrigin(turn)
+        && this.#core.journal.db.query('SELECT 1 FROM delegated_agents WHERE thread_id = ?').get(threadId) !== null) return 'resume';
       if (operation !== undefined) return null;
       if (was === 'running') return 'composer';
       return admittedComposerTurn(this.#core, threadId, turnId) ? 'resume' : null;

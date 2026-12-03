@@ -138,7 +138,7 @@ test('a finished feature is on in every build and experiments have their switche
   expect(backdrop().checked).toBe(true);
   expect(backdrop().closest('label')?.textContent).toContain(strings.experiments['draft-backdrop'].title);
   // The rich presence's switch, on, has its preview under it, fetched on demand: idle with no agent at work.
-  await vi.waitFor(() => expect(document.querySelector('[data-testid=presence-details]')?.textContent).toBe(strings.presence.idle));
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=presence-details]')?.textContent).toBe('Idle'));
   // A Nightly's card says so, under the name its window title uses, with the night icon, as the core sends it.
   expect(document.querySelector('[data-testid=presence-name]')?.textContent).toBe(strings.app.nightlyName);
   expect(document.querySelector('[data-testid=presence-logo]')?.getAttribute('src')).toBe('./icons/icon-nightly.svg');

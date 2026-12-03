@@ -3,7 +3,6 @@ import type {
   Account,
   AgentCommand,
   AgentTotals,
-  Attachment,
   Message,
   MessageId,
   MessagePart,
@@ -15,7 +14,6 @@ import type {
   Turn,
   TurnId,
 } from '@boite/contracts';
-import { activityPrompt } from '../activity-prompt.ts';
 import { agentEnvOf } from '../agent.ts';
 import { agentGuide, SHORT_ANSWERS } from '../agent-guide.ts';
 import { nativeSkillFiles } from '../brain.ts';
@@ -35,7 +33,8 @@ import { noteStderr } from '../drivers/stderr-tail.ts';
 import { watchProviderProcess } from './provider-process-log.ts';
 import type { ThreadStore } from '../threads.ts';
 import { BACKGROUND_COMPACT, compactionTail } from './background-compact.ts';
-import { nativeCommandPrompt, systemOperation } from './operations.ts';
+import { nativeCommandPrompt } from './operations.ts';
+import { lastUserInput } from './inputs.ts';
 import { stoppedInput } from './stopped-input.ts';
 import { brainContextFor, forgetBrainContext } from './brain-context.ts';
 import { coordinationGuideFor, forgetCoordinationGuide } from './coordination-context.ts';
@@ -203,22 +202,37 @@ export class TurnContexts {
     };
   }
 
-  makeContext(
+  makeContext(...args: Parameters<TurnContexts['prepareContext']>): TurnContext | Promise<TurnContext> {
+    const context = this.prepareContext(...args);
+    return context.ready ? context.ready.then(() => context.build()) : context.build();
+  }
+
+  /**
+   * `makeContext` in two steps. `ready`, when set, prepares the history's
+   * images: until `build`, nothing is taken (held input, letters, memory),
+   * marked carried or recorded on the turn, and no upload is classified.
+   * `build`, synchronous, does all of that and returns the context: a quota
+   * resume calls it once committed running, in the stack that starts its
+   * driver (`TurnAttempts.run`).
+   */
+  prepareContext(
     thread: ThreadSummary,
     provider: ProviderDescriptor,
-    account: Account,
+    preparedAccount: Account,
     turn: Turn,
     carried: CarriedInput = {},
     resume?: TurnContinuation,
     signal?: AbortSignal,
     { deferInterruptedInput = true, interrupted }: { deferInterruptedInput?: boolean; interrupted?: { received?: TurnId } } = {},
-  ): TurnContext | Promise<TurnContext> {
+  ): { ready: Promise<void> | undefined; build(account?: Account): TurnContext } {
+    // What reading the history would change, held until `build`; run at once after it.
+    let deferred: (() => void)[] | null = [];
+    const effect = (run: () => void): void => { if (deferred) deferred.push(run); else run(); };
     const hostContextMode = thread.contextMode;
     thread = this.#core.sharedAccess.contextThread(thread);
     const threadId = thread.id;
     const protectedExecution = this.#core.sharedAccess.execution.context(threadId);
     const backgroundOwner = { providerId: provider.id, sessionGeneration: thread.sessionGeneration ?? 0, parentTurnId: turn.id };
-    const env = this.#core.accounts.accountEnv(account, provider, thread);
     // When each tool card first showed up and when it stopped running, by slot.
     const toolTimes = new Map<string, { startedAt: number; finishedAt: number | null }>();
     const partProgress = new Map<string, { phase: import('@boite/contracts').ThreadProgress['phase']; detail: string | null }>();
@@ -438,7 +452,7 @@ export class TurnContexts {
     // No closure of this context may reach `input` or `prepared`: they share one
     // scope, and a driver keeps the callbacks of its session between turns.
     const resumePrompt = resume?.prompt;
-    const input = resumePrompt !== undefined ? { prompt: resumePrompt, attachments: [] } : this.#lastUserInput(threadId, turn.id);
+    const input = resumePrompt !== undefined ? { prompt: resumePrompt, attachments: [] } : lastUserInput(this.#core, threadId, turn.id);
     const kind = turn.execution?.operation;
     // A resume's attachments were copied from the interrupted turn. A fresh
     // session gets them from that history, including after a failed native load.
@@ -448,7 +462,10 @@ export class TurnContexts {
       const last = this.#core.journal.db.query('SELECT rowid FROM messages WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1').get(threadId) as { rowid: number } | null;
       resume.before = (last?.rowid ?? 0) + 1;
     }
-    const carry = carrier(this.#core, this.#files, threadId, resume?.before ?? turn.id, carryInput, provider, turn);
+    // The request a resume carries, its own (`resume`) or the stopped turn's: a fresh session reads its images from history first.
+    const source = resumePrompt !== undefined ? turn : kind === 'resume' ? this.#core.journal.statedTurn(threadId, turn.id) : null;
+    const requestIds = source === null ? new Set<string>() : this.#threads.handoff.requestMessageIds(source);
+    const carry = carrier(this.#core, this.#files, threadId, resume?.before ?? turn.id, carryInput, provider, turn, requestIds, effect);
     const fresh = thread.sessionId === null && ((thread.sessionGeneration ?? 0) > 0 || kind === 'resume' || resumePrompt !== undefined);
     // A session resumed by a switch back to its account: what it missed goes with its first prompt (`threads/account-sessions.ts`).
     // A resume carries it too, since the cut turn may have stopped before the session saved its prompt, but not a restart inside the turn that carried it.
@@ -460,7 +477,7 @@ export class TurnContexts {
     } : input;
     let continued = request;
     const fileReference = (part: Extract<MessagePart, { type: 'file' }>, place: PartPlace): string => {
-      this.#core.sharedAccess.uploads(threadId, [part]);
+      effect(() => this.#core.sharedAccess.uploads(threadId, [part]));
       return this.#files.of(threadId, part, place);
     };
     const tail = !fresh && resumePrompt === undefined && thread.sessionId !== null && kind !== 'compact' && kind !== 'keepalive'
@@ -489,16 +506,21 @@ export class TurnContexts {
     // the turns since then go with the next prompt the agent reads as such.
     if (tail !== null) {
       continued = tailInput(this.#core.journal, threadId, { turnId: tail.after, afterPart: tail.afterPart ?? null }, turn.id, continued, provider, fileReference);
-      this.#threads.backgroundCompact.carried(threadId, turn.id);
+      effect(() => this.#threads.backgroundCompact.carried(threadId, turn.id));
     }
     if (missed !== null) {
       continued = switchBackInput(this.#core.journal, threadId, missed, resumeSource ?? turn.id, continued, provider, fileReference);
-      this.#threads.accountSessions.carried(threadId, turn.id);
-      recordHandover(this.#core, turn, 'resumed', continued.carried ?? { full: 0, cut: 0, omitted: 0, chars: 0 });
+      const handover = continued.carried ?? { full: 0, cut: 0, omitted: 0, chars: 0 };
+      effect(() => {
+        this.#threads.accountSessions.carried(threadId, turn.id);
+        recordHandover(this.#core, turn, 'resumed', handover);
+      });
     }
-    this.#core.sharedAccess.uploads(threadId, continued.attachments);
-    const build = (history: HistoryInput): TurnContext => {
+    const uploads = continued.attachments;
+    effect(() => this.#core.sharedAccess.uploads(threadId, uploads));
+    const build = (history: HistoryInput, account: Account): TurnContext => {
       signal?.throwIfAborted();
+      const env = this.#core.accounts.accountEnv(account, provider, thread);
       const prepared = prepareAttachments(this.#core.dataDir, history, provider);
       const operation = turn.execution?.operation;
       // A compaction or a cache keepalive goes to the agent as its command alone: nothing taken rides on it.
@@ -701,9 +723,20 @@ export class TurnContexts {
         },
       };
     };
-    return continued.historicalImages?.length
-      ? prepareHistoryImages(this.#core.dataDir, continued).then(build)
-      : build(continued);
+    let history = continued;
+    const ready = continued.historicalImages?.length
+      ? prepareHistoryImages(this.#core.dataDir, continued).then(images => { history = images; })
+      : undefined;
+    return {
+      ready,
+      build: (account = preparedAccount) => {
+        signal?.throwIfAborted();
+        const held = deferred ?? [];
+        deferred = null;
+        for (const run of held) run();
+        return build(history, account);
+      },
+    };
   }
 
   /** The thread's MCP servers through the core, unless `BOITE_LAZY_MCP=0` turned that off. */
@@ -785,35 +818,6 @@ export class TurnContexts {
     } finally { statement.finalize(); }
   }
 
-  /** The user message of the turn, read back from the journal: the text and the images it carried. */
-  #lastUserInput(threadId: ThreadId, turnId: TurnId): { prompt: string; attachments: Attachment[]; moved?: true; sentFrom?: { from: SentFrom; messageId: MessageId } } {
-    const execution = this.#core.journal.getTurn(turnId)?.execution;
-    const message = systemOperation(execution?.operation) || execution?.automatic
-      ? Array.from(this.#core.journal.walkTurnMessages(threadId, turnId)).find(m => m.role === 'system') ?? null
-      : this.#core.journal.lastUserMessage(threadId, turnId);
-    if (message !== null) {
-      const attachments: Attachment[] = [];
-      for (const part of message.parts) {
-        if (part.type === 'file') attachments.push({ kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name });
-        if (part.type === 'image') {
-          attachments.push({ kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt });
-        }
-      }
-      // A thread moved since the last message: the note goes first, so the
-      // agent reads where it works before what it is asked.
-      const moved = message.parts.find((part) => part.type === 'text' && part.moved !== undefined);
-      const note = moved?.type === 'text' ? moved.moved?.note ?? '' : '';
-      const sent = message.role === 'user' ? message.parts.find((part) => part.type === 'text' && part.sentFrom !== undefined) : undefined;
-      return {
-        // The user's turn an automatic goal adopted carries the goal's rules, its message left as typed.
-        prompt: note + message.parts.map((part) => part.type === 'text' ? part.activity ? activityPrompt(part.activity.kind, part.text, part.activity.iteration, part.activity.review, part.activity.checklist) : message.role === 'user' && this.#core.activity.autoGoalTurn(turnId) ? activityPrompt('goal', `/goal2 ${part.text}`, 1) : part.text : '').join(''),
-        attachments,
-        ...(note ? { moved: true as const } : {}),
-        ...(sent?.type === 'text' && sent.sentFrom ? { sentFrom: { from: sent.sentFrom, messageId: message.id } } : {}),
-      };
-    }
-    return { prompt: '', attachments: [] };
-  }
 }
 
 type TurnInput = Parameters<typeof continuationInput>[3];
@@ -823,16 +827,18 @@ type TurnInput = Parameters<typeof continuationInput>[3];
  * `makeContext`, so that only the context's `continuation` holds the input,
  * not every callback of the context.
  */
-function carrier(core: Core, files: FileReferences, threadId: ThreadId, upTo: TurnId | number, input: TurnInput, provider: ProviderDescriptor, turn: Turn): () => HistoryInput {
+function carrier(core: Core, files: FileReferences, threadId: ThreadId, upTo: TurnId | number, input: TurnInput, provider: ProviderDescriptor, turn: Turn, request: ReadonlySet<string>, effect: (run: () => void) => void): () => HistoryInput {
   return () => {
     const result = continuationInput(core.journal, threadId, upTo, input, provider, (part, place) => {
-      core.sharedAccess.uploads(threadId, [part]);
+      effect(() => core.sharedAccess.uploads(threadId, [part]));
       return files.of(threadId, part, place);
-    }, turn.id);
-    core.sharedAccess.uploads(threadId, result.attachments);
+    }, turn.id, request);
     const { carried, ...fresh } = result;
-    // Said on the turn's divider when the session is new because the account changed (`threads/switch-notice.ts`).
-    recordHandover(core, turn, 'fresh', carried ?? { full: 0, cut: 0, omitted: 0, chars: 0 });
+    effect(() => {
+      core.sharedAccess.uploads(threadId, result.attachments);
+      // Said on the turn's divider when the session is new because the account changed (`threads/switch-notice.ts`).
+      recordHandover(core, turn, 'fresh', carried ?? { full: 0, cut: 0, omitted: 0, chars: 0 });
+    });
     return fresh;
   };
 }

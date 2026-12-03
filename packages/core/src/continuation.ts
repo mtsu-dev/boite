@@ -1,4 +1,5 @@
 import { ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, decodedBytes, type Attachment, type ImageAttachment, type Message, type MessagePart, type ProviderDescriptor } from '@boite/contracts';
+import { createHash } from 'node:crypto';
 import type { Journal } from './journal.ts';
 import { refused } from './errors.ts';
 
@@ -41,6 +42,15 @@ function historyStart(journal: Journal, threadId: string): { after: number; befo
   return rowid === null
     ? { after: -1, before: message => message.createdAt < start.at }
     : { after: rowid, before: message => message.turnId === start.turnId };
+}
+
+/** Whether a fresh session's history of the thread holds an image, as `continuationInput` counts them, read without the images. */
+export function historyHasImages(journal: Journal, threadId: string): boolean {
+  const start = historyStart(journal, threadId);
+  for (const message of journal.walkMessages(threadId, { after: start.after, blobs: false })) {
+    if (!start.before(message) && message.parts.some(part => part.type === 'image')) return true;
+  }
+  return false;
 }
 
 /**
@@ -200,6 +210,59 @@ function historyMessage(message: Message): Message {
 export interface PartPlace { messageId: string; partIndex: number }
 
 /**
+ * The images a resume's note copied from the request it carries
+ * (`ThreadHandoff.continuation`), told apart from images sent on their own: a
+ * copy is an image of a resume turn's note with the type, name and bytes of an
+ * image the user sent with that request, the turn its execution names
+ * (`requestTurnId`, or ACP's `resumeSourceTurnId`). Each copy stands for one
+ * original, so two images sent alike under two names stay two. Only those
+ * images are read, and each is kept as a digest. Images sent apart stay,
+ * however alike.
+ */
+function resumeCopies<P extends PartPlace & { turnId: string }>(journal: Journal) {
+  const sent = new Map<string, P[]>();
+  const requests = new Map<string, string | null>();
+  const prints = new Map<string, string | null>();
+  /** The originals each note's copies already stand for. */
+  const claimed = new Map<string, Set<P>>();
+  const print = (place: PartPlace): string | null => {
+    const key = `${place.messageId}:${place.partIndex}`;
+    if (!prints.has(key)) {
+      const part = journal.messagePart(place.messageId, place.partIndex)?.part;
+      prints.set(key, part?.type === 'image' ? JSON.stringify([part.mimeType, part.alt ?? null, createHash('sha256').update(part.data).digest('base64')]) : null);
+    }
+    return prints.get(key)!;
+  };
+  return {
+    /** An image the user sent, in history order. */
+    sent(place: P): void {
+      const turn = sent.get(place.turnId);
+      if (turn) turn.push(place);
+      else sent.set(place.turnId, [place]);
+    },
+    /** The image the user sent that this image of `message` copies, if the history holds it. */
+    original(message: Message, partIndex: number): P | undefined {
+      if (message.role !== 'system') return undefined;
+      if (!requests.has(message.turnId)) {
+        const execution = journal.getTurn(message.turnId)?.execution;
+        requests.set(message.turnId, execution?.operation === 'resume' ? execution.resumeSourceTurnId ?? execution.requestTurnId ?? null : null);
+      }
+      const request = requests.get(message.turnId);
+      const originals = request ? sent.get(request) : undefined;
+      if (!originals) return undefined;
+      const copy = print({ messageId: message.id, partIndex });
+      if (copy === null) return undefined;
+      const taken = claimed.get(message.id) ?? new Set<P>();
+      const original = originals.find(place => !taken.has(place) && print(place) === copy);
+      if (original === undefined) return undefined;
+      taken.add(original);
+      claimed.set(message.id, taken);
+      return original;
+    },
+  };
+}
+
+/**
  * Fresh native session, same visible conversation. Historical output is never
  * executed. The history stops before `upTo`, the turn being sent; `null` keeps
  * every message, the work of a turn that goes on after a pause included.
@@ -209,10 +272,10 @@ export interface PartPlace { messageId: string; partIndex: number }
  * first pass reads the stored parts without their large values (`part_blobs`)
  * to count the messages in between, find the move notes and place the
  * historical images; a forward walk then builds the opening and a backward
- * walk the recent end. Only the kept images are read: the newest ones, as
- * many as the current attachments leave of `ATTACHMENTS_PER_TURN` and of
- * `ATTACHMENTS_TOTAL_MAX_BYTES`, so the request stays within what one turn
- * may carry. Tool output goes within its own budget (`TOOL_LIMIT`), with
+ * walk the recent end. Only the kept images are read: those of the messages
+ * in `request` first, then the newest ones, as many as the current attachments
+ * leave of `ATTACHMENTS_PER_TURN` and of `ATTACHMENTS_TOTAL_MAX_BYTES`, so the
+ * request stays within what one turn may carry. Tool output goes within its own budget (`TOOL_LIMIT`), with
  * the command that reads a cut one whole, so the text of the conversation
  * keeps the room. `fileReference` must
  * return a non-empty line: the first pass counts every file part as text.
@@ -225,9 +288,14 @@ export function continuationInput(
   provider: ProviderDescriptor,
   fileReference: (file: Extract<MessagePart, { type: 'file' }>, place: PartPlace) => string = file => `[File: ${file.name ?? 'attachment'}]`,
   currentTurnId?: string,
+  request: ReadonlySet<string> = new Set(),
 ): HistoryInput {
   const keep = ATTACHMENTS_PER_TURN - input.attachments.length;
-  const kept: (PartPlace & { turnId: string })[] = [];
+  type Place = PartPlace & { turnId: string; order: number };
+  const kept: Place[] = [];
+  // The images of `request`, the messages of the request a resume carries: they go first, whatever came after them.
+  const own: Place[] = [];
+  const copies = resumeCopies<Place>(journal);
   let imageCount = 0;
   let moved = input.moved === true;
   let entries = 0;
@@ -240,9 +308,24 @@ export function continuationInput(
     if (message.parts.some((part) => part.type === 'text' && part.moved !== undefined)) moved = true;
     message.parts.forEach((part, partIndex) => {
       if (part.type !== 'image') return;
+      // A resume note's copy of an image the history holds counts for nothing: the original goes, first where the copy would have.
+      const original = copies.original(message, partIndex);
+      if (original !== undefined) {
+        if (request.has(message.id) && !own.includes(original)) {
+          own.push(original);
+          const at = kept.indexOf(original);
+          if (at >= 0) kept.splice(at, 1);
+        }
+        return;
+      }
       imageCount += 1;
-      kept.push({ messageId: message.id, partIndex, turnId: message.turnId });
-      if (kept.length > keep) kept.shift();
+      const place = { messageId: message.id, partIndex, turnId: message.turnId, order: imageCount };
+      if (message.role === 'user') copies.sent(place);
+      if (request.has(message.id)) own.push(place);
+      else {
+        kept.push(place);
+        if (kept.length > keep) kept.shift();
+      }
     });
     if (carried(historyMessage(message))) entries += 1;
   }
@@ -297,18 +380,25 @@ export function continuationInput(
     throw refused(`${provider.name} cannot continue this conversation with its historical images; choose an image-capable model`, { threadId });
   }
   if (first.length === 0 && recent.length === 0) return input;
-  // Newest first within what the current attachments leave of the turn's byte total, then oldest to newest.
-  const images: ImageAttachment[] = [];
-  const historicalImages: ImageAttachment[] = [];
+  // The request's images, then the others newest first, within what the current attachments leave of the turn's
+  // count and byte total, then oldest to newest.
+  const chosen: { order: number; image: ImageAttachment; historical: boolean }[] = [];
   let room = ATTACHMENTS_TOTAL_MAX_BYTES - input.attachments.reduce((sum, attachment) => sum + decodedBytes(attachment.data), 0);
-  for (const { messageId, partIndex, turnId } of kept.toReversed()) {
+  const choose = ({ messageId, partIndex, turnId, order }: Place, stop: boolean): boolean => {
+    if (chosen.length >= keep) return false;
     const part = journal.messagePart(messageId, partIndex)?.part as Extract<MessagePart, { type: 'image' }>;
-    room -= decodedBytes(part.data);
-    if (room < 0) break;
-    const image: ImageAttachment = { kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt };
-    images.unshift(image);
-    if (turnId !== currentTurnId) historicalImages.unshift(image);
-  }
+    const bytes = decodedBytes(part.data);
+    if (bytes > room) return !stop;
+    room -= bytes;
+    chosen.push({ order, image: { kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt }, historical: turnId !== currentTurnId });
+    return true;
+  };
+  own.sort((a, b) => a.order - b.order);
+  for (const place of own.toReversed()) if (!choose(place, false)) break;
+  for (const place of kept.toReversed()) if (!choose(place, true)) break;
+  chosen.sort((a, b) => a.order - b.order);
+  const images = chosen.map(({ image }) => image);
+  const historicalImages = chosen.filter(({ historical }) => historical).map(({ image }) => image);
   const gap = omitted ? `\n${omittedNote(threadId, omitted, 'older messages omitted between the opening and recent exchanges', left)}\n` : '\n';
   const imageNote = imageCount > 0
     ? `\n${images.length} of ${imageCount} historical images follow, oldest to newest, then the current prompt's attachments. Other image placeholders are references only.\n`
@@ -379,13 +469,15 @@ function collectTail(
   { images, stopAtOmission, render = tailEntry, currentTurnId }: {
     images?: { slots: number; room: number }; stopAtOmission?: boolean; render?: typeof tailEntry; currentTurnId?: string;
   } = {},
-): { entries: string[]; omitted: number; cut: number; left: OmittedEntry[]; images: ImageAttachment[]; historicalImages: ImageAttachment[]; imageCount: number } {
+): { entries: string[]; omitted: number; cut: number; left: OmittedEntry[]; images: ImageAttachment[]; historicalImages: ImageAttachment[]; imageCount: number; parts: Set<string> } {
   const end = upTo === null ? undefined : turnStart(journal, threadId, upTo);
   const pointer = toolPointer(threadId);
   const entries: string[] = [];
   const left: OmittedEntry[] = [];
   const kept: ImageAttachment[] = [];
   const historicalImages: ImageAttachment[] = [];
+  /** `<message id>:<part index>` of each image kept. */
+  const parts = new Set<string>();
   let size = 0, omitted = 0, cut = 0, imageCount = 0, full = images === undefined;
   let room = images?.room ?? 0;
   const mark: CutMark = { cut: false };
@@ -413,10 +505,11 @@ function collectTail(
       if (kept.length >= images!.slots || room < 0) { full = true; continue; }
       const image: ImageAttachment = { kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt };
       kept.unshift(image);
+      parts.add(`${message.id}:${index}`);
       if (message.turnId !== currentTurnId) historicalImages.unshift(image);
     }
   }
-  return { entries: entries.reverse(), omitted, cut, left, images: kept, historicalImages, imageCount };
+  return { entries: entries.reverse(), omitted, cut, left, images: kept, historicalImages, imageCount, parts };
 }
 
 function tailImageBudget(provider: ProviderDescriptor, attachments: Attachment[] = []) {
@@ -475,6 +568,36 @@ export function switchGapFits(
   fileReference: (file: Extract<MessagePart, { type: 'file' }>, place: PartPlace) => string,
 ): boolean {
   return anchored(journal, threadId, anchor) && collectTail(journal, threadId, anchor, null, fileReference, { stopAtOmission: true }).omitted === 0;
+}
+
+/**
+ * The images `switchBackInput` sends with the exchanges after `after`, up to
+ * the turn `upTo` (null: the next one), within what `attachments` leave of one
+ * turn, as `<message id>:<part index>`: one of them needs no copy of its own in
+ * the request.
+ */
+export function switchBackImageParts(
+  journal: Journal, threadId: string, after: TailAnchor, upTo: string | null, provider: ProviderDescriptor, attachments: Attachment[],
+  fileReference: (file: Extract<MessagePart, { type: 'file' }>, place: PartPlace) => string,
+): Set<string> {
+  if (!anchored(journal, threadId, after)) return new Set();
+  const tail = collectTail(journal, threadId, after, upTo, fileReference, { images: tailImageBudget(provider, attachments) });
+  return tail.entries.length === 0 ? new Set() : tail.parts;
+}
+
+/**
+ * The images of the exchanges `switchBackInput` would carry after `after`,
+ * read within its bounds before the turn back exists: `count` those the kept
+ * exchanges hold, `carried` those that would travel within what `attachments`
+ * leave of one turn when the provider takes images.
+ */
+export function switchBackImages(
+  journal: Journal, threadId: string, after: TailAnchor, provider: ProviderDescriptor, attachments: Attachment[],
+  fileReference: (file: Extract<MessagePart, { type: 'file' }>, place: PartPlace) => string,
+): { count: number; carried: number } {
+  if (!anchored(journal, threadId, after)) return { count: 0, carried: 0 };
+  const tail = collectTail(journal, threadId, after, null, fileReference, { images: tailImageBudget(provider, attachments) });
+  return tail.entries.length === 0 ? { count: 0, carried: 0 } : { count: tail.imageCount, carried: tail.images.length };
 }
 
 /**

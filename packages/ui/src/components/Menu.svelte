@@ -244,8 +244,10 @@
   .popover:focus { outline: none; }
   .sheet-title { padding: 0 var(--space-4) var(--space-3); color: var(--color-muted-foreground); font-size: var(--text-sm); font-weight: 600; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
   /* One head form for every overlay: the section's (above), the ContextMenu's and the palette's groups. */
-  .heading { padding: var(--space-2) var(--overlay-row-pad) var(--space-1); color: var(--color-subtle); font-size: var(--text-xs); font-weight: 600; }
-  .popover.switches { width: min(300px, calc(100vw - 24px)); padding: var(--space-2); }
+  /* `.ui-label` pulls its box in by half a line on each side: here that let the first row's ring cover the words. */
+  .heading { margin-block: 0; padding: var(--space-1) var(--overlay-row-pad) var(--space-2); color: var(--color-subtle); font-size: var(--text-xs); font-weight: 600; }
+  /* Wide enough that each switch's name holds one line. */
+  .popover.switches { width: min(320px, calc(100vw - 24px)); padding: var(--space-2); }
   .menu {
     position: relative;
     display: inline-flex;

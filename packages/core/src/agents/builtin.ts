@@ -182,7 +182,7 @@ export class BuiltinBots {
     // Alone, a machine's built-in bot is its only one: reset, never put away.
     if (agent.builtin !== 'contacts' || agent.status === 'archived' || this.#core.group.roster === null) throw refused(builtinSettingRefusal(agent, 'status', 'archived') ?? `agents.profile.save: ${agent.name} is no live built-in mochi`, { field: 'status', expected: ['active', 'paused'] });
     // The write runs inside the bot's home's checks, so nothing changes between the last one and the save.
-    return this.#core.contacts.groupLink.retireBot(agent, auto, () => this.#store.saveProfile(params, undefined, true));
+    return this.#core.contacts.groupLink.retireBot(agent, auto, () => this.#store.saveProfile(params, undefined, { retire: true }));
   }
 
   /**

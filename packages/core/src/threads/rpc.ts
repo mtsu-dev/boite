@@ -19,6 +19,7 @@ import { archiveForPlugin } from './plugin-archive.ts';
 import { pluginActor, recordCreator } from '../plugins/actor.ts';
 import { trustLetters } from '../contacts/letter-scopes.ts';
 import { searchJournalMessages } from '../journal-reads.ts';
+import { stopTarget } from '../delegation/composer-results.ts';
 import type { Connection } from '../router.ts';
 
 /**
@@ -255,7 +256,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
       await discover(provider.id, account.id, model, effort, speed);
     }
     // Discovery can yield to another client's selection; never overwrite that choice with stale metadata.
-    return core.threads.update({ ...params, expectedSelectionVersion: params.expectedSelectionVersion ?? version });
+    return core.threads.update({ ...params, expectedSelectionVersion: params.expectedSelectionVersion ?? version }, true);
   });
   core.router.register('threads.retitle', (params) => core.threads.retitle(params.threadId));
   core.router.register('threads.archive', async (params, { connection }) => {
@@ -302,7 +303,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     if (params.threadId !== null) core.threads.autoCompact.shown(params.threadId);
     return { ok: true } as const;
   });
-  core.router.register('turns.start', async (params, ctx) => {
+  core.router.register('turns.start', (params, ctx) => core.threads.resumes.starting(params.threadId, async () => {
     await requireCwd(core, params.threadId);
     const attachments = await core.attachmentUploads.resolve(ctx.connection.id, params.attachments ?? [], params.attachmentIds);
     // A subagent put away as done takes a new prompt, as it takes a letter from its parent.
@@ -311,11 +312,11 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     const autoGoal = startsAutoGoal(params.prompt, core.settings.get()) ? params.prompt : undefined;
     const start = () => core.threads.startTurn(params.threadId, { prompt: params.prompt, attachments, previews: params.previewReferences ?? [] }, { kind: 'user', requestId: params.clientRequestId, sentFrom: promptOrigin(ctx.connection, preferences), plugin: pluginActor(core, ctx.connection.identity) }, { expectedSelectionVersion: params.expectedSelectionVersion, autoGoal });
     return core.delegation.retirements.revivable(thread) ? core.delegation.retirements.revive(thread, start) : start();
-  });
+  }));
   core.router.register('turns.stop', async (params, ctx) => {
     if (params.expectedTurnId !== undefined) {
       core.threads.require(params.threadId);
-      if (core.scheduler.stopTarget(params.threadId) !== params.expectedTurnId) return { stopped: false };
+      if (stopTarget(core, params.threadId) !== params.expectedTurnId) return { stopped: false };
     }
     const by = ctx.connection.identity.principal === 'agent' ? `agent of ${ctx.connection.identity.threadId}` : `${ctx.connection.identity.principal} from ${ctx.connection.sentFrom?.client ?? 'a client'}`;
     core.activity.pauseAll(params.threadId);

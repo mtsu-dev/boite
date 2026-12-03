@@ -9,6 +9,8 @@ export interface TurnInput {
   display?: string;
   /** The original user turn whose request a continuation already carries. */
   resumeSourceTurnId?: TurnId;
+  /** The user turn whose request, and attachments, a continuation carries (`TurnExecution.requestTurnId`). */
+  requestTurnId?: TurnId;
 }
 
 /**
@@ -48,6 +50,17 @@ export interface StartTurnOptions {
   persistAdmission?: () => (() => void);
   /** The agent selection the input was queued with, which the turn keeps. */
   choice?: ComposerChoice;
+  /**
+   * The model this turn runs, the thread's selection kept: the one Codex's
+   * configuration named when a resume's quota check read it for its own model.
+   */
+  model?: string;
+  /** A restart's continuation of a usage limit resume (`TurnExecution.quotaResume`); a usage limit resume is one by its origin. */
+  quotaResume?: true;
+  /** A usage limit resume admitted on its provider's reset, on the selection that hit it (`TurnExecution.quotaBasis`). */
+  quotaBasis?: 'reset';
+  /** The route it was admitted for (`TurnExecution.quotaRoute`). */
+  quotaRoute?: string;
   /** The prompt as typed, when it may start an automatic goal (`docs/internals/goals.md`). */
   autoGoal?: string;
 }

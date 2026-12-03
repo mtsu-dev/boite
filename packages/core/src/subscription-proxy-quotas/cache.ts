@@ -98,6 +98,9 @@ export class GatewayQuotas {
     return this.last;
   }
 
+  /** Changes with the gateway configuration or key, without exposing either. */
+  generation(): number { return this.epoch; }
+
   async read(refresh = false): Promise<SubscriptionProxyQuotas> {
     const proxy = this.proxy();
     if (!proxy || proxy.kind !== 'douane') return this.state();

@@ -3,7 +3,6 @@ import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnHandle, TurnResult } from '../src/drivers/types.ts';
 import { newId } from '../src/ids.ts';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
-import { userStopKey } from '../src/threads/turn-settlement.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 let h: TestCore;
@@ -44,7 +43,7 @@ async function open(steps: (Step | null | undefined)[] = []) {
 
 test('a Stop that lands after the agent answered keeps the notice for the next prompt', async () => {
   const t = await open([undefined, (ctx, done) => {
-    h.core.journal.setSetting(userStopKey(ctx.turn.id), true);
+    h.core.journal.requestStop(ctx.turn.id);
     done.resolve({ status: 'done', sessionId: 'native-1', usage: null });
   }]);
   expect((await t.run('first')).status).toBe('done');
@@ -258,14 +257,13 @@ test('Stop suppresses the active process exit, and draining suppresses all loss 
   await t.client.call('turns.start', { threadId: t.threadId, prompt: 'long work' });
   await waitFor(() => t.prompts.length === 2);
   const running = h.core.journal.lastTurn(t.threadId)!;
-  h.core.journal.setSetting(userStopKey(running.id), true);
+  h.core.journal.requestStop(running.id);
   t.contexts[1]!.backgroundLost?.(['work stopped with the active CLI']);
   expect(t.owed()).toBe(false);
   // The earlier process already exited and is finishing its report while the next prompt waits.
   t.contexts[0]!.backgroundLost?.(['work lost before Stop']);
   const notice = h.core.threads.backgroundLosses.notice(t.threadId, running.id, false);
   expect(notice?.text).toContain('work lost before Stop');
-  h.core.journal.deleteSetting(userStopKey(running.id));
   void h.core.drain(1000);
   t.lose();
   expect(h.core.threads.backgroundLosses.notice(t.threadId, running.id, false)).toEqual(notice);

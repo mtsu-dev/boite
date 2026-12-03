@@ -7,7 +7,6 @@ import type { BackgroundOwner } from './background-history.ts';
 import { newId } from '../ids.ts';
 import { promptContent, turnInputFingerprint } from './inputs.ts';
 import { nativeCommandPrompt } from './operations.ts';
-import { userStopKey } from './turn-settlement.ts';
 
 const KEY = 'background-loss:';
 const HOLD_KEY = 'background-loss-hold:';
@@ -59,7 +58,7 @@ export class BackgroundLosses {
     const turn = core.journal.lastTurn(threadId, true);
     if (!turn) return;
     // A Stop of the turn using this process ends it on purpose. A new turn can be stopped while an earlier process drains.
-    if (owner.parentTurnId !== null && core.journal.getSetting(userStopKey(owner.parentTurnId)) === true) return;
+    if (owner.parentTurnId !== null && core.journal.stopRequested(owner.parentTurnId)) return;
     // The driver leaves out the wakes Boite keeps itself (`ScheduledWakes`).
     const names = [...work, ...crons.map(cron => `scheduled job: ${cron.prompt}`)]
       .map(name => shortName(core.secrets.mask(threadId, name).replace(/\s+/g, ' ').trim()))
@@ -77,7 +76,7 @@ export class BackgroundLosses {
     if (this.#wakes.has(threadId) || core.journal.getSetting(HOLD_KEY + threadId) === true || this.#recoveredSince(threadId)) return;
     // A stopped latest turn holds the thread for its user, coordination off included: an earlier process can report
     // after that turn settled, and the line waits for the next prompt.
-    if (turn.status === 'stopped' || core.journal.getSetting(userStopKey(turn.id)) === true) return;
+    if (turn.status === 'stopped' || core.journal.stopRequested(turn.id)) return;
     // A delegated agent's recovery would submit a result to its parent: its next prompt carries the line.
     if (thread.parentThreadId || core.delegation.remote.parentOf(threadId) !== undefined) return;
     const wasBusy = threads.isBusy(threadId);
@@ -134,7 +133,7 @@ export class BackgroundLosses {
 
   notice(threadId: ThreadId, turnId: TurnId, regular: boolean): BackgroundLossNotice | undefined {
     const { bus, journal } = this.core;
-    if (regular && journal.getSetting(userStopKey(turnId)) !== true && journal.getSetting(HOLD_KEY + threadId) === true) {
+    if (regular && !journal.stopRequested(turnId) && journal.getSetting(HOLD_KEY + threadId) === true) {
       journal.deleteSetting(HOLD_KEY + threadId);
     }
     const pending = this.#pending(threadId);

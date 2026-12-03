@@ -10,17 +10,7 @@ import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import type { LiveTurnSettings, ProbeContext, QuestionAsk, SessionContext, TurnContext } from '../types.ts';
 import { noteOpening, preparedModels } from './models.ts';
 import { afterProcessExit, afterReport, type ExitReport, exitSentence, exitWithin, settleWithin } from '../exit.ts';
-import {
-  answerTextOf,
-  imageInputsOf,
-  modelOf,
-  optionsOf,
-  planTasksOf,
-  questionTextOf,
-  servedOf,
-  textOf,
-  toolViewOf,
-} from './mapping.ts';
+import { answerTextOf, imageInputsOf, modelOf, optionsOf, planTasksOf, questionTextOf, servedOf, textOf, toolViewOf } from './mapping.ts';
 import type { CodexHookRun, CodexHooksListed, CodexItem, CodexQuestion, CodexThreadOpened, CodexTurnRecord, Timer } from './protocol.ts';
 import {
   CLIENT_NAME,
@@ -282,7 +272,7 @@ export class CodexSession {
       return;
     }
     this.#current = turn;
-    turn.spentWindowResetsAt = this.#spentWindows.latest();
+    turn.spentWindowResetsAt = this.#spentReset(turn);
     this.#contextSink = turn.ctx.context;
     const ctx = turn.ctx;
     try {
@@ -306,7 +296,7 @@ export class CodexSession {
         if (turn.isStopped) this.#interrupt(turn);
         // A server that answers with a turn already finished settles it here;
         // the one that answers `inProgress` settles on `turn/completed`.
-        turn.spentWindowResetsAt = this.#spentWindows.latest();
+        turn.spentWindowResetsAt = this.#spentReset(turn);
         turn.finish(started.turn);
       }
     } catch (error) {
@@ -316,7 +306,7 @@ export class CodexSession {
       if (turn.isStopped) turn.endStopped();
       else {
         if (code === undefined) {
-          turn.spentWindowResetsAt = this.#spentWindows.latest();
+          turn.spentWindowResetsAt = this.#spentReset(turn);
           turn.noteRefusal(turn.lastErrorInfo, messageOf(error));
         }
         turn.fail(code === undefined ? messageOf(error) : this.#exitSentence(code), code === undefined ? logMessageOf(error) : this.#exitSentence(code, true));
@@ -334,6 +324,12 @@ export class CodexSession {
     // retention option, so the default for the model applies.
     if (this.#served.provider === 'openai') turn.cacheLife = openAiCacheLife(modelOf(ctx) ?? this.#served.model);
     this.#endTurn(turn, false);
+  }
+
+  /** The reset of the spent window that blocks the turn: that of the bucket of the model it runs, every bucket's when that model is unknown. */
+  #spentReset(turn: CodexTurn): number | null {
+    turn.servedModel = modelOf(turn.ctx) ?? this.#served.model;
+    return this.#spentWindows.latest(Date.now(), turn.servedModel);
   }
 
   #endTurn(turn: CodexTurn, drop: boolean): void {
@@ -581,7 +577,7 @@ export class CodexSession {
     if (method === 'hook/completed') return this.#onHook(params['run'] as CodexHookRun | undefined);
     if (method === 'skills/changed') return this.skills.changed(this.#opener);
     if (method === 'account/rateLimits/updated') {
-      if (this.#spentWindows.note(params['rateLimits']) && this.#current !== null) this.#current.spentWindowResetsAt = this.#spentWindows.latest();
+      if (this.#spentWindows.note(params['rateLimits']) && this.#current !== null) this.#current.spentWindowResetsAt = this.#spentReset(this.#current);
       this.#rateLimits.updated(params);
       return;
     }
@@ -607,7 +603,7 @@ export class CodexSession {
       case 'turn/completed': {
         const record = params['turn'] as CodexTurnRecord | undefined;
         if (record !== undefined) {
-          turn.spentWindowResetsAt = this.#spentWindows.latest();
+          turn.spentWindowResetsAt = this.#spentReset(turn);
           turn.finish(record);
         }
         break;

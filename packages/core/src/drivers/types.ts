@@ -478,7 +478,13 @@ export interface TurnResult {
   cwdGone?: true;
 }
 
-export type TurnRefusal = { kind: 'capacity' } | { kind: 'usage-limit'; resetsAt: number | null };
+/**
+ * `model` on a usage limit: the model the agent actually served the turn, when
+ * the selection left it to the agent (Codex's own model, whose resumed session
+ * can keep another than its configuration names). Its bucket is the one spent,
+ * and a resume runs it again. A driver that asks for its model leaves it out.
+ */
+export type TurnRefusal = { kind: 'capacity' } | { kind: 'usage-limit'; resetsAt: number | null; model?: string };
 
 export type PromptCacheLife = Pick<import('@boite/contracts').PromptCache, 'ttlSeconds' | 'maxSeconds' | 'source'>;
 

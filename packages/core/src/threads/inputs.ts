@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { attachmentError } from '@boite/contracts';
-import type { Attachment, Message, ModelInfo, PreviewReference, Project, ProviderDescriptor, ThreadId, ThreadRewind, Turn } from '@boite/contracts';
+import type { Attachment, Message, ModelInfo, PreviewReference, Project, ProviderDescriptor, MessageId, SentFrom, ThreadId, ThreadRewind, Turn, TurnId } from '@boite/contracts';
 import { messageOf, refused } from '../errors.ts';
 import type { Journal } from '../journal.ts';
+import type { Core } from '../core.ts';
+import { activityPrompt } from '../activity-prompt.ts';
+import { systemOperation } from './operations.ts';
 
 export function turnInputFingerprint(prompt: string, attachments: Attachment[], previewReferences: PreviewReference[]): string {
   return createHash('sha256').update(JSON.stringify([prompt, attachments.map(a => [a.kind, a.mimeType, a.data, a.name]), ...(previewReferences.length ? [previewReferences] : [])])).digest('hex');
@@ -142,4 +145,34 @@ export function checkAttachments(attachments: Attachment[], provider: ProviderDe
   const model = readModel && attachments.some(attachment => attachment?.kind === 'image') ? readModel() : undefined;
   const error = attachmentError(attachments, provider, model);
   if (error) throw refused(error.message, error.data);
+}
+
+/** The user message of the turn, read back from the journal: the text and the images it carried. */
+export function lastUserInput(core: Core, threadId: ThreadId, turnId: TurnId): { prompt: string; attachments: Attachment[]; moved?: true; sentFrom?: { from: SentFrom; messageId: MessageId } } {
+  const execution = core.journal.getTurn(turnId)?.execution;
+  const message = systemOperation(execution?.operation) || execution?.automatic
+    ? Array.from(core.journal.walkTurnMessages(threadId, turnId)).find(m => m.role === 'system') ?? null
+    : core.journal.lastUserMessage(threadId, turnId);
+  if (message !== null) {
+    const attachments: Attachment[] = [];
+    for (const part of message.parts) {
+      if (part.type === 'file') attachments.push({ kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name });
+      if (part.type === 'image') {
+        attachments.push({ kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt });
+      }
+    }
+    // A thread moved since the last message: the note goes first, so the
+    // agent reads where it works before what it is asked.
+    const moved = message.parts.find((part) => part.type === 'text' && part.moved !== undefined);
+    const note = moved?.type === 'text' ? moved.moved?.note ?? '' : '';
+    const sent = message.role === 'user' ? message.parts.find((part) => part.type === 'text' && part.sentFrom !== undefined) : undefined;
+    return {
+      // The user's turn an automatic goal adopted carries the goal's rules, its message left as typed.
+      prompt: note + message.parts.map((part) => part.type === 'text' ? part.activity ? activityPrompt(part.activity.kind, part.text, part.activity.iteration, part.activity.review, part.activity.checklist) : message.role === 'user' && core.activity.autoGoalTurn(turnId) ? activityPrompt('goal', `/goal2 ${part.text}`, 1) : part.text : '').join(''),
+      attachments,
+      ...(note ? { moved: true as const } : {}),
+      ...(sent?.type === 'text' && sent.sentFrom ? { sentFrom: { from: sent.sentFrom, messageId: message.id } } : {}),
+    };
+  }
+  return { prompt: '', attachments: [] };
 }

@@ -2,7 +2,7 @@
 
 The `discord-presence` experiment, tagged `nightly`, shows "Playing Boite"
 in the profile of the chat apps open on the computer that runs the desktop
-app. The app builds the words, in its language, and the core sends them over
+app. The app builds the words, always in English, and the core sends them over
 Discord's local IPC protocol to every chat app listening there. User guide:
 [experiments](../experiments.md#discord-rich-presence).
 
@@ -138,6 +138,11 @@ list arrives. No model, account or thread title is ever shown:
 | None | Idle | the day's tokens |
 | Names hidden | `2 agents - 3 sub agents` | `4.2M tokens burned today` |
 | Names shown | `2 agents - 3 sub agents on boite +1` | `4.2M tokens burned today` |
+
+The words are fixed English (`WORDS` in `activity.ts`) and the token count
+uses English compact notation (`4.2M`), whatever language the app speaks:
+every friend reads the profile, each in their own language. Only the
+Settings around the preview card are translated.
 
 A count of one is singular and a count of zero is left out (`3 sub agents`).
 The project named is the one whose thread changed last. Lines over 128

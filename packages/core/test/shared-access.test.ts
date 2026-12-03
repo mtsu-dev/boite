@@ -227,7 +227,17 @@ test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TES
       const claimed = await b.client.call('sharedBoard.apply', {...scope, command: {kind: 'claim', cardId: 'native', requestId: 'claim', expectedRevision: added.card!.revision, worker: {project: b.ref, threadId: b.threadId, address: {coreId: b.coreId, threadId: b.threadId}}}});
       await b.client.call('sharedBoard.start', {...scope, cardId: 'native', claimId: claimed.card!.assignment!.claimId});
     }
-    await waitFor(() => readFileSync(join(b.path, 'answer.txt'), 'utf8').trim() === '42', 30000).catch(error => {throw new Error(`Native scope did not publish edits: ${JSON.stringify(b.h.core.journal.lastTurn(b.threadId))}`, {cause: error});});
+    await waitFor(() => readFileSync(join(b.path, 'answer.txt'), 'utf8').trim() === '42', 30000).catch(error => {
+      const {journal} = b.h.core;
+      const turn = journal.lastTurn(b.threadId);
+      const toolResults = turn ? Array.from(journal.walkTurnMessages(b.threadId, turn.id))
+        .flatMap(message => message.parts)
+        .filter(part => part.type === 'tool')
+        .map(({name, status, exitCode, output}) => ({name, status, exitCode, output: output?.slice(0, 1000)})) : [];
+      const requestedTools = api.requests.map(request => ((request as {tools?: {name?: string; type?: string}[]}).tools ?? [])
+        .map(tool => tool.name ?? tool.type));
+      throw new Error(`Native scope did not publish edits: ${JSON.stringify({turn, requestedTools, toolResults})}`, {cause: error});
+    });
     await waitFor(() => b.h.core.threads.require(b.threadId).status === 'idle');
     if (route === 'board') b.h.core.activity.control({threadId: b.threadId, kind: 'goal', action: 'pause'});
     const execution = b.h.core.sharedAccess.execution.context(b.threadId)!;

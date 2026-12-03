@@ -9,6 +9,10 @@
 export const CARRY_ON = 'Continue the current task from where it stopped. Verify interrupted work and give your final answer if finished.';
 
 export const RESUME_TEXT = {
+  limitSwitch: {
+    prompt: `A usage limit interrupted the previous turn. The user changed the agent selection. ${CARRY_ON}`,
+    label: 'Resumed after switching away from a usage limit',
+  },
   /** A spent subscription window reset (`threads/limit-resume.ts`). */
   limit: {
     prompt: 'The subscription limit reset. Continue the current task from where it stopped.',

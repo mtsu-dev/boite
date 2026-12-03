@@ -1,3 +1,4 @@
+import { codexSpark } from '@boite/contracts';
 import type { CodexTurnError } from './protocol.ts';
 import type { CodexTurn } from './turn.ts';
 import type { TurnRefusal } from '../types.ts';
@@ -31,14 +32,14 @@ export function turnError(turn: CodexTurn, params: Record<string, unknown>): voi
  * the sentences are the ones the agent writes for those codes, for a failure
  * that reached the turn without its code.
  */
-export function codexRefusal(info: unknown, message: string | undefined, resetsAt: number | null): TurnRefusal | undefined {
+export function codexRefusal(info: unknown, message: string | undefined, resetsAt: number | null, model: string | null = null): TurnRefusal | undefined {
   const code = errorCodeOf(info);
   if (code === 'serverOverloaded' || /\bSelected model is at capacity\b/i.test(message ?? '')) return { kind: 'capacity' };
   const isLimit = code === 'usageLimitExceeded'
     || code === 'usage_limit_exceeded'
     || /\bYou(?:'ve|\u2019ve|\s+have)\s+hit\s+your\s+usage\s+limit\b/i.test(message ?? '')
     || isGatewayUsageLimitText(message, httpStatusOf(info));
-  if (isLimit) return { kind: 'usage-limit', resetsAt: resetsAt ?? parseUsageLimitReset(message) };
+  if (isLimit) return { kind: 'usage-limit', resetsAt: resetsAt ?? parseUsageLimitReset(message), ...(model === null ? {} : { model }) };
   return undefined;
 }
 
@@ -64,24 +65,35 @@ export function spentWindowReset(snapshot: unknown): number | null {
 /**
  * The account's spent windows across limits, from sparse
  * `account/rateLimits/updated` snapshots: a snapshot names its limit, and one
- * that carries no window changes nothing.
+ * that carries no window changes nothing. Spark's limit, by its id or its
+ * name, is a bucket apart from the general one (`codexSpark`).
  */
 export class SpentWindows {
-  private readonly byLimit = new Map<string, number | null>();
+  private readonly byLimit = new Map<string, { at: number | null; spark: boolean }>();
 
   /** True when the snapshot changed what is known. */
   note(snapshot: unknown): boolean {
     if (snapshot === null || typeof snapshot !== 'object') return false;
     const record = snapshot as Record<string, unknown>;
     if (record['primary'] == null && record['secondary'] == null) return false;
-    this.byLimit.set(typeof record['limitId'] === 'string' ? record['limitId'] : 'codex', spentWindowReset(snapshot));
+    const id = typeof record['limitId'] === 'string' ? record['limitId'] : 'codex';
+    const name = typeof record['limitName'] === 'string' ? record['limitName'] : null;
+    this.byLimit.set(id, { at: spentWindowReset(snapshot), spark: codexSpark(id) || codexSpark(name) });
     return true;
   }
 
-  /** The latest future reset among spent windows: the one that blocks. Null when none is currently spent. */
-  latest(now = Date.now()): number | null {
+  /**
+   * The latest future reset among spent windows: the one that blocks. Null when
+   * none is currently spent. `model`, the one the turn runs, keeps the windows
+   * of its bucket; without it, every bucket's count.
+   */
+  latest(now = Date.now(), model?: string | null): number | null {
+    const spark = model == null ? null : codexSpark(model);
     let latest: number | null = null;
-    for (const at of this.byLimit.values()) if (at !== null && at > now && (latest === null || at > latest)) latest = at;
+    for (const { at, spark: limit } of this.byLimit.values()) {
+      if (spark !== null && limit !== spark) continue;
+      if (at !== null && at > now && (latest === null || at > latest)) latest = at;
+    }
     return latest;
   }
 }
