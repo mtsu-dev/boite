@@ -138,6 +138,11 @@ export function placeLine(caption: string, source: string): string {
   return `![${caption.replace(/[\s[\]]+/g, ' ').trim()}](${/[\s()]/.test(path) ? `<${path}>` : path})`;
 }
 
+/** The `place:` line `boite attach` and `boite view` print. */
+function placeHint(caption: string, source: string): string {
+  return `place: ${placeLine(caption, source)} alone on a line of your answer, right after the paragraph it explains; text between the brackets shows as its caption. Without that line it is drawn under your final text when this turn ends.`;
+}
+
 function absolute(cwd: string, path: string): string {
   return isAbsolute(path) ? path : resolve(cwd, path);
 }
@@ -268,7 +273,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       const source = part?.type === 'file' || part?.type === 'artifact' ? part.source : undefined;
       print([
         `attached: ${rest[0]}`, `message: ${message.id}`,
-        ...(source ? [`place: ${placeLine('', source)} alone on a line of your answer draws it there, under the paragraph it illustrates; text between the brackets shows as its caption. Without that line it is drawn under your final text when this turn ends.`] : []),
+        ...(source ? [placeHint('', source)] : []),
       ], message);
     },
     proof: async () => {
@@ -392,13 +397,12 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       }
       const result = await client.call('artifacts.view', { threadId, path: absolute(io.cwd, want(0, 'an HTML file')), ...(parsed.title === undefined ? {} : { title: parsed.title }) });
       const view = result.message.parts[0]?.type === 'artifact' ? result.message.parts[0].view : undefined;
-      const line = placeLine(view?.title ?? '', view?.source ?? rest[0]!);
       print([
         `view: ${view?.title ?? rest[0]}`,
         result.checked
           ? `checked: loaded without an error, ${view?.height}px tall on a desktop${view?.narrowHeight ? `, ${view.narrowHeight}px on a phone` : ''}`
           : 'checked: no, this machine has no browser to load it in; read the page once more before you answer',
-        `place: ${line} alone on a line of your answer, right after the paragraph it explains. Without that line it is drawn under your final text when this turn ends. Do not announce it or repeat what it shows.`,
+        `${placeHint(view?.title ?? '', view?.source ?? rest[0]!)} Do not announce it or repeat what it shows.`,
         ...result.advice.map(advice => `advice: ${advice}`),
       ], result);
     },

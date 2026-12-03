@@ -65,7 +65,7 @@ test('agent CLI publishes immutable PDF bytes and subscribed clients receive the
     cwd: harness.dataDir, env: { [AGENT_ENV.threadId]: threadId, [AGENT_ENV.coreUrl]: harness.url, [AGENT_ENV.token]: harness.core.agents.tokenFor(threadId) },
     out: text => output += text, err: text => error += text,
   })).toBe(0);
-  expect(output).toContain('place: ![](<report with spaces.pdf>) alone on a line of your answer draws it there');
+  expect(output).toContain('place: ![](<report with spaces.pdf>) alone on a line of your answer, right after the paragraph it explains');
   rmSync(path);
   const history = await client.call('threads.get', { threadId });
   expect(history.messages.find(m => m.id === sent.id)?.parts).toEqual(sent.parts);
