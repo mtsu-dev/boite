@@ -75,7 +75,7 @@ describe.skipIf(!ready)('installer shortcuts', () => {
       `OutFile "${setup}"`,
       '!include MUI2.nsh', '!include FileFunc.nsh', '!include x64.nsh',
       '!include "Win\\COM.nsh"', '!include "Win\\Propkey.nsh"',
-      `!include "${join(GENERATED, 'utils.nsh')}"`,
+      `!addincludedir "${GENERATED}"`, `!include "${join(GENERATED, 'utils.nsh')}"`,
       '!define PRODUCTNAME "Boite shortcut test"', '!define MAINBINARYNAME "boite-shortcut-test"',
       '!define BUNDLEID "com.boite.shortcut-test"', '!define INSTALLMODE "currentUser"',
       '!define ARCH "x64"', '!define DISPLAYLANGUAGESELECTOR "false"', '!define STARTMENUFOLDER ""',

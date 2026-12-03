@@ -82,6 +82,7 @@
   function onkeydown(event: KeyboardEvent) {
     if (!contextMenu.current) return;
     // Caught on the way down, so the window's own Escape, which stops the turn, never hears it.
+    // A held whip still does: its listener is on the window too, and lets go with the menu.
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

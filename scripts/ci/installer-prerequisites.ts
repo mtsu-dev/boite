@@ -9,9 +9,11 @@ interface InstallerOptions {
 
 /** Missing native fixtures may skip locally, but must fail in the desktop CI job. */
 export function installerPrerequisites({ root = resolve(import.meta.dir, '../..'), platform = process.platform, env = process.env }: InstallerOptions = {}) {
-  const nsis = join(env.LOCALAPPDATA ?? '', 'tauri', 'NSIS');
+  // The caches @tauri-apps/cli 2.13 downloads into; a CLI with another NSIS or plugin version moves them.
+  const tools = join(env.LOCALAPPDATA ?? '', 'tauri');
+  const nsis = join(tools, 'NSIS-3.13');
   const makensis = join(nsis, 'makensis.exe');
-  const plugins = join(nsis, 'Plugins', 'x86-unicode', 'additional');
+  const plugins = join(tools, 'NSIS-plugins', 'nsis_tauri_utils-0.6.1', 'Plugins', 'x86-unicode');
   const target = resolve(root, env.CARGO_TARGET_DIR ?? 'apps/shell/src-tauri/target');
   const generated = join(target, 'release', 'nsis', 'x64');
   const missing = [makensis, plugins, ...['installer.nsi', 'utils.nsh', 'FileAssociation.nsh'].map(file => join(generated, file))]

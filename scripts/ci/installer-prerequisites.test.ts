@@ -13,7 +13,7 @@ test('optional unsupported-platform runs skip while complete Windows fixtures ar
   const env = { LOCALAPPDATA: join(root, 'local'), CARGO_TARGET_DIR: join(root, 'cargo') };
   const paths = installerPrerequisites({ root, platform: 'linux', env });
   expect(paths.ready).toBe(false);
-  mkdirSync(paths.plugins, { recursive: true });
+  for (const dir of [paths.nsis, paths.plugins]) mkdirSync(dir, { recursive: true });
   mkdirSync(paths.generated, { recursive: true });
   for (const path of [paths.makensis, ...['installer.nsi', 'utils.nsh', 'FileAssociation.nsh'].map(file => join(paths.generated, file))]) {
     writeFileSync(path, 'fixture');
@@ -36,7 +36,7 @@ test('explicitly required installer suites fail for missing prerequisites instea
     expect(result.exitCode).not.toBe(0);
     const output = result.stdout.toString() + result.stderr.toString();
     expect(output).toContain('BOITE_CI_INSTALLER_REQUIRED=1');
-    expect(output).toContain(join(missing, 'tauri', 'NSIS', 'makensis.exe'));
+    expect(output).toContain(join(missing, 'tauri', 'NSIS-3.13', 'makensis.exe'));
     expect(output).toContain(join(missing, 'release', 'nsis', 'x64', 'installer.nsi'));
   }
 });
