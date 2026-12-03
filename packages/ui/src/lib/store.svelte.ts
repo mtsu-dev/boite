@@ -109,10 +109,7 @@ export class Store {
 
   get error(): string | null { return this.#error?.message ?? null; }
   get errorSeverity(): 'minor' | 'major' { return this.errorOffline ? 'minor' : this.#error?.severity ?? 'major'; }
-  /**
-   * Hide the connection error while the UI shows the offline state or loads a saved copy.
-   * If the machine never answered and the read finds no copy, show the error toast.
-   */
+  /** Hidden while the offline state or a saved copy shows; a machine that never answered, with no copy found, shows its toast. */
   get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
   set error(value: string | null) {
     this.#error = value === null ? null : { message: value, severity: 'major', offline: false };
@@ -749,6 +746,7 @@ export class Store {
   addPreviewReference(...args: Parameters<Composer['addPreviewReference']>) { return this.#ctx.composer.addPreviewReference(...args); }
   revealPreviewReference(...args: Parameters<Composer['revealPreviewReference']>) { return this.#ctx.composer.revealPreviewReference(...args); }
   appendComposerText(...args: Parameters<Composer['appendComposerText']>) { return this.#ctx.composer.appendComposerText(...args); }
+  insertComposerMention(...args: Parameters<Composer['insertComposerMention']>) { return this.#ctx.composer.insertComposerMention(...args); }
   submit(...args: Parameters<Composer['submit']>) { return this.#ctx.composer.submit(...args); }
   submitAndDraft(...args: Parameters<Composer['submitAndDraft']>) { return this.#ctx.composer.submitAndDraft(...args); }
   send(...args: Parameters<Composer['send']>) { return this.#ctx.composer.send(...args); }

@@ -1,12 +1,12 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { onMount, tick, untrack } from 'svelte';
-  import { ArrowLeft, ArrowRightToLine, ChevronLeft, ChevronRight, ListX, Maximize2, Minimize2, SquareX, X, GripHorizontal, PanelsTopLeft } from '@lucide/svelte';
+  import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minimize2, X, GripHorizontal, PanelsTopLeft } from '@lucide/svelte';
   import { floatingPanel, RESIZE_DIRECTIONS } from '../lib/floating-panel';
   import { browserBridge } from '../lib/browser-bridge';
   import { stripOverflows } from '../lib/strip-overflow';
-  import { contextMenu } from '../lib/context-menu.svelte';
   import { longPress } from '../lib/long-press';
+  import { dragTab, openTabMenu, tabMentions } from '../lib/tab-menu';
   import { controlMenu, CONTROLS_SECTION } from '../lib/controls';
   import type { ControlId } from '../lib/work-prefs.svelte';
   import { separator, type MenuItem } from '../lib/menu';
@@ -72,6 +72,10 @@
   const docked = $derived(clampPanel(rightPanel.width, innerWidth.current ?? window.innerWidth, panelSibling(store, innerWidth.current ?? window.innerWidth)));
   /** Too little room for the chat beside the list and a column: the panel lies over the chat instead. */
   const over = $derived(panelOverChat(innerWidth.current ?? window.innerWidth, panelSibling(store, innerWidth.current ?? window.innerWidth)));
+  $effect(() => {
+    rightPanel.over = over && !rightPanel.floating;
+    return () => { rightPanel.over = false; };
+  });
 
   let tabs = $state<HTMLDivElement | undefined>(undefined);
   let root = $state<HTMLElement | undefined>(undefined);
@@ -215,30 +219,6 @@
     node.scrollLeft += event.deltaY;
   }
 
-  function openTabMenu(event: MouseEvent, surface: Surface): void {
-    const index = surfaces.findIndex((one) => one.id === surface.id);
-    contextMenu.open(
-      event,
-      [
-        { id: 'close', label: strings.common.close, glyph: X },
-        { id: 'others', label: strings.rightPanel.closeOthers, glyph: ListX, disabled: surfaces.length < 2 },
-        {
-          id: 'right',
-          label: strings.rightPanel.closeToRight,
-          glyph: ArrowRightToLine,
-          disabled: index < 0 || index === surfaces.length - 1
-        },
-        separator(),
-        { id: 'all', label: strings.rightPanel.closeAll, glyph: SquareX }
-      ],
-      (action) => {
-        if (action === 'close' || action === 'others' || action === 'right' || action === 'all') {
-          void closeTabs(panel, action, surface.id);
-        }
-      }
-    );
-  }
-
   function onTabPointerDown(event: MouseEvent, surface: Surface): void {
     if (event.button !== 1) return;
     // The middle button scrolls by default; the tab closes instead.
@@ -369,6 +349,7 @@
 <button
   type="button"
   class="sheet-scrim"
+  data-drop-through
   class:over
   class:floating={rightPanel.floating}
   class:closing
@@ -445,7 +426,9 @@
           onclick={() => panel.activate(surface.id)}
           onkeydown={(event) => onTabKey(event, surface)}
           onmousedown={(event) => onTabPointerDown(event, surface)}
-          oncontextmenu={(event) => openTabMenu(event, surface)}
+          data-mention-drag={tabMentions(store, surface) ? '' : undefined}
+          onpointerdown={(event) => dragTab(event, store, surface)}
+          oncontextmenu={(event) => openTabMenu(event, store, panel, surfaces, surface)}
           use:longPress
         >
           <!-- Every open panel is its glyph alone, named in its tooltip (a phone's door names it too).

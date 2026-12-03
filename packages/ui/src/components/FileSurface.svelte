@@ -5,7 +5,7 @@
   // anything else. Everything reaches the disk through the core, never through
   // the browser's own file system.
   import { tick, untrack } from 'svelte';
-  import { Download, Maximize2, Minus, Plus, Save, Scan, CircleAlert, FileX } from '@lucide/svelte';
+  import { AtSign, Download, Maximize2, Minus, Plus, Save, Scan, CircleAlert, FileX } from '@lucide/svelte';
   import type { FileContent } from '@boite/contracts';
   import { bytes } from '../lib/format';
   import { baseName } from '../lib/right-panel.svelte';
@@ -13,6 +13,7 @@
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
+  import { addMentionFromPanel, mentionText, type MentionSource } from '../lib/composer-mention.svelte';
   import { codeLanguage, codeRow, highlightCode } from '../lib/code-highlight';
 
   let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
@@ -63,6 +64,9 @@
 
   let threadId = $derived(store.openThread?.id ?? null);
   let path = $derived(surface.path ?? null);
+  /** The open file, named in the message box from the head's button: the phone's and the keyboard's way to what a drag of its tab does. */
+  let mention = $derived<MentionSource | null>(path ? { kind: 'file', store, path } : null);
+  let mentionable = $derived(mention !== null && mentionText(mention, store) !== null);
   const language = $derived(codeLanguage(path ?? '', content?.kind === 'text' ? content.language : null));
   /**
    * What the disk last confirmed and the edit over it, both held by the panel
@@ -354,6 +358,19 @@
       <span class="meta ui-label" data-testid="file-language">{content.language ?? language}</span>
     {/if}
     {#if content}<span class="meta ui-label" data-testid="file-size">{bytes(content.bytes)}</span>{/if}
+
+    {#if mentionable}
+      <button
+        type="button"
+        class="ghost small icon"
+        data-testid="file-add-to-message"
+        title={strings.mention.addToMessage}
+        aria-label={strings.mention.addToMessage}
+        onclick={() => { if (mention) addMentionFromPanel(store, mention, panel); }}
+      >
+        <AtSign size={13} strokeWidth={1.75} />
+      </button>
+    {/if}
 
     {#if content?.kind === 'text'}
       <button

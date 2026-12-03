@@ -11,6 +11,7 @@
   import { fill, strings } from '../lib/strings';
   import { workspace, type Machine } from '../lib/workspace.svelte';
   import { longPress } from '../lib/long-press';
+  import { ADD_MENTION, addMention, mentionItems, startMentionDrag, type MentionSource } from '../lib/composer-mention.svelte';
   import MachineIcon from './MachineIcon.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
   import Menu from './Menu.svelte';
@@ -47,8 +48,11 @@
   const byPlugin = $derived(plugin && fill(strings.sidebar.archivedByPlugin, { name: plugin.pluginName }));
   const meta = $derived(project || pr || plugin);
   const offline = $derived(owner.connection !== 'ready');
+  /** Put away, it still has its address: the box on screen can name it for the agent to read. */
+  const mention = $derived<MentionSource>({ kind: 'thread', store: owner, threadId: thread.id });
   const items = $derived<MenuItem[]>([
     { id: 'open', label: strings.common.open, disabled: deleting },
+    ...mentionItems(workspace.active, mention),
     ...(thread.archived ? [{ id: 'restore', label: strings.sidebar.reopenThread, glyph: ArchiveRestore, disabled: lock.busy || offline, testid: 'archived-menu-restore' }] : []),
     ...(pr ? [{ id: 'pr', label: prLabel, title: pr.url }] : []),
     { id: 'copy', label: strings.sidebar.copyPath, title: thread.cwd },
@@ -62,6 +66,12 @@
   async function remove(): Promise<void> {
     await lock.remove(owner, thread, true);
   }
+  /** A mouse drag onto the box names it there; its buttons and its pull request link keep their own press. */
+  function drag(event: PointerEvent): void {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest('.actions, a')) return;
+    startMentionDrag(event, workspace.active, mention, { label: thread.title, kind: 'thread' });
+  }
   function select(): void {
     // Being deleted, or gone already: there is no thread left to open.
     if (deleting) return;
@@ -70,6 +80,8 @@
   }
   function pick(action: string): void {
     if (action === 'open') select();
+    // The list leaves the screen on a phone, as an open would, for the box that now names it.
+    if (action === ADD_MENTION && addMention(workspace.active, mention)) onopen?.();
     if (action === 'restore') void restore();
     if (action === 'pr' && pr) window.open(pr.url, '_blank', 'noopener,noreferrer');
     if (action === 'copy') void owner.copy(thread.cwd);
@@ -79,7 +91,8 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="done-thread" class:open class:restorable={thread.archived} data-testid="done-thread" data-thread-id={thread.id} data-machine-id={machine?.id ?? workspace.machines.find(m => m.store === owner)?.id}
-  oncontextmenu={(event) => contextMenu.open(event, items, pick)} use:longPress={(target) => !!target.closest('.row')}>
+  oncontextmenu={(event) => contextMenu.open(event, items, pick)} use:longPress={(target) => !!target.closest('.row')}
+  onpointerdown={drag}>
   <button type="button" class="ghost row" data-testid="done-thread-open" data-preload-thread={thread.id} title="{thread.title} · {agent}" disabled={deleting} onclick={select}>
     <span class="headline">
       <span class="provider" aria-hidden="true"><ProviderLogo providerId={thread.providerId} size={14} /></span>
