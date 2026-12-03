@@ -269,6 +269,8 @@
   .asked:not([hidden]) > :global(*) { flex: none; }
   /* The card under a folded head: out of the layout, still mounted. */
   .held:not([hidden]) { display: contents; }
+  /* A setting, bot, team or secret card taller than the cap scrolls inside it rather than losing its pair under the edge. */
+  .held:not([hidden]) > :global(*) { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .asked:not([hidden]) > :global(.question.docked) { flex: 0 1 auto; min-height: 0; }
   /* A subagent's alert and a question: a hairline parts them. */
   .thread-decision > * + * { border-top: 1px solid var(--color-border); }
