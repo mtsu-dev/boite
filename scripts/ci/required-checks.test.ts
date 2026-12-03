@@ -65,31 +65,37 @@ test('every job a needs chain runs through is in the list, so a skip after a fai
   }
 });
 
-// The Intel Mac's core suite runs in two shards, past the 15 minutes of one
-// job, under the one name the ruleset already requires (docs/internals/ci.md#check-names).
+// The Mac core suites run in two shards each, past the 15 minutes of one job,
+// under the one name the ruleset already requires (docs/internals/ci.md#check-names).
 test('a sharded check reports through one job of its name, which fails unless every shard passed', () => {
   const ci = loadWorkflow('ci.yml');
   const shards = shardJobs(ci.jobs);
-  expect([...shards]).toEqual([['core-macos-x64-1', 'macos-x64-core'], ['core-macos-x64-2', 'macos-x64-core']]);
-  type Step = { run?: string; env?: Record<string, string> };
-  const job = ci.jobs['macos-x64-core'] as Job & { steps: Step[] };
-  expect(job.name).toBe('Core tests (macOS x64)');
-  expect(job.needs).toEqual(['changes', 'core-macos-x64-1', 'core-macos-x64-2']);
-  // It runs whenever its shards do, after them, even when one failed, timed out or was cancelled.
-  for (const shard of ['core-macos-x64-1', 'core-macos-x64-2']) expect(job.if).toBe(`\${{ !cancelled() && ${ci.jobs[shard]!.if} }}`);
-  expect(job.steps).toHaveLength(1);
-  const [step] = job.steps;
-  expect(step!.env).toEqual({ RESULTS: '${{ needs.core-macos-x64-1.result }} ${{ needs.core-macos-x64-2.result }}' });
-  const exit = (results: string) => Bun.spawnSync(['bash', '-c', step!.run!], { env: { PATH: process.env.PATH, RESULTS: results }, stdout: 'pipe', stderr: 'pipe' }).exitCode;
-  expect(exit('success success')).toBe(0);
-  // A failed, timed out (cancelled), skipped or missing shard fails the check.
-  for (const results of ['failure success', 'success failure', 'cancelled success', 'success cancelled', 'skipped success', 'success skipped', 'success', '']) {
-    expect(exit(results), results).not.toBe(0);
-  }
-  // The shards themselves are left out of the ruleset; the names stay those pinned above.
+  expect([...shards]).toEqual([
+    ['core-macos-arm64-1', 'macos-arm64-core'], ['core-macos-arm64-2', 'macos-arm64-core'],
+    ['core-macos-x64-1', 'macos-x64-core'], ['core-macos-x64-2', 'macos-x64-core'],
+  ]);
   const names = requiredChecks(files);
-  expect(names).toContain('Core tests (macOS x64)');
-  for (const name of ['Core tests (macOS x64) 1/2', 'Core tests (macOS x64) 2/2']) expect(names).not.toContain(name);
+  for (const arch of ['arm64', 'x64']) {
+    type Step = { run?: string; env?: Record<string, string> };
+    const [first, second] = [`core-macos-${arch}-1`, `core-macos-${arch}-2`];
+    const job = ci.jobs[`macos-${arch}-core`] as Job & { steps: Step[] };
+    expect(job.name).toBe(`Core tests (macOS ${arch})`);
+    expect(job.needs).toEqual(['changes', first, second]);
+    // It runs whenever its shards do, after them, even when one failed, timed out or was cancelled.
+    for (const shard of [first, second]) expect(job.if).toBe(`\${{ !cancelled() && ${ci.jobs[shard]!.if} }}`);
+    expect(job.steps).toHaveLength(1);
+    const [step] = job.steps;
+    expect(step!.env).toEqual({ RESULTS: `\${{ needs.${first}.result }} \${{ needs.${second}.result }}` });
+    const exit = (results: string) => Bun.spawnSync(['bash', '-c', step!.run!], { env: { PATH: process.env.PATH, RESULTS: results }, stdout: 'pipe', stderr: 'pipe' }).exitCode;
+    expect(exit('success success')).toBe(0);
+    // A failed, timed out (cancelled), skipped or missing shard fails the check.
+    for (const results of ['failure success', 'success failure', 'cancelled success', 'success cancelled', 'skipped success', 'success skipped', 'success', '']) {
+      expect(exit(results), results).not.toBe(0);
+    }
+    // The shards themselves are left out of the ruleset; the names stay those pinned above.
+    expect(names).toContain(`Core tests (macOS ${arch})`);
+    for (const name of [`Core tests (macOS ${arch}) 1/2`, `Core tests (macOS ${arch}) 2/2`]) expect(names).not.toContain(name);
+  }
 });
 
 test('only a job after every result, named as its shards, covers them', () => {

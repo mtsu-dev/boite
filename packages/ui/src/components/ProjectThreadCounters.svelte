@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Archive, CheckCheck } from '@lucide/svelte';
   import type { ProjectEntry } from '../lib/project-view.svelte';
-  import { archiveCount, projectThreadView } from '../lib/project-threads.svelte';
+  import { archiveCount, projectGroupOpen, toggleProjectGroup } from '../lib/project-threads.svelte';
   import { doneFilter } from '../lib/inbox.svelte';
   import { count as formatCount, projectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
@@ -29,17 +29,17 @@
     entry: ProjectEntry; working: number; controls: string; collapsed?: boolean; searching?: boolean; away?: boolean; waiting?: number; failed?: number; listed?: number; place?: 'head' | 'fold' | 'archived';
   } = $props();
   const grouped = $derived(recentPreferences.groupWorking);
-  const open = $derived(!collapsed && !searching && projectThreadView.isOpen(entry, 'working'));
+  const open = $derived(!collapsed && !searching && projectGroupOpen(entry, 'working'));
   const failOnly = $derived(failed > 0 && failed >= waiting);
   const name = $derived(projectName(entry.project));
   const waitingLabel = $derived(fill(
     failOnly ? strings.sidebar.projectFailedThreads : failed > 0 ? strings.sidebar.projectMixedThreads : strings.sidebar.projectWaitingThreads,
     { count: String(waiting), waiting: String(waiting - failed), failed: String(failed), project: name }));
   const done = $derived(archiveCount(entry.project, 'done'));
-  const doneOpen = $derived(!collapsed && projectThreadView.isOpen(entry, 'done'));
+  const doneOpen = $derived(!collapsed && projectGroupOpen(entry, 'done'));
   const doneLabel = $derived(fill(strings.sidebar.projectDoneThreads, { count: String(done), project: name }));
   const archived = $derived(archiveCount(entry.project, 'archived'));
-  const archivedOpen = $derived(!collapsed && projectThreadView.isOpen(entry, 'archived'));
+  const archivedOpen = $derived(!collapsed && projectGroupOpen(entry, 'archived'));
   const archivedLabel = $derived(fill(strings.sidebar.projectArchivedThreads, { count: String(archived), project: name }));
   const workingLabel = $derived(fill(strings.sidebar.projectWorkingThreads, { count: String(working), project: name }));
 </script>
@@ -47,7 +47,7 @@
 {#snippet workingCounter(fold: boolean)}
   <button type="button" class={fold ? 'ghost fold-toggle' : 'ghost counter working'} class:away class:active={open && grouped} data-testid="project-working-toggle" data-count={working}
     title={workingLabel} aria-label={workingLabel} aria-expanded={fold || grouped ? open : undefined} aria-controls={fold || grouped ? `${controls}-working` : undefined} disabled={searching || (!fold && !grouped)}
-    onclick={() => projectThreadView.toggle(entry, 'working', collapsed)}>
+    onclick={() => toggleProjectGroup(entry, 'working', collapsed)}>
     <span class="work-ring" aria-hidden="true"></span><span class="ui-label word">{strings.sidebar.workingThreads}</span><span class="ui-label count">{formatCount(working)}</span>
   </button>
 {/snippet}
@@ -61,7 +61,7 @@
     <!-- A sidebar too narrow for a third count in the head: Archived comes down into the card, a row over its fold. -->
     <button type="button" class="ghost fold-toggle archived-fold" class:active={archivedOpen} data-testid="project-archived-fold-toggle" data-count={archived}
       title={archivedLabel} aria-label={archivedLabel} aria-expanded={archivedOpen} aria-controls="{controls}-archived"
-      onclick={() => projectThreadView.toggle(entry, 'archived', collapsed)}>
+      onclick={() => toggleProjectGroup(entry, 'archived', collapsed)}>
       <Archive size={12} aria-hidden="true" /><span class="ui-label">{strings.sidebar.archivedGroup}</span><span class="ui-label count">{formatCount(archived)}</span>
     </button>
   {/if}
@@ -75,14 +75,14 @@
   {#if done > 0 && !doneFilter.shown}
     <button type="button" class="ghost counter done" class:active={doneOpen} data-testid="project-done-toggle" data-count={done}
       title={doneLabel} aria-label={doneLabel} aria-expanded={doneOpen} aria-controls="{controls}-done"
-      onclick={() => projectThreadView.toggle(entry, 'done', collapsed)}>
+      onclick={() => toggleProjectGroup(entry, 'done', collapsed)}>
       <CheckCheck size={14} aria-hidden="true" /><span class="ui-label">{formatCount(done)}</span>
     </button>
   {/if}
   {#if archived > 0}
     <button type="button" class="ghost counter archived" class:active={archivedOpen} data-testid="project-archived-toggle" data-count={archived}
       title={archivedLabel} aria-label={archivedLabel} aria-expanded={archivedOpen} aria-controls="{controls}-archived"
-      onclick={() => projectThreadView.toggle(entry, 'archived', collapsed)}>
+      onclick={() => toggleProjectGroup(entry, 'archived', collapsed)}>
       <Archive size={14} aria-hidden="true" /><span class="ui-label">{formatCount(archived)}</span>
     </button>
   {/if}

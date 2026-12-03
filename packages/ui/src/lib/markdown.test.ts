@@ -105,6 +105,20 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown('- first line\n  and its rest\n- next')).toBe('<ul><li>first line and its rest</li><li>next</li></ul>');
   });
 
+  test('ordered lists keep their first number and restart after intervening prose', () => {
+    expect(renderMarkdown('4) First\n\n1) Next\n\nBetween lists.\n\n8. Later')).toBe(
+      '<ol start="4"><li>First</li><li>Next</li></ol><p>Between lists.</p><ol start="8"><li>Later</li></ol>'
+    );
+  });
+
+  test('a different ordered marker starts a new list', () => {
+    expect(renderMarkdown('4. First\n\n8) Later')).toBe('<ol start="4"><li>First</li></ol><ol start="8"><li>Later</li></ol>');
+  });
+
+  test('a blank line still separates standalone bullet lists', () => {
+    expect(renderMarkdown('- First\n\n- Later')).toBe('<ul><li>First</li></ul><ul><li>Later</li></ul>');
+  });
+
   test('a block quote holds markdown of its own, and a rule is a rule', () => {
     expect(renderMarkdown('> quoted **bold**\n> second line\n\nafter')).toBe(
       '<blockquote><p>quoted <strong>bold</strong>\nsecond line</p></blockquote><p>after</p>'

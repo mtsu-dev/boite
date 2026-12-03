@@ -1,6 +1,6 @@
 import { Store, store } from './store.svelte';
 import { showDeviceNotices, type AgentPane } from './store/layout.svelte';
-import { INITIAL_PAGE_BYTES, RpcErrorCode, threadActive, withoutTrailingSlashes, type AgentAddress, type GroupCore } from '@boite/contracts';
+import { threadActive, type AgentAddress, type GroupCore } from '@boite/contracts';
 import { WsClient } from './client';
 import {
   forgetGroupOf,
@@ -22,13 +22,13 @@ import {
 } from './endpoint';
 import { fill, strings } from './strings';
 import { threadAddress } from './chat-links';
-import { RpcFailure } from './rpc-error';
+import { openThreadLink } from './workspace-thread-links';
 import { onReveal, reveal } from './reveal';
 import { AutoSettingsSync } from './auto-settings-sync.svelte';
 import { GroupLinks } from './group-links.svelte';
 import { limitsMachine, setNotificationCore, setPushHomeClient } from './notify';
 import { pictureSources } from './agent-pictures.svelte';
-import { bootWorkspace, byHand, hostOf, primaryMachine } from './workspace-boot';
+import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePreview, visibleMachines } from './workspace-boot';
 import { machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
 import { desktopShell, mobileApp } from './shell-platform';
 
@@ -86,15 +86,6 @@ export function listedName(machine: Machine): string {
  */
 export type MachineHealth = 'ready' | 'connecting' | 'offline' | 'lost';
 
-/** What says a machine is the group's, for letting go of its saved key: the admission keeps a later one another window saved. */
-function broughtOf(coreId: string, machine: Machine): { coreId: string; groupId?: string; epoch?: number } {
-  return {
-    coreId,
-    ...(machine.groupId === undefined ? {} : { groupId: machine.groupId }),
-    ...(machine.epoch === undefined ? {} : { epoch: machine.epoch })
-  };
-}
-
 export function machineHealth(machine: Machine, primary: Store): MachineHealth {
   const s = machine.store;
   if (s.connection === 'ready') return 'ready';
@@ -114,20 +105,11 @@ const STAND_IN_WAIT_MS = 6000;
 /** How long the group links wait for the remembered machines to be in: a connection that never ends must not hide the group's other machines for good. */
 export const SETTLE_WAIT_MS = 30_000;
 
-/** A connection's URL is also its identity in the workspace and saved list. */
-function endpointIdentity(endpoint: Endpoint): { id: string; host: string } | null {
-  try {
-    const url = new URL(endpoint.url);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
-    return { id: withoutTrailingSlashes(url.toString()), host: url.host };
-  } catch {
-    return null;
-  }
-}
-
 /** Each host keeps its own ids, credentials and pending requests. */
 export class Workspace {
   machines = $state<Machine[]>([]);
+  /** Remembered machines drawn from this device's copies, no client yet, until `add` takes each (`workspace-boot.ts`). */
+  previews = $state<Machine[]>([]);
   active = $state(store);
   view = $state<'projects' | 'recent'>('projects');
   error = $state<string | null>(null);
@@ -161,12 +143,8 @@ export class Workspace {
   #memberTap = 0;
   #lifecycle = 0;
 
-  /**
-   * The connected machines or, before the first connection, the one store the
-   * app runs on, under the id `local` that only the caller's own keys read.
-   */
   machinesOr(store: Store): Machine[] {
-    return this.machines.length ? this.machines : [{ id: 'local', label: strings.machines.local, store }];
+    return visibleMachines(this, store);
   }
 
   #current(lifecycle: number): boolean {
@@ -259,7 +237,7 @@ export class Workspace {
 
   async #addFakeMachine(lifecycle: number): Promise<void> {
     const store = this.primary;
-    const { FakeClient } = await import('./fake-client');
+    const { FakeClient, spareBots } = await import('./fake-client');
     if (!this.#current(lifecycle)) return;
     const remote = new Store();
     remote.machineId = 'http://builder.test';
@@ -288,6 +266,7 @@ export class Workspace {
       await remote.client.call('group.join', { invite });
       await Promise.all([store.loadGroup(), remote.loadGroup()]);
     }
+    if (params.get('spare') === '1') await spareBots(store, remote);
     // `&remote=1` gives the open conversation a subagent on this machine; `&remote=away` then closes this machine's connection.
     const subagent = params.get('remote');
     if ((subagent === '1' || subagent === 'away') && store.client && remote.client) {
@@ -467,7 +446,8 @@ export class Workspace {
    * names: a failure writes no error under the add form, and a machine that
    * was only tried is not left in the list.
    */
-  async add(endpoint: Endpoint, label?: string, quiet = false): Promise<boolean> {
+  /** `acceptTicketSession`: for a ticket, asked before its hello and as the hello hands the key (`spent`), whether what it was issued for still stands (`Connection.attachEndpoint`). */
+  async add(endpoint: Endpoint, label?: string, quiet = false, acceptTicketSession?: (spent: boolean) => boolean): Promise<boolean> {
     const lifecycle = this.#lifecycle;
     const identity = endpointIdentity(endpoint);
     const fail = (message: string): false => {
@@ -486,9 +466,9 @@ export class Workspace {
     // The Android app's window opened on no machine: the first one added becomes the one it shows.
     // A first add that failed left it detached and out of the list: the next one takes it again.
     const adopt = !existing && mobileApp() && !store.localCore && (store.endpointUrl === null || !this.machines.some((m) => m.store === store));
-    const target = existing?.store ?? (adopt ? store : new Store());
-    target.client?.close();
-    target.detach();
+    const drawn = existing || adopt ? undefined : takePreview(this, id);
+    const target = existing?.store ?? drawn?.store ?? (adopt ? store : new Store());
+    if (!drawn) { target.client?.close(); target.detach(); }
     target.machineId = id;
     target.visible = this.active === target;
     if (!existing) {
@@ -505,7 +485,13 @@ export class Workspace {
     // reactive entry, or a card already drawn under the address keeps showing it.
     const machine = existing ?? this.machines.find((m) => m.store === target)!;
     // The primary pairing must survive reload before draft hydration finishes.
-    const connecting = target.connectEndpoint({ ...endpoint, url: id }, target === store);
+    // A ticket's key taken over an entry, by this socket or a retry after add answered: the entry says the admission it is of, as the group reads it.
+    const accept = endpoint.ticket === undefined ? acceptTicketSession : (spent: boolean): boolean => {
+      const taken = acceptTicketSession?.(spent) ?? true;
+      if (taken && spent && existing && endpoint.epoch !== undefined) Object.assign(existing, { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch });
+      return taken;
+    };
+    const connecting = target.connectEndpoint({ ...endpoint, url: id }, target === store, ...(accept === undefined ? [] : [accept]));
     const client = target.client;
     await connecting;
     // A later add replaced this attempt's client: the outcome is that one's to report.
@@ -562,6 +548,11 @@ export class Workspace {
    * the owner chose a machine for that (`main`).
    */
   #moveTo(target: Store): void {
+    if (target.connection !== 'ready') {
+      const machine = this.machines.find((entry) => entry.store === target);
+      const coreId = machine === undefined ? undefined : GroupLinks.coreOf(machine);
+      if (coreId !== undefined) this.groups.retry(coreId);
+    }
     const previous = this.active;
     if (previous === target) return;
     void previous.suspend();
@@ -621,11 +612,18 @@ export class Workspace {
     await this.select(local, undefined, local.draft?.projectId ?? undefined);
   }
 
-  /** The network changed, or a machine is back (`GroupLinks.start`): every machine waiting to retry tries now; one whose handshake is under way keeps it (`WsClient.wake`). */
-  resumeMachines(): void {
+  /**
+   * Wake saved connections with keys their group still allows. A handshake in flight keeps its socket. On a
+   * page return, check each live socket as after `away` ms gone (`WsClient.resume`). With `remoteOnly`, skip
+   * the shell's own core and a page on its machine.
+   */
+  resumeMachines(back?: { away: number; remoteOnly: boolean }): void {
     for (const machine of this.machines) {
       const client = machine.store.client;
-      if (client instanceof WsClient) void client.wake().catch(() => undefined);
+      if (!(client instanceof WsClient) || back?.remoteOnly === true && !client.remote || !this.groups.mayWake(machine)) continue;
+      // Asked again before the hello, should the socket open late: the rosters may have moved meanwhile.
+      const admit = (): boolean => this.groups.mayWake(machine);
+      void (back === undefined ? client.wake(admit) : client.resume(back.away, admit)).catch(() => undefined);
     }
   }
 
@@ -635,11 +633,12 @@ export class Workspace {
     if (!machine || machine.store === store) return;
     ++this.#generation;
     this.settingsSync.forget(machine);
+    void machine.store.purgeLocalSnapshots(new Set(this.machines.flatMap(m => m !== machine && m.store.core?.coreId ? [m.store.core.coreId] : [])));
     machine.store.client?.close();
     machine.store.detach();
     this.machines = this.machines.filter((m) => m !== machine);
-    if (machine.coreId === undefined) removeEnvironment(id);
-    else removeBrought(id, broughtOf(machine.coreId, machine), dropped ? machine.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
+    if (machine.store.localCore || machine.coreId === undefined) removeEnvironment(id, undefined, { purgeSnapshots: !machine.store.localCore });
+    else removeBrought(id, { coreId: machine.coreId, groupId: machine.groupId, epoch: machine.epoch }, dropped ? machine.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
     if (this.active === machine.store) await this.select(store);
   }
 
@@ -655,7 +654,7 @@ export class Workspace {
     const next = byHand();
     if (next && next.url !== id) await store.switchEnvironment(next.url);
     const was = this.machines.find((m) => m.store === store);
-    const brought = was?.coreId === undefined ? undefined : broughtOf(was.coreId, was);
+    const brought = was?.coreId === undefined ? undefined : { coreId: was.coreId, groupId: was.groupId, epoch: was.epoch };
     await store.forgetEnvironment(id, brought, dropped ? was?.epoch ?? Number.MAX_SAFE_INTEGER : undefined);
     // Nothing to fall back on: the window shows a machine paired by hand that is still connected, if there is one.
     const other = store.connection === 'ready' ? undefined : this.machines.find((m) => m.store !== store && m.coreId === undefined && m.store.connection === 'ready');
@@ -676,7 +675,6 @@ export class Workspace {
    * connecting. False when it is not connected within `patience`.
    */
   async openMemberThread(coreId: string, threadId: string, patience = 90_000): Promise<boolean> {
-    // Longer than the group's own wait between two attempts at a machine (a minute), so one retry fits.
     const target = await this.#memberStore(coreId, patience);
     if (typeof target === 'string') return false;
     await this.select(target, threadId);
@@ -694,6 +692,7 @@ export class Workspace {
     const active = this.active;
     const navigation = active.navigationGeneration;
     const deadline = Date.now() + patience;
+    if (this.machineOf(coreId)?.store.connection !== 'ready') this.groups.retry(coreId);
     for (;;) {
       if (tap !== this.#memberTap || !this.#current(lifecycle) || this.active !== active || active.navigationGeneration !== navigation) return 'superseded';
       const machine = this.machines.find((entry) => GroupLinks.coreOf(entry) === coreId && entry.store.connection === 'ready');
@@ -709,6 +708,10 @@ export class Workspace {
    */
   workerMessage(data: unknown): boolean {
     const message = (data ?? {}) as { type?: unknown; threadId?: unknown; key?: unknown; core?: unknown };
+    if (message.type === 'boite.member-seen' && typeof message.core === 'string' && /^[0-9a-f]{64}$/.test(message.core)) {
+      this.groups.memberSeen(message.core);
+      return false;
+    }
     if (message.type === 'boite.open-limits') { void this.openLimits(message.core); return false; }
     if (message.type !== 'boite.open-thread' || typeof message.threadId !== 'string') return false;
     if (typeof message.key === 'string' && message.core === undefined) void this.openNotification(message.key);
@@ -728,20 +731,23 @@ export class Workspace {
 
   /** The boot, on the thread a notification tapped with no window open named, on whichever machine it is. */
   async bootAt(tapped: { thread: string | null; member: string | null; key?: string | null; limits?: boolean }): Promise<void> {
+    // The user going anywhere meanwhile, through the workspace or on the window's machine (Settings, a thread), wins over the tap.
+    const navigation = this.#generation, here = this.active, moves = here.userNavigation;
+    const untouched = () => navigation === this.#generation && here.userNavigation === moves;
     // A tapped limit alert: Limits, on the machine it names once the group has connected it.
     if (tapped.limits) {
       await this.boot(null);
-      await this.openLimits(tapped.member);
+      if (untouched()) await this.openLimits(tapped.member);
       return;
     }
     // A page notice about a machine with no group id: this window's own key names the machine.
     if (tapped.key) {
       await this.boot(null);
-      await this.openNotification(tapped.key);
+      if (untouched()) await this.openNotification(tapped.key);
       return;
     }
     await this.boot(tapped.member === null ? tapped.thread : null);
-    if (tapped.member !== null && tapped.thread !== null) await this.openMemberThread(tapped.member, tapped.thread);
+    if (untouched() && tapped.member !== null && tapped.thread !== null) await this.openMemberThread(tapped.member, tapped.thread);
   }
 
   /**
@@ -803,53 +809,7 @@ export class Workspace {
     const current = () => generation === this.#generation && lifecycle === this.#lifecycle && this.active === active
       && active.navigationGeneration === navigation && owner.client === client
       && owner.navigationGeneration === ownerNavigation;
-    const core = where !== null && /^[0-9a-f]{64}$/.test(where) ? where : null;
-    const slug = (name: string) => name.trim().replace(/\s+/g, '-').toLowerCase();
-    const names = (name: string) => where === null || where === 'here' || slug(name) === where.toLowerCase()
-      || (/^[0-9a-f]{6,}$/.test(where) && name.startsWith(where));
-    const connected = this.machines.filter(machine => machine.store.connection === 'ready');
-    const named = connected.filter(machine => core !== null ? machine.store.core?.coreId === core
-      : names(machine.label) || names(machine.store.core?.coreId ?? ''));
-    const target = where === null || where === 'here' ? owner : named.length === 1 ? named[0]!.store : undefined;
-    if (!current()) return;
-    if (where !== null && where !== 'here' && named.length > 1) { owner.error = strings.agentMessages.threadMissing; return; }
-    if (target?.client && target.connection === 'ready') {
-      const targetClient = target.client, targetNavigation = target.navigationGeneration;
-      const targetCurrent = () => current() && target.client === targetClient && target.connection === 'ready'
-        && target.navigationGeneration === targetNavigation;
-      try {
-        // The active list excludes archives. Probe only the contextual owner, without navigating or subscribing.
-        if (!target.threads.some(thread => thread.id === threadId))
-          await targetClient.call('threads.get', { threadId, limit: 1, maxBytes: INITIAL_PAGE_BYTES,
-            compactTools: true, compactFiles: true, compactImages: true, compactToolParts: true });
-        if (targetCurrent()) await this.select(target, threadId);
-        return;
-      } catch (error) {
-        if (!targetCurrent()) return;
-        if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.NotFound) {
-          owner.error = error instanceof Error ? error.message : String(error);
-          return;
-        }
-        // A resolved explicit owner stays authoritative even if a directory repeats its name elsewhere.
-        if (where !== null) { owner.error = strings.agentMessages.threadMissing; return; }
-      }
-    }
-    // An offline source can open an explicit ready target, but cannot resolve another address.
-    if (owner.connection !== 'ready') return;
-    // An unqualified address can still name the sole known remote holder after local NotFound.
-    const holders = this.machines.filter(machine => machine.store.connection === 'ready'
-      && machine.store.threads.some(thread => thread.id === threadId));
-    if (where === null && holders.length === 1) { await this.select(holders[0]!.store, threadId); return; }
-    if (client && from) {
-      try {
-        const [{ self }, { agents }] = await Promise.all([client.call('collaboration.get', { threadId: from }), client.call('collaboration.directory', { threadId: from })]);
-        if (!current() || owner.connection !== 'ready') return;
-        const found = agents.filter(agent => agent.threadId === threadId && (core !== null ? agent.coreId === core
-          : where === 'here' ? agent.coreId === self.coreId : names(agent.machine) || names(agent.coreId)));
-        if (found.length === 1) { await this.openAgentThread(owner, self, found[0]!); return; }
-      } catch { /* Coordination off on this thread: no contact names the core. */ }
-    }
-    if (current() && owner.connection === 'ready') owner.error = strings.agentMessages.threadMissing;
+    await openThreadLink(this, owner, from, where, threadId, current);
   }
 
   /** A click on a thread link `renderMarkdown` drew opens that thread; true when it was one. */
@@ -862,8 +822,8 @@ export class Workspace {
     return true;
   }
 
-  /** Resolve the authenticated core identity before using a machine-scoped thread id. */
-  async openAgentThread(owner: Store, self: AgentAddress, address: AgentAddress): Promise<void> {
+  /** Resolve the authenticated core identity before using a machine-scoped thread id. `woken`: a member the same click already woke. */
+  async openAgentThread(owner: Store, self: AgentAddress, address: AgentAddress, woken?: string): Promise<void> {
     const generation = ++this.#generation;
     const lifecycle = this.#lifecycle;
     const active = this.active;
@@ -871,29 +831,39 @@ export class Workspace {
     let target: Store | undefined;
     if (address.coreId === self.coreId) target = owner;
     else {
-      const candidates = this.machines.filter(machine => machine.store !== owner && machine.store.connection === 'ready');
+      const candidates = this.machines.filter(machine => machine.store !== owner && machine.store.connection === 'ready' && machine.store.client !== null);
       const identities = await Promise.all(candidates.map(async machine => {
+        const client = machine.store.client!, returns = machine.store.returns;
         try {
-          const view = await machine.store.client!.call('collaboration.get', { threadId: address.threadId });
-          return { store: machine.store, coreId: view.self.coreId };
+          const view = await client.call('collaboration.get', { threadId: address.threadId });
+          return { machine, client, returns, coreId: view.self.coreId };
         }
         catch { return null; }
       }));
       if (generation !== this.#generation || lifecycle !== this.#lifecycle || navigation !== active.navigationGeneration) return;
-      target = identities.find(identity => identity?.coreId === address.coreId)?.store;
+      // Another lookup may have kept this one waiting: the answer counts only for the connection that gave it, still listed
+      // and ready, its client neither replaced nor back from a lost socket (`returns`), behind which another core may answer.
+      target = identities.find(identity => identity?.coreId === address.coreId && this.machines.includes(identity.machine)
+        && identity.machine.store.client === identity.client && identity.machine.store.returns === identity.returns
+        && identity.machine.store.connection === 'ready')?.machine.store;
     }
-    if (!target) { owner.error = strings.coordination.machineNotConnected; return; }
+    if (!target) {
+      if (address.coreId !== woken) this.groups.retry(address.coreId);
+      owner.error = strings.coordination.machineNotConnected;
+      return;
+    }
     await this.select(target, address.threadId);
   }
 
   close(): void {
     ++this.#lifecycle;
     ++this.#generation;
-    for (const machine of this.machines) {
+    for (const machine of [...this.machines, ...this.previews]) {
       machine.store.client?.close();
       machine.store.detach();
     }
     this.machines = [];
+    this.previews = [];
     this.active = store;
   }
 }

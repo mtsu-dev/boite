@@ -1,32 +1,39 @@
 import { inspectJournal } from '../src/journal/integrity.ts';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { accountLoginRevision } from '../src/account-login-revision.ts';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import type { MessagePart, PermissionMode, QuotaReading, RpcEvents, Settings } from '@boite/contracts';
+import { LIMIT_SWITCH_NO_QUOTA, type MessagePart, type PermissionMode, type QuotaReading, type RpcEvents, type Settings } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { getDriver, probedModelsOf } from '../src/drivers/index.ts';
 import { readCodexQuota } from '../src/drivers/codex.ts';
-import { codexQuotaDetails } from '../src/quota-details.ts';
+import { codexQuotaDetails, codexQuotaReading } from '../src/quota-details.ts';
 import { consumeCodexReset } from '../src/drivers/codex/models.ts';
 import { CodexRateLimits } from '../src/drivers/codex/rate-limits.ts';
+import { SpentWindows } from '../src/drivers/codex/availability.ts';
+import { CodexTurn } from '../src/drivers/codex/turn.ts';
+import { CodexUsageReports } from '../src/drivers/codex/usage-report.ts';
+import type { TurnContext } from '../src/drivers/types.ts';
 import { readOnlyEnv } from '../src/drivers/codex/protocol.ts';
 import type { CodexRpc } from '../src/drivers/codex/rpc.ts';
 import { nativeScopeOf } from '../src/platform/scoped.ts';
 import { memoryLimitOfJob, cpuRateOfGlobalJob } from '../src/platform/windows/jobs.ts';
-import { startTestCore, startTurn, waitFor } from './harness.ts';
+import { holdAccountTurns, recordReadings, startTestCore, startTurn, waitFor } from './harness.ts';
 import { TITLE_RETRY } from '../src/threads/retitle.ts';
 import { CONFIG_READ } from '../src/drivers/codex/config.ts';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
+import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
 import type { TestCore } from './harness.ts';
 import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
 import { thrown } from './settle.ts';
 
 /** The fake Codex app-server: a real ndjson JSON-RPC process over stdio, run by bun. */
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
-const FAKE_SWITCHES = ['CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION'];
+const FAKE_SWITCHES = ['CODEX_FAKE_LOGIN_EMAIL', 'CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL', 'CODEX_FAKE_BUCKET_RESETS', 'CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_COMPACT', 'CODEX_FAKE_RESUMED_MODEL'];
 
 test('native collaboration is journalled and appears in Team without using Boite delegation', async () => {
   const { client, threadId } = await startThread();
@@ -202,7 +209,7 @@ function fakeLog(): string {
 }
 
 /** A user descriptor for the fake server: `protocol: "codex-appserver"`, launched as `bun <fixture>`. */
-function writeDescriptor(dataDir: string): void {
+function writeDescriptor(dataDir: string, launcher?: string): void {
   writeScriptedProvider(dataDir, FAKE_SERVER, {
     id: 'codex-fake',
     schemaVersion: 1,
@@ -237,11 +244,20 @@ function writeDescriptor(dataDir: string): void {
       resume: true,
     },
   });
+  if (launcher === undefined) return;
+  // Started through a launcher file of its own, which an update can rewrite.
+  const file = join(dataDir, 'providers', 'codex-fake.json');
+  const descriptor = JSON.parse(readFileSync(file, 'utf8')) as { profiles: Record<string, { executable: unknown; launch: unknown }> };
+  for (const profile of Object.values(descriptor.profiles)) {
+    profile.executable = [{ kind: 'file', value: launcher }];
+    profile.launch = { args: [] };
+  }
+  writeFileSync(file, JSON.stringify(descriptor), 'utf8');
 }
 
-async function codexAccount(client: CoreClient): Promise<{ dataDir: string; projectId: string; accountId: string }> {
+async function codexAccount(client: CoreClient, launcher?: string): Promise<{ dataDir: string; projectId: string; accountId: string }> {
   const dataDir = harness?.dataDir ?? '';
-  writeDescriptor(dataDir);
+  writeDescriptor(dataDir, launcher);
   const loaded = await client.call('providers.reload', {});
   expect(loaded.rejected).toEqual([]);
   expect(loaded.loaded.some((provider) => provider.id === 'codex-fake' && provider.available)).toBe(true);
@@ -365,6 +381,329 @@ describe('codex driver', () => {
     const lines = fakeLog().trim().split('\n');
     expect(lines).toEqual(['initialize', 'initialized', 'account/rateLimits/read {}']);
   });
+  test('a resume on Codex\'s own model checks the bucket of the model Codex is configured with, read without opening a thread', async () => {
+    const client = await startCore();
+    const { dataDir, projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const created = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'default route', model: 'default' });
+    const thread = core.threads.require(created.id);
+    // The gateway's address in the account's environment: Codex runs its turns, so reads its model, under the gateway's provider.
+    for (const profile of Object.values(core.providers.require('codex-fake').profiles)) if (profile) profile.env = { ...profile.env, BOITE_SUBSCRIPTION_PROXY_URL: 'http://127.0.0.1:9/v1' };
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    let sparkUsed = 100;
+    // The shape codex-cli answers to account/rateLimits/read, with its Spark bucket (openai/codex#23150).
+    const window = (usedPercent: number, windowDurationMins: number, at: number) => ({ usedPercent, windowDurationMins, resetsAt: at });
+    // The fake provider has no quota reader of its own: the account answers this reading, ready and fresh.
+    spyOn(core.quotas, 'readCurrent').mockImplementation(async id => ({
+      accountId: id, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+      status: 'ready', checkedAt: Date.now(), error: null, ...codexQuotaReading({
+        rateLimits: { limitId: 'codex', limitName: null, primary: window(25, 300, resetsAt), secondary: window(9, 10080, resetsAt), credits: null, planType: 'pro' },
+        rateLimitsByLimitId: {
+          codex: { limitId: 'codex', limitName: null, primary: window(25, 300, resetsAt), secondary: window(9, 10080, resetsAt), credits: null, planType: 'pro' },
+          codex_bengalfox: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: window(sparkUsed, 300, resetsAt), secondary: window(0, 10080, resetsAt), credits: null, planType: 'pro' },
+        },
+      }),
+    }));
+    const quotas = core.threads.limitResumes;
+    const reads = () => fakeLog().split('\n').filter(line => line.startsWith('config/read')).length;
+    // Codex runs Spark from its config.toml: its spent bucket decides, not the general one with room.
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex-spark' });
+    expect(await quotas.hasQuota(thread)).toBe(false);
+    expect(await quotas.hasQuota({ ...thread, model: null })).toBe(false);
+    expect(fakeLog()).toContain(`config/read cwd=${dataDir} noPlugins=false provider=boite_subscription_proxy`);
+    expect(fakeLog()).not.toMatch(/thread\/start|turn\/start/);
+    // A profile in force names the model over the top-level key.
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex', profile: 'quick', profiles: { quick: { model: 'gpt-5.3-codex-spark' } } });
+    expect(await quotas.hasQuota(thread)).toBe(false);
+    sparkUsed = 20;
+    expect(await quotas.hasQuota(thread)).toBe(true);
+    sparkUsed = 100;
+    // Configured on the general model, or on none (Codex's own default, as model/list flags it): the general room stands.
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex' });
+    expect(await quotas.hasQuota(thread)).toBe(true);
+    process.env['CODEX_FAKE_CONFIG'] = '{}';
+    expect(await quotas.hasQuota(thread)).toBe(true);
+    // A Codex that cannot say which model it runs claims no room for it.
+    process.env['CODEX_FAKE_CONFIG_READ_ERROR'] = '1';
+    expect(await quotas.hasQuota(thread)).toBe(false);
+    delete process.env['CODEX_FAKE_CONFIG_READ_ERROR'];
+    // An explicit model needs no read: its own route decides.
+    const before = reads();
+    expect(await quotas.hasQuota({ ...thread, model: 'gpt-5.3-codex-spark' })).toBe(false);
+    expect(await quotas.hasQuota({ ...thread, model: 'gpt-5.3-codex' })).toBe(true);
+    expect(reads()).toBe(before);
+  });
+  // A model the descriptor knows takes no image refuses the request's own image before the receipt, as a direct start on it would.
+  for (const image of [false, true]) test(`a resume on Codex's own model runs the model its quota check confirmed, on a saved thread that ran Spark, the selection kept${image ? ', and refuses images that model does not take' : ''}`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true });
+    const { projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const provider = core.providers.require('codex-fake');
+    for (const profile of Object.values(provider.profiles)) if (profile) profile.isolation = { CODEX_HOME: '{isolationDir}' };
+    if (image) provider.models.push({ id: 'gpt-5.3-codex', name: 'GPT-5.3-Codex', images: false });
+    const spare = await client.call('accounts.add', { providerId: 'codex-fake', label: 'Spare' });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId: spare.id, title: 'own model', model: 'default' });
+    await keepTitle(client, threadId);
+    await client.call('threads.subscribe', { threadId });
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    const window = (usedPercent: number) => ({ usedPercent, windowDurationMins: 300, resetsAt });
+    // The general bucket has room, Spark's is spent.
+    spyOn(core.quotas, 'readCurrent').mockImplementation(async id => ({
+      accountId: id, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+      status: 'ready', checkedAt: Date.now(), error: null, ...codexQuotaReading({
+        rateLimits: { limitId: 'codex', limitName: null, primary: window(25), secondary: null, credits: null, planType: 'pro' },
+        rateLimitsByLimitId: {
+          codex: { limitId: 'codex', limitName: null, primary: window(25), secondary: null, credits: null, planType: 'pro' },
+          codex_bengalfox: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: window(100), secondary: null, credits: null, planType: 'pro' },
+        },
+      }),
+    }));
+    // The spare account's session ran Spark, from Codex's config at the time.
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex-spark' });
+    expect((await (await startTurn(client, threadId, 'Draft the plan')).finished).status).toBe('done');
+    await client.call('threads.update', { threadId, accountId, model: 'default' });
+    const limited = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+    await client.call('turns.start', { threadId, prompt: 'Go on [usage-limited]', attachments: image ? [{ kind: 'image', mimeType: 'image/png', data: PIXEL, name: 'chart.png' }] : [] });
+    const failed = await limited;
+    expect(failed.status).toBe('error');
+    await waitFor(() => core.threads.list({}).find(thread => thread.id === threadId)?.retry !== undefined);
+    // Codex is configured on the general model now: the resume on the spare account's saved session checks and runs it.
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex' });
+    const starts = () => fakeLog().split('\n').filter(line => line.startsWith('turn/start '));
+    await client.call('threads.update', { threadId, accountId: spare.id, model: 'default' });
+    if (image) {
+      await waitFor(() => core.threads.resumes.entry(threadId)?.recovery?.detail?.includes('GPT-5.3-Codex') === true, 10_000);
+      expect(core.journal.turnRequest(threadId, `limit-resume_${failed.id}`)).toBeNull();
+      expect(starts()).toHaveLength(2);
+      expect(core.threads.require(threadId).model).toBe('default');
+      return;
+    }
+    await waitFor(() => starts().length === 3, 10_000);
+    expect(fakeLog()).toContain(`thread/resume ${core.threads.require(threadId).sessionId}`);
+    expect(starts()[2]).toStartWith('turn/start model=gpt-5.3-codex ');
+    expect(core.threads.require(threadId).model).toBe('default');
+  });
+  // The confirmed model runs the turn; the thread, a mochi's policy and the plans that guard it keep the selected alias.
+  for (const mochi of [false, true]) test(`a resume on the model Codex's quota check confirmed keeps the selected own model${mochi ? ' on a mochi allowed only its own model' : ''}: no divider, and a second limit resumes on that model at its reset`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true });
+    const { projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const provider = core.providers.require('codex-fake');
+    for (const profile of Object.values(provider.profiles)) if (profile) profile.isolation = { CODEX_HOME: '{isolationDir}' };
+    const spare = await client.call('accounts.add', { providerId: 'codex-fake', label: 'Spare' });
+    let threadId: string;
+    if (mochi) {
+      const selection = { providerId: 'codex-fake', accountId: spare.id, model: 'default', effort: null, permissionMode: 'default' as const };
+      const agent = await client.call('agents.profile.save', { value: { name: 'Ada', domain: '', instructions: '', avatar: '', status: 'active', selection } });
+      await client.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: agent.revision, config: {
+        defaultRoute: selection,
+        allowedRoutes: [{ ...selection, id: 'spare', name: 'Spare' }, { ...selection, accountId, id: 'main', name: 'Main' }],
+        subagents: { enabled: true, paused: false, profiles: [] }, autoMemory: false, dailyBudgetUsd: null,
+      } });
+      threadId = core.workforce.sessionOf(agent.id)!.threadId;
+      // Its introduction goes first.
+      await waitFor(() => core.journal.listTurns(threadId).some(turn => turn.status === 'done') && !core.threads.isBusy(threadId), 15_000);
+    } else {
+      threadId = (await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId: spare.id, title: 'own model', model: 'default' })).id;
+    }
+    await keepTitle(client, threadId);
+    await client.call('threads.subscribe', { threadId });
+    const starts = () => fakeLog().split('\n').filter(line => line.startsWith('turn/start ')).slice(base);
+    const base = fakeLog().split('\n').filter(line => line.startsWith('turn/start ')).length;
+    const soon = Math.ceil(Date.now() / 1000) + 4, later = Math.floor(Date.now() / 1000) + 3600;
+    // Spark has room until its one turn spends it; the general bucket always has room.
+    const sparkSpent = () => fakeLog().includes('limited model gpt-5.3-codex-spark\n');
+    const window = (usedPercent: number, resetsAt: number) => ({ usedPercent, windowDurationMins: 300, resetsAt });
+    spyOn(core.quotas, 'readAccount').mockImplementation(async id => {
+      const spark = sparkSpent() ? window(100, soon) : window(20, later);
+      return {
+        accountId: id, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+        status: 'ready', checkedAt: Date.now(), error: null, ...codexQuotaReading({
+          rateLimits: { limitId: 'codex', limitName: null, primary: window(25, later), secondary: null, credits: null, planType: 'pro' },
+          rateLimitsByLimitId: {
+            codex: { limitId: 'codex', limitName: null, primary: window(25, later), secondary: null, credits: null, planType: 'pro' },
+            codex_bengalfox: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: spark, secondary: null, credits: null, planType: 'pro' },
+          },
+        }),
+      };
+    });
+    const { marginMs } = LIMIT_RESUME;
+    LIMIT_RESUME.marginMs = 0;
+    try {
+      process.env['CODEX_FAKE_LIMITED_MODEL'] = 'gpt-5.3-codex-spark';
+      process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex-spark' });
+      expect((await (await startTurn(client, threadId, 'Draft the plan')).finished).status).toBe('done');
+      await client.call('threads.update', { threadId, accountId, model: 'default' });
+      const limited = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+      await client.call('turns.start', { threadId, prompt: 'Go on [usage-limited-once]' });
+      const failed = await limited;
+      expect(failed.status).toBe('error');
+      await waitFor(() => core.threads.list({}).find(thread => thread.id === threadId)?.retry !== undefined);
+      // Back on the spare account, Codex is configured on Spark, which has room: the resume runs it, and fails on it.
+      await client.call('threads.update', { threadId, accountId: spare.id, model: 'default' });
+      await waitFor(() => core.journal.listTurns(threadId).at(-1)?.execution?.operation === 'resume' && core.journal.listTurns(threadId).at(-1)?.status === 'error', 10_000);
+      expect(core.journal.listTurns(threadId).at(-1)?.error ?? '').not.toContain('withdrawn');
+      await waitFor(() => starts().length === 3, 5_000);
+      expect(starts()[2]).toStartWith('turn/start model=gpt-5.3-codex-spark ');
+      const resumed = core.journal.listTurns(threadId).at(-1)!;
+      expect(resumed.execution?.operation).toBe('resume');
+      expect(resumed.switched?.to.model).toBe('default');
+      // Its reset is Spark's: the plan resumes then, on the model it waited for.
+      await waitFor(() => core.threads.resumes.entry(threadId)?.plan?.turnId === resumed.id, 10_000);
+      expect(core.threads.resumes.entry(threadId)?.plan?.at).toBe(soon * 1000);
+      await waitFor(() => starts().length === 4 && core.journal.listTurns(threadId).at(-1)?.status === 'done', 15_000);
+      expect(starts()[3]).toStartWith('turn/start model=gpt-5.3-codex-spark ');
+      expect(core.journal.turnRequest(threadId, `limit-resume_${resumed.id}`)).not.toBeNull();
+      // The next turn of the user's runs on the selection the transcript last stated.
+      const { finished } = await startTurn(client, threadId, 'And now?');
+      const next = await finished;
+      expect(next.status).toBe('done');
+      expect(core.journal.getTurn(next.id)?.switched).toBeUndefined();
+      expect(core.journal.listTurns(threadId).filter(turn => turn.switched !== undefined).map(turn => turn.switched?.to.model)).toEqual(['default', 'default']);
+      expect(core.threads.require(threadId).model).toBe('default');
+    } finally {
+      LIMIT_RESUME.marginMs = marginMs;
+    }
+  }, 40_000);
+  test('a queued quota resume rechecks the pinned Codex model after the account reconnects', async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true });
+    const { projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const provider = core.providers.require('codex-fake');
+    for (const profile of Object.values(provider.profiles)) if (profile) profile.isolation = { CODEX_HOME: '{isolationDir}' };
+    const spare = await client.call('accounts.add', { providerId: 'codex-fake', label: 'Spare' });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'own model', model: 'default' });
+    await keepTitle(client, threadId);
+    await client.call('threads.subscribe', { threadId });
+    const later = Math.floor(Date.now() / 1000) + 3600;
+    const window = (usedPercent: number) => ({ usedPercent, windowDurationMins: 300, resetsAt: later });
+    const general = { limitId: 'codex', limitName: null, primary: window(100), secondary: null, credits: null, planType: 'pro' };
+    const spark = { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: window(20), secondary: null, credits: null, planType: 'pro' };
+    const reads = spyOn(core.quotas, 'readAccount').mockImplementation(async id => ({
+      accountId: id, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+      status: 'ready', checkedAt: Date.now(), error: null, ...codexQuotaReading({
+        rateLimits: general, rateLimitsByLimitId: { codex: general, codex_bengalfox: spark },
+      }),
+    }));
+    const release = holdAccountTurns(harness!, spare.id);
+    try {
+      process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex-spark' });
+      const failed = await (await startTurn(client, threadId, 'Review [usage-limited-once]')).finished;
+      expect(failed.status).toBe('error');
+      await waitFor(() => core.threads.resumes.planned(threadId));
+      await client.call('threads.update', { threadId, accountId: spare.id, model: 'default' });
+      const receipt = () => core.journal.turnRequest(threadId, `limit-resume_${failed.id}`);
+      await waitFor(() => receipt() !== null);
+      const id = receipt()!.turn_id;
+      expect(core.journal.getTurn(id)).toMatchObject({
+        status: 'queued', execution: { accountId: spare.id, effectiveModel: 'gpt-5.3-codex-spark' },
+      });
+
+      process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex' });
+      const login = core.accounts.require(spare.id);
+      core.journal.putAccount(login);
+      core.bus.emit('accounts.updated', login);
+      const finished = client.next('turn.finished', turn => turn.id === id);
+      release();
+
+      expect(await finished).toMatchObject({
+        status: 'done', execution: { accountId: spare.id, effectiveModel: 'gpt-5.3-codex-spark' },
+      });
+      const starts = fakeLog().split('\n').filter(line => line.startsWith('turn/start '));
+      expect(starts).toHaveLength(2);
+      expect(starts[1]).toStartWith('turn/start model=gpt-5.3-codex-spark ');
+      expect(reads.mock.calls.filter(([account]) => account === spare.id)).toHaveLength(2);
+      expect(receipt()?.turn_id).toBe(id);
+      expect(core.journal.listTurns(threadId).map(turn => turn.id)).toEqual([failed.id, id]);
+    } finally {
+      release();
+      reads.mockRestore();
+    }
+  }, 10_000);
+  // A restart cuts the resume that runs the model the quota check confirmed: on that selection the handoff runs it again,
+  // on another one it runs what that selection's own check confirms, or nothing without room.
+  for (const target of ['the same selection', 'another account with room', 'another account without room'] as const) test(`a restart handoff of a quota resume on Codex's own model, cut on a saved session, runs the model confirmed for ${target}`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true });
+    const { projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const provider = core.providers.require('codex-fake');
+    for (const profile of Object.values(provider.profiles)) if (profile) profile.isolation = { CODEX_HOME: '{isolationDir}' };
+    const spare = await client.call('accounts.add', { providerId: 'codex-fake', label: 'Spare' });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId: spare.id, title: 'own model', model: 'default' });
+    await keepTitle(client, threadId);
+    await client.call('threads.subscribe', { threadId });
+    const later = Math.floor(Date.now() / 1000) + 3600;
+    const window = (usedPercent: number) => ({ usedPercent, windowDurationMins: 300, resetsAt: later });
+    // Spark has room; the general bucket has room unless `general` says it is spent.
+    const reading = (general: number) => async (id: string) => ({
+      accountId: id, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+      status: 'ready' as const, checkedAt: Date.now(), error: null, ...codexQuotaReading({
+        rateLimits: { limitId: 'codex', limitName: null, primary: window(general), secondary: null, credits: null, planType: 'pro' },
+        rateLimitsByLimitId: {
+          codex: { limitId: 'codex', limitName: null, primary: window(general), secondary: null, credits: null, planType: 'pro' },
+          codex_bengalfox: { limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: window(20), secondary: null, credits: null, planType: 'pro' },
+        },
+      }),
+    });
+    spyOn(core.quotas, 'readAccount').mockImplementation(reading(25));
+    const starts = () => fakeLog().split('\n').filter(line => line.startsWith('turn/start '));
+    let next: Core | undefined;
+    try {
+      // The spare account's saved session, from Codex configured on Spark.
+      process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex-spark' });
+      expect((await (await startTurn(client, threadId, 'Draft the plan')).finished).status).toBe('done');
+      await client.call('threads.update', { threadId, accountId, model: 'default' });
+      const limited = client.next('turn.finished', turn => turn.threadId === threadId, 20_000);
+      await client.call('turns.start', { threadId, prompt: 'Go on [usage-limited-once] [slow]' });
+      expect((await limited).status).toBe('error');
+      await waitFor(() => core.threads.list({}).find(thread => thread.id === threadId)?.retry !== undefined);
+      // Back on the spare account, the switch's check confirms Spark: the resume runs it until the restart cuts it.
+      await client.call('threads.update', { threadId, accountId: spare.id, model: 'default' });
+      await waitFor(() => starts().length === 3 && fakeLog().split('\n').filter(line => line === 'waiting for interrupt').length === 1, 10_000);
+      expect(starts()[2]).toStartWith('turn/start model=gpt-5.3-codex-spark ');
+      const cut = core.journal.listTurns(threadId).at(-1)!;
+      expect(cut.execution).toMatchObject({ operation: 'resume', model: 'default', effectiveModel: 'gpt-5.3-codex-spark' });
+      await core.threads.handoff.begin(50);
+      expect(core.journal.getTurn(cut.id)?.status).toBe('stopped');
+      expect(core.threads.require(threadId).sessionId).not.toBeNull();
+      if (target !== 'the same selection') await client.call('threads.update', { threadId, accountId, model: 'default' });
+      client.close();
+      await harness!.server.stop();
+      await core.close();
+
+      // Codex is configured on the general model by now.
+      process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex' });
+      next = new Core({ dataDir: harness!.dataDir, token: harness!.token });
+      const reads = spyOn(next.quotas, 'readAccount').mockImplementation(reading(target === 'another account without room' ? 100 : 25));
+      next.threads.handoff.resume();
+      if (target === 'another account without room') {
+        const reopened = next;
+        await waitFor(() => reads.mock.calls.length > 0 && reopened.threads.resumes.entry(threadId)?.recovery?.detail === LIMIT_SWITCH_NO_QUOTA, 10_000);
+        expect(reopened.journal.turnRequest(threadId, `restart_${cut.id}`)).toBeNull();
+        expect(starts()).toHaveLength(3);
+        expect(reopened.journal.listTurns(threadId)).toHaveLength(3);
+        return;
+      }
+      await waitFor(() => starts().length === 4, 10_000);
+      const model = target === 'the same selection' ? 'gpt-5.3-codex-spark' : 'gpt-5.3-codex';
+      expect(starts()[3]).toStartWith(`turn/start model=${model} `);
+      const handed = next.journal.listTurns(threadId).at(-1)!;
+      expect(handed.execution).toMatchObject({ operation: 'resume', model: 'default', effectiveModel: model });
+      expect(next.journal.turnRequest(threadId, `restart_${cut.id}`)?.turn_id).toBe(handed.id);
+      // The selection the transcript last stated is the one the turn keeps.
+      if (target === 'the same selection') expect(handed.switched).toBeUndefined();
+      // The receipt keeps it one turn.
+      next.threads.handoff.resume();
+      await Bun.sleep(50);
+      expect(next.journal.listTurns(threadId)).toHaveLength(4);
+      expect(reads.mock.calls.length > 0).toBe(target !== 'the same selection');
+    } finally {
+      if (next) {
+        next.scheduler.stop(threadId);
+        await next.close();
+      }
+    }
+  }, 40_000);
   test('viewing prepares one session without a turn and reuses it with retention disabled', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
     await client.call('threads.focus', { threadId });
@@ -865,6 +1204,116 @@ describe('codex driver', () => {
     } finally { CAPACITY_RETRY.delaysMs = delays; }
   });
 
+  // A reset belongs to the login that reported it: another login signed in to the same account slot must show room, while a routine check of the same login keeps the reset.
+  for (const relogin of ['another login', 'the same login'] as const) test(`a usage limit reset is resumed on ${relogin} in the same account slot only as it allows`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true, warmProcessMinutes: 0 });
+    const { projectId, accountId, dataDir } = await codexAccount(client);
+    const core = harness!.core;
+    writeFileSync(join(dataDir, 'fake-login.json'), '{}');
+    process.env['CODEX_FAKE_LOGIN_EMAIL'] = 'first@example.test';
+    const first = await client.call('accounts.check', { accountId, refresh: true });
+    expect(first).toMatchObject({ status: 'ok', identity: 'first@example.test' });
+    const { id } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'same slot', model: 'fake-codex' });
+    await keepTitle(client, id);
+    await client.call('threads.subscribe', { threadId: id });
+    expect((await (await startTurn(client, id, 'Draft the plan')).finished).status).toBe('done');
+    const reset = Math.floor(Date.now() / 1000) + 4;
+    process.env['CODEX_FAKE_BUCKET_RESETS'] = JSON.stringify({ spark: reset, codex: reset });
+    const { marginMs } = LIMIT_RESUME;
+    LIMIT_RESUME.marginMs = 0;
+    try {
+      const failed = await (await startTurn(client, id, 'Carry on [usage-limited-buckets]')).finished;
+      expect(failed.status).toBe('error');
+      await waitFor(() => core.threads.resumes.planned(id));
+      const login = relogin === 'another login' ? 'second@example.test' : 'first@example.test';
+      process.env['CODEX_FAKE_LOGIN_EMAIL'] = login;
+      expect(await client.call('accounts.check', { accountId, refresh: true })).toMatchObject({ status: 'ok', identity: login, id: first.id });
+      // The new login's general window is spent for an hour.
+      const read = spyOn(core.quotas, 'readCurrent').mockResolvedValue({
+        accountId, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true, status: 'ready', checkedAt: Date.now(), error: null,
+        windows: [{ id: 'five-hour', label: 'General', usedPercent: 100, resetsAt: Date.now() + 3_600_000 }],
+      });
+      await waitFor(() => !core.threads.resumes.planned(id), 8_000);
+      const receipt = core.journal.turnRequest(id, `limit-resume_${failed.id}`);
+      if (receipt) await waitFor(() => core.journal.getTurn(receipt.turn_id)?.finishedAt != null);
+      const lines = fakeLog().split('\n');
+      const actual = { checks: read.mock.calls.length, launches: lines.filter(line => line.startsWith('turn/start ')).length - 2,
+        onNewLogin: lines.filter(line => line === 'turn/login second@example.test').length, basis: receipt ? core.journal.getTurn(receipt.turn_id)?.execution?.quotaBasis ?? null : null };
+      read.mockRestore();
+      if (relogin === 'another login') expect(actual).toEqual({ checks: 1, launches: 0, onNewLogin: 0, basis: null });
+      else expect(actual).toEqual({ checks: 0, launches: 1, onNewLogin: 0, basis: 'reset' });
+    } finally { LIMIT_RESUME.marginMs = marginMs; }
+  }, 15_000);
+
+  // A saved session on Codex's own model resumes Spark while config/read names the general model: the limit, its plan and its resume all go by Spark's bucket.
+  for (const spent of ['general only', 'Spark only'] as const) test(`a usage limit on the model a resumed Codex session served is resumed by that model's bucket when ${spent} is spent`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true, warmProcessMinutes: 0 });
+    const { projectId, accountId } = await codexAccount(client);
+    const core = harness!.core;
+    const { id } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'own model', model: 'default' });
+    await keepTitle(client, id);
+    await client.call('threads.subscribe', { threadId: id });
+    expect((await (await startTurn(client, id, 'Initial task')).finished).status).toBe('done');
+    const base = Math.floor(Date.now() / 1000);
+    const spark = base + 3, general = base + 3600;
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model: 'gpt-5.3-codex' });
+    process.env['CODEX_FAKE_RESUMED_MODEL'] = 'gpt-5.3-codex-spark';
+    process.env['CODEX_FAKE_BUCKET_RESETS'] = JSON.stringify({ spark, codex: general });
+    const { marginMs } = LIMIT_RESUME;
+    LIMIT_RESUME.marginMs = 0;
+    try {
+      const failed = await (await startTurn(client, id, 'Carry on [usage-limited-buckets]')).finished;
+      expect(failed.status).toBe('error');
+      expect(fakeLog().split('\n').filter(line => line.startsWith('thread/resume '))).toHaveLength(1);
+      await waitFor(() => core.threads.resumes.planned(id));
+      expect(core.threads.resumes.entry(id)?.plan?.resetsAt).toBe(spark * 1000);
+      const windows = [{ id: 'five-hour', label: 'General', usedPercent: spent === 'general only' ? 100 : 20, resetsAt: general * 1000 }];
+      const scopedWindows = { spark: [{ id: 'five-hour', label: 'Spark', usedPercent: spent === 'Spark only' ? 100 : 20, resetsAt: general * 1000 }] };
+      const cache = spyOn(core.quotas, 'cached').mockReturnValue([{
+        accountId, providerId: 'codex-fake', providerName: 'Fake Codex app-server', label: 'Fake', enabled: true,
+        status: 'ready', checkedAt: Date.now(), error: null, windows, scopedWindows,
+      }]);
+      const receipt = () => core.journal.turnRequest(id, `limit-resume_${failed.id}`)?.turn_id;
+      await waitFor(() => receipt() !== undefined, 6000);
+      await waitFor(() => core.journal.getTurn(receipt()!)?.finishedAt != null);
+      cache.mockRestore();
+      const resumed = core.journal.getTurn(receipt()!)!;
+      const starts = fakeLog().split('\n').filter(line => line.startsWith('turn/start '));
+      expect({ effective: resumed.execution?.effectiveModel, launched: starts.length - 2, model: starts[2]?.split(' ')[1] ?? null })
+        .toEqual(spent === 'general only'
+          ? { effective: 'gpt-5.3-codex-spark', launched: 1, model: 'model=gpt-5.3-codex-spark' }
+          : { effective: 'gpt-5.3-codex-spark', launched: 0, model: null });
+    } finally { LIMIT_RESUME.marginMs = marginMs; }
+  }, 12_000);
+
+  // Codex reports Spark's bucket and the general one apart: a turn's limit resets with the bucket of the model it ran, whichever resets later.
+  for (const model of ['gpt-5.3-codex-spark', 'fake-codex'] as const) test(`a live Codex usage limit on ${model} plans the resume at the reset of that model's bucket`, async () => {
+    const client = await startCore({ autoResumeLimitedThreads: true });
+    const { projectId, accountId } = await codexAccount(client);
+    harness!.core.providers.require('codex-fake').models.push({ id: 'gpt-5.3-codex-spark', name: 'GPT-5.3-Codex-Spark' });
+    const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'buckets', model });
+    await keepTitle(client, threadId);
+    const soon = 4_102_444_800, later = soon + 7_200;
+    const own = model === 'fake-codex' ? { codex: soon, spark: later } : { spark: soon, codex: later };
+    process.env['CODEX_FAKE_BUCKET_RESETS'] = JSON.stringify(own);
+    const { finished } = await startTurn(client, threadId, 'Go on [usage-limited-buckets]', 20000);
+    expect((await finished).status).toBe('error');
+    expect(fakeLog().split('\n').filter(line => line.startsWith('turn/start '))[0]).toStartWith(`turn/start model=${model} `);
+    await waitFor(() => harness!.core.threads.list({}).find(thread => thread.id === threadId)?.retry != null);
+    expect(harness!.core.threads.list({}).find(thread => thread.id === threadId)?.retry?.resetsAt).toBe(soon * 1000);
+  });
+
+  test('spent Codex windows of a model Boite does not know read as the latest reset of any bucket', () => {
+    const windows = new SpentWindows();
+    const spent = (resetsAt: number) => ({ usedPercent: 100, windowDurationMins: 300, resetsAt });
+    windows.note({ limitId: 'codex_bengalfox', limitName: 'GPT-5.3-Codex-Spark', primary: spent(4_102_444_800), secondary: null });
+    windows.note({ limitId: 'codex', primary: spent(4_102_448_400), secondary: null });
+    expect(windows.latest()).toBe(4_102_448_400_000);
+    expect(windows.latest(Date.now(), null)).toBe(4_102_448_400_000);
+    expect(windows.latest(Date.now(), 'gpt-5.3-codex-spark')).toBe(4_102_444_800_000);
+    expect(windows.latest(Date.now(), 'gpt-5.3-codex')).toBe(4_102_448_400_000);
+  });
+
   test('a Codex usage limit parses reset text, ignores expired rate-limit snapshots and handles turn/start RPC rejections', async () => {
     const { client, threadId } = await startThread({ autoResumeLimitedThreads: true });
     const before = Date.now();
@@ -966,16 +1415,213 @@ describe('codex driver', () => {
     await client.call('turns.start', { threadId, prompt: 'remember this' });
     await finished;
     const before = await client.call('threads.get', { threadId });
+    const gauge = recordReadings(client, threadId);
+    const readings: unknown[] = [];
+    const order: string[] = [];
+    client.on('thread.updated', (thread) => {
+      if (thread.id !== threadId) return;
+      readings.push(thread.context);
+      if (thread.context?.tokens === 32000) order.push('dropped');
+    });
+    client.on('turn.finished', (turn) => { if (turn.threadId === threadId) order.push('finished'); });
     finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
     const turn = await client.call('threads.compact', { threadId });
     expect(turn.execution?.operation).toBe('compact');
     expect((await finished).status).toBe('done');
+    // The gauge drops before the compaction turn ends, to the count Codex gave of what is left.
+    expect(order[0]).toBe('dropped');
     const after = await client.call('threads.get', { threadId });
     expect(after.sessionId).toBe(before.sessionId);
-    expect(after.context?.tokens).toBe(32000);
-    expect(after.context?.window).toBe(200000);
-    expect(after.messages.flatMap((m) => m.parts).some((p) => p.type === 'compaction')).toBe(true);
+    expect(after.context).toMatchObject({ tokens: 32000, window: 200000 });
+    expect(after.context?.pending).toBeUndefined();
+    expect(readings).not.toContainEqual(expect.objectContaining({ pending: true }));
+    expect(gauge).toEqual([95000, 32000]);
+    const divider = after.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction');
+    expect(divider).toMatchObject({ type: 'compaction', trigger: 'manual', preTokens: 95000, postTokens: 32000 });
     expect(fakeLog()).toContain('thread/compact/start');
+    client.close();
+  });
+
+  test.each(['silent', 'summary', 'billed-zero', 'billed-zero-twice', 'billed-zero-new-turn'])('a compaction Codex does not count (%s) leaves the gauge pending until the next reading', async (mode) => {
+    process.env['CODEX_FAKE_COMPACT'] = mode;
+    const { client, threadId } = await startThread();
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    await waitFor(() => (harness!.core.journal.getThread(threadId)?.context?.tokens ?? 0) > 0);
+    const gauge = recordReadings(client, threadId);
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await finished).status).toBe('done');
+    const compacted = await client.call('threads.get', { threadId });
+    // Neither the summary request's cost nor the old conversation: nothing measured yet.
+    expect(compacted.context).toMatchObject({ tokens: 0, window: 200000, pending: true });
+    expect(compacted.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction')).toMatchObject({ postTokens: null });
+    // The gauge empties when the compaction ends; a summary request's reading measured the old context and never shows.
+    const compaction = gauge.slice(gauge.indexOf(95000), gauge.indexOf('pending') + 1);
+    expect(compaction).toEqual([95000, 'pending']);
+    // That request is still billed to the compaction's turn.
+    if (mode === 'summary') expect(harness!.core.journal.lastTurn(threadId)?.usage?.inputTokens).toBeGreaterThan(0);
+    const next = await startTurn(client, threadId, '[usage]');
+    expect((await next.finished).status).toBe('done');
+    const measured = await client.call('threads.get', { threadId });
+    expect(measured.context?.pending).toBeUndefined();
+    expect(measured.context?.tokens).toBeGreaterThan(0);
+    client.close();
+  });
+
+  test.each([
+    ['warm', 5, 'silent', '[usage]'],
+    ['resumed in a new process', 0, 'silent', '[usage]'],
+    ['after a late reading of an earlier turn', 5, 'silent-late', '[usage]'],
+    ['resumed after a billed summary', 0, 'summary', '[usage]'],
+    ['resumed after a billed summary with no count before the cut', 0, 'cold', 'hello'],
+    ['resumed after a billed reading shaped like a recount', 0, 'billed-zero', '[usage]'],
+    ['sent between the resume and the next turn', 0, 'summary', '[usage]'],
+  ] as const)('token info Codex sends again after an uncounted compaction does not bring the old count back (%s)', async (name, warmProcessMinutes, mode, opening) => {
+    process.env['CODEX_FAKE_COMPACT'] = mode;
+    const { client, threadId } = await startThread({ warmProcessMinutes });
+    expect((await (await startTurn(client, threadId, opening)).finished).status).toBe('done');
+    const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await compacted).status).toBe('done');
+    const between = name.startsWith('sent between');
+    if (between) {
+      // The reading comes while the turn still waits for the skills a leading `/name` may need, so before it starts.
+      process.env['CODEX_FAKE_RESUME_USAGE'] = '1';
+      process.env['CODEX_FAKE_SLOW_SKILLS'] = '400';
+    }
+    const gauge = recordReadings(client, threadId);
+    expect((await (await startTurn(client, threadId, `${between ? '/fake ' : ''}[replay-last]`)).finished).status).toBe('done');
+    if (between) expect(fakeLog().indexOf('resume usage sent')).toBeLessThan(fakeLog().lastIndexOf('turn/start'));
+    expect(gauge.filter(reading => reading !== 'pending')).toEqual([]);
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 0, pending: true });
+    client.close();
+  });
+
+  test.each([
+    ['above that count, warm', 5, 'usage-big', 110000],
+    ['above that count, resumed in a new process', 0, 'usage-big', 110000],
+    ['equal to that count and naming no window, warm', 5, 'usage-same', 95000],
+    ['equal to that count and naming no window, resumed in a new process', 0, 'usage-same', 95000],
+    ['then another naming no window, warm', 5, 'usage-same][usage-after', 97000],
+    ['then another naming no window, resumed in a new process', 0, 'usage-same][usage-after', 97000],
+    ['above that count, then the reading before the cut sent again, warm', 5, 'usage-big][replay-last', 110000],
+    ['above that count, then the reading before the cut sent again, resumed in a new process', 0, 'usage-big][replay-last', 110000],
+  ] as const)('a request billed after an uncounted compaction is measured whatever the count before it (%s)', async (_, warmProcessMinutes, directive, tokens) => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread({ warmProcessMinutes });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await compacted).status).toBe('done');
+    expect((await (await startTurn(client, threadId, `[${directive}]`)).finished).status).toBe('done');
+    const context = (await client.call('threads.get', { threadId })).context;
+    expect(context).toMatchObject({ tokens, window: 200000 });
+    expect(context?.pending).toBeUndefined();
+    client.close();
+  });
+
+  test('a new process compacting again takes no old billed reading shaped like a recount, sent again inside the item, for the count', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'billed-zero';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    for (const mode of ['billed-zero', 'silent-resend']) {
+      process.env['CODEX_FAKE_COMPACT'] = mode;
+      const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+      await client.call('threads.compact', { threadId });
+      expect((await compacted).status).toBe('done');
+    }
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.messages.flatMap((m) => m.parts).filter((p) => p.type === 'compaction').at(-1)).toMatchObject({ postTokens: null });
+    expect(thread.context).toMatchObject({ tokens: 0, pending: true });
+    client.close();
+  });
+
+  test('a model change forgets the window, so a new process on the new model names none it did not report', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await compacted).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ window: 200000, pending: true });
+    await client.call('threads.update', { threadId, model: 'fake-plain' });
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ window: null, pending: true });
+    expect((await (await startTurn(client, threadId, '[usage-same][usage-after]')).finished).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 97000, window: null });
+    client.close();
+  });
+
+  test('two uncounted compactions in a row keep the count Codex may send again after a restart', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    for (let i = 0; i < 2; i++) {
+      const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+      await client.call('threads.compact', { threadId });
+      expect((await compacted).status).toBe('done');
+    }
+    const gauge = recordReadings(client, threadId);
+    expect((await (await startTurn(client, threadId, '[replay-last]')).finished).status).toBe('done');
+    expect(gauge).not.toContain(95000);
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 0, pending: true });
+    client.close();
+  });
+
+  test('a second recount in the same compaction is the size it names', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'recount-twice';
+    const { client, threadId } = await startThread();
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await finished).status).toBe('done');
+    const compacted = await client.call('threads.get', { threadId });
+    expect(compacted.context).toMatchObject({ tokens: 10000, window: 200000 });
+    expect(compacted.messages.flatMap((m) => m.parts).find((p) => p.type === 'compaction')).toMatchObject({ postTokens: 10000 });
+    client.close();
+  });
+
+  test('after an uncounted compaction, the next one names no stale size and a summary request with no reading before it is not taken for the count', async () => {
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const { client, threadId } = await startThread();
+    expect((await (await startTurn(client, threadId, '[usage]')).finished).status).toBe('done');
+    let finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    await finished;
+    process.env['CODEX_FAKE_COMPACT'] = 'cold';
+    finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    await finished;
+    const thread = await client.call('threads.get', { threadId });
+    const dividers = thread.messages.flatMap((m) => m.parts).filter((p) => p.type === 'compaction');
+    expect(dividers).toMatchObject([{ preTokens: 95000, postTokens: null }, { preTokens: null, postTokens: null }]);
+    expect(thread.context).toMatchObject({ tokens: 0, window: 200000, pending: true });
+    client.close();
+  });
+
+  test('two uncounted compactions in one turn: the second names no size from before the first', () => {
+    const context = { tokens: 95000, window: 200000, at: 1 };
+    const turn = new CodexTurn({ thread: { context }, turn: { id: 't', startedAt: 1 } } as unknown as TurnContext);
+    const reports = new CodexUsageReports();
+    reports.compactionStarted(turn);
+    expect(reports.compactionEnded(turn)).toEqual({ preTokens: 95000, postTokens: null });
+    reports.compactionStarted(turn);
+    expect(reports.compactionEnded(turn)).toEqual({ preTokens: null, postTokens: null });
+  });
+
+  test('a late reading from a turn begun before an uncounted compaction bills that turn but leaves the gauge pending', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 1 });
+    const gate = join(harness!.dataDir, 'usage-ready');
+    process.env['CODEX_FAKE_USAGE_GATE'] = gate;
+    process.env['CODEX_FAKE_COMPACT'] = 'silent';
+    const earlier = await startTurn(client, threadId, '[late-context]', 20000);
+    const ended = await earlier.finished;
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    await finished;
+    expect((await client.call('threads.get', { threadId })).context?.pending).toBe(true);
+    writeFileSync(gate, 'release');
+    await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 10, 1500);
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, pending: true });
     client.close();
   });
   test('getDriver returns the codex driver', () => {
@@ -1860,6 +2506,35 @@ describe('codex driver', () => {
     }
   });
 
+  test.skipIf(process.platform === 'win32')('a warm host started before its program changed answers no catalog read', async () => {
+    const client = await startCore({ warmProcessMinutes: 0 });
+    const launcher = join(harness!.dataDir, 'codex-launcher');
+    const script = (release: string): string => `#!/bin/sh\n# ${release}\nexec "${process.execPath}" "${FAKE_SERVER}" "$@"\n`;
+    writeFileSync(launcher, script('old release'), { mode: 0o755 });
+    const { projectId, accountId } = await codexAccount(client, launcher);
+    const thread = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'warm host', model: 'fake-codex' });
+    await keepTitle(client, thread.id);
+    const diagnostics = spyOn(harness!.core.logs, 'record');
+    try {
+      await client.call('threads.focus', { threadId: thread.id });
+      await waitFor(() => diagnostics.mock.calls.some(([, , context]) =>
+        context?.threadId === thread.id && context.event === 'driver.session.ready'));
+      const refresh = () => client.call('providers.probe', { providerId: 'codex-fake', accountId, refresh: true });
+      // Nothing changed since the host started: it answers.
+      expect((await refresh()).models.map(model => model.id)).toContain('fake-smart');
+      expect(countLines('initialize')).toBe(1);
+      writeFileSync(launcher, script('a new, longer release'));
+      // The host still runs the old release: every read starts the new one, the second included.
+      for (const initialized of [2, 3]) {
+        expect((await refresh()).models.map(model => model.id)).toContain('fake-smart');
+        expect(countLines('initialize')).toBe(initialized);
+      }
+      expect(harness!.core.procs.liveCount(thread.id)).toBe(1);
+    } finally {
+      diagnostics.mockRestore();
+    }
+  });
+
   test('a refresh keeps the last catalog for model checks until the agent answers', async () => {
     const client = await startCore();
     const { projectId, accountId } = await codexAccount(client);
@@ -2159,6 +2834,23 @@ test('connection checks refresh Codex auth and never mistake models for a login'
   expect(fakeLog()).not.toContain('model/list');
 });
 
+test('a verification after Codex sign-in waits for the previous check to release the account process', async () => {
+  const client = await startCore();
+  const { accountId, dataDir } = await codexAccount(client);
+  const core = harness!.core;
+  writeFileSync(join(dataDir, 'fake-login.json'), '{}');
+  const open = spyOn(core.accounts.operations, 'open');
+  const before = core.accounts.verify(accountId);
+  const signedIn = core.accounts.verify(accountId, true);
+  const overlapping = open.mock.calls.filter(call => call[2] === `check:${accountId}`).length;
+  try {
+    const checks = await Promise.allSettled([before, signedIn]);
+    expect(checks.map(check => check.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(overlapping).toBe(1);
+    expect(open.mock.calls.filter(call => call[2] === `check:${accountId}`)).toHaveLength(2);
+  } finally { open.mockRestore(); }
+});
+
 test('Codex device login keeps its code, checks the completed login and returns the email', async () => {
   const client = await startCore();
   await codexAccount(client);
@@ -2174,6 +2866,14 @@ test('Codex device login keeps its code, checks the completed login and returns 
   expect(fakeLog()).toContain('account/login/start chatgptDeviceCode');
   expect(fakeLog()).toContain('account/read refresh=true');
   expect(harness!.core.providers.installs.leaseCount('codex-fake')).toBe(0);
+  const core = harness!.core;
+  const revision = accountLoginRevision(core, accountId);
+  const quotaGeneration = core.quotas.generation(accountId);
+  const signedInAgain = client.next('account.login', event => event.accountId === accountId && event.state !== 'running');
+  await client.call('accounts.login', { accountId });
+  expect((await signedInAgain).state).toBe('done');
+  expect(accountLoginRevision(core, accountId)).not.toBe(revision);
+  expect(core.quotas.generation(accountId)).not.toBe(quotaGeneration);
 });
 
 test('cancelling a Codex device login closes its process and releases the install', async () => {

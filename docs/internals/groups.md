@@ -535,9 +535,12 @@ the session are one write in the journal, so a restart does not make a used
 ticket good again. A ticket is refused one minute after its date, plus one
 more for the difference between two clocks. From then on
 the client holds one key per machine, as with pairing links, and the ticket is
-spent. The desktop app of a member is vouched for as the machine itself and
-gets the owner role; a paired client keeps the role of its pairing and is
-listed in the roster as a device.
+spent. The client checks that current rosters and removal marks still allow
+the ticket's admission and route before sending it and again before keeping
+the returned key. If the witnesses go quiet after the ticket is sent, the
+last routes that reconciliation saw still apply. The desktop app of a member
+is vouched for as the machine itself and gets the owner role. A paired client
+keeps the role of its pairing and is listed in the roster as a device.
 
 **What follows from the roster.**
 
@@ -563,14 +566,38 @@ listed in the roster as a device.
 The UI does the client's part by itself (`lib/group-links.svelte.ts`). Each
 connected machine says which group it is in; for every member this client
 holds no key for, it finds an address that answers and connects. A member
-none of whose addresses or relays answers is probed again every 30 seconds:
-that probe spends no ticket, and the member comes back as soon as the network
-lets it through. An attempt that reached the member and then failed is tried
-again a minute later, then after 2, 4, 8 and at most 15 minutes. That wait goes
-back to a minute when the roster gives the member other addresses, and the
-next try comes at once when the network changes or the hidden page is shown;
-nothing is tried by the clock while the page is hidden. A device signs
-its own way in there and is done: what a member lists is all it needs, and a
+none of whose addresses or relays answers is probed again every 30 seconds
+for 10 minutes, every 2 minutes until 6 hours, every 5 minutes until 8 hours,
+and every 10 minutes after that. Those rounds spend no tickets. A network
+change, the hidden page shown, or its window focused again after another app
+had the focus restarts that schedule and probes now; focus moving into one of
+the page's own frames does not. Opening a member or one of its threads, an
+advancing last-seen timestamp from another member, a relayed notification, a
+route that the client or a relay can now try, or another admission does the same
+for that member while nothing connects it. A relay coming back provides a route.
+Reordering routes, losing routes, or adding unusable addresses leaves the
+schedule where it was. A newer last-seen
+timestamp or a relayed notification also wakes a saved route that is still
+reconnecting. The current rosters must allow that route, and removal marks must
+allow both the saved and current admissions. A probe still waiting is repeated
+as soon as it answers nothing after a network change, such a new route or a
+return to the foreground; other requests join it, and one click wakes a member
+once. A member a relay already carries is looked for at its own addresses
+every 30 seconds, outside that schedule. Reconnect on a member being looked
+for leaves it to this search; while the search cannot run, the saved
+connection reconnects as usual unless a drop mark or a current roster refuses
+that route. That refusal also holds once another route of the member answered
+and its key is on its way, for a machine the group brought or one this
+device's key opens; a machine paired by hand then reconnects as usual. An
+attempt that reached the member and then failed is tried again a minute later,
+then after 2, 4, 8 and at most 15 minutes. Any change of its routes, a loss
+included, starts that wait over from a minute, and so do a network change and
+the hidden page shown, which also try at once. Window focus, opening the
+member, a sign of its life and a relayed notification leave the wait in force, even when they come while
+a probe runs and the member then answers, that probe or the one a window focus
+repeats. Nothing is tried by the clock while the page is hidden. A device
+signs its own way in there and is done: what a member lists is all it needs,
+and a
 machine its key opens that another one of the group no longer lists leaves its
 list. A machine out of every group says so, to `group.get` or on the hello it
 refuses the key with (`reason: 'ungrouped'`, `UngroupedData`). That refusal is
@@ -659,7 +686,12 @@ behind a removal has caught up by then, and an entry saved without an admission
 is dropped at the highest there is, which no later admission could outrank. A
 window that is open lets the machine go as soon as another window
 marks its address, whoever answers in that window, and a ticket exchange that
-began before the mark and ends after it is refused its key and closed. Only a
+began before the mark and ends after it is refused its key and closed. An
+attempt to reach a member checks the marks again once an address answers,
+before it asks for a ticket after its device key was refused, and once its
+ticket arrives: under a mark of that admission or a later one, still within
+its hold, no ticket is asked for that address and none is sent there. A mark
+of an older admission does not stop it. Only a
 machine the group dropped is marked, and only when something saved says the
 group brought it: one that moved to another address is not, nor an address a
 member gave that was tried and given up. A key the group handed

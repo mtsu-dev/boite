@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace } from './workspace.svelte';
 import { reveal } from './reveal';
 import { primaryMachine } from './workspace-boot';
@@ -10,6 +10,7 @@ import * as endpoints from './endpoint';
 import * as shellPlatform from './shell-platform';
 import * as draftJournal from './draft-journal';
 import { PROTOCOL_VERSION, RpcErrorCode, type RpcMethodName } from '@boite/contracts';
+import { MemorySnapshotDb, setThreadSnapshots, ThreadSnapshots } from './thread-snapshots';
 
 let workspace: Workspace | undefined;
 afterEach(() => {
@@ -54,6 +55,47 @@ test('restoring a remote selection also connects the shell local core', async ()
   const add = vi.spyOn(w, 'add').mockResolvedValue(true);
   await w.boot();
   expect(add).toHaveBeenCalledWith({ url: 'http://127.0.0.1:41000', token: 'test', local: true }, 'This computer');
+});
+
+test('a remote selection beside a shell core that did not start keeps this computer\'s saved copy, read-only', async () => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const { w, a, b } = await setup();
+  const rows = JSON.parse(JSON.stringify(b.threads.slice(0, 2))) as typeof b.threads;
+  a.localCore = false;
+  a.endpointUrl = 'http://remote.test';
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+  vi.spyOn(a, 'boot').mockResolvedValue();
+  const local = { url: 'http://127.0.0.1:41000', token: 'local-key', local: true };
+  const fromTauri = vi.spyOn(endpoints, 'fromTauri').mockResolvedValue(null);
+  vi.spyOn(endpoints, 'recordedShellEndpoint').mockResolvedValue(local);
+  vi.spyOn(endpoints, 'shellEndpointError').mockReturnValue('the core exited');
+  // Every socket opened, by address: the copy's own machine is never dialled at its old one.
+  const dialled: string[] = [];
+  const Socket = globalThis.WebSocket;
+  vi.stubGlobal('WebSocket', class extends Socket { constructor(url: string | URL, protocols?: string | string[]) { super(url, protocols); dialled.push(String(url)); } });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(['local', local.token])));
+  const scope = 'token:' + Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const list = { principal: 'owner' as const, projects: [], threads: rows, collapsed: [], open: null };
+  await snapshots.writeList('core-local', scope, snapshots.markList('core-local', scope, 'local'), list, () => true);
+  try {
+    await w.boot();
+    const kept = w.machines.find((m) => m.id === local.url);
+    expect(kept?.label).toBe('This computer');
+    expect(kept?.store.offlineCopy).toBe(true);
+    expect(kept?.store.localCore).toBe(true);
+    expect(kept?.store.error).toContain('the core exited');
+    expect(kept?.store.threads.map((t) => t.id)).toEqual(rows.map((t) => t.id));
+    // Its Reconnect asks the app for its core again, and still dials nothing while there is none.
+    const asked = fromTauri.mock.calls.length;
+    await kept!.store.connect().catch(() => undefined);
+    expect(fromTauri.mock.calls.length).toBe(asked + 1);
+    expect(dialled.filter((url) => url.includes('41000'))).toEqual([]);
+    expect(kept?.store.offlineCopy).toBe(true);
+  } finally {
+    setThreadSnapshots(undefined);
+  }
 });
 
 test('closing while the shell endpoint loads does not add a machine afterward', async () => {
@@ -168,6 +210,61 @@ test.each(['primary', 'secondary'] as const)('a %s pairing persists its reload e
     expect(endpoints.readStoredEndpoint()).toEqual(expected);
   } finally {
     release(); await pairing;
+    w.close(); backend.close();
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each(['stands', 'stands, over the entry of the admission before', 'stands, over the entry of the admission before, its first hello unanswered', 'ends before the hello', 'ends as the hello answers'] as const)('a machine reached by a ticket keeps the key its hello hands only while what it was issued for stands: %s', async (when) => {
+  const { w } = await setup();
+  const stands = when.startsWith('stands'), over = when.includes('admission before');
+  // The first socket closes before its hello answers: add says so, and the client's next hello, with the same ticket, takes the key.
+  let unanswered = when.endsWith('unanswered');
+  const member = { coreId: 'b'.repeat(64), groupId: 'grp' };
+  const tickets: unknown[] = [];
+  const url = 'https://member.test';
+  const backend = new FakeClient({ delayMs: 0, coreName: 'Member' });
+  await backend.connect();
+  class TicketSocket {
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: ((event: { code: number }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor() { queueMicrotask(() => this.onopen?.()); }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as { id: number; method: RpcMethodName; params: never };
+      if (frame.method === 'hello') tickets.push((frame.params as { ticket?: string }).ticket);
+      if (frame.method === 'hello' && unanswered) { unanswered = false; queueMicrotask(() => this.onclose?.({ code: 1006 })); return; }
+      void backend.call(frame.method, frame.params).then(result => {
+        const answer = frame.method === 'hello'
+          ? { core: { ...backend.core, coreId: 'b'.repeat(64) }, principal: 'session', session: { id: 'fixture-session', token: 'fixture-key' } } : result;
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: answer }) });
+      }, () => undefined);
+    }
+    close() { this.onclose?.({ code: 1000 }); }
+  }
+  vi.stubGlobal('WebSocket', TicketSocket);
+  // The machine was saved here under the admission before; the next one's key reaches the same entry.
+  const entry = { id: url, label: 'Member', store: new Store(), ...member, epoch: 1 };
+  if (over) w.machines = [...w.machines, entry];
+  // Asked before the hello, then as it answers, after the ticket was spent: the admission or the route may have ended at either.
+  const check = vi.fn(() => stands || when === 'ends as the hello answers' && check.mock.calls.length === 1);
+  try {
+    const added = await w.add({ url, token: '', ticket: 'fixture-ticket', ...member, epoch: over ? 2 : 1 }, 'Member', true, check);
+    // Refused, the key is written nowhere: neither the remembered machines nor the one the page opens on.
+    if (!stands) expect(JSON.stringify({ ...localStorage })).not.toContain('fixture-key');
+    expect(added).toBe(stands && !when.endsWith('unanswered'));
+    expect(w.machines.some(machine => machine.id === url)).toBe(stands);
+    if (when.endsWith('unanswered')) {
+      expect(w.machines.find((machine) => machine.id === url)!.epoch).toBe(1);
+      await vi.waitFor(() => expect(entry.store.connection).toBe('ready'), { timeout: 3_000 });
+    }
+    expect(check).toHaveBeenCalled();
+    // Ended before the hello, the ticket goes nowhere.
+    expect(tickets).toEqual(when === 'ends before the hello' ? [] : when.endsWith('unanswered') ? ['fixture-ticket', 'fixture-ticket'] : ['fixture-ticket']);
+    // The entry says the admission its key is now of, as the group reads it.
+    if (over) expect(w.machines.find((machine) => machine.id === url)).toMatchObject({ ...member, epoch: 2 });
+  } finally {
     w.close(); backend.close();
     vi.unstubAllGlobals();
   }
@@ -528,6 +625,81 @@ async function phoneOfTwo() {
   }));
   return { w, a, b, add, server: (connected = true) => answer(connected) };
 }
+
+test('a remembered machine with a copy here is listed with the window\'s before any hello, keeps a pick made there, and still connects after', async () => {
+  const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
+  setThreadSnapshots(snapshots);
+  const { w, a, b } = await setup();
+  const rows = JSON.parse(JSON.stringify(b.threads.slice(0, 2))) as typeof b.threads;
+  b.client?.close(); b.detach();
+  w.machines = [];
+  a.localCore = false;
+  a.endpointUrl = 'https://laptop.test';
+  upsertEnvironment({ url: 'https://laptop.test', token: 'laptop-key', paired: true, label: 'Laptop', named: true });
+  upsertEnvironment({ url: 'https://server.test', token: 'server-key', paired: true, label: 'Server', named: true });
+  endpoints.storeEndpoint({ url: 'https://laptop.test', token: 'laptop-key', paired: true });
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(['https://server.test', 'server-key'])));
+  const scope = 'token:' + Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const list = { principal: 'owner' as const, projects: [], threads: rows, collapsed: [], open: null };
+  await snapshots.writeList('core-server', scope, snapshots.markList('core-server', scope, 'https://server.test'), list, () => true);
+  // Another computer: its own name, so it is not taken for an alias of the laptop.
+  const backend = new FakeClient({ delayMs: 0, coreName: 'Server' });
+  await backend.connect();
+  // What the server's list holds when its socket opens: the copy stays on screen through the handshake.
+  let drawn: Store | undefined;
+  const opened: { url: string; rows: number }[] = [];
+  class ServerSocket {
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: ((event: { code: number }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(url: string) {
+      opened.push({ url, rows: drawn?.threads.length ?? 0 });
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as { id: number; method: RpcMethodName; params: never };
+      void backend.call(frame.method, frame.params).then((result) => {
+        const answer = frame.method === 'hello' ? { core: { ...backend.core, coreId: 'core-server' }, principal: 'owner' } : result;
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: answer }) });
+      }, (error) => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id,
+        error: { code: RpcErrorCode.Internal, message: String(error) } }) }));
+    }
+    close() { this.onclose?.({ code: 1000 }); }
+  }
+  vi.stubGlobal('WebSocket', ServerSocket);
+  let answer!: () => void;
+  vi.spyOn(a, 'boot').mockReturnValue(new Promise<void>((resolve) => { answer = resolve; }));
+  try {
+    const booting = w.boot();
+    await waitFor(() => w.previews.length === 1);
+    drawn = w.previews[0]!.store;
+    // Both machines are listed while the laptop has not answered, the server from its copy, with no socket.
+    expect(w.machinesOr(a).map((machine) => machine.id)).toEqual(['https://laptop.test', 'https://server.test']);
+    expect(drawn.threads.map((row) => row.id)).toEqual(rows.map((row) => row.id));
+    expect(drawn.client).toBeNull();
+    await w.select(drawn, rows[0]!.id);
+    expect(opened).toEqual([]);
+    // Picked there, the server is what the window shows: the list still has the laptop, and the server under its own name.
+    expect(w.active).toBe(drawn);
+    expect(w.machinesOr(drawn).map((machine) => [machine.id, machine.store])).toEqual([['https://laptop.test', a], ['https://server.test', drawn]]);
+    expect(w.machinesOr(drawn)[1]!.label).toBe('Server');
+    answer();
+    await booting;
+    expect(opened).toEqual([expect.objectContaining({ rows: rows.length })]);
+    expect(opened[0]!.url).toContain('server.test');
+    // The store drawn from the copy is the one connected, and the window stays on the thread picked there.
+    expect(w.machines.map((machine) => machine.store)).toEqual([a, drawn]);
+    expect(w.previews).toEqual([]);
+    expect(drawn.connection).toBe('ready');
+    expect(w.active).toBe(drawn);
+    expect(drawn.openThread?.id).toBe(rows[0]!.id);
+  } finally {
+    w.close(); backend.close();
+    setThreadSnapshots(undefined);
+    vi.unstubAllGlobals();
+  }
+});
 
 test('a remembered machine that never finishes connecting does not keep the group links from looking for good', async () => {
   vi.useFakeTimers();
@@ -1000,7 +1172,85 @@ test('thread links prefer their owner and preserve explicit machine identity', a
     : call(method, params as never));
   const opened = vi.spyOn(w, 'openAgentThread').mockResolvedValue();
   await w.openThreadLink(a, id, 'far-pc', contact.threadId);
-  expect(opened).toHaveBeenCalledWith(a, self, contact);
+  expect(opened).toHaveBeenCalledWith(a, self, contact, undefined);
+});
+
+test.each([
+  ['the same member', true],
+  ['another member', false],
+] as const)('a coordinated thread link that resolves to %s wakes each member once, the probe done before the directory answered', async (_name, same) => {
+  const { w, a } = await setup();
+  const id = a.threads[0]!.id;
+  await w.select(a, id);
+  const far = 'f'.repeat(64), other = 'e'.repeat(64);
+  w.machines = [...w.machines, { id: 'far', label: 'Far PC', store: new Store(), coreId: far }];
+  const self = { coreId: (await a.coordinationIdentity()).coreId, threadId: id };
+  const contact = { coreId: same ? far : other, threadId: 'thr_faraway000000000000', machine: 'Far PC' };
+  const retry = vi.spyOn(w.groups, 'retry').mockImplementation(() => undefined);
+  const call = a.client!.call.bind(a.client!);
+  vi.spyOn(a.client!, 'call').mockImplementation(async (method, params) => {
+    // The targeted probe has already answered nothing by the time the directory does.
+    if (method === 'collaboration.directory') expect(retry).toHaveBeenCalledTimes(1);
+    return method === 'collaboration.get' ? { self } as never
+      : method === 'collaboration.directory' ? { agents: [contact], unavailable: [] } as never
+      : call(method, params as never);
+  });
+  await w.openThreadLink(a, id, 'far-pc', contact.threadId);
+  expect(retry.mock.calls).toEqual(same ? [[far]] : [[far], [other]]);
+  expect(a.error).toBe('Connect to this machine in Settings to open its thread.');
+});
+
+test.each([
+  ['disconnects', false], ['reconnects with another client', false], ['reconnects on the same client', false], ['leaves the list', false],
+  ['disconnects', true], ['reconnects with another client', true], ['reconnects on the same client', true], ['leaves the list', true],
+] as const)('an agent link whose machine %s while another machine is still asked opens nothing there; the click woke that member already: %s', async (change, woke) => {
+  const { w, a, b, cb } = await setup();
+  const id = a.threads[0]!.id;
+  await w.select(a, id);
+  const slow = new Store();
+  slow.attach(new FakeClient({ delayMs: 0, coreId: 'slow-core' }));
+  await slow.connect();
+  w.machines = [...w.machines, { id: 'slow', label: 'Slow', store: slow }];
+  const self = { coreId: (await a.coordinationIdentity()).coreId, threadId: id };
+  const remote = { coreId: (await b.coordinationIdentity()).coreId, threadId: id };
+  let release!: () => void, asked = false, answered = false;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const slowCall = slow.client!.call.bind(slow.client!);
+  vi.spyOn(slow.client!, 'call').mockImplementation(async (method, params) => {
+    if (method === 'collaboration.get') { asked = true; await gate; }
+    return slowCall(method, params as never);
+  });
+  const bCall = b.client!.call.bind(b.client!);
+  vi.spyOn(b.client!, 'call').mockImplementation(async (method, params) => {
+    const result = await bCall(method, params as never);
+    if (method === 'collaboration.get') answered = true;
+    return result;
+  });
+  const retry = vi.spyOn(w.groups, 'retry').mockImplementation(() => undefined);
+  const select = vi.spyOn(w, 'select');
+  // A coordinated link passes the member its click already woke: that one is not woken twice.
+  const opening = w.openAgentThread(a, self, remote, woke ? remote.coreId : undefined);
+  try {
+    await waitFor(() => asked && answered);
+    if (change === 'disconnects') b.connection = 'closed';
+    else if (change === 'leaves the list') w.machines = w.machines.filter((machine) => machine.store !== b);
+    else if (change === 'reconnects on the same client') {
+      // The same client, its socket lost and back: what answered before may be another core now.
+      cb.drop();
+      await cb.restore();
+      expect([b.client, b.connection, b.returns]).toEqual([cb, 'ready', 1]);
+    } else {
+      b.detach();
+      b.attach(new FakeClient({ delayMs: 0 }));
+      await b.connect();
+    }
+    release();
+    await opening;
+  } finally { release(); await opening; }
+  expect(select).not.toHaveBeenCalled();
+  expect(w.active).toBe(a);
+  expect(retry.mock.calls).toEqual(woke ? [] : [[remote.coreId]]);
+  expect(a.error).toBe('Connect to this machine in Settings to open its thread.');
 });
 
 test('an unconnected core never opens a coincident local thread id', async () => {
@@ -1061,8 +1311,15 @@ test('a notification another machine sent opens its thread there once connected,
   const remote = w.machines.find((machine) => machine.store === b)!;
   const pc = 'c'.repeat(64);
   await w.select(a, 't-scheduler');
+  const memberSeen = vi.spyOn(w.groups, 'memberSeen');
+  const retry = vi.spyOn(w.groups, 'retry');
+  expect(w.workerMessage({ type: 'boite.member-seen', core: pc })).toBe(false);
+  expect(memberSeen).toHaveBeenCalledWith(pc);
+  expect(w.active).toBe(a);
+  retry.mockClear();
   // The machine is not connected as that member yet: the tap waits for it.
   const waiting = w.openMemberThread(pc, 't-descriptors', 3000);
+  expect(retry).toHaveBeenCalledWith(pc);
   await new Promise((resolve) => setTimeout(resolve, 300));
   remote.coreId = pc;
   expect(await waiting).toBe(true);
@@ -1086,6 +1343,27 @@ test('a notification another machine sent opens its thread there once connected,
   expect(await older).toBe(false);
   expect(await newer).toBe(true);
   expect(w.active).toBe(b);
+});
+
+test('a notification tapped at launch outlasts the landing the boot picks, and gives way to Settings opened meanwhile', async () => {
+  const { w, a } = await setup();
+  const pc = 'e'.repeat(64);
+  const member = vi.spyOn(w, 'openMemberThread').mockResolvedValue(true);
+  window.history.replaceState(null, '', '/?fake=1');
+  const boot = vi.spyOn(w, 'boot').mockImplementation(() => a.boot());
+  await w.bootAt({ thread: 't-descriptors', member: pc });
+  // The boot landed on a draft by itself: the tap still opens.
+  expect(a.draft).not.toBeNull();
+  expect(member).toHaveBeenCalledExactlyOnceWith(pc, 't-descriptors');
+  member.mockClear();
+  let booted!: () => void;
+  boot.mockReturnValue(new Promise<void>((resolve) => { booted = resolve; }));
+  const tapped = w.bootAt({ thread: 't-descriptors', member: pc });
+  a.showSettings('machines');
+  booted();
+  await tapped;
+  expect(member).not.toHaveBeenCalled();
+  expect(a.page).toBe('settings');
 });
 
 test('a tapped limit alert opens Limits on the machine it names, unless the user moved on while it connects', async () => {
@@ -1140,6 +1418,43 @@ test('a network change one machine reports tries every machine that is not conne
     far.client?.close();
     far.detach();
   }
+});
+
+test.each([
+  { back: undefined, connection: 'connecting' },
+  { back: { away: 60_000, remoteOnly: false }, connection: 'connecting' },
+  { back: { away: 60_000, remoteOnly: false }, connection: 'ready' },
+])('resuming saved machines (%o) skips group keys for refused routes or admissions', ({ back, connection }) => {
+  const w = new Workspace();
+  const opened = (url: string) => {
+    const client = new WsClient({ url, token: 'key' });
+    return { client, wake: vi.spyOn(client, 'wake').mockResolvedValue(), resume: vi.spyOn(client, 'resume').mockResolvedValue() };
+  };
+  const store = (url: string, rest: Record<string, unknown> = {}) => ({ connection, groupKnown: false, group: null, endpointUrl: url, ...rest }) as unknown as Store;
+  // B moved, C has a drop mark, and F was readmitted at the same address.
+  const roster = { id: 'grp', name: 'Home', self: 'a', devices: [], cores: [['a', 'http://10.0.0.1:1'], ['b', 'http://100.64.0.3:1'], ['c', 'http://100.64.0.4:1'], ['f', 'http://100.64.0.7:1']].map(([coreId, address]) => ({ coreId: coreId!, name: coreId!, addresses: [address!], epoch: coreId === 'f' ? 2 : 1 })) };
+  const a = store('http://10.0.0.1:1', { connection: 'ready', groupKnown: true, group: roster, client: new FakeClient() });
+  const moved = opened('http://100.64.0.2:1'), dropped = opened('http://100.64.0.4:1'), byHand = opened('http://100.64.0.5:1'), unwitnessed = opened('http://100.64.0.6:1'), readmitted = opened('http://100.64.0.7:1');
+  endpoints.setDropped('http://100.64.0.4:1', 1);
+  w.machines = [
+    { id: 'http://10.0.0.1:1', label: 'A', store: a },
+    { id: 'http://100.64.0.2:1', label: 'B', store: store('http://100.64.0.2:1', { client: moved.client }), coreId: 'b', groupId: 'grp', epoch: 1 },
+    { id: 'http://100.64.0.4:1', label: 'C', store: store('http://100.64.0.4:1', { client: dropped.client }), coreId: 'c', groupId: 'grp', epoch: 1 },
+    { id: 'http://100.64.0.5:1', label: 'D', store: store('http://100.64.0.5:1', { client: byHand.client }) },
+    { id: 'http://100.64.0.6:1', label: 'E', store: store('http://100.64.0.6:1', { client: unwitnessed.client }), coreId: 'e', groupId: 'far', epoch: 1 },
+    { id: 'http://100.64.0.7:1', label: 'F', store: store('http://100.64.0.7:1', { client: readmitted.client }), coreId: 'f', groupId: 'grp', epoch: 1 }
+  ];
+  w.resumeMachines(back);
+  const woken = (spies: ReturnType<typeof opened>) => (back === undefined ? spies.wake : spies.resume).mock.calls.length;
+  expect([moved, dropped, byHand, unwitnessed, readmitted].map(woken)).toEqual([0, 0, 1, 1, 0]);
+  // Away: a live socket is checked as after that long gone (`WsClient.resume`), no plain wake.
+  if (back !== undefined) expect(byHand.resume).toHaveBeenCalledWith(60_000, expect.any(Function));
+  // Asked again as the socket it opens says hello, which may be late: a mark written meanwhile refuses it then.
+  const admit = (back === undefined ? unwitnessed.wake : unwitnessed.resume).mock.calls[0]?.find((arg) => typeof arg === 'function') as (() => boolean) | undefined;
+  expect(admit?.()).toBe(true);
+  endpoints.setDropped('http://100.64.0.6:1', 1);
+  expect(admit?.()).toBe(false);
+  for (const { client } of [moved, dropped, byHand, unwitnessed, readmitted]) client.close();
 });
 
 test('network signals every 2.5 seconds leave a handshake that takes 3 seconds to finish, on its one socket', async () => {

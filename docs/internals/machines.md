@@ -148,8 +148,9 @@ a page restored from the back/forward cache also send the `hello` first, and
 replace the socket only if it stays silent for 4 seconds, so a tab switch no
 longer drops a healthy connection or reloads the lists. After 8 seconds or more
 out of sight, a remote socket is not waited on: `App.svelte` passes how long the
-page was hidden to `WsClient.resume`, which opens a new socket at once beside
-the `hello` of the old one. The first to prove alive is kept. An answer on the
+page was hidden through `Workspace.resumeMachines` to `WsClient.resume`,
+which opens a new socket at once beside the `hello` of the old one. The first
+to prove alive is kept. An answer on the
 old socket closes the new one quietly and nothing changes; the new socket's
 hello first replaces the old one as any reconnect does (its calls fail as
 dropped, the threads are subscribed again, the clock offset comes from the new
@@ -164,6 +165,16 @@ checked. With the page in sight, one timer for the whole app compares how far
 means the system slept, a laptop closed on the app, and every remote client is
 resumed as after that long away (`watchWake` in `ws-client-utils.ts`). The
 timer stops while the page is hidden.
+
+On an app-triggered wake or resume, the workspace skips a saved group key
+when a drop mark or the current witness rosters refuse its route or admission.
+A page return can open a fresh socket even if the old one still appears ready,
+so the same check applies in that state. Explicit reconnects check the key
+again before sending the first hello, including on retries before a socket
+has become ready. Only a key the group brought, or one this device's key signs
+for that member, carries that check into the socket's retries. A machine paired
+by hand at a member's address is checked once before it is woken; its socket
+then keeps its own key while it retries.
 
 A prompt whose socket went while it was being sent is not reported as an
 error at once. The failure carries `data.transport: 'dropped'`, the store waits
@@ -190,17 +201,17 @@ still starts the next attempt at once. Until 2026-11-15 an offline browser
 parked a remote host's retries until that event, and a phone could stay
 offline for minutes after its network had come back.
 
-A change of network retries every machine that is waiting out its backoff at
-once, and the group's members too (`GroupLinks.retry`). A machine whose
-handshake is under way keeps that socket (`WsClient.wake`): signals every few
-seconds would otherwise restart a slow handshake before it could finish. Four signals count as one: the `network.changed` event of
-any connected core, the browser's `online` event, a `change` of
-`navigator.connection`, and a machine of the window reconnecting by itself
-after failed attempts. These four that arrive together give one retry at once
-and at most one more a second later. A fifth signal skips that settling: a
-machine of the window that is ready again after losing its link, by any path,
-retries every other machine waiting out its backoff at once (`GroupLinks.start`,
-through `Workspace.resumeMachines`), since the link it proves is already back. A core sends `network.changed` to its owner
+A change of network immediately retries machines waiting out their backoff and
+probes the group's members (`GroupLinks.retry`). `WsClient.wake` keeps any
+handshake already in progress so frequent signals cannot restart it. The
+`network.changed` event from a connected core, the browser's `online` event,
+and changes to `navigator.connection` share one immediate retry and at most one
+more a second later.
+
+A machine can also return after losing its link or finish its first hello
+after retrying. Either event prompts `Workspace.resumeMachines` to wake other
+saved connections and preserves the group's probe and ticket delays. A core
+sends `network.changed` to its owner
 connections when the set of its non-internal interface addresses changes, so
 Tailscale coming up or the computer joining another Wi-Fi is seen within about
 2.5 seconds. It reads its interfaces every 2.5 seconds only while an owner
@@ -370,7 +381,11 @@ the Contacts page says "<mochi> is on <machine>, offline for now"
 that one is connected, else on the window's machine. It makes none while any
 connected owner machine already lists one (`operatorHost`, `lib/operator.ts`).
 A change of the role moves the Contacts mochi to the new Mochis machine by itself,
-before its contact links ([contacts](contacts.md#group-to-group)). Other mochis
+before its contact links ([contacts](contacts.md#group-to-group)). When that
+machine already runs its own, a member's copy is a spare: it hands its contacts
+there, then archives itself, and its owner may archive it sooner from its menu
+([built-in mochis](mochis.md#built-in-mochis)). The Mochis machine's own and a
+group's last one keep Reset only. Other mochis
 made before stay where they are; each one moves from its settings
 ([moving a mochi](mochis.md#moving-a-mochi-to-another-machine)).
 
@@ -497,8 +512,44 @@ turn before delivering them as a new turn. Delivery receipts
 prevent a stale cache from replaying consumed entries. A refused or ambiguous
 submission pauses the queue with its reason; unconfirmed delivery is never
 retried automatically. Taking an entry back into the box and sending it again
-creates a new request. A machine offline since the app started has no cards to
-open: the client keeps no copy of the thread list.
+creates a new request.
+
+The last thread list is encrypted on the device alongside the recent pages.
+It holds projects, thread summaries, expanded groups and the open thread, and
+uses up to 2 MiB per list and 4 MiB across lists. The saved credential selects
+the list before hello. The core's identity and principal are checked when it
+answers, and live rows replace the cached data in place.
+
+Until that hello, the list's core id and principal stand in for the live ones
+(`StartupListState.identity`): `DeviceSnapshots` reads (`mayHold`, `read`, never
+`schedule` or `drop`) take them when `store.core` is still unset, so any of the
+machine's recent pages opens from the device while the machine is unreachable at
+launch, not only the list's own open thread. `store.offlineCopy` is set while
+that identity stands and the connection is not ready: the composer sends
+nothing, not even into the outbox (`queuePrompt` refuses any caller), since the
+page may be stale, and shows the
+saved-copy notice (`composer-offline` with `data-kind="copy"`) once the attempt
+failed or 3 seconds passed with no hello. A done thread, which has no composer,
+shows that notice over its own, and a stop notice that replaces the box keeps it
+above. Such an open reads its page without the 250 ms cap, since there is
+nothing else to show, and keeps it if the machine list attaches a client
+meanwhile, as long as the cached identity still stands. In the desktop shell, a
+core that does not start, even at once, leaves the copy its last address draws on
+a client of that address that never opens by itself (`store/shell-copy.ts`): the
+error says why, and Reconnect asks the shell for its core before any socket to
+the old address. This holds for the machine the window opened on and for this
+computer beside a remote one, which then stays in the list as This computer.
+When the core comes back on another port, the conversation read from the copy
+opens again once the same machine answers, archived there meanwhile included,
+unless the user opened another page during the hello. A socket that never
+reached the machine fails as `unreachable` (`lib/rpc-error.ts`), and its error is
+minor and toast-free while the copy shows or is still being read. The hello clears the identity; the
+reconnect reopens the thread and resumes it from the snapshot's cursor. Until the machine's page applies, every
+conversation whose page was read from the copy stays read-only (`startup.copied`, `fromCopy`): Send and the
+queue wait, and a purge meanwhile takes that page off screen. A purge
+of the machine, its address or the credential's scope discards the list, the
+identity and every page, so an unlinked machine or a revoked device leaves
+nothing readable.
 
 The client does keep the last page of each machine's 8 most recently opened
 threads (`lib/thread-snapshots.ts`), so that one opened after a reload paints

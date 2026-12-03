@@ -1,7 +1,8 @@
 // Owns remembered environments and updates to the keys a device holds for them.
 import { withoutTrailingSlashes } from '@boite/contracts';
+import { dropDeviceKey, heldDeviceKey } from './device-key';
 import { droppedAddresses, memberKey, setDropped, setMark } from './endpoint-dropped';
-import { threadSnapshots } from './thread-snapshots';
+import { deviceScope, threadSnapshots, tokenScope } from './thread-snapshots';
 import { brought, signsOf, readStoredEndpoint, storeEndpoint, clearStoredEndpoint, rawStoredUrl, type Endpoint } from './endpoint-storage';
 
 /**
@@ -183,21 +184,62 @@ export function rememberDevice(url: string, coreId: string): StoredEnvironment[]
 }
 
 /**
+ * A revoked device key can no longer open any of the cores it signed for: what
+ * was cached under it goes, at every address. A token or another device key of
+ * the same machine is another credential and keeps its own.
+ */
+export function revokeDeviceKey(id: string): ReturnType<typeof heldDeviceKey> {
+  dropDeviceKey(id);
+  const stored = readStoredEndpoint();
+  const signed = new Set([...readEnvironments(), ...(stored ? [stored] : [])].flatMap(endpoint => endpoint.signs ? [deviceScope(withoutTrailingSlashes(endpoint.url), endpoint.signs, id)] : []));
+  for (const scope of signed) void threadSnapshots()?.purgeScope(scope);
+  return heldDeviceKey();
+}
+
+/**
  * Forgets the core. Its key stays valid there until revoked; it just opens
  * nothing from here. With `token`, only the entry that still holds that key
  * goes: another window may have paired the machine anew since.
+ * The shell supplies its own purge because its address can change.
  */
-export function removeEnvironment(url: string, token?: string): StoredEnvironment[] {
-  const all = readEnvironments();
-  const list = all.filter((env) => env.url !== withoutTrailingSlashes(url) || (token !== undefined && env.token !== token));
-  storeEnvironments(list);
-  // The threads this device kept of that machine, and their key, go with it.
-  if (list.length < all.length) void threadSnapshots()?.purgeUrl(withoutTrailingSlashes(url));
-  // The same key may be the one the window opens on next time: it goes too, or the
-  // next start would send it to the address it was just forgotten at.
-  const stored = readStoredEndpoint();
-  if (stored?.url === withoutTrailingSlashes(url) && all.some((env) => !list.includes(env) && env.token === stored.token)) clearStoredEndpoint();
+export function removeEnvironment(url: string, token?: string, { purgeSnapshots = true } = {}): StoredEnvironment[] {
+  const { list, credential, keptActive } = dropEnvironment(url, token);
+  if (!purgeSnapshots) return list;
+  const address = withoutTrailingSlashes(url);
+  const snapshots = threadSnapshots();
+  if (token === undefined && !keptActive) void snapshots?.purgeUrl(address);
+  else if (snapshots) {
+    // A token named here goes even when no entry holds it any more: no entry at this address still does.
+    const held = token || credential?.token;
+    if (held) void tokenScope(address, held).then(scope => snapshots.purgeScope(scope)).catch(() => undefined);
+    else {
+      const key = heldDeviceKey();
+      if (credential?.signs && key) void snapshots.purgeScope(deviceScope(address, credential.signs, key.id));
+    }
+  }
   return list;
+}
+
+/**
+ * The core refused `token`: its entry goes as `removeEnvironment` takes it, but
+ * the copies of that machine stay. The caller purges the refused credential's
+ * own; another key of the same machine, here or at another address, keeps its.
+ */
+export function revokeEnvironment(url: string, token: string): StoredEnvironment[] {
+  return dropEnvironment(url, token).list;
+}
+
+function dropEnvironment(url: string, token?: string): { list: StoredEnvironment[]; credential: Endpoint | undefined; keptActive: boolean } {
+  const address = withoutTrailingSlashes(url);
+  const all = readEnvironments();
+  const list = all.filter((env) => env.url !== address || (token !== undefined && env.token !== token));
+  storeEnvironments(list);
+  const stored = readStoredEndpoint();
+  const removed = all.find((env) => !list.includes(env));
+  const dropsActive = stored?.url === address && (token ?? removed?.token ?? stored.token) === stored.token;
+  if (dropsActive) clearStoredEndpoint();
+  // The active key can be the only entry, before the remembered environments were written.
+  return { list, credential: removed ?? (dropsActive ? stored : undefined), keptActive: stored?.url === address && !dropsActive };
 }
 
 /**
@@ -209,7 +251,7 @@ export function removeEnvironment(url: string, token?: string): StoredEnvironmen
  * `machine.epoch`, a key another window saved there for a later admission
  * of that machine is not the one let go of, and stays.
  */
-export function removeBrought(url: string, machine: { coreId: string; groupId?: string; epoch?: number }, dropped?: number): StoredEnvironment[] {
+export function removeBrought(url: string, machine: { coreId: string; groupId?: string | undefined; epoch?: number | undefined }, dropped?: number): StoredEnvironment[] {
   const { coreId, groupId, epoch } = machine;
   // The machine is marked whatever is saved for this address: another window may hold it under another one.
   if (dropped !== undefined && groupId !== undefined) setMark(memberKey(groupId, coreId), dropped);
@@ -221,7 +263,7 @@ export function removeBrought(url: string, machine: { coreId: string; groupId?: 
   if (!mine || (saved !== undefined && saved.coreId !== coreId)) return readEnvironments();
   const later = (entry: { epoch?: number } | null | undefined): boolean => epoch !== undefined && entry?.epoch !== undefined && entry.epoch > epoch;
   if (later(saved ?? (stored?.url === withoutTrailingSlashes(url) ? stored : undefined))) return readEnvironments();
-  if (dropped === undefined) return removeEnvironment(url, saved?.token);
+  if (dropped === undefined) return removeEnvironment(url, (saved ?? stored)?.token);
   // The address is marked first: a key another window left for that machine, in the list or as the core
   // it opens on, is not read again either.
   setDropped(url, dropped);

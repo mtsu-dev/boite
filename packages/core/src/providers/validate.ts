@@ -3,7 +3,7 @@ import { expandDescriptor } from './expand.ts';
 import { reject, asObject, asString, asBoolean, checkKeys, checkRoots, checkStringMap } from './validate-primitives.ts';
 import { checkProfiles } from './validate-profile.ts';
 import { checkAuth, checkLogin, checkIsolation, checkSeedFiles } from './validate-auth.ts';
-import { checkShared, checkSharedKeys, checkHookSources, checkQuirks } from './validate-share.ts';
+import { checkShared, checkSharedKeys, checkHookSources, checkModelSources, checkQuirks } from './validate-share.ts';
 import { checkModels, checkCapabilities } from './validate-models.ts';
 export { Rejection } from './validate-primitives.ts';
 
@@ -25,6 +25,7 @@ const DESCRIPTOR_KEYS = [
   'shared',
   'sharedKeys',
   'hookSources',
+  'modelSources',
   'quirks',
   'experimental',
   'deprecated',
@@ -98,6 +99,7 @@ export function validateDescriptor(
       ...(obj['shared'] === undefined ? {} : { shared: checkShared(obj['shared'], file, profiles, guarded) }),
       ...(obj['sharedKeys'] === undefined ? {} : { sharedKeys: checkSharedKeys(obj['sharedKeys'], file, profiles, guarded) }),
       ...(obj['hookSources'] === undefined ? {} : { hookSources: checkHookSources(obj['hookSources'], file, profiles, capabilities.hooks) }),
+      ...(obj['modelSources'] === undefined ? {} : { modelSources: checkModelSources(obj['modelSources'], file, profiles) }),
       ...(obj['quirks'] === undefined ? {} : { quirks: checkQuirks(obj['quirks'], file) }),
       ...(obj['experimental'] === undefined ? {} : { experimental: asBoolean(obj['experimental'], file, 'experimental') }),
       ...(obj['deprecated'] === undefined ? {} : { deprecated: checkDeprecated(obj['deprecated'], file) }),

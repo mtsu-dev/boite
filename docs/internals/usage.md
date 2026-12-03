@@ -616,9 +616,9 @@ setting `resumes` (`threads/resume.ts`), so a restart arms it again, and long
 waits re-arm in minute steps so a wake from sleep fires on time. The row shows
 it as `retry` (`kind: 'usage-limit'`, `at`, `resetsAt`) with Do not resume.
 
-Nothing is planned for a failure whose window already reset (no retry loop),
-for a window the thread already resumed after, for a sub-thread, or for a
-compaction or a letter. A mochi's `routine` or `event` turn does plan one: a
+No reset timer is planned when the window already reset, when the thread
+already resumed after that window, or for a compaction or a letter.
+A mochi's `routine` or `event` turn does plan one: a
 daily routine would otherwise be lost until the next day, and the facts of an
 event turn are spent once it started. When the plan fires, it is dropped
 instead if the setting went off, the thread was archived, answered, stopped or
@@ -627,9 +627,19 @@ waits for the user, or the user paused its team. A cache ping in the way
 stops and lets it go; it neither cancels the plan nor counts as the turn that
 answered. At startup a dispatching plan with an admission receipt is settled.
 A dispatching plan without a receipt is armed again.
+When the owner switches a thread's account, model or provider, the same
+transaction replaces its old timer with a plan due immediately. It checks the
+new selection's subscription quota and applies the same guards before
+admitting the continuation. A check with no confirmed quota drops the plan.
+A conversation keeps manual recovery and can resume on a later switch. A
+delegated assignment reports the interruption to its parent. The reading must
+cover the selected route, such as the Codex Spark bucket or OpenCode Go models.
+When Codex is set to its own model, Boite reads the configured model for the
+quota check and passes it to the resumed turn. The thread keeps its default
+selection.
+The switch can also continue an interrupted conversation whose reset time is unknown.
 The resume is a `resume` turn with the request id `limit-resume_<turnId>`,
-labelled "Resumed after the usage limit reset", whose prompt asks the agent to
-continue without repeating work.
+whose prompt asks the agent to continue without repeating work.
 
 Any other failure resumes by itself as an automatic resume
 ([restart handoff](restart-handoff.md#turns-that-stop-before-their-answer)),
@@ -637,8 +647,8 @@ shown as `retry` with `kind: 'auto-continue'`.
 
 `turns.cancelRetry` and `turns.stop` cancel every kind; a paired phone may
 call both, since cancelling spends nothing. `?fake=1&retry=capacity`,
-`?fake=1&retry=usage-limit` and `?fake=1&retry=auto-continue` put each banner
-on a fake thread.
+`?fake=1&retry=usage-limit`, `?fake=1&retry=usage-switch`, `?fake=1&retry=usage-unknown` and
+`?fake=1&retry=auto-continue` put each banner on a fake thread.
 
 ## Paired devices
 

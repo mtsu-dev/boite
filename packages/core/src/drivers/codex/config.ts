@@ -6,6 +6,10 @@ import type { CodexRpc } from './rpc.ts';
 
 /** The keys of `config/read`'s effective configuration this driver reads. */
 interface CodexConfig {
+  /** The model Codex takes when a thread names none; a profile in force names its own over it. */
+  model?: string | null;
+  profile?: string | null;
+  profiles?: Record<string, { model?: string | null } | null> | null;
   mcp_servers?: Record<string, { enabled?: boolean } | null> | null;
   mcp_optional_startup_grace_ms?: number | null;
 }

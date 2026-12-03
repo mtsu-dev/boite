@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { MAX_THREAD_TERMINALS, type RpcEvents } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
+import { accountLoginRevision } from '../src/account-login-revision.ts';
 import { HISTORY_CHARS, OutputHistory, commandLine, pickShell, threadTerminalId, windowsPty } from '../src/terminals.ts';
 import { HistoryAnnounce, defaultHistoryFile, integrate, parseHistory } from '../src/terminal-integration.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
@@ -448,6 +449,7 @@ describe('terminals', () => {
     expect(updates).toEqual([]);
     await client.call('terminals.close', { id });
     await waitFor(() => updates.includes('ok'), SHELL_MS);
+    expect(accountLoginRevision(harness.core, account.id)).toEqual(expect.any(String));
   }, 40_000);
 
   test('a login that is not a terminal one refuses a terminal, and the shipped menu logins are', async () => {

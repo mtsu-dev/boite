@@ -19,6 +19,18 @@ export function transportFailure(message: string): RpcFailure {
 }
 
 /**
+ * A socket that never reached the machine: it refused or did not answer before any hello. Where this device shows the
+ * machine from its own copy, which already says it is offline, that is all there is to say.
+ */
+export function unreachableFailure(message: string): RpcFailure {
+  return new RpcFailure({ code: RpcErrorCode.Internal, message, data: { transport: 'unreachable' } });
+}
+
+export function wasUnreachable(error: unknown): boolean {
+  return error instanceof RpcFailure && (error.data as { transport?: unknown } | undefined)?.transport === 'unreachable';
+}
+
+/**
  * A call made while the machine was not connected: it never left this client.
  * Its own marker lets a surface say so in words, or stay quiet where the
  * machine's status already reads offline.
