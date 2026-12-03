@@ -857,11 +857,11 @@ test('a history-image refusal whose write fails stays retryable and owes its res
   restores.push(() => { LIMIT_RESUME.maxStepMs = maxStepMs; reads.mockRestore(); });
   await pcOwner.call('threads.update', { threadId: id, accountId: account.id, model: textOnly });
   await waitFor(() => writes > 0, 3_000);
-  await Bun.sleep(400);
-  const count = desk.core.delegation.get(threadId).messages.filter(mail => mail.from.threadId === id && mail.origin === 'result').length;
+  const received = () => desk.core.delegation.get(threadId).messages.filter(mail => mail.from.threadId === id && mail.origin === 'result').length;
+  await waitFor(() => received() > 0, 5_000);
   const dispatching = pc.core.threads.resumes.entry(id)?.plan?.dispatching;
   const receipt = pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`);
-  expect({ count, dispatching, receipt, dispatched: prompts.get(id)!.length - 1 }).toEqual({ count: 1, dispatching: undefined, receipt: null, dispatched: 0 });
+  expect({ count: received(), dispatching, receipt, dispatched: prompts.get(id)!.length - 1 }).toEqual({ count: 1, dispatching: undefined, receipt: null, dispatched: 0 });
 }, 15_000);
 
 // A reset was reported for the route its turn went by: a route changed during that turn, during the reset read, by the gateway's path
