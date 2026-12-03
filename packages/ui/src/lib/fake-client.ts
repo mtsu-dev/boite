@@ -63,12 +63,12 @@ import { pairingMethods } from './fake-client/pairing';
 import { projectMethods } from './fake-client/projects';
 import { pathKey } from './fake-client/checks';
 import { projectIconMethods } from './fake-client/project-icons';
-import { providerCatalogMethods } from './fake-client/provider-catalog';
+import { announceProviders, changedSetups, providerSetups, providerCatalogMethods } from './fake-client/provider-catalog';
 import { providerInstallMethods } from './fake-client/provider-installs';
 import { RELEASES } from './fake-client/providers';
 import { clearRequestsOf, requestMethods } from './fake-client/requests';
 import { stateMethods } from './fake-client/state';
-import { closeSecrets, secretMethods } from './fake-client/secrets';
+import { closeSecrets, secretMethods, seedSecretDemo } from './fake-client/secrets';
 import { refuseTeamChats, teamMethods } from './fake-client/teams';
 import { councilMethods, seedCouncilDemo } from './fake-client/council';
 import { resourceMethods } from './fake-client/resources';
@@ -104,6 +104,7 @@ import { applyPolicy, policyGate } from './fake-client/policy';
 import { seedSuggestion } from './fake-client/prompt-suggestions';
 
 export type { FakeClientOptions } from './fake-client/context';
+export { spareBots } from './fake-client/spare-bots';
 
 /**
  * What the core's chunk frames would have told `onProgress` about `result`:
@@ -160,6 +161,7 @@ export class FakeClient implements ObservableClient {
     }
     if (options.windowsDemo) seedWindowsDemo(ctx);
     if (options.suggestDemo) seedSuggestion(ctx);
+    if (options.secretDemo) seedSecretDemo(ctx);
     if (options.councilDemo) seedCouncilDemo(ctx);
     if (options.pluginArchiveDemo) {
       const at = Date.now() - 3_600_000;
@@ -512,11 +514,12 @@ export class FakeClient implements ObservableClient {
 
   /** The policy file edited on the fake machine, as the core's watcher rereads it and announces the change. */
   changePolicy(policy: PolicyState): void {
+    const before = providerSetups(this.#ctx);
     this.#ctx.policy = structuredClone(policy);
     applyPolicy(this.#ctx);
     this.#ctx.emit('policy.changed', structuredClone(policy));
     this.#ctx.emit('settings.updated', this.#ctx.settingsInForce());
-    this.#ctx.emit('providers.updated', { loaded: structuredClone(this.#ctx.providers), rejected: [] });
+    announceProviders(this.#ctx, changedSetups(before, providerSetups(this.#ctx)));
   }
 
   /** A line of the core's own log, as `core.log` carries it: a failed scheduler, a guard at work. */
@@ -604,6 +607,11 @@ export class FakeClient implements ObservableClient {
     const account = this.#ctx.accounts.find((a) => a.id === accountId);
     if (!account) throw this.#ctx.notFound('account', accountId);
     this.#ctx.emit('accounts.updated', structuredClone(account));
+  }
+
+  /** The provider list announced alone, as a core from before `providers.catalogsDropped` does after any change. */
+  announceProvidersOnly(): void {
+    this.#ctx.emit('providers.updated', { loaded: structuredClone(this.#ctx.providers), rejected: [] });
   }
 
   /** A hook that blocked, failed, stopped a turn or was skipped, as the core records it and announces it with `hooks.changed`. */

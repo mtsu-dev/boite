@@ -1,6 +1,9 @@
-import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { AUTO_CONTINUE } from '../src/threads/auto-continue.ts';
+import { SessionTasks } from '../src/drivers/claude/tasks.ts';
+import type { SessionContext } from '../src/drivers/types.ts';
+import type { SpawnedChild } from '../src/procs.ts';
 import { waitFor } from './harness.ts';
 import {
   answerEach,
@@ -23,10 +26,102 @@ useClaudeHarness();
 const carryOn = { ...AUTO_CONTINUE, delaysMs: [...AUTO_CONTINUE.delaysMs] };
 afterEach(() => {
   Object.assign(AUTO_CONTINUE, { ...carryOn, delaysMs: [...carryOn.delaysMs] });
-  setSystemTime();
 });
 
 describe('claude driver: questions and background work', () => {
+  test('a prompt sent during Claude CLI exit drainage uses a fresh process and carries its lost work', async () => {
+    const client = await harness.connect();
+    const threadId = await claudeThread(client);
+    const sessionId = 'sess-draining-crash';
+    const exited = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    let child: SpawnedChild | undefined;
+    scripted((fake, options) => {
+      if (queries.length > 1) return;
+      const spawned = options.spawnClaudeCodeProcess!({
+        command: process.execPath,
+        args: ['-e', "process.stdin.once('data', () => process.exit(3)); process.stdin.resume()"],
+        env: { ...process.env },
+        signal: new AbortController().signal,
+      }) as SpawnedChild;
+      child = spawned;
+      const emit = spawned.emit.bind(spawned);
+      spawned.emit = ((event: string | symbol, ...args: unknown[]) => {
+        if (event !== 'close') return emit(event, ...args);
+        void closed.promise.then(() => emit(event, ...args));
+        return true;
+      }) as SpawnedChild['emit'];
+      spawned.once('exit', () => {
+        fake.exitError = 'Claude Code process exited with code 3';
+        fake.end();
+        exited.resolve();
+      });
+    }, (fake, prompt, index) => {
+      if (prompt.endsWith('start work')) {
+        fake.emit(init(sessionId));
+        fake.emit(sdk({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId,
+          tasks: [{ task_id: 'monitor', task_type: 'monitor', description: 'Watch the test build' }] }));
+        fake.emit(success(sessionId));
+      } else answerEach(sessionId)(fake, prompt, index);
+    });
+
+    expect(await runTurn(client, threadId, 'start work')).toBe('done');
+    child!.stdin.write('exit');
+    await exited.promise;
+    const started = client.next('turn.started', turn => turn.threadId === threadId, 2500);
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 2500);
+    try {
+      await client.call('turns.start', { threadId, prompt: 'continue manually' });
+      await started;
+      // The SDK received exit before this turn started. Its stderr still has
+      // time to drain while the core arrives at prompt composition.
+      await Bun.sleep(100);
+    } finally { closed.resolve(); }
+    expect((await finished).status).toBe('done');
+    expect(calls.map(call => call.prompts.length)).toEqual([1, 1]);
+    expect(calls[1]?.prompts[0]).toContain('Background work did not finish before the agent process exited: "Watch the test build".');
+    expect(harness.core.threads.backgroundLosses.owed(threadId)).toBe(false);
+  });
+
+  test.each(['wake crashes', 'Stop cancels the wake'])('%s leaves the notice for the next successful prompt', async (scenario) => {
+    const client = await harness.connect();
+    const threadId = await claudeThread(client);
+    const sessionId = 'sess-lost-wake';
+    const lostWork = 'Follow the test build';
+    AUTO_CONTINUE.delaysMs = [20];
+    scripted((fake, options) => {
+      if (scenario !== 'wake crashes' || options.resume !== sessionId || queries.length !== 2) return;
+      fake.exitError = 'Claude Code process exited with code 137';
+      fake.end();
+    }, (fake, prompt, index) => {
+      if (prompt.endsWith('start work')) {
+        fake.emit(init(sessionId));
+        fake.emit(sdk({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId,
+          tasks: [{ task_id: 'monitor', task_type: 'monitor', description: lostWork }] }));
+        fake.emit(success(sessionId));
+      } else answerEach(sessionId)(fake, prompt, index);
+    });
+
+    expect(await runTurn(client, threadId, 'start work')).toBe('done');
+    const notice = client.next('message.started', message => message.threadId === threadId && message.role === 'system'
+      && message.parts.some(part => part.type === 'text' && part.text.includes(lostWork)), 2500);
+    const woke = scenario === 'wake crashes'
+      ? client.next('turn.finished', turn => turn.threadId === threadId && turn.execution?.backgroundRecovery === true, 2500)
+      : null;
+    queries[0]!.exitError = 'Claude Code process exited with code 137';
+    queries[0]!.end();
+    await notice;
+
+    if (woke) expect((await woke).status).toBe('error');
+    else expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true });
+    await Bun.sleep(350);
+    expect(harness.core.journal.listTurns(threadId)).toHaveLength(woke ? 2 : 1);
+    expect(await runTurn(client, threadId, 'continue manually')).toBe('done');
+    expect(calls.at(-1)?.prompts.at(-1)).toContain(lostWork);
+    expect(await runTurn(client, threadId, 'follow up')).toBe('done');
+    expect(calls.at(-1)?.prompts.at(-1)).not.toContain(lostWork);
+  });
+
   test('a background shell keeps the CLI after the turn, and what it writes when done opens a turn of its own', async () => {
     const client = await harness.connect();
     const threadId = await claudeThread(client);
@@ -416,7 +511,7 @@ describe('claude driver: questions and background work', () => {
     await waitFor(() => (queries[0] as unknown as { ended: boolean }).ended);
   });
 
-  test('an idle CLI that crashes under a live background task wakes its thread once, naming the task', async () => {
+  test('an idle CLI exit names unfinished work in the thread and wakes the agent once', async () => {
     AUTO_CONTINUE.delaysMs = [30, 30];
     const client = await harness.connect();
     const threadId = await claudeThread(client);
@@ -427,7 +522,15 @@ describe('claude driver: questions and background work', () => {
       fake.emit(init(sessionId));
       fake.emit(assistant(sessionId, [{ type: 'tool_use', id: 'toolu_ci', name: 'Bash', input: { command: 'gh run watch', run_in_background: true } }]));
       fake.emit(sdk({ type: 'system', subtype: 'task_started', session_id: sessionId, task_id: 'bash-ci', tool_use_id: 'toolu_ci', description: 'gh run watch', task_type: 'local_bash', is_backgrounded: true }));
-      fake.emit(sdk({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [{ task_id: 'bash-ci', task_type: 'local_bash', description: 'gh run watch' }] }));
+      fake.emit(sdk({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [
+        { task_id: 'bash-ci', task_type: 'local_bash', description: 'gh run watch' },
+        { task_id: 'mon-ci', task_type: 'monitor', description: 'watch test CI' },
+        { task_id: 'review', run_id: 'run-2', task_type: 'local_agent', description: 'review test patch' },
+        { task_id: 'ambient', task_type: 'monitor', description: 'internal watcher', ambient: true },
+      ] }));
+      fake.emit(sdk({ type: 'system', subtype: 'task_notification', session_id: sessionId, task_id: 'review',
+        run_id: 'run-1', status: 'completed', summary: 'The previous run finished' }));
+      fake.emit(sdk({ type: 'system', subtype: 'task_started', session_id: sessionId, task_id: 'ambient', description: 'internal watcher', task_type: 'monitor', is_backgrounded: true, ambient: true }));
       fake.emit(toolResult(sessionId, 'toolu_ci', 'Command running in background with ID: bash-ci'));
       fake.emit(success(sessionId));
     });
@@ -435,20 +538,36 @@ describe('claude driver: questions and background work', () => {
     // The CLI stays for its task, then dies with it.
     await Bun.sleep(100);
     const cleared = client.next('thread.background', (event) => event.threadId === threadId && event.tasks.length === 0, 10000);
-    queries[0]!.exitError = 'Claude Code process exited with code 1';
+    const notice = client.next('message.started', message => message.threadId === threadId && message.role === 'system'
+      && message.parts.some(part => part.type === 'text' && part.text.includes('watch test CI')), 2500);
+    const woke = client.next('turn.finished', turn => turn.threadId === threadId && turn.execution?.backgroundRecovery === true, 5000);
+    void woke.catch(() => undefined);
+    const before = performance.now();
+    queries[0]!.exitError = 'Claude Code process exited with code 137';
     queries[0]!.end();
     await cleared;
-    expect((await client.call('threads.get', { threadId })).backgroundHistory).toMatchObject([{ id: 'bash-ci', state: 'ended', reason: 'no-longer-reported' }]);
-    // Past the moment the agent had to wake on it by itself.
-    setSystemTime(new Date(Date.now() + 31_000));
-    harness.core.bus.emit('thread.background', { threadId, tasks: [] });
-    const turns = () => harness.core.journal.listTurns(threadId);
-    await waitFor(() => turns().length === 2 && turns()[1]!.status === 'done');
-    expect(turns()[1]!.execution?.operation).toBe('resume');
-    expect(calls[1]!.prompts[0]).toContain('gh run watch');
-    expect(calls[1]!.prompts[0]).toContain('its agent stopped reporting the task (its process ended)');
-    // Once: the resume answered, and nothing else is planned.
+    const line = 'Background work did not finish before the agent process exited: "gh run watch", "watch test CI", "review test patch".';
+    expect((await notice).parts).toEqual([{ type: 'text', text: line, displayText: line, backgroundLost: true }]);
+    expect((await woke).status).toBe('done');
+    const elapsed = performance.now() - before;
+    expect(calls[1]!.prompts[0]).toContain(line);
+    const { backgroundHistory } = await client.call('threads.get', { threadId });
+    expect(backgroundHistory?.find(task => task.id === 'bash-ci')).toMatchObject({ state: 'ended', reason: 'no-longer-reported' });
     await Bun.sleep(200);
-    expect(turns()).toHaveLength(2);
+    expect(harness.core.journal.listTurns(threadId)).toHaveLength(2);
+    if (process.env.BOITE_MEASURE_LOST_WORK === '1') console.log(`CLI exit to completed wake: ${elapsed.toFixed(1)} ms`);
   });
+});
+
+test('a resumed task run is current by identity, whatever its ID sorts as', () => {
+  const tasks = new SessionTasks();
+  const ctx = {} as SessionContext;
+  const system = (frame: Record<string, unknown>) => tasks.noted({ type: 'system', session_id: 's', ...frame } as unknown as Extract<SDKMessage, { type: 'system' }>, ctx);
+  system({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'review', run_id: 'run-b', task_type: 'local_agent', description: 'review test patch' }] });
+  system({ subtype: 'task_started', task_id: 'review', run_id: 'run-a', description: 'review test patch', task_type: 'local_agent', is_backgrounded: true });
+  system({ subtype: 'task_notification', task_id: 'review', run_id: 'run-a', status: 'completed', summary: 'done' });
+  expect(tasks.lost()).toEqual([]);
+  // The superseded run's late snapshot does not bring it back.
+  system({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'review', run_id: 'run-b', task_type: 'local_agent', description: 'review test patch' }] });
+  expect(tasks.lost()).toEqual([]);
 });

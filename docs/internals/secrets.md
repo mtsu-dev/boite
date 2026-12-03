@@ -1,27 +1,33 @@
 # Secrets
 
-Secret Drop is a temporary tunnel from a masked card to one file operation or
-command. The core holds the value in process memory only. It never saves it in
+Secret Drop is a temporary tunnel from a masked card to the file operations
+and commands of one conversation, for as long as the user picks on the card. The core holds the value in process memory only. It never saves it in
 DPAPI, Keychain, Secret Service, the journal or logs, and never sends the value
 to the agent as a result. There is no project key store or keep option.
 Persistent credentials configured by the owner for managed MCP servers are
 stored separately; see [MCP servers](mcp.md).
 
 The implementation is `packages/core/src/secrets/`, `secret-cli.ts`, and the UI
-component `SecretCard.svelte`.
+components `SecretCard.svelte` (the card and its receipt) and
+`SecretsCard.svelte` (the held list in Settings > Accounts).
 
 ## The flow
 
 1. The agent runs `boite secret ask API_KEY --why "to call the billing API"`.
-2. The user enters a value on the masked card and sends it, or declines.
-3. The command prints `saved secret:<id>`, `declined`, `cancelled` or `timed_out`.
-4. The agent passes the ref to one `write`, `run` or `pipe` operation.
+2. The user enters a value on the masked card, picks a lifetime and sends it,
+   or declines.
+3. The command prints `saved secret:<id>`, `declined`, `cancelled` or
+   `timed_out`, and after a save a note naming the lifetime.
+4. The agent passes the ref to `write`, `run` or `pipe` operations until the
+   lifetime ends, and can find it again with `list`.
 
 ```sh
 boite secret ask <NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>]
 boite secret write <ref> --env-file <path> --key <VAR> [--allow-unignored]
 boite secret run <ref> --as <VAR> -- <cmd> [args ...]
 boite secret pipe <ref> [--check <arg>] -- <cmd> [args ...]
+boite secret list
+boite secret revoke <ref>
 ```
 
 Names are uppercase letters, digits and `_`, starting with a letter, at most
@@ -29,17 +35,43 @@ Names are uppercase letters, digits and `_`, starting with a letter, at most
 
 ## Lifetime
 
-Every fresh request opens a card. A ref belongs only to the conversation,
-project and running turn that requested it. It is consumed atomically when a
-use begins, including an operation that subsequently fails; concurrent calls
-cannot reuse it. A new operation needs a new card and ref.
+Every fresh request opens a card. `secrets.answer` carries a `lifetime`
+(`SecretLifetime` in `packages/contracts/src/secrets.ts`); the card offers all
+four and starts on `hour`. An answer without one, from an older client, is
+`once`; an unknown value is refused naming the field. A client learns that
+its core keeps lifetimes from `secrets.held` answering; on an older core the
+card shows no picker and says one use.
 
-Unused values are wiped after ten minutes, when the requesting turn ends,
-when the conversation is archived or removed, when its project is removed,
-or when the core stops, whichever comes first. A restart loses every ref.
-The timer erases expired values automatically; `use` also checks the deadline
-before handing anything to a command. The buffer held during an operation is
-wiped when that operation finishes.
+| Lifetime | Uses | Turn | Deadline |
+| --- | --- | --- | --- |
+| `once` | one, never two at once | the asking turn only | 10 minutes |
+| `turn` | any, concurrent | the asking turn only | none |
+| `hour` | any, concurrent | any turn | 60 minutes |
+| `conversation` | any, concurrent | any turn | none, until revoked |
+
+A ref belongs only to the conversation and project that requested it. A use
+is counted, and a `once` ref spent, only once the value has reached its
+recipient: after the env file is truncated for a `write`, after the process
+spawned for a `run`, before the first byte is written to standard input for a
+`pipe`. A refusal before that point (a path or cwd outside the conversation's
+folder, a program that does not exist, a launcher refusal) leaves the ref as
+it was. Right before that point the ref is checked again, so a revoke or an
+expiry during the git checks or a slow launch keeps the value from leaving. A `once` ref cannot serve two operations at once, nor a second
+recipient after a failed `pipe` retry.
+
+Every value is wiped at its deadline, when a turn-bound ref's turn ends, on
+`secrets.revoke`, when the conversation is archived or removed, when its
+project is removed, or when the core stops, whichever comes first. A restart
+loses every ref. The timer erases expired values; `use` also checks the
+deadline before handing anything to a command. An erase that lands during a
+use waits for the use to finish, so the buffer is never wiped under a running
+operation, and is wiped once it does.
+
+`secrets.held` lists metadata of the live refs (ref, request, conversation,
+name, lifetime, creation, deadline, use count), never a value; the
+`secret.held` event carries a conversation's list each time it changes.
+Owners and paired devices read every conversation and revoke from the receipt
+or Settings; an agent lists and revokes only its own conversation's refs.
 
 The pending card waits ten minutes by default, with `--timeout` from 1 to 60
 minutes. This deadline covers answering the card, not the value's lifetime.
@@ -71,7 +103,9 @@ metadata never enter that index.
   it is a file the operation requested, not a Boite secret store.
 
 Commands use `procs.spawnPiped`, run inside the conversation's folder, and
-return output with the value masked. Their default deadline is ten minutes,
+return output with the value masked. A `cwd` outside that folder is refused
+with the folder to run from, and the hint to name a program or script
+elsewhere by absolute path; the ref stays usable. Their default deadline is ten minutes,
 an hour at most; a timed out command exits 124. Output is capped at 1 MB per
 stream.
 
@@ -91,10 +125,30 @@ paired devices can read pending metadata and answer cards, with the encrypted
 link requirement enforced by the real core.
 
 On a BoiteOS host, a pipe recipient runs through the checkout's registered
-route. If the `os` launcher or `osd` rejects the protocol as too new before
-launch, Boite names the component to update. Until the original expiry, the
-same ref can retry the original action, command, arguments and resolved
-working directory. This also applies to a `--check` refusal.
+route. Both routes start the `os` launcher from the conversation's folder,
+where the conversation's own agent starts, so osd lands the recipient where it
+landed that agent: the same thread sandbox, or the host for a project the host
+runs. Every BoiteOS pipe recipient starts behind a small `/bin/sh` gate: it
+moves to the recipient's folder, prints `boite-secret-pipe ready <thread>`
+(the BoiteOS thread it landed in, empty on the host) and waits for
+`go <nonce>` on stdin before it execs the recipient. The core picks a fresh
+random nonce per use and writes the go line and the value only after the ready
+line; a launch that never starts gets nothing. When exec fails after the go (a
+missing program, a script whose interpreter is missing), the gate's EXIT trap
+prints `boite-secret-pipe <nonce> unstarted` and nothing else reaches stdout:
+the core reports that the recipient never started and leaves the ref unspent.
+A recipient that started cannot print that line without the nonce, so any exit
+code it returns spends the ref. The gate's lines never reach the result.
+
+An `os` launcher that does not know the delivery report flag
+(`os agent exec: usage: ...`) is detected once per core: the pipe falls back to
+plain `os agent exec --` behind the same gate, and later pipes take that route
+directly. That route has no check of its own: osd would also run a folder in
+no project on the host (`agents.outside_projects host`), so there the gate
+must name a thread, and a host landing gets nothing until BoiteOS is updated. If `osd` rejects the protocol as too new before launch, Boite
+names the component to update; the ref is not spent, so the same ref can
+retry the original action, command, arguments and resolved working directory.
+This also applies to a `--check` refusal.
 
 ## Migration from the project key store
 
@@ -107,8 +161,9 @@ once a minute. An unavailable vault is never treated as successful deletion.
 Legacy entries are never listed or usable, even while cleanup is pending.
 
 The old `keep: true`, `replace: true` and project refs are refused. The legacy
-`secrets.list` RPC and `boite secret list` remain compatible with older clients
-and guides but always report no stored keys and memory-only storage.
+`secrets.list` RPC remains compatible with older clients and always reports no
+stored keys and memory-only storage. `boite secret list` now reads
+`secrets.held`: the refs the conversation holds.
 
 ## Masking and limits
 

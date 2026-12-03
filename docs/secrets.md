@@ -2,24 +2,28 @@
 
 Secret Drop lets an agent ask you for a key, a token or a password without
 the value ever appearing in the chat or reaching the agent. You type it on a
-masked card, and Boite hands it to one file or one command.
+masked card, choose how long the agent may use it, and Boite hands it to the
+files and commands the agent names until then.
 
 ## Give an agent a key
 
 1. The agent opens Secret Drop when it needs a secret or you tell it you're
    ready to provide one. The card above the message box shows its name and
    why it's needed.
-2. Type or paste the value in the field. It is Never shown to the agent.
-3. Press Send, or Decline to refuse.
-4. The conversation shows a receipt, such as "API_KEY sent for one use". The
-   value itself never enters the history.
+2. Type or paste the value in the field. It is never shown to the agent.
+3. Pick how long the agent may use it: Once, This turn, 1 hour (the default)
+   or Conversation.
+4. Press Send, or Decline to refuse.
+5. The conversation shows a receipt, such as "API_KEY kept until 14:32", with
+   a Revoke button while the key is held. The value itself never enters the
+   history.
 
 The card waits ten minutes by default, up to an hour when the agent asks for
 longer. Stop, the end of the turn or the timeout close an unanswered card.
 
 ## Where the value goes
 
-The agent can use the value once, in one of three ways:
+Each use goes one of three ways:
 
 - as an environment variable for one command;
 - on the standard input of one command;
@@ -32,15 +36,31 @@ Command output comes back with the value masked.
 ## How long it lasts
 
 Boite keeps the value in memory only, never on disk, in the system's
-password vault or in the logs. It erases it at the first of these:
+password vault or in the logs. The choice on the card sets when it is erased:
 
-- its first use, even if that use fails;
-- 10 minutes after you send it;
-- the end of the turn that asked for it;
-- archiving or removing the conversation, or removing its project;
-- Boite stopping or restarting.
+| Choice | Uses | Erased |
+| --- | --- | --- |
+| Once | one | after its use, 10 minutes after you send it or at the end of the turn |
+| This turn | any number | at the end of the turn that asked for it |
+| 1 hour | any number | one hour after you send it |
+| Conversation | any number | when you revoke it |
 
-Each request opens a new card: an agent that needs the key again asks again.
+Whatever the choice, Boite also erases it when you revoke it, when the
+conversation is archived or removed, when its project is removed, and when
+Boite stops or restarts.
+
+A use that Boite refuses before the value reaches the command, such as a
+folder outside the conversation or a program that does not exist, does not
+spend a Once key: the agent fixes the call and uses the same key again.
+
+## See and revoke keys
+
+The receipt in the conversation says until when the key is kept, and its
+Revoke button erases it at once. Settings > Accounts > Keys for agents lists
+every key a conversation holds, with the conversation, its limit and how many
+times it was used, each with its own Revoke. The agent sees the same list for
+its own conversation with `boite secret list` and can revoke a key it no
+longer needs.
 
 ## No project secrets
 

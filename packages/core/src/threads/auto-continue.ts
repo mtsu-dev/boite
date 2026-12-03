@@ -195,7 +195,7 @@ export class AutoContinues {
    * coordination wake or a cache ping is not worth repeating.
    */
   #eligible(thread: ThreadSummary, turn: Turn): boolean {
-    if (thread.archived || thread.parentThreadId) return false;
+    if (thread.archived || thread.parentThreadId || turn.execution?.backgroundRecovery) return false;
     const operation = turn.execution?.operation;
     return operation !== 'compact' && operation !== 'coordination' && operation !== 'keepalive';
   }
@@ -253,7 +253,7 @@ export class AutoContinues {
       this.#watches.set(threadId, timer);
       return;
     }
-    if (wait?.state !== 'interrupted' || wait.reason === 'session-ended') return;
+    if (wait?.state !== 'interrupted' || wait.reason === 'session-ended' || this.threads.backgroundLosses.owed(threadId)) return;
     const turn = this.#resumes.lastTurn(threadId);
     if (turn === null || !this.#eligible(thread, turn) || this.#resumes.planned(threadId)) return;
     this.#plan(threadId, turn, 'background', this.#withHeldWork(threadId, this.#backgroundPrompt(wait)));

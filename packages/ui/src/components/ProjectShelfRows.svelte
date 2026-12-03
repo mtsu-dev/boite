@@ -5,7 +5,7 @@
   import { archiveProjectWithUndo, projectMenu } from '../lib/project-menu';
   import { projectKey, type ProjectEntry } from '../lib/project-view.svelte';
   import type { Store } from '../lib/store.svelte';
-  import { archiveCount, projectThreadView, type ProjectShelfKind } from '../lib/project-threads.svelte';
+  import { archiveCount, projectGroupOpen, toggleProjectGroup, type ProjectShelfKind } from '../lib/project-threads.svelte';
   import { fill, strings } from '../lib/strings';
   import { dropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
   import { workspace, type Machine } from '../lib/workspace.svelte';
@@ -64,7 +64,7 @@
   let reported: Row[] = [];
   $effect(() => {
     const visible = !open || kind !== 'idle' ? [] : rows.flatMap(entry => history.flatMap(list =>
-      archiveCount(entry.project, list) > 0 && projectThreadView.isOpen(entry, list) ? historyRows[historyKey(entry, list)] ?? [] : []));
+      archiveCount(entry.project, list) > 0 && projectGroupOpen(entry, list) ? historyRows[historyKey(entry, list)] ?? [] : []));
     if (visible.length === reported.length && visible.every((row, index) => row.store === reported[index]?.store && row.threadId === reported[index]?.threadId)) return;
     reported = visible;
     onrows?.(visible);
@@ -142,9 +142,9 @@
           {#each kept as list (list)}
             {@const count = archiveCount(project, list)}
             {@const listLabel = fill(list === 'done' ? strings.sidebar.projectDoneThreads : strings.sidebar.projectArchivedThreads, { count: String(count), project: projectName(project) })}
-            <button type="button" class="ghost counter {list}" class:active={projectThreadView.isOpen(entry, list)} data-testid="project-{list}-toggle" data-count={count}
-              title={listLabel} aria-label={listLabel} aria-expanded={projectThreadView.isOpen(entry, list)} aria-controls="{controls}-{list}"
-              onclick={() => projectThreadView.toggle(entry, list)}>
+            <button type="button" class="ghost counter {list}" class:active={projectGroupOpen(entry, list)} data-testid="project-{list}-toggle" data-count={count}
+              title={listLabel} aria-label={listLabel} aria-expanded={projectGroupOpen(entry, list)} aria-controls="{controls}-{list}"
+              onclick={() => toggleProjectGroup(entry, list)}>
               {#if list === 'done'}<CheckCheck size={12} aria-hidden="true" />{:else}<Archive size={12} aria-hidden="true" />{/if}<span class="ui-label">{formatCount(count)}</span>
             </button>
           {/each}
@@ -175,7 +175,7 @@
           </span>
         </div>
         {#each kept as list (list)}
-          {#if projectThreadView.isOpen(entry, list)}
+          {#if projectGroupOpen(entry, list)}
             <div id="{controls}-{list}" class="history" data-testid="project-{list}">
               <RecentDone kind={list} entries={[entry]} {scrollRoot} {now} open header={false} cap={10} {onopen} onrows={observer(entry, list)} />
             </div>

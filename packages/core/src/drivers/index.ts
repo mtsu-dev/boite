@@ -184,6 +184,15 @@ export function refreshProbes(protocol: Protocol, providerId: ProviderId, accoun
 }
 
 /**
+ * A read the core refused to publish: what the driver kept of it goes, and the
+ * list held behind a refresh stays until the next read settles.
+ */
+export function discardProbes(protocol: Protocol, providerId: ProviderId, accountId: AccountId): void {
+  externalModels.delete(JSON.stringify([protocol, providerId, accountId]));
+  for (const driver of DRIVERS.values()) driver.forgetProbes?.({ providerId, accountId, refresh: true });
+}
+
+/**
  * A list saved by an earlier core stands for the account until the read that
  * replaces it settles, as a refreshed one does. A list already read wins.
  */

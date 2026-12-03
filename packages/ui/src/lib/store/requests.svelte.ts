@@ -1,4 +1,4 @@
-import { RpcErrorCode, type Attachment, type PermissionRequest, type QuestionRequest, type RequestId, type SecretRequest, type Thread, type ThreadId } from '@boite/contracts';
+import { RpcErrorCode, type Attachment, type PermissionRequest, type QuestionRequest, type RequestId, type SecretHeld, type SecretRequest, type Thread, type ThreadId } from '@boite/contracts';
 import { mergeRequests, requestsOf, type RequestScope } from '../requests';
 import { needsUser } from '../thread-state';
 import type { StoreContext } from './context';
@@ -6,12 +6,19 @@ import { RpcFailure, type Client } from '../client';
 import { SnapshotReads } from './snapshot-reads';
 
 /** The permission and question cards: what is pending, and what was asked on the open thread. */
+/** The Secret Drop keys this machine holds, as the Store shows them. */
+export type HeldSecrets = Pick<Requests, 'heldSecrets' | 'secretLifetimes' | 'revokeSecret'>;
+
 export class Requests {
   #permissions = new SnapshotReads<PermissionRequest>(row => row.threadId);
   #questions = new SnapshotReads<QuestionRequest>(row => row.threadId);
   #secrets = new SnapshotReads<SecretRequest>(row => row.threadId);
   #secretExpiry: ReturnType<typeof setTimeout> | undefined;
   pendingSecrets = $state<SecretRequest[]>([]);
+  /** The keys conversations hold on this machine (`secrets.held`): a card's receipt and Settings draw them. Never a value. */
+  heldSecrets = $state<SecretHeld[]>([]);
+  /** The core keeps a key for the lifetime a card picks; an older one spends it on its first use, so its cards offer no choice. */
+  secretLifetimes = $state(false);
   pendingPermissions = $state<PermissionRequest[]>([]);
   /**
    * Kept after the answer so a resolved card still shows what was asked. Only
@@ -153,6 +160,38 @@ export class Requests {
     this.#secrets.clear();
     clearTimeout(this.#secretExpiry);
     this.pendingSecrets = [];
+    this.heldSecrets = [];
+    this.secretLifetimes = false;
+  }
+
+  /** Null from a core older than lifetimes, which holds nothing past one use. */
+  readHeldSecrets(client: Client): Promise<SecretHeld[] | null> {
+    return client.call('secrets.held', {}).then(result => result.held, (error: unknown) => {
+      if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) return null;
+      throw error;
+    });
+  }
+
+  /** `secret.held` carries one conversation's whole list. */
+  mergeHeldSecrets(threadId: ThreadId, held: SecretHeld[]): void {
+    this.heldSecrets = [...this.heldSecrets.filter(row => row.threadId !== threadId), ...held];
+    this.secretLifetimes = true;
+  }
+
+  /** Erase a key a conversation holds. The row leaves at once; the core's `secret.held` confirms it. */
+  async revokeSecret(threadId: ThreadId, ref: string): Promise<boolean> {
+    const client = this.ctx.client;
+    const generation = this.ctx.clientGeneration;
+    if (!client) return false;
+    try {
+      await client.call('secrets.revoke', { threadId, ref });
+      if (!this.ctx.currentClient(client, generation)) return false;
+      this.heldSecrets = this.heldSecrets.filter(row => row.ref !== ref);
+      return true;
+    } catch (error) {
+      if (this.ctx.currentClient(client, generation)) this.ctx.fail(error);
+      return false;
+    }
   }
 
   #setSecrets(rows: SecretRequest[]): void {

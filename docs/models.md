@@ -23,7 +23,9 @@ middle of a conversation without losing it.
 - With Douane, Codex offers the speeds supported by every subscription that
   can serve the selected model for your connection.
 - Refresh models reads the agent's list again. The list also refreshes by
-  itself when you reopen the picker after five minutes.
+  itself when you reopen the picker after five minutes, and the next time you
+  open it after the agent was updated or its settings file edited outside
+  Boite: the picker shows the old list at once, then the new one.
 - On a phone, the agent logos form a strip above the models instead of a
   column, and the search field waits for a tap.
 

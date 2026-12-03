@@ -74,9 +74,12 @@ export async function createInvite(store: ContactStore, core: Core, share: unkno
   }
 }
 
-/** This machine's tailnet origin for an invitee on Tailscale, refused with the reason when none can reach it. */
-export async function tailnetOrigin(store: ContactStore, core: Core, share: boolean): Promise<string> {
-  const { fqdn } = await store.tailscaleState(true);
+/**
+ * This machine's tailnet origin for an invitee on Tailscale, refused with the reason when none can reach it.
+ * `fresh` false: Tailscale is asked at most once a minute, for the origin each sync tells this core's guests.
+ */
+export async function tailnetOrigin(store: ContactStore, core: Core, share: boolean, fresh = true): Promise<string> {
+  const { fqdn } = await store.tailscaleState(fresh);
   if (fqdn === null) {
     throw unavailable(tailnetAddress() === null
       ? 'contacts.invite: this machine is not on a tailnet; connect it to Tailscale, then invite again'

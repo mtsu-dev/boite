@@ -38,6 +38,8 @@ export interface CoreInfo {
     deviceKeys?: boolean;
     /** Prompt-free draft reservations and create-time subscription. */
     draftPreparation?: boolean;
+    /** `providers.catalogsDropped` names the agents whose model lists a change dropped; before it, any change dropped them all. */
+    catalogDrops?: boolean;
     /** Connection-owned attachment uploads resolved by turns.start. */
     attachmentUploads?: boolean;
     /** Durable per-record composer CAS, shared assets and core-owned queue delivery. */

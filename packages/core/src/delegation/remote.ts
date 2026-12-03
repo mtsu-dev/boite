@@ -12,7 +12,7 @@ import { GROUP_THREADS_OFF, machineArg, memberModels, memberNamed, peerRefusal }
 import { selectionFor } from '../threads/selection.ts';
 import { catalog, checkModelAllowed, chooseModel, discover, loggedInAccount } from './routes.ts';
 import { Outbox, receiveOutboxBatch, risingClock } from './outbox.ts';
-import { restartContinues } from './restart.ts';
+import { restartContinues } from './restart-cut.ts';
 import { subagentRole } from './guide.ts';
 import { closeRemoteQuestions, remoteChildBusy, remoteMember } from './members.ts';
 import { resultPageOf, resultPageParams } from './results.ts';

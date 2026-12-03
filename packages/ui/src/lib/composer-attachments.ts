@@ -15,6 +15,21 @@ import type { Store } from './store.svelte';
 /** Files dropped on the shell window, wherever they land (`lib/native-drop.ts`). */
 export { receiveDroppedFiles } from './native-drop';
 
+/** Claim browser file drops and leave other drag payloads to their handlers. */
+export function allowFileDrop(event: DragEvent): void {
+  if (!Array.from(event.dataTransfer?.items ?? []).some((item) => item.kind === 'file')) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+export function takeDroppedFiles(event: DragEvent, take: (files: File[]) => void): void {
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  if (files.length === 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  take(files);
+}
+
 /** Why a file cannot even start: `stop` when no later file can either. */
 function admission(file: File, held: Attachment[], imageRefusal: string | null): { refused: string; stop: boolean } | null {
   if (held.length >= ATTACHMENTS_PER_TURN) {

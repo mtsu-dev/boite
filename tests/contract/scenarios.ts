@@ -169,6 +169,14 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...CONTACT_MAIL_SCENARIOS,
   ...CONTACTS_BOT_SCENARIOS,
   ...TEAM_SCENARIOS,
+  'secrets.held and secrets.revoke answer for a conversation, refuse an unknown one and a malformed ref': async env => {
+    const { id: threadId } = await thread(env, await echo(env));
+    same(await env.call('secrets.held', { threadId }), { held: [] }, 'keys a new conversation holds');
+    same(await env.call('secrets.revoke', { threadId, ref: 'secret:sec_contract0' }), { revoked: false }, 'revoking a key no one holds');
+    await refusedWith(env.call('secrets.revoke', { threadId, ref: 'not-a-ref' }), RpcErrorCode.Refused, ['field']);
+    await refusedWith(env.call('secrets.held', { threadId: 'thr_contract_missing' }), RpcErrorCode.NotFound);
+    await refusedWith(env.call('secrets.revoke', { threadId: 'thr_contract_missing', ref: 'secret:sec_contract0' }), RpcErrorCode.NotFound);
+  },
   'diagnostics file export supplies a named report and refuses a caller-selected path': async env => {
     const report = await env.call('diagnostics.exportFile', {});
     check(/^boite-diagnostics-.+\.txt$/.test(report.name), 'expected a diagnostics filename');

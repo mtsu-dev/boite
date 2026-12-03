@@ -141,6 +141,8 @@ export interface QuotaCredits {
 
 export interface QuotaReading {
   windows: QuotaWindow[];
+  /** Separate subscription buckets, such as Codex Spark. The main windows describe the default bucket. */
+  scopedWindows?: Record<string, QuotaWindow[]>;
   resetCredits?: QuotaResetCredits;
   credits?: QuotaCredits;
 }

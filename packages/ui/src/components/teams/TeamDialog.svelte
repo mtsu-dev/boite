@@ -13,6 +13,7 @@
   import { focusedElement, restoreFocus } from '../../lib/focus';
   import { count } from '../../lib/format';
   import { mobileOverlay } from '../../lib/mobile-history';
+  import { coverChat } from '../../lib/keep-screen-on.svelte';
   import { fill, strings } from '../../lib/strings';
   import { draftKey, draftProblem, saveTeam, teamChoices, TEAM_LIMITS, type TeamChoice } from '../../lib/team-draft';
   import { teamsOf } from '../../lib/teams.svelte';
@@ -79,6 +80,8 @@
     return { destroy: () => node.remove() };
   }
 
+  // Over the chat: the screen hold lets go under it (`lib/keep-screen-on.svelte.ts`).
+  onMount(coverChat);
   onMount(() => {
     previous = focusedElement();
     overlay.show();

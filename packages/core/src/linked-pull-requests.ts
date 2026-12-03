@@ -6,6 +6,11 @@ import { messageOf, refused } from './errors.ts';
 const PREFIX = 'linked-pull-requests:';
 const LIMIT = 20;
 
+/** Two reads of a pull request agree on what a watch reads too: its state and head. */
+function sameHead(a: LinkedPullRequest, b: LinkedPullRequest): boolean {
+  return a.state === b.state && a.head === b.head && a.headRepository === b.headRepository;
+}
+
 /** Every URL the conversation linked, as stored: a new link changes it. */
 export function linkedPullRequestSignature(journal: Journal, threadId: string): string {
   const stored = journal.getSetting(PREFIX + threadId);
@@ -111,24 +116,49 @@ export class LinkedPullRequests {
       if (this.refreshed.size > 500) this.refreshed.delete(this.refreshed.keys().next().value!);
       const updated = await Promise.all(list.map(async pr => {
         if (!stale(pr)) return pr;
-        try { return await this.fetch(threadId, pr.url, refresh); }
+        // A read older than the link's last one, a page another surface read
+        // earlier for instance, does not undo it, nor the state and head a
+        // watch read later, unless it saw a merge, which nothing undoes.
+        try {
+          let read = await this.fetch(threadId, pr.url, refresh);
+          // Begun in the same millisecond as the last and answering otherwise:
+          // which saw GitHub last is unknown, so GitHub is asked again.
+          const last = Math.max(pr.checkedAt ?? 0, pr.observedAt ?? 0);
+          if (!refresh && read.checkedAt === last && !sameHead(read, pr)) read = await this.fetch(threadId, pr.url, true);
+          if (read.state === 'MERGED' || read.checkedAt >= last) return read;
+          if (read.checkedAt < (pr.checkedAt ?? 0)) return pr;
+          return { ...read, state: pr.state, head: pr.head, headRepository: pr.headRepository, observedAt: pr.observedAt };
+        }
         catch (error) { return { ...pr, error: messageOf(error).slice(0, 500) }; }
       }));
       return this.save(threadId, updated);
     });
   }
-  /** A watch already read this state from GitHub. All surfaces share that answer. */
-  observe(threadId: string, url: string, state: LinkedPullRequest['state'], head?: Pick<LinkedPullRequest, 'head' | 'headRepository'>): Promise<LinkedPullRequest[]> {
+  /**
+   * A watch already read this state from GitHub, in a read begun at `readAt`.
+   * All surfaces share that answer, unless the link was checked since or in
+   * the same millisecond, when which saw GitHub last is unknown: a merge
+   * always counts and stays, since nothing undoes it, and a check never moves back.
+   */
+  observe(threadId: string, url: string, state: LinkedPullRequest['state'], head?: Pick<LinkedPullRequest, 'head' | 'headRepository'>, readAt = Date.now()): Promise<LinkedPullRequest[]> {
     return this.serialize(threadId, async () => {
       const list = this.stored(threadId);
       const key = url.toLowerCase();
       // A head GitHub renamed moves the branch the link claims; an empty answer changes nothing.
       const moved = (pr: LinkedPullRequest) => (head?.head ? pr.head !== head.head : false) || (head?.headRepository ? pr.headRepository !== head.headRepository : false);
-      if (!list.some(pr => pr.url.toLowerCase() === key && (pr.state !== state || pr.error || moved(pr)))) return list;
+      const last = (pr: LinkedPullRequest) => Math.max(pr.checkedAt ?? 0, pr.observedAt ?? 0);
+      const ours = (pr: LinkedPullRequest) => pr.url.toLowerCase() === key && (state === 'MERGED' || (pr.state !== 'MERGED' && last(pr) < readAt));
+      if (!list.some(pr => ours(pr) && (pr.state !== state || pr.error || moved(pr)))) {
+        // The same answer, read later, still dates it: an older read cannot undo it.
+        if (!list.some(pr => ours(pr) && last(pr) < readAt)) return list;
+        const dated = list.map(pr => ours(pr) ? { ...pr, observedAt: Math.max(last(pr), readAt) } : pr);
+        this.core.journal.setSetting(PREFIX + threadId, dated);
+        return dated;
+      }
       return this.save(threadId, list.map(pr => {
-        if (pr.url.toLowerCase() !== key) return pr;
+        if (!ours(pr)) return pr;
         const { error: _error, ...known } = pr;
-        return { ...known, state, ...(head?.head ? { head: head.head } : {}), ...(head?.headRepository ? { headRepository: head.headRepository } : {}), checkedAt: Date.now() };
+        return { ...known, state, ...(head?.head ? { head: head.head } : {}), ...(head?.headRepository ? { headRepository: head.headRepository } : {}), observedAt: Math.max(last(pr), readAt) };
       }));
     });
   }

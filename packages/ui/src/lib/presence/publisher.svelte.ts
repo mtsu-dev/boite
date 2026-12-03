@@ -10,7 +10,8 @@ import { experimentOn } from '../experiments.svelte';
 import { desktopShell } from '../shell-platform';
 import type { Store } from '../store.svelte';
 import { dayEdges, totalTokens } from '../usage';
-import { subagentsWorkingIn, threadsWorkingIn } from '../work-counts';
+import { agentsWorkingIn, subagentsWorkingIn, threadsWorkingIn } from '../work-counts';
+import { followAgentDirectories } from '../agent-directory.svelte';
 import { workspace } from '../workspace.svelte';
 import { presenceActivity, type PresenceWork } from './activity';
 
@@ -59,11 +60,13 @@ export async function tokensAcross(stores: readonly Store[], now = Date.now()): 
 }
 
 /**
- * The work on one machine, as the rail's Threads button counts it
- * (`work-counts.ts`): its conversations at work, then their subagents. Private
- * ones and every thread below them are left out, and only a row its core
- * vouches for (`incognitoParent` false) counts, so a row an older core sent,
- * still held after an upgrade until the new list arrives, shows nothing.
+ * The work on one machine, as the rail counts it (`work-counts.ts`): its
+ * conversations at work and, with Mochis on, each mochi at work as an agent
+ * too, then their subagents. A mochi waiting on the user is not at work, as a
+ * conversation asking is not. Private ones and every thread below them are
+ * left out, and only a row its core vouches for (`incognitoParent` false)
+ * counts, so a row an older core sent, still held after an upgrade until the
+ * new list arrives, shows nothing.
  */
 export function storeWork(store: Store): PresenceWork[] {
   const names = new Map(store.projects.map(project => [project.id, project.name]));
@@ -73,8 +76,11 @@ export function storeWork(store: Store): PresenceWork[] {
     child,
     at: thread.runningSince ?? thread.requestSince ?? thread.updatedAt,
   });
+  const agents = new Map(threadsWorkingIn(store).map(thread => [thread.id, thread]));
+  // A thread entrusted to a mochi is already a conversation at work: one thread, one agent.
+  if (experimentOn('resident-agents')) for (const { thread, waiting } of agentsWorkingIn(store)) if (!waiting && !agents.has(thread.id)) agents.set(thread.id, thread);
   return [
-    ...threadsWorkingIn(store).filter(shown).map(thread => work(thread, false)),
+    ...[...agents.values()].filter(shown).map(thread => work(thread, false)),
     ...subagentsWorkingIn(store).filter(shown).map(thread => work(thread, true)),
   ];
 }
@@ -125,6 +131,8 @@ class PresencePublisher {
   start(): void {
     if (this.#stop !== null) return;
     this.#stop = $effect.root(() => {
+      // The mochis at work count as agents: their machines' agents snapshot stays loaded while the presence shows.
+      followAgentDirectories(() => workspace.machinesOr(workspace.active).map(machine => machine.store), () => experimentOn('discord-presence') && experimentOn('resident-agents') && !!this.local);
       // Who the presence went to, and as what: a change of thread that changes no word sends nothing.
       let shown: { store: Store; generation: number; text: string } | null = null;
       $effect(() => {

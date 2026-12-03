@@ -21,6 +21,7 @@ import { SessionCrons } from './crons.ts';
 import { CliStderr } from './cli-stderr.ts';
 import { START_DEADLINE_MS, StartDeadline, stopCli } from './start-deadline.ts';
 import { FastMode } from './fast-mode.ts';
+import { EXIT_GRACE_MS, exitSentence } from '../exit.ts';
 
 /** How long `stop()` lets the CLI end its turn before the abort signal takes it. */
 const STOP_GRACE_MS = 3_000;
@@ -120,6 +121,7 @@ export class ClaudeSession {
   #startMissed = false;
   #closing = false;
   #ended = false;
+  readonly #finished = Promise.withResolvers<void>();
   #loginRejected = false;
   /** An `authentication_failed` frame whose result has not said yet whether it was a 401 or a 403. */
   #authSuspect = false;
@@ -167,7 +169,12 @@ export class ClaudeSession {
    * setting says: starting another would kill what it runs.
    */
   usable(key: string, warmMs: number): boolean {
-    return !this.#ended && !this.#closing && this.key === key && (this.#retention.reusable(warmMs, this.#warmMs) || this.holding());
+    return !this.#ended && !this.#closing && this.exiting() === null && this.key === key
+      && (this.#retention.reusable(warmMs, this.#warmMs) || this.holding());
+  }
+
+  exiting(): Promise<void> | null {
+    return !this.#ended && !this.#closing && this.#query !== null && this.#cli?.exited ? this.#finished.promise : null;
   }
 
   setViewed(viewed: boolean): void {
@@ -689,7 +696,7 @@ export class ClaudeSession {
 
   /** Nothing attached any more: keep the CLI for its background work and its scheduled jobs, else the warm rule. */
   #afterTurns(): void {
-    if (this.#closing || this.#ended || this.#waiting.length > 0) return;
+    if (this.#closing || this.#ended || this.#cli?.exited || this.#waiting.length > 0) return;
     if (this.#tasks.running || this.#crons.held || this.#woken) return;
     if (this.#lingerOwed) { this.#startLinger(); return; }
     if (this.#retention.viewed) return;
@@ -813,6 +820,8 @@ export class ClaudeSession {
     // The CLI no longer tracks what it ran in the background. The command itself
     // can outlive it (Windows kills no tree): the registry's orphan sweep, which
     // the core schedules when it releases the thread, stops that.
+    if (!this.#closing) this.#ctx.backgroundLost?.(this.#tasks.lost(), this.#crons.lost);
+    this.#finished.resolve();
     if (this.#tasks.clear()) this.#ctx.background?.([]);
     for (const timer of this.#timers) clearTimeout(timer);
     this.#timers.clear();
@@ -872,7 +881,17 @@ export class ClaudeSession {
     this.#child = child;
     // The SDK reads stderr only for the process it spawns itself, so with a
     // custom spawner nothing drains that pipe unless we do it here.
-    this.#cli = new CliStderr(child, text => this.#ctx.log('warn', `claude cli: ${text}`, { kind: 'provider-output', event: 'provider.output' }));
+    const stderr = this.#cli = new CliStderr(child, text => this.#ctx.log('warn', `claude cli: ${text}`, { kind: 'provider-output', event: 'provider.output' }));
+    child.once('exit', (code) => {
+      // Startup can close and replace a compaction probe before choosing the query.
+      if (this.#child !== child || this.#query === null || this.#closing || this.#ended) return;
+      this.#clearIdle();
+      // The SDK normally finishes after reading its last messages. Bound the wait
+      // if an inherited pipe keeps that stream open after the process has gone.
+      this.#arm(EXIT_GRACE_MS, () => {
+        if (this.#child === child) this.#finish(stderr.diagnostic(exitSentence('Claude Code process', code, '')));
+      });
+    });
     return child;
   }
 }

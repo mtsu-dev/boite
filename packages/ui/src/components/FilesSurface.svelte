@@ -16,6 +16,10 @@
   import SurfaceHead from './SurfaceHead.svelte';
   import PanelListRow from './PanelListRow.svelte';
   import EmptyState from './EmptyState.svelte';
+  import { contextMenu } from '../lib/context-menu.svelte';
+  import { longPress } from '../lib/long-press';
+  import { separator } from '../lib/menu';
+  import { ADD_MENTION, addMentionFromPanel, mentionItems, startMentionDrag, type MentionSource } from '../lib/composer-mention.svelte';
 
   let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
 
@@ -163,6 +167,26 @@
     else panel.openFile(row.entry.path);
   }
 
+  /**
+   * A row's menu, from a right click, a long press or the menu key: open it,
+   * or name it in the message box as the `@` menu would. A mouse drags it there too.
+   */
+  function rowMenu(event: MouseEvent, row: Row, index: number): void {
+    cursor = index;
+    const source: MentionSource = { kind: 'file', store, path: row.entry.path };
+    contextMenu.open(event, [
+      { id: 'open', label: strings.common.open, glyph: row.entry.kind === 'dir' ? FolderOpen : File },
+      ...mentionItems(store, source).flatMap((item) => [separator('sep-mention'), item])
+    ], (action) => {
+      if (action === 'open') activate(row);
+      else if (action === ADD_MENTION) addMentionFromPanel(store, source, panel);
+    });
+  }
+
+  function dragRow(event: PointerEvent, row: Row): void {
+    startMentionDrag(event, store, { kind: 'file', store, path: row.entry.path }, { label: row.entry.name, kind: row.entry.kind === 'dir' ? 'dir' : 'file' });
+  }
+
   function focusRow(index: number): void {
     const at = Math.max(0, Math.min(rows.length - 1, index));
     cursor = at;
@@ -281,6 +305,7 @@
     aria-label={strings.files.tree}
     bind:this={list}
     {onkeydown}
+    use:longPress={(target) => target.closest('[data-testid="files-row"]') !== null}
   >
     {#each rows as row, index (row.entry.path)}
       <PanelListRow
@@ -302,6 +327,8 @@
           activate(row);
         }}
         onfocus={() => (cursor = index)}
+        oncontextmenu={(event) => rowMenu(event, row, index)}
+        onpointerdown={(event) => dragRow(event, row)}
       >
         <span class="chev fold-caret" class:open={row.entry.kind === 'dir' && expanded[row.entry.path] === true}>
           {#if row.entry.kind === 'dir'}

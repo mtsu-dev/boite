@@ -26,6 +26,7 @@
   import ProjectTile from './ProjectTile.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import DoneThreadNotice from './DoneThreadNotice.svelte';
+  import ThreadOfflineNotice from './ThreadOfflineNotice.svelte';
   import ThreadMachineMoveNotice from './ThreadMachineMoveNotice.svelte';
   import WorktreeGoneNotice from './WorktreeGoneNotice.svelte';
   import ContactHoldNotice from './ContactHoldNotice.svelte';
@@ -208,6 +209,8 @@
     {#if locked}<p class="locked" data-testid="chat-locked">{locked}</p>
     {:else if thread?.archived}
       {#if store.openProject?.missing === true && !thread.agentSessionId}<FolderGoneNotice {store} project={store.openProject} replaces={false} />{/if}
+      <!-- No box to carry it: a saved copy says so over the done notice. -->
+      {#if store.offlineCopyNotice}<ThreadOfflineNotice {store} copy />{/if}
       <DoneThreadNotice {store} threadId={thread.id} removal={thread.worktreeRemoved ?? null} />
     {:else}
       {#if thread?.machineMove}<ThreadMachineMoveNotice {store} threadId={thread.id} move={thread.machineMove} />{/if}

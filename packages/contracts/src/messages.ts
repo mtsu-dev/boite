@@ -7,7 +7,7 @@ import type { PluginActor } from './plugins';
 import type { MessageId, ProjectId, RequestId, ThreadId, Timestamp, TurnId } from './ids';
 import type { RpcMethods } from './index';
 import type { QuestionAnswer, QuestionOption } from './questions';
-import type { SecretRequestStatus } from './secrets';
+import type { SecretLifetime, SecretRequestStatus } from './secrets';
 import type { AppLanguage, SettingCardAsk } from './setting-requests.ts';
 import type { ActivityTurn } from './threads';
 import type { TeamAsk, TeamPostRef } from './teams';
@@ -153,8 +153,11 @@ export type MessagePart =
   /**
    * `omitted`: characters a page left out of the end of `text` because the
    * message was too heavy to send whole (`MESSAGE_SENT_MAX_BYTES`). Never persisted.
+   * `backgroundLost`: Boite's line naming work an agent process lost. The next
+   * prompt carries it until a turn that received it answers, so a history a
+   * new session reads leaves it out.
    */
-  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true }
+  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true; backgroundLost?: true }
   /**
    * An image the user sent with the prompt, journalled with the message. A page
    * asked with `compactImages` leaves a large one's `data` empty, with
@@ -252,6 +255,8 @@ export type MessagePart =
       /** The user kept it for the project. */
       kept?: boolean;
       expiresAt?: Timestamp;
+      /** How long the user let the agent reuse it, once saved. Absent on cards saved before lifetimes: `once`. */
+      lifetime?: SecretLifetime;
     }
   /**
    * The agent compacted its context mid-turn: what it held before, what is

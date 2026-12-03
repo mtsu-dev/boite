@@ -3,6 +3,7 @@ import { test } from '../test/fake-client';
 import { RpcErrorCode } from '@boite/contracts';
 import type { FakeClient } from './fake-client';
 import { strings } from './strings';
+import { rewindNotice } from './store/rewound-files.svelte';
 
 /** Two finished turns on the open thread, and the ids of their user messages. */
 async function twoTurns(client: FakeClient, threadId: string): Promise<[string, string]> {
@@ -68,6 +69,33 @@ test('a rewind beside another working agent says the files were left as they are
   });
   await store.rewind(edited);
   expect(store.error).toBe(strings.composer.filesBusy);
+});
+
+test('a rewind says nothing of files only a Git pull changed, and names those another edit changed too', async ({ ready }) => {
+  const { store, client } = await ready();
+  const [kept, edited] = await twoTurns(client, 't-trace');
+  await store.open('t-trace');
+  const call = client.call.bind(client);
+  let git = { kept: 3, refused: 0, refusedPaths: [] as string[] };
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    const result = await call(method, params);
+    if (method === 'threads.rewind') return { ...result as object, files: { status: 'restored', count: 2, git } } as typeof result;
+    return result;
+  });
+  rewindNotice.dismiss();
+  await store.rewind(edited);
+  expect(store.error).toBeNull();
+  expect(rewindNotice.current).toBeNull();
+  git = { kept: 1, refused: 5, refusedPaths: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'] };
+  await store.rewind(kept);
+  // Nothing failed: the files were left as they are on purpose, which a notice says, not an error.
+  expect(store.error).toBeNull();
+  expect(rewindNotice.current?.text).toBe(strings.composer.filesGitRefusedMany.replace('{count}', '5').replace('{paths}', `a.ts, b.ts, c.ts ${strings.composer.filesGitMore.replace('{count}', '2')}`));
+  // The next rewind replaces it, with nothing when it left no file.
+  const [, next] = await twoTurns(client, 't-trace');
+  git = { kept: 1, refused: 0, refusedPaths: [] };
+  await store.rewind(next);
+  expect(rewindNotice.current).toBeNull();
 });
 
 test('the fake forks a copy that leaves the source whole', async ({ createClient }) => {

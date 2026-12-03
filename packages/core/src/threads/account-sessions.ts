@@ -25,6 +25,7 @@ import { plannedFileReference } from '../attachments.ts';
 import { switchGapFits, type TailAnchor } from '../continuation.ts';
 import type { Core } from '../core.ts';
 import { compactionTail } from './background-compact.ts';
+import { nextContext } from './agent-state.ts';
 
 /** The journal setting holding a thread's saved sessions, erased with the thread (`Journal.deleteThreads`). */
 const ACCOUNT_SESSIONS_PREFIX = 'account-sessions:';
@@ -41,6 +42,8 @@ export interface SavedSession {
   generations: number[];
   /** Its last context reading, shown again once it is resumed. */
   context: ContextUse | null;
+  /** The model that reading's window belongs to; absent on a session saved before it was kept. */
+  model?: string | null;
   savedAt: number;
 }
 
@@ -74,6 +77,40 @@ export class AccountSessions {
   readonly #core: Core;
   /** The turn whose prompt carries the missed exchanges, per thread. */
   readonly #carrying = new Map<ThreadId, TurnId>();
+  /** By thread, the session each account switch since this core started left, in order. */
+  readonly #left = new Map<ThreadId, (string | null)[]>();
+
+  /** How many times the thread changed account since this core started. */
+  switches(threadId: ThreadId): number {
+    return this.#left.get(threadId)?.length ?? 0;
+  }
+
+  /**
+   * Whether the thread runs, now, the session it ran when it had changed
+   * account `count` times: true when it never changed since, or took that
+   * same session back.
+   */
+  stillOn(thread: ThreadSummary, count: number): boolean {
+    const left = this.#left.get(thread.id) ?? [];
+    return left.length === count || (thread.sessionId !== null && left[count] === thread.sessionId);
+  }
+
+  /**
+   * A turn of `thread`'s account `accountId`, begun before the thread had
+   * changed account `count` times, read `use` on `model` after the thread
+   * left its session: the meter saved with that session moves, so a switch
+   * back shows it. Nothing moves once the session is no longer saved.
+   */
+  noteLeft(threadId: ThreadId, accountId: AccountId, count: number, model: string | null, use: Omit<ContextUse, 'at'>): void {
+    const sessionId = this.#left.get(threadId)?.[count];
+    const stored = this.#read(threadId);
+    const saved = stored.saved[accountId];
+    if (!sessionId || saved?.sessionId !== sessionId) return;
+    const context = nextContext(saved.context, saved.model !== undefined && saved.model !== model ? { ...use, window: null } : use);
+    if (context === undefined) return;
+    stored.saved[accountId] = { ...saved, context };
+    this.#write(threadId, stored);
+  }
 
   constructor(core: Core) { this.#core = core; }
 
@@ -131,6 +168,7 @@ export class AccountSessions {
    */
   switched(thread: ThreadSummary, next: ThreadSummary, save: () => ThreadSummary): ThreadSummary {
     const threads = this.#core.threads;
+    this.#left.set(thread.id, [...this.#left.get(thread.id) ?? [], thread.sessionId]);
     threads.agentState.cancelBackground(thread.id);
     if (!threadActive(thread.status)) {
       threads.releaseAgent(thread.id);
@@ -139,7 +177,7 @@ export class AccountSessions {
     threads.agentState.commands.delete(thread.id);
     this.#core.bus.emit('thread.commands', { threadId: thread.id, commands: [] });
     return this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => {
-      const restored = this.switching(thread, { providerId: next.providerId, accountId: next.accountId }, next.sessionGeneration ?? 0);
+      const restored = this.switching(thread, { providerId: next.providerId, accountId: next.accountId, model: next.model }, next.sessionGeneration ?? 0);
       if (restored !== null) Object.assign(next, { sessionId: restored.sessionId, sessionResumeAt: restored.resumeAt, context: restored.context });
       return save();
     })());
@@ -151,14 +189,14 @@ export class AccountSessions {
    * before, when it can be resumed, is taken back. Null: the thread starts
    * fresh. Runs in the transaction that saves the thread.
    */
-  switching(thread: ThreadSummary, to: { providerId: ProviderId; accountId: AccountId }, generation: number): Restored | null {
+  switching(thread: ThreadSummary, to: { providerId: ProviderId; accountId: AccountId; model?: string | null }, generation: number): Restored | null {
     const stored = this.#read(thread.id);
     const resumed = this.#resumed(thread, stored);
     const end = thread.sessionId === null ? null : this.#end(thread, resumed);
     if (thread.sessionId !== null && end !== null) {
       stored.saved[thread.accountId] = {
         providerId: thread.providerId, sessionId: thread.sessionId, resumeAt: thread.sessionResumeAt ?? null, after: end, cwd: thread.cwd,
-        generations: this.generations(thread), context: thread.context, savedAt: Date.now(),
+        generations: this.generations(thread), context: thread.context, model: thread.model, savedAt: Date.now(),
       };
     } else delete stored.saved[thread.accountId];
     const saved = stored.saved[to.accountId];
@@ -178,7 +216,9 @@ export class AccountSessions {
     this.#core.logs.info(`The thread resumes its session ${saved.sessionId} on account ${to.accountId}; the next prompt carries what came since`, {
       source: 'turns', event: 'thread.session-resumed', threadId: thread.id, data: { accountId: to.accountId, after: saved.after.turnId },
     });
-    return { sessionId: saved.sessionId, resumeAt: saved.resumeAt, context: saved.context };
+    // Its window was the model's it ran on: back under another one, the meter keeps the count and waits for the new window.
+    const otherModel = saved.model !== undefined && to.model !== undefined && saved.model !== to.model;
+    return { sessionId: saved.sessionId, resumeAt: saved.resumeAt, context: saved.context && otherModel ? { ...saved.context, window: null } : saved.context };
   }
 
   /** The point after which the next prompt carries the missed exchanges, or null. */
@@ -240,7 +280,8 @@ export class AccountSessions {
     if (cwd === undefined) return;
     stored.saved[execution.accountId] = {
       providerId: execution.providerId, sessionId, resumeAt: null, after,
-      cwd, generations: saved?.generations ?? [execution.sessionGeneration], context: saved?.context ?? null, savedAt: Date.now(),
+      cwd, generations: saved?.generations ?? [execution.sessionGeneration], context: saved?.context ?? null,
+      model: saved ? saved.model : execution.model, savedAt: Date.now(),
     };
     this.#write(finished.threadId, stored);
   }

@@ -51,12 +51,13 @@ export const fr: Translation = {
     },
     builtin: {
       badge: 'Intégré',
-      badgeTip: 'Le mochi de Boite. Il n\'est jamais archivé, seulement réinitialisé.',
+      badgeTip: 'Le mochi de Boite. Le groupe en garde un, qui se réinitialise et ne s\'archive jamais ; une copie dont le groupe ne se sert pas peut être archivée.',
       locked: 'Fourni par Boite ; réinitialisez pour le rétablir',
       reset: 'Réinitialiser',
       resetHint: 'Revient à l\'état livré par Boite : un nouveau fil, mémoire et routines effacées, nom, robot, modèle, effort et réglages par défaut.',
       resetTitle: 'Réinitialiser « {name} » ?',
       resetBody: 'Il commence un nouveau fil et l\'ancien est archivé. Sa mémoire et ses routines sont effacées, et son nom, son robot, son modèle, son effort et ses réglages (budget quotidien, mémoire automatique, sous-agents) reviennent à leurs valeurs par défaut.',
+      spareBody: 'Cette copie n\'est pas le mochi Contacts du groupe. Ses contacts et les demandes qui l\'attendent passent d\'abord à celui du groupe ; elle reste si l\'un d\'eux ne peut pas encore partir. Saisissez son nom actuel exactement pour confirmer.',
       name: { contacts: 'Standardiste' },
       away: '{name} est sur {machine}, hors ligne pour l\'instant : rien n\'est recréé ailleurs en attendant.'
     },

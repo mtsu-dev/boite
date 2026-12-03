@@ -24,8 +24,11 @@ const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
 /** What the manager writes back to the rest of the core. */
 export interface InstallSink {
   emit(state: ProviderInstallState & { providerId: ProviderId }): void;
-  /** Once the files land or are removed, so every client re-lists the summaries. */
-  updated(): void;
+  /**
+   * Once the files land or are removed, so every client re-lists the summaries.
+   * The release in use changed: what the agent listed under the last one goes too.
+   */
+  updated(providerId: ProviderId): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
 }
 
@@ -399,7 +402,7 @@ export class InstallManager {
       archiveBytes: install.archiveBytes,
     };
     this.#emit(providerId, state);
-    this.#sink?.updated();
+    this.#sink?.updated(providerId);
     return state;
   }
 
@@ -455,7 +458,7 @@ export class InstallManager {
       this.prune(providerId, null);
       // The provider list goes out first: a client that saw `installed` while it
       // still held the provider as missing would offer a repair for one frame.
-      this.#sink?.updated();
+      this.#sink?.updated(providerId);
       this.#emit(providerId, state);
       this.#settle({ providerId, outcome: 'installed', state });
     } catch (error) {

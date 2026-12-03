@@ -29,6 +29,8 @@ export interface PeerSide {
   signature(input: Buffer): Buffer;
   /** This core's threads open to other machines. */
   directory(): AgentContact[];
+  /** One of them by id, a finished one or one past the directory's cap included: what a read by its address reaches. */
+  readable(threadId: string): AgentContact | undefined;
   /** The threads of the projects opened to that contact. */
   contactDirectory(coreId: string): AgentContact[];
   receive(letter: AgentLetter, peer: CoordinationPeer): AgentLetter;
@@ -156,7 +158,7 @@ export class PeerDesk {
         } else if (envelope.operation === 'read') {
           if (!currentPeer.readThreads) throw refused('agents on this machine are not allowed to read conversations; enable their access in Machines on the destination');
           const { threadId, ...query } = readParams(envelope.payload);
-          const entry = this.#side.directory().find(a => a.threadId === threadId);
+          const entry = this.#side.directory().find(a => a.threadId === threadId) ?? this.#side.readable(threadId);
           if (!entry) throw refused('read.threadId: not a thread open to other machines');
           result = readTranscript(this.#core.journal.db, threadId, entry, query, id => this.#core.journal.streamingMessage(id));
         } else if (envelope.operation === 'receipt') result = this.receipt(peer.coreId, envelope.payload);

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { previewPrompt, previewReferencesError, type Message, type MessagePart, type PluginActor, type RpcParams, type SentFrom, type ThreadCapabilityReason, type Turn } from '@boite/contracts';
+import { previewPrompt, previewReferencesError, ranModel, type Message, type MessagePart, type PluginActor, type RpcParams, type SentFrom, type ThreadCapabilityReason, type Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { prepareAttachments } from '../attachments.ts';
 import { messageOf, refused } from '../errors.ts';
@@ -48,9 +48,9 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
     if (previous.fingerprint === `steer:accepted:${fingerprint}`) return { accepted: true };
     throw refused('delivery of this message is unconfirmed; it will not be submitted again automatically', { reason: 'delivery-uncertain', threadId });
   }
-  // The input joins the active turn, so its images go to that turn's model, which a queued prompt may have picked.
+  // The input joins the active turn, so its images go to that turn's model, which a queued prompt may have picked or a resume's quota check confirmed.
   const active = core.journal.getTurn(turnId);
-  const runs = active?.threadId === threadId && active.execution ? { ...active.execution, id: threadId, cwd: thread.cwd } : thread;
+  const runs = active?.threadId === threadId && active.execution ? { ...active.execution, model: ranModel(active), id: threadId, cwd: thread.cwd } : thread;
   const provider = core.providers.require(runs.providerId);
   // Its pi process runs the pair the list it was given named: a refresh since may name another one.
   const running = threads.runner.handles.get(threadId);

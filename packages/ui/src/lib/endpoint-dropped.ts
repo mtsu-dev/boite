@@ -14,7 +14,8 @@ const DROPPED_MEMBERS_MAX = 2048;
  */
 export const DROPPED_HOLD_MS = 10 * 60_000;
 
-interface Dropped { at: number; epoch: number }
+/** `group`: the group that dropped the machine at that address, when known. Admissions count apart in each group. */
+interface Dropped { at: number; epoch: number; group?: string }
 
 /** What this window knows was dropped: what it read or wrote, less what it cleared itself. */
 const known = new Map<string, Dropped>();
@@ -28,7 +29,8 @@ export function droppedAddresses(): Record<string, Dropped> {
     const parsed: unknown = JSON.parse(raw ?? '{}');
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
     return Object.fromEntries(Object.entries(parsed as Record<string, Partial<Dropped> | null>)
-      .filter((entry): entry is [string, Dropped] => typeof entry[1]?.at === 'number' && typeof entry[1].epoch === 'number'));
+      .filter((entry): entry is [string, Dropped] => typeof entry[1]?.at === 'number' && typeof entry[1].epoch === 'number'
+        && (entry[1].group === undefined || typeof entry[1].group === 'string')));
   } catch {
     return {};
   }
@@ -63,7 +65,8 @@ export function keepDropped(): void {
   for (const [key, was] of known) {
     const mark = now[key];
     if (mark === undefined && (!key.startsWith('member ') || Date.now() - was.at >= DROPPED_HOLD_MS)) known.delete(key);
-    else if (mark === undefined || mark.epoch < was.epoch) back[key] = { at: Math.max(was.at, mark?.at ?? 0), epoch: was.epoch };
+    // Another group's mark written since is a later drop, not a lowered one: it stays.
+    else if (mark === undefined || (mark.group === was.group && mark.epoch < was.epoch)) back[key] = { ...was, at: Math.max(was.at, mark?.at ?? 0) };
   }
   for (const [key, mark] of Object.entries({ ...now, ...back })) known.set(key, mark);
   if (Object.keys(back).length > 0) writeDropped({ ...now, ...back });
@@ -78,8 +81,8 @@ export function keepDropped(): void {
  * admitted the machine again. The group links also end one past `DROPPED_HOLD_MS`
  * once every machine speaking for the group lists that machine.
  */
-export function setDropped(url: string, epoch: number | null): void {
-  setMark(withoutTrailingSlashes(url), epoch);
+export function setDropped(url: string, epoch: number | null, group?: string): void {
+  setMark(withoutTrailingSlashes(url), epoch, group);
 }
 
 /** The same machine under every address it gives: a drop heard for one of them holds for the others. */
@@ -87,15 +90,17 @@ export function memberKey(groupId: string, coreId: string): string {
   return `member ${groupId} ${coreId}`;
 }
 
-export function setMark(target: string, epoch: number | null): void {
+export function setMark(target: string, epoch: number | null, group?: string): void {
   const { [target]: was, ...rest } = droppedAddresses();
   if (epoch === null) {
     known.delete(target);
     if (was !== undefined) writeDropped(rest);
     return;
   }
-  // A window that knew an older admission must not lower what another one recorded: the highest admission dropped stays.
-  const mark = { at: Date.now(), epoch: Math.max(was?.epoch ?? epoch, known.get(target)?.epoch ?? epoch, epoch) };
+  // A window that knew an older admission must not lower what another one recorded: the highest admission dropped stays. Only the same
+  // group's: another group's drop there is a later one, of admissions counted apart.
+  const same = (other: Dropped | undefined): number => (other !== undefined && other.group === group ? other.epoch : epoch);
+  const mark: Dropped = { at: Date.now(), epoch: Math.max(same(was), same(known.get(target)), epoch), ...(group === undefined ? {} : { group }) };
   known.set(target, mark);
   writeDropped({ ...rest, [target]: mark });
 }
@@ -104,21 +109,23 @@ export function setMark(target: string, epoch: number | null): void {
  * Whether the group dropped the machine at this address and nothing brought it
  * back. With `epoch`, the admission a member lists for it now: a later one
  * than the one dropped means the machine was admitted again, and is not dropped.
+ * With `group`, the group that admission is of: another group's drop there does not count, one with no group known does.
  */
-export function isDropped(url: string, epoch?: number): boolean {
+export function isDropped(url: string, epoch?: number, group?: string): boolean {
   const mark = droppedAddresses()[withoutTrailingSlashes(url)];
-  return mark !== undefined && (epoch === undefined || epoch <= mark.epoch);
+  return mark !== undefined && (group === undefined || mark.group === undefined || mark.group === group) && (epoch === undefined || epoch <= mark.epoch);
 }
 
 /**
  * Whether the address was dropped after `began`. A ticket exchange that began
  * before the drop and ends after it is for a machine that has left since: its
- * key is not kept, and does not bring the address back.
+ * key is not kept, and does not bring the address back. With `epoch`, only a
+ * drop of that admission or a later one counts; a key with none known, any.
  */
-export function droppedSince(url: string, began: number, member?: { coreId?: string; groupId?: string }): boolean {
+export function droppedSince(url: string, began: number, member?: { coreId?: string; groupId?: string; epoch?: number }): boolean {
   const marks = droppedAddresses();
   const of = member?.coreId !== undefined && member.groupId !== undefined ? marks[memberKey(member.groupId, member.coreId)] : undefined;
-  return [marks[withoutTrailingSlashes(url)], of].some((mark) => mark !== undefined && mark.at >= began);
+  return [marks[withoutTrailingSlashes(url)], of].some((mark) => mark !== undefined && mark.at >= began && (member?.epoch === undefined || member.epoch <= mark.epoch));
 }
 
 /**
@@ -148,3 +155,4 @@ export function memberDroppedAt(groupId: string, coreId: string): number | undef
 export function clearMemberDropped(groupId: string, coreId: string): void {
   setMark(memberKey(groupId, coreId), null);
 }
+

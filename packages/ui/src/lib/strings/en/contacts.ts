@@ -38,6 +38,10 @@ export const strings = {
     words: 'Check words',
     wordsTip: 'Both owners see the same eight words. If the other owner reads different ones, someone sits between you: remove the contact.',
     role: { host: 'It dials your machine', guest: 'You dial its machine' },
+    /** The address your machine dials a contact it joined, changed by hand once its Boite moved. */
+    address: 'Address',
+    addressTip: 'Where your machine reaches this contact. If its owner moved Boite to another machine or renamed it, enter the address they give you: the link reconnects there.',
+    addressEdit: 'Change the address',
     added: 'Added {time}',
     remove: 'Remove',
     removeHint: 'Stops sharing every project and closes the link.',

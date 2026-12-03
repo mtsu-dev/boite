@@ -37,8 +37,8 @@ export function createClaudeDriver(deps: ClaudeDeps): Driver {
     const usable = session?.usable(key, warmMs) === true;
     noteWarmSession(ctx, 'Claude CLI', { kept: session !== null, usable, sameSetup: session?.key === key, setupChange: 'the thread changed account, folder or bypass mode' });
     if (session !== null && !usable) {
-      sessions.current.delete(threadId);
-      session.close(session.key === key ? null : 'the thread changed account, folder or bypass mode');
+      const previous = session;
+      void sessions.retire(threadId, previous, () => previous.close(previous.key === key ? null : 'the thread changed account, folder or bypass mode'));
       session = null;
     }
     if (session === null) {
@@ -72,6 +72,7 @@ export function createClaudeDriver(deps: ClaudeDeps): Driver {
     sideQuestion: ctx => sideQuestion(deps, ctx),
     prepare: (ctx, options) => acquire(ctx).prepare(options?.forTurn),
     setViewed: sessions.setViewed,
+    exiting: threadId => sessions.exiting(threadId),
     probe(ctx: ProbeContext): Promise<ProbeResult> {
       const key = ctx.provider.id + '::' + ctx.accountId;
       const previous = probes.get(key);

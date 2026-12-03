@@ -63,6 +63,9 @@
   "hookSources": [
     { "variable": "CLAUDE_CONFIG_DIR", "path": "settings.json", "format": "events" }
   ],
+  "modelSources": [
+    {"variable": "CLAUDE_CONFIG_DIR", "path": "settings.json"}
+  ],
   "models": [],
   "capabilities": {
     "approvals": true,

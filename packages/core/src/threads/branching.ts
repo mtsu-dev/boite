@@ -1,12 +1,10 @@
 import { createHash } from 'node:crypto';
 import type {
   AgentLetter,
-  Attachment,
   Message,
   MessageId,
   MoveEnd,
   MoveNotice,
-  PreviewReference,
   ThreadId,
   ThreadRewind,
   ThreadSummary,
@@ -21,6 +19,7 @@ import type { ForkedSession } from '../drivers/types.ts';
 import { invalidParams, refused } from '../errors.ts';
 import type { FileView } from '../file-view.ts';
 import { requireAgent } from './agentless.ts';
+import { promptContent, turnInputFingerprint } from './inputs.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
 import { MOVE_NOTE_PREFIX, moveNote } from './move.ts';
@@ -76,6 +75,7 @@ export class ThreadBranching {
         expected: 'user',
       });
     }
+    const content = promptContent(message);
 
     // A live follow-up can cut inside a turn; its final checkpoint is then too late.
     const kept = this.#core.journal.listMessagePage(threadId, { beforeRowid: rowid, limit: 1 }).messages[0] ?? null;
@@ -158,7 +158,7 @@ export class ThreadBranching {
       this.#threads.deferred.consumed.delete(threadId);
       this.#threads.deferred.pendingWakes.delete(threadId);
 
-      this.#core.journal.append(
+      this.#core.bus.afterCommit(() => this.#core.journal.append(
         {
           type: 'thread.rewound',
           threadId,
@@ -174,15 +174,20 @@ export class ThreadBranching {
           },
         },
         () => {
+          const last = this.#core.journal.lastTurn(threadId, true);
+          const retry = last?.id === message.turnId
+            && last.status === 'error' && !last.execution?.operation && !last.execution?.automatic
+            ? { failed: last.id, fingerprint: turnInputFingerprint(content.prompt, content.attachments, content.previewReferences) }
+            : undefined;
           this.#core.journal.truncateMessages(threadId, rowid);
           this.#core.journal.putThread(next);
           if (note) this.#core.journal.setSetting(`${MOVE_NOTE_PREFIX}${threadId}`, note);
           else if (note === null) this.#core.journal.deleteSetting(`${MOVE_NOTE_PREFIX}${threadId}`);
+          this.#core.bus.emit('message.truncated', { threadId, messageId });
+          this.#threads.backgroundLosses.forgetCut(threadId, retry);
         },
-      );
-      this.#core.bus.emit('message.truncated', { threadId, messageId });
+      ));
       this.#core.bus.emit('thread.updated', withLoad(this.#core, this.#threads.require(threadId)));
-      const content = contentOf(message);
       return { thread: this.#threads.get(threadId), ...content, session: plan.session, files };
       }, admit);
       await native?.release().catch(cleanup => this.#core.log('error', `native rewind process cleanup failed: ${String(cleanup)}`, { threadId }));
@@ -500,22 +505,4 @@ function firstMove(messages: (Message | null)[]): MoveNotice | null {
 
 function fresh(): SessionPlan {
   return { sessionId: null, sessionResumeAt: null, session: 'seeded' };
-}
-
-/** The removed message as the composer takes it back: what the user typed, and what they attached. */
-function contentOf(message: Message): Pick<ThreadRewind, 'prompt' | 'attachments' | 'previewReferences'> {
-  let prompt = '';
-  const attachments: Attachment[] = [];
-  const previewReferences: PreviewReference[] = [];
-  for (const part of message.parts) {
-    if (part.type === 'text') {
-      prompt += part.displayText ?? part.text;
-      if (part.previewReferences) previewReferences.push(...structuredClone(part.previewReferences));
-    } else if (part.type === 'image') {
-      attachments.push({ kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt });
-    } else if (part.type === 'file') {
-      attachments.push({ kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name });
-    }
-  }
-  return { prompt, attachments, previewReferences };
 }
