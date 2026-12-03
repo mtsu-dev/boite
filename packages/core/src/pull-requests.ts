@@ -267,6 +267,8 @@ export class PullRequests {
   #indexes = new Map<string, RepositoryIndex>();
   #branches = new Map<string, Shared<unknown[]>>();
   #details = new Map<string, Shared<Record<string, unknown>>>();
+  /** When the gh read that returned each pull request began: a link is as old as that read, not as its delivery. */
+  #readAt = new WeakMap<object, number>();
   /** Automatic discovery pauses for a minute after gh is missing or signed out. */
   #ghUnavailableUntil = 0;
   #running = 0;
@@ -301,7 +303,7 @@ export class PullRequests {
     const owner = value.headRepositoryOwner as { login?: string } | null;
     return { ...address, title: value.title.slice(0, 500), state: basic.state, draft: value.isDraft === true,
       head: value.headRefName.slice(0, 500), base: value.baseRefName.slice(0, 500),
-      headRepository: owner?.login && repository?.name ? `${owner.login}/${repository.name}` : '', checkedAt: Date.now() };
+      headRepository: owner?.login && repository?.name ? `${owner.login}/${repository.name}` : '', checkedAt: this.#readAt.get(value) ?? Date.now() };
   }
 
   /**
@@ -325,10 +327,12 @@ export class PullRequests {
   #detail(thread: Pick<ThreadSummary, 'id' | 'cwd'>, url: string, refresh = false, signal?: AbortSignal): Promise<Record<string, unknown>> {
     if (refresh) this.#details.delete(url.toLowerCase());
     return this.#shared(this.#details, url.toLowerCase(), LIST_TTL_MS, async ownerSignal => {
+      const startedAt = Date.now();
       const raw = await this.#run(thread, existsSync(thread.cwd) ? thread.cwd : this.core.dataDir, 'gh', ['pr', 'view', url, '--json', DETAIL_FIELDS], ownerSignal);
       if (raw.length > 64 * 1024) throw refused('pull request metadata exceeds 64 KB');
       const value = JSON.parse(raw) as Record<string, unknown>;
       if (pullRequestAddress(toPullRequest(value).url).url.toLowerCase() !== url.toLowerCase()) throw refused('gh returned a different pull request URL');
+      this.#readAt.set(value, startedAt);
       return value;
     }, signal);
   }
@@ -449,10 +453,12 @@ export class PullRequests {
     if (refresh) this.#pages.delete(target);
     return this.#shared(this.#pages, target, LIST_TTL_MS, async ownerSignal => {
       const [host, owner, name] = target.split('/');
+      const startedAt = Date.now();
       const raw = await this.#run(thread, cwd, 'gh', ['api', 'graphql', '--hostname', host!, '-f', `query=${PAGE_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '--jq', '.data.repository.pullRequests.nodes'], ownerSignal);
       const page = parsePullRequestList(raw);
       const prefix = `https://${target}/pull/`;
       if (![...page.urls.keys()].every(url => url.startsWith(prefix))) throw refused(`gh pull request URLs must belong to ${target}`);
+      for (const value of page.urls.values()) this.#readAt.set(value, startedAt);
       return { index: this.#learn(target, page), page };
     }, signal);
   }
@@ -569,9 +575,11 @@ export class PullRequests {
     if (refresh) this.#branches.delete(key);
     const epoch = index.epoch;
     const values = await this.#gh(refresh, () => this.#shared(this.#branches, key, LIST_TTL_MS, async ownerSignal => {
+      const startedAt = Date.now();
       const raw = await this.#run(thread, root, 'gh', ['pr', 'list', '--repo', target, '--head', branch, '--state', 'all', '--limit', String(HEAD_LIMIT), '--json', DETAIL_FIELDS], ownerSignal);
       const values = pullRequestArray(raw);
       if (!values.every(value => toPullRequest(value).url.toLowerCase().startsWith(`https://${target}/pull/`))) throw refused(`gh pull request URLs must belong to ${target}`);
+      for (const value of values) if (value && typeof value === 'object') this.#readAt.set(value, startedAt);
       this.#record(target, epoch, values, values.length < HEAD_LIMIT ? branch : undefined);
       return values;
     }));

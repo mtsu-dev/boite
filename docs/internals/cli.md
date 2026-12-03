@@ -370,7 +370,7 @@ These reads cost the same however many threads watch the pull request. A
 read of one kind (fingerprint, detail with its check pages, the three remark
 lists, who merged or closed it) serves every watch of that PR. Reads are
 ordered by when they began: a watch takes a finished read begun after the last
-one it took and at most a minute before it looks, then reads again a minute
+one it took and less than a minute before it takes it, then reads again a minute
 after that read began, so watches started at different times fall into one
 schedule within a minute. No watch sees GitHub later than its own minute would
 allow. A read still running is joined only by watches of the same pass, and a
@@ -379,9 +379,9 @@ first read is always its own, begun after Watch was pressed; the read that
 ends a 20 second burst takes only a read begun once the burst was over; the
 detail and remarks that follow a fingerprint take only reads begun after it.
 A merged or closed state read in an earlier pass is read again before it ends
-a watch. A shared read never overwrites a linked PR checked more recently, by
-a manual refresh for instance, unless it read a merge, which nothing
-undoes. Each watch still compares what it read with its own memory, so each
+a watch. A linked PR is dated by when its read began, whether a watch, a
+refresh or the repository's page read it, and a read never overwrites a link
+checked more recently unless it read a merge, which nothing undoes. Each watch still compares what it read with its own memory, so each
 wakes with its own news, and the reads by other surfaces (the PR badge,
 linked PRs, merge proofs) keep their own caches.
 

@@ -74,6 +74,44 @@ test('a watch that read a merge keeps it over a refresh that began before and an
   expect(links.saved(threadId)[0]?.state).toBe('MERGED');
 });
 
+test('a link read from GitHub is dated when the read began, so a watch read begun later wins over it', async () => {
+  const owner = await harness.connect(), { threadId } = await echoThread(harness, owner);
+  const url = 'https://github.com/example/repo/pull/7';
+  const node = (state: string) => ({ number: 7, url, state, title: 'Change', isDraft: false, headRefName: 'topic', baseRefName: 'main',
+    headRepository: { name: 'repo' }, headRepositoryOwner: { login: 'example' }, isCrossRepository: false });
+  harness.core.journal.setSetting(`linked-pull-requests:${threadId}`, [{ ...pr(7), state: 'CLOSED', head: 'topic', checkedAt: 0 }]);
+  const links = harness.core.linkedPullRequests;
+  const now = Date.now;
+  let clock = 1_000, during: (() => void) | undefined;
+  Date.now = () => clock;
+  const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+  const replacement = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, command, args, options) => {
+    if (command === 'gh') { during?.(); during = undefined; }
+    const value = args[0] === 'api' ? [node('CLOSED')] : node('CLOSED');
+    return spawn(scope, process.execPath, ['-e', `console.log(${JSON.stringify(JSON.stringify(value))})`], options);
+  });
+  try {
+    // A refresh asks GitHub at 1 s; the pull request reopens; a watch reads it
+    // open at 2 s; the refresh's answer, from before the reopening, lands at 3 s.
+    let observed: Promise<unknown> | undefined;
+    during = () => { observed = links.observe(threadId, url, 'OPEN', undefined, 2_000); clock = 3_000; };
+    await links.list(threadId, true);
+    await observed;
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', checkedAt: 2_000 });
+    // The repository's page, read at 20 s for another surface, still shows it closed;
+    // a watch reads it open at 21 s; the link's next check at 30 s takes the page.
+    clock = 20_000;
+    await harness.core.pullRequests.detail(threadId, url);
+    await links.observe(threadId, url, 'OPEN', undefined, 21_000);
+    clock = 30_000;
+    await links.list(threadId);
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', checkedAt: 21_000 });
+  } finally {
+    Date.now = now;
+    replacement.mockRestore();
+  }
+});
+
 test('dependency ordering separates repositories, forks and ambiguous branch names and terminates on cycles', () => {
   expect(orderPullRequests([pr(3, 'feature-2'), pr(1), pr(2, 'feature-1')]).map(p => p.number)).toEqual([1, 2, 3]);
   expect(orderPullRequests([pr(2, 'feature-1'), { ...pr(1), headRepository: 'fork/repo' }]).map(p => p.number)).toEqual([2, 1]);

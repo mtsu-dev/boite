@@ -263,12 +263,13 @@ export class PullRequestWatches {
    * state, or null when GitHub gave no answer, which pauses the watch.
    *
    * Another watch's read of the same pull request serves when it began after
-   * the one this watch last took and at most an interval ago; the next read is
+   * the one this watch last took and less than an interval ago; the next read is
    * then due an interval after it began, so the watches of one pull request
    * fall into one schedule and none sees GitHub later than its own interval
    * allows. A read that waited for a burst to settle takes only a read begun
    * once it was due, and a first read only one begun during the call. The
-   * reads that follow a fingerprint take only reads begun after it. A merged
+   * reads that follow a fingerprint take only reads begun after it, and no
+   * read is taken an interval or more after it began. A merged
    * or closed state read before this pass is read again before it ends the
    * watch, since the pull request may have reopened.
    */
@@ -277,7 +278,7 @@ export class PullRequestWatches {
     runtime.reading = true;
     const now = Date.now();
     try {
-      const wanted = baseline ? { after: pass.seq } : { after: runtime.readSeq, notBefore: Math.max(now - this.#timing.intervalMs, runtime.settleAt) };
+      const wanted = baseline ? { after: pass.seq } : { after: runtime.readSeq, notBefore: runtime.settleAt };
       const readFingerprint = () => this.#graphql(threadId, record, FINGERPRINT_QUERY).then(parseFingerprint);
       let { value: fingerprint, at, seq } = await this.#shared('fingerprint', record, pass, wanted, readFingerprint);
       // A watch ends only on what GitHub says during this pass: the pull request may have reopened since.
@@ -429,7 +430,10 @@ export class PullRequestWatches {
     this.core.policy.assert(this.core.policy.pullRequestsOff(), 'pullRequests');
     const key = `${kind} ${record.url.toLowerCase()}`;
     let read = this.#reads.get(key);
+    // Whatever the kind, only a read begun less than an interval before it is
+    // taken stands in for a read now: with no interval, every watch reads.
     const usable = read && read.seq > wanted.after && read.startedAt >= (wanted.notBefore ?? Number.NEGATIVE_INFINITY)
+      && Date.now() - read.startedAt < this.#timing.intervalMs
       && (read.pass === pass.id || (read.settled && !read.failed));
     if (!read || !usable) {
       const started: SharedRead = { seq: ++this.#seq, startedAt: Date.now(), pass: pass.id, value: load(), settled: false, failed: false };

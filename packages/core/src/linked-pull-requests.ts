@@ -111,7 +111,12 @@ export class LinkedPullRequests {
       if (this.refreshed.size > 500) this.refreshed.delete(this.refreshed.keys().next().value!);
       const updated = await Promise.all(list.map(async pr => {
         if (!stale(pr)) return pr;
-        try { return await this.fetch(threadId, pr.url, refresh); }
+        // A read older than the link's last check, a page another surface read
+        // earlier for instance, does not undo it, unless it saw a merge.
+        try {
+          const read = await this.fetch(threadId, pr.url, refresh);
+          return read.state !== 'MERGED' && read.checkedAt < (pr.checkedAt ?? 0) ? pr : read;
+        }
         catch (error) { return { ...pr, error: messageOf(error).slice(0, 500) }; }
       }));
       return this.save(threadId, updated);
@@ -129,7 +134,13 @@ export class LinkedPullRequests {
       // A head GitHub renamed moves the branch the link claims; an empty answer changes nothing.
       const moved = (pr: LinkedPullRequest) => (head?.head ? pr.head !== head.head : false) || (head?.headRepository ? pr.headRepository !== head.headRepository : false);
       const ours = (pr: LinkedPullRequest) => pr.url.toLowerCase() === key && (state === 'MERGED' || (pr.checkedAt ?? 0) <= readAt);
-      if (!list.some(pr => ours(pr) && (pr.state !== state || pr.error || moved(pr)))) return list;
+      if (!list.some(pr => ours(pr) && (pr.state !== state || pr.error || moved(pr)))) {
+        // The same answer, read later, still dates the check: an older read cannot undo it.
+        if (!list.some(pr => ours(pr) && (pr.checkedAt ?? 0) < readAt)) return list;
+        const dated = list.map(pr => ours(pr) ? { ...pr, checkedAt: Math.max(pr.checkedAt ?? 0, readAt) } : pr);
+        this.core.journal.setSetting(PREFIX + threadId, dated);
+        return dated;
+      }
       return this.save(threadId, list.map(pr => {
         if (!ours(pr)) return pr;
         const { error: _error, ...known } = pr;

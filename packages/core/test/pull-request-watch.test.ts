@@ -1088,6 +1088,52 @@ test('a watch late in a slow pass does not take a read the pass began more than 
   expect(github.calls.filter(call => call === 'fingerprint')).toHaveLength(2);
 });
 
+test('a watch whose own reads ran long does not take remarks begun more than an interval before', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: second }));
+  // The base's rules, read at the start, expire ten minutes later: during this pass,
+  // between the two watches. Each remarks page takes 11 s and each rules read 20 s,
+  // so the second watch takes the first's fingerprint 33 s old and its remarks 73 s old.
+  let clock = start + 570_000;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const path = args.at(-1)!;
+    clock += /branches\//.test(path) ? 20_000 : /comments|reviews/.test(path) ? 11_000 : 0;
+    return answer(github, args);
+  });
+  github.comments = [comment(1, 'reviewer', later(600))];
+  github.calls = [];
+  try { await watches.pass(); } finally { now.mockRestore(); }
+  expect(github.calls.filter(call => call === 'fingerprint')).toHaveLength(1);
+  expect(github.calls.filter(call => call.startsWith('issues/7/comments'))).toHaveLength(2);
+});
+
+test('with no interval, a watch takes no read made before it looked, even in the same millisecond', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 0, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  await owner.call('threads.watchPullRequest', { threadId: first });
+  await owner.call('threads.watchPullRequest', { threadId: second });
+  // The first read of the pass takes a millisecond; everything after shares one.
+  let clock = Date.now() + 1_000, calls = 0;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    if (++calls === 1) clock += 1;
+    return answer(github, args);
+  });
+  try {
+    await watches.pass();
+    // The check finishes in that same millisecond, after the second watch read it running.
+    github.runs = [{ name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }];
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  for (const threadId of [first, second]) expect(watches.of(threadId)[0]!.seen?.checks).toMatchObject({ running: 0 });
+});
+
 test('Stop ends every watch of the thread, and the refusals name what is wrong', async () => {
   const { owner, threadId, github } = await watchedThread();
   expect(await thrown(owner.call('threads.watchPullRequest', { threadId, url: '8' }))).toThrow('no linked pull request is #8');
