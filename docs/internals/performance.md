@@ -1224,6 +1224,17 @@ average near 45, and each new thread's start logs a `state db returned stale
 rollout path` line per missing rollout. Codex keeps each thread's first user
 message in that database.
 
+## Watching a pull request from several threads
+
+`bun bench/pr-read-sharing.ts` runs scripted 55 minute sessions where three
+threads watch one pull request, the UI polls its badges and the user
+refreshes and merges, and counts every `gh` launch by read type with how many
+repeat an equivalent read made shortly before. The
+[2026-12-02 run](../../bench/results/2026-12-02-pr-read-sharing.md) found
+30% of all reads repeated within 15 s, all of them watch reads, and measured
+41% fewer reads once watches shared them across passes, with every thread told
+the same news.
+
 ## Core startup
 
 The entry loads the CLI for commands and the Core/server graph for server
