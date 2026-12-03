@@ -1208,3 +1208,82 @@ test('a tap on a cached row before hello reads its page once, so an older read c
     await booting;
   }
 });
+
+test('tapping the startup thread while its automatic transcript read is pending keeps it loading', async () => {
+  const { write, store, backend, snapshots, endpoint, scope } = await returning();
+  const threadId = 't-descriptors', coreId = backend.core!.coreId!;
+  const thread = await backend.call('threads.get', { threadId });
+  const key = transcriptKey(threadId, scope);
+  expect(await snapshots.writePrepared(coreId, key, snapshots.mark(coreId, key, endpoint.url),
+    new TextEncoder().encode(JSON.stringify({ thread, after: null })), () => true)).toBe(true);
+  await write({ open: threadId });
+  let releaseRead = () => {}, wasDecrypted = () => {};
+  const release = { promise: new Promise<void>(resolve => { releaseRead = resolve; }), resolve: () => releaseRead() };
+  const decrypted = { promise: new Promise<void>(resolve => { wasDecrypted = resolve; }), resolve: () => wasDecrypted() };
+  const read = snapshots.read.bind(snapshots);
+  vi.spyOn(snapshots, 'read').mockImplementationOnce(async (...params) => {
+    const page = await read(...params);
+    expect(page?.thread.messages.length).toBeGreaterThan(0);
+    decrypted.resolve();
+    await release.promise;
+    return page;
+  });
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const booting = store.boot();
+  try {
+    await decrypted.promise;
+    expect(store.openThread?.id).toBe(threadId);
+    expect(store.openThread?.messages).toEqual([]);
+    await store.open(threadId);
+    release.resolve();
+    // The tap took the launch read's navigation: its own read paints the page.
+    await vi.waitFor(() => expect(store.openThread?.messages.length).toBe(thread.messages.length), { timeout: 350 });
+  } finally {
+    hello = true;
+    release.resolve();
+    await booting;
+  }
+});
+
+test('revoking the old credential keeps a saved page of the new one', async () => {
+  const coreId = 'c'.repeat(64), principal = 'session';
+  const { write, store, backend, snapshots, endpoint, scope } = await returning({ coreId });
+  const threadId = 't-descriptors';
+  const thread = await backend.call('threads.get', { threadId });
+  const writePage = async (credential: string, version: string) => {
+    const cached = { ...thread, messages: thread.messages.map(message => ({ ...message, parts: [{ type: 'text', text: version }] })) };
+    const key = transcriptKey(threadId, credential);
+    expect(await snapshots.writePrepared(coreId, key, snapshots.mark(coreId, key, endpoint.url),
+      new TextEncoder().encode(JSON.stringify({ thread: cached, after: null })), () => true)).toBe(true);
+  };
+  await writePage(scope, 'Old credential');
+  await write({ principal, open: threadId });
+  let hello = false, releasePage = false;
+  upsertEnvironment(endpoint);
+  const call = backend.call.bind(backend) as FakeClient['call'];
+  vi.spyOn(backend, 'call').mockImplementation((method, params) => method === 'group.enrollDevice' ? Promise.resolve({}) as never : call(method, params as never));
+  stubSocket(backend, (method, params) => method === 'hello' ? !hello
+    : method === 'threads.get' && params.threadId === threadId && !releasePage, [], {}, principal);
+  const booting = store.boot();
+  const byDevice = deviceScope(endpoint.url, coreId, (await deviceKey()).id);
+  const from = (messages: unknown, version: string) => JSON.stringify(messages).includes(version);
+  try {
+    await vi.waitFor(() => expect(from(store.openThread?.messages ?? [], 'Old credential')).toBe(true));
+    hello = true;
+    await vi.waitFor(() => expect(store.environments.find(env => env.url === endpoint.url)?.signs).toBe(coreId));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(store.fromCopy(threadId)).toBe(true);
+    await writePage(byDevice, 'New credential');
+    expect(from((await snapshots.read(coreId, threadId, byDevice))?.thread.messages ?? [], 'New credential')).toBe(true);
+    const drops = vi.spyOn(snapshots, 'drop');
+    await snapshots.purgeScope(scope);
+    await Promise.all(drops.mock.results.map(result => result.value));
+    // The old credential's purge takes this screen's mark, not the new credential's page on disk.
+    const preserved = from((await snapshots.read(coreId, threadId, byDevice))?.thread.messages ?? [], 'New credential');
+    expect(preserved).toBe(true);
+  } finally {
+    hello = releasePage = true;
+    await booting;
+  }
+});

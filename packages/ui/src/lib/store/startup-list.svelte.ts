@@ -597,7 +597,8 @@ export class StartupListState {
 
   /** A page read from the copy goes with it, even after the hello, while the machine's own is on its way: on screen and kept. */
   #dropCopied(handled: boolean, ids: readonly string[]): void {
-    for (const id of ids) this.ctx.threads.readingThreads.forget(id);
+    // Off this screen's memory only: what the purge spared on disk (another credential's page of it) stays.
+    for (const id of ids) this.ctx.threads.readingThreads.delete(id);
     const open = this.ctx.store.openThread?.id;
     if (!handled && open !== undefined && ids.includes(open)) this.ctx.threads.clearStartup();
     this.#unmark(ids);

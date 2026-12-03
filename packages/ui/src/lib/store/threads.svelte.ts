@@ -539,6 +539,7 @@ export class Threads {
   #openOffline(threadId: ThreadId, navigate: boolean): void {
     const s = this.ctx.store;
     const row = this.rowOf(threadId) ?? s.startupHistory.find(t => t.id === threadId);
+    const readKept = () => this.snapshots.readOffline(threadId, () => this.openThread?.id === threadId && this.#unloaded.delete(threadId), page => this.#showHeld(page, false, this.rowOf(threadId) ?? row));
     if (this.openThread?.id !== threadId) {
       const held = this.readingThreads.get(threadId);
       if (!row && !held) return;
@@ -546,7 +547,11 @@ export class Threads {
       // A bare row has no messages in hand and says so: nothing above it to page in.
       if (!held && row) { this.#unloaded.add(threadId); this.ctx.connection.startup.provisionalSummary(row.id); }
       this.openThread = held ? { ...held, ...(this.ctx.connection.startup.canOverlaySummary(threadId) ? row : undefined) } : { ...row!, messages: [], turns: [], commands: [], messagesBefore: null };
-      if (!held) this.snapshots.readOffline(threadId, () => this.openThread?.id === threadId && this.#unloaded.delete(threadId), page => this.#showHeld(page, false, this.rowOf(threadId) ?? row));
+      if (!held) readKept();
+    } else if (row && !this.openThread.messages.length && !this.readingThreads.get(threadId)) {
+      // A bare row still being read (the launch copy's): this open took over its navigation, so this read replaces it; one claim applies.
+      this.#unloaded.add(threadId);
+      readKept();
     }
     showThreadTrace(this.ctx, threadId, false);
     if (navigate) {
