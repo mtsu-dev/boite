@@ -1,7 +1,7 @@
 import { groupRelayUrl, parseGroupRelayUrl, withoutTrailingSlashes, type Group, type GroupCore } from '@boite/contracts';
 import { WsClient, type SocketFactory } from './client';
 import { browserSocket } from './ws-client-utils';
-import { askGroup, FAST_PROBE_MS, firstReachable, firstRoute, gainsRoute, holdsBack, listedByAll, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
+import { askGroup, FAST_PROBE_MS, firstReachable, firstRoute, gainsRoute, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
 import { clearMemberDropped, DROPPED_HOLD_MS, droppedAt, isDropped, isMemberDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
 import { watchGroupSignals } from './group-signals.svelte';
@@ -561,11 +561,12 @@ export class GroupLinks {
 
   /**
    * Whether another window recorded the group dropping admission `epoch` of the member listed as `listed`, at one of
-   * the addresses listed with it or at a route to it through a hand-paired machine. Each mark ends past its hold, as `#open` reads it.
+   * the addresses listed with it or at a route to it through a hand-paired machine that lists it: one of another group, the member
+   * having left it, says nothing of this admission. Each mark ends past its hold, as `#open` reads it.
    */
   #marked(listed: GroupCore, epoch = listed.epoch): boolean {
     const routes = this.workspace.machines.flatMap((machine) => (machine.coreId === undefined && machine.store.endpointUrl !== null
-      ? [groupRelayUrl(machine.store.endpointUrl, listed.coreId)] : []));
+      && machine.store.group?.cores.some((core) => core.coreId === listed.coreId) ? [groupRelayUrl(machine.store.endpointUrl, listed.coreId)] : []));
     return [...new Set([...listed.addresses, ...routes])].some((address) => !this.#open(address, epoch));
   }
 
@@ -842,8 +843,9 @@ export class GroupLinks {
         return;
       }
       // Refused there on a second look (`moved`), a relay leaves its own addresses running while the group lists the member at an admission still open there.
-      const took = await take(route.url, route.relayed ? route.url : null), listed = listedByAll(this.workspace.machines, anchor, coreId);
-      const stands = listed !== undefined && !this.#memberMarked(listed.groupId, coreId, listed.core.epoch) && addresses.some((address) => this.#open(address, listed.core.epoch));
+      const took = await take(route.url, route.relayed ? route.url : null), group = anchor.store.group, listed = group?.cores.find((entry) => entry.coreId === coreId);
+      const stands = group != null && listed !== undefined && !this.#memberMarked(group.id, coreId, listed.epoch)
+        && this.#allowed(coreId, group.id).some((address) => addresses.includes(address) && this.#open(address, listed.epoch));
       if (took && (settled || route.direct === undefined || !stands)) return;
       // The member that carried the probe could not take the client there: its own addresses, should one answer, get their turn.
       const direct = route.direct === undefined ? null : await route.direct;

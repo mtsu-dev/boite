@@ -309,7 +309,7 @@ another window recorded are checked again.
 A relaying machine that answers the probe may still fail to reach the member
 once the hello comes: the probe of the member's own addresses runs on behind a
 relay that won, and when the relay fails, or is refused on that second look
-while the group still lists the member at an admission open at one of those
+while the members of its group that answer list it at an admission open at one of those
 addresses, an address of those that answers is taken with a ticket of its own. A member
 whose own addresses are blackholed is carried about 1.2 seconds in, instead of
 after the 4 seconds those addresses take to give up. Its `hello` names, in
@@ -669,6 +669,9 @@ left behind never passes for a pairing made by hand, and a link to that address
 asks as for a core nobody knows. No ticket is asked for it on the word of a
 member that still lists the admission that was dropped, and such a member
 carries the client to it no more, since a carrier picks the address it dials. A
+mark at a route through a hand-paired machine counts only while that machine
+lists the member: one of a group the member left says nothing of its admission
+in another. A
 mark at one of the machine's addresses, as any hand-paired machine of the group
 lists them, also lets go of an entry kept for that admission through a member,
 while one a later admission let in stays: at start before its key is sent when

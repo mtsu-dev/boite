@@ -32,14 +32,6 @@ export interface Wanted {
   relays: string[];
 }
 
-/** The member as the issuer lists it, with its group, while every hand-paired machine of that group lists it too. */
-export function listedByAll(machines: Machine[], issuer: Machine, coreId: string): { groupId: string; core: GroupCore } | undefined {
-  const group = issuer.store.group, core = group?.cores.find((entry) => entry.coreId === coreId);
-  if (group == null || core === undefined) return undefined;
-  const all = machines.every((machine) => machine.coreId !== undefined || machine.store.group?.id !== group.id || machine.store.group.cores.some((entry) => entry.coreId === coreId));
-  return all ? { groupId: group.id, core } : undefined;
-}
-
 export interface MemberRetry {
   coreId: string;
   reconnect?: Machine['store'];
