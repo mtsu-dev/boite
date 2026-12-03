@@ -205,7 +205,7 @@ export class GroupLinks {
       const anchors = this.#anchors(groupId);
       if (anchors.length === 0) return false;
       // Through a member, as in `reconcile`: an admission marked at an address of the member's own, as a roster lists it, is refused.
-      if (relay !== null && anchors.some((anchor) => anchor.store.group!.cores.some((listed) => listed.coreId === coreId && this.#marked(listed, machine.epoch ?? 0)))) return true;
+      if (relay !== null && anchors.some((anchor) => anchor.store.group!.cores.some((listed) => listed.coreId === coreId && this.#marked(listed, anchor.store.group!.id, machine.epoch ?? 0)))) return true;
       const routes = relay === null ? this.#allowed(coreId, groupId) : this.#relays(coreId, groupId, anchors);
       return !routes.includes(machine.id);
     });
@@ -366,7 +366,7 @@ export class GroupLinks {
           // One saved before entries kept their group is of its carrier's.
           const heldGroup = held.groupId ?? GroupLinks.carrier(held, this.workspace.machines)?.store.group?.id;
           if (held.coreId !== core.coreId || heldGroup !== group.id || addresses.includes(held.id)) continue;
-          if (views.some((view) => this.#marked(view, held.epoch ?? 0))) await this.#drop(held, false);
+          if (views.some((view) => this.#marked(view, group.id, held.epoch ?? 0))) await this.#drop(held, false);
         }
         // A member whose roster lists an admission dropped at one of its addresses carries nothing new: the address it
         // dials may be that very one. A route where an entry still sits stands, its admission having passed the line above.
@@ -560,20 +560,19 @@ export class GroupLinks {
   }
 
   /**
-   * Whether another window recorded the group dropping admission `epoch` of the member listed as `listed`, at one of
-   * the addresses listed with it or at a route to it through a hand-paired machine that lists it: one of another group, the member
-   * having left it, says nothing of this admission. Each mark ends past its hold, as `#open` reads it.
+   * Whether another window recorded the group dropping admission `epoch` of the member listed as `listed`, at one of the addresses listed
+   * with it or at a route through a hand-paired machine of group `groupId` that lists it, not of a group it left. Each ends past its hold (`#open`).
    */
-  #marked(listed: GroupCore, epoch = listed.epoch): boolean {
-    const routes = this.workspace.machines.flatMap((machine) => (machine.coreId === undefined && machine.store.endpointUrl !== null
-      && machine.store.group?.cores.some((core) => core.coreId === listed.coreId) ? [groupRelayUrl(machine.store.endpointUrl, listed.coreId)] : []));
+  #marked(listed: GroupCore, groupId: string, epoch = listed.epoch): boolean {
+    const routes = this.workspace.machines.flatMap((machine) => (machine.coreId === undefined && machine.store.endpointUrl !== null && machine.store.group?.id === groupId
+      && machine.store.group.cores.some((core) => core.coreId === listed.coreId) ? [groupRelayUrl(machine.store.endpointUrl, listed.coreId)] : []));
     return [...new Set([...listed.addresses, ...routes])].some((address) => !this.#open(address, epoch));
   }
 
   /** Whether this machine lists the member at an admission dropped at one of its addresses, or for the member itself: a carrier that has not caught up. */
   #stale(machine: Machine, coreId: string): boolean {
     const group = machine.store.group, listed = group?.cores.find((core) => core.coreId === coreId);
-    return listed !== undefined && (this.#marked(listed) || this.#memberMarked(group!.id, coreId, listed.epoch));
+    return listed !== undefined && (this.#marked(listed, group!.id) || this.#memberMarked(group!.id, coreId, listed.epoch));
   }
 
   /** Whether the group dropped this admission of the member, in a mark that has not stood its hold. */
@@ -717,7 +716,7 @@ export class GroupLinks {
     }, Math.max(0, at + offlineProbeDelay(at - since) - this.#now())));
   }
 
-  async #connect({ core, via: anchor, addresses, relays, upgrade }: Wanted & { upgrade?: Machine }): Promise<void> {
+  async #connect({ core, via: anchor, groupId: wantedIn, addresses, relays, upgrade }: Wanted & { upgrade?: Machine }): Promise<void> {
     const coreId = core.coreId;
     this.#running.add(coreId);
     const at = this.#now();
@@ -743,8 +742,9 @@ export class GroupLinks {
      */
     const take = async (url: string, relay: string | null): Promise<boolean> => {
       try {
-        // The ticket comes from the member that carries the client, which is one of the anchors.
-        const via = relay === null ? anchor : this.workspace.machines.find((machine) => groupRelayUrl(machine.store.endpointUrl ?? '', coreId) === relay) ?? anchor;
+        // The ticket comes from the member that carries the client; for its own address, from the one that vouched or, quiet since, another of the group that lists it.
+        const issuer = anchor.store.connection === 'ready' ? anchor : this.#anchors(wantedIn).find((machine) => machine.store.group!.cores.some((listed) => listed.coreId === coreId)) ?? anchor;
+        const via = relay === null ? issuer : this.workspace.machines.find((machine) => groupRelayUrl(machine.store.endpointUrl ?? '', coreId) === relay) ?? anchor;
         const client = via.store.client;
         const groupId = via.store.group?.id;
         if (client === null || groupId === undefined) return false;
@@ -759,7 +759,7 @@ export class GroupLinks {
         const stillOpen = (spent = false): boolean => {
           const now = listed();
           return this.#stillOpen(url, relay !== null, admitted, groupId, spent)
-            && (relay === null || (now === undefined ? spent && !this.#marked(admitted) : now.epoch === admitted.epoch && !this.#marked(now)));
+            && (relay === null || (now === undefined ? spent && !this.#marked(admitted, groupId) : now.epoch === admitted.epoch && !this.#marked(now, groupId)));
         };
         if (!stillOpen()) {
           moved = true;
