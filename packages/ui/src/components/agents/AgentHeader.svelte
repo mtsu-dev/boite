@@ -84,7 +84,7 @@
     ...(thread ? [{ id: 'find', preload: 'find', label: strings.palette.find, glyph: Search }, threadExportItem(), separator('sep-find')] : []),
     { id: 'settings', label: labels.settings, glyph: Settings2 },
     { id: 'brain', label: labels.brain, glyph: Brain },
-    ...(store.owner && agent.status !== 'archived' ? agentLifecycleItems(agent, !!thread) : []),
+    ...(store.owner && agent.status !== 'archived' ? agentLifecycleItems(store, agent, !!thread) : []),
   ]);
 
   function pick(id: string) {

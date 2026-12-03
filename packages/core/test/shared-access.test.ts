@@ -9,7 +9,7 @@ import { thrown } from './settle.ts';
 import { waitForComputeJob } from './shared-compute-fixture.ts';
 import { sharedExecutionProtection } from '../src/contacts/compute-policy.ts';
 import { snapshot } from '../src/threads/checkpoint-files.ts';
-import {protectedProviderApi} from './fixtures/protected-provider-api.ts';
+import {OPENCODE_FIXTURE_ENV, protectedProviderApi} from './fixtures/protected-provider-api.ts';
 import {museExecutable} from '../src/drivers/muse/mapping.ts';
 import { COMPACTION_TAIL_PREFIX } from '../src/threads/background-compact.ts';
 
@@ -133,10 +133,11 @@ async function nativeHost(b: Awaited<ReturnType<typeof side>>, protocol: NativeP
   const provider = b.h.core.providers.require(protocol);
   const model = protocol === 'claude' ? 'claude-sonnet-5' : protocol === 'muse' ? 'protected-model' : protocol === 'codex' ? 'gpt-6.1-sol' : 'fixture/protected-model';
   provider.models = [{id: model, name: 'Synthetic fixture', default: true}];
+  // Every launch reads these through the account's profile variables, the ordinary warm turn included.
   for (const profile of Object.values(provider.profiles)) if (profile) {
     profile.executable = [{kind: 'file', value: (process.env[`BOITE_TEST_${protocol.toUpperCase()}_CLI`] || Bun.which(protocol)) ?? (() => {throw new Error(`Native fixture requires installed ${protocol}`);})()}];
     if (protocol === 'pi' && process.platform === 'win32') profile.executable = [{kind: 'npm', value: '@earendil-works/pi-coding-agent#pi'}];
-    profile.isolation = {...profile.isolation, HOME: accountDir, ...(protocol === 'pi' ? {PI_CODING_AGENT_DIR: accountDir} : protocol === 'opencode' ? {XDG_CONFIG_HOME: accountDir, XDG_DATA_HOME: accountDir} : {}), ...(protocol === 'claude' ? {ANTHROPIC_API_KEY: 'synthetic-fixture-key', ANTHROPIC_BASE_URL: api.url,
+    profile.isolation = {...profile.isolation, HOME: accountDir, ...(protocol === 'pi' ? {PI_CODING_AGENT_DIR: accountDir} : protocol === 'opencode' ? {XDG_CONFIG_HOME: accountDir, XDG_DATA_HOME: accountDir, ...OPENCODE_FIXTURE_ENV} : {}), ...(protocol === 'claude' ? {ANTHROPIC_API_KEY: 'synthetic-fixture-key', ANTHROPIC_BASE_URL: api.url,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1'} : {})};
   }
   if (protocol === 'muse') {
@@ -206,6 +207,8 @@ test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TES
 test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TEST_NATIVE_EXECUTION !== '1').each(nativeProviders.flatMap(protocol => (['letter', 'board'] as const).map(route => [protocol, route] as const)))('protected %s %s scopes retire ordinary warm control, inherit, replace overrides and stop tools', async (protocol, route) => {
   const {a, b, sharedProjectId, job, agent} = await fixture(); agent.close();
   await a.client.call('sharedCompute.cancel', {sharedProjectId, threadId: a.threadId, jobId: job.id, requestId: 'cancel-initial'});
+  // Give the fixture a title so a separate title turn cannot consume its actions.
+  await b.client.call('threads.update', {threadId: b.threadId, title: 'Native protected scope fixture'});
   const api = protectedProviderApi(protocol === 'pi' || protocol === 'opencode' ? 'claude' : protocol, [], body => protocol !== 'codex' && protocol !== 'muse' && !JSON.stringify((body as {tools?: unknown}).tools ?? []).includes('boite_exec'));
   try {
     const account = await nativeHost(b, protocol, api);
@@ -226,7 +229,18 @@ test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TES
       const claimed = await b.client.call('sharedBoard.apply', {...scope, command: {kind: 'claim', cardId: 'native', requestId: 'claim', expectedRevision: added.card!.revision, worker: {project: b.ref, threadId: b.threadId, address: {coreId: b.coreId, threadId: b.threadId}}}});
       await b.client.call('sharedBoard.start', {...scope, cardId: 'native', claimId: claimed.card!.assignment!.claimId});
     }
-    await waitFor(() => readFileSync(join(b.path, 'answer.txt'), 'utf8').trim() === '42', 30000).catch(error => {throw new Error(`Native scope did not publish edits: ${JSON.stringify(b.h.core.journal.lastTurn(b.threadId))}`, {cause: error});});
+    await waitFor(() => readFileSync(join(b.path, 'answer.txt'), 'utf8').trim() === '42', 30000).catch(error => {
+      const {journal} = b.h.core;
+      const turn = journal.lastTurn(b.threadId);
+      const toolResults = turn ? Array.from(journal.walkTurnMessages(b.threadId, turn.id))
+        .flatMap(message => message.parts)
+        .filter(part => part.type === 'tool')
+        .map(({name, status, exitCode, output}) => ({name, status, exitCode, output: output?.slice(0, 1000)})) : [];
+      const requestedTools = api.requests.map(request => ((request as {tools?: {name?: string; type?: string}[]}).tools ?? [])
+        .map(tool => tool.name ?? tool.type));
+      const scope = b.h.core.procs.protection.policy(b.threadId)?.scope.kind ?? null;
+      throw new Error(`Native scope did not publish edits: ${JSON.stringify({turn, scope, requestedTools, toolResults})}`, {cause: error});
+    });
     await waitFor(() => b.h.core.threads.require(b.threadId).status === 'idle');
     if (route === 'board') b.h.core.activity.control({threadId: b.threadId, kind: 'goal', action: 'pause'});
     const execution = b.h.core.sharedAccess.execution.context(b.threadId)!;

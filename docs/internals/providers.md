@@ -610,7 +610,10 @@ reads no commands from Muse's session protocol.
   program is never asked; turning it on asks it. A launcher script that
   stays the same while the program behind it changes is covered by one check
   per run of the core, at the first resolution half a minute or more after the
-  reading is first used, and by another after an agent update. A program
+  reading is first used, and by another after an agent update. A wrapper first
+  on PATH is asked again as soon as any install of its name further down PATH
+  changes, past the first program that is no wrapper too, since it may run any
+  of them. A program
   stopped at its 20 second deadline has given no answer: it is passed over and
   asked again, never recorded as having no version. An `npm` candidate takes no `major`: it
   already names its package (`packages/core/src/providers/versions.ts`).
@@ -631,7 +634,8 @@ reads no commands from Muse's session protocol.
 - On Linux and macOS, a `codex` that PATH resolves to npm's
   `@openai/codex/bin/codex.js` launcher is replaced by the executable vendor
   binary the launcher would start (the platform package beside it, or the
-  launcher's own `vendor/`). The updater still runs the launcher, which tells
+  launcher's own `vendor/`), found again when the link moves to another
+  install even while the old one stays. The updater still runs the launcher, which tells
   `codex update` which package manager owns the install. The launcher is a
   Node process that otherwise stays up beside each Codex process. A wrapper script in front of it, which may set limits of its
   own, is still what runs (`packages/core/src/providers/codex-launcher.ts`).
@@ -673,6 +677,15 @@ Codex's:
   for a file another agent owns: Grok reads Claude's `~/.claude/settings.json`.
   `format` is `events`, a JSON file or directory of them shaped like Claude's
   `hooks` block, or `modules`, a directory of plugin scripts.
+- `modelSources[]` names the configuration files the agent's model list
+  depends on, with the same `variable` and `path` as a hook source and no
+  `format`: Claude's `settings.json`, Codex's `config.toml`, OpenCode's
+  `opencode.json`, Antigravity's `antigravity-acp/settings.json`. Every pi
+  agent's `models.json` counts without being named, in the folder pi itself
+  resolves; its `settings.json` does not, since pi rewrites it at every
+  model pick and it chooses the model pi starts on, not its list. Editing one
+  outside Boite reads the account's list again
+  ([the models probe](#the-models-probe)). Any agent may name them, hooks or not.
 - `sharedKeys[]` names top-level keys of a JSON file the account keeps as its
   own, set from the user's copy before every spawn. Claude's user-scope MCP
   servers live under `mcpServers` in `.claude.json`, beside its sign-in
@@ -917,7 +930,9 @@ reply, while a tool that reply started runs and while a question or a
 permission waits for the user. It ends 3 s after the last of these, with no
 update from the session since. The reply the agent starts on its own is drawn
 into that turn. Stop on a held turn closes the
-process, and its children with it. An unreadable record holds nothing open.
+process, and its children with it. A held turn that saw every child it
+launched report or be killed leaves the process free: a later prompt can be
+cancelled for queued input, and an agent update replaces it. An unreadable record holds nothing open.
 Background commands need both `execute` kind and `in_progress` status. They
 can arrive in either order. Later updates close the command by call ID, even
 when they omit or change its kind.
@@ -1287,6 +1302,121 @@ change to the account drops it as before. The caller is answered as soon as the
 models are read: the process exits, its trace closes and its directory goes
 afterwards, and the next probe of the same account that needs a fresh read waits
 for that; a read the cache answers does not. Claude takes up to a second to exit. The UI keeps a persistent display cache and reads asynchronously.
+
+A list the cache answers is read again behind the answer once it is six hours
+old (`STALE_CATALOG_MS`), or at once when what it was read from changed
+outside Boite: an agent updated in place (`npm i -g`, `brew upgrade`, a new
+binary copied over the same path) or a configuration edited in a terminal
+changes neither the descriptor, the path nor the account.
+`providers/catalog-identity.ts` stamps the file PATH resolved, the program
+spawned, an npm candidate's bin script, every copy of the program a wrapper
+first on PATH may run behind it, the installs past the first program that is
+no wrapper included (`wrapperChain` with `every`; without it, its last entry is
+`programBehindWrappers`) and, for Codex, the native binary each npm
+launcher among those copies starts, for a Windows `.cmd`, `.bat` or
+`.ps1` launcher its folder, for Muse the `.muse-version` record and the binary
+it names, plus each `modelSources` file the account's agent reads (and the
+user's own copy of one `shared` copies into an isolated account). A stamp is
+the path, real path, size, modification and change times, inode and device:
+stamping reads no file. Finding the files reads what resolving the program
+always reads, an npm package manifest, the first bytes of a script and Muse's
+`.muse-version`. A version kept for a candidate that names a major
+(`providers/versions.ts`) also follows the inode and the change time, since
+npm unpacks every file with one fixed modification date, and the copies behind
+a wrapper first on PATH, which an update replaces while the wrapper stays. Each read records the stamp it started with, a failed one
+included: a look under another stamp answers the cached list and starts one
+refresh for that provider and account, which reaches clients as
+`providers.probed`; a look under the same stamp starts nothing. The picker asks
+the core on every opening for that reason, with `refresh` only after five
+minutes. A read is checked again before it is published: when the stamp moved
+while the agent answered, or the agent failed after it moved (pi refusing a
+`models.json` edited under it), the list is dropped from the driver's cache,
+never saved or sent, and the agent is read once more; the list it replaces
+answers model checks meanwhile and after a failed second read, a pi list only
+while pi's `models.json` is still the one this read started under. When that second read
+moves too it is dropped as well and fails like any read, recorded under the
+stamp found when it ends, so an agent that rewrites its own configuration
+costs one extra read, not a loop; such an agent keeps the last list it gave
+until a read finishes with no move, and behind the subscription gateway the
+gateway's list is not published either. A read that an account change, a reload,
+a provider switch or a proxy change outdated is neither retried nor allowed to
+drop what replaced it; a providers list announced only because a version read
+found something, for this agent or another one updated meanwhile, leaves the
+read and its retry standing, since this agent's own change shows in its stamp.
+Such a list drops the cached lists only of a provider whose descriptor, switch
+or policy block changed; another agent's lists, and what a read published
+meanwhile, stay with their drivers. A descriptor counts as changed by its
+content: a reload, which adding a local agent runs, re-reads every descriptor
+into new objects and drops only the ones whose content moved. The providers it
+dropped reach every client as `providers.catalogsDropped`, after the
+`providers.updated` that caused it: a client drops the same lists, keeps the
+others' and their confirmation, and its picker keeps asking the core about an
+agent whose list stands. A core without the `catalogDrops` feature sends no such
+event and dropped every list on any change: its clients drop them all on
+`providers.updated`. A look takes the list the core answers to it, so an older
+core that announces no `providers.probed` behind a look is still followed. An update run from Boite leaves the descriptor as
+it was but drops the agent's lists itself, as soon as its updater ran and even
+when the check after it fails, and so does a release of an agent Boite installs
+that lands from the install card or is uninstalled. The core forgets what that agent answered and the lists it
+saved, since the program keeps its path and the saved key would take the old
+release's list back, and sends the same event at once, before the program is
+read again: no look answers the old list meanwhile, and no list read since is
+dropped late. A database that refuses to delete the saved lists is logged, and
+the rows it leaves answer nothing on that core until a read replaces them: the
+release is in place, so the install or update still reads as done and clients
+still hear the drop. A refresh that waits on a version drops again a list a
+sign-in left meanwhile, and reads the agent. A read of an agent under way when its lists were
+dropped, by an update or by its switch turned off and on again, is outdated
+even when the setup came back as it was: it is neither published nor saved.
+A read across such a drop leaves nothing with the driver; a read the account
+or the descriptors outdated leaves the driver's list, which a sign-in may have
+just put there. A look asked after any of these changes joins no outdated read:
+it waits behind it in the account's lane and reads again.
+Before a read starts, it waits for a version read of the program under way,
+twice per program at most, so a program replaced while its version was read
+is read again rather than failing the request; a drop, a sign-in or another
+change during that wait leaves the read nothing from before it to hold if the
+agent moves while it answers. A read or a draft's model check under way in a client
+is outdated only by a drop of its own provider or account, or a new
+connection; a look asked after such a drop joins no read under way from before
+it and asks the core again.
+A list a
+sign-in left with the driver has no stamp: it answers the first look, and one
+refresh runs behind it, also when the sign-in lands while that look waits on a
+version. The demo client refuses a read across a drop the same way, and forgets the lists it read before one. A thread's warm Codex or ACP host answers discovery
+only under the stamp it recorded when it started (`TurnContext.readCatalogIdentity`,
+read before the program is resolved): one started before an update still runs the old
+release, so every read after the update starts a disposable agent until the
+host is replaced. An idle ACP host under another stamp is replaced before the
+thread's next turn, never during one, and the new process loads the session:
+the old one would refuse a model the picker now lists. A command an earlier
+turn left running keeps it, and so does a delegation an earlier turn launched:
+Hermes says nothing of its end, and Antigravity's records cannot prove that no
+child is left (one not on disk yet, or parked until a message mentions it), so
+the process stays until it closes. Codex sends the model with every `turn/start` and
+keeps its host. pi drops its own list as soon as its `models.json` changes;
+the last list answered still answers looks while the read behind it runs, and
+after that read fails until a read succeeds, but model checks do not
+accept it meanwhile. A request for one model (its effort scale) after a change
+drops what the driver kept and reads the agent; the list it had answers
+model checks until that read succeeds, a pi list only while its `models.json`
+stays as that read found it. That read is the refresh the change
+called for: it records its stamp, succeeded or failed, so the next look starts
+nothing. The picker's Favorites view asks the same way, once per opening, for
+each provider and account it shows that the client already has a list for. A
+new list that drops a scale an earlier one carried (OpenCode updated outside
+Boite) lets the client ask for that account's model scales again.
+
+What a stamp misses or overcounts: a version manager's shim whose program
+is not on PATH (asdf's scripts, mise's link to its own binary, Scoop's
+generic `.exe` with its `.shim` file) leaves the update unseen until the
+six-hour refresh. On Windows the npm folder holds every global package's launcher,
+so a `npm i -g` of anything reads each npm-installed agent once. On Linux a
+new hard link (Bun's cache, pnpm's store) moves the change time and costs one
+read. Either also replaces each idle warm ACP process of that agent before its
+thread's next turn, which loads its session again. Credentials (`auth.json` of OpenCode and pi, refreshed with every token)
+and Claude's managed settings are not sources: a sign-in in a terminal is
+read at the next refresh.
 Cleanup starts the registry's bounded stop before waiting for process pipes to
 close. A missing close event gets one additional second, then a
 `provider.probeCleanup` warning. The original models or discovery error still

@@ -16,6 +16,8 @@ draft folder when you have no project yet.
 
 The chat shows Starting agent while the agent launches, then Working for once
 it starts working. The startup timer counts the current turn.
+Numbered lists in replies keep counting across blank lines between items and
+start at the first number written.
 Your message stays near the top while the reply fits below it. When the reply
 outgrows that space, the chat follows the latest text until you scroll up.
 Once the thread is done, its last reply ends on one quiet line, Worked for and
@@ -33,6 +35,14 @@ background work show a pulsing icon and the elapsed time (with full details in
 the tooltip), while rows waiting on your answer keep the steady Needs you dot.
 When a pull request watch pauses, the header gives the reason and the next
 check time.
+
+If an agent process exits unexpectedly, the conversation names the background
+jobs it last reported as unfinished. An idle conversation gives the agent one
+chance to check that work. If the check cannot run, or the work it restarted
+is lost again before another message arrives, the notice goes with the next
+regular message you send to the agent. Stop holds automatic recovery until
+that message. Slash commands leave the notice waiting. If you retry the latest
+prompt that failed because the process exited, the retry carries its notice too.
 
 An agent can warn that something went wrong beside its work while it carries
 on: the disk was full and part of the conversation was not saved, attached
@@ -73,6 +83,10 @@ to hide it: Activity, Contacts, Mochis, machines, updates, limits and Settings
 then sit in a compact bar at the foot of the sidebar. The two arrows at the start of the
 list's head go back and forward through the conversations and pages you opened,
 as a mouse's side buttons do.
+
+When you reopen Boite on a device you have used before, your projects, pinned
+threads and last conversation can appear while it connects. Boite updates them
+when the machine answers.
 
 If a machine's conversation list is incomplete, press Try again in the list.
 The conversations already loaded stay available while Boite reloads it.

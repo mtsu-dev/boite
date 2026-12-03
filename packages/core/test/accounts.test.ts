@@ -610,6 +610,28 @@ describe('accounts', () => {
     await harness.core.scheduler.stopAndWait(thread.id);
   });
 
+  test('a completed sign-in gives the account a new login revision that a routine check keeps and its removal drops', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const script = join(harness.dataDir, 'quick-login.ts');
+    writeFileSync(script, 'process.exit(0);');
+    harness.core.providers.require(providerId).login = { command: [process.execPath, script] };
+    const account = await client.call('accounts.add', { providerId, label: 'Signed in' });
+    writeFileSync(join(account.isolationDir!, '.credentials.json'), '{}');
+    const { accountLoginRevision } = await import('../src/account-login-revision.ts');
+    expect(await client.call('accounts.check', { accountId: account.id })).toMatchObject({ status: 'ok' });
+    expect(accountLoginRevision(harness.core, account.id)).toBeNull();
+    const finished = client.next('account.login', event => event.accountId === account.id && event.state === 'done', 5000);
+    await client.call('accounts.login', { accountId: account.id });
+    await finished;
+    const signedIn = accountLoginRevision(harness.core, account.id);
+    expect(signedIn).toEqual(expect.any(String));
+    expect(await client.call('accounts.check', { accountId: account.id, refresh: true })).toMatchObject({ status: 'ok' });
+    expect(accountLoginRevision(harness.core, account.id)).toBe(signedIn);
+    await client.call('accounts.remove', { accountId: account.id });
+    expect(accountLoginRevision(harness.core, account.id)).toBeNull();
+  });
+
   test('a running login can be listed and cancelled', async () => {
     const client = await harness.connect();
     const providerId = await addLoginProvider(harness, client);

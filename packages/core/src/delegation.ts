@@ -19,7 +19,7 @@ import { ChildWorktrees } from './delegation/worktrees.ts';
 import { checkConfig, createChild, readConfig, type ChildRequest } from './delegation/children.ts';
 import { Retirements } from './delegation/retirement.ts';
 import { pauseHold, pauseOver } from './delegation/pauses.ts';
-import { carryChildTurn, dropRestartCuts, endRestart, resumeRestartCuts } from './delegation/restart.ts';
+import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, resumeRestartCuts } from './delegation/restart.ts';
 import { delegationPrompt, mailOrigin, subagentRole, teamInstructions } from './delegation/guide.ts';
 import { RemoteDelegation } from './delegation/remote.ts';
 import { childBusy, childQuestions, childSnapshot, localMember, teamState } from './delegation/members.ts';
@@ -27,7 +27,7 @@ import { sentBack } from './workflows/follow-up.ts';
 import type { Connection } from './router.ts';
 import { delegationLetters, INCOMPLETE_PROVIDER_DELIVERY, pendingMail, stoppedQueuedLetter } from './delegation/pending-mail.ts';
 import { composerOwnsFollowUp } from './threads/stopped-input.ts';
-import { stageComposerResult, clearComposerResult, composerResultSuppressed, stageChildStop } from './delegation/composer-results.ts';
+import { stageComposerResult, clearComposerResult, composerResultSuppressed, stageChildStop, stopUnscheduled } from './delegation/composer-results.ts';
 
 interface AgentRow { thread_id: string; root_id: string; request_id: string; fingerprint: string; profile_id: string; task: string }
 interface LetterRow { data: string; fingerprint: string }
@@ -83,9 +83,8 @@ export class Delegation {
     // with mail still to deliver or a child turn cut short waits until its agent or its
     // owner resumes it. A team with nothing pending has nothing to restart and stays usable.
     // A handoff stopped its children on purpose: they resume once the server listens. One this
-    // core does not carry on (older than an hour, unreadable) leaves their teams held like a crash.
-    const pending = core.threads.handoff.handedOver ? new Set<string>() : new Set([...(core.journal.db.query(`SELECT root_id FROM delegation_messages WHERE status = 'received'
-      UNION SELECT a.root_id FROM delegated_agents a JOIN turns t ON t.thread_id = a.thread_id WHERE t.status IN ('queued', 'running')`).all() as { root_id: string }[]).map(row => row.root_id), ...dropRestartCuts(core)]);
+    // core does not carry on (older than an hour, unreadable) leaves their teams held like a crash, but for a quota resume that goes back in line.
+    const pending = core.threads.handoff.handedOver ? new Set<string>() : new Set([...crashPendingRoots(core), ...dropRestartCuts(core)]);
     // Only children carry a team summary, and only pending roots get paused: the other threads are not read.
     for (const thread of core.journal.listChildThreads()) this.#summaries.set(thread.id, teamState(thread));
     for (const thread of core.journal.listThreadsIn(pending)) {
@@ -765,7 +764,7 @@ export class Delegation {
     this.#core.activity.pauseAll(id);
     this.#core.coordination.pause(id);
     const retry = this.#core.threads.resumes.cancel(id, 'the subagent was stopped');
-    const turn = this.#core.scheduler.stop(id), busy = turn || retry || waiting || followUp !== null;
+    const turn = this.#core.scheduler.stop(id) || stopUnscheduled(this.#core, id), busy = turn || retry || waiting || followUp !== null;
     closeQuestions(this.#core, id, 'the core, since the subagent was stopped');
     this.#core.threads.releaseAgent(id);
     // Turn completion and workflows settle their own worktrees.

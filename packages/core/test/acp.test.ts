@@ -17,12 +17,13 @@ import { toolOutputText } from '../src/drivers/acp/turn.ts';
 import { sessionNotificationOf } from '../src/drivers/acp/updates.ts';
 import { stderrLines } from '../src/drivers/lines.ts';
 import { forgetProbes, getDriver, setDriver } from '../src/drivers/index.ts';
+import { profileFor } from '../src/providers/resolve.ts';
 import { withVacantCheckout } from '../src/checkout-removal.ts';
 import * as threadCwd from '../src/threads/cwd.ts';
 import { CAPACITY_CONTINUE_PROMPT, CAPACITY_RETRY, STOP_DEADLINE } from '../src/threads/turn-attempts.ts';
-import { echoThread, startTestCore, startTurn, waitFor } from './harness.ts';
+import { echoThread, recordReadings, startTestCore, startTurn, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
-import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
+import { countLogLines, countProcesses, expectBackgroundRecovery, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
 import { thrown } from './settle.ts';
 
 /** The fake ACP agent: a real ACP process over stdio, run by bun. */
@@ -1166,6 +1167,50 @@ test('ACP takes an effort change while its prompt runs, as the same config optio
   await waitFor(() => harness!.core.journal.getTurn(turn.id)?.status === 'stopped');
 });
 
+test('ACP replaces an idle warm process before the next turn once its agent changed outside Boite', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+  // What the agent reads its models from: an edit or an update may add a model the running process does not know.
+  const models = join(harness!.dataDir, 'agent-models');
+  mkdirSync(models);
+  const provider = harness!.core.providers.require('acp-fake');
+  provider.modelSources = [{ variable: 'ACP_FAKE_MODELS', path: 'models.json' }];
+  profileFor(provider)!.env = { ...profileFor(provider)!.env, ACP_FAKE_MODELS: models };
+  await (await startTurn(client, threadId, 'Before the change')).finished;
+  await (await startTurn(client, threadId, 'Nothing changed')).finished;
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(1);
+  writeFileSync(join(models, 'models.json'), '{"models":["fake-new"]}');
+  await (await startTurn(client, threadId, 'After the change')).finished;
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(2);
+  // The new process carries on the same conversation.
+  expect(fakeLog()).toContain('loaded:');
+  expect(fakeLog().split('new:').length - 1).toBe(1);
+  await (await startTurn(client, threadId, 'Nothing changed since')).finished;
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(2);
+});
+
+test('ACP keeps an idle process whose earlier prompt left a delegation working, even once its agent changed', async () => {
+  const client = await startCore({ warmProcessMinutes: 5 });
+  const core = harness!.core;
+  const models = join(harness!.dataDir, 'agent-models');
+  mkdirSync(models);
+  const profile = { detect: {}, isolation: {}, env: { ACP_FAKE_MODELS: models }, executable: [{ kind: 'file' as const, value: process.execPath }], launch: { args: [FAKE_AGENT] } };
+  Object.assign(core.providers.require('hermes'), { auth: { kind: 'none' }, env: {}, seedFiles: undefined, profiles: { windows: profile, linux: profile, macos: profile },
+    modelSources: [{ variable: 'ACP_FAKE_MODELS', path: 'models.json' }] });
+  await client.call('providers.setEnabled', { providerId: 'hermes', enabled: true });
+  const account = await client.call('accounts.add', { providerId: 'hermes', label: 'Fixture' });
+  const project = await client.call('projects.add', { path: harness!.dataDir });
+  const threadId = (await client.call('threads.create', { projectId: project.id, providerId: 'hermes', accountId: account.id })).id;
+  await client.call('threads.subscribe', { threadId });
+  // Hermes ends its prompt with a delegation still running in the process.
+  for (const gate of ['first', 'second', 'end']) writeFileSync(`${logFile}.${gate}`, '');
+  expect((await (await startTurn(client, threadId, '[parallel-tools] [detached-delegation]')).finished).status).toBe('done');
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(1);
+  writeFileSync(join(models, 'models.json'), '{"models":["fake-new"]}');
+  await (await startTurn(client, threadId, 'After the change')).finished;
+  // Replacing the process would end the delegation with it.
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(1);
+});
+
 test('ACP reads as waiting for the provider once its prompt is out, not as starting', async () => {
   const { client, threadId } = await startThread();
   const turn = await client.call('turns.start', { threadId, prompt: '[slow]' });
@@ -1404,6 +1449,173 @@ async function startThread(
   const client = await startCore(settings);
   return { client, threadId: await acpThread(client, ...thread) };
 }
+
+test('a crashed ACP process reports commands that outlived their prompt', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await expectBackgroundRecovery(client, threadId, ['Watch the build', 'Review the async parser']);
+});
+
+test('an explicit background tool an ACP prompt left pending counts once it starts between prompts, and its loss is reported', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await client.call('threads.subscribe', { threadId });
+  const processes = countProcesses(client, threadId);
+  const shown: string[][] = [];
+  client.on('thread.background', event => { if (event.threadId === threadId) shown.push(event.tasks.map(task => task.id)); });
+  const notice = client.next('message.started', message => message.threadId === threadId && message.role === 'system'
+    && message.parts.some(part => part.type === 'text' && part.text.startsWith('Background work did not finish')), 6_000);
+  void notice.catch(() => undefined);
+  expect((await (await startTurn(client, threadId, '[background-work][late-start]')).finished).status).toBe('done');
+  // Still pending when the prompt answered: kept for its start, not shown as running.
+  expect((harness!.core.threads.get(threadId).background ?? []).map(task => task.id)).toEqual(['async-shell', 'async-child']);
+  writeFileSync(`${logFile}.late-start`, '');
+  await waitFor(() => fakeLog().includes('late start sent'));
+  process.kill(processes.started[0]!.pid, 'SIGKILL');
+  expect((await notice).parts).toEqual([expect.objectContaining({
+    type: 'text', text: 'Background work did not finish before the agent process exited: "Watch the build", "Review the async parser", "Never started".',
+  })]);
+  expect(shown).toContainEqual(['async-shell', 'async-child', 'unstarted-child']);
+}, 20_000);
+
+/** Past the driver's own tick after the exit, well inside `EXIT_GRACE_MS`. */
+const LATE_FRAME_MS = 100;
+
+/**
+ * Hold the next agent process's stdout open past its exit and inject the `async-child` completion.
+ * A grandchild inheriting the pipe delivered that frame on Linux, but the Windows runner never saw it.
+ * `afterExit` runs once the exit is seen and the real pipe ended, while the driver still waits for the held one.
+ * `late` replaces the injected frames, given the session and the last `session/prompt` request's id.
+ */
+function completeAfterExit(
+  h: TestCore,
+  threadId: string,
+  afterExit: () => Promise<unknown> = async () => undefined,
+  late?: (sessionId: string | null, promptId: unknown) => object[],
+): void {
+  const procs = h.core.procs;
+  const launch = procs.spawnChild;
+  procs.spawnChild = (scope, cmd, args, opts) => {
+    const child = launch.call(procs, scope, cmd, args, opts);
+    if (scope !== threadId) return child;
+    procs.spawnChild = launch;
+    // Read through the real stream first, so the exit does not resume a reader of its own.
+    const real = child.stdout;
+    const held = new PassThrough();
+    let sessionId: string | null = null;
+    real.on('data', (chunk: Buffer) => {
+      sessionId ??= /"sessionId":"([^"]+)"/.exec(chunk.toString())?.[1] ?? null;
+    });
+    real.pipe(held, { end: false });
+    let promptId: unknown = null;
+    const write = child.stdin.write.bind(child.stdin) as (chunk: unknown, ...rest: unknown[]) => boolean;
+    child.stdin.write = ((chunk: unknown, ...rest: unknown[]) => {
+      for (const line of String(chunk instanceof Uint8Array ? Buffer.from(chunk) : chunk).split('\n')) {
+        if (line.includes('"session/prompt"')) promptId = (JSON.parse(line) as { id: unknown }).id;
+      }
+      return write(chunk, ...rest);
+    }) as typeof child.stdin.write;
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    const drained = new Promise(resolve => real.once('end', resolve));
+    void Promise.all([exited, drained]).then(afterExit).then(() => setTimeout(() => {
+      const frames = late?.(sessionId, promptId)
+        ?? [{ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'async-child', status: 'completed' } } }];
+      held.end(frames.map(frame => `${JSON.stringify(frame)}\n`).join(''));
+    }, LATE_FRAME_MS));
+    // A child closes once all its stdio closed, the held stdout included.
+    const emit = child.emit.bind(child);
+    let closing: unknown[] | null = null;
+    let heldClosed = false;
+    held.once('close', () => {
+      heldClosed = true;
+      if (closing !== null) emit('close', ...closing);
+    });
+    child.emit = ((event: string | symbol, ...rest: unknown[]) => {
+      if (event !== 'close' || heldClosed) return emit(event, ...rest);
+      closing = rest;
+      return true;
+    }) as typeof child.emit;
+    Object.defineProperty(child, 'stdout', { value: held });
+    return child;
+  };
+}
+
+test('a prompt sent while an idle ACP process drains its exit carries the work that exit lost', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await client.call('threads.subscribe', { threadId });
+  const processes = countProcesses(client, threadId);
+  const lost = (text: string) => text.startsWith('Background work did not finish');
+  // The fake agent answers what follows a `User request:` delimiter, which the short-answer rule adds.
+  await client.call('settings.set', { shortAnswers: true });
+  harness!.core.journal.setSetting('brain', { path: null, enabled: false, boiteGuide: true });
+  // The user's prompt reaches the core while the dead process's last frames are still being read.
+  const sent = Promise.withResolvers<RpcEvents['turn.finished']>();
+  completeAfterExit(harness!, threadId, async () => sent.resolve((await startTurn(client, threadId, 'carry on', 20_000)).finished));
+  expect((await (await startTurn(client, threadId, '[background-work]')).finished).status).toBe('done');
+  expect(processes.started).toHaveLength(1);
+  process.kill(processes.started[0]!.pid, 'SIGKILL');
+  const next = await sent.promise;
+  expect(next.status).toBe('done');
+  expect(next.execution?.backgroundRecovery).toBeUndefined();
+  const { messages } = await client.call('threads.get', { threadId });
+  expect(messages.filter(message => message.role === 'system' && message.parts.some(part => part.type === 'text' && lost(part.text)))
+    .map(message => message.parts)).toEqual([[expect.objectContaining({
+    type: 'text', text: 'Background work did not finish before the agent process exited: "Watch the build".',
+  })]]);
+  // That prompt, not a recovery after it, tells the agent what the exit cut.
+  const reply = JSON.stringify(messages.filter(message => message.turnId === next.id && message.role === 'assistant'));
+  expect(reply).toContain('Watch the build');
+  expect(reply).not.toContain('Review the async parser');
+});
+
+test('an ACP process dying during its prompt reports the background work its last notifications left running', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await client.call('threads.subscribe', { threadId });
+  const lost = (text: string) => text.startsWith('Background work did not finish');
+  const notice = client.next('message.started', message => message.threadId === threadId && message.role === 'system'
+    && message.parts.some(part => part.type === 'text' && lost(part.text)), 4_000);
+  // The background child ends after the exit: that completion is in the pipe, not lost.
+  completeAfterExit(harness!, threadId);
+  const failed = await (await startTurn(client, threadId, '[background-work][crash]', 20_000)).finished;
+  expect(failed.status).toBe('error');
+  expect(failed.error).toContain('exited with code 3');
+  expect((await notice).parts).toEqual([expect.objectContaining({
+    type: 'text', text: 'Background work did not finish before the agent process exited: "Watch the build".',
+  })]);
+  // A turn that failed starts no recovery: the next prompt carries the loss.
+  // The short-answer rule puts Boite's text before a `User request:` delimiter.
+  await client.call('settings.set', { shortAnswers: true });
+  harness!.core.journal.setSetting('brain', { path: null, enabled: false, boiteGuide: true });
+  const next = await (await startTurn(client, threadId, 'carry on', 20_000)).finished;
+  expect(next.status).toBe('done');
+  const { messages } = await client.call('threads.get', { threadId });
+  expect(messages.filter(message => message.role === 'system' && message.parts.some(part => part.type === 'text' && lost(part.text)))).toHaveLength(1);
+  const reply = JSON.stringify(messages.filter(message => message.turnId === next.id && message.role === 'assistant'));
+  expect(reply).not.toContain('Review the async parser');
+  // Boite's notice sits above the user's request, not inside it.
+  const carried = reply.indexOf('Watch the build');
+  expect(carried).toBeGreaterThan(-1);
+  expect(reply.indexOf('User request:')).toBeGreaterThan(carried);
+});
+
+test('a cold ACP prompt answered after its process exited keeps draining for a tool that starts after the answer', async () => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  await client.call('threads.subscribe', { threadId });
+  const lost = (text: string) => text.startsWith('Background work did not finish');
+  const notices: string[] = [];
+  client.on('message.started', (message) => {
+    if (message.threadId !== threadId || message.role !== 'system') return;
+    for (const part of message.parts) if (part.type === 'text' && lost(part.text)) notices.push(part.text);
+  });
+  // Both tools are pending at the exit; the answer, then one tool's start, come from the still open stdout.
+  completeAfterExit(harness!, threadId, undefined, (sessionId, promptId) => [
+    { jsonrpc: '2.0', id: promptId, result: { stopReason: 'end_turn' } },
+    { jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'late-child', status: 'in_progress' } } },
+  ]);
+  const done = await (await startTurn(client, threadId, '[pending-work][crash]', 20_000)).finished;
+  expect(done.status).toBe('done');
+  await waitFor(() => notices.length > 0, 4_000);
+  await Bun.sleep(200);
+  expect(notices).toEqual(['Background work did not finish before the agent process exited: "Start after the answer".']);
+});
 
 /** Everything the core logged on this connection, as `<level> <message>` lines. */
 function collectLogs(client: CoreClient): string[] {
@@ -1645,6 +1857,237 @@ describe('acp driver', () => {
     const thread = await client.call('threads.get', { threadId });
     expect(thread.context).toMatchObject({ tokens: 12, window: 200 });
     expect(thread.context?.at).toBeGreaterThan(0);
+  });
+
+  test('a compaction empties the context meter at once and the next reading fills it before the turn ends', async () => {
+    const { client, threadId } = await startThread();
+    const readings = recordReadings(client, threadId);
+    const { finished } = await startTurn(client, threadId, '[compact-usage]', 20000);
+
+    await waitFor(() => fakeLog().includes('compacted'));
+    // The pre-compaction reading (150 of 200) no longer describes what the agent holds.
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending === true);
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, window: 200, pending: true });
+
+    writeFileSync(`${logFile}.measure`, 'ready');
+    await waitFor(() => fakeLog().includes('measured'));
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending !== true);
+    expect(harness!.core.journal.lastTurn(threadId)?.status).toBe('running');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 40, window: 200 });
+
+    await waitFor(() => fakeLog().includes('repatched'));
+    writeFileSync(`${logFile}.end`, 'ready');
+    expect((await finished).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 40, window: 200 });
+    // The pre-compaction 150 never reaches the meter, and the compaction's later patch does not empty it again.
+    expect(readings).toEqual(['pending', 40]);
+  });
+
+  test.each(['late-usage', 'idle-compact'])('between turns, a compaction and the reading after it move the meter (%s)', async (directive) => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    const prompt = directive === 'late-usage' ? '[compact-quiet] [late-usage]' : '[usage] [idle-compact]';
+    expect((await (await startTurn(client, threadId, prompt, 20000)).finished).status).toBe('done');
+    const context = () => harness!.core.journal.getThread(threadId)?.context;
+    if (directive === 'late-usage') expect(context()).toMatchObject({ tokens: 0, window: 200, pending: true });
+    else expect(context()?.pending).toBeUndefined();
+    writeFileSync(`${logFile}.later`, 'ready');
+    if (directive === 'idle-compact') {
+      await waitFor(() => fakeLog().includes('idle-compacted'));
+      await waitFor(() => context()?.pending === true);
+      expect(context()).toMatchObject({ tokens: 0, window: 200 });
+      writeFileSync(`${logFile}.later-measure`, 'ready');
+    }
+    await waitFor(() => fakeLog().includes('late-measured'));
+    await waitFor(() => context()?.pending !== true);
+    expect(context()).toMatchObject({ tokens: 70, window: 200 });
+  });
+
+  test('a compaction between turns still moves the meter after a permission mode change', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    expect((await (await startTurn(client, threadId, '[usage] [idle-compact]', 20000)).finished).status).toBe('done');
+    const context = () => harness!.core.journal.getThread(threadId)?.context;
+    expect(context()?.pending).toBeUndefined();
+    // Same agent, same conversation: the mode is no reason to drop what it reports.
+    await client.call('threads.update', { threadId, permissionMode: 'plan' });
+    writeFileSync(`${logFile}.later`, 'ready');
+    await waitFor(() => fakeLog().includes('idle-compacted'));
+    await waitFor(() => context()?.pending === true);
+    expect(context()).toMatchObject({ tokens: 0, window: 200 });
+  });
+
+  test('a model change while the meter is pending keeps no window of the old model on a warm session', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-fast');
+    // The agent compacts between turns: the session keeps that window for the next turn's first reading.
+    await runTurn(client, threadId, '[usage] [idle-compact]');
+    writeFileSync(`${logFile}.later`, 'ready');
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending === true);
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ pending: true, window: 200 });
+    await client.call('threads.update', { threadId, model: 'fake-smart' });
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ pending: true, window: null });
+    await runTurn(client, threadId, '[usage-nosize]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: null });
+  });
+
+  test('a session taken back on its account under another model keeps no window of the model it was measured on', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-fast');
+    await runTurn(client, threadId, '[usage] [idle-compact]');
+    writeFileSync(`${logFile}.later`, 'ready');
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending === true);
+    const { accountId } = harness!.core.threads.require(threadId);
+    harness!.core.journal.putAccount({ ...harness!.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
+    await client.call('threads.update', { threadId, accountId: 'second-account' });
+    const back = await client.call('threads.update', { threadId, accountId, model: 'fake-smart', requireSavedSession: true });
+    expect(back.sessionId).not.toBeNull();
+    expect(back.context).toMatchObject({ pending: true, window: null });
+    await runTurn(client, threadId, '[usage-nosize]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: null });
+  });
+
+  test('a turn that settles after its account was left keeps the model its window was measured on for the switch back', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-fast');
+    await runTurn(client, threadId, '[usage]');
+    const { finished } = await startTurn(client, threadId, '[compact-quiet] [child-usage]', 20000);
+    // The agent logs before the core has read what it sent: wait for the meter itself.
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending === true);
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ pending: true, window: 200 });
+    const { accountId } = harness!.core.threads.require(threadId);
+    harness!.core.journal.putAccount({ ...harness!.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
+    await client.call('threads.update', { threadId, accountId: 'second-account' });
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
+    const back = await client.call('threads.update', { threadId, accountId, model: 'fake-smart', requireSavedSession: true });
+    expect(back.context).toMatchObject({ pending: true, window: null });
+  });
+
+  test('a turn of a session the thread left and came back from fresh does not fill the new session\'s meter', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    const { finished } = await startTurn(client, threadId, '[child-usage] [usage]', 20000);
+    await waitFor(() => fakeLog().includes('child-measured'));
+    const { accountId } = harness!.core.threads.require(threadId);
+    harness!.core.journal.putAccount({ ...harness!.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
+    await client.call('threads.update', { threadId, accountId: 'second-account' });
+    expect((await client.call('threads.update', { threadId, accountId })).context).toBeNull();
+    writeFileSync(`${logFile}.held`, 'ready');
+    await finished;
+    expect(harness!.core.journal.getThread(threadId)?.context).toBeNull();
+  });
+
+  test('a turn whose thread left its account and took the same session back still moves the meter', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[usage]');
+    const { finished } = await startTurn(client, threadId, '[usage] [child-usage] [compact-quiet]', 20000);
+    await waitFor(() => fakeLog().includes('child-measured'));
+    const { accountId, sessionId } = harness!.core.threads.require(threadId);
+    harness!.core.journal.putAccount({ ...harness!.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
+    await client.call('threads.update', { threadId, accountId: 'second-account' });
+    expect(await client.call('threads.update', { threadId, accountId, requireSavedSession: true })).toMatchObject({ sessionId });
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, window: 200, pending: true });
+  });
+
+  test('a compaction a turn ends while the thread is on another account shows once the thread takes that session back', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[usage]');
+    const { finished } = await startTurn(client, threadId, '[usage] [child-usage] [compact-quiet]', 20000);
+    await waitFor(() => fakeLog().includes('child-measured'));
+    const { accountId, sessionId } = harness!.core.threads.require(threadId);
+    harness!.core.journal.putAccount({ ...harness!.core.accounts.require(accountId), id: 'second-account', label: 'Second' });
+    await client.call('threads.update', { threadId, accountId: 'second-account' });
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
+    expect(harness!.core.journal.getThread(threadId)?.context).toBeNull();
+    const back = await client.call('threads.update', { threadId, accountId, requireSavedSession: true });
+    expect(back).toMatchObject({ sessionId, context: { tokens: 0, window: 200, pending: true } });
+  });
+
+  test('a subagent session\'s reading does not fill the thread\'s pending meter', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    expect((await (await startTurn(client, threadId, '[compact-quiet]', 20000)).finished).status).toBe('done');
+    const { finished } = await startTurn(client, threadId, '[child-usage]', 20000);
+    await waitFor(() => fakeLog().includes('child-measured'));
+    await Bun.sleep(50);
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, pending: true });
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, pending: true });
+  });
+
+  test('a compaction left pending by one turn takes the next turn\'s first reading at once', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    expect((await (await startTurn(client, threadId, '[compact-quiet]', 20000)).finished).status).toBe('done');
+    expect((await client.call('threads.get', { threadId })).context).toMatchObject({ tokens: 0, window: 200, pending: true });
+    const { finished } = await startTurn(client, threadId, '[usage-held]', 20000);
+    await waitFor(() => fakeLog().includes('measured-held'));
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.pending !== true);
+    expect(harness!.core.journal.lastTurn(threadId)?.status).toBe('running');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: 200 });
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
+  });
+
+  test('a compaction ending while the next turn is prepared lets that turn\'s first reading fill the meter at once', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[mode-switch yolo] [usage]');
+    expect(harness!.core.journal.getThread(threadId)?.context?.pending).toBeUndefined();
+    // The next turn puts the mode back first; the agent compacts before it answers.
+    writeFileSync(`${logFile}.compact-on-mode`, 'ready');
+    const { finished } = await startTurn(client, threadId, '[usage-held]', 20000);
+    await waitFor(() => fakeLog().includes('measured-held'));
+    expect(fakeLog()).toContain('mode-compacted');
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.tokens === 60);
+    expect(harness!.core.journal.lastTurn(threadId)?.status).toBe('running');
+    writeFileSync(`${logFile}.held`, 'ready');
+    expect((await finished).status).toBe('done');
+  });
+
+  test('a window read while a pending turn is prepared is the one its first reading without a size keeps', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[mode-switch yolo] [compact-quiet]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ pending: true, window: 200 });
+    writeFileSync(`${logFile}.window-on-mode`, 'ready');
+    writeFileSync(`${logFile}.compact-on-mode`, 'ready');
+    await runTurn(client, threadId, '[usage-nosize]');
+    expect(fakeLog()).toContain('mode-compacted');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: 400 });
+  });
+
+  test('readings that name no window keep the last window the agent named', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[usage]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ window: 200 });
+    await runTurn(client, threadId, '[usage-nosize] [usage-nosize]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 60, window: 200 });
+  });
+
+  test('a compaction just after a failed prompt is not undone when that turn settles', async () => {
+    const { client, threadId } = await startThread();
+    const { finished } = await startTurn(client, threadId, '[fail-compact]', 20000);
+    expect((await finished).status).toBe('error');
+    expect(fakeLog()).toContain('raced');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, window: 200, pending: true });
+  });
+
+  test('a reading between turns on a new window is the window a later compaction keeps', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[usage] [idle-window]');
+    const context = () => harness!.core.journal.getThread(threadId)?.context;
+    expect(context()).toMatchObject({ window: 200 });
+    writeFileSync(`${logFile}.later`, 'ready');
+    await waitFor(() => fakeLog().includes('window-noted'));
+    writeFileSync(`${logFile}.later-compact`, 'ready');
+    await waitFor(() => fakeLog().includes('window-compacted'));
+    await waitFor(() => context()?.pending === true);
+    expect(context()).toMatchObject({ tokens: 0, window: 400 });
+  });
+
+  test('a window read between turns is the one a compaction keeps before the next turn reads', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, '[usage] [idle-window]');
+    writeFileSync(`${logFile}.later`, 'ready');
+    await waitFor(() => fakeLog().includes('window-noted'));
+    await runTurn(client, threadId, '[compact-first]');
+    expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, window: 400, pending: true });
   });
 
   test("the session's running cost is split into what each turn added", async () => {

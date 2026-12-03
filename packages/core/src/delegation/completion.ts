@@ -9,6 +9,7 @@ import type { BackgroundTask, DelegatedAgent, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
+import { awaitingRestart } from './restart-cut.ts';
 
 export type ChildEnd =
   /** A compaction or cache keepalive: no step of the task. */
@@ -33,13 +34,14 @@ export function pendingComposerFollowUp(core: Core, turn: Turn): boolean {
 
 /** The failed turn is a checkpoint while its quota plan is still due. */
 export function pendingQuotaResume(core: Core, turn: Turn): boolean {
-  if (turn.status !== 'error') return false;
+  // A Stop committed on it ends the wait even while cancelling its plan is still to come or failed.
+  if (turn.status !== 'error' || core.journal.stopRequested(turn.id)) return false;
   const plan = core.threads.resumes.entry(turn.threadId)?.plan;
   return plan?.delegated === true && plan.turnId === turn.id;
 }
 
 export function pendingChildFollowUp(core: Core, turn: Turn): boolean {
-  return pendingComposerFollowUp(core, turn) || pendingQuotaResume(core, turn);
+  return pendingComposerFollowUp(core, turn) || pendingQuotaResume(core, turn) || awaitingRestart(core, turn);
 }
 
 /** A child executing, waiting on background work or due a local follow-up has yet to answer. */

@@ -1,7 +1,7 @@
 import { startDiagnosticsReport } from './diagnostics-report';
-import { RpcErrorCode, type AgentShape, type Message, type MessageId, type PermissionMode, type ProjectId, type ProviderId, type RpcParams, type ThreadId } from '@boite/contracts';
+import { RpcErrorCode, type AgentShape, type Message, type MessageId, type PermissionMode, type ProjectId, type ProviderId, type RpcParams, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { Client } from './client';
-import { RpcFailure, wasClosed, wasDropped } from './rpc-error';
+import { RpcFailure, wasClosed, wasDropped, wasUnreachable } from './rpc-error';
 import { strings } from './strings';
 import { readModelDefaults } from './model-defaults';
 import { followDesktopOf } from './experiments';
@@ -46,10 +46,7 @@ export interface LoginState {
 
 /** A thread that exists only in the UI until its first message is sent. */
 export interface Draft {
-  /**
-   * Which draft this is: a project can hold several. Absent only on drafts
-   * made before ids existed, which are keyed by their project instead.
-   */
+  /** Which draft this is: a project can hold several. Absent only on drafts made before ids existed, keyed by their project. */
   id?: string;
   /** When the draft was opened, which orders the list of drafts, newest first. */
   createdAt?: number;
@@ -107,13 +104,13 @@ export class Store {
   readonly #ctx = new StoreContext(this);
   machineId = '';
   visible = $state(true);
-  #error = $state<{ message: string; severity: 'minor' | 'major'; offline: boolean } | null>(null);
+  #error = $state<{ message: string; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean } | null>(null);
   errorThreadId = $state<string | null>(null);
 
   get error(): string | null { return this.#error?.message ?? null; }
-  get errorSeverity(): 'minor' | 'major' { return this.#error?.severity ?? 'major'; }
-  /** The error only says the call found the machine not connected, which its status already shows. */
-  get errorOffline(): boolean { return this.#error?.offline ?? false; }
+  get errorSeverity(): 'minor' | 'major' { return this.errorOffline ? 'minor' : this.#error?.severity ?? 'major'; }
+  /** Hidden while the offline state or a saved copy shows; a machine that never answered, with no copy found, shows its toast. */
+  get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
   set error(value: string | null) {
     this.#error = value === null ? null : { message: value, severity: 'major', offline: false };
     this.errorThreadId = null;
@@ -122,11 +119,12 @@ export class Store {
   /**
    * Only explicitly minor action failures expire; unknown failures remain
    * visible. A call that failed because its machine is gone says only what the
-   * machine's offline state already shows, so it is minor too.
+   * machine's offline state already shows, so it is minor too, and so is a
+   * machine out of reach whose saved copy shows and says so (`errorOffline`).
    */
   reportError(error: unknown, severity: 'minor' | 'major' = 'major'): void {
     const offline = wasClosed(error) || (wasDropped(error) && this.connection !== 'ready');
-    this.#error = { message: this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline };
+    this.#error = { message: this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) };
     this.errorThreadId = null;
   }
 
@@ -137,6 +135,21 @@ export class Store {
   }
   get clientGeneration(): number { return this.#ctx.clientGeneration; }
   get navigationGeneration(): number { return this.#ctx.threads.navigationGeneration; }
+  /** `navigationGeneration` without the moves the app makes alone (`automatic`): a pending tap gives way only to the user's. */
+  get userNavigation(): number { return this.#ctx.threads.navigationGeneration - this.#automaticMoves; }
+  #automaticMoves = 0;
+  #moving = false;
+  /** Runs `move`, a landing the app chooses alone: what it navigates synchronously is not the user's. */
+  automatic<T>(move: () => T): T {
+    const outer = !this.#moving, before = this.#ctx.threads.navigationGeneration;
+    this.#moving = true;
+    try { return move(); } finally {
+      if (outer) {
+        this.#moving = false;
+        this.#automaticMoves += this.#ctx.threads.navigationGeneration - before;
+      }
+    }
+  }
   get shared() { return this.#ctx.shared; }
   get serverUpdater() { return this.#ctx.serverUpdater; }
   /** The draft preparation whose new worktree exists now, or null. */
@@ -146,9 +159,9 @@ export class Store {
   // Wiring
   // -------------------------------------------------------------------------
 
-  attach(client: Client): void {
+  attach(client: Client, keepStartup = false): void {
     const ctx = this.#ctx;
-    this.detach();
+    if (!keepStartup) this.detach();
     ctx.threads.readingThreads.clear();
     ctx.displayImages.clear();
     this.readingPositions.clear();
@@ -197,7 +210,8 @@ export class Store {
     ctx.models.flushModels();
     // A write still waiting for its page would land after the machine went.
     ctx.threads.snapshots.stop();
-    void ctx.threads.unsubscribe();
+    ctx.connection.startup.stop();
+    void this.automatic(() => ctx.threads.unsubscribe());
     ctx.threads.loadingThreadId = null;
     this.retitling = [];
     ctx.serverUpdater.reset();
@@ -246,6 +260,7 @@ export class Store {
   set principal(value) { this.#ctx.connection.principal = value; }
   get endpointUrl() { return this.#ctx.connection.endpointUrl; }
   set endpointUrl(value) { this.#ctx.connection.endpointUrl = value; }
+  get attached() { return this.#ctx.connection.attached; }
   get paired() { return this.#ctx.connection.paired; }
   get pairingRequired() { return this.#ctx.connection.pairingRequired; }
   set paired(value) { this.#ctx.connection.paired = value; }
@@ -260,6 +275,17 @@ export class Store {
   get machineStates() { return this.#ctx.connection.machineStates; }
   set machineStates(value) { this.#ctx.connection.machineStates = value; }
   get booted() { return this.#ctx.connection.booted; }
+  get startupListPainted() { return this.#ctx.connection.startup.painted; }
+  /** What shows of this machine is the copy kept on this device, under its cached identity, with no hello yet: read-only. */
+  get offlineCopy() { return this.#ctx.connection.startup.identity !== null && this.#ctx.connection.connection !== 'ready'; }
+  /** A page read from the copy, still shown after the hello until the machine's page replaces it: read-only too. */
+  fromCopy(threadId: string): boolean { return this.#ctx.connection.startup.copied.has(threadId); }
+  get offlineCopyNotice() { return this.offlineCopy && this.#ctx.connection.startup.overdue; } // Shown past `COPY_NOTICE_MS`: the notice says so.
+  get startupProjectIdentity() { return this.#ctx.connection.startup.projectIdentity; }
+  get startupHistory() { return this.#ctx.connection.startup.history; }
+  rememberStartupHistory(projects: readonly string[], rows: ThreadSummary[]): void { this.#ctx.connection.startup.rememberHistory(projects, rows); }
+  rememberStartupList(): void { this.#ctx.connection.startup.changed(); }
+  purgeLocalSnapshots(keep?: ReadonlySet<string>): Promise<void> { return this.#ctx.connection.startup.purgeLocal(keep); }
   set booted(value) { this.#ctx.connection.booted = value; }
   get owner(): boolean { return this.#ctx.connection.owner; }
   get addsProjects(): boolean { return this.#ctx.connection.addsProjects; }
@@ -267,7 +293,13 @@ export class Store {
 
   suspend(...args: Parameters<Connection['suspend']>) { return this.#ctx.connection.suspend(...args); }
   connectEndpoint(...args: Parameters<Connection['connectEndpoint']>) { return this.#ctx.connection.connectEndpoint(...args); }
+  /** A remembered machine the boot has not reached: drawn from this device's copy, with no client and no request. */
+  previewEndpoint(endpoint: Parameters<Connection['connectEndpoint']>[0]): Promise<boolean> {
+    this.#ctx.connection.endpointUrl = endpoint.url;
+    return this.#ctx.connection.startup.preview(endpoint);
+  }
   boot(...args: Parameters<Connection['boot']>) { return this.#ctx.connection.boot(...args); }
+  keepShellCopy(...args: Parameters<Connection['keepShellCopy']>) { return this.#ctx.connection.keepShellCopy(...args); }
   connect(...args: Parameters<Connection['connect']>) { return this.#ctx.connection.connect(...args); }
   connectTo(...args: Parameters<Connection['connectTo']>) { return this.#ctx.connection.connectTo(...args); }
   switchEnvironment(...args: Parameters<Connection['switchEnvironment']>) { return this.#ctx.connection.switchEnvironment(...args); }
@@ -468,6 +500,7 @@ export class Store {
   catalogHas(...args: Parameters<Models['catalogHas']>) { return this.#ctx.models.catalogHas(...args); }
   modelsPending(...args: Parameters<Models['modelsPending']>) { return this.#ctx.models.modelsPending(...args); }
   probeModels(...args: Parameters<Models['probeModels']>) { return this.#ctx.models.probeModels(...args); }
+  lookModels(...args: Parameters<Models['lookModels']>) { return this.#ctx.models.lookModels(...args); }
   defaultModelOf(...args: Parameters<Models['defaultModelOf']>) { return this.#ctx.models.defaultModelOf(...args); }
   composerChoice(...args: Parameters<Models['composerChoice']>) { return this.#ctx.models.composerChoice(...args); }
   defaultEffortOf(...args: Parameters<Models['defaultEffortOf']>) { return this.#ctx.models.defaultEffortOf(...args); }
@@ -534,7 +567,7 @@ export class Store {
   // -------------------------------------------------------------------------
 
   get projects() { return this.#ctx.projects.projects; }
-  set projects(value) { this.#ctx.projects.projects = value; }
+  set projects(value) { this.#ctx.projects.projects = value; this.#ctx.connection.startup.changed(); }
   get draft() { return this.#ctx.projects.draft; }
   set draft(value) { this.#ctx.projects.draft = value; }
   get collapsedProjects() { return this.#ctx.projects.collapsedProjects; }
@@ -574,12 +607,12 @@ export class Store {
   // -------------------------------------------------------------------------
 
   get threads() { return this.#ctx.threads.threads; }
-  set threads(value) { this.#ctx.threads.threads = value; }
+  set threads(value) { this.#ctx.threads.threads = value; this.#ctx.connection.startup.changed(); }
   get openThread() { return this.#ctx.threads.openThread; }
   get subscribedThreadId() { return this.#ctx.threads.subscribedThreadId; }
   /** Where a thread opens: an agent's own on the Agents page, any other in the chat. */
   pageOf(thread: Parameters<Threads['pageOf']>[0]) { return this.#ctx.threads.pageOf(thread); }
-  set openThread(value) { this.#ctx.threads.openThread = value; }
+  set openThread(value) { this.#ctx.threads.openThread = value; this.#ctx.connection.startup.changed(); }
   get loadingOlder() { return this.#ctx.threads.loadingOlder; }
   set loadingOlder(value) { this.#ctx.threads.loadingOlder = value; }
   get retitling() { return this.#ctx.threads.retitling; }
@@ -714,6 +747,7 @@ export class Store {
   addPreviewReference(...args: Parameters<Composer['addPreviewReference']>) { return this.#ctx.composer.addPreviewReference(...args); }
   revealPreviewReference(...args: Parameters<Composer['revealPreviewReference']>) { return this.#ctx.composer.revealPreviewReference(...args); }
   appendComposerText(...args: Parameters<Composer['appendComposerText']>) { return this.#ctx.composer.appendComposerText(...args); }
+  insertComposerMention(...args: Parameters<Composer['insertComposerMention']>) { return this.#ctx.composer.insertComposerMention(...args); }
   submit(...args: Parameters<Composer['submit']>) { return this.#ctx.composer.submit(...args); }
   submitAndDraft(...args: Parameters<Composer['submitAndDraft']>) { return this.#ctx.composer.submitAndDraft(...args); }
   send(...args: Parameters<Composer['send']>) { return this.#ctx.composer.send(...args); }

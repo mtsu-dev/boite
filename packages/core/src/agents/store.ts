@@ -266,9 +266,10 @@ export class AgentStore {
   /**
    * `builtin` is builtin.ts creating a bot Boite ships; no RPC passes it, so
    * neither `agents.profile.save` nor `agents.create` makes one, and a save
-   * keeps the kind the bot already had whatever the client sends.
+   * keeps the kind the bot already had whatever the client sends. `retire`:
+   * `BuiltinBots.archive` checked that this built-in copy may be archived.
    */
-  saveProfile(params: AgentSave<AgentProfile>, builtin?: AgentBuiltin): AgentProfile {
+  saveProfile(params: AgentSave<AgentProfile>, builtin?: AgentBuiltin, { retire = false, resumeOnSwitch = false } = {}): AgentProfile {
     const v = params.value;
     object(v, 'profile'); object(v.selection, 'selection');
     const provider = this.core.providers.require(text(v.selection.providerId, 'selection.providerId', 100));
@@ -309,7 +310,7 @@ export class AgentStore {
       ...(kind === undefined ? {} : { builtin: kind }),
       ...(pinned ? { pinned: true } : {}),
     };
-    // A built-in bot's text is Boite's (builtin.ts) and it is never put away: only reset.
+    // A built-in bot's text is Boite's (builtin.ts). It is never put away, only reset, except a spare Contacts copy that `BuiltinBots.archive` retires (`retire`).
     if (previous?.builtin !== undefined) {
       if (value.domain !== previous.domain) throw refused(builtinSettingRefusal(previous, 'domain', value.domain)!, { field: 'domain', expected: previous.domain });
       if (value.instructions !== previous.instructions) throw refused(builtinSettingRefusal(previous, 'instructions', value.instructions)!, { field: 'instructions' });
@@ -318,19 +319,20 @@ export class AgentStore {
     if (isAgentPicture(value.avatar) && value.avatar !== previous?.avatar && !this.pictures.has(value.avatar.trim())) {
       throw refused(`avatar: ${value.avatar} is no picture this machine holds; import it with agents.picture.put first`, { field: 'avatar', expected: 'the avatar agents.picture.put returned' });
     }
-    if (kind !== undefined && value.status === 'archived') throw refused(builtinSettingRefusal({ builtin: kind }, 'status', 'archived')!, { field: 'status', expected: ['active', 'paused'] });
+    if (kind !== undefined && value.status === 'archived' && !(retire && previous?.status !== 'archived')) throw refused(builtinSettingRefusal({ builtin: kind }, 'status', 'archived')!, { field: 'status', expected: ['active', 'paused'] });
     const saved = previous === null ? this.records.create('profile', value) : this.records.update('profile', previous.id, integer(params.expectedRevision, 'expectedRevision', 1, Number.MAX_SAFE_INTEGER), value);
     this.group.profileChanged(previous, saved);
     if (previous === null) {
       this.#createThread(saved, null);
       this.#wakeSoon(saved, 'intro', 'Just created', INTRO_PROMPT);
-    } else this.#edited(previous, saved);
+    } else this.#edited(previous, saved, resumeOnSwitch);
     this.changed();
     return saved;
   }
 
   /** What an edit changes on the agent's thread: its title, route, archive state, and a turn about new instructions. */
-  #edited(previous: AgentProfile, saved: AgentProfile): void {
+  /** `resumeOnSwitch`: the owner picked the route, so a usage-limited turn may continue on it (`threads/limit-resume.ts`). */
+  #edited(previous: AgentProfile, saved: AgentProfile, resumeOnSwitch: boolean): void {
     const threadId = this.sessionOf(saved.id)?.threadId;
     const thread = threadId ? this.core.journal.getThread(threadId) : null;
     if (thread) {
@@ -343,14 +345,15 @@ export class AgentStore {
       if (moved || thread.title !== saved.name) {
         try {
           this.core.threads.update({ threadId: thread.id, ...(thread.title !== saved.name ? { title: saved.name } : {}),
-            ...(moved ? { accountId: selection.accountId, model: selection.model, effort: selection.effort, permissionMode: selection.permissionMode } : {}) });
+            ...(moved ? { accountId: selection.accountId, model: selection.model, effort: selection.effort, permissionMode: selection.permissionMode } : {}) }, resumeOnSwitch);
         } catch (error) { this.core.log('warn', `agent ${saved.id}: its thread kept its route: ${messageOf(error)}`); }
       }
       // Letters it wrote to threads it no longer looks after go nowhere.
       this.core.coordination.residentRevoked(thread.id);
     }
-    if (saved.status === 'archived') this.core.agentRuntime.forget(saved.id);
-    if (previous.status !== saved.status) this.resident.enforce();
+    // What runs in memory waits for the write: inside a transaction (`ContactBotHome.commit`), a failed commit leaves it as it was.
+    if (saved.status === 'archived') this.core.bus.whenCommitted(() => this.core.agentRuntime.forget(saved.id));
+    if (previous.status !== saved.status) this.core.bus.whenCommitted(() => this.resident.enforce());
     if (previous.status !== saved.status || JSON.stringify(previous.projectIds ?? []) !== JSON.stringify(saved.projectIds ?? [])) {
       this.core.bus.whenCommitted(() => this.triggers.syncWatches(saved.id));
     }
@@ -685,7 +688,8 @@ export class AgentStore {
 export function registerPersistentAgents(core: Core): void {
   const store = core.workforce;
   core.router.register('agents.snapshot', p => store.snapshot(p.threadId, p.desk));
-  core.router.register('agents.profile.save', p => store.saveProfile(p));
+  // A built-in bot goes only when the group does not use it: that check waits on the Mochis machine.
+  core.router.register('agents.profile.save', p => store.builtins.archiving(p) ? store.builtins.archive(p) : store.saveProfile(p, undefined, { resumeOnSwitch: true }));
   core.router.register('agents.picture.put', p => store.pictures.put(p.dataUrl));
   // A paired device draws the pictures too (access.ts); only the owner imports one.
   core.router.register('agents.picture.get', p => store.pictures.get(p.avatar));
@@ -697,7 +701,7 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.move.cancel', p => store.moves.cancel(p));
   core.router.register('agents.open', p => store.open(p.agentId));
   core.router.register('agents.runtime.get', p => store.resident.config(p.agentId));
-  core.router.register('agents.runtime.configure', p => store.resident.configure(p));
+  core.router.register('agents.runtime.configure', p => store.resident.configure(p, true));
   core.router.register('agents.accounts.set', p => store.resident.setGrants(p.grants));
   core.router.register('agents.brain.get', p => store.brainOf(p));
   core.router.register('agents.brain.save', p => store.resident.saveBrain(p));

@@ -20,7 +20,7 @@ import { lightPage } from './reading-pages.svelte';
 import type { StoreContext } from './context';
 import { probeKey } from './models.svelte';
 import { sameProcess } from './workbench.svelte';
-import { networkChanged } from '../network-change';
+import { linkRecovered, networkChanged } from '../network-change';
 import { appendText } from '../text-revisions';
 
 /**
@@ -44,7 +44,8 @@ export function listen(ctx: StoreContext, client: Client): void {
         if (!current()) return;
         // Counted here, not read from `connection`: a replaced socket goes connecting then ready in one
         // callback, which an effect reading `connection` would see as ready all along.
-        if (state === 'ready' && wasReady && s.connection !== 'ready') ctx.connection.returns++;
+        const returned = state === 'ready' && wasReady && s.connection !== 'ready';
+        if (returned) ctx.connection.returns++;
         if (state === 'ready') wasReady = true;
         if (state !== 'ready') {
           ctx.connection.invalidateReads();
@@ -65,10 +66,6 @@ export function listen(ctx: StoreContext, client: Client): void {
           s.core = client.core;
           // The primary machine's build decides which experiments exist.
           heardBuild(s, s.core?.version);
-          // The folds are kept per core, so they are read once the core says which it is: here, for
-          // every ready, as a client that failed its first hello reaches ready without Store.connect.
-          // Before the lists land and before the landing, so a draft it opens unfolds over them.
-          ctx.projects.restoreFolds();
           ctx.connection.clockOffset = client.clockOffset ?? 0;
           if (ctx.connection.localCore) noteThisComputer(s.core?.hostname);
           undo.discardExpired(s, s.core?.startedAt);
@@ -77,6 +74,9 @@ export function listen(ctx: StoreContext, client: Client): void {
           // reading it here is what keeps the owner-only calls out of the very
           // first load, and what refreshes it after a reconnect.
           s.principal = client.principal;
+          ctx.connection.startup.verify(client);
+          // A client that failed its first hello can reach ready without Store.connect.
+          ctx.projects.restoreFolds();
           ctx.serverUpdater.reset();
           if (s.owner && !s.localCore) { void ctx.serverUpdater.freshen(); void ctx.serverUpdater.loadDesktop(); }
           void s.reload();
@@ -86,8 +86,9 @@ export function listen(ctx: StoreContext, client: Client): void {
           ctx.shared.reconnected();
           ctx.terminals.reconnected(client);
           if (!s.owner) layout.checkPushKinds(client);
-          // Back by itself after failing: the network likely came back, so what else was out of reach is tried now too.
-          if (client.recovered === true) networkChanged();
+          // Back by itself after failing: the link likely came back, so the other saved connections try now too. Not a
+          // network change: what waits for a reason of its own keeps waiting. Counted as a return, `returns` says it.
+          if (client.recovered === true && !returned) linkRecovered();
         }
       })
     );
@@ -415,30 +416,26 @@ export function listen(ctx: StoreContext, client: Client): void {
     s.rejectedProviders = rejected;
     // A summary that just landed is newer than any progress this client kept.
     s.installStates = installStatesOf(loaded);
-    // The core drops its own probes on a reload; holding stale ones would
-    // offer a model it now refuses.
-    s.probedModels = {};
-    models.probeEpoch++;
-    models.probeAttempts.clear();
-    models.forgetConfirmed();
-    models.probeTimes.clear();
-    models.effortAttempts.clear();
-    models.saveModels();
+    // A core that names no drop dropped every list on any change.
+    if (s.core?.features?.catalogDrops !== true) {
+      models.dropProviderProbes([...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])]);
+    }
+  });
+  // The core dropped these agents' lists; holding them would offer a model it
+  // now refuses. The other agents' lists stand, as they do in the core.
+  on('providers.catalogsDropped', ({ providerIds }) => {
+    models.dropProviderProbes(providerIds);
   });
   on('providers.probed', ({ providerId, accountId, models: probed }) => {
-    s.probedModels = { ...s.probedModels, [probeKey(providerId, accountId)]: probed };
+    models.takeProbed(probeKey(providerId, accountId), probed);
     models.probeAttempts.add(probeKey(providerId, accountId));
     models.confirmed.add(probeKey(providerId, accountId));
     models.probeTimes.set(probeKey(providerId, accountId), Date.now());
     models.saveModels();
   });
-  on('project.added', (project) => {
-    ctx.projectReads.change(project.id, project);
-    if (!s.projects.some((p) => p.id === project.id))
-      s.projects = [...s.projects, project];
-  });
+  on('project.added', (project) => ctx.projects.upsertProject(project));
   // Archived or restored anywhere, or its count of archived threads moved.
-  on('project.updated', (project) => { ctx.projectReads.change(project.id, project); ctx.projects.upsertProject(project); });
+  on('project.updated', (project) => ctx.projects.upsertProject(project));
   on('project.removed', ({ projectId }) => {
     ctx.projectReads.change(projectId, null);
     void ctx.projects.dropProject(projectId);

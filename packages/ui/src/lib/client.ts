@@ -34,7 +34,8 @@ export interface FrameSocket {
 export interface Client {
   /** Opens the path `browser.remoteStream` answered, on the core this client talks to. Absent on a client that carries no such socket. */
   frames?(path: string): FrameSocket;
-  connect(): Promise<CoreInfo>;
+  /** `admit`: asked again just before the hello of the socket this opens, as `WsClient.resume` says; a client with no socket of its own may ignore it. */
+  connect(admit?: () => boolean): Promise<CoreInfo>;
   call<M extends RpcMethodName>(method: M, params: RpcParams<M>, options?: CallOptions): Promise<RpcResult<M>>;
   on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void;
   readonly state: ClientState;
@@ -102,6 +103,8 @@ export interface WsClientOptions {
    * is stored the same way.
    */
   ticket?: string;
+  /** Asked just before the hello that carries `ticket`: false, and the ticket goes nowhere and the client closes. */
+  acceptTicket?: () => boolean;
   /**
    * When `url` is another member's relay route (`groupRelayUrl`), this
    * client's key for that member, read at every connection: the member checks

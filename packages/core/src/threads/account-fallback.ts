@@ -16,6 +16,15 @@ export function accountRemoved(thread: ThreadSummary): Error {
   });
 }
 
+/** Why a resume that relies on the quota of the thread's own account does not go once that account is gone or signed out. */
+export const ACCOUNT_UNAVAILABLE = 'the selected account is no longer available';
+
+/** Whether the thread's own account can still run it: it exists, for the thread's provider, and is not signed out. */
+export function ownAccountUsable(core: Core, thread: Pick<ThreadSummary, 'accountId' | 'providerId'>): boolean {
+  const own = core.journal.getAccount(thread.accountId);
+  return own !== null && own.providerId === thread.providerId && own.status !== 'unauthenticated';
+}
+
 /**
  * The account a thread of this provider runs on: `preferred` while it exists
  * and is not signed out, else the provider's other account that ranks best.

@@ -7,6 +7,7 @@ import { gatewayQuotas } from './accounts';
 import { fakeCore } from './coordination';
 import { settleMachineSetting, settleSettings } from './requests';
 import { applyPolicy, checkPolicySettings } from './policy';
+import { cancelLimitRetries } from './retry';
 
 export function settingsMethods(ctx: FakeContext) {
   const methods = {
@@ -125,6 +126,8 @@ export function settingsMethods(ctx: FakeContext) {
     }
     ctx.emit('scheduler.updated', structuredClone(ctx.scheduler));
     ctx.emit('settings.updated', ctx.settingsInForce());
+    // As `LimitResumes`: automatic resume off cancels every limit resume, planned or still open to a switch.
+    if (ctx.settings.autoResumeLimitedThreads === false) cancelLimitRetries(ctx, 'automatic resume was turned off');
     settleSettings(ctx, ctx.settingsInForce());
     if (checked.patch.subscriptionProxy) ctx.emit('subscriptionProxy.quotasUpdated', gatewayQuotas(ctx));
     return ctx.settingsInForce();

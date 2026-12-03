@@ -47,6 +47,10 @@
  *   -32603 "OpenCode service failure" with `{ service: 'session' }`.
  * - `[internal]` in a prompt: `session/prompt` fails the way the SDK maps any
  *   agent failure, -32603 "Internal error" with the reason in `data.details`.
+ * - `[crash]` in a prompt: exit 3 mid-prompt.
+ * - `[pending-work]`: two explicit background tools announced `pending`, `late-child` and `unstarted-child`.
+ * - `[late-start]` after `[background-work]`: once `<ACP_FAKE_LOG>.late-start` exists, the prompt having
+ *   answered, `unstarted-child` reports `in_progress` with its id alone, then `late start sent` is logged.
  *
  * `ACP_FAKE_OPENCODE2=1` answers the way OpenCode 2 does: its effort option
  * lists `default` beside the levels, a model change puts the effort back on
@@ -79,13 +83,16 @@ import type {
   Usage,
 } from '@agentclientprotocol/sdk/unstable';
 
-const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
+const DIRECTIVE = /\[(agents|background-work|pending-work|late-start|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|compact-first|usage-held|usage-nosize|late-usage|idle-compact|idle-window|fail-compact|child-usage|slow|deaf|refuse|internal|crash|noise|big-glog)\]/g;
 /** `[mode-switch <id>]`: the agent changes mode on its own before it answers. */
 const MODE_SWITCH = /\[mode-switch ([\w-]+)\]/g;
 const CHUNKS = 3;
 
 type Directive =
   | 'agents'
+  | 'background-work'
+  | 'pending-work'
+  | 'late-start'
   | 'tool'
   | 'documents'
   | 'big-image'
@@ -94,6 +101,16 @@ type Directive =
   | 'question'
   | 'thought'
   | 'usage'
+  | 'compact-usage'
+  | 'compact-quiet'
+  | 'compact-first'
+  | 'usage-held'
+  | 'usage-nosize'
+  | 'late-usage'
+  | 'idle-compact'
+  | 'idle-window'
+  | 'fail-compact'
+  | 'child-usage'
   | 'slow'
   | 'internal'
   | 'deaf'
@@ -410,7 +427,15 @@ const app = agent({ name: 'acp-fake' })
     }
     return { configOptions };
   })
-  .onRequest('session/set_mode', ({ params }) => {
+  .onRequest('session/set_mode', async ({ params, client }) => {
+    // `<log>.compact-on-mode`: a compaction the agent ends while the next turn
+    // is being prepared, before it answers the mode switch.
+    if (existsSync(`${process.env['ACP_FAKE_LOG']}.compact-on-mode`)) {
+      // `<log>.window-on-mode`: a reading on a new window comes first.
+      if (existsSync(`${process.env['ACP_FAKE_LOG']}.window-on-mode`)) await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: 70, size: 400 } });
+      await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'compaction_update', compactionId: 'prep-compaction', status: 'completed' } });
+      log('mode-compacted');
+    }
     // A mode nobody listed is refused, so a wrong mapping fails loudly instead
     // of passing as a call that went out.
     if (process.env['ACP_FAKE_REFUSE_MODES'] === '1' || existsSync(`${process.env['ACP_FAKE_LOG']}.refuse-mode`) || !MODES.some((mode) => mode.id === params.modeId)) {
@@ -601,6 +626,114 @@ const app = agent({ name: 'acp-fake' })
     let usage: Usage | null = null;
     for (const directive of directives) {
       switch (directive) {
+        case 'background-work': {
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'async-shell', title: 'Watch the build', kind: 'execute', status: 'in_progress', rawInput: { run_in_background: true } });
+          // An ordinary command the prompt left without a terminal update is no detached work.
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'plain-shell', title: 'Plain command', kind: 'execute', status: 'in_progress' });
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'async-child', title: 'Review the async parser', kind: 'other', status: 'pending', rawInput: { background: true } });
+          await send({ sessionUpdate: 'tool_call_update', toolCallId: 'async-child', status: 'in_progress' });
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'unstarted-child', title: 'Never started', kind: 'other', status: 'pending', rawInput: { background: true } });
+          break;
+        }
+        case 'pending-work':
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'late-child', title: 'Start after the answer', kind: 'other', status: 'pending', rawInput: { background: true } });
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'unstarted-child', title: 'Never started', kind: 'other', status: 'pending', rawInput: { background: true } });
+          break;
+        case 'late-start': {
+          const gate = `${process.env['ACP_FAKE_LOG']}.late-start`;
+          void (async () => {
+            while (!existsSync(gate)) await Bun.sleep(10);
+            await send({ sessionUpdate: 'tool_call_update', toolCallId: 'unstarted-child', status: 'in_progress' });
+            log('late start sent');
+          })();
+          break;
+        }
+        case 'compact-usage': {
+          // The agent measures the old context, compacts, and measures again
+          // only once the gate `<log>.measure` exists, then waits for `<log>.end`.
+          const gate = async (name: string) => { while (!existsSync(`${process.env['ACP_FAKE_LOG']}.${name}`)) await Bun.sleep(10); };
+          await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'in_progress' });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'completed' });
+          log('compacted');
+          await gate('measure');
+          await send({ sessionUpdate: 'usage_update', used: 40, size: 200 });
+          log('measured');
+          // A later patch of the same compaction (its summary) ends nothing new.
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'completed' });
+          log('repatched');
+          await gate('end');
+          break;
+        }
+        case 'compact-quiet':
+          // A compaction with no reading after it in this turn.
+          await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'quiet-compaction', status: 'in_progress' });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'quiet-compaction', status: 'completed' });
+          break;
+        case 'compact-first':
+          // A compaction before the turn's first reading, and none after it.
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'first-compaction', status: 'completed' });
+          break;
+        case 'late-usage':
+        case 'idle-compact': {
+          // After the response, once the gate `<log>.later` opens: a compaction
+          // the agent runs between turns (idle-compact), then a reading.
+          const opened = async (name: string) => { while (!existsSync(`${process.env['ACP_FAKE_LOG']}.${name}`)) await Bun.sleep(10); };
+          const idle = directive === 'idle-compact';
+          void (async () => {
+            await opened('later');
+            if (idle) {
+              await send({ sessionUpdate: 'compaction_update', compactionId: 'idle-compaction', status: 'in_progress' });
+              await send({ sessionUpdate: 'compaction_update', compactionId: 'idle-compaction', status: 'completed' });
+              log('idle-compacted');
+              await opened('later-measure');
+            }
+            await send({ sessionUpdate: 'usage_update', used: 70, size: 200 });
+            log('late-measured');
+          })();
+          break;
+        }
+        case 'idle-window': {
+          // Between turns, once `<log>.later` opens: a reading on a new window,
+          // then, at `<log>.later-compact`, a compaction.
+          const opened = async (name: string) => { while (!existsSync(`${process.env['ACP_FAKE_LOG']}.${name}`)) await Bun.sleep(10); };
+          void (async () => {
+            await opened('later');
+            await send({ sessionUpdate: 'usage_update', used: 70, size: 400 });
+            log('window-noted');
+            await opened('later-compact');
+            await send({ sessionUpdate: 'compaction_update', compactionId: 'window-compaction', status: 'completed' });
+            log('window-compacted');
+          })();
+          break;
+        }
+        case 'fail-compact':
+          // A reading, then the prompt fails and a compaction ends just after the failure.
+          await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
+          void (async () => {
+            await Bun.sleep(30);
+            await send({ sessionUpdate: 'compaction_update', compactionId: 'raced-compaction', status: 'completed' });
+            log('raced');
+          })();
+          throw RequestError.internalError({ details: 'the model route failed' });
+        case 'child-usage':
+          // A subagent's session reports its own, smaller context.
+          await client.notify('session/update', { sessionId: 'child-session', update: { sessionUpdate: 'usage_update', used: 5, size: 200 } });
+          log('child-measured');
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.held`)) await Bun.sleep(10);
+          break;
+        case 'usage-nosize':
+          // A reading that names no window, as OpenCode's when it does not know it.
+          await send({ sessionUpdate: 'usage_update', used: 60, size: 0 });
+          break;
+        case 'usage-held': {
+          // One reading, then the turn waits for the gate `<log>.held`.
+          await send({ sessionUpdate: 'usage_update', used: 60, size: 200 });
+          log('measured-held');
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.held`)) await Bun.sleep(10);
+          break;
+        }
         case 'agents':
           await send({ sessionUpdate: 'tool_call', toolCallId: 'native-acp', name: 'task', title: 'Review parser boundaries', kind: 'other', status: 'in_progress', rawInput: { subagent_type: 'reviewer', prompt: 'Review parser boundaries' } });
           await send({ sessionUpdate: 'tool_call_update', toolCallId: 'native-acp', status: 'completed', rawOutput: 'Parser checked' });

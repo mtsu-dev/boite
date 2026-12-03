@@ -371,7 +371,7 @@ test('PR links appear during work without remounting and disappear after a move 
   await showThreadView(page, 'projects');
   await page.send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
   await mobileAction(page, 'mobile-conversations');
-  await page.click(`${id('mobile-list')} ${id('mobile-project-group')}[data-project-id="p-boite"] ${id('project-more')}`);
+  // The phone keeps the project expanded after we opened it on desktop.
   await page.waitFor(`Array.from(document.querySelectorAll('${id('mobile-list')} .thread')).filter(row => row.textContent.includes('shared-folder conversation')).length === 2`);
   // A phone's row carries the pull request on its place line (MobileThreadRow.svelte), the live branch after it; a row without one shows none.
   const phoneRow = `${id('mobile-list')} ${id('mobile-thread-t-trace')}`;

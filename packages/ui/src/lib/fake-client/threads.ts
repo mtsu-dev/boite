@@ -1,4 +1,4 @@
-import { chatPreviewSizeProblem, ownerThreadRequestKey, ownerThreadSelection, partChannel, permissionAutoDecision, projectToolDiffs, resolveModelSelection, unreadInterruptionAt, type RpcResult, type StreamChannel, type ThreadId } from '@boite/contracts';
+import { chatPreviewSizeProblem, ownerThreadRequestKey, ownerThreadSelection, partChannel, permissionAutoDecision, projectToolDiffs, resolveModelSelection, unreadInterruptionAt, isThreadTerminal, protectedThreadIdsError, threadActive, type RpcResult, type StreamChannel, type ThreadId } from '@boite/contracts';
 import { noteUserMessage } from './checklist';
 import { startAutoGoal, startsAutoGoal } from './activity';
 import { createFakeThread, publishFakeThread, writeFakeFork } from './create-thread';
@@ -6,11 +6,10 @@ import { trustContactMail } from './contact-hold';
 import { dismissMergedPr } from './merged-pr-archive';
 import { agentDoneMethods } from './agent-done';
 import { assertIdleFamily } from './completion';
-import { isThreadTerminal, protectedThreadIdsError, threadActive } from '@boite/contracts';
-/** Threads and their messages: create, read, select, archive, and the turn entry points. */
 import { DEFAULT_THREAD_DONE_RETENTION_DAYS, DEFAULT_THREAD_DELETION_RETENTION_DAYS, attachmentError, imageAttachmentBlocker, previewReferencesError, MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, RPC_MAX_FRAME_BYTES, RpcErrorCode, type AgentProfile, type AgentWhere, type Attachment, type Message, type MessageId, type MoveEnd, type PreviewReference, type RpcParams, type Thread } from '@boite/contracts';
 import { steerUser } from './user-steering';
 import { recoverTurn, resumeTurn } from './recovery';
+import { cancelLimitRetry, retargetLimitRetry } from './retry';
 import { RpcFailure } from '../client';
 import { decodeBase64 } from '../attachment-save';
 import { checkEffort, checkModel, checkRunnable, defaultModel } from './checks';
@@ -34,7 +33,6 @@ import { cancelFamilySideQuestions, cancelSide, sideQuestionMethods } from './si
  * `ServerConnection.setStreamChannels`: the thread's channels on this socket,
  * and what its streaming messages hold on each channel turned back on.
  */
-/** A project `projects.remove` took out of the lists, its rows kept for when its folder comes back. */
 function removedProject(ctx: FakeContext, projectId: string | null): boolean {
   return projectId !== null && [...ctx.removedProjects.values()].some(entry => entry.project.id === projectId);
 }
@@ -193,6 +191,7 @@ function pagingReply<T>(result: T): T {
  * closes them.
  */
 export async function putAway(ctx: FakeContext, thread: Thread): Promise<void> {
+  cancelLimitRetry(thread, 'the thread was archived');
   cancelSide(ctx, thread.id);
   // A waiting move or Done goes with the thread, before its turn ends and would apply it.
   dropWaitingMove(ctx, thread);
@@ -500,6 +499,7 @@ export function threadMethods(ctx: FakeContext) {
       const selected = resolveModelSelection(modelsOf(ctx, nextProviderId, nextAccountId), model, effort);
       if (changedModel && selected) params = { ...params, model: selected.model.id, effort: selected.effort };
       checkSelection(ctx, thread, params);
+      const { accountId: previousAccount, model: previousModel } = thread;
       const before = [thread.accountId, thread.model, thread.effort, thread.speed, thread.permissionMode].join('\0');
       const executionBefore = [thread.providerId, thread.accountId, thread.model, thread.effort, thread.speed ?? null].join('\0');
       if (params.accountId !== undefined && params.accountId !== thread.accountId) {
@@ -518,7 +518,7 @@ export function threadMethods(ctx: FakeContext) {
         thread.effort = null; thread.speed = null;
         thread.sessionId = restored?.sessionId ?? null;
         thread.sessionGeneration = (thread.sessionGeneration ?? 0) + 1;
-        thread.context = restored?.context ?? null;
+        thread.context = restored?.context && restored.model !== thread.model ? { ...restored.context, window: null } : restored?.context ?? null; // As the core.
         thread.commands = [];
         ctx.emit('thread.commands', { threadId: thread.id, commands: [] });
       }
@@ -528,7 +528,7 @@ export function threadMethods(ctx: FakeContext) {
         thread.titleSource = 'user';
         thread.titleState = { version: (thread.titleState?.version ?? 0) + 1, needsRefinement: false };
       }
-      if (params.model !== undefined && params.model !== thread.model) { thread.model = params.model; thread.effort = null; thread.speed = null; }
+      if (params.model !== undefined && params.model !== thread.model) { thread.model = params.model; thread.effort = null; thread.speed = null; if (thread.context) thread.context = { ...thread.context, window: null }; } // As the core: the window was the old model's.
       if (params.effort !== undefined) thread.effort = params.effort;
       if (params.speed !== undefined) thread.speed = params.speed;
       if (params.permissionMode !== undefined) {
@@ -550,6 +550,7 @@ export function threadMethods(ctx: FakeContext) {
           turn.execution.selectionVersion = thread.selectionVersion ?? 0;
         }
       }
+      if (thread.accountId !== previousAccount || thread.model !== previousModel) retargetLimitRetry(ctx, thread);
       return ctx.touch(thread);
     },
     'threads.retitle': async (params) => writeTitle(ctx, ctx.thread(params.threadId)),
@@ -858,9 +859,8 @@ export function threadMethods(ctx: FakeContext) {
         ctx.emit('delegation.changed', { threadId: root });
       }
       if (!thread.parentThreadId) ctx.workflows.stopRoot(thread.id, 'Stopped with its thread');
-      // As the core: Stop also drops a planned retry, and counts as having stopped something.
       const plannedRetry = thread.retry != null;
-      if (plannedRetry) { thread.retry = null; ctx.touch(thread); }
+      if (cancelLimitRetry(thread, 'the user stopped the thread') || plannedRetry) { thread.retry = null; ctx.touch(thread); }
       const unwatched = thread.pullRequestWatches?.length ?? 0;
       if (unwatched > 0) { thread.pullRequestWatches = []; ctx.emit('thread.updated', structuredClone(toSummary(thread))); }
       const stopped = await (targetedStop ?? ctx.stopTurn(params.threadId)) || childrenStopped > 0 || plannedRetry || unwatched > 0;

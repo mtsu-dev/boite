@@ -188,6 +188,8 @@ export interface CodexItem {
   cwd?: string | null;
   aggregatedOutput?: string | null;
   exitCode?: number | null;
+  source?: string;
+  processId?: string | null;
   changes?: unknown;
   server?: string;
   tool?: string;

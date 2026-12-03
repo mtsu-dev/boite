@@ -8,6 +8,7 @@ import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
 import { resolveLatestInstall } from '../src/providers/install-latest.ts';
+import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -363,8 +364,14 @@ describe('managed installs', () => {
     expect((await client.call('accounts.list', {})).filter(account => account.providerId === 'managed').length).toBe(1);
     expect(new Uint8Array(await Bun.file(agentDir('current', EXE_PATH)).arrayBuffer())).toEqual(EXE);
     expect((await client.call('providers.list', {})).loaded.find(provider => provider.id === 'managed')?.available).toBe(true);
+    // What it listed goes with it: the core forgets its lists, saved ones included, and tells every client.
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'installed-model', name: 'Installed', default: true }], probedAt: Date.now() });
+    const dropped = client.next('providers.catalogsDropped', event => event.providerIds.includes('managed'), 5000);
     await client.call('providers.uninstall', { providerId: 'managed' });
     expect(existsSync(agentDir('current', EXE_PATH))).toBe(false);
+    await dropped;
+    expect(readSavedCatalog(harness.core, 'managed', account.id)).toBeNull();
   });
 
   test('a gzipped tar installs its listed members, a pax long name included, and nothing else', async () => {
@@ -811,8 +818,12 @@ describe('managed updates', () => {
     expect(updates.at(-1)?.[0]?.pending).toBe(false);
   });
 
-  test('a download cancelled under an update reads as failed, not as current', async () => {
+  test('a download cancelled under an update reads as failed, not as current, and keeps the lists of the release still in use', async () => {
     const { client, states, updates } = await behind('/slow-2.zip');
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'current-release-model', name: 'Current', default: true }], probedAt: Date.now() });
+    const dropped: string[][] = [];
+    client.on('providers.catalogsDropped', (event) => dropped.push(event.providerIds));
     await client.call('providers.update', { providerId: 'managed' });
     await waitFor(() => states.some((state) => state.state === 'downloading'));
     const downloading = states.find((state) => state.state === 'downloading');
@@ -820,6 +831,9 @@ describe('managed updates', () => {
     await client.call('providers.installCancel', { providerId: 'managed', operationId: downloading.operationId });
     await waitFor(() => updates.at(-1)?.[0]?.state === 'failed');
     expect(updates.at(-1)?.[0]).toMatchObject({ current: '1.0.0', message: 'the download was cancelled', pending: true });
+    // 1.0.0 still runs: what it listed still holds.
+    expect(dropped).toEqual([]);
+    expect(readSavedCatalog(harness.core, 'managed', account.id)?.models.map(model => model.id)).toEqual(['current-release-model']);
   });
 
   test('a restart on a build that pins a newer release offers it at once, and forgets a row whose agent is gone', async () => {
@@ -854,13 +868,42 @@ describe('managed updates', () => {
     }
   });
 
-  test('a release the install card lands clears its pending update without another check', async () => {
+  test('a release the install card lands clears its pending update without another check, and drops the old release\'s lists', async () => {
     const { client, states, updates } = await behind('/release-2.zip');
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'old-release-model', name: 'Old', default: true }], probedAt: Date.now() });
+    const dropped = client.next('providers.catalogsDropped', event => event.providerIds.includes('managed'), 5000);
     await client.call('providers.install', { providerId: 'managed' });
     await waitFor(() => states.some((state) => state.state === 'installed'));
+    // The card replaced the release the list was read under: no look takes it back.
+    await dropped;
+    expect(readSavedCatalog(harness.core, 'managed', account.id)).toBeNull();
     await waitFor(() => updates.at(-1)?.[0]?.current === '1.1.0');
     const [entry] = await client.call('providers.updates', {});
     expect(entry).toMatchObject({ current: '1.1.0', latest: '1.1.0', pending: false, state: 'idle' });
+  });
+
+  test('a release that landed reads as installed and drops its lists, even when the saved ones cannot be deleted', async () => {
+    const { client, states } = await behind('/release-2.zip');
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'old-release-model', name: 'Old', default: true }], probedAt: Date.now() - 1 });
+    const db = harness.core.journal.db;
+    const query = db.query.bind(db);
+    db.query = ((sql: string) => {
+      if (sql.startsWith('DELETE FROM settings WHERE key GLOB')) throw new Error('disk I/O error');
+      return query(sql);
+    }) as typeof db.query;
+    try {
+      const dropped = client.next('providers.catalogsDropped', event => event.providerIds.includes('managed'), 5000);
+      await client.call('providers.install', { providerId: 'managed' });
+      await waitFor(() => states.some((state) => state.state === 'installed' || state.state === 'failed'));
+      expect(states.map(state => state.state)).not.toContain('failed');
+      await dropped;
+      // The rows left behind answer no look: the old release's list stays gone until a read replaces it.
+      expect(readSavedCatalog(harness.core, 'managed', account.id)).toBeNull();
+    } finally {
+      db.query = query;
+    }
   });
 });
 

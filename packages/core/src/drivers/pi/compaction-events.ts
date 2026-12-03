@@ -1,6 +1,6 @@
 import { isBackgroundCompaction } from './compaction.ts';
 import { numberOf, textOf } from './mapping.ts';
-import type { PiUsage } from './protocol.ts';
+import type { PiAssistantMessage, PiUsage } from './protocol.ts';
 import type { PiTurn } from './turn.ts';
 
 /**
@@ -17,6 +17,7 @@ export function drawCompaction(turn: PiTurn, message: Record<string, unknown>): 
     return;
   }
   if (result.usage !== undefined && result.usage !== null) turn.addUsage(result.usage);
+  turn.measureNext = true;
   turn.part(turn.takeIndex(), {
     type: 'compaction',
     trigger: 'auto',
@@ -36,5 +37,21 @@ export function drawEntry(turn: PiTurn, value: unknown): void {
   const entry = (value ?? {}) as { type?: unknown; tokensBefore?: unknown; details?: unknown; usage?: PiUsage };
   if (entry.type !== 'compaction' || !isBackgroundCompaction(entry.details)) return;
   if (entry.usage !== undefined && entry.usage !== null) turn.addUsage(entry.usage);
+  // pi names no size for an entry an extension appended: the core shows the meter pending until the next answer measures it.
+  turn.measureNext = true;
   turn.part(turn.takeIndex(), { type: 'compaction', trigger: 'auto', preTokens: numberOf(entry.tokensBefore), postTokens: null, background: true });
+}
+
+/**
+ * The first answer after a compaction: what its request carried, as pi
+ * counts a context (input, output and both cache counts), is the meter's
+ * reading now. A failed request, or one that reported nothing, leaves it for the next one.
+ */
+export function measureAfterCompaction(turn: PiTurn, assistant: PiAssistantMessage): void {
+  if (!turn.measureNext || turn.isStopped || assistant.stopReason === 'error' || assistant.stopReason === 'aborted') return;
+  const usage = assistant.usage;
+  const tokens = [usage?.input, usage?.output, usage?.cacheRead, usage?.cacheWrite].reduce<number>((sum, n) => sum + (numberOf(n) ?? 0), 0);
+  if (tokens <= 0) return;
+  turn.measureNext = false;
+  turn.ctx.context({ tokens, window: turn.ctx.thread.context?.window ?? null });
 }

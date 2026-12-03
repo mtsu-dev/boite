@@ -1,4 +1,4 @@
-import { afterEach, expect, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, vi } from 'vitest';
 import { test as fixtureTest } from '../test/fake-client';
 import { flushSync, mount, unmount } from 'svelte';
 import { RpcErrorCode, type RpcParams } from '@boite/contracts';
@@ -1027,6 +1027,45 @@ test('an outbox prompt the core refuses shows why, holds the next one, and goes 
   const sent = store.openThread!.messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.parts));
   expect(sent.filter(parts => parts.includes('while away'))).toHaveLength(2);
   expect(sent.some(parts => parts.includes('Third while away'))).toBe(false);
+});
+
+test('a saved copy says so where no box carries the notice: under a stop notice, and over a done thread', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  // The copy this device kept, past the wait for a hello: what `offlineCopy` and `offlineCopyNotice` say before any.
+  Object.defineProperty(store, 'offlineCopy', { configurable: true, get: () => true });
+  Object.defineProperty(store, 'offlineCopyNotice', { configurable: true, get: () => true });
+  // The app's Store outlives the test: the stand-ins go back to the class's getters whatever happens.
+  onTestFinished(() => { for (const name of ['offlineCopy', 'offlineCopyNotice']) Reflect.deleteProperty(store, name); });
+  (store.client as FakeClient).drop();
+  await waitFor(() => store.connection !== 'ready');
+  const copyNotice = () => document.querySelector('[data-testid=composer-offline][data-kind=copy]');
+  await waitFor(() => copyNotice() !== null);
+  store.openThread!.worktreeRemoved = { path: '/workspace/.worktrees/trace', branch: 'trace', branchDeleted: false, reason: 'clean', removedAt: Date.now() };
+  await waitFor(() => document.querySelector('[data-testid=worktree-gone]') !== null);
+  expect(copyNotice()).not.toBeNull();
+  store.openThread!.worktreeRemoved = null;
+  store.openThread!.archived = true;
+  await waitFor(() => document.querySelector('[data-testid=done-thread-notice]') !== null);
+  expect(copyNotice()?.textContent).toContain('saved copy');
+  expect(document.querySelectorAll('[data-testid=composer-offline]')).toHaveLength(1);
+});
+
+test('a saved copy still on screen once its machine answered keeps Send off until the machine\'s page replaces it', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const send = vi.spyOn(store, 'send');
+  await type('against the copy');
+  await waitFor(() => !query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
+  // Connected, but the page shown is still the one this device kept (`fromCopy`).
+  Object.defineProperty(store, 'fromCopy', { configurable: true, value: (id: string) => id === 't-trace' });
+  onTestFinished(() => { Reflect.deleteProperty(store, 'fromCopy'); });
+  store.openThread = { ...store.openThread! };
+  await waitFor(() => query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
+  expect(store.connection).toBe('ready');
+  expect(input().placeholder).toContain('Read-only');
+  input().focus();
+  press('Enter');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(send).not.toHaveBeenCalled();
 });
 
 test('a thread that cannot run draws its notice in the box\'s place, not a disabled box under it', async ({ app: _app }) => {

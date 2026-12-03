@@ -41,7 +41,7 @@ export function ago(at: number | undefined, now = Date.now()): string {
   return `${Math.round(s / 86_400)}d ago`;
 }
 
-/** An entry id as one shell word: another machine chooses it, and the hint is run as printed. */
+/** An entry id or an address as one shell word: another machine chooses the id, PowerShell splats a bare leading @, and the hint is run as printed. */
 function shellWord(text: string): string {
   return /^[\w.:-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
 }
@@ -77,14 +77,27 @@ export function contactLine(contact: AgentContact, selfCore: string, now = Date.
   return `${shortAddress(contact, selfCore)}  ${JSON.stringify(contact.title)}  (${facts.join(', ')})${resources}${warning}`;
 }
 
+/** A thread address as typed, without the `@` the message box writes before a conversation it mentions. */
+export function threadArgument(typed: string): string {
+  return typed.startsWith('@') ? typed.slice(1) : typed;
+}
+
 /**
- * `thr_x`, `<machine>/thr_x`, `<core-id prefix>/thr_x` or the full address.
+ * `thr_x`, `<machine>/thr_x`, `<core-id prefix>/thr_x` or the full address,
+ * each with or without a leading `@`.
  * Only the full address skips the directory: the others must name exactly one contact.
+ * `@thr_x` is the message box's mention of a thread of its own machine
+ * (`composer-mention.svelte.ts`), so it names this core's thread directly:
+ * one the directory leaves out (finished, or past its cap) included, and never
+ * another machine's that happens to share the id. The core then says whether
+ * this thread may read it.
  */
-export function resolveAgent(target: string, contacts: AgentContact[], selfCore: string): AgentAddress {
+export function resolveAgent(typed: string, contacts: AgentContact[], selfCore: string): AgentAddress {
+  const target = threadArgument(typed);
   const parts = target.split('/');
   if (parts.length > 2 || parts.some(part => part.length === 0)) throw new AgentsUsage(`thread: expected <thread-id>, <machine>/<thread-id> or <core-id>/<thread-id>, got ${target}`);
   const [where, threadId] = parts.length === 2 ? [parts[0]!, parts[1]!] : [null, parts[0]!];
+  if (where === null && target !== typed) return { coreId: selfCore, threadId };
   if (where !== null && /^[0-9a-f]{64}$/.test(where)) return { coreId: where, threadId };
   const found = contacts.filter(contact => contact.threadId === threadId && (where === null
     || contact.machine.replace(/\s+/g, '-').toLowerCase() === where.toLowerCase()
@@ -167,8 +180,11 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
   const action = want(0, 'find, read, send, reply, log, wait, inbox, contacts or ask');
   const view = (): Promise<CoordinationView> => client.call('collaboration.get', { threadId });
   const directory = () => client.call('collaboration.directory', { threadId });
-  const resolve = async (target: string): Promise<{ to: AgentAddress; self: AgentAddress; contact?: AgentContact }> => {
-    const [{ self }, { agents }] = await Promise.all([view(), /^[0-9a-f]{64}\//.test(target) ? Promise.resolve({ agents: [] as AgentContact[] }) : directory()]);
+  // The directory is asked only when the address needs it, or for the contact line a send prints: a full core id or, for a read, a leading @ names the thread alone.
+  const resolve = async (target: string, contact = true): Promise<{ to: AgentAddress; self: AgentAddress; contact?: AgentContact }> => {
+    const bare = threadArgument(target);
+    const named = /^[0-9a-f]{64}\//.test(bare) || (!contact && bare !== target && !bare.includes('/'));
+    const [{ self }, { agents }] = await Promise.all([view(), named ? Promise.resolve({ agents: [] as AgentContact[] }) : directory()]);
     const to = resolveAgent(target, agents, self.coreId);
     return { to, self, contact: agents.find(agent => sameAddress(agent, to)) };
   };
@@ -196,9 +212,10 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
     if (lines.length === 0) lines.push(`no reachable thread matches ${JSON.stringify(query)}`);
     print([...lines, ...(result.matches.some(match => inactiveContact(match, now)) ? [INACTIVE_CONTACT_WARNING] : []), ...result.unavailable.map(name => `unavailable: ${name}`)], result);
   } else if (action === 'read') {
-    const typed = want(1, 'a thread from boite threads');
+    // As typed: a leading @ names this machine's thread (`resolveAgent`), and the next page's command keeps it.
+    const typed = want(1, "a thread from boite threads; quote an @ address ('@thr_x'), a bare @word is dropped by PowerShell");
     // Its own id needs no directory: the history a fresh session carries points at its own tool output.
-    const { to, self } = typed === threadId ? await view().then(({ self }) => ({ to: self, self })) : await resolve(typed);
+    const { to, self } = threadArgument(typed) === threadId ? await view().then(({ self }) => ({ to: self, self })) : await resolve(typed, false);
     if (options.offset !== undefined && options.entry === undefined) throw new AgentsUsage('threads read --offset goes with --entry <id>');
     if (options.tool !== undefined && options.entry === undefined) throw new AgentsUsage('threads read --tool goes with --entry <id>, the message that made the call');
     const result = await client.call('collaboration.read', { threadId, target: to, ...(options.last === undefined ? {} : { limit: options.last }), ...(options.before === undefined ? {} : { before: options.before }),
@@ -211,7 +228,7 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
       const span = entry.offset === undefined ? '' : ` [characters ${entry.offset} to ${entry.offset + entry.text.length} of ${entry.length}]`;
       lines.push(`${clock(entry.at)} ${entry.role}:${tools}${span}${entry.text ? `\n    ${entry.text.replace(/\n/g, '\n    ')}` : ''}`);
       // The id and offset of the rest: a cut entry is never lost.
-      if (entry.next !== undefined) lines.push(`    (cut at ${entry.next} of ${entry.length} characters; the rest: boite threads read ${typed} --entry ${shellWord(entry.id)}${options.tool === undefined ? '' : ` --tool ${shellWord(options.tool)}`} --offset ${entry.next})`);
+      if (entry.next !== undefined) lines.push(`    (cut at ${entry.next} of ${entry.length} characters; the rest: boite threads read ${shellWord(typed)} --entry ${shellWord(entry.id)}${options.tool === undefined ? '' : ` --tool ${shellWord(options.tool)}`} --offset ${entry.next})`);
     }
     print(lines, result);
   } else if (action === 'send' || action === 'reply') {

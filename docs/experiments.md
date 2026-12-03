@@ -70,8 +70,9 @@ it was.
 
 Your Discord profile shows "Playing Boite" while the desktop app is open,
 with what your agents do: how many agents (mochis included) and sub agents work, the tokens
-your machines burned today, and for how long. A Nightly shows "Boite
-Nightly" with its night icon, and Boite Dev its own name and icon. Friends
+your machines burned today, and for how long, in English whatever language
+Boite speaks, since every friend reads it. A Nightly shows "boite (de
+nuit)" with its night icon, and Boite Dev its own name and icon. Friends
 who open your profile also see a Get Boite button. Discord never shows you
 your own buttons: check from a friend's account.
 

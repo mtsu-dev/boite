@@ -35,10 +35,13 @@ export function createPiDriver(): Driver {
     let session = sessions.current.get(threadId) ?? null;
     const usable = session?.usable(key, warmMs, compaction) === true;
     noteWarmSession(ctx, 'pi', { kept: session !== null, usable, sameSetup: session?.key === key, setupChange: 'the thread changed model, effort, account or folder' });
+    let previousGone = exits.get(threadId);
     if (session !== null && !usable) {
-      sessions.current.delete(threadId);
-      session.close(session.key !== key ? 'the thread changed model, effort, account or folder'
-        : session.compaction !== compaction ? 'the background compaction setting changed' : null, ctx);
+      const replaced = session;
+      const reason = replaced.key !== key ? 'the thread changed model, effort, account or folder'
+        : replaced.compaction !== compaction ? 'the background compaction setting changed' : null;
+      // One that died alone closes once it reported its loss: the next one waits for that too.
+      previousGone = sessions.retire(threadId, replaced, () => replaced.close(reason, ctx)).then(() => replaced.gone);
       session = null;
     }
     if (session === null) {
@@ -47,7 +50,7 @@ export function createPiDriver(): Driver {
         sessions.ended(threadId, ended);
         exits.set(threadId, ended.gone);
         void ended.gone.then(() => { if (exits.get(threadId) === ended.gone) exits.delete(threadId); });
-      }, compaction, exits.get(threadId));
+      }, compaction, previousGone);
       sessions.current.set(threadId, session);
     }
     const running = session;
@@ -61,6 +64,7 @@ export function createPiDriver(): Driver {
     forkSession,
     prepare: (ctx, options) => acquire(ctx).prepare(ctx, options?.forTurn),
     setViewed: sessions.setViewed,
+    exiting: threadId => sessions.exiting(threadId),
     protocol: 'pi',
 
     probe(ctx: ProbeContext): Promise<ProbeResult> {

@@ -364,12 +364,45 @@ alone say which checks are required, so a context they drop stops counting at
 once; each check's own `isRequired` stands only while they never answered. The rules are not in the
 fingerprint: when they expire, the next pass reads them even if the
 fingerprint stood still and judges the checks it last read against them, with
-no detail read (one detail read after a restart, which keeps no checks). A
-failed read is logged, keeps the last answer (or the checks' own `isRequired`
+no detail read (one detail read after a restart, which keeps no checks).
+
+These reads cost the same however many threads watch the pull request. A read
+of one kind (fingerprint, detail with its check pages, the three remark lists,
+who merged or closed it) serves every watch of that PR. Reads are ordered by
+when they began: a watch takes a finished read begun after the last one it
+took and less than a minute before it takes it, then reads again a minute
+after that read began, so watches started at different times fall into one
+schedule within a minute. No watch sees GitHub older than its own minute would
+allow. A read still running is joined only by watches of the same pass, and a
+failed read serves only that pass, so one failure counts once. A watch's first
+read is always its own, begun after Watch was pressed; news is told only after
+a read begun once its 20 second burst was over, a burst counted from when the
+read that showed it began, which takes no read begun earlier, a restart
+included; the detail that follows a fingerprint takes only a read begun after
+it, and remarks only one begun after that detail; a watch takes another's
+detail only with the fingerprint that detail followed, itself less than a
+minute old, and reads the remarks again when that fingerprint shows new ones.
+A merged or closed state read in an earlier pass is read again before it ends
+a watch, and the read that asks who closed it has the last word: open again,
+the link says open over any earlier read that saw it closed, and the watch
+goes on and holds its news for the next read; merged or closed, that is the
+end it tells. A linked PR keeps when its last read began, whether a refresh or
+the repository's page made it, and when a watch last read its state and head:
+an older read changes neither, a watch read begun in the same millisecond as
+the link's last read leaves it, and a page read in that millisecond that
+disagrees with a watch is read again. A merge counts whenever its read began,
+and no watch read undoes it. Of two reads of the same update in the
+repository's index, the one begun later stands. Each watch still compares what
+it read with its own memory, so each wakes with its own news, and the reads by
+other surfaces (the PR badge, linked PRs, merge proofs) keep their own caches.
+The reads of a pull request are dropped once no watch follows it.
+
+A failed read is logged, keeps the last answer (or the checks' own `isRequired`
 when there is none), is tried again after two minutes and neither pauses nor
-ends the watch; a rate-limited one pauses every read like any other. GitHub's rate limit pauses
-every read, from two minutes doubling up to 15; an unreachable GitHub or a
-missing `gh` pauses that watch the same way. Neither ends it, even when the
+ends the watch; a rate-limited one pauses every read like any other. GitHub's
+rate limit pauses every read, from two minutes doubling up to 15, until a read
+begun after the limit was met answers; an unreachable GitHub or a missing `gh`
+pauses that watch the same way. Neither ends it, even when the
 failed read is the one that asks who merged or closed it.
 
 A watch ends on merge or close, on Stop, on archive or Mark done, on removal
@@ -580,6 +613,16 @@ boite help
 Use `boite <command> help`, `boite <command> --help` or `boite help <command>`
 for help without a core connection. Add `--json` for a JSON object with a
 `help` field. Use `--` before a literal argument that looks like a flag or help.
+
+A `<thread>` is `thr_x`, `<machine>/thr_x`, `<core-id>/thr_x` or a unique
+core-id prefix before the slash. A leading `@`, as the composer writes a
+conversation it mentions, is dropped. The composer writes `@thr_x` only for a
+thread of its own machine, so `@thr_x` names that core's thread without the
+directory: one finished or past the directory's cap included, never another
+machine's thread of the same id. `threads read` reads a finished thread under
+the same project and settings rules as a live one, on this machine or on
+another that lets this one read its conversations; a message to it is still
+refused.
 
 `answer` accepts option IDs or labels alone, free text alone, or options
 followed by `--text <note>`. To attach files to an answer, use the conversation

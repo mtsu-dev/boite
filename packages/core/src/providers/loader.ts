@@ -35,6 +35,7 @@ import vibeShipped from './shipped/vibe.json';
 import echoShipped from './shipped/echo.json';
 import { detectionLogger, installLogger } from './install-log.ts';
 import { registerLocalCommands } from './local-command.ts';
+import { forgetReleaseCatalogs } from './saved-catalogs.ts';
 import { homePath } from '../paths.ts';
 import { ISOLATION_DEFAULTS, variableHome } from '../profile-share.ts';
 import { addSessionFilePaths, below, providerLoginHome, providerSessionFiles } from './session-paths.ts';
@@ -521,7 +522,9 @@ export function registerProviderMethods(core: Core): void {
       try { logInstall(payload); } catch { /* Logging must not break installs. */ }
       core.bus.emit('providers.installProgress', payload);
     },
-    updated: () => {
+    updated: (providerId) => {
+      // The descriptor stays as it was: only this says the lists the old release read went with it.
+      forgetReleaseCatalogs(core, providerId);
       // A provider that just landed may already be logged in through the user's
       // own CLI: its default account has to exist before the clients hear of it,
       // or they start a sign-in nobody needs. A failure here must not reach the

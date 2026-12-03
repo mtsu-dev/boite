@@ -4,7 +4,7 @@ import { userInfo } from 'node:os';
 import { resolve, sep } from 'node:path';
 import type { HarnessUpdate, OsProfile, ProviderDescriptor, ProviderId, ProviderInstall, ProviderSelfUpdate, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { forgetProbes } from '../drivers/index.ts';
+import { forgetReleaseCatalogs } from './saved-catalogs.ts';
 import { notFound, refused } from '../errors.ts';
 import { currentOs } from '../paths.ts';
 import type { InstallOutcome } from './install.ts';
@@ -589,8 +589,8 @@ export class HarnessUpdates {
 
   async #runUpdate(target: Target, before: Entry): Promise<void> {
     const id = target.descriptor.id;
+    let said = '', ran = false;
     try {
-      let said = '';
       const pkg = target.route === 'self' ? prefixPackageOf(target.program) : null;
       if (target.route === 'managed') await this.#runManaged(target);
       else if (pkg !== null) said = await this.#apt.upgrade(pkg, target.program, this.versionTimeoutMs, this.updateTimeoutMs, (...run) => this.#run(target, ...run));
@@ -600,6 +600,9 @@ export class HarnessUpdates {
         const npm = npmUpdate(target.program, spec.latestNpm, before.latest, this.npmCli());
         said = npm === null ? await this.#run(target, spec.args, this.updateTimeoutMs) : await this.#runNpm(target, before, npm);
       }
+      // The new release may list other models: its lists go before anything waits on a registry (a managed one's as it landed).
+      ran = true;
+      if (target.route !== 'managed') forgetReleaseCatalogs(this.#core, id);
       // An updater may have moved the program on PATH.
       forgetWhich();
       recheckVersions();
@@ -620,8 +623,6 @@ export class HarnessUpdates {
         checkedAt: Date.now(),
         program: this.#targetOf(id)?.program ?? target.program,
       });
-      // A new release may list other models, and the path may have moved.
-      forgetProbes({ providerId: id });
       forgetWhich();
       recheckVersions();
       // The list that goes out names the program as it stands after the update.
@@ -630,6 +631,8 @@ export class HarnessUpdates {
       this.#core.bus.emit('providers.updated', this.#core.providers.list());
     } catch (error) {
       const undone = error instanceof UpdateUndone ? { current: error.current } : {};
+      // A failed updater may still have replaced the program; an npm release undone dropped them as it settled, a managed one as it landed.
+      if (!ran && target.route !== 'managed' && !(error instanceof UpdateUndone)) forgetReleaseCatalogs(this.#core, id);
       this.#entries.set(id, { ...before, ...undone, state: 'failed', failedPhase: 'install', message: error instanceof Error ? error.message : String(error), checkedAt: Date.now(), program: target.program });
     }
     this.#writeReadings();
@@ -650,9 +653,10 @@ export class HarnessUpdates {
       },
       // The program came back or is gone for good: clients list it as it stands.
       settled: async () => {
-        forgetProbes({ providerId: id });
+        forgetReleaseCatalogs(this.#core, id);
         await this.#core.providers.settle(this.versionTimeoutMs);
-        if (!this.#closed && !this.#core.stopping) this.#core.bus.emit('providers.updated', this.#core.providers.list());
+        if (this.#closed || this.#core.stopping) return;
+        this.#core.bus.emit('providers.updated', this.#core.providers.list());
       },
     });
   }

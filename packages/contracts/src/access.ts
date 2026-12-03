@@ -316,7 +316,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'group.presence', // Invalidation only, as group.updated: a device reads its own dates.
   'teams.changed', // A team's id and version only; the device reads it again with teams.list.
   'council.changed', // A council's ids and version only; the device reads it again with council.get.
-  'providers.updated', 'providers.installProgress', 'providers.probed',
+  'providers.updated', 'providers.installProgress', 'providers.probed', 'providers.catalogsDropped',
   'plugins.uiUpdated', // A digest only; the device reads the interfaces again with plugins.ui.
 ]);
 
