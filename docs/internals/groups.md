@@ -688,7 +688,9 @@ window has a roster. An entry saved before entries kept their group counts as
 the group of the member that carries it. Through a member, a reconnection the
 window tries on its own is refused under a marked admission too. At start the
 core a window opens on is vetted with the key it opens with, even when another
-window saved a later admission's key at that address, and a key another window
+window saved a later admission's key at that address. Only that key, refused,
+sends the window elsewhere: a key paired by hand stays, whatever the vetting
+says of the group's key another window saved there. A key another window
 stores while that vetting runs, or saves at the address a link names, is vetted
 in turn before the window opens on it, and connected later when a link opens
 the window elsewhere; a key of another machine renewed during the start is

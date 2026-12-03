@@ -252,9 +252,10 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   if (gated.length > 0) {
     const cleared = await vetting;
     if (!lifecycle.current()) return;
-    // Refused, the key goes, unless another window selected another meanwhile: that one is vetted in turn below.
-    const now = readStoredEndpoint();
-    if (stored !== undefined && gated.includes(stored) && !cleared.some((e) => e.url === stored && e.token === kept?.token) && (now === null || (now.url === stored && now.token === kept?.token))) openElsewhere();
+    // Refused, the key goes, unless another window selected another meanwhile: that one is vetted in turn below. Only that key itself:
+    // a key paired by hand where another window saved the group's is not the group's to vet.
+    const now = readStoredEndpoint(), own = (e: StoredEnvironment): boolean => e.url === stored && e.token === kept?.token;
+    if (stored !== undefined && gated.includes(stored) && saved.some((e) => own(e) && holdsBack(e)) && !cleared.some(own) && (now === null || (now.url === stored && now.token === kept?.token))) openElsewhere();
     const more = await vetSwapped(workspace, saved.filter(holdsBack), lifecycle);
     if (more === null) return;
     swapped = more;
