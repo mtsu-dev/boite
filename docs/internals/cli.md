@@ -582,8 +582,9 @@ boite threads wait [thread] [--timeout <s>]
 boite threads contacts
 boite threads ask [--to <contact>/<thread-id>] [--contact <name>] [--new] [--share] [--wait] [--timeout <s>] [--] <text>
 boite contacts [view]|forward|connect|start|share|ask-owner|refuse|cut|deliver|block
-boite mochi memory
-boite mochi remember [--section <title>] [--replace <start>] <fact>
+boite mochi memory [--domain <name>]
+boite mochi remember [--domain <name> [--about <text>]] [--section <title>] [--replace <start>] <fact>
+boite mochi recall [--limit <n>] <words>
 boite mochi routines
 boite mochi triggers
 boite mochi schedule <json>
@@ -1144,7 +1145,15 @@ coordination, and work only from a mochi's own thread. `mochi memory` prints
 MEMORY.md and its path; `mochi remember <fact>` adds a dated line to it, at the
 end, under `## <title>` with `--section <title>` (at the end when no heading
 has that title), or in place of the one line that starts with `<start>` with
-`--replace <start>`: none or several such lines refuse it and name them. `mochi
+`--replace <start>`: none or several such lines refuse it and name them. With
+`--domain <name>`, `mochi memory` prints that notebook instead and `mochi
+remember` notes the fact there, starting the notebook (`--about <text>`: what
+it covers) and a `--section` heading it lacks; plain `mochi memory` adds the
+list of notebooks ([Notebooks](mochis.md#notebooks)). `mochi recall <words>`
+prints dated excerpts holding every word from its notebooks, older notes,
+earlier conversations and the final answers of its desk threads, 20 unless
+`--limit <n>`, and says that finding nothing proves nothing
+([Recall](mochis.md#recall)). `mochi
 routines` lists its routines, `mochi schedule <json>` saves one (`name`,
 `prompt`, `schedule`, with `id` to edit one, keeping what the edit leaves out, and `enabled`), `mochi unschedule
 <routine-id>` removes one. `mochi watch|unwatch <thread-id>` puts a thread of

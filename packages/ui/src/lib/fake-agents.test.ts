@@ -156,6 +156,21 @@ test('the fake keeps MEMORY.md under its cap on remember too, as the core does',
   expect((await client.call('agents.brain.get', { agentId: agent.id })).memory).toHaveLength(AGENT_MEMORY_MAX - 10);
 });
 
+test('the fake keeps notebooks as the core does: started with their subject, a missing section added, names refused, and recalled', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  const agent = await client.call('agents.profile.save', { value: { name: 'Scout', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+  expect((await client.call('agents.notebooks.list', { agentId: agent.id })).notebooks).toEqual([]);
+  const started = await client.call('agents.notebook.note', { agentId: agent.id, name: 'Release Train', text: 'Freeze on Monday', about: 'freeze dates' });
+  expect(started).toMatchObject({ name: 'release-train', about: 'freeze dates', created: true });
+  const placed = await client.call('agents.notebook.note', { agentId: agent.id, name: 'release-train', text: 'Lin signs', section: 'Owners' });
+  expect(placed.text).toMatch(/^# release-train: freeze dates\n\n- \S+ Freeze on Monday\n\n## Owners\n- \S+ Lin signs\n$/);
+  expect((await client.call('agents.notebook.get', { agentId: agent.id, name: 'release-train' })).text).toBe(placed.text);
+  await expect(client.call('agents.notebook.note', { agentId: agent.id, name: '../MEMORY', text: 'x' })).rejects.toThrow('domain: expected a notebook name');
+  await expect(client.call('agents.notebook.get', { agentId: agent.id, name: 'garden' })).rejects.toThrow('no notebook garden');
+  const found = await client.call('agents.memory.recall', { agentId: agent.id, query: 'lin signs' });
+  expect(found.hits).toMatchObject([{ source: 'notebook', where: 'release-train' }]);
+});
+
 test('entrusting a thread keeps the other mochis\' desks; archiving it ends the entrustment, as in the core', async ({ ready }) => {
   const { client } = await ready({ delayMs: 0 });
   const save = (name: string) => client.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'active' } });

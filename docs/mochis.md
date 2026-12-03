@@ -168,6 +168,16 @@ newer fact replaces. When only its memory changed since its last answer, the
 mochi is told the lines added and removed rather than all it knows again. Its
 memory and identity stay when you change its model.
 
+`MEMORY.md` stays a short map. The detail of one subject, a project or a
+person, goes in a notebook of its own, `notebooks/<name>.md` in the brain
+folder: the mochi sees the list every time but reads a notebook only when that
+subject comes up. When its memory grows past its target, the helper moves the
+detail of the largest subjects into their notebooks and leaves a line pointing
+to each. To find something it once knew, the mochi can also search its
+notebooks, its older notes, its earlier conversations and the final answers of
+the threads on its desk. A notebook you copy into that folder, another mochi's
+`MEMORY.md` for example, is read like the others.
+
 The model, effort and permission chips under its message box change its
 settings, as its settings page does, and its next answer uses them. On a
 paired device they only show its settings.
@@ -184,7 +194,10 @@ conversation in the same thread, with a short note of what to carry over. Its
 memory, routines, desk and settings stay, and you still see everything above.
 A line in the thread marks where the new conversation starts. If the mochi is
 answering, the new conversation starts once that answer ends. A mochi starts
-one by itself at most every 30 minutes; ask it when you want one sooner.
+one by itself at most every 30 minutes; ask it when you want one sooner. Once
+its conversation has been compacted three times, the mochi is reminded to put
+what matters in its memory and notebooks, then to start a new conversation
+when its work reaches a clean stopping point.
 
 You can also start one yourself: open the mochi's menu, in the list or at the
 top of its conversation, and choose New conversation. The note is optional and
@@ -228,7 +241,8 @@ On the desktop, pick Move to a machine in the more menu at the head of its
 column, or use the Machine row of its settings.
 Its memory, notes, routines and the end of its conversation go along; the old
 conversation stays archived where it was. A mochi at work moves once its turn
-and the threads it started are done. Its `skills/` folder stays behind.
+and the threads it started are done. Its `skills/` and `notebooks/` folders
+stay behind.
 
 ## Teams
 

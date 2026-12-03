@@ -2,8 +2,9 @@ import type { AgentSchedule, RpcParams } from '@boite/contracts';
 import { memoryHeading, spentAgentRoutine } from '@boite/contracts';
 import type { CoreClient } from '../client.ts';
 import { targetOf } from '../control-cli.ts';
+import { notebookCommand } from './notebook-cli.ts';
 
-const BOT_ACTIONS = 'memory, remember, routines, triggers, schedule, unschedule, watch, unwatch or new-session';
+const BOT_ACTIONS = 'memory, remember, recall, routines, triggers, schedule, unschedule, watch, unwatch or new-session';
 
 
 /** `boite mochi ...` (`boite agent` before) from a bot's own thread. Authentication stays in the existing boite CLI. */
@@ -21,11 +22,10 @@ export async function botCommand(client: CoreClient, threadId: string, args: str
     try { return JSON.parse(rest.join(' ')) as T; }
     catch { throw new Error(`mochi ${action} needs a JSON object`); }
   };
+  // MEMORY.md with its notebooks, one notebook, `remember --domain` and `recall` (notebook-cli.ts).
+  const notebooks = await notebookCommand(client, threadId, agent.id, action, rest);
+  if (notebooks !== undefined) return notebooks;
   switch (action) {
-    case 'memory': {
-      const brain = await client.call('agents.brain.get', { threadId, agentId: agent.id });
-      return { memory: `${brain.path}/MEMORY.md`, text: brain.memory };
-    }
     case 'remember': {
       // --replace "<start of a line>" and --section "<heading>", anywhere among the words of the fact.
       const words: string[] = [];

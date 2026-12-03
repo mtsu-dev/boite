@@ -1,5 +1,6 @@
 import { nextAgentOccurrence, placeMemoryNote, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './fake-client/builtin-bots';
+import { FakeNotebooks } from './fake-client/notebooks';
 import type {
   AgentAccountGrant, AgentBuiltin, AgentBrain, AgentBrainRoot, AgentEntrustment, AgentProfile, AgentQueuedMove, AgentRecord, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentSession, AgentStatus, AgentWatch, AgentsRpcMethods, AgentsSnapshot, RpcParams, RpcResult, Thread, Turn
 } from '@boite/contracts';
@@ -119,6 +120,8 @@ export class FakeAgents {
   private watches: AgentWatch[] = [];
   private configs = new Map<string, AgentRuntimeConfig>();
   private brains = new Map<string, AgentBrain>();
+  /** Each mochi's notebooks, beside its brain (fake-client/notebooks.ts). */
+  private notebooks = new FakeNotebooks(agentId => `${this.getBrain(agentId).path}/notebooks`, message => this.refuse(message));
   private grants: AgentAccountGrant[] = [];
   private entrusted: AgentEntrustment[] = [];
   private limits: AgentsSnapshot['limits'] = { paused: false };
@@ -400,6 +403,10 @@ export class FakeAgents {
     'agents.brain.save': p => this.saveBrain(p),
     'agents.brain.root': p => this.moveBrains(p),
     'agents.memory.note': p => this.note(p),
+    'agents.notebooks.list': p => this.notebooks.list(this.mochiOf(p)),
+    'agents.notebook.get': p => this.notebooks.get(this.mochiOf(p), p),
+    'agents.notebook.note': p => this.notebooks.note(this.mochiOf(p), p),
+    'agents.memory.recall': p => this.notebooks.recall(this.mochiOf(p), p),
     'agents.routine.save': p => this.saveRoutine(p),
     'agents.routine.remove': p => this.removeRoutine(p),
     'agents.routine.run': p => this.runRoutine(p),
@@ -718,6 +725,11 @@ export class FakeAgents {
     this.brains.set(p.agentId, saved);
     return structuredClone(saved);
   }
+  /** The mochi a call names: the owner's agentId, or the one whose thread calls. */
+  private mochiOf(p: { threadId?: string; agentId?: string }): string {
+    const agentId = p.threadId !== undefined ? this.ownerOf(p.threadId) : p.agentId ?? null;
+    return agentId ?? this.refuse('agentId: expected an agent, or the thread of one');
+  }
   /** `boite mochi remember`: a dated line at the end of MEMORY.md, or under a heading or in place of one line (`placeMemoryNote`). */
   private note(p: RpcParams<'agents.memory.note'>): RpcResult<'agents.memory.note'> {
     const agentId = p.agentId ?? (p.threadId ? this.ownerOf(p.threadId) : null);
@@ -732,7 +744,7 @@ export class FakeAgents {
       memory = placed.memory;
     }
     const saved = { ...brain, memory, revision: String(Number(brain.revision) + 1) };
-    if (saved.memory.length > AGENT_MEMORY_MAX) this.refuse(`text: MEMORY.md holds ${brain.memory.length} of ${AGENT_MEMORY_MAX} characters; rewrite it shorter before adding to it`);
+    if (saved.memory.length > AGENT_MEMORY_MAX) this.refuse(`text: MEMORY.md holds ${brain.memory.length} of ${AGENT_MEMORY_MAX} characters: note this in the notebook of its subject instead (boite mochi remember --domain <name> <fact>), or move the detail of one domain into its notebook`);
     this.brains.set(agentId, saved);
     this.bump();
     return structuredClone(saved);
