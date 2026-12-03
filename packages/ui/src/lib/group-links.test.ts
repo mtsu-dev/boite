@@ -1713,6 +1713,106 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(removed).toEqual([through]);
   });
 
+  it('wakes no route through a member for an admission dropped at the member\'s own address', () => {
+    // A real core id: a relay address names the machine by its 64-character fingerprint.
+    const pc = 'f'.repeat(64), through = groupRelayUrl('http://10.0.0.1:1', pc);
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core(pc, [DIRECT], 1)]) });
+    const carried = machine(through, { group: group(pc, members) }, { coreId: pc });
+    const links = new GroupLinks(workspace([a, carried]).workspace, { reach: async () => null, secure: () => false });
+    expect(links.mayWake(carried)).toBe(true);
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    expect(links.mayWake(carried)).toBe(false);
+  });
+
+  it('lets go of a key carried with no group saved, once its admission is marked at the member\'s own address', async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    const pc = 'f'.repeat(64), through = groupRelayUrl('http://10.0.0.1:1', pc);
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core(pc, [DIRECT], 1)]) });
+    // Saved before entries kept their group: its carrier says which group it is of.
+    const { groupId: _none, ...carried } = machine(through, { group: group(pc, members) }, { coreId: pc });
+    const { workspace: ws, removed } = workspace([a, carried]);
+    await new GroupLinks(ws, { reach: async () => null, secure: () => false }).reconcile();
+    await settle();
+    expect(removed).toEqual([through]);
+  });
+
+  it('takes no carried key for an admission marked at the member\'s own address once the carrier\'s roster is gone', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const { stub, workspace: ws } = workspace([a]);
+    const taken: boolean[] = [];
+    stub.add.mockImplementation(async (_endpoint: Endpoint, _label?: string, _quiet = false, accept?: (spent: boolean) => boolean) => {
+      expect(accept?.(false)).toBe(true);
+      // The hello goes; the carrier loses its roster, and another window marks the admission at the member's address.
+      storeOf(a).connection = 'closed';
+      storeOf(a).group = null;
+      localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+      taken.push(accept?.(true) ?? true);
+      return taken.at(-1)!;
+    });
+    const { reach } = racing({ direct: [null, null], relay: [50, RELAY] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(taken).toEqual([false]);
+  }));
+
+  it('uses a carrier\'s ticket for the admission it lists, though another roster catches up to it meanwhile', () => race(async () => {
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    // a comes first and lists admission 1; c, the only member that answers, lists 2.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', [DIRECT], 2), core('c', ['http://10.0.0.7:1'])]) });
+    const { workspace: ws, added } = workspace([a, c]);
+    let deliver!: (answer: { ticket: string }) => void;
+    storeOf(c).client!.call.mockImplementationOnce(() => new Promise((resolve) => { deliver = resolve; }));
+    const { reach } = racing({ direct: [null, null], relay: [50, through] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1250);
+    storeOf(a).group = group('a', [members[0]!, core('b', [DIRECT], 2)]);
+    deliver({ ticket: 'for-admission-2' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(added.map((entry) => [entry.endpoint.url, entry.endpoint.ticket, entry.endpoint.epoch])).toEqual([[through, 'for-admission-2', 2]]);
+  }));
+
+  it('starts no probe through a member once the last watcher stopped during the head start', () => race(async () => {
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const { reach, started } = racing({ direct: [null, null], relay: [50, RELAY] });
+    const links = new GroupLinks(workspace([a]).workspace, { reach, secure: () => false, now: () => Date.now() });
+    const stop = links.start();
+    await links.reconcile();
+    await vi.advanceTimersByTimeAsync(500);
+    stop();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(started()).toEqual(['direct']);
+  }));
+
+  it('closes its other probes once one of its own addresses answered, while the ticket is asked for', () => race(async () => {
+    const sockets: { url: string; closed: boolean }[] = [];
+    vi.stubGlobal('WebSocket', class {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      readonly probe: { url: string; closed: boolean };
+      constructor(url: string) {
+        this.probe = { url, closed: false };
+        sockets.push(this.probe);
+        if (url.includes('100.64.0.2')) setTimeout(() => { if (!this.probe.closed) this.onopen?.(); }, 50);
+      }
+      send(): void {}
+      close(): void { this.probe.closed = true; }
+    });
+    try {
+      const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+      storeOf(a).client!.call.mockImplementation(() => new Promise(() => {}));
+      const links = new GroupLinks(workspace([a]).workspace, { secure: () => false, now: () => Date.now() });
+      await links.reconcile();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(storeOf(a).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+      expect(sockets.length).toBeGreaterThan(1);
+      expect(sockets.filter((socket) => !socket.closed)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }));
+
   it('asks no ticket of a member whose roster still lists the admission dropped at its own address, whichever roster comes first', () => race(async () => {
     localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
     // c lists the machine's return; a, the one that carries the race here, has not heard of it.

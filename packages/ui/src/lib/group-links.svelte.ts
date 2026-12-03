@@ -68,6 +68,8 @@ export class GroupLinks {
   /** Per core id, the pass that tries an unreached member again, while `start` runs. */
   #wakes = new Map<string, ReturnType<typeof setTimeout>>();
   #started = 0;
+  /** The attempts running now: their probes are called off once the last watcher stops. */
+  #races = new Set<AbortController>();
   /** Per core id, the routes the last pass saw it at (`urls`, kept while nobody answers): a change brings the wait back to a minute. */
   #routes = new Map<string, { key: string; groupId: string; urls: string[] }>();
   /** The admission each member's last attempt was for: its waits are that one's, and end with its drop, or once every machine of its group answering lists a later one (`GroupCore.epoch`). */
@@ -198,6 +200,8 @@ export class GroupLinks {
       if (isMemberDropped(groupId, coreId, machine.epoch)) return true;
       const anchors = this.#anchors(groupId);
       if (anchors.length === 0) return false;
+      // Through a member, as in `reconcile`: an admission marked at an address of the member's own, as a roster lists it, is refused.
+      if (relay !== null && anchors.some((anchor) => anchor.store.group!.cores.some((listed) => listed.coreId === coreId && this.#marked(listed, machine.epoch ?? 0)))) return true;
       const routes = relay === null ? this.#allowed(coreId, groupId) : this.#relays(coreId, groupId, anchors);
       return !routes.includes(machine.id);
     });
@@ -272,6 +276,7 @@ export class GroupLinks {
       if (--this.#started === 0) {
         for (const wake of this.#wakes.values()) clearTimeout(wake);
         this.#wakes.clear();
+        for (const attempt of this.#races) attempt.abort();
       }
     };
   }
@@ -354,7 +359,9 @@ export class GroupLinks {
         const listing = anchors.filter((machine) => machine.store.group?.id === group.id);
         const views = listing.flatMap((machine) => machine.store.group!.cores.filter((listed) => listed.coreId === core.coreId));
         for (const held of [...this.workspace.machines]) {
-          if (held.coreId !== core.coreId || held.groupId !== group.id || addresses.includes(held.id)) continue;
+          // One saved before entries kept their group is of its carrier's.
+          const heldGroup = held.groupId ?? GroupLinks.carrier(held, this.workspace.machines)?.store.group?.id;
+          if (held.coreId !== core.coreId || heldGroup !== group.id || addresses.includes(held.id)) continue;
           if (views.some((view) => this.#marked(view, held.epoch ?? 0))) await this.#drop(held, false);
         }
         // A member whose roster lists an admission dropped at one of its addresses carries nothing new: the address it
@@ -717,6 +724,7 @@ export class GroupLinks {
     let settled = false;
     // Called off once the attempt ends: the probe of its own addresses that kept running behind a relay route.
     const held = new AbortController();
+    this.#races.add(held);
     // Looked for, unless a relay already carries it: what an offline wake may follow while no route answered yet.
     if (!carried) this.#probing.add(coreId);
     /**
@@ -733,12 +741,14 @@ export class GroupLinks {
         // Through a member, the admission is the one that member lists: its ticket is for that one, and the entry keeps it.
         const listed = (): GroupCore | undefined => (relay === null ? core : via.store.group?.cores.find((entry) => entry.coreId === coreId));
         const admitted = listed() ?? core;
+        // Its waits and its end are the carrier's admission's now: another roster catching up to it ends nothing.
+        if (relay !== null) this.#admitted.set(coreId, { groupId, epoch: admitted.epoch });
         // The rosters may have changed while the address was tried, or another window heard the group drop this admission. Through a member,
         // that member must still list it at the same admission, and not at one dropped at the member's own addresses (`#marked`).
         const stillOpen = (spent = false): boolean => {
           const now = listed();
           return this.#stillOpen(url, relay !== null, admitted, groupId, spent)
-            && (relay === null || (now === undefined ? spent : now.epoch === admitted.epoch && !this.#marked(now)));
+            && (relay === null || (now === undefined ? spent && !this.#marked(admitted) : now.epoch === admitted.epoch && !this.#marked(now)));
         };
         if (!stillOpen()) {
           moved = true;
@@ -827,6 +837,7 @@ export class GroupLinks {
       if (direct !== null) await take(direct, null);
     } finally {
       held.abort();
+      this.#races.delete(held);
       this.#forgetIfAdmissionEnded(coreId);
       this.#running.delete(coreId);
       this.#probing.delete(coreId);

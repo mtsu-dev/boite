@@ -203,20 +203,28 @@ export interface Route {
 /**
  * The first route to a member that answers. Its own addresses are tried first; the members that carry it
  * join `RELAY_HEAD_START_MS` later, or at once when those addresses all failed sooner or there are none.
- * The relay probes still running once a route answered are called off; the probe of its own addresses
- * runs on behind a relay route that won (`Route.direct`) until `held` is aborted. A probe spends nothing:
+ * The relay probes still running once a route answered are called off, and so are its other own addresses once one
+ * answered; the probe of its own addresses runs on behind a relay route that won (`Route.direct`) until `held` is aborted,
+ * which calls off the whole race. A probe spends nothing:
  * the ticket or the device key goes only to the route taken, after the rosters are checked again.
  * `reach` is `firstReachable`, or what a test puts in its place.
  */
 export async function firstRoute(reach: (urls: string[], signal: AbortSignal) => Promise<string | null>, addresses: string[], relays: string[], held: AbortSignal): Promise<Route | null> {
   if (addresses.length === 0 && relays.length === 0) return null;
   const relayOff = new AbortController();
+  // The probe of its own addresses: called off with `held`, or as soon as one of them answered, which leaves the others nothing to do.
+  const directOff = new AbortController();
+  const stop = (): void => directOff.abort();
+  // `held` calls the whole race off: no relay probe starts after it, the head start over or not.
+  const off = (): void => { stop(); relayOff.abort(); };
+  held.addEventListener('abort', off, { once: true });
+  if (held.aborted) off();
   const probe = async (urls: string[], signal: AbortSignal): Promise<string> => {
     const url = await reach(urls, signal);
     if (url === null) throw new Error('unreachable');
     return url;
   };
-  const direct = addresses.length === 0 ? null : probe(addresses, held);
+  const direct = addresses.length === 0 ? null : probe(addresses, directOff.signal);
   const tries: Promise<Route>[] = [];
   if (direct !== null) tries.push(direct.then((url) => ({ url, relayed: false })));
   if (relays.length > 0) {
@@ -232,6 +240,7 @@ export async function firstRoute(reach: (urls: string[], signal: AbortSignal) =>
   }
   try {
     const route = await Promise.any(tries);
+    if (!route.relayed) stop();
     return route.relayed && direct !== null ? { ...route, direct: direct.catch(() => null) } : route;
   } catch {
     return null;
