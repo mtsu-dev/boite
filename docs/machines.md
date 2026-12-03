@@ -116,7 +116,9 @@ Agents of machines in a group can find and message each other
 - A phone or a browser shows when it was added and on which machine, then
   Online now, or the last time it was online.
 - A machine this window cannot reach shows Offline and when the group last saw
-  it. Connecting shows only while an attempt runs.
+  it. Connecting shows only while an attempt runs. Boite checks less often
+  the longer a machine stays offline. Returning to the app or opening one of
+  the machine's threads prompts a fresh check.
 - A machine's failed update or version check shows once, under its own row.
 
 ## Remove a machine or a device

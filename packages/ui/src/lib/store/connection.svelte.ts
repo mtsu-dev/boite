@@ -132,11 +132,11 @@ export class Connection {
     await this.ctx.store.automatic(() => this.ctx.threads.unsubscribe());
   }
 
-  async connectEndpoint(endpoint: Endpoint, rememberActive = false): Promise<void> {
+  async connectEndpoint(endpoint: Endpoint, rememberActive = false, acceptTicketSession?: (spent: boolean) => boolean): Promise<void> {
     const s = this.ctx.store;
     s.closeDeviceInvite();
     const restoreList = readEnvironments().some(entry => entry.url === endpoint.url && entry.token === endpoint.token && entry.signs === endpoint.signs);
-    this.attachEndpoint(endpoint, rememberActive, restoreList ? null : undefined);
+    this.attachEndpoint(endpoint, rememberActive, restoreList ? null : undefined, acceptTicketSession);
     const client = this.ctx.client;
     const generation = this.ctx.clientGeneration;
     // Only a handshake that never finished stops holding the caller. Once the
@@ -299,7 +299,7 @@ export class Connection {
     this.ctx.off.push(off);
   }
 
-  attachEndpoint(endpoint: Endpoint, rememberActive = true, startupThread?: ThreadId | null): void {
+  attachEndpoint(endpoint: Endpoint, rememberActive = true, startupThread?: ThreadId | null, acceptTicketSession?: (spent: boolean) => boolean): void {
     const url = endpoint.url;
     const repairing = this.pairingRequired && this.endpointUrl === url;
     this.ctx.store.machineId = endpoint.local ? 'local' : url;
@@ -339,7 +339,7 @@ export class Connection {
         return true;
       },
       ...(endpoint.grant === undefined ? {} : { grant: endpoint.grant }),
-      ...(endpoint.ticket === undefined ? {} : { ticket: endpoint.ticket }),
+      ...(endpoint.ticket === undefined ? {} : { ticket: endpoint.ticket, ...(acceptTicketSession === undefined ? {} : { acceptTicket: () => acceptTicketSession(false) }) }),
       // Reached through another member: the key for that member, as it stands at each connection.
       ...(parseGroupRelayUrl(url) === null ? {} : { relay: () => relayKeyFor(url) }),
       paired,
@@ -350,8 +350,8 @@ export class Connection {
       onSession: (session) => {
         key = session.token;
         if (this.ctx.client !== client) return;
-        // The group dropped this machine while its ticket was being exchanged: the key is refused, and the connection ends there.
-        if (endpoint.grant === undefined && droppedSince(url, began, endpoint)) return false;
+        // Check the route and admission before recording the new credential or its startup scope.
+        if (endpoint.grant === undefined && (droppedSince(url, began, endpoint) || (endpoint.ticket !== undefined && acceptTicketSession?.(true) === false))) return false;
         this.startup.credential({ url, token: session.token, paired: true }, client, true);
         // A ticket leaves the machine the group's; a grant makes it the owner's.
         if (rememberActive) storeEndpoint({ url, token: session.token, paired: true, ...(endpoint.grant === undefined ? { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch } : {}) });
@@ -558,7 +558,7 @@ export class Connection {
     this.environments = refreshLocalEnvironment(endpoint);
   }
 
-  async connect(): Promise<void> {
+  async connect(admit?: () => boolean): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;
     if (!client) return;
@@ -568,7 +568,7 @@ export class Connection {
     if (client.state === 'closed' && await this.#followLocalCore(client) !== 'same') return;
     try {
       s.error = null;
-      const core = await client.connect();
+      const core = await client.connect(admit);
       if (!this.ctx.currentClient(client, generation)) return;
       this.core = core;
       // The primary machine's build decides which experiments exist; a client that reports no state says it here.

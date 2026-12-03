@@ -375,6 +375,8 @@ describe('environments', () => {
     expect(droppedSince('http://10.0.0.7:9000', began)).toBe(false);
     removeBrought('http://10.0.0.7:9000', { coreId: 'e', groupId: 'grp' }, 1);
     expect([isDropped('http://10.0.0.7:9000'), droppedSince('http://10.0.0.7:9000', began), droppedSince('http://10.0.0.7:9000', Date.now() + 1000)]).toEqual([true, true, false]);
+    // A key of a later admission than the one dropped meanwhile is not refused by it; one of that admission or with none known is.
+    expect([1, 2, undefined].map((epoch) => droppedSince('http://10.0.0.7:9000', began, { coreId: 'e', groupId: 'grp', epoch }))).toEqual([true, false, true]);
     // And so does the group bringing the machine back at that address.
     rememberSession({ url: 'http://10.0.0.6:9000', token: '', ticket: 't', coreId: 'c', groupId: 'grp' }, 'one');
     removeBrought('http://10.0.0.6:9000', { coreId: 'c', groupId: 'grp' }, 1);
@@ -385,7 +387,7 @@ describe('environments', () => {
     // The machine is marked as what it is too, for a window that holds it under another address, until a later admission brings it back.
     removeBrought('http://10.0.0.6:9000', { coreId: 'c', groupId: 'grp' }, 2);
     expect([isMemberDropped('grp', 'c'), isMemberDropped('grp', 'c', 2), isMemberDropped('grp', 'c', 3), isMemberDropped('other', 'c')]).toEqual([true, true, false, false]);
-    expect(droppedSince('http://10.0.0.9:9000', began, { coreId: 'c', groupId: 'grp' })).toBe(true);
+    expect([undefined, 2, 3].map((epoch) => droppedSince('http://10.0.0.9:9000', began, { coreId: 'c', groupId: 'grp', epoch }))).toEqual([true, true, false]);
     rememberSession({ url: 'http://10.0.0.6:9000', token: '', ticket: 't', coreId: 'c', groupId: 'grp', epoch: 3 }, 'three');
     expect(isMemberDropped('grp', 'c')).toBe(false);
     // Many later removals make room among the addresses, never among the machines: a removal stays known.

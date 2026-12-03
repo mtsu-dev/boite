@@ -20,7 +20,7 @@ import { lightPage } from './reading-pages.svelte';
 import type { StoreContext } from './context';
 import { probeKey } from './models.svelte';
 import { sameProcess } from './workbench.svelte';
-import { networkChanged } from '../network-change';
+import { linkRecovered, networkChanged } from '../network-change';
 import { appendText } from '../text-revisions';
 
 /**
@@ -44,7 +44,8 @@ export function listen(ctx: StoreContext, client: Client): void {
         if (!current()) return;
         // Counted here, not read from `connection`: a replaced socket goes connecting then ready in one
         // callback, which an effect reading `connection` would see as ready all along.
-        if (state === 'ready' && wasReady && s.connection !== 'ready') ctx.connection.returns++;
+        const returned = state === 'ready' && wasReady && s.connection !== 'ready';
+        if (returned) ctx.connection.returns++;
         if (state === 'ready') wasReady = true;
         if (state !== 'ready') {
           ctx.connection.invalidateReads();
@@ -85,8 +86,9 @@ export function listen(ctx: StoreContext, client: Client): void {
           ctx.shared.reconnected();
           ctx.terminals.reconnected(client);
           if (!s.owner) layout.checkPushKinds(client);
-          // Back by itself after failing: the network likely came back, so what else was out of reach is tried now too.
-          if (client.recovered === true) networkChanged();
+          // Back by itself after failing: the link likely came back, so the other saved connections try now too. Not a
+          // network change: what waits for a reason of its own keeps waiting. Counted as a return, `returns` says it.
+          if (client.recovered === true && !returned) linkRecovered();
         }
       })
     );

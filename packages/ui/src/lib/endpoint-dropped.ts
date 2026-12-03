@@ -113,12 +113,13 @@ export function isDropped(url: string, epoch?: number): boolean {
 /**
  * Whether the address was dropped after `began`. A ticket exchange that began
  * before the drop and ends after it is for a machine that has left since: its
- * key is not kept, and does not bring the address back.
+ * key is not kept, and does not bring the address back. With `epoch`, only a
+ * drop of that admission or a later one counts; a key with none known, any.
  */
-export function droppedSince(url: string, began: number, member?: { coreId?: string; groupId?: string }): boolean {
+export function droppedSince(url: string, began: number, member?: { coreId?: string; groupId?: string; epoch?: number }): boolean {
   const marks = droppedAddresses();
   const of = member?.coreId !== undefined && member.groupId !== undefined ? marks[memberKey(member.groupId, member.coreId)] : undefined;
-  return [marks[withoutTrailingSlashes(url)], of].some((mark) => mark !== undefined && mark.at >= began);
+  return [marks[withoutTrailingSlashes(url)], of].some((mark) => mark !== undefined && mark.at >= began && (member?.epoch === undefined || member.epoch <= mark.epoch));
 }
 
 /**
