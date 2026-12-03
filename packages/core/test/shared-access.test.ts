@@ -207,8 +207,9 @@ test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TES
 test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TEST_NATIVE_EXECUTION !== '1').each(nativeProviders.flatMap(protocol => (['letter', 'board'] as const).map(route => [protocol, route] as const)))('protected %s %s scopes retire ordinary warm control, inherit, replace overrides and stop tools', async (protocol, route) => {
   const {a, b, sharedProjectId, job, agent} = await fixture(); agent.close();
   await a.client.call('sharedCompute.cancel', {sharedProjectId, threadId: a.threadId, jobId: job.id, requestId: 'cancel-initial'});
-  // A concurrent title request must leave queued actions for the scoped turn.
-  const api = protectedProviderApi(protocol === 'pi' || protocol === 'opencode' ? 'claude' : protocol, [], body => protocol !== 'muse' && !JSON.stringify((body as {tools?: unknown}).tools ?? []).includes('boite_exec'));
+  // Give the fixture a title so a separate title turn cannot consume its actions.
+  await b.client.call('threads.update', {threadId: b.threadId, title: 'Native protected scope fixture'});
+  const api = protectedProviderApi(protocol === 'pi' || protocol === 'opencode' ? 'claude' : protocol, [], body => protocol !== 'codex' && protocol !== 'muse' && !JSON.stringify((body as {tools?: unknown}).tools ?? []).includes('boite_exec'));
   try {
     const account = await nativeHost(b, protocol, api);
     await b.client.call('settings.set', {warmProcessMinutes: 5});
@@ -237,7 +238,8 @@ test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TES
         .map(({name, status, exitCode, output}) => ({name, status, exitCode, output: output?.slice(0, 1000)})) : [];
       const requestedTools = api.requests.map(request => ((request as {tools?: {name?: string; type?: string}[]}).tools ?? [])
         .map(tool => tool.name ?? tool.type));
-      throw new Error(`Native scope did not publish edits: ${JSON.stringify({turn, requestedTools, toolResults})}`, {cause: error});
+      const scope = b.h.core.procs.protection.policy(b.threadId)?.scope.kind ?? null;
+      throw new Error(`Native scope did not publish edits: ${JSON.stringify({turn, scope, requestedTools, toolResults})}`, {cause: error});
     });
     await waitFor(() => b.h.core.threads.require(b.threadId).status === 'idle');
     if (route === 'board') b.h.core.activity.control({threadId: b.threadId, kind: 'goal', action: 'pause'});
