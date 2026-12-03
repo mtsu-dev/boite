@@ -107,6 +107,7 @@ export class ThreadMachineMoves {
 
   #save(threadId: string, id: string, view: ThreadMachineMove): ThreadSummary {
     this.core.journal.setSetting(`${OUT}${threadId}`, { id, view } satisfies Outgoing);
+    if (view.status === 'failed') this.core.wakes.resumeDue(threadId);
     return this.#announce(threadId);
   }
 

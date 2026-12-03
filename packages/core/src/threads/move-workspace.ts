@@ -1,13 +1,16 @@
 import { existsSync } from 'node:fs';
-import { lstat, mkdtemp, readFile, readlink, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Project } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { checkNormalizedRemote, gitRemoteOf } from '../contacts/git-remote.ts';
 import { messageOf, refused } from '../errors.ts';
 import { integer, object, oneOf, text } from '../agents/validation.ts';
 import type { PlacedWorktree } from '../worktree.ts';
-import { applyArgs, changedNames, patchState, rawMismatch, RAW_CREATE, removeCreated, intentPatch, type ImportedPatch, type PatchApply } from './move-workspace-state.ts';
+import {
+  absentIntents, applyArgs, changedNames, copyCreated, intentPatch, patchRows, patchState, rawMismatch, RAW_CREATE, writtenState,
+  type ImportedPatch, type PatchApply,
+} from './move-workspace-state.ts';
 
 // Keep the total below the group receiver's per-minute request allowance
 // even if the request crosses the relay. Each chunk is sealed separately.
@@ -266,46 +269,77 @@ export async function placeMoveWorkspace(
     }, workspace.head);
     const checkout = gitFor(core, threadId, placed.path);
     const patchGit = (args: string[]) => core.worktrees.git(threadId, placed.path, args, GIT_TIMEOUT, undefined, undefined, process.env);
-    if (workspace.sizes[1]) await checkout(['update-index', '--refresh']);
-    const steps: { path: string; staged: PatchApply }[] = [];
-    if (workspace.sizes[1]) steps.push({ path: paths[1]!, staged: true });
-    if (workspace.sizes[2]) {
-      steps.push({ path: paths[2]!, staged: false });
-      // Its new files were intent-to-add entries: they get that entry back.
-      const intent = intentPatch(await readFile(paths[2]!));
-      if (intent.length) {
-        await writeFile(join(directory, 'intent.patch'), intent);
-        steps.push({ path: join(directory, 'intent.patch'), staged: 'intent' });
-      }
-    }
-    if (workspace.sizes[3]) {
-      await git(['hash-object', '-t', 'tree', '-w', '--stdin'], undefined, '');
-      steps.push({ path: paths[3]!, staged: 'raw' });
-    }
-    for (const { path, staged } of steps) {
+    const importPatch = async (path: string, staged: PatchApply, absent: { name: string; mode: string }[] = []) => {
       assertActive();
-      const args = [...(staged === 'raw' ? RAW_CREATE : []), ...applyArgs(staged)];
+      const args = applyArgs(staged);
       const names = await changedNames(path, patchGit);
       const before = await patchState(placed.path, names, patchGit);
       await checkout([...args, '--check', '--', path]);
-      // The blobs of the patch itself, read without the destination's attributes.
-      const blobs = join(directory, 'untracked.index');
-      if (staged === 'raw') await checkout(['apply', '--cached', '--', path], blobs);
+      // Untracked files are written in a scratch repository, checked against the blobs of the
+      // patch itself, then created here: an import never replaces or removes a local file.
+      const tree = join(directory, 'untracked');
+      if (staged === 'raw') {
+        await mkdir(tree);
+        const scratchGit = gitFor(core, threadId, tree);
+        await scratchGit(['init', '-q']);
+        await scratchGit(['hash-object', '-t', 'tree', '-w', '--stdin'], undefined, '');
+        const result = await core.worktrees.git(threadId, tree, [...RAW_CREATE, ...args, '--', path], GIT_TIMEOUT, undefined, undefined, { ...process.env, GIT_ATTR_NOSYSTEM: '1' });
+        if (result.code !== 0) throw refused(`git apply failed: ${result.stderr.trim() || `exit ${result.code}`}`);
+        const blobs = join(directory, 'untracked.index');
+        await checkout(['apply', '--cached', '--', path], blobs);
+        const changed = await rawMismatch(tree, await checkout(['ls-files', '--stage', '-z'], blobs));
+        if (changed) throw refused(`Git on this machine would change the bytes of the untracked file ${changed}. Update Git to 2.43 or later, or remove its line-ending attributes, before trying again.`);
+      }
       assertActive();
       const patch = { path, staged, names, before };
       recordPatch(patch);
-      if (staged === 'intent') {
+      let written: Map<string, string> | undefined;
+      if (staged === 'raw') written = await copyCreated(tree, placed.path, names);
+      else if (staged === 'intent') {
         const list = join(directory, 'intent.paths');
-        await writeFile(list, names.join('\0'));
-        await checkout(['--literal-pathspecs', 'add', '--force', '--intent-to-add', `--pathspec-from-file=${list}`, '--pathspec-file-nul']);
+        const absentNames = new Set(absent.map(entry => entry.name));
+        const present = names.filter(name => !absentNames.has(name));
+        const add = ['--literal-pathspecs', 'add', '--force', '--intent-to-add', `--pathspec-from-file=${list}`, '--pathspec-file-nul'];
+        if (present.length) {
+          await writeFile(list, present.join('\0'));
+          await checkout(add);
+        }
+        if (absent.length) {
+          // `git add -N` needs a file: an empty one in a scratch work tree gives the entry its mode.
+          const intentTree = join(directory, 'intent');
+          for (const { name, mode } of absent) {
+            const file = join(intentTree, name);
+            await mkdir(dirname(file), { recursive: true });
+            if (mode === '120000') await symlink('intent', file);
+            else await writeFile(file, '', { mode: mode === '100755' ? 0o755 : 0o644 });
+          }
+          await writeFile(list, absent.map(entry => entry.name).join('\0'));
+          await checkout([add[0]!, `--work-tree=${intentTree}`, ...add.slice(1)]);
+        }
       } else await checkout([...args, '--', path]);
-      recordPatch({ ...patch, after: await patchState(placed.path, names, patchGit) });
-      const changed = staged === 'raw' && await rawMismatch(placed.path, await checkout(['ls-files', '--stage', '-z'], blobs));
-      if (changed) {
-        await removeCreated(placed.path, names);
-        throw refused(`Git on this machine would change the bytes of the untracked file ${changed}. Update Git to 2.43 or later, or remove its line-ending attributes, before trying again.`);
+      const after = await patchState(placed.path, names, patchGit);
+      // A local write since the copy leaves the import without a known final state: rollback keeps it.
+      if (written && after !== writtenState(names, written)) throw refused('A file of the moved checkout changed while it was imported');
+      recordPatch({ ...patch, after });
+    };
+    if (workspace.sizes[1]) {
+      await checkout(['update-index', '--refresh']);
+      await importPatch(paths[1]!, true);
+    }
+    if (workspace.sizes[2]) {
+      const indexed = new Set((await checkout(['ls-files', '-z'])).split('\0'));
+      const split = absentIntents(await readFile(paths[2]!), await patchRows(paths[2]!, patchGit), indexed);
+      const files = join(directory, 'unstaged.files.patch');
+      await writeFile(files, split.files);
+      if (split.files.length) await importPatch(files, false);
+      // Its new files were intent-to-add entries: they get that entry back.
+      const intent = Buffer.concat([intentPatch(split.files), split.intent]);
+      if (intent.length) {
+        await writeFile(join(directory, 'intent.patch'), intent);
+        await importPatch(join(directory, 'intent.patch'), 'intent', split.absent);
       }
     }
+    if (workspace.sizes[3]) await importPatch(paths[3]!, 'raw');
     const cwd = await realpath(resolve(placed.path, workspace.subdirectory));
     const within = relative(await realpath(placed.path), cwd);
     if (isAbsolute(within) || within === '..' || within.startsWith(`..${sep}`) || !(await stat(cwd)).isDirectory()) throw refused('The original working directory is outside the moved checkout');

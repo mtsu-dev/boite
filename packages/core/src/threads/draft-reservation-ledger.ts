@@ -81,11 +81,13 @@ export class DraftReservationLedger {
   async #undoImport(ownership: DraftOwnership, cwd: string, git: CheckoutGit): Promise<void> {
     const patches = ownership.imported!.patches;
     for (const { path, staged, names, before, after } of [...patches].reverse()) {
-      const state = await patchState(cwd, names, git);
+      // An import recorded by an earlier build hashed its state without intent-to-add flags.
+      const legacy = !before.startsWith('v2:');
+      const state = await patchState(cwd, names, git, legacy);
       if (state !== before) {
         if (state !== after) throw new Error(`the files changed after import: ${names.join(', ')}`);
         const result = await git([...applyArgs(staged), '--reverse', '--', path]);
-        if (result.code !== 0 || await patchState(cwd, names, git) !== before) {
+        if (result.code !== 0 || await patchState(cwd, names, git, legacy) !== before) {
           throw new Error(result.stderr.trim() || `could not restore the original state of ${names.join(', ')}`);
         }
       }

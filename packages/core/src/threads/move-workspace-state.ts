@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, readFile, readlink, realpath, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstat, mkdir, open, readFile, readlink, realpath, symlink } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { CheckoutGit } from '../checkout-recovery.ts';
 import { refused } from '../errors.ts';
 
@@ -19,11 +19,11 @@ export interface ImportedPatch {
   after?: string;
 }
 
-// Untracked files are written without the destination's line-ending or filter attributes.
-// `attr.tree` (Git 2.43+) reads none from the empty tree once that object exists, but Git 2.47
-// crashes when it also reads a worktree file, so only the forward apply, which creates every
-// file, gets it. Older Git, SHA-256 repositories or .git/info/attributes can still convert,
-// which `rawMismatch` reports after the apply.
+// Untracked files are first written in a scratch repository, without the destination's
+// line-ending or filter attributes. `attr.tree` (Git 2.43+) reads none from the empty tree once
+// that object exists, but Git 2.47 crashes when it also reads a worktree file, so only the forward
+// apply, which creates every file, gets it. Older Git can still convert from a transferred
+// .gitattributes, which `rawMismatch` reports before anything reaches the checkout.
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 export const RAW_CREATE = ['-c', `attr.tree=${EMPTY_TREE}`];
 const RAW = ['-c', 'core.autocrlf=false', '-c', 'core.attributesFile='];
@@ -57,6 +57,30 @@ export function intentPatch(patch: Buffer): Buffer {
 
 const EMPTY_BLOB_SHA1 = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
 const EMPTY_BLOB_SHA256 = '473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813';
+const EMPTY_TREE_SHA256 = '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321';
+
+/**
+ * Split an unstaged patch whose sections `rows` names, in order. A deletion of an empty file the
+ * index lacks was an intent-to-add entry whose file is gone: it leaves the file patch and returns
+ * as an index-only section of `intentPatch`.
+ */
+export function absentIntents(patch: Buffer, rows: string[], indexed: Set<string>): { files: Buffer; absent: { name: string; mode: string }[]; intent: Buffer } {
+  const sections = patch.toString('latin1').split(/^(?=diff --git )/m).filter(Boolean);
+  if (sections.length !== rows.length || !sections.every(section => section.startsWith('diff --git '))) throw refused('Cannot read the sections of a move patch');
+  const files: string[] = [];
+  const absent: { name: string; mode: string }[] = [];
+  const intent: string[] = [];
+  for (const [index, section] of sections.entries()) {
+    const [header = '', mode = '', blob = ''] = section.split('\n', 3);
+    const deleted = /^deleted file mode (\d{6})$/.exec(mode)?.[1];
+    const id = /^index ([a-f0-9]{40}|[a-f0-9]{64})\.\.0+$/.exec(blob)?.[1];
+    if (deleted && (id === EMPTY_BLOB_SHA1 || id === EMPTY_BLOB_SHA256) && !indexed.has(rows[index]!)) {
+      absent.push({ name: rows[index]!, mode: deleted });
+      intent.push(`${header}\nnew file mode ${deleted}\nindex ${'0'.repeat(id.length)}..${id}\n`);
+    } else files.push(section);
+  }
+  return { files: Buffer.from(files.join(''), 'latin1'), absent, intent: Buffer.from(intent.join(''), 'latin1') };
+}
 
 async function inside(root: string, name: string): Promise<string> {
   const path = resolve(root, name);
@@ -83,20 +107,42 @@ export async function rawMismatch(checkout: string, staged: string): Promise<str
 }
 
 /**
- * Remove the files a patch just created. A reverse apply would read them back through the
- * same attributes that changed them, and the rollback finds the state before the patch.
+ * Create each file `from` holds under `checkout`, never over an existing path or through a link,
+ * and return the state `patchState` reads from each while it keeps these bytes.
  */
-export async function removeCreated(checkout: string, names: string[]): Promise<void> {
+export async function copyCreated(from: string, checkout: string, names: string[]): Promise<Map<string, string>> {
   const root = await realpath(checkout);
+  const states = new Map<string, string>();
   for (const name of names) {
-    const path = await inside(root, name).catch(error => { if (!missing(error)) throw error; return null; });
-    if (path) await rm(path, { force: true });
+    const parts = name.split('/');
+    let path = root;
+    for (const part of parts.slice(0, -1)) {
+      path = join(path, part);
+      await mkdir(path).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; });
+      if (!(await lstat(path)).isDirectory()) throw refused(`Move patch path leaves its checkout: ${name}`);
+    }
+    path = await inside(root, name);
+    const source = join(from, name);
+    const info = await lstat(source);
+    const hash = createHash('sha256');
+    if (info.isSymbolicLink()) {
+      const target = await readlink(source, { encoding: 'buffer' });
+      await symlink(target, path);
+      states.set(name, `link:${hash.update(target).digest('hex')}`);
+      continue;
+    }
+    const bytes = await readFile(source);
+    const file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), info.mode & 0o777);
+    try {
+      await file.writeFile(bytes);
+      states.set(name, `file:${(await file.stat({ bigint: true })).mode}:${hash.update(bytes).digest('hex')}`);
+    } finally { await file.close(); }
   }
+  return states;
 }
 
-export async function changedNames(path: string, git: CheckoutGit): Promise<string[]> {
-  const patch = await readFile(path, 'utf8');
-  if (/^(?:rename|copy) (?:from|to) /m.test(patch)) throw refused('A move patch must describe renames as a deletion and an addition');
+/** Every section's path of a patch, in order. */
+export async function patchRows(path: string, git: CheckoutGit): Promise<string[]> {
   const result = await git(['apply', '--numstat', '-z', '--', path]);
   if (result.code !== 0) throw refused(`Cannot read move patch paths: ${result.stderr.trim()}`);
   const names = result.stdout.split('\0').filter(Boolean).map(row => /^\S+\t\S+\t([\s\S]+)$/.exec(row)?.[1]);
@@ -104,7 +150,13 @@ export async function changedNames(path: string, git: CheckoutGit): Promise<stri
     && !name.includes('\ufffd') && name.split('/').every(part => part && part !== '.' && part !== '..' && !/[\\:]/.test(part)))) {
     throw refused('A move patch must name files inside the checkout');
   }
-  return [...new Set(names)].sort();
+  return names;
+}
+
+export async function changedNames(path: string, git: CheckoutGit): Promise<string[]> {
+  const patch = await readFile(path, 'utf8');
+  if (/^(?:rename|copy) (?:from|to) /m.test(patch)) throw refused('A move patch must describe renames as a deletion and an addition');
+  return [...new Set(await patchRows(path, git))].sort();
 }
 
 function missing(error: unknown): boolean {
@@ -140,16 +192,51 @@ async function fileState(root: string, name: string): Promise<string | null> {
   } finally { await file.close(); }
 }
 
-/** Match both the exact working bytes and staging entries of this patch's paths. */
-export async function patchState(checkout: string, names: string[], git: CheckoutGit): Promise<string> {
+/**
+ * Match both the exact working bytes and staging entries of this patch's paths, including which
+ * entries are intent-to-add. `legacy` reads a hash recorded before that, which has no `v2:` prefix.
+ */
+export async function patchState(checkout: string, names: string[], git: CheckoutGit, legacy = false): Promise<string> {
   const directory = await realpath(checkout);
-  const hash = createHash('sha256');
   // Keep the command line bounded on Windows, even for patches with many names.
   const index = await git(['ls-files', '--stage', '-z']);
   if (index.code !== 0) throw refused(`Cannot read move checkout index: ${index.stderr.trim()}`);
   const included = new Set(names);
   const staged = index.stdout.split('\0').filter(entry => included.has(entry.slice(entry.indexOf('\t') + 1)));
-  hash.update(JSON.stringify(staged));
+  const hash = indexHash(staged, legacy ? undefined : await intentEntries(git, staged));
   for (const name of names) hash.update(JSON.stringify([name, await fileState(directory, name)]));
-  return hash.digest('hex');
+  return `${legacy ? '' : 'v2:'}${hash.digest('hex')}`;
+}
+
+/** Expected state for newly copied untracked files with no entries in the index. */
+export function writtenState(names: string[], written: Map<string, string>): string {
+  const hash = indexHash([], []);
+  for (const name of names) hash.update(JSON.stringify([name, written.get(name) ?? null]));
+  return `v2:${hash.digest('hex')}`;
+}
+
+function indexHash(staged: string[], intent: string[] | undefined) {
+  const hash = createHash('sha256').update(JSON.stringify(staged));
+  return intent === undefined ? hash : hash.update(JSON.stringify(intent));
+}
+
+/** The intent-to-add entries among `ls-files --stage -z` entries: empty blobs a cached diff leaves out. */
+async function intentEntries(git: CheckoutGit, staged: string[]): Promise<string[]> {
+  const empty = staged.map(entry => /^\d{6} ([a-f0-9]+) 0\t([\s\S]+)$/.exec(entry))
+    .filter(match => match?.[1] === EMPTY_BLOB_SHA1 || match?.[1] === EMPTY_BLOB_SHA256).map(match => match![2]!);
+  if (!empty.length) return [];
+  const tree = staged[0]!.split(' ')[1]!.length === 40 ? EMPTY_TREE : EMPTY_TREE_SHA256;
+  const real = new Set<string>();
+  // Batches keep each command line short on Windows.
+  for (let start = 0; start < empty.length;) {
+    const batch: string[] = [];
+    for (let length = 0; start < empty.length && (!batch.length || length + empty[start]!.length < 16_000); start++) {
+      length += empty[start]!.length + 1;
+      batch.push(empty[start]!);
+    }
+    const listed = await git(['--literal-pathspecs', 'diff', '--cached', '--name-only', '-z', '--no-color', '--no-renames', '--ita-invisible-in-index', tree, '--', ...batch]);
+    if (listed.code !== 0) throw refused(`Cannot read move checkout index: ${listed.stderr.trim()}`);
+    for (const name of listed.stdout.split('\0')) real.add(name);
+  }
+  return empty.filter(name => !real.has(name));
 }

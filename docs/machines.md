@@ -96,12 +96,12 @@ A move requested during a turn waits for it to finish. Sending a message or
 archiving the conversation in the meantime cancels the request. Send or clear
 any queued messages before moving. If the destination stops answering while
 it confirms the move, the original conversation stays locked and the move
-resumes once that machine reconnects. If the destination's prepared checkout
-has disappeared or switched branches or commits, the conversation stays on
-the original machine. After a successful move, the source stays read-only
-and **Open thread** opens the destination, even from the archive. You can
-still pin, archive or delete the source. An agent can propose a move in chat.
-You choose the machine.
+resumes once that machine reconnects. If the prepared folder disappears or
+the destination's branch, commit or transferred changes differ, the
+conversation stays on the original machine. After a successful move, the
+source stays read-only and **Open thread** opens the destination, even from
+the archive. You can still pin, archive or delete the source. An agent can
+propose a move in chat. You choose the machine.
 
 ## When a machine is off
 

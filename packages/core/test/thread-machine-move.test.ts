@@ -2,10 +2,12 @@ import { afterEach, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { deviceAdmitInput } from '@boite/contracts';
 import { connect } from '../src/client.ts';
-import { DraftReservationLedger, type DraftOwnership } from '../src/threads/draft-reservation-ledger.ts';
+import { DRAFT_CLEANUP_TIMEOUT_MS, DraftReservationLedger, type DraftOwnership } from '../src/threads/draft-reservation-ledger.ts';
+import { patchState } from '../src/threads/move-workspace-state.ts';
+import { WAKE_TIMING } from '../src/threads/scheduled-wakes.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -82,9 +84,12 @@ test('a group thread carries its commits, staged and unstaged files, and recent 
   for (const [name, bytes] of Object.entries(raw)) writeFileSync(join(thread.cwd, name), bytes);
   writeFileSync(join(thread.cwd, 'planned.txt'), 'Planned work.\n');
   writeFileSync(join(thread.cwd, 'empty-plan.txt'), '');
-  git(thread.cwd, 'add', '--intent-to-add', 'planned.txt', 'empty-plan.txt');
+  writeFileSync(join(thread.cwd, 'dropped.txt'), 'Dropped plan.\n');
+  git(thread.cwd, 'add', '--intent-to-add', 'planned.txt', 'empty-plan.txt', 'dropped.txt');
+  rmSync(join(thread.cwd, 'dropped.txt'));
   const exact = (cwd: string) => {
-    expect(git(cwd, 'status', '--short', '--', 'planned.txt', 'empty-plan.txt')).toBe(' A empty-plan.txt\n A planned.txt\n');
+    expect(git(cwd, 'status', '--short', '--no-renames', '--', 'planned.txt', 'empty-plan.txt', 'dropped.txt')).toBe(' D dropped.txt\n A empty-plan.txt\n A planned.txt\n');
+    expect(existsSync(join(cwd, 'dropped.txt'))).toBe(false);
     expect(readFileSync(join(cwd, 'planned.txt'), 'utf8')).toBe('Planned work.\n');
     for (const [name, bytes] of Object.entries(raw)) expect(readFileSync(join(cwd, name), 'latin1')).toBe(bytes);
   };
@@ -279,9 +284,26 @@ test('a refusal leaves the source usable, and a lost activation reply keeps it l
   expect(await remoteOwner.call('threads.list', { projectId: target.id })).toHaveLength(1);
 });
 
-test.each(['missing directory', 'changed branch', 'changed commit'] as const)(
+test.each(['missing directory', 'changed branch', 'changed commit', 'changed index', 'staged intent-to-add file', 'missing untracked file'] as const)(
   'activation refuses a prepared checkout with a %s and leaves the source usable', async change => {
-    const { source, destination, owner, thread, target, move } = await repositories();
+    const { source, destination, owner, here, project, account, thread: initial, target, coreId } = await repositories();
+    let thread = initial;
+    if (change === 'changed index') {
+      const cwd = join(here, 'notes');
+      mkdirSync(cwd);
+      writeFileSync(join(cwd, 'readme.txt'), 'Notes.\n');
+      git(here, 'add', 'notes');
+      git(here, 'commit', '-qm', 'Add the notes folder');
+      thread = await owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, cwd });
+      writeFileSync(join(here, 'guide.txt'), 'Staged guide.\n');
+      git(here, 'add', 'guide.txt');
+    }
+    if (change === 'staged intent-to-add file') {
+      writeFileSync(join(thread.cwd, 'empty-guide.txt'), '');
+      git(thread.cwd, 'add', '--intent-to-add', 'empty-guide.txt');
+    }
+    if (change === 'missing untracked file') writeFileSync(join(thread.cwd, 'new-guide.txt'), 'New guide.\n');
+    const move = { threadId: thread.id, coreId, projectId: target.id };
     const request = source.core.coordination.request.bind(source.core.coordination);
     let replay: (() => Promise<unknown>) | undefined;
     let preparedPath = '';
@@ -291,6 +313,9 @@ test.each(['missing directory', 'changed branch', 'changed commit'] as const)(
         if (change === 'missing directory') rmSync(preparedPath, { recursive: true });
         if (change === 'changed branch') git(preparedPath, 'switch', '-qc', 'local-save');
         if (change === 'changed commit') git(preparedPath, 'commit', '--allow-empty', '-qm', 'Destination edit');
+        if (change === 'changed index') git(preparedPath, 'reset', '--quiet', 'HEAD', '--', 'guide.txt');
+        if (change === 'staged intent-to-add file') git(preparedPath, 'add', 'empty-guide.txt');
+        if (change === 'missing untracked file') rmSync(join(preparedPath, 'new-guide.txt'));
         replay = () => request(peer, operation, payload);
         const reply = await replay();
         expect(reply).toMatchObject({ refused: expect.stringMatching(/destination checkout changed/i) });
@@ -304,7 +329,8 @@ test.each(['missing directory', 'changed branch', 'changed commit'] as const)(
     expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
     const continued = await owner.call('turns.start', { threadId: thread.id, prompt: 'Continue on the source.' });
     await waitFor(() => source.core.journal.getTurn(continued.id)?.status === 'done');
-    if (change !== 'missing directory') expect(existsSync(preparedPath)).toBe(true);
+    if (change === 'changed branch' || change === 'changed commit' || change === 'changed index') expect(existsSync(preparedPath)).toBe(true);
+    if (change === 'staged intent-to-add file') expect(git(preparedPath, 'status', '--short', '--', 'empty-guide.txt')).toBe('A  empty-guide.txt\n');
   },
 );
 
@@ -374,23 +400,31 @@ test('discarding an imported worktree removes the transferred changes and preser
   git(thread.cwd, 'add', 'guide.txt');
   writeFileSync(join(thread.cwd, 'guide.txt'), 'Unstaged guide.\n');
   writeFileSync(join(thread.cwd, 'untracked.txt'), 'Untracked guide.\n');
+  writeFileSync(join(thread.cwd, 'dropped.txt'), 'Dropped plan.\n');
+  git(thread.cwd, 'add', '--intent-to-add', 'dropped.txt');
+  rmSync(join(thread.cwd, 'dropped.txt'));
   const request = source.core.coordination.request.bind(source.core.coordination);
   const worktree = () => git(there, 'worktree', 'list', '--porcelain').split('\n')
     .find(line => line.startsWith('worktree ') && line.slice(9) !== there)?.slice(9);
   let keepFile = false;
   let preparedPath: string | undefined;
+  let preparedStatus = '';
   source.core.coordination.request = async (peer, operation, payload) => {
     if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
       preparedPath = worktree();
       if (!preparedPath) throw Error('transfer did not prepare a checkout');
+      preparedStatus = git(preparedPath, 'status', '--short');
       if (keepFile) writeFileSync(join(preparedPath, 'destination.txt'), 'Keep the destination file.\n');
       await remoteOwner.call('settings.set', { groupThreads: false });
     }
     return request(peer, operation, payload);
   };
-  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
-  await waitFor(() => worktree() === undefined);
-  expect(existsSync(preparedPath!)).toBe(false);
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed', reason: expect.stringMatching(/groupThreads is off/) } });
+  expect(preparedStatus).toBe(git(thread.cwd, 'status', '--short'));
+  expect(preparedPath).toBeDefined();
+  const ledger = new DraftReservationLedger(destination.core);
+  await waitFor(() => !existsSync(preparedPath!) && ledger.list().length === 0, DRAFT_CLEANUP_TIMEOUT_MS);
+  expect(worktree()).toBeUndefined();
   expect(readFileSync(join(thread.cwd, 'guide.txt'), 'utf8')).toBe('Unstaged guide.\n');
 
   keepFile = true;
@@ -399,6 +433,47 @@ test('discarding an imported worktree removes the transferred changes and preser
   await waitFor(() => !!preparedPath && existsSync(join(preparedPath, 'destination.txt')) && !existsSync(join(preparedPath, 'untracked.txt')));
   expect(readFileSync(join(preparedPath!, 'destination.txt'), 'utf8')).toBe('Keep the destination file.\n');
   expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
+});
+
+test.each(['write', 'stage'] as const)('a destination %s of a just-imported untracked file survives the failed move', async change => {
+  const { destination, owner, move, thread } = await repositories();
+  writeFileSync(join(thread.cwd, 'new-guide.txt'), 'New guide.\n');
+  const ledger = new DraftReservationLedger(destination.core);
+  const run = destination.core.worktrees.git.bind(destination.core.worktrees);
+  let written = '';
+  destination.core.worktrees.git = async (...args) => {
+    const prepared = ledger.list()[0]?.path;
+    // The local edit arrives as soon as the import has created the file.
+    if (!written && prepared && existsSync(join(prepared, 'new-guide.txt'))) {
+      written = join(prepared, 'new-guide.txt');
+      if (change === 'write') writeFileSync(written, 'Local destination edit.\n');
+      else git(prepared, 'add', 'new-guide.txt');
+    }
+    return run(...args);
+  };
+
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+  expect(written).not.toBe('');
+  await ledger.recover();
+  expect(readFileSync(written, 'utf8')).toBe(change === 'write' ? 'Local destination edit.\n' : 'New guide.\n');
+  if (change === 'stage') expect(git(dirname(written), 'status', '--short', '--', 'new-guide.txt')).toBe('A  new-guide.txt\n');
+});
+
+test('move recovery still reads a checkout state recorded before intent-to-add flags', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'boite-move-state-'));
+  directories.push(cwd);
+  git(cwd, 'init', '-q');
+  git(cwd, 'commit', '-q', '--allow-empty', '-m', 'Start');
+  const checkoutGit = async (args: string[]) => {
+    const result = Bun.spawnSync(['git', ...args], { cwd });
+    return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+  };
+  writeFileSync(join(cwd, 'plan.txt'), '');
+  git(cwd, 'add', '--intent-to-add', 'plan.txt');
+  const prior = await patchState(cwd, ['plan.txt'], checkoutGit, true);
+  git(cwd, 'add', 'plan.txt');
+  expect(await patchState(cwd, ['plan.txt'], checkoutGit, true)).toBe(prior);
+  expect(prior).toMatch(/^[a-f0-9]{64}$/);
 });
 
 test('interrupted rollback never reverses the same import twice', async () => {
@@ -564,6 +639,35 @@ test('a successful move cancels a source wake that was scheduled by the agent', 
   expect(source.core.wakes.of(thread.id)?.turnId).toBe(turn.id);
   expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'moved' }, wake: null });
   expect(source.core.wakes.of(thread.id)).toBeNull();
+});
+
+test('a wake due during activation resumes on the source after a signed refusal', async () => {
+  const { source, destination, owner, thread, move } = await folders();
+  const turn = await owner.call('turns.start', { threadId: thread.id, prompt: 'Check the guide.' });
+  await waitFor(() => source.core.journal.getTurn(turn.id)?.status === 'done');
+  const message = source.core.journal.listMessages(thread.id).find(row => row.role === 'assistant')!;
+  const request = source.core.coordination.request.bind(source.core.coordination);
+  const graceMs = WAKE_TIMING.graceMs;
+  WAKE_TIMING.graceMs = 0;
+  try {
+    source.core.coordination.request = async (peer, operation, payload, options) => {
+      if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
+        source.core.bus.emit('message.part', {
+          threadId: thread.id, messageId: message.id, partIndex: 0,
+          part: { type: 'tool', toolId: 'schedule-guide', name: 'ScheduleWakeup', status: 'done', finishedAt: Date.now() - 1_000,
+            input: { prompt: 'Check the guide again.' }, output: 'Next wakeup scheduled for 13:55:00 (in 0s).' },
+        });
+        await Bun.sleep(50);
+        expect(source.core.journal.listTurns(thread.id)).toHaveLength(1);
+        destination.core.settings.set({ groupThreads: false });
+      }
+      return request(peer, operation, payload, options);
+    };
+    expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+    const finished = () => source.core.journal.listTurns(thread.id).some(row => row.id !== turn.id && row.status === 'done');
+    await waitFor(finished, 1_500).catch(() => { throw Error('the due wake did not resume after the move was refused'); });
+    expect(source.core.wakes.of(thread.id)).toBeNull();
+  } finally { WAKE_TIMING.graceMs = graceMs; }
 });
 
 test('a move refuses while a message waits in the queue and leaves the queue to run here', async () => {
