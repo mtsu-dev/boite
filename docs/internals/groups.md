@@ -683,7 +683,9 @@ where it is. A link the owner refuses falls back on the stored core only when
 that is the core the start read, or a key no vetting holds back. A key saved
 without its group, reached through a member, is vetted against the roster of
 that member, and a mark of the member itself at that admission holds it back too.
-A pairing made by hand at start counts the machine as paired by hand.
+A window counts itself under the key its boot attached, though another window
+stores another at that address during the hello, and a pairing made by hand at
+start counts the machine as paired by hand.
 A window that opens on an earlier key than the one saved at its address keeps
 the later key in the list and counts its own connection under the earlier
 admission. A key saved with no admission, as the core a window opens on kept it

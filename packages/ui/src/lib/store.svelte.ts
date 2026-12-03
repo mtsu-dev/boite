@@ -260,6 +260,7 @@ export class Store {
   set principal(value) { this.#ctx.connection.principal = value; }
   get endpointUrl() { return this.#ctx.connection.endpointUrl; }
   set endpointUrl(value) { this.#ctx.connection.endpointUrl = value; }
+  get attached() { return this.#ctx.connection.attached; }
   get paired() { return this.#ctx.connection.paired; }
   get pairingRequired() { return this.#ctx.connection.pairingRequired; }
   set paired(value) { this.#ctx.connection.paired = value; }

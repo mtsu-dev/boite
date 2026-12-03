@@ -582,6 +582,28 @@ test('a key refused at start leaves the one another window selected at that addr
   expect(opened).toEqual(['two']);
 });
 
+test('a window counts itself under the key its boot attached, though another window stores a later one at that address during the hello', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  const first = { url: 'http://10.0.0.8:1', token: 'one', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 };
+  upsertEnvironment({ ...first, label: 'PC' });
+  endpoints.storeEndpoint(first);
+  vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
+  let attached = null as endpoints.Endpoint | null;
+  vi.spyOn(a, 'attached', 'get').mockImplementation(() => attached);
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    attached = endpoints.readStoredEndpoint();
+    a.endpointUrl = attached?.url ?? null;
+    // While its hello on key one is out, another window saves and selects admission 2's key there.
+    upsertEnvironment({ ...first, token: 'two', epoch: 2, label: 'PC' });
+    endpoints.storeEndpoint({ ...first, token: 'two', epoch: 2 });
+  });
+  vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect([attached?.token, w.machines[0]?.epoch]).toEqual(['one', 1]);
+});
+
 test('a window that pairs by hand at start with the group machine it was stored on counts that machine as paired by hand', async () => {
   const { w, a } = await setup();
   a.localCore = false;
@@ -589,6 +611,7 @@ test('a window that pairs by hand at start with the group machine it was stored 
   endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'group', paired: true, coreId: 'c', groupId: 'grp', epoch: 1 });
   vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
   // The start follows a link with a grant for that address, which the owner accepts.
+  vi.spyOn(a, 'attached', 'get').mockReturnValue({ url: 'http://10.0.0.8:1', token: '', grant: 'g' });
   vi.spyOn(a, 'boot').mockImplementation(async () => {
     endpoints.rememberSession({ url: 'http://10.0.0.8:1', token: '', grant: 'g' }, 'by-hand');
     endpoints.storeEndpoint({ url: 'http://10.0.0.8:1', token: 'by-hand', paired: true });

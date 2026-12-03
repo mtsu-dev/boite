@@ -265,8 +265,8 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   // A thread the owner picked on another machine's copy meanwhile keeps the window there.
   if (!workspace.previews.some((m) => m.store === workspace.active)) workspace.active = store;
   // Read after the boot: a pairing link it opened on has just made this machine one paired by hand.
-  // The key it opened on, read after the boot too: a pairing made by hand there replaced the group's.
-  const opened = readStoredEndpoint();
+  // The key its boot attached, a pairing made by hand there included: not what another window stored meanwhile.
+  const opened = store.attached;
   workspace.machines = [primaryMachine(workspace, opened?.url === store.endpointUrl ? opened : selected, readEnvironments(), saved)];
   // Ends the wait at once when the machine answered, or when no other could be shown.
   lifecycle.standIn();
