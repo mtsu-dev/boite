@@ -1601,6 +1601,8 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(links.states).toEqual({ b: 'connecting' });
     localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
     await links.reconcile();
+    // Shown as nothing at once, not as connecting until its probes give up.
+    expect(links.states).toEqual({});
     await vi.advanceTimersByTimeAsync(3000);
     // The probes under way ran out, spending nothing, and the machine is not shown as one out of reach.
     expect(started()).toEqual(['direct', 'relay']);
@@ -1694,6 +1696,21 @@ describe('a member whose own addresses are slow to answer', () => {
     await settle();
     expect(stub.remove).not.toHaveBeenCalled();
     expect(stub.machines).toContain(carried);
+  });
+
+  it('lets go of a key a member carried for an admission dropped at an address only that member lists, whichever roster comes first', async () => {
+    // Another window held the machine at its name and heard the group drop this admission there.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ 'http://b.tail:1': { at: Date.now(), epoch: 1 } }));
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    // a comes first and lists the machine without that name; c, which carries it, with it. A member never dials a name, so both
+    // agree on where it would carry the key, and a's roster names no address that was marked.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', ['http://100.64.0.9:1'], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', ['http://b.tail:1', 'http://100.64.0.9:1'], 1), core('c', ['http://10.0.0.7:1'])]) });
+    const carried = machine(through, { group: group('b', members) }, { coreId: 'b' });
+    const { workspace: ws, removed } = workspace([a, c, carried]);
+    await new GroupLinks(ws, { reach: async () => null, secure: () => false }).reconcile();
+    await settle();
+    expect(removed).toEqual([through]);
   });
 
   it('asks no ticket of a member whose roster still lists the admission dropped at its own address, whichever roster comes first', () => race(async () => {

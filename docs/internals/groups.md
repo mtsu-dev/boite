@@ -666,18 +666,23 @@ left behind never passes for a pairing made by hand, and a link to that address
 asks as for a core nobody knows. No ticket is asked for it on the word of a
 member that still lists the admission that was dropped, and such a member
 carries the client to it no more, since a carrier picks the address it dials. A
-mark at one of the machine's addresses also lets go of an entry kept for that
-admission through a member, while one a later admission let in stays: at start
-before its key is sent when that key is held back over plain HTTP, otherwise at
-the first pass once the window has a roster. A key saved with no admission, as
-the core a window opens on kept it before admissions were saved there, is held
-back by any mark. Letting go of an entry of one admission leaves the key another
-window saved at that route for a later one. An entry made through a member
+mark at one of the machine's addresses, as any hand-paired machine of the group
+lists them, also lets go of an entry kept for that admission through a member,
+while one a later admission let in stays: at start before its key is sent when
+that key is held back over plain HTTP, otherwise at the first pass once the
+window has a roster. At start the core a window opens on is vetted with the key
+it opens with, even when another window saved a later admission's key at that
+address. A key saved with no admission, as the core a window opens on kept it
+before admissions were saved there, is held back by any mark. Letting go of an
+entry of one admission leaves the key another window saved at that route for a
+later one; letting go of one whose admission is unknown leaves a key saved for
+any admission, unless the group dropped that one. An entry made through a member
 keeps the admission that member lists, a machine the group brings again at an
-address it still holds is held under the new admission, and a ticket asked
+address it still holds is held under the new admission from the moment its
+ticket is sent, back under the old one if it does not get in, and a ticket asked
 under an admission that member no longer lists when it comes back is not sent.
-With no route left, even while its probes still run, the machine shows nothing,
-as a dropped one does. It ends when a new key
+With no route left, the machine shows nothing at once, even while its probes
+still run, as a dropped one does. It ends when a new key
 is issued for the address: a pairing made by hand, a link the owner said yes
 to, or the machine admitted again, which a member lists under a later
 admission. A mark also ends ten minutes after it was made (`DROPPED_HOLD_MS`)

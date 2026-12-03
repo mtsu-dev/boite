@@ -349,22 +349,26 @@ export class GroupLinks {
         // An address the group dropped that machine at is not dialled on the word of a member still listing
         // the admission that was dropped: a later admission, the machine having come back, opens it again, as does that hold.
         const addresses = this.#agreed(core.coreId, group.id, anchors).filter((address) => this.#open(address, core.epoch));
-        // Held through a member, or anywhere else but an address still open, for an admission dropped at one of its
-        // addresses: it goes, its key was for that admission. One a later admission let in stays.
+        // Held through a member, or anywhere else but an address still open, for an admission dropped at one of the addresses
+        // any roster of the group lists it at: it goes, its key was for that admission. One a later admission let in stays.
+        const listing = anchors.filter((machine) => machine.store.group?.id === group.id);
+        const views = listing.flatMap((machine) => machine.store.group!.cores.filter((listed) => listed.coreId === core.coreId));
         for (const held of [...this.workspace.machines]) {
           if (held.coreId !== core.coreId || held.groupId !== group.id || addresses.includes(held.id)) continue;
-          if (this.#marked(core, held.epoch ?? 0)) await this.#drop(held, false);
+          if (views.some((view) => this.#marked(view, held.epoch ?? 0))) await this.#drop(held, false);
         }
         // A member whose roster lists an admission dropped at one of its addresses carries nothing new: the address it
         // dials may be that very one. A route where an entry still sits stands, its admission having passed the line above.
-        const listing = anchors.filter((machine) => machine.store.group?.id === group.id);
         const relays = this.#relays(core.coreId, group.id, anchors).filter((url) => {
           const carrier = listing.find((machine) => groupRelayUrl(machine.store.endpointUrl ?? '', core.coreId) === url);
           return (carrier !== undefined && !this.#stale(carrier, core.coreId))
             || this.workspace.machines.some((held) => held.id === url && held.coreId === core.coreId);
         });
-        // Nothing left to try for an admission dropped that way: it is let go as a dropped machine is, with nothing shown.
-        if (addresses.length === 0 && relays.length === 0 && listing.some((machine) => this.#stale(machine, core.coreId))) continue;
+        // Nothing left to try for an admission dropped that way: it is let go as a dropped machine is, with nothing shown, its probes still running or not.
+        if (addresses.length === 0 && relays.length === 0 && listing.some((machine) => this.#stale(machine, core.coreId))) {
+          delete this.states[core.coreId];
+          continue;
+        }
         wanted.set(core.coreId, { core, via, addresses, relays });
       }
     }

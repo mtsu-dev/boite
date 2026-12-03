@@ -202,21 +202,23 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   // link names: it waits for the answer, and on a refusal that key is sent nowhere.
   // Both count: a link the owner declines falls back on the stored core.
   const kept = readStoredEndpoint();
-  // The stored core counts as an entry even when the list no longer has one for it: its marks travel with it.
-  const saved = kept?.coreId !== undefined && !readEnvironments().some((e) => e.url === kept.url)
-    ? [...readEnvironments(), {
-      url: kept.url, label: '', token: kept.token, paired: true, coreId: kept.coreId,
+  // The stored core counts as an entry when the list has none for it, or one with another key, another window's for a later
+  // admission say: its marks travel with the key the window opens on, and that is the key vetted for it.
+  const listed = readEnvironments(), entry = listed.find((e) => e.url === kept?.url);
+  const saved = kept?.coreId !== undefined && entry?.token !== kept.token
+    ? [...listed, {
+      url: kept.url, label: entry?.label ?? '', token: kept.token, paired: true, coreId: kept.coreId,
       ...(kept.groupId === undefined ? {} : { groupId: kept.groupId }),
       ...(kept.epoch === undefined ? {} : { epoch: kept.epoch })
     }]
-    : readEnvironments();
+    : listed;
   const stored = kept?.url;
   const gated = [linkedCore(), stored].filter((url): url is string => typeof url === 'string' && saved.some((e) => e.url === url && holdsBack(e)));
   const vetting = vet(workspace, saved).catch(() => [] as StoredEnvironment[]);
   if (gated.length > 0) {
     const cleared = await vetting;
     if (!lifecycle.current()) return;
-    if (stored !== undefined && gated.includes(stored) && !cleared.some((e) => e.url === stored)) openElsewhere();
+    if (stored !== undefined && gated.includes(stored) && !cleared.some((e) => e.url === stored && e.token === kept?.token)) openElsewhere();
   }
   const selected = readStoredEndpoint();
   // The other machines it connects next are drawn from this device's copies meanwhile. A key held back is not
@@ -275,7 +277,7 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
     ...others.filter((e) => !holdsBack(e)).map((e) => workspace.add(e, e.label).then(shown)),
     // A key held back is sent once the machines paired by hand had their say, and only where it still stands.
     vetting.then((cleared) => Promise.all(others
-      .filter((e) => holdsBack(e) && cleared.some((kept) => kept.url === e.url) && lifecycle.current())
+      .filter((e) => holdsBack(e) && cleared.some((kept) => kept.url === e.url && kept.token === e.token) && lifecycle.current())
       .map((e) => workspace.add(e, e.label).then(shown)))),
     ...(ahead ? [booting.then(() => lifecycle.primaryAnswered())] : [])
   ]);

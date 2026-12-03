@@ -491,6 +491,13 @@ export class Workspace {
       if (taken && spent && existing && endpoint.epoch !== undefined) Object.assign(existing, { coreId: endpoint.coreId, groupId: endpoint.groupId, epoch: endpoint.epoch });
       return taken;
     };
+    // Taken over by a ticket of the group, its old key's client closed above: held under the admission the ticket is for while it
+    // connects, or a mark of the one it replaces would let the new socket go. Put back if it does not get in: the key saved is the old one.
+    const was = existing && endpoint.ticket !== undefined && endpoint.coreId !== undefined ? { groupId: existing.groupId, epoch: existing.epoch } : undefined;
+    if (existing && was) {
+      if (endpoint.groupId !== undefined) existing.groupId = endpoint.groupId;
+      if (endpoint.epoch !== undefined) existing.epoch = endpoint.epoch;
+    }
     const connecting = target.connectEndpoint({ ...endpoint, url: id }, target === store, ...(accept === undefined ? [] : [accept]));
     const client = target.client;
     await connecting;
@@ -504,6 +511,10 @@ export class Workspace {
       return false;
     }
     if (target.connection !== 'ready') {
+      if (existing && was && existing.epoch === endpoint.epoch) {
+        if (was.groupId === undefined) delete existing.groupId; else existing.groupId = was.groupId;
+        if (was.epoch === undefined) delete existing.epoch; else existing.epoch = was.epoch;
+      }
       // A machine only tried leaves nothing to retry with, a spent ticket or a device key it refused: the group links try again.
       // Kept, it would sit in the list as Offline with its client retrying that address for good.
       if (quiet && !existing) {
@@ -521,12 +532,6 @@ export class Workspace {
       delete existing.groupId;
       delete existing.epoch;
       forgetGroupOf(existing.id);
-    }
-    // Brought again by the group under a later admission: the entry it reused is held under that one, or a mark
-    // of the admission it replaced would let it go.
-    if (existing && endpoint.ticket !== undefined && endpoint.coreId !== undefined) {
-      if (endpoint.groupId !== undefined) existing.groupId = endpoint.groupId;
-      if (endpoint.epoch !== undefined) existing.epoch = endpoint.epoch;
     }
     this.#rememberConnected(machine, endpoint, label, host);
     if (!quiet) this.error = null;

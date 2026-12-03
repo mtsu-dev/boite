@@ -247,9 +247,10 @@ function dropEnvironment(url: string, token?: string): { list: StoredEnvironment
  * the group brought: paired by hand since, in this window or another, the
  * entry is the owner's and stays. `dropped` says the group dropped the
  * machine, and which admission of it: its address is then marked for every
- * window. Without it the machine only moved, and nothing is marked. With
- * `machine.epoch`, a key another window saved there for a later admission
- * of that machine is not the one let go of, and stays.
+ * window. Without it the machine only moved, and nothing is marked. A key
+ * another window saved there for a later admission than `machine.epoch`
+ * is not the one let go of, and stays; `machine.epoch` unknown, later than
+ * `dropped`, or than none when nothing was dropped.
  */
 export function removeBrought(url: string, machine: { coreId: string; groupId?: string | undefined; epoch?: number | undefined }, dropped?: number): StoredEnvironment[] {
   const { coreId, groupId, epoch } = machine;
@@ -261,8 +262,10 @@ export function removeBrought(url: string, machine: { coreId: string; groupId?: 
   // that was only tried, is not one to touch: a key the owner holds for whoever really sits there stays.
   const mine = saved?.coreId === coreId || (stored?.url === withoutTrailingSlashes(url) && stored.coreId === coreId);
   if (!mine || (saved !== undefined && saved.coreId !== coreId)) return readEnvironments();
-  const later = (entry: { epoch?: number } | null | undefined): boolean => epoch !== undefined && entry?.epoch !== undefined && entry.epoch > epoch;
-  if (later(saved ?? (stored?.url === withoutTrailingSlashes(url) ? stored : undefined))) return readEnvironments();
+  // A key saved for a later admission than the one let go of stays. With that one unknown, the bound is the admission
+  // the group dropped, and with none dropped, any admission known is later: a key saved with none may be from before it.
+  const kept = saved ?? (stored?.url === withoutTrailingSlashes(url) ? stored : undefined);
+  if (kept?.epoch !== undefined && kept.epoch > (epoch ?? dropped ?? Number.NEGATIVE_INFINITY)) return readEnvironments();
   if (dropped === undefined) return removeEnvironment(url, (saved ?? stored)?.token);
   // The address is marked first: a key another window left for that machine, in the list or as the core
   // it opens on, is not read again either.
