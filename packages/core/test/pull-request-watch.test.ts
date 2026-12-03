@@ -1541,6 +1541,66 @@ test('a pull request open again when asked who closed it keeps its watch and lin
   expect(wakes(threadId)).toHaveLength(0);
 });
 
+test('news waiting when the closer read finds the pull request open again waits for the next fingerprint', async () => {
+  const { owner, threadId, github, watches, drive } = await watchedThread({ intervalMs: 60_000, coalesceMs: 20_000 });
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    // Closed at 80 s, reopened with a new head whose checks pass before the closer is asked at 83 s.
+    if (clock === start + 80_000 && github.calls.at(-1) === 'fingerprint' && github.state === 'CLOSED') {
+      github.state = 'OPEN';
+      github.head = 'c'.repeat(40);
+      github.runs = [{ name: 'test', conclusion: 'SUCCESS', completedAt: '2026-10-15T10:03:00Z' }];
+      clock = start + 83_000;
+    }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    // A failure on a new head at 60 s waits for its burst to settle at 80 s.
+    clock = start + 60_000;
+    github.head = 'b'.repeat(40);
+    github.runs = [{ name: 'test', conclusion: 'FAILURE', completedAt: '2026-10-15T10:02:00Z' }];
+    await drive();
+    clock = start + 80_000;
+    github.state = 'CLOSED';
+    github.closedBy = 'maintainer';
+    await drive();
+    await settled(threadId);
+    expect(wakes(threadId)).toHaveLength(0);
+    clock = start + 143_000;
+    await drive();
+  } finally { now.mockRestore(); }
+  await settled(threadId);
+  expect(watches.of(threadId)).toHaveLength(1);
+  expect(wakes(threadId).map(wake => wakeText(threadId, wake.id)).join('\n')).not.toContain('bbbbbbb');
+});
+
+test('a pull request reopened and merged before the closer read is told merged', async () => {
+  const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (clock === start + 60_000 && github.calls.at(-1) === 'fingerprint' && github.state === 'CLOSED') { github.state = 'MERGED'; clock = start + 63_000; }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    clock = start + 60_000;
+    github.state = 'CLOSED';
+    github.closedBy = 'maintainer';
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  expect(core.linkedPullRequests.saved(threadId)[0]?.state).toBe('MERGED');
+  await settled(threadId);
+  expect(wakes(threadId).map(wake => wakeText(threadId, wake.id)).join('\n')).toContain('merged');
+});
+
 test('a rate limit lifted outside a pass brings the next pass forward', async () => {
   const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
   const core = harness!.core;

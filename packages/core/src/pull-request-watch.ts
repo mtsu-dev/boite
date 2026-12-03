@@ -400,20 +400,27 @@ export class PullRequestWatches {
    * auto-merge the agent armed earlier: its wake tells the agent, whose cache
    * may have lapsed since, so the thread does not wait open for nobody. A
    * failed closer read throws to `#read`, which backs off as for any read; the
-   * next read finds the same state and asks again.
+   * next read finds the same state and asks again. The closer read has the
+   * last word: open again, the watch goes on and what waits to be told waits
+   * for a fingerprint read after it; ended the other way, that end is told.
    */
-  async #end(threadId: ThreadId, record: WatchRecord, runtime: Runtime, pass: ReadPass, seen: { at: number; seq: number }, state: 'MERGED' | 'CLOSED'): Promise<boolean> {
+  async #end(threadId: ThreadId, record: WatchRecord, runtime: Runtime, pass: ReadPass, seen: { at: number; seq: number }, seenState: 'MERGED' | 'CLOSED'): Promise<boolean> {
     const { value: closer, at: closerAt, seq: closerSeq } = await this.#shared('closer', record, pass, { after: seen.seq }, () => this.#graphql(threadId, record, CLOSER_QUERY).then(parseCloser));
     if (this.#find(threadId, record.url) !== record) return true;
-    // The closer read answered too, and when it saw the same state it dates it.
+    // The closer read answered too, and it is the latest word on the state.
     runtime.readSeq = Math.max(runtime.readSeq, closerSeq);
-    // Open again when asked who closed it: nothing ends, and the next fingerprint, read after this, says what holds.
+    // Open again when asked who closed it: nothing ends, and what waits to be
+    // told waits for the next fingerprint, read after this one, to say what holds.
     if (closer.state === 'OPEN') {
       this.#answered(runtime, record);
-      this.#next(runtime, record, closerAt);
+      runtime.unread = true;
+      runtime.settleAt = closerAt;
+      runtime.nextReadAt = closerAt + this.#timing.intervalMs;
       return false;
     }
-    await this.core.linkedPullRequests.observe(threadId, record.url, state, undefined, closer.state === state ? Math.max(seen.at, closerAt) : seen.at);
+    // Reopened and ended the other way in between: the closer read's state is the one told.
+    const state = closer.state;
+    await this.core.linkedPullRequests.observe(threadId, record.url, state, undefined, state === seenState ? Math.max(seen.at, closerAt) : closerAt);
     if (this.#find(threadId, record.url) !== record) return true;
     this.#answered(runtime, record);
     this.core.log('info', `pull request #${record.number} is ${state.toLowerCase()}${closer.by ? ` by ${closer.by}` : ''}: its watch ended`, { source: 'pull-request-watch', threadId });
