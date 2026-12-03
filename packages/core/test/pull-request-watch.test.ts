@@ -1481,6 +1481,40 @@ test('the read that confirms a close dates it and shows GitHub answering again',
   expect(watches.of(third)[0]?.paused).toBeNull();
 });
 
+test('any read begun after a rate limit lifts it, and the refused watch then reads on its interval', async () => {
+  const { owner, threadId: first, github, watches, drive } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const { threadId: third } = await echoThread(harness!, owner, 'Third');
+  const other = URL.replace('/7', '/9');
+  core.journal.setSetting(`linked-pull-requests:${third}`, (core.journal.getSetting(`linked-pull-requests:${first}`) as { url: string }[]).map(link => ({ ...link, url: other, number: 9 })));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  let refused = false;
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (thread: unknown, args: string[]) => {
+    if (thread === third && !refused) { refused = true; throw new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)'); }
+    const reply = answer(github, args);
+    if (thread === first && clock === start + 660_000 && github.calls.at(-1) === 'fingerprint') {
+      // GitHub refuses a read at 661 s; the first watch's rules, expired, are read at 662 s.
+      clock = start + 661_000;
+      await owner.call('threads.watchPullRequest', { threadId: third });
+      clock = start + 662_000;
+    }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    clock = start + 660_000;
+    await watches.pass();
+    expect(refused).toBe(true);
+    expect(watches.of(third)[0]?.paused).toBeNull();
+    // Once the limit is lifted, the refused watch reads an interval after its refused read.
+    clock = start + 725_000;
+    await drive();
+  } finally { now.mockRestore(); }
+  expect(watches.of(third)[0]?.seen).not.toBeNull();
+});
+
 test('a first read that answers after its watch was stopped and started again leaves the new watch alone', async () => {
   const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
   const gate = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();

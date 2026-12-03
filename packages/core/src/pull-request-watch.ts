@@ -107,8 +107,8 @@ export class PullRequestWatches {
   #closed = false;
   #unsubscribe: () => void = () => undefined;
   #rateUntil = 0;
-  /** The last read begun when GitHub refused one for the rate limit: only a read begun after it shows the limit passed. */
-  #rateSeq = 0;
+  /** How many reads GitHub refused for the rate limit: a read begun since the last one shows, once it answers, that the limit passed. */
+  #refusals = 0;
   #rateStrikes = 0;
   #rateMessage = '';
   /**
@@ -375,10 +375,11 @@ export class PullRequestWatches {
       const message = messageOf(error).slice(0, 500);
       if (rateLimited(message)) {
         this.#rateStrikes++;
-        this.#rateSeq = this.#seq;
+        this.#refusals++;
         this.#rateUntil = now + Math.min(this.#timing.intervalMs * 2 ** this.#rateStrikes, this.#timing.maxBackoffMs);
         this.#rateMessage = message;
-        runtime.nextReadAt = this.#rateUntil;
+        // Every read waits for the pause; this one reads again on its interval once it is lifted.
+        runtime.nextReadAt = now + this.#timing.intervalMs;
       } else {
         runtime.failures++;
         runtime.paused = { reason: 'unreachable', until: now + Math.min(this.#timing.intervalMs * 2 ** runtime.failures, this.#timing.maxBackoffMs), message };
@@ -456,18 +457,25 @@ export class PullRequestWatches {
     runtime.nextReadAt = runtime.unread ? settle : at + this.#timing.intervalMs;
   }
 
-  /** The watch's reads answered: its own pause ends, and GitHub's rate limit once the latest of them began after the limit was met. */
+  /** The watch's reads answered: its own pause ends. */
   #answered(runtime: Runtime, record: WatchRecord): void {
     runtime.unread = false;
-    const lifted = runtime.readSeq > this.#rateSeq;
-    const was = runtime.paused !== null || (lifted && this.#rateUntil > 0);
+    const was = runtime.paused !== null;
     runtime.failures = 0;
     runtime.paused = null;
-    if (lifted) {
+    if (was && record.seen) for (const threadId of this.#records.keys()) this.#changed(threadId);
+  }
+
+  /** One `gh` read. Answered and begun after GitHub last refused one for the rate limit, it lifts that pause for every watch. */
+  async #ask(threadId: ThreadId, args: string[]): Promise<string> {
+    const refusals = this.#refusals;
+    const raw = await this.gh(threadId, args);
+    if (refusals === this.#refusals && this.#rateUntil > 0) {
       this.#rateStrikes = 0;
       this.#rateUntil = 0;
+      for (const id of this.#records.keys()) this.#changed(id);
     }
-    if (was && record.seen) for (const threadId of this.#records.keys()) this.#changed(threadId);
+    return raw;
   }
 
   /**
@@ -514,7 +522,7 @@ export class PullRequestWatches {
 
   #graphql(threadId: ThreadId, record: WatchRecord, query: string, extra: string[] = []): Promise<string> {
     const [owner, name] = record.repository.split('/');
-    return this.gh(threadId, ['api', 'graphql', '--hostname', record.host, '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${record.number}`, ...extra]);
+    return this.#ask(threadId, ['api', 'graphql', '--hostname', record.host, '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${record.number}`, ...extra]);
   }
 
   /** Reads follow-up pages of statusCheckRollup contexts when >200 exist so middle-page failures, reruns and required checks are not missed. */
@@ -538,7 +546,7 @@ export class PullRequestWatches {
   #requiredOf(threadId: ThreadId, record: WatchRecord, base: string): Promise<string[] | null> {
     if (!base) return Promise.resolve(null);
     return this.#required.of(rulesKey(record, base), record.repository, base,
-      path => this.gh(threadId, ['api', '--hostname', record.host, path]),
+      path => this.#ask(threadId, ['api', '--hostname', record.host, path]),
       message => this.core.log('warn', `pull request watch ${record.url}: ${message}`, { source: 'pull-request-watch', threadId }));
   }
 
@@ -547,7 +555,7 @@ export class PullRequestWatches {
     const all: Remark[] = [];
     for (const kind of ['comment', 'review', 'review-comment'] as RemarkKind[]) {
       for (let page = 1; page <= REMARK_PAGES; page++) {
-        const { remarks, full } = parseRemarks(kind, await this.gh(threadId, ['api', '--hostname', record.host, remarkPath(kind, record.repository, record.number, page)]));
+        const { remarks, full } = parseRemarks(kind, await this.#ask(threadId, ['api', '--hostname', record.host, remarkPath(kind, record.repository, record.number, page)]));
         all.push(...remarks);
         if (!full) break;
       }
