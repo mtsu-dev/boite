@@ -235,14 +235,16 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
         invoke: async (command) => answers[command] ?? null,
         transformCallback: () => 1, unregisterCallback: () => {}, convertFileSrc: (path) => path };
-      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };` });
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+      window.__resizeErrors = [];
+      addEventListener('error', (event) => { if (/ResizeObserver/.test(event.message)) window.__resizeErrors.push(event.message); });` });
     await windows.navigate(base);
     await windows.waitFor(`document.querySelector('${id('composer')}') && document.querySelector('${id('titlebar-controls')}')`, 40_000);
     await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
       store.panel.closeAll();
       for (const kind of ['files', 'changes', 'trace', 'tasks', 'messages', 'browser', 'browser', 'agents']) store.panel.open(kind);
     })`);
-    await windows.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 8 && document.querySelector('${id('panel-surface-head')} ${id('delegation-head')}')`);
+    await windows.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 8 && document.querySelector('${id('delegation-head')}')`);
     // One subagent at work and 61 finished, under the open conversation: placeholder titles only.
     // Stop all is counted, not sent: the fake core holds none of these subagents.
     await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
@@ -253,6 +255,8 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       store.delegation = { rootThreadId: parent.id, config: { ...store.delegation?.config, enabled: true, paused: false, profiles: [] }, agents, nativeAgents: [], messages: [], turnsUsed: 0, usage: { inputTokens: 0, outputTokens: 0 } };
       window.__stops = 0;
       store.stopDelegatedAgent = async () => { window.__stops++; };
+      // A surface built again (a tab left and revisited) keeps them: the fake core's own list does not replace them.
+      store.loadDelegation = async () => {};
     })`);
     await windows.waitFor(`document.querySelector('${id('delegation-stop-all')}')`);
     await windows.evaluate(`document.querySelector('${id('contact-request-dismiss')}')?.click()`);
@@ -344,9 +348,84 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       await windows.waitFor(`document.querySelector('${id('panel-maximize')}').getAttribute('aria-pressed') === 'false'`);
     }
 
+    // The head's place follows the panel as it is, not the way it got there, and a change never rebuilds it.
+    const set = (panel: number, paused: boolean, live = 1) => windows.evaluate(`Promise.all([import('/src/lib/store.svelte.ts'), import('/src/lib/right-panel.svelte.ts')]).then(([{ store }, { rightPanel }]) => {
+      rightPanel.width = ${panel};
+      const agents = store.delegation.agents.map((agent, i) => ({ ...agent, thread: { ...agent.thread, status: i < ${live} ? 'running' : 'idle' } }));
+      store.delegation = { ...store.delegation, agents, config: { ...store.delegation.config, paused: ${paused} } };
+    })`);
+    const settle = async () => {
+      await windows.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50))))');
+      await windows.settleAnimations();
+    };
+    const place = () => windows.evaluate<string>(`document.querySelector('${id('panel-titlebar')}').contains(document.querySelector('${id('delegation-head')}')) ? 'strip' : 'body'`);
+    const shot = (name: string) => windows.screenshot(join(import.meta.dir, '.artifacts', `polish-windows-delegation-${name}.png`));
+    await windows.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+
+    // Three trips between 300 and 420 px raise no ResizeObserver loop error.
+    await windows.evaluate('window.__resizeErrors.length = 0');
+    for (let trip = 0; trip < 3; trip++) {
+      for (const panel of [300, 420]) {
+        await set(panel, false);
+        await settle();
+      }
+    }
+    await shot('trips-420');
+    const trips = await windows.evaluate<string[]>('window.__resizeErrors');
+
+    // At 300 px, Stop all keeps the focus through a pause and a new count.
+    await set(300, false);
+    await settle();
+    await windows.evaluate(`document.querySelector('${id('delegation-stop-all')}').focus()`);
+    await set(300, true, 2);
+    await windows.waitFor(`document.querySelector('${id('delegation-head')}').textContent === '2 au travail, 60 terminés'`);
+    await settle();
+    await shot('focus-300-paused');
+    const focus = await windows.evaluate<string | null>('document.activeElement?.getAttribute("data-testid") ?? null');
+
+    // At 350 px, closing six of the eight tabs leaves the head where the two left put it on a fresh visit.
+    await set(350, false);
+    await settle();
+    await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
+      for (const surface of [...store.panel.surfaces]) if (!['files', 'agents'].includes(surface.kind)) store.panel.close(surface.id);
+    })`);
+    await windows.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 2`);
+    await settle();
+    await shot('closed-tabs-350');
+    const closed = await place();
+    // Leaving the subagents tab for the files and coming back builds its surface anew.
+    await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => store.panel.activate('files'))`);
+    await windows.waitFor(`!document.querySelector('${id('delegation-surface')}')`);
+    await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => store.panel.activate('agents'))`);
+    await windows.waitFor(`document.querySelector('${id('delegation-head')}')`);
+    await settle();
+    await shot('revisited-350');
+    const opened = await place();
+
+    // A window narrowed from desktop (eight tabs, 420 px, paused) to a 360 px phone: Stop all keeps its words.
+    await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
+      for (const kind of ['changes', 'trace', 'tasks', 'messages', 'browser', 'browser']) store.panel.open(kind);
+      store.panel.open('agents');
+    })`);
+    await windows.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 8`);
+    await set(420, true);
+    await settle();
+    await windows.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
+    await settle();
+    await windows.waitFor(`!document.querySelector('${id('panel-surface-head')}') && document.querySelector('${id('delegation-stop-all')}')`);
+    await settle();
+    await shot('phone-360-paused');
+    const phoneStop = await windows.evaluate<{ label: string; text: string }>(`(() => ({
+      label: getComputedStyle(document.querySelector('${id('delegation-stop-all')} .ui-label')).display,
+      text: document.querySelector('${id('delegation-stop-all')}').innerText.trim()
+    }))()`);
+    // Each of the four, red or green, in one report.
+    expect({ trips, focus, closed, phoneStop }).toEqual({ trips: [], focus: 'delegation-stop-all', closed: opened, phoneStop: { label: 'block', text: 'Tout arrêter' } });
+    await set(420, false);
+
     // A phone keeps its toolbar under the strip: the count wraps as before and Stop all keeps its words.
     await windows.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-    await windows.waitFor(`document.querySelector('.panel-toolbar ${id('delegation-head')}')`);
+    await windows.waitFor(`document.querySelector('.panel-toolbar ${id('delegation-head')}') && !document.querySelector('${id('delegation-state')}')`);
     await windows.settleAnimations();
     await windows.screenshot(join(import.meta.dir, '.artifacts', 'polish-windows-delegation-head-phone.png'));
     const phone = await windows.evaluate<{ wrap: string; label: string; text: string }>(`(() => ({

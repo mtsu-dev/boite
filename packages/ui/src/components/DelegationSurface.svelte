@@ -17,7 +17,6 @@
   import { threadTone, workflowTone } from '../lib/status-tone';
   import NativeAgents from './NativeAgents.svelte';
   import WorkflowRunPane from './WorkflowRunPane.svelte';
-  import SurfaceHead from './SurfaceHead.svelte';
   import { panelTools } from '../lib/panel-tools.svelte';
   import { contextMenu } from '../lib/context-menu.svelte';
   import { longPress } from '../lib/long-press';
@@ -55,45 +54,9 @@
     return parts.length ? parts : [strings.delegation.headNone];
   });
   let headline = $derived(headParts.join(', '));
-  /**
-   * Its head sits in the panel's strip while the strip still shows a tab and holds the close; a narrower panel
-   * (300 px with a pause and eight tabs) gives it a bar of its own above the list (issue 1318). `barUnder` is the
-   * panel width it needs back in the strip, 0 while it fits; a head that says something else tries the strip again.
-   */
+  /** A desktop panel's strip is above the bar: there the bar keeps one line (see the style). */
   const tools = panelTools();
-  let width = $state(0);
-  let barUnder = $state(0);
-  let inStrip = $derived(!barUnder || width >= barUnder);
   let busy = $derived(agents.some(agent => threadBusy(agent.thread)) || runs.some(isLive));
-  let headKey = $derived(`${headParts[0]} ${config.enabled} ${config.paused} ${busy} ${!!store.owner}`);
-
-  $effect(() => {
-    void headKey;
-    untrack(() => (barUnder = 0));
-  });
-
-  /** In the strip, what it is short of: one tab's width in view, then the strip's own overflow (the close pushed out). */
-  function fits(root: HTMLElement): void {
-    const strip = tools?.slot?.parentElement, tabs = strip?.querySelector<HTMLElement>('[role=tablist]');
-    if (!strip || !tabs || !strip.clientWidth || !inStrip || !tools?.slot?.querySelector('.delegation-head')) return;
-    const one = Math.min(tabs.scrollWidth, (tabs.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0);
-    const short = Math.max(0, one - tabs.clientWidth) + Math.max(0, strip.scrollWidth - strip.clientWidth);
-    if (short > 0) barUnder = Math.max(barUnder, root.clientWidth + short);
-  }
-
-  function watchStrip(root: HTMLElement): (() => void) | void {
-    void width;
-    void headKey;
-    const tabs = tools?.slot?.parentElement?.querySelector<HTMLElement>('[role=tablist]');
-    if (!inStrip || !tabs) return;
-    untrack(() => fits(root));
-    // jsdom lays nothing out and ships no ResizeObserver.
-    if (typeof ResizeObserver === 'undefined') return;
-    // The head moving in, or the strip's chevrons coming, narrows the tabs after the panel's width settled.
-    const observer = new ResizeObserver(() => untrack(() => fits(root)));
-    observer.observe(tabs);
-    return () => observer.disconnect();
-  }
   /** The interrupted subagents a Resume was just sent to: the button stays off until the core answers. */
   let resuming = $state(new Set<string>());
 
@@ -264,24 +227,22 @@
   {/if}
 {/snippet}
 
-{#snippet head()}
-  <h2 class="ui-label delegation-head" title={headline} data-testid="delegation-head"><span class="head-first">{headParts[0]}</span>{#if headParts.length > 1}<span class="head-rest">{`, ${headParts.slice(1).join(', ')}`}</span>{/if}</h2>
-  {#if view && (!config.enabled || config.paused)}<span class="state ui-label-box" data-testid="delegation-state"><span class="ui-label">{config.enabled ? strings.delegation.paused : strings.delegation.off}</span></span>{/if}
-  <span class="spacer"></span>
-  {#if busy}
-    <button type="button" class="quiet small stop-all" aria-label={strings.delegation.stopAll} title={strings.delegation.stopAll} data-testid="delegation-stop-all" onclick={() => void store.stopDelegatedAgent()}><Square size={11} fill="currentColor" /><span class="ui-label">{strings.delegation.stopAll}</span></button>
-  {/if}
-  {#if store.owner && view}
-    <button type="button" class="ghost small icon" class:on={settings} aria-label={strings.delegation.configure} title={strings.delegation.configure} aria-pressed={settings} data-testid="delegation-settings-toggle" onclick={() => (settings = !settings)}><Settings size={15} strokeWidth={1.75} /></button>
-  {/if}
-{/snippet}
-
-<section class="delegation" data-testid="delegation-surface" bind:clientWidth={width} {@attach watchStrip}>
+<section class="delegation" data-testid="delegation-surface">
   {#if run}
     <WorkflowRunPane {store} {run} onback={() => showRun(undefined)} />
   {:else}
-    <!-- Its head says what it holds (the door already names the panel), then its one set of actions. -->
-    {#if inStrip}<SurfaceHead>{@render head()}</SurfaceHead>{:else}<div class="panel-toolbar bar" data-testid="delegation-bar">{@render head()}</div>{/if}
+    <!-- Its head says what it holds (the door already names the panel), then its one set of actions: a bar of its own under the strip. -->
+    <div class="panel-toolbar" class:desk={!!tools?.slot} data-testid="delegation-bar">
+      <h2 class="ui-label delegation-head" title={headline} data-testid="delegation-head"><span class="head-first">{headParts[0]}</span>{#if headParts.length > 1}<span class="head-rest">{`, ${headParts.slice(1).join(', ')}`}</span>{/if}</h2>
+      {#if view && (!config.enabled || config.paused)}<span class="state ui-label-box" data-testid="delegation-state"><span class="ui-label">{config.enabled ? strings.delegation.paused : strings.delegation.off}</span></span>{/if}
+      <span class="spacer"></span>
+      {#if busy}
+        <button type="button" class="quiet small stop-all" aria-label={strings.delegation.stopAll} title={strings.delegation.stopAll} data-testid="delegation-stop-all" onclick={() => void store.stopDelegatedAgent()}><Square size={11} fill="currentColor" /><span class="ui-label">{strings.delegation.stopAll}</span></button>
+      {/if}
+      {#if store.owner && view}
+        <button type="button" class="ghost small icon" class:on={settings} aria-label={strings.delegation.configure} title={strings.delegation.configure} aria-pressed={settings} data-testid="delegation-settings-toggle" onclick={() => (settings = !settings)}><Settings size={15} strokeWidth={1.75} /></button>
+      {/if}
+    </div>
 
     {#if settings && view && store.owner}
       <div class="settings" data-testid="delegation-settings">
@@ -354,20 +315,17 @@
 <style>
   .delegation { container-type: inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
   h2 { min-width: 0; margin: 0; color: var(--color-foreground); font-size: inherit; font-weight: 500; }
-  /* In a desktop panel strip (RightPanel.svelte) the count keeps one line: wrapped, it rose above the strip over
-     the window's caption buttons (issue 1318). Its first part ("1 at work") and the actions are the head's
-     min-content, the room the scrolling tabs leave it; the rest of the count fills up to the actions and cuts its end.
-     Short of room, Stop all is its square, named by its tooltip, so the count keeps the words. */
-  :global(.surface-head) h2, .bar h2 { display: flex; flex: 1 1 auto; white-space: nowrap; }
-  :global(.surface-head) .head-first, .bar .head-first { flex: none; }
-  :global(.surface-head) .head-rest, .bar .head-rest { width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
-  :global(.surface-head) .spacer, .bar .spacer { display: none; }
-  :global(.surface-head:has(> .in-strip > .delegation-head)) { min-width: min-content; }
-  :global(.surface-head.tight) .stop-all .ui-label { display: none; }
-  /* Its own bar, a narrow panel's: the same one line, Stop all its square. */
-  @container (max-width: 360px) { .bar .stop-all .ui-label { display: none; } }
+  /* Its head stays out of the panel's strip (issue 1318): there the French count wrapped over the window's caption
+     buttons, then took the tabs' room and the close's. Under a desktop strip its bar keeps one line, "1 at work"
+     whole and the rest cut at its end; in a narrow panel Stop all is its square, named by its tooltip. A phone's
+     toolbar wraps and keeps the words. */
+  .desk h2 { display: flex; flex: 1 1 auto; white-space: nowrap; }
+  .desk .head-first { flex: none; }
+  .desk .head-rest { width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .desk .spacer { display: none; }
+  @container (max-width: 360px) { .desk .stop-all .ui-label { display: none; } }
   .on { background: var(--color-active); color: var(--color-foreground); }
-  .state { padding: 1px 7px; border-radius: 999px; background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .state { flex: none; white-space: nowrap; padding: 1px 7px; border-radius: 999px; background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .spacer { flex: 1; }
   .settings { flex: none; padding: 4px 16px 14px; }
   .profiles-head { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
