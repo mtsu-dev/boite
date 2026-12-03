@@ -98,7 +98,7 @@ test('a link read from GitHub is dated when the read began, so a watch read begu
     during = () => { observed = links.observe(threadId, url, 'OPEN', undefined, 2_000); clock = 3_000; };
     await links.list(threadId, true);
     await observed;
-    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', checkedAt: 2_000 });
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', observedAt: 2_000 });
     // The repository's page, read at 20 s for another surface, still shows it closed;
     // a watch reads it open at 21 s; the link's next check at 30 s takes the page.
     clock = 20_000;
@@ -106,7 +106,7 @@ test('a link read from GitHub is dated when the read began, so a watch read begu
     await links.observe(threadId, url, 'OPEN', undefined, 21_000);
     clock = 30_000;
     await links.list(threadId);
-    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', checkedAt: 21_000 });
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', observedAt: 21_000 });
     // A page and a watch read begin in the same millisecond, at 46 s, and disagree:
     // which saw GitHub last is unknown, so the link's next check asks GitHub again.
     clock = 46_000;
@@ -124,11 +124,29 @@ test('a link read from GitHub is dated when the read began, so a watch read begu
     await links.observe(threadId, url, 'OPEN', undefined, 67_000);
     clock = 70_000;
     await links.list(threadId);
-    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', title: 'Renamed', checkedAt: 67_000 });
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', title: 'Renamed', checkedAt: 66_000, observedAt: 67_000 });
   } finally {
     Date.now = now;
     replacement.mockRestore();
   }
+});
+
+test('a read older than a link\'s last full read changes nothing, and one tied with a watch read that names another head is read again', async () => {
+  const owner = await harness.connect(), { threadId } = await echoThread(harness, owner);
+  const key = `linked-pull-requests:${threadId}`;
+  const answers: LinkedPullRequest[] = [];
+  const refreshes: boolean[] = [];
+  const fetch = async (_threadId: string, _url: string, refresh?: boolean) => { refreshes.push(refresh ?? false); return answers.shift()!; };
+  // A refresh read the new title at 101 ms; a page read begun at 100 ms lands later.
+  harness.core.journal.setSetting(key, [{ ...pr(1), title: 'New', checkedAt: 101 }]);
+  answers.push({ ...pr(1), title: 'Old', checkedAt: 100 });
+  expect((await new LinkedPullRequests(harness.core, fetch).list(threadId))[0]).toMatchObject({ title: 'New', checkedAt: 101 });
+  // A watch read the head on a fork at 200 ms; a page begun in that millisecond names the old one.
+  harness.core.journal.setSetting(key, [{ ...pr(1), checkedAt: 150, headRepository: 'fork/repo', observedAt: 200 }]);
+  answers.push({ ...pr(1), checkedAt: 200 }, { ...pr(1), headRepository: 'fork/repo', checkedAt: 300 });
+  refreshes.length = 0;
+  expect((await new LinkedPullRequests(harness.core, fetch).list(threadId))[0]).toMatchObject({ headRepository: 'fork/repo', checkedAt: 300 });
+  expect(refreshes).toEqual([false, true]);
 });
 
 test('dependency ordering separates repositories, forks and ambiguous branch names and terminates on cycles', () => {
