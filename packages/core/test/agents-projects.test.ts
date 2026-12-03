@@ -100,6 +100,8 @@ test('an agent reads and drives only the threads of the projects entrusted to it
   expect((await cli(['thread', 'archive', worker])).code).toBe(0);
   expect(h.core.threads.require(worker).archived).toBe(true);
   expect((await cli(['threads', '--archived'])).out).toContain(worker);
+  // Finished, a thread of its projects still reads by the address a mention gives it.
+  expect((await cli(['threads', 'read', `@${worker}`])).code).toBe(0);
   await cli(['thread', 'unarchive', worker]);
   await cli(['thread', 'rename', worker, 'Ship the release']);
   expect(h.core.threads.require(worker).title).toBe('Ship the release');

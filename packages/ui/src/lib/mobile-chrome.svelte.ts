@@ -1,3 +1,7 @@
+import { machineAway } from './machine-away';
+import type { mobileNavigation } from './mobile-navigation';
+import type { Workspace } from './workspace.svelte';
+
 /**
  * What a phone's page tells the navigation around it. A page that opens a
  * conversation of its own, as Agents does, sets `detail` while it shows one:
@@ -31,4 +35,39 @@ export function placeStartupList(boot: () => StartupListBoot, show: () => void):
     if (decision === 'place') show();
   });
   return () => { placed = true; };
+}
+
+/** Gates the first frame and keeps recovery available when a cached machine fails to connect. */
+export function startupFrame(
+  workspace: Workspace,
+  navigation: Pick<typeof mobileNavigation, 'current' | 'failed'>,
+  inShell: boolean,
+  narrow: () => boolean,
+  desktopViewsSettled: () => boolean,
+  waitForMobileNavigation: () => boolean,
+  showList: () => void
+) {
+  const store = $derived(workspace.active);
+  const skipList = placeStartupList(() => ({
+    phone: !inShell && narrow(), primary: store === workspace.primary,
+    booted: store.booted, painted: store.startupListPainted, navigated: store.userNavigation > 0
+  }), showList);
+  const navigationReady = $derived(navigation.current !== undefined || navigation.failed);
+  const recovery = $derived(!inShell && (store.pairingRequired || (!store.core && store.connection !== 'ready'
+    && (!store.startupListPainted || machineAway(store)))) && !workspace.machines.some(machine => machine.store.connection === 'ready'));
+  // A fresh phone draws its pairing controls before it fetches mobile navigation.
+  const earlyPairing = $derived(narrow() && recovery && store.pairingRequired && store.page === 'chat' && !navigation.current);
+  const wideRecovery = $derived(!narrow() && recovery && store.pairingRequired && store.page !== 'settings');
+  // The machine the window opened on may still give way to one that answers.
+  const booted = $derived(store.booted && desktopViewsSettled() && !(workspace.waiting && store === workspace.primary)
+    && (!waitForMobileNavigation() || !narrow() || earlyPairing || navigationReady));
+  const ready = $derived(booted || (store.startupListPainted && desktopViewsSettled() && (!narrow() || inShell || navigationReady)));
+  return {
+    skipList,
+    get recovery() { return recovery; },
+    get earlyPairing() { return earlyPairing; },
+    get wideRecovery() { return wideRecovery; },
+    get booted() { return booted; },
+    get ready() { return ready; }
+  };
 }

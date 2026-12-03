@@ -65,7 +65,7 @@
   import { appViews } from './lib/app-views';
   import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout } from './lib/navigation-views';
   import { mobileNavigation } from './lib/mobile-navigation';
-  import { placeStartupList } from './lib/mobile-chrome.svelte';
+  import { startupFrame } from './lib/mobile-chrome.svelte';
   import { voice } from './lib/voice-prefs.svelte';
   import { startTheme } from './lib/theme';
   import { appName, appUpdater } from './lib/app-update.svelte';
@@ -119,22 +119,17 @@
   let desktopViewsSettled = $state(!desktopStartup);
   let appRoot = $state<HTMLDivElement | undefined>(undefined);
   let mobileScreen = $state<'chat' | 'threads' | 'activity'>('chat'), mobileTabs = $state(false);
-  const skipStartupList = placeStartupList(() => ({ phone: !inShell && narrow.current, primary: store === workspace.primary, booted: store.booted, painted: store.startupListPainted, navigated: store.userNavigation > 0 }), () => { mobileScreen = 'threads'; });
+  let waitForMobileNavigation = $state(!inShell && narrow.current);
+  const startup = startupFrame(workspace, mobileNavigation, inShell, () => narrow.current,
+    () => desktopViewsSettled, () => waitForMobileNavigation, () => { mobileScreen = 'threads'; });
   const browserActivity = agentBrowserActivity(() => store, () => {
     if (!inShell && narrow.current) mobileScreen = 'chat';
   });
-  let waitForMobileNavigation = $state(!inShell && narrow.current);
-  const mobileRecovery = $derived(!inShell && (store.pairingRequired || (!store.core && store.connection !== 'ready' && (!store.startupListPainted || store.connection === 'closed' || store.booted)))
-    && !workspace.machines.some(machine => machine.store.connection === 'ready'));
-  // A fresh phone uses the pairing controls before fetching the conversations navigation.
-  // An already paired page or one opened from a link can fetch navigation while it connects.
-  const earlyPairing = $derived(narrow.current && mobileRecovery && store.pairingRequired
-    && store.page === 'chat' && !mobileNavigation.current);
-  // The machine the window opened on may still give way to one that answers.
-  const booted = $derived(store.booted && desktopViewsSettled && !(workspace.waiting && store === workspace.primary)
-    && (!waitForMobileNavigation || !narrow.current || earlyPairing || mobileNavigation.current !== undefined || mobileNavigation.failed));
-  const frameReady = $derived(booted || (store.startupListPainted && desktopViewsSettled
-    && (!narrow.current || inShell || mobileNavigation.current !== undefined || mobileNavigation.failed)));
+  const mobileRecovery = $derived(startup.recovery);
+  const earlyPairing = $derived(startup.earlyPairing);
+  const wideRecovery = $derived(startup.wideRecovery);
+  const booted = $derived(startup.booted);
+  const frameReady = $derived(startup.ready);
   watchProjectThreadView(() => workspace.machinesOr(store));
   // A resize can load the phone's header without tearing down the already open page.
   $effect(() => {
@@ -165,9 +160,6 @@
   $effect(() => {
     if (!inShell && narrow.current && store.booted && !earlyPairing) untrack(loadMobileNavigation);
   });
-  // Wider than a phone (an iPhone on its side, a tablet, a desktop browser)
-  // a lost or revoked pairing gets the same screen rather than a stale page.
-  const wideRecovery = $derived(!narrow.current && mobileRecovery && store.pairingRequired && store.page !== 'settings');
   /** The page Settings was opened from, or the one on screen. */
   let settingsFrom = $state<Page>('chat');
   function leaveSettings() {
@@ -441,7 +433,7 @@
     // A notification tapped with no window open: taken off the address at
     // once, so a reload during the boot does not jump there again.
     const tapped = takeNotificationTarget();
-    if (tapped.thread !== null || tapped.limits) skipStartupList();
+    if (tapped.thread !== null || tapped.limits) startup.skipList();
     const stopSettingsSync = workspace.settingsSync.start();
     const stopGroupLinks = workspace.groups.start();
     void workspace.bootAt(tapped);

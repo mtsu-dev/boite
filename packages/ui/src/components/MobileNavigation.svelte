@@ -15,6 +15,7 @@
   import { mobileOverlay } from '../lib/mobile-history';
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { pickThreadAction, threadMenuItems } from '../lib/thread-menu';
+  import { ADD_MENTION, addMention } from '../lib/composer-mention.svelte';
   import { projectMenu } from '../lib/project-menu';
   import type { MenuItem } from '../lib/menu';
   import type { ThreadSummary } from '@boite/contracts';
@@ -252,10 +253,15 @@
   }
   /** A phone's row menu: the desktop's short first level, its named group opening in the same sheet (`Menu.svelte`). */
   function rowItems(owner: Store, thread: ThreadSummary): MenuItem[] {
-    return threadMenuItems(owner, thread, { showDone: listScreen === 'threads', phone: true });
+    return threadMenuItems(owner, thread, { showDone: listScreen === 'threads', phone: true, mention: true });
   }
   /** Thread ids can collide between machines: the row's own store acts, and its pickers hang under the row's own trigger. */
   function rowAction(owner: Store, thread: ThreadSummary, action: string, machineId: string) {
+    // The conversation named in the message: the phone goes back to the box it was written in.
+    if (action === ADD_MENTION) {
+      if (addMention(workspace.active, { kind: 'thread', store: owner, threadId: thread.id })) show('chat');
+      return;
+    }
     pickThreadAction(owner, thread, action, {
       rename: async () => {
         show('chat');
