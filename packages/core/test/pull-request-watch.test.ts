@@ -1515,6 +1515,66 @@ test('any read begun after a rate limit lifts it, and the refused watch then rea
   expect(watches.of(third)[0]?.seen).not.toBeNull();
 });
 
+test('a pull request open again when asked who closed it keeps its watch and link, and wakes no one', async () => {
+  const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    // Closed at 60 s, reopened before the closer is asked at 63 s.
+    if (clock === start + 60_000 && github.calls.at(-1) === 'fingerprint' && github.state === 'CLOSED') { github.state = 'OPEN'; clock = start + 63_000; }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    clock = start + 60_000;
+    github.state = 'CLOSED';
+    github.closedBy = 'maintainer';
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  expect(github.calls).toContain('closer');
+  expect(watches.of(threadId)).toHaveLength(1);
+  expect(core.linkedPullRequests.saved(threadId)[0]?.state).toBe('OPEN');
+  await settled(threadId);
+  expect(wakes(threadId)).toHaveLength(0);
+});
+
+test('a rate limit lifted outside a pass brings the next pass forward', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  const other = URL.replace('/7', '/9');
+  core.journal.setSetting(`linked-pull-requests:${second}`, (core.journal.getSetting(`linked-pull-requests:${first}`) as { url: string }[]).map(link => ({ ...link, url: other, number: 9 })));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (thread: unknown, args: string[]) => {
+    if (thread === first && clock === start + 60_000) throw new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)');
+    return answer(github, args);
+  });
+  const delays: number[] = [];
+  const timer = globalThis.setTimeout;
+  let timers: ReturnType<typeof spyOn> | undefined;
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    // Refused at 60 s: every read waits until 180 s, the first watch's next is due at 120 s.
+    clock = start + 60_000;
+    await watches.pass();
+    expect(watches.of(first)[0]?.paused).toMatchObject({ reason: 'rate-limit', until: start + 180_000 });
+    timers = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, delay?: number) => {
+      if ((delay ?? 0) >= 1_000) delays.push(delay!);
+      return timer(fn, delay);
+    }) as typeof setTimeout);
+    // A new watch's read answers at 130 s: the limit has passed and the first watch is overdue.
+    clock = start + 130_000;
+    await owner.call('threads.watchPullRequest', { threadId: second });
+  } finally { timers?.mockRestore(); now.mockRestore(); }
+  expect(watches.of(first)[0]?.paused).toBeNull();
+  expect(delays).toContain(1_000);
+});
+
 test('a first read that answers after its watch was stopped and started again leaves the new watch alone', async () => {
   const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
   const gate = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();

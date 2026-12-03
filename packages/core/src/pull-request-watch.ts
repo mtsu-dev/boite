@@ -308,7 +308,7 @@ export class PullRequestWatches {
       if (fingerprint.state !== 'OPEN' && seq <= pass.seq) ({ value: fingerprint, at, seq, read: basis } = await this.#shared('fingerprint', record, pass, { after: pass.seq }, readFingerprint));
       runtime.readSeq = seq;
       if (fingerprint.state !== 'OPEN') {
-        if (!baseline) await this.#end(threadId, record, runtime, pass, { at, seq }, fingerprint.state);
+        if (!baseline && !await this.#end(threadId, record, runtime, pass, { at, seq }, fingerprint.state)) return 'OPEN';
         return fingerprint.state;
       }
       const statusMoved = record.fingerprint?.status !== fingerprint.status;
@@ -337,7 +337,7 @@ export class PullRequestWatches {
       const read = fresh.value;
       // Merged or closed between the two reads: that is the news, not leaving the queue.
       if (read.state !== 'OPEN') {
-        if (!baseline) await this.#end(threadId, record, runtime, pass, fresh, read.state);
+        if (!baseline && !await this.#end(threadId, record, runtime, pass, fresh, read.state)) return 'OPEN';
         return read.state;
       }
       const required = await this.#requiredOf(threadId, record, read.base);
@@ -402,13 +402,19 @@ export class PullRequestWatches {
    * failed closer read throws to `#read`, which backs off as for any read; the
    * next read finds the same state and asks again.
    */
-  async #end(threadId: ThreadId, record: WatchRecord, runtime: Runtime, pass: ReadPass, seen: { at: number; seq: number }, state: 'MERGED' | 'CLOSED'): Promise<void> {
+  async #end(threadId: ThreadId, record: WatchRecord, runtime: Runtime, pass: ReadPass, seen: { at: number; seq: number }, state: 'MERGED' | 'CLOSED'): Promise<boolean> {
     const { value: closer, at: closerAt, seq: closerSeq } = await this.#shared('closer', record, pass, { after: seen.seq }, () => this.#graphql(threadId, record, CLOSER_QUERY).then(parseCloser));
-    if (this.#find(threadId, record.url) !== record) return;
+    if (this.#find(threadId, record.url) !== record) return true;
     // The closer read answered too, and when it saw the same state it dates it.
     runtime.readSeq = Math.max(runtime.readSeq, closerSeq);
+    // Open again when asked who closed it: nothing ends, and the next fingerprint, read after this, says what holds.
+    if (closer.state === 'OPEN') {
+      this.#answered(runtime, record);
+      this.#next(runtime, record, closerAt);
+      return false;
+    }
     await this.core.linkedPullRequests.observe(threadId, record.url, state, undefined, closer.state === state ? Math.max(seen.at, closerAt) : seen.at);
-    if (this.#find(threadId, record.url) !== record) return;
+    if (this.#find(threadId, record.url) !== record) return true;
     this.#answered(runtime, record);
     this.core.log('info', `pull request #${record.number} is ${state.toLowerCase()}${closer.by ? ` by ${closer.by}` : ''}: its watch ended`, { source: 'pull-request-watch', threadId });
     if (!closer.by || (closer.own && this.#atWork(threadId, closer.at))) {
@@ -424,6 +430,7 @@ export class PullRequestWatches {
     this.#save(threadId);
     this.#changed(threadId);
     if (state === 'MERGED') this.core.workforce.triggers.pullRequest(threadId, record.url, [{ kind: 'merged', key: String(closer.at) }]);
+    return true;
   }
 
   /**
@@ -474,6 +481,8 @@ export class PullRequestWatches {
       this.#rateStrikes = 0;
       this.#rateUntil = 0;
       for (const id of this.#records.keys()) this.#changed(id);
+      // The timer waited for the pause: outside a pass, which re-arms it when it ends, watches due meanwhile read now.
+      if (!this.#pass) this.#schedule();
     }
     return raw;
   }

@@ -383,7 +383,8 @@ it, and remarks only one begun after that detail; a watch takes another's
 detail only with the fingerprint that detail followed, itself less than a
 minute old, and reads the remarks again when that fingerprint shows new ones.
 A merged or closed state read in an earlier pass is read again before it ends
-a watch. A linked PR keeps when its last read began, whether a refresh or the
+a watch, and the read that asks who closed it must still find it closed. A
+linked PR keeps when its last read began, whether a refresh or the
 repository's page made it, and when a watch last read its state and head: an
 older read changes neither, a watch read begun in the same millisecond as the
 link's last read leaves it, and a page read in that millisecond that disagrees
