@@ -149,3 +149,12 @@ export function memberDroppedAt(groupId: string, coreId: string): number | undef
 export function clearMemberDropped(groupId: string, coreId: string): void {
   setMark(memberKey(groupId, coreId), null);
 }
+
+/**
+ * Whether another group, and not `groupId`, recorded dropping this machine. Its address marks then tell of that group's drop:
+ * a group that admits the machine again at the same address may restart its admissions where the other one ended.
+ */
+export function droppedElsewhere(groupId: string, coreId: string): boolean {
+  const keys = Object.keys(droppedAddresses()), own = memberKey(groupId, coreId);
+  return !keys.includes(own) && keys.some((key) => key.startsWith('member ') && key.endsWith(` ${coreId}`));
+}

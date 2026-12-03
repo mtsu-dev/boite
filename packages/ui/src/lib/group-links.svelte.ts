@@ -2,7 +2,7 @@ import { groupRelayUrl, parseGroupRelayUrl, withoutTrailingSlashes, type Group, 
 import { WsClient, type SocketFactory } from './client';
 import { browserSocket } from './ws-client-utils';
 import { askGroup, FAST_PROBE_MS, firstReachable, firstRoute, gainsRoute, holdsBack, offlineProbeDelay, readmitted, RETRY_MAX_MS, RETRY_MS, routeKey, type MemberRetry, type Pending, type Wanted } from './group-reach';
-import { clearMemberDropped, DROPPED_HOLD_MS, droppedAt, isDropped, isMemberDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
+import { clearMemberDropped, DROPPED_HOLD_MS, droppedAt, droppedElsewhere, isDropped, isMemberDropped, memberDroppedAt, readEnvironments, relayKeyFor, rememberGroupAddresses, removeBrought, setDropped, signsFor, type Endpoint, type StoredEnvironment } from './endpoint';
 import { usableAddresses } from './group-addresses';
 import { watchGroupSignals } from './group-signals.svelte';
 import type { Machine, Workspace } from './workspace.svelte';
@@ -205,7 +205,7 @@ export class GroupLinks {
       const anchors = this.#anchors(groupId);
       if (anchors.length === 0) return false;
       // Through a member, as in `reconcile`: an admission marked at an address of the member's own, as a roster lists it, is refused.
-      if (relay !== null && anchors.some((anchor) => anchor.store.group!.cores.some((listed) => listed.coreId === coreId && this.#marked(listed, machine.epoch ?? 0)))) return true;
+      if (relay !== null && anchors.some((anchor) => anchor.store.group!.cores.some((listed) => listed.coreId === coreId && this.#marked(listed, groupId, machine.epoch ?? 0)))) return true;
       const routes = relay === null ? this.#allowed(coreId, groupId) : this.#relays(coreId, groupId, anchors);
       return !routes.includes(machine.id);
     });
@@ -366,7 +366,7 @@ export class GroupLinks {
           // One saved before entries kept their group is of its carrier's.
           const heldGroup = held.groupId ?? GroupLinks.carrier(held, this.workspace.machines)?.store.group?.id;
           if (held.coreId !== core.coreId || heldGroup !== group.id || addresses.includes(held.id)) continue;
-          if (views.some((view) => this.#marked(view, held.epoch ?? 0))) await this.#drop(held, false);
+          if (views.some((view) => this.#marked(view, group.id, held.epoch ?? 0))) await this.#drop(held, false);
         }
         // A member whose roster lists an admission dropped at one of its addresses carries nothing new: the address it
         // dials may be that very one. A route where an entry still sits stands, its admission having passed the line above.
@@ -561,16 +561,16 @@ export class GroupLinks {
 
   /**
    * Whether another window recorded the group dropping admission `epoch` of the member listed as `listed` at one of the addresses listed with
-   * it. A drop through a member is the member mark, which names its group (`#memberMarked`); a route's own mark holds that route alone.
+   * it, unless only another group's drop marked it: that group's admissions are not this one's. A route's own mark holds that route alone.
    */
-  #marked(listed: GroupCore, epoch = listed.epoch): boolean {
-    return listed.addresses.some((address) => !this.#open(address, epoch));
+  #marked(listed: GroupCore, groupId: string, epoch = listed.epoch): boolean {
+    return !droppedElsewhere(groupId, listed.coreId) && listed.addresses.some((address) => !this.#open(address, epoch));
   }
 
   /** Whether this machine lists the member at an admission dropped at one of its addresses, or for the member itself: a carrier that has not caught up. */
   #stale(machine: Machine, coreId: string): boolean {
     const group = machine.store.group, listed = group?.cores.find((core) => core.coreId === coreId);
-    return listed !== undefined && (this.#marked(listed) || this.#memberMarked(group!.id, coreId, listed.epoch));
+    return listed !== undefined && (this.#marked(listed, group!.id) || this.#memberMarked(group!.id, coreId, listed.epoch));
   }
 
   /** Whether the group dropped this admission of the member, in a mark that has not stood its hold. */
@@ -758,7 +758,7 @@ export class GroupLinks {
         const stillOpen = (spent = false): boolean => {
           const now = listed();
           return this.#stillOpen(url, relay !== null, admitted, groupId, spent)
-            && (relay === null || (now === undefined ? spent && !this.#marked(admitted) : now.epoch === admitted.epoch && !this.#marked(now)));
+            && (relay === null || (now === undefined ? spent && !this.#marked(admitted, groupId) : now.epoch === admitted.epoch && !this.#marked(now, groupId)));
         };
         if (!stillOpen()) {
           moved = true;

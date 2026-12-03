@@ -673,7 +673,10 @@ member that still lists the admission that was dropped, and such a member
 carries the client to it no more, since a carrier picks the address it dials. A
 drop recorded through a member is the member mark, which names its group: a
 route's own mark holds that route alone, so one written in a group the member
-left says nothing of its admission in another. A
+left says nothing of its admission in another. The mark at one of the
+machine's own addresses keeps its relays closed too, unless only another
+group's member mark recorded the drop: a group that admits the machine again
+at that address starts its admissions over, and its relays still carry it. A
 mark at one of the machine's addresses, as any hand-paired machine of the group
 lists them, also lets go of an entry kept for that admission through a member,
 while one a later admission let in stays: at start before its key is sent when

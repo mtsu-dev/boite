@@ -1931,6 +1931,16 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(reach.mock.calls.flatMap(([addresses]) => addresses)).toContain('http://10.0.0.7:1/group/relay/b');
   }));
 
+  it('dials a member of its new group through its relays though the group it left marked its own address', () => race(async () => {
+    // b, reached at its own address, was dropped from the old group; it joined c's group since, at the same address and its first admission there.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 }, 'member old b': { at: Date.now(), epoch: 1 } }));
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { reach } = racing({ direct: [null, null], relay: [null, null] });
+    await new GroupLinks(workspace([c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(reach.mock.calls.flatMap(([addresses]) => addresses)).toContain('http://10.0.0.7:1/group/relay/b');
+  }));
+
   it('asks the ticket of its own address of another member once the one that vouched left the group, still connected', () => race(async () => {
     const through = 'http://10.0.0.7:1/group/relay/b';
     const a = machine('http://10.0.0.1:1', { group: group('a', members) });
