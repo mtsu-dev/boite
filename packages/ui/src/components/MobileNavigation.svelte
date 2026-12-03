@@ -123,7 +123,10 @@
   let search = $state('');
   const query = $derived(search.trim().toLocaleLowerCase());
   const chatting = $derived(screen === 'chat' && !recover && store.page === 'chat');
-  /** No AI yet and no thread open: the screen is the first run's, with nothing to go back to and no thread to name. */
+  /**
+   * No AI yet and no thread open: the screen is the first run's, with no thread to name. Its Back stays: the list holds
+   * the other machines, their threads and the tabs, and without it a phone opened on such a machine has no way out.
+   */
   const firstRun = $derived(chatting && !store.openThread && needsAnAI(store));
   /** The bottom bar: on every list and page, the recovery screen too, not in a conversation nor in one a page opened. Only a phone's width draws it. */
   $effect.pre(() => { tabbed = !chatting && store.page !== 'settings' && !(store.page === 'agents' && mobileChrome.detail); });
@@ -322,8 +325,8 @@
 <!-- Resizing releases the phone's controls, but keeps this navigation's filters and list state. -->
 {#if narrow.current}
 <header class="mobile-header" class:chatting={chatting && !firstRun} class:settings={store.page !== 'chat'} class:detail-hidden={store.page === 'agents' && mobileChrome.detail} data-testid="mobile-header" data-slide={slide.direction} bind:this={header}>
-  {#if chatting && !firstRun}
-    <!-- The only way out of a conversation on a phone. A thread that waits elsewhere is in its name and the tab bar's count, not a dot on the arrow. -->
+  {#if chatting}
+    <!-- The only way out of a conversation on a phone, and of a first run's draft. A thread that waits elsewhere is in its name and the tab bar's count, not a dot on the arrow. -->
     {#if store.openThread?.parentThreadId}
       <!-- A subagent's conversation goes back to the thread that started it, where its row was. -->
       {@const parentId = store.openThread.parentThreadId}
