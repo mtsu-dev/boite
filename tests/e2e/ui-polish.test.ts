@@ -7,6 +7,7 @@ import { startDevUi } from './lib/ui.ts';
 // browser drew: jsdom lays nothing out.
 let server: { close(): Promise<void> };
 let page: BrowserPage;
+let base: string;
 const id = (name: string) => `[data-testid="${name}"]`;
 
 async function onStore(code: string) {
@@ -25,7 +26,8 @@ async function capture(name: string) {
 beforeAll(async () => {
   const port = await freePort();
   server = await startDevUi(port);
-  page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1440, height: 900 } });
+  base = `http://127.0.0.1:${port}/?fake=1&open=recent`;
+  page = await BrowserPage.launch({ url: base, windowSize: { width: 1440, height: 900 } });
   await page.waitFor(`document.querySelector('${id('composer-effort')}')`, 40_000);
 }, 90_000);
 
@@ -216,3 +218,67 @@ test('a turn footer that wraps leaves no dot at either end of a line', async () 
   await capture('polish-turn-footer-phone.png');
   await size(1440, 900);
 }, 30_000);
+
+test('the subagents count in a Windows window\'s panel strip stays on one line, clear of the caption buttons', async () => {
+  // Issue 1318: in French on a 1280 px Windows window with four panels open,
+  // "1 au travail, 61 terminés" wrapped one word per line and rose over Minimize.
+  const windows = await BrowserPage.launch({ url: base, windowSize: { width: 1280, height: 800 }, locale: 'fr' });
+  try {
+    await windows.send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0', platform: 'Win32' });
+    // The shell's bridge, enough for the window to draw its caption buttons (TitleBar.svelte): no update, a user at the window.
+    await windows.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const answers = {
+        app_update_status: { phase: 'idle', currentVersion: '2.0.0', currentChannel: 'stable', channel: 'stable', version: null, notes: null, publishedAt: null, received: 0, total: null, error: null, supported: false },
+        user_presence: { idleMs: 0, foreground: true }, 'plugin:window|is_maximized': false, 'plugin:window|is_fullscreen': false
+      };
+      window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
+        invoke: async (command) => answers[command] ?? null,
+        transformCallback: () => 1, unregisterCallback: () => {}, convertFileSrc: (path) => path };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };` });
+    await windows.navigate(base);
+    await windows.waitFor(`document.querySelector('${id('composer')}') && document.querySelector('${id('titlebar-controls')}')`, 40_000);
+    await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
+      store.panel.closeAll();
+      for (const kind of ['files', 'changes', 'terminal', 'agents']) store.panel.open(kind);
+    })`);
+    await windows.waitFor(`document.querySelector('${id('delegation-surface')}') && document.querySelector('${id('panel-surface-head')} ${id('delegation-head')}')`);
+    // One subagent at work and 61 finished, under the open conversation: placeholder titles only.
+    await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
+      const parent = store.openThread, now = Date.now();
+      const agents = Array.from({ length: 62 }, (_, i) => ({
+        thread: { ...parent, messages: undefined, id: 'sub-' + i, title: 'Subagent ' + (i + 1), parentThreadId: parent.id, status: i === 0 ? 'running' : 'idle', createdAt: now - 60_000 * (i + 1) },
+        profileId: 'review', task: 'Task ' + (i + 1), lastTurn: null, result: null }));
+      store.delegation = { rootThreadId: parent.id, config: { ...store.delegation?.config, enabled: true, paused: false, profiles: [] }, agents, nativeAgents: [], messages: [], turnsUsed: 0, usage: { inputTokens: 0, outputTokens: 0 } };
+    })`);
+    await windows.waitFor(`document.querySelector('${id('delegation-stop-all')}')`);
+    await windows.evaluate(`document.querySelector('${id('contact-request-dismiss')}')?.click()`);
+    await windows.settleAnimations();
+    await windows.screenshot(join(import.meta.dir, '.artifacts', 'polish-windows-delegation-head.png'));
+    const layout = await windows.evaluate<{ text: string; lines: number; head: DOMRect; strip: DOMRect; controls: DOMRect; blocked: string[]; stop: { name: string; inStrip: boolean } }>(`(() => {
+      const box = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
+      const head = document.querySelector('${id('delegation-head')}');
+      const strip = box('${id('panel-titlebar')}');
+      const blocked = [...document.querySelectorAll('${id('titlebar-controls')} button')].filter((button) => {
+        const r = button.getBoundingClientRect();
+        return !button.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+      }).map((button) => button.getAttribute('aria-label'));
+      const stop = document.querySelector('${id('delegation-stop-all')}');
+      const s = stop.getBoundingClientRect();
+      return {
+        text: head.textContent,
+        lines: Math.round(head.getBoundingClientRect().height / parseFloat(getComputedStyle(head).lineHeight)),
+        head: box('${id('panel-surface-head')}'), strip, controls: box('${id('titlebar-controls')}'), blocked,
+        stop: { name: stop.getAttribute('aria-label') ?? stop.textContent.trim(), inStrip: s.width > 0 && s.top >= strip.top && s.bottom <= strip.bottom }
+      };
+    })()`);
+    expect(layout.text).toBe('1 au travail, 61 terminés');
+    expect(layout.lines).toBeLessThanOrEqual(1);
+    expect(layout.head.top).toBeGreaterThanOrEqual(layout.strip.top);
+    expect(layout.head.bottom).toBeLessThanOrEqual(layout.strip.bottom);
+    expect(layout.head.top).toBeGreaterThanOrEqual(layout.controls.bottom);
+    expect(layout.blocked).toEqual([]);
+    expect(layout.stop).toEqual({ name: 'Tout arrêter', inStrip: true });
+  } finally {
+    await windows.close();
+  }
+}, 90_000);

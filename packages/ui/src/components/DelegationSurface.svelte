@@ -230,11 +230,11 @@
   {:else}
     <!-- Its head says what it holds (the door already names the panel), then its one set of actions. -->
     <SurfaceHead>
-      <h2 class="ui-label" data-testid="delegation-head">{headline}</h2>
+      <h2 class="ui-label" title={headline} data-testid="delegation-head">{headline}</h2>
       {#if view && (!config.enabled || config.paused)}<span class="state ui-label-box" data-testid="delegation-state"><span class="ui-label">{config.enabled ? strings.delegation.paused : strings.delegation.off}</span></span>{/if}
       <span class="spacer"></span>
       {#if busy}
-        <button type="button" class="quiet small" data-testid="delegation-stop-all" onclick={() => void store.stopDelegatedAgent()}><Square size={11} fill="currentColor" /><span class="ui-label">{strings.delegation.stopAll}</span></button>
+        <button type="button" class="quiet small stop-all" aria-label={strings.delegation.stopAll} title={strings.delegation.stopAll} data-testid="delegation-stop-all" onclick={() => void store.stopDelegatedAgent()}><Square size={11} fill="currentColor" /><span class="ui-label">{strings.delegation.stopAll}</span></button>
       {/if}
       {#if store.owner && view}
         <button type="button" class="ghost small icon" class:on={settings} aria-label={strings.delegation.configure} title={strings.delegation.configure} aria-pressed={settings} data-testid="delegation-settings-toggle" onclick={() => (settings = !settings)}><Settings size={15} strokeWidth={1.75} /></button>
@@ -312,6 +312,11 @@
 <style>
   .delegation { container-type: inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
   h2 { min-width: 0; margin: 0; color: var(--color-foreground); font-size: inherit; font-weight: 500; }
+  /* In a desktop panel strip (RightPanel.svelte) the count keeps one line and cuts its end: wrapped, it rose
+     above the strip over the window's caption buttons (issue 1318). Short of room, Stop all is its square,
+     named by its tooltip, so the count keeps the words. */
+  :global(.surface-head) h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :global(.surface-head.tight) .stop-all .ui-label { display: none; }
   .on { background: var(--color-active); color: var(--color-foreground); }
   .state { padding: 1px 7px; border-radius: 999px; background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .spacer { flex: 1; }
