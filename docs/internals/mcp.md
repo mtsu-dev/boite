@@ -57,8 +57,11 @@ subagent threads they start, one level down. Any other thread follows the scope.
 under the `mcp: false` policy too, and `tools`: names and read-only flags from
 the last successful test (journal setting `mcp-tools:<id>`), else from the
 `tools/list` a conversation cached (`mcp-manifest:managed:<id>`), else `null`.
-A tool is read-only only when its `annotations.readOnlyHint` is `true`. An edit
-or a removal clears both; the server's switch keeps them; a test that finishes
+A tool is read-only only when its `annotations.readOnlyHint` is `true`. The
+server's global switch keeps the last successful test's tool list but clears
+the cached manifest. If the server has never passed a test, its tool list stays
+empty until a test succeeds or a conversation starts the server and caches a
+fresh manifest. An edit or a removal clears both caches. A test that finishes
 after an edit records nothing.
 
 `mcp.agent.toggle` writes only the `agents` map. A choice equal to the scope's
