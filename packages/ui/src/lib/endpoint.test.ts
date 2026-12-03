@@ -143,6 +143,21 @@ describe('resolveEndpoint', () => {
     expect(endpoint).toEqual({ url: 'https://my-core.example', token: 'session-key', paired: true });
   });
 
+  test('a refused link falls back on no core the start read that the group dropped while the owner answered', async () => {
+    storeEndpoint({ url: 'http://10.0.0.5:1', token: 'a-key', paired: true, coreId: 'a', groupId: 'grp', epoch: 1 });
+    at('/?core=https://other.example');
+
+    const endpoint = await resolveEndpoint(false, async () => {
+      // Another window heard the group drop it, then opened another member nobody vetted.
+      setDropped('http://10.0.0.5:1', 1, 'grp');
+      storeEndpoint({ url: 'http://10.0.0.8:1', token: 'b-key', paired: true, coreId: 'b', groupId: 'grp', epoch: 1 });
+      return false;
+    });
+
+    expect(endpoint?.token).not.toBe('a-key');
+    expect(endpoint?.token).not.toBe('b-key');
+  });
+
   test('with nobody to ask, a link to an unknown core is refused', async () => {
     storeEndpoint({ url: 'https://my-core.example', token: 'session-key', paired: true });
     at('/?core=https://other.example&grant=minted-there');

@@ -699,7 +699,7 @@ vetted before it is connected;
 a refused key that another window replaced meanwhile leaves the replacement
 where it is. A link the owner refuses falls back on the stored core only when
 that is the core the start read, or a key no vetting holds back; otherwise on
-the core the start read. A key the window opened on whose entry went during the
+the core the start read, unless the group dropped that one meanwhile too. A key the window opened on whose entry went during the
 start is written back under its own admission, not that of another key the
 start read at the same address. A key saved
 without its group, reached through a member, is vetted against the roster of

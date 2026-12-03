@@ -4,7 +4,7 @@ import { GRANT_QUERY_PARAM, PAIR_QUERY_PARAM, parseGroupRelayUrl, withoutTrailin
 import { heldDeviceKey } from './device-key';
 import { mobileApp } from './shell-platform';
 
-import { setDropped } from './endpoint-dropped';
+import { isDropped, isMemberDropped, setDropped } from './endpoint-dropped';
 import { readEnvironments } from './endpoint-env';
 import { insideTauri } from './endpoint-main';
 import { readStoredEndpoint, brought, signsOf, isEndpoint, type Endpoint } from './endpoint-storage';
@@ -285,9 +285,10 @@ export async function resolveEndpoint(
   const linked = takeFromQuery();
   if (linked && (await followLink(linked, approve))) return linked;
   // A key the group brought over plain HTTP that another window stored while the owner answered the link was vetted by nobody:
-  // the window opens on the core the start read.
+  // the window opens on the core the start read, unless the group dropped that one meanwhile too.
   const read = readStoredEndpoint();
-  const stored = linked !== null && read?.coreId !== undefined && read.url.startsWith('http://') && (read.url !== before?.url || read.token !== before.token) ? before : read;
+  const standing = before !== null && !isDropped(before.url) && !isMemberDropped(before.groupId, before.coreId, before.epoch) ? before : null;
+  const stored = linked !== null && read?.coreId !== undefined && read.url.startsWith('http://') && (read.url !== before?.url || read.token !== before.token) ? standing : read;
 
   if (insideTauri()) {
     if (stored?.paired && !preferLocal) return stored;
