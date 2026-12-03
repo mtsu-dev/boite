@@ -149,6 +149,60 @@ test('a read older than a link\'s last full read changes nothing, and one tied w
   expect(refreshes).toEqual([false, true]);
 });
 
+test('a watch read begun in the same millisecond as the link\'s last check leaves it, and nothing undoes a merge', async () => {
+  const owner = await harness.connect(), { threadId } = await echoThread(harness, owner);
+  const key = `linked-pull-requests:${threadId}`;
+  const links = new LinkedPullRequests(harness.core, async () => { throw new Error('no read expected'); });
+  // A refresh begun at 200 ms found the head on a fork; a watch read begun then names the old one.
+  harness.core.journal.setSetting(key, [{ ...pr(1), headRepository: 'fork/repo', checkedAt: 200 }]);
+  await links.observe(threadId, pr(1).url, 'OPEN', { head: 'feature-1', headRepository: 'example/repo' }, 200);
+  expect(links.saved(threadId)[0]).toMatchObject({ headRepository: 'fork/repo', checkedAt: 200 });
+  expect(links.saved(threadId)[0]?.observedAt).toBeUndefined();
+  // The refresh found it merged: a watch's open answer, in that millisecond or later, does not reopen it.
+  harness.core.journal.setSetting(key, [{ ...pr(1), state: 'MERGED', checkedAt: 200 }]);
+  for (const at of [200, 300]) await links.observe(threadId, pr(1).url, 'OPEN', undefined, at);
+  expect(links.saved(threadId)[0]?.state).toBe('MERGED');
+});
+
+test('of two reads of one update, the repository index keeps the one begun later, so a new link takes the newer title', async () => {
+  const owner = await harness.connect();
+  const { threadId } = await echoThread(harness, owner, 'First');
+  const { threadId: other } = await echoThread(harness, owner, 'Second');
+  const url = 'https://github.com/example/repo/pull/7';
+  const base = Date.now(), updatedAt = new Date(base - 60_000).toISOString();
+  let clock = base, title = 'Old title';
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+  const replacement = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, command, args, options) => {
+    if (command !== 'gh') return spawn(scope, command, args, options);
+    const node = { number: 7, url, state: 'OPEN', title, isDraft: false, headRefName: 'topic', baseRefName: 'main',
+      headRepository: { name: 'repo' }, headRepositoryOwner: { login: 'example' }, isCrossRepository: false, updatedAt };
+    const page = args[0] === 'api', held = page && clock === base + 20_000;
+    if (held) started.resolve();
+    return { proc: { stdout: new Response(JSON.stringify(page ? [node] : node)).body!, stderr: new Response('').body!, pid: 0 },
+      exited: held ? release.promise.then(() => 0) : Promise.resolve(0), record: {}, stop: () => undefined } as unknown as ReturnType<typeof spawn>;
+  });
+  try {
+    await harness.core.linkedPullRequests.link(threadId, url);
+    // The repository's page is read at 20 s and answers late; GitHub renamed the
+    // pull request within the same second of its update, and a refresh at 20.001 s reads it.
+    clock = base + 20_000;
+    const late = harness.core.pullRequests.detail(threadId, url);
+    await started.promise;
+    clock = base + 20_001;
+    title = 'New title';
+    expect((await harness.core.linkedPullRequests.list(threadId, true))[0]?.title).toBe('New title');
+    release.resolve();
+    await late;
+    clock = base + 20_002;
+    expect((await harness.core.linkedPullRequests.link(other, url))[0]).toMatchObject({ title: 'New title', checkedAt: base + 20_001 });
+  } finally {
+    now.mockRestore();
+    replacement.mockRestore();
+  }
+});
+
 test('dependency ordering separates repositories, forks and ambiguous branch names and terminates on cycles', () => {
   expect(orderPullRequests([pr(3, 'feature-2'), pr(1), pr(2, 'feature-1')]).map(p => p.number)).toEqual([1, 2, 3]);
   expect(orderPullRequests([pr(2, 'feature-1'), { ...pr(1), headRepository: 'fork/repo' }]).map(p => p.number)).toEqual([2, 1]);

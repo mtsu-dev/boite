@@ -499,13 +499,18 @@ export class PullRequests {
     if (branch !== undefined) index.branches.add(branch);
   }
 
-  /** The newer of two reads of one pull request wins; an undated one replaces nothing dated. */
+  /**
+   * The newer of two reads of one pull request wins; an undated one replaces
+   * nothing dated. GitHub dates an update to the second: of two reads of the
+   * same one, the read begun later wins.
+   */
   #merge(index: RepositoryIndex, values: unknown[]): void {
     for (const value of values) {
       const key = toPullRequest(value).url.toLowerCase();
       const held = index.values.get(key);
       const heldAt = held === undefined ? NaN : updatedAt(held);
       if (Number.isFinite(heldAt) && !(updatedAt(value) >= heldAt)) continue;
+      if (held !== undefined && updatedAt(value) === heldAt && (this.#readAt.get(value as object) ?? 0) < (this.#readAt.get(held) ?? 0)) continue;
       index.values.set(key, value as Record<string, unknown>);
     }
   }

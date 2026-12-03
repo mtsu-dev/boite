@@ -63,7 +63,7 @@ interface Runtime {
   settleAt: number;
   /** When the read of `detail` began. */
   detailAt: number;
-  /** Restored with news to tell and not read since: the news waits for a read. */
+  /** News waits for a read begun once its burst settled, after a restart too: none has begun yet. */
   unread: boolean;
 }
 
@@ -192,7 +192,8 @@ export class PullRequestWatches {
       const state = await this.#read(threadId, record, { id: ++this.#passes, at: Date.now(), seq: this.#seq }, true);
       if (state !== 'OPEN' && state !== null) throw refused(`pull request #${record.number} is ${state.toLowerCase()}; there is nothing to watch`, { field: 'url', expected: 'an open pull request' });
     } catch (error) {
-      this.#remove(threadId, record.url);
+      // A watch stopped and started again during this read is no longer this one.
+      if (this.#find(threadId, record.url) === record) this.#remove(threadId, record.url);
       throw error;
     }
     this.#save(threadId);
@@ -309,8 +310,7 @@ export class PullRequestWatches {
       const rulesDue = !kept || (kept.base !== '' && this.#required.stamp(rulesKey(record, kept.base)) !== runtime.rules);
       if (!statusMoved && !remarksDue && !rulesDue) {
         this.#answered(runtime, record);
-        runtime.settleAt = 0;
-        runtime.nextReadAt = at + this.#timing.intervalMs;
+        this.#next(runtime, record, at);
         return 'OPEN';
       }
       // Rules alone expired: the checks already read are judged against them, with no detail read.
@@ -352,12 +352,8 @@ export class PullRequestWatches {
       if (changes.length && !baseline) {
         record.pending = mergeChanges(record.pending, changes);
         record.pendingSince ??= now;
-        // Read again when the burst settles, so what it brought goes out together.
-        runtime.settleAt = runtime.nextReadAt = record.pendingSince + this.#timing.coalesceMs;
-      } else {
-        runtime.settleAt = 0;
-        runtime.nextReadAt = at + this.#timing.intervalMs;
       }
+      this.#next(runtime, record, at);
       if (!baseline) { this.#save(threadId); this.#changed(threadId); this.core.workforce.triggers.pullRequest(threadId, record.url, triggerEvents); }
       return 'OPEN';
     } catch (error) {
@@ -429,6 +425,18 @@ export class PullRequestWatches {
       if (startedAt - CLOCK_SLACK_MS <= at) return true;
     }
     return false;
+  }
+
+  /**
+   * When to read next, after a read begun at `at`: when the burst still
+   * waiting settles, so what it brought goes out together, else an interval
+   * later. Its news is told only after a read begun once it settled.
+   */
+  #next(runtime: Runtime, record: WatchRecord, at: number): void {
+    const settle = record.pendingSince === null ? 0 : record.pendingSince + this.#timing.coalesceMs;
+    runtime.unread = at < settle;
+    runtime.settleAt = runtime.unread ? settle : 0;
+    runtime.nextReadAt = runtime.unread ? settle : at + this.#timing.intervalMs;
   }
 
   #answered(runtime: Runtime, record: WatchRecord): void {

@@ -136,8 +136,9 @@ export class LinkedPullRequests {
   }
   /**
    * A watch already read this state from GitHub, in a read begun at `readAt`.
-   * All surfaces share that answer, unless the link was checked since: a
-   * merge always counts, since nothing undoes it, and a check never moves back.
+   * All surfaces share that answer, unless the link was checked since or in
+   * the same millisecond, when which saw GitHub last is unknown: a merge
+   * always counts and stays, since nothing undoes it, and a check never moves back.
    */
   observe(threadId: string, url: string, state: LinkedPullRequest['state'], head?: Pick<LinkedPullRequest, 'head' | 'headRepository'>, readAt = Date.now()): Promise<LinkedPullRequest[]> {
     return this.serialize(threadId, async () => {
@@ -146,7 +147,7 @@ export class LinkedPullRequests {
       // A head GitHub renamed moves the branch the link claims; an empty answer changes nothing.
       const moved = (pr: LinkedPullRequest) => (head?.head ? pr.head !== head.head : false) || (head?.headRepository ? pr.headRepository !== head.headRepository : false);
       const last = (pr: LinkedPullRequest) => Math.max(pr.checkedAt ?? 0, pr.observedAt ?? 0);
-      const ours = (pr: LinkedPullRequest) => pr.url.toLowerCase() === key && (state === 'MERGED' || last(pr) <= readAt);
+      const ours = (pr: LinkedPullRequest) => pr.url.toLowerCase() === key && pr.state !== 'MERGED' && (state === 'MERGED' || last(pr) < readAt);
       if (!list.some(pr => ours(pr) && (pr.state !== state || pr.error || moved(pr)))) {
         // The same answer, read later, still dates it: an older read cannot undo it.
         if (!list.some(pr => ours(pr) && last(pr) < readAt)) return list;

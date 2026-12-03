@@ -955,8 +955,8 @@ test('watches of one pull request share its reads across passes, and each still 
   github.updatedAt = said;
   github.calls = [];
   await run(70);
-  // The read that saw it, and the one a second later that found the burst over.
-  expect([count('fingerprint'), count('detail'), count('issues/7/comments?per_page=100&page=1'), count('pulls/7/reviews?per_page=100&page=1')]).toEqual([2, 1, 1, 1]);
+  // With no burst to wait for, the read that saw it is the one it is told after.
+  expect([count('fingerprint'), count('detail'), count('issues/7/comments?per_page=100&page=1'), count('pulls/7/reviews?per_page=100&page=1')]).toEqual([1, 1, 1, 1]);
   for (const threadId of threads) {
     await settled(threadId);
     expect(wakes(threadId)).toHaveLength(1);
@@ -1140,6 +1140,71 @@ test('after a restart, news whose burst settled during the downtime is read agai
     now.mockRestore();
     await restarted?.close();
   }
+});
+
+test('news waits for a read begun once its burst settled, even when another watch holds the pass past that time', async () => {
+  const { owner, threadId: first, github, watches, drive } = await watchedThread({ intervalMs: 60_000, coalesceMs: 20_000 });
+  // The second watch follows another pull request, so it shares no read with the first.
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  const other = URL.replace('/7', '/8');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, (harness!.core.journal.getSetting(`linked-pull-requests:${first}`) as { url: string }[]).map(link => ({ ...link, url: other, number: 8 })));
+  const start = Date.now();
+  let clock = start, hold = false;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const gate = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (hold && github.calls.at(-1) === 'fingerprint') { hold = false; asked.resolve(); await gate.promise; }
+    return reply;
+  });
+  try {
+    github.mergeState = 'CLEAN';
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    clock = start + 19_000;
+    await owner.call('threads.watchPullRequest', { threadId: second, url: other });
+    // The branch falls behind at 60 s: the first watch's news is due at 80 s.
+    clock = start + 60_000;
+    github.mergeState = 'BEHIND';
+    await drive();
+    // It catches up; the pass at 79 s reads only the second watch, whose read answers at 81 s.
+    clock = start + 79_000;
+    github.mergeState = 'CLEAN';
+    hold = true;
+    const pass = drive();
+    await asked.promise;
+    clock = start + 81_000;
+    gate.resolve();
+    await pass;
+    await settled(first);
+    expect(wakes(first)).toHaveLength(0);
+    // The next pass reads it again and finds nothing to tell.
+    clock = start + 82_000;
+    await drive();
+    await settled(first);
+    expect([wakes(first).length, watches.of(first)[0]!.seen?.behind]).toEqual([0, false]);
+  } finally { now.mockRestore(); }
+});
+
+test('a first read that answers after its watch was stopped and started again leaves the new watch alone', async () => {
+  const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const gate = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
+  let hold = true;
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (hold && github.calls.at(-1) === 'fingerprint') { hold = false; asked.resolve(); await gate.promise; }
+    return reply;
+  });
+  // The first watch's read sees the pull request closed and answers late; it reopens,
+  // and the watch is stopped and started again meanwhile.
+  github.state = 'CLOSED';
+  const old = thrown(owner.call('threads.watchPullRequest', { threadId }));
+  await asked.promise;
+  github.state = 'OPEN';
+  watches.unwatch(threadId, URL);
+  expect((await watches.watch(threadId, URL)).seen).not.toBeNull();
+  gate.resolve();
+  expect(await old).toThrow('closed');
+  expect(watches.of(threadId)).toHaveLength(1);
 });
 
 test('checks judged again on new rules keep the date they were read, so they do not undo a later check of the link', async () => {
