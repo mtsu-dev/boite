@@ -211,7 +211,9 @@ machine: what each one reads, what it writes, and a switch for this mochi
 alone. A change applies from its next message, to the mochi and its
 subagents. Until you change it, a mochi gets the servers set to All projects.
 **All connectors** opens Settings > MCP Servers, where you add servers. A
-server turned off there is off for every mochi.
+server turned off there is off for every mochi. A server that signs in, such
+as Notion or Linear, shows **Connect**: you sign in on a separate page, and the
+mochi never sees your password.
 
 ## Cost and control
 

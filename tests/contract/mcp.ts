@@ -120,4 +120,35 @@ export const MCP_SCENARIOS: Record<string, Scenario> = {
       }
     }
   },
+  'mcp.oauth.* reports and cancels sign-ins, refuses servers that do not sign in, and refuses agent peers': async (env: ContractEnv) => {
+    const http = { transport: 'http' as const, enabled: true, scope: 'global' as const, projectIds: [] };
+    const plain = await env.call('mcp.save', { ...http, name: 'Contract plain', url: 'https://plain.example.test/mcp' });
+    const signed = await env.call('mcp.save', { ...http, name: 'Contract sign-in', url: 'https://signin.example.test/mcp', oauth: {} });
+    try {
+      check(JSON.stringify(signed.oauth) === '{}', 'mcp.save keeps the sign-in setting');
+      const status = await env.call('mcp.oauth.status', { id: signed.id });
+      check(status.id === signed.id && status.state === 'disconnected' && status.url === undefined, 'a server never signed in is disconnected');
+      await refused(env.call('mcp.oauth.start', { id: plain.id }), RpcErrorCode.InvalidParams, 'id');
+      await refused(env.call('mcp.oauth.start', { id: 'missing-server' }), RpcErrorCode.InvalidParams, 'id');
+      await refused(env.call('mcp.oauth.complete', { id: signed.id, callback: 'http://127.0.0.1:1/callback?code=c&state=s' }), RpcErrorCode.InvalidParams, 'id');
+      check((await env.call('mcp.oauth.disconnect', { id: signed.id })).state === 'disconnected', 'signing out a server never signed in leaves it disconnected');
+      await refused(env.call('mcp.save', { ...http, name: 'Both', url: 'https://both.example.test/mcp', oauth: {}, secretHeaders: { Authorization: 'Bearer contract-token' } }), RpcErrorCode.InvalidParams, 'secretHeaders');
+      await refused(env.call('mcp.save', { name: 'Stdio sign-in', transport: 'stdio', command: 'contract-mcp', args: [], enabled: true, scope: 'global', projectIds: [], oauth: {} }), RpcErrorCode.InvalidParams, 'oauth');
+      const edited = await env.call('mcp.save', { id: signed.id, name: signed.name, transport: 'http', url: signed.url, scope: 'global', projectIds: [] });
+      check(edited.oauth === undefined, 'an edit without oauth turns the sign-in off');
+
+      const account = (await env.call('accounts.list', {})).find(entry => entry.providerId === 'echo')!;
+      const project = await env.call('projects.add', { path: await env.newFolder(), name: 'MCP sign-in contract' });
+      const thread = await env.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Sign-in peer' });
+      const agent = await env.peer({ agentThreadId: thread.id });
+      try {
+        await refused(agent.call('mcp.oauth.status', { id: signed.id }), RpcErrorCode.Refused);
+        await refused(agent.call('mcp.oauth.start', { id: signed.id }), RpcErrorCode.Refused);
+        await refused(agent.call('mcp.oauth.complete', { id: signed.id, callback: 'http://127.0.0.1:1/callback' }), RpcErrorCode.Refused);
+        await refused(agent.call('mcp.oauth.disconnect', { id: signed.id }), RpcErrorCode.Refused);
+      } finally { agent.disconnect(); }
+    } finally {
+      for (const id of [plain.id, signed.id]) await env.call('mcp.remove', { id }).catch(() => undefined);
+    }
+  },
 };

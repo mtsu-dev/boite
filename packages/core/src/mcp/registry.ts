@@ -6,9 +6,11 @@ import type { Core } from '../core.ts';
 import { invalidParams } from '../errors.ts';
 import { currentOs } from '../paths.ts';
 import type { StdioServer } from './lazy.ts';
+import { McpOAuth, type McpSignIn } from './oauth.ts';
 import { mcpToolsOf, probeMcp } from './probe.ts';
 
-export interface HttpServer { url: string; headers: Record<string, string>; hasSecretHeaders: boolean }
+/** `oauth`: the server signs in, and the proxy asks it for the token of each request. */
+export interface HttpServer { url: string; headers: Record<string, string>; hasSecretHeaders: boolean; oauth?: McpSignIn }
 export type ManagedServer = { id: string; redact: (text: string) => string } & (StdioServer | HttpServer);
 
 type Credentials = { env: Record<string, string>; headers: Record<string, string> };
@@ -51,8 +53,19 @@ export class McpRegistry {
   readonly #agentRevisions = new Map<string, number>();
   readonly #probes = new Set<AbortController>();
   #revision = 0;
+  /** The OAuth sign-ins of the servers that have `oauth`. */
+  readonly oauth: McpOAuth;
 
-  constructor(readonly core: Core) {}
+  constructor(readonly core: Core) {
+    this.oauth = new McpOAuth(core, {
+      get: id => this.get(id),
+      find: id => this.#servers().find(server => server.id === id),
+      changed: (id, ended) => {
+        if (ended) this.core.lazyMcp.revoke(id, false);
+        this.core.bus.emit('mcp.changed', {});
+      },
+    });
+  }
 
   #servers(): McpServer[] { return (this.core.journal.getSetting(SERVERS_KEY) as McpServer[] | undefined) ?? []; }
 
@@ -91,6 +104,8 @@ export class McpRegistry {
     this.#write(current !== undefined
       ? servers.map(server => server.id === next.id ? next : server)
       : [...servers, next], next.id, previous, updated);
+    // Tokens are for one URL: another one, or no sign-in at all, revokes them.
+    if (current?.oauth !== undefined && (next.oauth === undefined || next.url !== current.url)) this.oauth.forget(next.id);
     return next;
   }
 
@@ -168,16 +183,19 @@ export class McpRegistry {
     const updated = previous ? { ...previous } : undefined;
     if (updated) delete updated[id];
     this.#write(this.#servers().filter(server => server.id !== id), id, previous, updated);
+    this.oauth.forget(id);
     return { removed: true };
   }
 
   close(): void {
     for (const probe of this.#probes) probe.abort();
+    this.oauth.close();
   }
 
   revokeManaged(): void {
     const reason = this.core.policy.refusal('mcp');
     for (const probe of this.#probes) probe.abort(reason);
+    this.oauth.close();
     for (const server of this.#servers()) {
       this.#revisions.set(server.id, ++this.#revision);
       this.core.lazyMcp.revoke(server.id, false);
@@ -208,10 +226,10 @@ export class McpRegistry {
     this.core.bus.emit('mcp.changed', {});
   }
 
-  /** `agentId`: the mochi the thread works for (its own thread or a subagent's), whose choices come before the scope. */
+  /** `agentId`: the mochi the thread works for (its own thread or a subagent's), whose choices come before the scope. A server that signs in comes once connected. */
   #matching(projectId: ProjectId | null, agentId: string | null): McpServer[] {
     if (this.core.policy.values.mcp === false) return [];
-    return this.#servers().filter(server => mcpServerReaches(server, projectId, agentId));
+    return this.#servers().filter(server => mcpServerReaches(server, projectId, agentId) && (server.oauth === undefined || this.oauth.connected(server)));
   }
 
   revision(projectId: ProjectId | null, agentId: string | null = null): string | null {
@@ -251,12 +269,20 @@ export class McpRegistry {
       }
     }
     const needles = [...parts].sort((a, b) => b.length - a.length);
-    const redact = (text: string): string => {
+    const fromSaved = (text: string): string => {
       for (const needle of needles) text = text.replaceAll(needle, '[redacted]');
       return text;
     };
+    const signsIn = server.transport === 'http' && server.oauth !== undefined;
+    const redact = signsIn ? (text: string) => this.oauth.redact(server.id, fromSaved(text)) : fromSaved;
     const base = { id: server.id, redact };
-    if (server.transport === 'http') return { ...base, url: server.url!, headers: { ...server.headers, ...secretHeaders }, hasSecretHeaders: Object.keys(secretHeaders).length > 0 };
+    if (server.transport === 'http') {
+      return {
+        ...base, url: server.url!, headers: { ...server.headers, ...secretHeaders },
+        hasSecretHeaders: Object.keys(secretHeaders).length > 0 || signsIn,
+        ...(signsIn ? { oauth: this.oauth.signIn(server.id) } : {}),
+      };
+    }
     return { ...base, command: server.command!, args: server.args!, env: { ...server.env, ...secretEnv } };
   }
 

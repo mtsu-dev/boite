@@ -70,6 +70,13 @@ test('a mochi\'s connectors: one switch per server of its machine, reads and wri
   expect(row('lookup').querySelector<HTMLInputElement>('[role=switch]')!.disabled).toBe(true);
   expect(text(row('lookup'))).toContain('Turned off for every thread.');
 
+  // A server that signs in can be connected from here too: the owner signs in, never the mochi.
+  await client.call('mcp.save', { transport: 'http', url: 'https://notes.example.test/mcp', name: 'Notes', enabled: true, scope: 'global', projectIds: [], oauth: {} });
+  await vi.waitFor(() => expect(row('notes')?.querySelector<HTMLElement>('[data-testid=mcp-sign-in]')?.dataset.state).toBe('disconnected'));
+  expect(text(row('notes').querySelector('[data-testid=mcp-sign-in]'))).toContain('Not connected · You sign in on a separate page: the mochi never sees your password.');
+  expect(row('notes').querySelector('[aria-label="Connect Notes"]')).not.toBeNull();
+  expect(row('filesystem').querySelector('[data-testid=mcp-sign-in]')).toBeNull();
+
   document.querySelector<HTMLButtonElement>('[data-testid=agent-connectors-all]')!.click();
   await idle();
   expect([store.page, store.settingsTab]).toEqual(['settings', 'mcp']);

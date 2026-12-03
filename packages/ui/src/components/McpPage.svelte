@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { BookOpen, Bug, Check, Cloud, Database, ExternalLink, FileText, Folder, GitBranch, ListChecks, LoaderCircle, Pencil, Play, Plug, Plus, Telescope, Trash2, TriangleAlert } from '@lucide/svelte';
+  import { BookOpen, Bug, Check, Cloud, CreditCard, Database, ExternalLink, FileText, Folder, GitBranch, Layers, ListChecks, LoaderCircle, Pencil, Play, Plug, Plus, Telescope, Trash2, TriangleAlert } from '@lucide/svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { mcpServerSlug, RpcErrorCode, type McpPreset, type McpProbeResult, type McpServer, type McpServerInput, type RpcResult } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
@@ -8,6 +8,7 @@
   import { projectName } from '../lib/format';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
+  import McpConnect from './McpConnect.svelte';
   import McpForm from './McpForm.svelte';
   import Notice from './Notice.svelte';
   import SettingsSection from './SettingsSection.svelte';
@@ -27,6 +28,7 @@
   const icons = new Map<string, typeof Plug>([
     ['filesystem', Folder], ['github', GitBranch], ['context7', BookOpen], ['postgresql', Database],
     ['playwright', Telescope], ['fetch', Cloud], ['linear', ListChecks], ['notion', FileText], ['sentry', Bug],
+    ['stripe', CreditCard], ['supabase', Layers],
   ]);
   let projects = $derived(store.projects.filter(project => project.kind !== 'drafts' && !project.archived));
 
@@ -156,6 +158,7 @@
               </div>
               <SettingSwitch aria-label={fill(t.toggle, { name: server.name })} checked={server.enabled} disabled={busy.has(server.id)} onclick={event => { event.preventDefault(); void toggle(server); }} />
             </div>
+            <McpConnect {store} {server} />
             <div class="server-actions">
               <button type="button" class="ghost" disabled={blocked || busy.has(server.id)} aria-label={fill(t.testServer, { name: server.name })} onclick={() => test(server)}>
                 {#if busy.get(server.id) === 'test'}<LoaderCircle class="mcp-spinner" size={14} />{t.testing}

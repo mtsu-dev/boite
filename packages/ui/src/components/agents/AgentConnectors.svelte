@@ -7,6 +7,7 @@
   import type { AgentsView } from '../../lib/agents.svelte';
   import { fill, strings } from '../../lib/strings';
   import { workspace } from '../../lib/workspace.svelte';
+  import McpConnect from '../McpConnect.svelte';
   import Notice from '../Notice.svelte';
   import SettingSwitch from '../SettingSwitch.svelte';
 
@@ -125,6 +126,7 @@
             <div class="text">
               <span class="name">{server.name}</span>
               <span class="line">{describe(server)}</span>
+              <McpConnect {store} {server} compact />
               {#if can && can.reads.length + can.writes.length > 0}
                 <dl class="abilities">
                   {#if can.reads.length}<div data-testid="agent-connector-reads"><dt>{labels.reads} <span class="count">{can.reads.length}</span></dt><dd title={can.reads.join(', ')}>{can.reads.join(', ')}</dd></div>{/if}

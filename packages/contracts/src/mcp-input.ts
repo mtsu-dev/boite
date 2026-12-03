@@ -1,4 +1,4 @@
-import type { McpServer, McpServerInput } from './mcp';
+import type { McpOAuthConfig, McpServer, McpServerInput } from './mcp';
 import type { Os } from './providers';
 
 // The core and UI provide URL without needing DOM types in the contracts package.
@@ -13,7 +13,9 @@ export class McpInputError extends Error {
 const CONTROL = /[\p{Cc}\p{Cs}]/u;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HEADER_KEY = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-const RESERVED_HEADERS = new Set(['accept', 'connection', 'content-length', 'content-type', 'host', 'mcp-session-id', 'mcp-protocol-version', 'transfer-encoding', 'upgrade', 'last-event-id']);
+const RESERVED_HEADERS = new Set(['accept', 'connection', 'content-length', 'content-type', 'host', 'mcp-session-id', 'mcp-protocol-version', 'mcp-method', 'mcp-name', 'transfer-encoding', 'upgrade', 'last-event-id']);
+/** The 2026-07-28 transport's `Mcp-Param-{Name}`: the client's, per request. */
+const RESERVED_PREFIXES = ['proxy-', 'mcp-param-'];
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost']);
 
 function httpOrigin(url: string | undefined): string | undefined {
@@ -55,7 +57,7 @@ function entries(value: unknown, field: string, header: boolean, secret: boolean
   return pairs.map(([key, val]) => {
     const identity = normalize(key);
     if (key.length > 128 || !(header ? HEADER_KEY : ENV_KEY).test(key) || seen.has(identity) ||
-      (header && (RESERVED_HEADERS.has(identity) || identity.startsWith('proxy-'))) ||
+      (header && (RESERVED_HEADERS.has(identity) || RESERVED_PREFIXES.some(prefix => identity.startsWith(prefix)))) ||
       (!header && key.toUpperCase().startsWith('BOITE_'))) {
       throw new McpInputError(field, `distinct, valid ${header ? 'HTTP header' : 'environment variable'} names outside Boite’s reserved keys`);
     }
@@ -136,6 +138,7 @@ export function normalizeMcpServer(raw: unknown, servers: readonly McpServer[], 
   const base: Omit<McpServer, 'transport'> = { id, name, enabled, scope: p.scope, projectIds, env, headers, envKeys: Object.keys(env), headerKeys: Object.keys(headers), secretEnvKeys, secretHeaderKeys, ...(previous?.agents ? { agents: previous.agents } : {}) };
   if (p.transport === 'stdio') {
     if (base.headerKeys.length || secretHeaderKeys.length || p.url !== undefined) throw new McpInputError('headers', 'empty for stdio');
+    if (p.oauth !== undefined && p.oauth !== null) throw new McpInputError('oauth', 'absent for stdio: only an HTTP server signs in');
     const command = valueText(p.command, 'command', 4096).trim();
     if (!Array.isArray(p.args) || p.args.length > 128) throw new McpInputError('args', 'an array of up to 128 arguments');
     return { ...base, transport: p.transport, command, args: p.args.map((arg, i) => valueText(arg, `args[${i}]`, 8192, true)) };
@@ -144,7 +147,21 @@ export function normalizeMcpServer(raw: unknown, servers: readonly McpServer[], 
   if (secretHeaderKeys.length && !mcpHttpAllowsSecretHeaders(url!)) {
     throw new McpInputError('url', 'HTTPS or loopback HTTP when using secret headers');
   }
-  return { ...base, transport: p.transport, url };
+  const oauth = oauthConfig(p.oauth);
+  if (oauth !== undefined) {
+    if (!mcpHttpAllowsSecretHeaders(url!)) throw new McpInputError('url', 'HTTPS or loopback HTTP when signing in with OAuth');
+    if (secretHeaderKeys.some(key => headerKey(key) === 'authorization')) throw new McpInputError('secretHeaders', 'no Authorization header when the server signs in with OAuth');
+  }
+  return { ...base, transport: p.transport, url, ...(oauth !== undefined ? { oauth } : {}) };
+}
+
+function oauthConfig(value: unknown): McpOAuthConfig | undefined {
+  if (value === undefined || value === null) return undefined;
+  const raw = record(value, 'oauth');
+  const config: McpOAuthConfig = {};
+  if (raw.clientId !== undefined) config.clientId = valueText(raw.clientId, 'oauth.clientId', 512).trim();
+  if (raw.scope !== undefined) config.scope = valueText(raw.scope, 'oauth.scope', 1024).trim().split(/\s+/).join(' ');
+  return config;
 }
 
 /**

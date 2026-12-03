@@ -2,7 +2,9 @@
 
 The [MCP Servers settings](../mcp.md) use the owner-only `mcp.list`, `mcp.save`,
 `mcp.toggle`, `mcp.remove` and `mcp.test` RPCs, and a mochi's Connectors card
-(`AgentConnectors.svelte`) uses `mcp.agent.list` and `mcp.agent.toggle`. `mcp.changed` tells open owner
+(`AgentConnectors.svelte`) uses `mcp.agent.list` and `mcp.agent.toggle`. Both
+mount `McpConnect.svelte` for a server that signs in, on the `mcp.oauth.*`
+RPCs ([OAuth sign-in](#oauth-sign-in)). `mcp.changed` tells open owner
 clients to refresh the list. Configuring a server can start programs and
 send credentials, so agents, plugins and paired sessions cannot call these
 methods. The fake client shares the validation and simulates tests.
@@ -35,7 +37,7 @@ servers. Only `secretEnv` and `secretHeaders` are stored in `mcp-secrets.json`
 and masked (stripping any leading HTTP authorization scheme so bare tokens are
 masked alongside full header values); tokens placed in `url` or `args` stay in
 `mcp:servers` unmasked. In the Settings UI form, HTTP `Authorization` fields
-prefix bare tokens on add and edit (`Sentry-Bearer ` for Sentry, `Bearer `
+prefix bare tokens on add and edit (a preset field's own prefix, `Bearer `
 otherwise) while preserving any explicit scheme; raw `mcp.save` RPC callers
 supply the exact header value. Provider session keys include the revision for
 that project and, on a mochi's threads, for the mochi's own choices. Edits, disabling and removal revoke the affected server in warm
@@ -104,15 +106,89 @@ first available scoped project folder, or a fresh temporary directory for
 global servers, masks stderr before taking its tail if the server exits early,
 and waits for its child to stop. An HTTP test attempts to close its remote
 session. The PostgreSQL preset uses the restricted `postgres-mcp` command
-because it accepts the connection URI from its environment. HTTP presets
-(GitHub, Linear, Notion, Sentry) use credentials supplied by the owner
-(`Bearer ` tokens for GitHub, Linear and Notion Business/Enterprise MCP tokens;
-`Sentry-Bearer ` for Sentry).
+because it accepts the connection URI from its environment. The GitHub preset
+takes a `Bearer ` token from the owner. Linear, Notion, Sentry, Stripe and
+Supabase point at their official remote servers and sign in with OAuth
+(`oauth: {}`); their metadata announced PKCE `S256` and open registration when
+the presets were checked (2026-12-03). Vercel accepts only reviewed clients or
+a client metadata document, and Atlassian's announced endpoints disagreed with
+each other, so neither is in the catalog. A test of a server that signs in uses
+its token. Tests still speak `initialize`: a server that answers only the
+stateless 2026-07-28 protocol fails the test while the proxy serves it.
+
+The proxy forwards the 2026-07-28 request headers (`Mcp-Method`, `Mcp-Name`,
+`Mcp-Param-*`) and passes a non-2xx JSON body through masked, so a stateless
+server's JSON-RPC error (`-32020`, `-32022`) reaches the agent. A configured
+header may not use these names, `Proxy-*` or the other protocol headers.
 
 The `mcp: false` [machine policy](enterprise.md) blocks tests and new managed
 registrations, revokes active ones and aborts in-flight tests (core shutdown
 also aborts in-flight tests). See [network flows](network.md) for
 the traffic it controls.
+
+## OAuth sign-in
+
+A definition with `oauth` (`{ clientId?, scope? }`, HTTP only, HTTPS or
+loopback URL, no `Authorization` secret header) signs in with OAuth 2.1 as the
+MCP authorization specification (2026-07-28) describes. `McpOAuth`
+(`packages/core/src/mcp/oauth.ts`) owns the flows and the tokens and lazily
+imports the protocol (`oauth-protocol.ts`), the store (`oauth-store.ts`) and the
+loopback listener (`oauth-callback.ts`). The four RPCs are owner-only: an
+agent cannot start a sign-in or read a token, and no RPC result carries one.
+
+- `mcp.oauth.start` sends an unauthenticated `initialize` and reads the 401's
+  `WWW-Authenticate` (`resource_metadata`, `scope`), else the protected
+  resource metadata at `/.well-known/oauth-protected-resource/<path>` then at
+  the root. The metadata's `resource` must share the server's origin and
+  prefix its path. The authorization server metadata comes from the RFC 8414
+  and OpenID addresses in the specification's order and must name the same
+  `issuer`. A server that names no authorization server falls back to its own
+  origin. Metadata without `S256` in `code_challenge_methods_supported` is
+  refused. Bodies are capped at 256 KiB, requests time out after 15 seconds
+  and POSTs refuse redirects.
+- The client, in this order: the one the owner gives with `start` (an ID and
+  an optional secret, refused over an unencrypted link), the definition's
+  `clientId`, a client the owner gave earlier for this issuer, a client
+  metadata document when `CLIENT_METADATA_URL` is set and the server supports
+  it, a client registered earlier for the same redirect address, then dynamic
+  registration
+  (`application_type: native`, public with `none` when the server allows it).
+  Without any, the status is `needsClient` with the redirect address to
+  register.
+- The authorization URL carries PKCE `S256`, a random `state`, `resource`
+  (RFC 8707) and the scope: the definition's, else the challenge's, else
+  `scopes_supported`, with `offline_access` when the server lists it. A
+  listener on `127.0.0.1` (the port of the last sign-in when free) waits 10
+  minutes for `GET /callback` and closes on the first answer.
+  `mcp.oauth.complete` takes the same address pasted from another device. The
+  answer must carry the flow's `state` and the `iss` the server announced
+  (RFC 9207); an error code is shown sanitized, its description never.
+- Tokens live in `mcp-oauth.json`, per server and per issuer with the clients,
+  written like `mcp-secrets.json` (owner-only, atomic replacement). Boite has
+  no OS vault for MCP credentials, so that file's permissions are the
+  protection. Each token and client secret is masked (`mcp-oauth:<id>`) in
+  logs and transcripts, and the proxy's redaction replaces them in results.
+- The proxy (`mcpFetch`) adds the access token, renews it 60 seconds before
+  expiry under one lock per server, keeps the old refresh token when the
+  server rotates none, and retries once after a 401. `invalid_grant`,
+  `invalid_client` and `unauthorized_client` drop the tokens: the status
+  becomes `reconnect` and the proxy answers 503, not 401, so the agent does not
+  start an OAuth flow of its own. A 403 `insufficient_scope` records the scope
+  asked for: the status stays `connected` with `insufficientScope`, and the
+  next sign-in asks for the union.
+- A server that signs in reaches sessions only once connected.
+  `mcp.oauth.disconnect` revokes both tokens (RFC 7009, 5 seconds, best
+  effort) and keeps the clients; when a sign-in is in progress it cancels that
+  instead, keeping an earlier connection. Removing the server, turning `oauth`
+  off or changing its URL forgets the sign-in and revokes. Under `mcp: false`
+  nothing starts and no revocation goes out.
+
+`CLIENT_METADATA_URL` is `null`. Turning it on needs an HTTPS document Boite
+hosts, whose URL is the `client_id`: `client_name`, `redirect_uris`
+(`http://127.0.0.1/callback`, `http://localhost/callback`), `grant_types`
+(`authorization_code`, `refresh_token`), `response_types` (`code`) and
+`token_endpoint_auth_method: none`. Servers that support it then need no
+registration, show one stable client, and Vercel becomes possible.
 
 ## Provider support
 
