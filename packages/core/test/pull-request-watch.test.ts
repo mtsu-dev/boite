@@ -1035,6 +1035,68 @@ test('after a restart, a burst still waiting takes no read begun before it was d
   }
 });
 
+test('after a restart, a burst still waiting is read when it settles, not earlier', async () => {
+  const timing = { intervalMs: 60_000, coalesceMs: 20_000 };
+  const { threadId, github, watches, owner } = await watchedThread(timing);
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  let restarted: PullRequestWatches | undefined;
+  try {
+    await owner.call('threads.watchPullRequest', { threadId });
+    clock = start + 60_000;
+    github.mergeState = 'BEHIND';
+    await watches.pass();
+    await watches.close();
+    // The core restarts at 65 s; its first pass comes before the burst settles at 80 s.
+    clock = start + 65_000;
+    restarted = new PullRequestWatches(harness!.core, (_thread, args) => answer(github, args), timing);
+    clock = start + 67_000;
+    await restarted.pass();
+    // GitHub catches up before 80 s: the news is read again then, not told stale.
+    github.mergeState = 'CLEAN';
+    clock = start + 80_000;
+    await restarted.pass();
+    expect(restarted.of(threadId)[0]!.seen?.behind).toBe(false);
+    expect(wakes(threadId)).toHaveLength(0);
+  } finally {
+    now.mockRestore();
+    await restarted?.close();
+  }
+});
+
+test('a read that answered after another watch\'s gives way to it, so a later fingerprint is compared with what the detail saw', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  let clock = start, held = false;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  const gate = Promise.withResolvers<void>();
+  (harness!.core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (_thread: unknown, args: string[]) => {
+    const reply = answer(github, args);
+    if (!held && github.calls.at(-1) === 'fingerprint') { held = true; await gate.promise; }
+    return reply;
+  });
+  try {
+    // The first watch's first read sees the branch up to date at 0 s and answers late.
+    github.mergeState = 'CLEAN';
+    const watching = owner.call('threads.watchPullRequest', { threadId: first });
+    for (let i = 0; i < 200 && !held; i++) await Bun.sleep(5);
+    // Meanwhile the branch falls behind and a second watch reads it at 5 s.
+    clock = start + 5_000;
+    github.mergeState = 'BEHIND';
+    await owner.call('threads.watchPullRequest', { threadId: second });
+    gate.resolve();
+    await watching;
+    // GitHub catches up and stays so: the first watch's next read sees it.
+    github.mergeState = 'CLEAN';
+    clock = start + 70_000;
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  expect(watches.of(first)[0]!.seen?.behind).toBe(false);
+});
+
 test('a detail read begun in the same millisecond as a later fingerprint does not stand in for it', async () => {
   const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
   const { threadId: second } = await echoThread(harness!, owner, 'Second');

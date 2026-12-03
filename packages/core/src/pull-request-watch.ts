@@ -57,8 +57,7 @@ interface WatchRecord {
  */
 interface Runtime {
   nextReadAt: number; failures: number; paused: PullRequestWatch['paused']; reading: boolean; detail: WatchDetail | null; rules: number | null;
-  /** The fingerprint this watch last took: when it began, and its place in the order reads began. */
-  readAt: number;
+  /** The latest place in the order reads began of any read this watch took: it takes only later ones. */
   readSeq: number;
   /** While a burst settles, the next read must begin at this time or later; 0 otherwise. */
   settleAt: number;
@@ -125,9 +124,11 @@ export class PullRequestWatches {
       if (!records.length || !thread || thread.archived) { core.journal.deleteSetting(key); continue; }
       this.#records.set(threadId, records);
       // A restart reads each watch again soon, a few seconds apart; a burst
-      // still waiting takes only a read begun once it settles, as before.
-      for (const record of records) this.#runtime.set(runtimeKey(threadId, record.url), { nextReadAt: Date.now() + 2_000 * ++stagger, failures: 0, paused: null, reading: false, detail: null, rules: null, readAt: 0, readSeq: 0,
-        settleAt: typeof record.pendingSince === 'number' ? record.pendingSince + this.#timing.coalesceMs : 0 });
+      // still waiting is read when it settles, as before, and takes only a read begun then.
+      for (const record of records) {
+        const settleAt = typeof record.pendingSince === 'number' ? record.pendingSince + this.#timing.coalesceMs : 0;
+        this.#runtime.set(runtimeKey(threadId, record.url), { nextReadAt: Math.max(Date.now() + 2_000 * ++stagger, settleAt), failures: 0, paused: null, reading: false, detail: null, rules: null, readSeq: 0, settleAt });
+      }
     }
     this.#unsubscribe = core.bus.onCommitted((name, payload) => {
       if (this.#closed) return;
@@ -178,7 +179,7 @@ export class PullRequestWatches {
     const record: WatchRecord = { url: address.url, host: address.host, repository: address.repository, number: address.number, since,
       memory: initialMemory(since), fingerprint: null, remarksReadAt: 0, seen: null, pending: [], pendingSince: null };
     this.#records.set(threadId, [...records, record]);
-    this.#runtime.set(runtimeKey(threadId, record.url), { nextReadAt: Number.POSITIVE_INFINITY, failures: 0, paused: null, reading: false, detail: null, rules: null, readAt: 0, readSeq: 0, settleAt: 0 });
+    this.#runtime.set(runtimeKey(threadId, record.url), { nextReadAt: Number.POSITIVE_INFINITY, failures: 0, paused: null, reading: false, detail: null, rules: null, readSeq: 0, settleAt: 0 });
     try {
       // The first read is what the agent is told: it takes no read older than this call.
       const state = await this.#read(threadId, record, { id: ++this.#passes, at: Date.now(), seq: this.#seq }, true);
@@ -286,9 +287,12 @@ export class PullRequestWatches {
       const wanted = baseline ? { after: pass.seq } : { after: runtime.readSeq, notBefore: runtime.settleAt };
       const readFingerprint = () => this.#graphql(threadId, record, FINGERPRINT_QUERY).then(parseFingerprint);
       let { value: fingerprint, at, seq } = await this.#shared('fingerprint', record, pass, wanted, readFingerprint);
+      // Another watch read it again while this read ran: the detail that follows
+      // goes with the latest fingerprint, so the next one is compared to that.
+      const latest = this.#reads.get(`fingerprint ${record.url.toLowerCase()}`);
+      if (latest && this.#usable(latest, pass, { after: seq })) ({ value: fingerprint, at, seq } = await this.#shared('fingerprint', record, pass, { after: seq }, readFingerprint));
       // A watch ends only on what GitHub says during this pass: the pull request may have reopened since.
       if (fingerprint.state !== 'OPEN' && seq <= pass.seq) ({ value: fingerprint, at, seq } = await this.#shared('fingerprint', record, pass, { after: pass.seq }, readFingerprint));
-      runtime.readAt = at;
       runtime.readSeq = seq;
       if (fingerprint.state !== 'OPEN') {
         if (!baseline) await this.#end(threadId, record, runtime, pass, { at, seq }, fingerprint.state);
@@ -309,6 +313,7 @@ export class PullRequestWatches {
       const readDetail = () => this.#detail(threadId, record);
       let fresh = statusMoved || remarksDue || !kept ? await this.#shared('detail', record, pass, { after: seq }, readDetail) : { value: kept, at, seq };
       if (fresh.value.state !== 'OPEN' && fresh.seq <= pass.seq) fresh = await this.#shared('detail', record, pass, { after: pass.seq }, readDetail);
+      runtime.readSeq = Math.max(runtime.readSeq, fresh.seq);
       const read = fresh.value;
       // Merged or closed between the two reads: that is the news, not leaving the queue.
       if (read.state !== 'OPEN') {
@@ -319,6 +324,7 @@ export class PullRequestWatches {
       const detail = withRequired(read, required);
       const remarks = remarksDue ? await this.#shared('remarks', record, pass, { after: seq }, () => this.#remarks(threadId, record)) : null;
       // A stop or an unwatch that landed during the reads wins.
+      if (remarks) runtime.readSeq = Math.max(runtime.readSeq, remarks.seq);
       if (this.#find(threadId, record.url) !== record) return 'OPEN';
       await this.core.linkedPullRequests.observe(threadId, record.url, 'OPEN', { head: read.branch ?? '', headRepository: read.headRepository ?? '' }, fresh.at);
       if (this.#find(threadId, record.url) !== record) return 'OPEN';
@@ -435,18 +441,24 @@ export class PullRequestWatches {
     this.core.policy.assert(this.core.policy.pullRequestsOff(), 'pullRequests');
     const key = `${kind} ${record.url.toLowerCase()}`;
     let read = this.#reads.get(key);
-    // Whatever the kind, only a read begun less than an interval before it is
-    // taken stands in for a read now: with no interval, every watch reads.
-    const usable = read && read.seq > wanted.after && read.startedAt >= (wanted.notBefore ?? Number.NEGATIVE_INFINITY)
-      && Date.now() - read.startedAt < this.#timing.intervalMs
-      && (read.pass === pass.id || (read.settled && !read.failed));
-    if (!read || !usable) {
+    if (!read || !this.#usable(read, pass, wanted)) {
       const started: SharedRead = { seq: ++this.#seq, startedAt: Date.now(), pass: pass.id, value: load(), settled: false, failed: false };
       started.value.then(() => { started.settled = true; }, () => { started.settled = started.failed = true; });
-      this.#reads.set(key, started);
+      // A watch stopped during its reads keeps nothing for the next ones.
+      if (!this.#closed && this.#followed(record.url)) this.#reads.set(key, started);
       read = started;
     }
     return { value: await read.value as T, at: read.startedAt, seq: read.seq };
+  }
+
+  /**
+   * Whatever the kind, only a read begun less than an interval before it is
+   * taken stands in for a read now: with no interval, every watch reads.
+   */
+  #usable(read: SharedRead, pass: ReadPass, wanted: Wanted): boolean {
+    return read.seq > wanted.after && read.startedAt >= (wanted.notBefore ?? Number.NEGATIVE_INFINITY)
+      && Date.now() - read.startedAt < this.#timing.intervalMs
+      && (read.pass === pass.id || (read.settled && !read.failed));
   }
 
   /** The detail read, with the check contexts past its first pages when the pull request is open. */
@@ -557,9 +569,14 @@ export class PullRequestWatches {
 
   /** The shared reads of a pull request no watch follows any more are dropped. */
   #forget(url: string): void {
+    if (this.#followed(url)) return;
+    for (const kind of READ_KINDS) this.#reads.delete(`${kind} ${url.toLowerCase()}`);
+  }
+
+  #followed(url: string): boolean {
     const key = url.toLowerCase();
-    for (const records of this.#records.values()) if (records.some(record => record.url.toLowerCase() === key)) return;
-    for (const kind of READ_KINDS) this.#reads.delete(`${kind} ${key}`);
+    for (const records of this.#records.values()) if (records.some(record => record.url.toLowerCase() === key)) return true;
+    return false;
   }
 
   #save(threadId: ThreadId, records = this.#records.get(threadId)): void {

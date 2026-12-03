@@ -77,7 +77,8 @@ test('a watch that read a merge keeps it over a refresh that began before and an
 test('a link read from GitHub is dated when the read began, so a watch read begun later wins over it', async () => {
   const owner = await harness.connect(), { threadId } = await echoThread(harness, owner);
   const url = 'https://github.com/example/repo/pull/7';
-  const node = (state: string) => ({ number: 7, url, state, title: 'Change', isDraft: false, headRefName: 'topic', baseRefName: 'main',
+  let state = 'CLOSED', title = 'Change';
+  const node = () => ({ number: 7, url, state, title, isDraft: false, headRefName: 'topic', baseRefName: 'main',
     headRepository: { name: 'repo' }, headRepositoryOwner: { login: 'example' }, isCrossRepository: false });
   harness.core.journal.setSetting(`linked-pull-requests:${threadId}`, [{ ...pr(7), state: 'CLOSED', head: 'topic', checkedAt: 0 }]);
   const links = harness.core.linkedPullRequests;
@@ -87,7 +88,7 @@ test('a link read from GitHub is dated when the read began, so a watch read begu
   const spawn = harness.core.procs.spawn.bind(harness.core.procs);
   const replacement = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, command, args, options) => {
     if (command === 'gh') { during?.(); during = undefined; }
-    const value = args[0] === 'api' ? [node('CLOSED')] : node('CLOSED');
+    const value = args[0] === 'api' ? [node()] : node();
     return spawn(scope, process.execPath, ['-e', `console.log(${JSON.stringify(JSON.stringify(value))})`], options);
   });
   try {
@@ -106,6 +107,24 @@ test('a link read from GitHub is dated when the read began, so a watch read begu
     clock = 30_000;
     await links.list(threadId);
     expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', checkedAt: 21_000 });
+    // A page and a watch read begin in the same millisecond, at 46 s, and disagree:
+    // which saw GitHub last is unknown, so the link's next check asks GitHub again.
+    clock = 46_000;
+    during = () => { observed = links.observe(threadId, url, 'OPEN', undefined, 46_000); };
+    await harness.core.pullRequests.detail(threadId, url);
+    await observed;
+    state = 'OPEN';
+    clock = 50_000;
+    await links.list(threadId);
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN' });
+    // A page read at 66 s, before a watch read at 67 s, still brings the title, which no watch reads.
+    clock = 66_000;
+    title = 'Renamed';
+    await harness.core.pullRequests.detail(threadId, url);
+    await links.observe(threadId, url, 'OPEN', undefined, 67_000);
+    clock = 70_000;
+    await links.list(threadId);
+    expect(links.saved(threadId)[0]).toMatchObject({ state: 'OPEN', title: 'Renamed', checkedAt: 67_000 });
   } finally {
     Date.now = now;
     replacement.mockRestore();

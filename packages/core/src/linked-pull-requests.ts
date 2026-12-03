@@ -112,10 +112,15 @@ export class LinkedPullRequests {
       const updated = await Promise.all(list.map(async pr => {
         if (!stale(pr)) return pr;
         // A read older than the link's last check, a page another surface read
-        // earlier for instance, does not undo it, unless it saw a merge.
+        // earlier for instance, does not undo what that check saw, unless it saw
+        // a merge; it still brings the rest, which only full reads look at.
         try {
-          const read = await this.fetch(threadId, pr.url, refresh);
-          return read.state !== 'MERGED' && read.checkedAt < (pr.checkedAt ?? 0) ? pr : read;
+          let read = await this.fetch(threadId, pr.url, refresh);
+          // Begun in the same millisecond as that check and answering otherwise:
+          // which saw GitHub last is unknown, so GitHub is asked again.
+          if (!refresh && read.checkedAt === pr.checkedAt && read.state !== pr.state) read = await this.fetch(threadId, pr.url, true);
+          if (read.state === 'MERGED' || read.checkedAt >= (pr.checkedAt ?? 0)) return read;
+          return { ...read, state: pr.state, head: pr.head, headRepository: pr.headRepository, checkedAt: pr.checkedAt };
         }
         catch (error) { return { ...pr, error: messageOf(error).slice(0, 500) }; }
       }));

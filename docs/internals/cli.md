@@ -376,16 +376,18 @@ schedule within a minute. No watch sees GitHub later than its own minute would
 allow. A read still running is joined only by watches of the same pass, and a
 failed read serves only that pass, so one failure counts once. A watch's first
 read is always its own, begun after Watch was pressed; the read that ends a 20
-second burst takes only a read begun once the burst was over, a restart
-included; the detail and remarks that follow a fingerprint take only reads
-begun after it. A merged or closed state read in an earlier pass is read again
+second burst comes once the burst is over and takes only a read begun then, a
+restart included; the detail and remarks that follow a fingerprint take only
+reads begun after it, and a fingerprint that answered after a newer one gives
+way to it. A merged or closed state read in an earlier pass is read again
 before it ends a watch. A linked PR is dated by when its read began, whether a
 watch, a refresh or the repository's page read it, and a read never overwrites
-a link checked more recently unless it read a merge, which nothing undoes.
-Each watch still compares what it read with its own memory, so each wakes with
-its own news, and the reads by other surfaces (the PR badge, linked PRs, merge
-proofs) keep their own caches. The reads of a pull request are dropped once no
-watch follows it.
+the state or branch of a link checked more recently unless it read a merge,
+which nothing undoes; it still brings the title and the rest, and one begun in
+the same millisecond that disagrees is read again. Each watch still compares
+what it read with its own memory, so each wakes with its own news, and the
+reads by other surfaces (the PR badge, linked PRs, merge proofs) keep their
+own caches. The reads of a pull request are dropped once no watch follows it.
 
 A failed read is logged, keeps the last answer (or the checks' own `isRequired`
 when there is none), is tried again after two minutes and neither pauses nor
