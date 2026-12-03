@@ -320,9 +320,14 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   await Promise.all([
     ...others.filter((e) => !holdsBack(e)).map((e) => workspace.add(e, e.label).then(shown)),
     // A key held back is sent once the machines paired by hand had their say, and only where it still stands.
-    vetting.then((cleared) => Promise.all(others
-      .filter((e) => holdsBack(e) && [...cleared, ...swapped].some((kept) => kept.url === e.url && kept.token === e.token) && lifecycle.current())
-      .map((e) => workspace.add(e, e.label).then(shown)))),
+    // One another window renewed after the start read the list is vetted in turn: it is sent only where it stands.
+    vetting.then(async (cleared) => {
+      const same = (a: StoredEnvironment, b: StoredEnvironment): boolean => a.url === b.url && a.token === b.token;
+      const held = others.filter(holdsBack), renewed = held.filter((e) => !saved.some((s) => same(s, e)) && !swapped.some((s) => same(s, e)));
+      const later = renewed.length === 0 ? [] : await vet(workspace, [...readEnvironments().filter((e) => e.coreId === undefined), ...renewed]).catch(() => [] as StoredEnvironment[]);
+      const stood = [...cleared, ...swapped, ...later];
+      return Promise.all(held.filter((e) => stood.some((kept) => same(kept, e)) && lifecycle.current()).map((e) => workspace.add(e, e.label).then(shown)));
+    }),
     ...(ahead ? [booting.then(() => lifecycle.primaryAnswered())] : [])
   ]);
   if (!lifecycle.current()) return;

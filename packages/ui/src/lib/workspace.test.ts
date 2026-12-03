@@ -568,6 +568,24 @@ test('a link opens its machine and still connects the stored core another window
   }
 });
 
+test('a machine whose key another window renewed during the start is connected once that key is vetted too', async () => {
+  const { w, a } = await setup();
+  a.localCore = false;
+  endpoints.storeEndpoint({ url: 'https://anchor.test', token: 'hand', paired: true });
+  upsertEnvironment({ url: 'https://anchor.test', token: 'hand', paired: true, label: 'Anchor' });
+  upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'old', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 1 });
+  const vet = vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => {
+    if (vet.mock.calls.length === 1) upsertEnvironment({ url: 'http://10.0.0.8:1', token: 'new', paired: true, label: 'PC', coreId: 'c', groupId: 'grp', epoch: 2 });
+    return held;
+  });
+  vi.spyOn(a, 'boot').mockImplementation(async () => {
+    a.endpointUrl = 'https://anchor.test';
+  });
+  const added = vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  expect([added.mock.calls.map(([endpoint]) => endpoint.token), vet.mock.calls.at(-1)![0].map((env) => env.token)]).toEqual([['new'], ['new']]);
+});
+
 test('a window opened on an earlier key than the one saved at its address keeps both where they are, each under its own admission', async () => {
   const { w, a } = await setup();
   a.localCore = false;

@@ -311,8 +311,8 @@ once the hello comes: the probe of the member's own addresses runs on behind a
 relay that won, and when the relay fails, or is refused on that second look
 while the members of its group that answer list it at an admission open at one of those
 addresses, an address of those that answers is taken with a ticket of its own,
-from the member that vouched or, gone quiet since, another of the group that
-answers and lists the machine. A member
+from the member that vouched or, once it no longer answers for the group or
+lists the machine, another of the group that does. A member
 whose own addresses are blackholed is carried about 1.2 seconds in, instead of
 after the 4 seconds those addresses take to give up. Its `hello` names, in
 `relay`, its credential for the relaying machine: a device's signature for that
@@ -671,9 +671,9 @@ left behind never passes for a pairing made by hand, and a link to that address
 asks as for a core nobody knows. No ticket is asked for it on the word of a
 member that still lists the admission that was dropped, and such a member
 carries the client to it no more, since a carrier picks the address it dials. A
-mark at a route through a hand-paired machine counts only for the group that
-machine is in, and while it lists the member: one of a group the member left
-says nothing of its admission in another, its roster caught up or not. A
+drop recorded through a member is the member mark, which names its group: a
+route's own mark holds that route alone, so one written in a group the member
+left says nothing of its admission in another. A
 mark at one of the machine's addresses, as any hand-paired machine of the group
 lists them, also lets go of an entry kept for that admission through a member,
 while one a later admission let in stays: at start before its key is sent when
@@ -685,7 +685,8 @@ core a window opens on is vetted with the key it opens with, even when another
 window saved a later admission's key at that address, and a key another window
 stores while that vetting runs, or saves at the address a link names, is vetted
 in turn before the window opens on it, and connected later when a link opens
-the window elsewhere;
+the window elsewhere; a key of another machine renewed during the start is
+vetted before it is connected;
 a refused key that another window replaced meanwhile leaves the replacement
 where it is. A link the owner refuses falls back on the stored core only when
 that is the core the start read, or a key no vetting holds back. A key saved

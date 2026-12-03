@@ -1920,6 +1920,33 @@ describe('a member whose own addresses are slow to answer', () => {
     expect(storeOf(c).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
   }));
 
+  it('dials a member through another machine of its group though a machine that moved there with it holds a marked route to it', () => race(async () => {
+    // b was dropped from the old group while reached through a; a and b joined c's group since, at b's first admission there.
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [RELAY]: { at: Date.now(), epoch: 1 } }));
+    const a = machine('http://10.0.0.1:1', { group: group('a', [core('a', ['http://10.0.0.1:1']), core('b', [DIRECT], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [core('a', ['http://10.0.0.1:1']), core('c', ['http://10.0.0.7:1']), core('b', [DIRECT], 1)]) });
+    const { reach } = racing({ direct: [null, null], relay: [null, null] });
+    await new GroupLinks(workspace([a, c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(reach.mock.calls.flatMap(([addresses]) => addresses)).toContain('http://10.0.0.7:1/group/relay/b');
+  }));
+
+  it('asks the ticket of its own address of another member once the one that vouched left the group, still connected', () => race(async () => {
+    const through = 'http://10.0.0.7:1/group/relay/b';
+    const a = machine('http://10.0.0.1:1', { group: group('a', members) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [...members, core('c', ['http://10.0.0.7:1'])]) });
+    const { stub, workspace: ws } = workspace([a, c]);
+    let fail!: (ok: boolean) => void;
+    stub.add.mockImplementation((endpoint: Endpoint) => (endpoint.url === through ? new Promise<boolean>((resolve) => { fail = resolve; }) : Promise.resolve(true)));
+    const { reach } = racing({ direct: [1500, DIRECT], relay: [50, through] });
+    await new GroupLinks(ws, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1520);
+    storeOf(a).group = null;
+    fail(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storeOf(c).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'b', url: DIRECT });
+  }));
+
   it('closes its other own addresses once one answered behind a relay that failed', () => race(async () => {
     const sockets: { url: string; closed: boolean }[] = [];
     vi.stubGlobal('WebSocket', class {
