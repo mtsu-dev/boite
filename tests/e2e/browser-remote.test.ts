@@ -29,8 +29,20 @@ async function pageText(): Promise<string> {
 }
 /** A real pointer press and release in the middle of the shown frame. */
 async function tapFrame() {
-  const box = await page.evaluate<{ x: number; y: number }>(`(() => { const r = document.querySelector('${id('remote-browser-frame')}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 3 }; })()`);
-  for (const type of ['mousePressed', 'mouseReleased'] as const) await page.send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
+  const tapPoint = `(() => {
+    const frame = document.querySelector('${id('remote-browser-frame')}');
+    const button = frame?.closest('button');
+    if (!button || button.disabled || frame.width <= 100) return null;
+    const rect = frame.getBoundingClientRect();
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 3;
+    return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+  })()`;
+  // The bitmap can be ready before the panel accepts input at these coordinates.
+  await page.waitFor(tapPoint);
+  const at = await page.evaluate<{ x: number; y: number } | null>(tapPoint);
+  if (!at) throw new Error('the browser frame moved out of reach before the tap');
+  for (const type of ['mousePressed', 'mouseReleased'] as const) await page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
 }
 async function size(width: number, height: number) {
   await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 720 });
