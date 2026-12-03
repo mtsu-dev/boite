@@ -71,6 +71,8 @@ interface Runtime {
  * first read that started it: until it has answered, it serves only that one,
  * and a failure never serves another.
  */
+/** What the watches of one pull request share, one latest read of each. */
+const READ_KINDS = ['fingerprint', 'detail', 'remarks', 'closer'] as const;
 interface SharedRead { seq: number; startedAt: number; pass: number; value: Promise<unknown>; settled: boolean; failed: boolean }
 /** A pass, or a watch's first read: its number, when it began and the last read begun before it. */
 interface ReadPass { id: number; at: number; seq: number }
@@ -122,8 +124,10 @@ export class PullRequestWatches {
       const thread = core.journal.getThread(threadId);
       if (!records.length || !thread || thread.archived) { core.journal.deleteSetting(key); continue; }
       this.#records.set(threadId, records);
-      // A restart reads each watch again soon, a few seconds apart.
-      for (const record of records) this.#runtime.set(runtimeKey(threadId, record.url), { nextReadAt: Date.now() + 2_000 * ++stagger, failures: 0, paused: null, reading: false, detail: null, rules: null, readAt: 0, readSeq: 0, settleAt: 0 });
+      // A restart reads each watch again soon, a few seconds apart; a burst
+      // still waiting takes only a read begun once it settles, as before.
+      for (const record of records) this.#runtime.set(runtimeKey(threadId, record.url), { nextReadAt: Date.now() + 2_000 * ++stagger, failures: 0, paused: null, reading: false, detail: null, rules: null, readAt: 0, readSeq: 0,
+        settleAt: typeof record.pendingSince === 'number' ? record.pendingSince + this.#timing.coalesceMs : 0 });
     }
     this.#unsubscribe = core.bus.onCommitted((name, payload) => {
       if (this.#closed) return;
@@ -214,6 +218,7 @@ export class PullRequestWatches {
     if (!records?.length) return 0;
     for (const record of records) this.#runtime.delete(runtimeKey(threadId, record.url));
     this.#records.delete(threadId);
+    for (const record of records) this.#forget(record.url);
     if (unwatched) resendQuietResult(this.core, threadId);
     this.core.journal.deleteSetting(PREFIX + threadId);
     this.#changed(threadId);
@@ -425,7 +430,7 @@ export class PullRequestWatches {
    * answered otherwise. Else a new read, which later reads may take. Answers
    * with the value, when its read began and its place in the order.
    */
-  async #shared<T>(kind: string, record: WatchRecord, pass: ReadPass, wanted: Wanted, load: () => Promise<T>): Promise<{ value: T; at: number; seq: number }> {
+  async #shared<T>(kind: typeof READ_KINDS[number], record: WatchRecord, pass: ReadPass, wanted: Wanted, load: () => Promise<T>): Promise<{ value: T; at: number; seq: number }> {
     // A policy that turned pull requests off refuses kept reads too, as it refuses `gh`.
     this.core.policy.assert(this.core.policy.pullRequestsOff(), 'pullRequests');
     const key = `${kind} ${record.url.toLowerCase()}`;
@@ -547,6 +552,14 @@ export class PullRequestWatches {
     const left = (this.#records.get(threadId) ?? []).filter(record => record.url !== url);
     this.#runtime.delete(runtimeKey(threadId, url));
     if (left.length) this.#records.set(threadId, left); else this.#records.delete(threadId);
+    this.#forget(url);
+  }
+
+  /** The shared reads of a pull request no watch follows any more are dropped. */
+  #forget(url: string): void {
+    const key = url.toLowerCase();
+    for (const records of this.#records.values()) if (records.some(record => record.url.toLowerCase() === key)) return;
+    for (const kind of READ_KINDS) this.#reads.delete(`${kind} ${key}`);
   }
 
   #save(threadId: ThreadId, records = this.#records.get(threadId)): void {

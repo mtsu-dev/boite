@@ -1001,21 +1001,57 @@ test('a policy that turns pull requests off stops watches from using reads they 
   expect([watches.of(first)[0]?.seen?.checks.failed ?? 0, wakes(first).length]).toEqual([0, 0]);
 });
 
+test('after a restart, a burst still waiting takes no read begun before it was due', async () => {
+  const timing = { intervalMs: 60_000, coalesceMs: 20_000 };
+  const { owner, threadId: first, github, watches } = await watchedThread(timing);
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  let restarted: PullRequestWatches | undefined;
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    // The branch falls behind at 60 s: the news waits 20 s for the rest of its burst.
+    clock = start + 60_000;
+    github.mergeState = 'BEHIND';
+    await watches.pass();
+    expect(watches.of(first)[0]!.seen?.behind).toBe(true);
+    await watches.close();
+    // The core restarts; another thread starts watching at 75 s and reads it still behind.
+    clock = start + 65_000;
+    restarted = new PullRequestWatches(harness!.core, (_thread, args) => answer(github, args), timing);
+    clock = start + 75_000;
+    await restarted.watch(second as ThreadId, URL);
+    // GitHub catches up before the burst settles at 80 s.
+    github.mergeState = 'CLEAN';
+    clock = start + 80_000;
+    await restarted.pass();
+    expect(restarted.of(first)[0]!.seen?.behind).toBe(false);
+    expect(wakes(first)).toHaveLength(0);
+  } finally {
+    now.mockRestore();
+    await restarted?.close();
+  }
+});
+
 test('a detail read begun in the same millisecond as a later fingerprint does not stand in for it', async () => {
-  const { owner, threadId, github, drive } = await watchedThread();
-  github.runs = [{ name: 'test' }];
-  await owner.call('threads.watchPullRequest', { threadId });
-  github.queue = 1;
-  // One frozen millisecond for both passes: only the order the reads began tells them apart.
-  await pinned(Date.now() + 1_000, async () => {
-    await drive();
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const { threadId: second } = await echoThread(harness!, owner, 'Second');
+  harness!.core.journal.setSetting(`linked-pull-requests:${second}`, harness!.core.journal.getSetting(`linked-pull-requests:${first}`));
+  const start = Date.now();
+  await pinned(start, () => owner.call('threads.watchPullRequest', { threadId: first }));
+  // One frozen millisecond: the first watch reads the PR queued, then it leaves
+  // the queue and a second watch starts. Only the order the reads began tells them apart.
+  await pinned(start + 60_000, async () => {
+    github.queue = 1;
+    await watches.pass();
     github.queue = null;
     github.calls = [];
-    await drive();
+    await owner.call('threads.watchPullRequest', { threadId: second });
   });
-  await settled(threadId);
   expect(github.calls.filter(call => call === 'detail')).toHaveLength(1);
-  expect(wakes(threadId)).toHaveLength(1);
+  expect(watches.of(second)[0]!.seen?.queue).toBeNull();
 });
 
 test('a read another pass still waits on is not joined, so its failure stays with that pass', async () => {
