@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
 import type { CoordinationPeer, MoveNotice, Project, ThreadLink, ThreadSummary } from '@boite/contracts';
 import { integer, object, oneOf, text } from '../agents/validation.ts';
@@ -14,7 +14,7 @@ import {
   checkMoveCandidates, checkMoveGit, checkMoveIdentity, inspectMoveProject, knownMoveCommit, matchesMoveProject, MAX_WORKSPACE_BYTES,
   MOVE_CHUNK_BYTES, placeMoveWorkspace, type MoveGit, type MoveProjectIdentity,
 } from './move-workspace.ts';
-import { readPatchState, type MoveFileState } from './move-workspace-state.ts';
+import { readPatchState, stillAt, type MoveFileState } from './move-workspace-state.ts';
 import { MOVE_NOTE_PREFIX } from './records.ts';
 import { checkStoredSpeed } from './selection.ts';
 
@@ -234,21 +234,30 @@ export class ThreadMoveReceiver {
     return (args: string[]) => this.core.worktrees.git(threadId, cwd, args, CHECKOUT_TIMEOUT_MS);
   }
 
-  async #checkoutMatches({ thread, ownership, files, offer }: Prepared): Promise<boolean> {
-    if (!ownership || !offer.workspace) return true;
+  async #checkoutCheck({ thread, ownership, files, offer }: Prepared): Promise<(() => boolean) | undefined> {
+    if (!ownership || !offer.workspace) return () => true;
     const git = this.#checkoutGit(thread.id, thread.cwd);
+    const rootGit = this.#checkoutGit(thread.id, ownership.path);
+    const index = await rootGit(['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+    if (index.code !== 0) return;
+    const indexPath = index.stdout.trimEnd();
+    const indexStamp = lstatSync(indexPath, { bigint: true });
+    if (!indexStamp.isFile()) return;
     const [branch, checkout, state] = await Promise.all([
       git(['symbolic-ref', '-q', 'HEAD']),
       git(['rev-parse', '--show-toplevel', 'HEAD^{commit}']),
-      files?.size ? readPatchState(ownership.path, [...files.keys()], this.#checkoutGit(thread.id, ownership.path)) : undefined,
+      files?.size ? readPatchState(ownership.path, [...files.keys()], rootGit) : undefined,
     ]);
     const output = checkout.stdout.trimEnd().replace(/\r\n/g, '\n');
     const end = output.lastIndexOf('\n');
-    return branch.code === 0 && checkout.code === 0
+    const matches = branch.code === 0 && checkout.code === 0
       && branch.stdout.trim() === `refs/heads/${thread.branch}`
       && output.slice(end + 1) === offer.workspace.head
       && (!state || [...state.files].every(([name, entry]) => JSON.stringify(entry) === JSON.stringify(files?.get(name))))
       && realpathSync(output.slice(0, end)) === realpathSync(ownership.path);
+    // Git replaces its index on write. Check its generation alongside the file reads
+    // immediately before publication, without leaving an index.lock after a process exit.
+    if (matches) return () => (state?.stillCurrent() ?? true) && stillAt(indexPath, indexStamp);
   }
 
   async #activate(peer: CoordinationPeer, key: string): Promise<MoveActivation> {
@@ -257,7 +266,7 @@ export class ThreadMoveReceiver {
     const { thread, project, offer, directory } = prepared;
     try { this.#checkProject(peer, project); }
     catch (error) { return this.#reject(key, messageOf(error)); }
-    const checkoutMatches = await this.#checkoutMatches(prepared).catch(() => false);
+    const checkoutCheck = await this.#checkoutCheck(prepared).catch(() => undefined);
     // A concurrent activation or discard may have decided while Git was running.
     const decided = this.core.journal.getSetting(key) as MoveActivation | undefined;
     if (decided) return decided;
@@ -265,7 +274,7 @@ export class ThreadMoveReceiver {
     try {
       this.#checkProject(peer, project);
       const current = statSync(thread.cwd, { bigint: true, throwIfNoEntry: false });
-      if (!checkoutMatches || !current?.isDirectory() || (directory.ino !== 0n && (current.ino !== directory.ino || current.dev !== directory.dev))) {
+      if (!checkoutCheck || !current?.isDirectory() || (directory.ino !== 0n && (current.ino !== directory.ino || current.dev !== directory.dev))) {
         return this.#reject(key, 'The destination checkout changed during the move');
       }
     } catch (error) { return this.#reject(key, messageOf(error)); }
@@ -275,7 +284,8 @@ export class ThreadMoveReceiver {
       to: { projectId: project.id, name: project.name, cwd: thread.cwd }, at: Date.now(),
       note: `This conversation moved from ${JSON.stringify(prepared.machine)}. The working directory is now ${JSON.stringify(thread.cwd)}. The recent messages below came from the other machine. Recheck machine-specific paths and tool results here before using them.\n\n`,
     };
-    this.core.bus.afterCommit(() => this.core.journal.db.transaction(() => {
+    const published = this.core.bus.afterCommit(() => this.core.journal.db.transaction(() => {
+      if (!checkoutCheck()) return false;
       this.core.threads.creation.publish(thread);
       const { turns, messages } = movedHistoryRows(thread.id, offer.history, 'thread');
       for (const turn of turns) this.core.journal.putTurn(turn);
@@ -283,7 +293,9 @@ export class ThreadMoveReceiver {
       this.core.journal.setSetting(`${MOVE_NOTE_PREFIX}${thread.id}`, notice);
       this.core.journal.setSetting(key, receipt);
       if (prepared.ownership) this.#ledger.forget(thread.id);
+      return true;
     })());
+    if (!published) return this.#reject(key, 'The destination checkout changed during the move');
     this.#uploads.delete(key);
     return receipt;
   }

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, lstatSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { lstat, mkdir, open, readFile, readlink, realpath, symlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { CheckoutGit } from '../checkout-recovery.ts';
 import { refused } from '../errors.ts';
+import { excludeRecoveryWriters } from '../platform/recovery-file.ts';
 
 /**
  * How a move patch is applied: `true` to the index and files, `false` to the files,
@@ -163,10 +164,50 @@ function missing(error: unknown): boolean {
   return ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
 }
 
-async function fileState(root: string, name: string): Promise<string | null> {
+export function stillAt(path: string, before: BigIntStats | undefined): boolean {
+  try {
+    const now = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!before || !now) return before === now;
+    return now.ino === before.ino && now.dev === before.dev && now.mode === before.mode
+      && now.size === before.size && now.mtimeNs === before.mtimeNs && now.ctimeNs === before.ctimeNs;
+  } catch (error) { return !before && missing(error); }
+}
+
+/** Hold the captured inodes against writers until validation and unlink have completed. */
+export async function discardCapturedFiles(saved: string, names: string[], matches: () => Promise<boolean>): Promise<boolean> {
+  const entries: { path: string; info: BigIntStats; held: () => boolean }[] = [];
+  const release: (() => void | Promise<void>)[] = [];
+  try {
+    const root = await realpath(saved);
+    for (const name of names) {
+      const path = await inside(root, name);
+      const info = lstatSync(path, { bigint: true });
+      if (info.isSymbolicLink()) {
+        entries.push({ path, info, held: () => true });
+      } else if (info.isFile()) {
+        const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+        release.push(() => file.close());
+        const opened = await file.stat({ bigint: true });
+        if (opened.ino !== info.ino || opened.dev !== info.dev || !opened.isFile()) return false;
+        const guard = excludeRecoveryWriters(path, file.fd);
+        if (guard === null) return false;
+        release.push(guard.release);
+        entries.push({ path, info, held: guard.held });
+      } else return false;
+    }
+    if (!await matches() || !entries.every(({ path, info, held }) => held() && stillAt(path, info))) return false;
+    for (const { path } of entries) unlinkSync(path);
+    return true;
+  } finally {
+    for (const end of release.reverse()) await end();
+  }
+}
+
+async function fileState(root: string, name: string, observe: (path: string, info?: BigIntStats) => void): Promise<string | null> {
   const path = resolve(root, name);
   const info = await lstat(path, { bigint: true }).catch(error => { if (!missing(error)) throw error; return null; });
-  if (!info) return null;
+  if (!info) { observe(path); return null; }
+  observe(path, info);
   const parent = relative(root, await realpath(dirname(path)));
   if (isAbsolute(parent) || parent === '..' || parent.startsWith(`..${sep}`)) throw refused(`Move patch path leaves its checkout: ${name}`);
   if (info.isDirectory()) return 'directory';
@@ -205,6 +246,7 @@ export type MoveFileState = readonly [worktree: string | null, staged: string[],
 export async function readPatchState(checkout: string, names: string[], git: CheckoutGit, legacy = false): Promise<{
   digest: string;
   files: Map<string, MoveFileState>;
+  stillCurrent: () => boolean;
 }> {
   const directory = await realpath(checkout);
   // Keep the command line bounded on Windows, even for patches with many names.
@@ -225,13 +267,15 @@ export async function readPatchState(checkout: string, names: string[], git: Che
   const intents = new Set(intent);
   const hash = indexHash(staged, intent);
   const files = new Map<string, MoveFileState>();
+  const stamps = new Map<string, BigIntStats | undefined>();
   for (const name of names) {
-    const state = await fileState(directory, name);
+    const state = await fileState(directory, name, (path, info) => stamps.set(path, info));
     hash.update(JSON.stringify([name, state]));
     // A patch names files. A later patch may create a child in place of a deleted file.
     files.set(name, [state === 'directory' ? null : state, byName.get(name) ?? [], intents.has(name)]);
   }
-  return { digest: `${legacy ? '' : 'v2:'}${hash.digest('hex')}`, files };
+  return { digest: `${legacy ? '' : 'v2:'}${hash.digest('hex')}`, files,
+    stillCurrent: () => [...stamps].every(([path, info]) => stillAt(path, info)) };
 }
 
 /** Expected state for newly copied untracked files with no entries in the index. */

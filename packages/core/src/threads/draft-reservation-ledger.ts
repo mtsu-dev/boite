@@ -1,12 +1,11 @@
 import type { Project, ThreadId } from '@boite/contracts';
-import { rm, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import type { CheckoutGit } from '../checkout-recovery.ts';
 import type { Core } from '../core.ts';
 import { removeDir } from '../fs-retry.ts';
 import { logMessageOf } from '../log-errors.ts';
 import { withVacantCheckout } from '../checkout-removal.ts';
-import { applyArgs, patchState, type ImportedPatch } from './move-workspace-state.ts';
+import { applyArgs, discardCapturedFiles, patchState, type ImportedPatch } from './move-workspace-state.ts';
 
 const SETTING = 'draftReservationOwnership';
 export const DRAFT_CLEANUP_TIMEOUT_MS = 10_000;
@@ -91,10 +90,11 @@ export class DraftReservationLedger {
           // Recheck the index and bytes after the files leave their names. Until then the
           // checkout removal journal can put the originals back, including after a crash.
           const saved = await capture(names);
-          if (await patchState(saved, names, git, legacy) !== after || await patchState(cwd, names, git, legacy) !== before) {
-            throw new Error(`the files changed during import cleanup: ${names.join(', ')}`);
+          const discarded = await discardCapturedFiles(saved, names, async () =>
+            await patchState(saved, names, git, legacy) === after && await patchState(cwd, names, git, legacy) === before);
+          if (!discarded) {
+            throw new Error(`could not verify that imported files were unchanged and free of writers: ${names.join(', ')}`);
           }
-          for (const name of names) await unlink(join(saved, name));
         } else {
           const result = await git([...applyArgs(staged), '--reverse', '--', path]);
           if (result.code !== 0 || await patchState(cwd, names, git, legacy) !== before) {

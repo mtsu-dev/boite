@@ -340,6 +340,7 @@ export async function placeMoveWorkspace(
           }
         }
       }
+      if (!after.stillCurrent()) throw refused('A file of the moved checkout changed while it was imported');
       recordPatch({ ...patch, after: after.digest });
       for (const [name, state] of after.files) files.set(name, state);
     };

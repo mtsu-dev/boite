@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deviceAdmitInput } from '@boite/contracts';
@@ -382,6 +382,32 @@ test.each(['during', 'between patches in', 'after'] as const)('a checkout reset 
   await waitFor(() => source.core.journal.getTurn(turn.id)?.status === 'done');
 });
 
+test('activation refuses an index rewritten after Git reports its staged entries', async () => {
+  const { source, destination, owner, thread, move, target } = await repositories();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'Imported guide.\n');
+  git(thread.cwd, 'add', 'guide.txt');
+  const ledger = new DraftReservationLedger(destination.core);
+  const send = source.core.coordination.request.bind(source.core.coordination);
+  const run = destination.core.worktrees.git.bind(destination.core.worktrees);
+  let prepared = '';
+  let reset = false;
+  source.core.coordination.request = (peer, operation, payload) => {
+    if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') prepared = ledger.list()[0]!.path;
+    return send(peer, operation, payload);
+  };
+  destination.core.worktrees.git = async (...args) => {
+    const result = await run(...args);
+    if (!reset && args[1] === prepared && args[2].includes('--stage')) {
+      git(prepared, 'reset', '--quiet', 'HEAD', '--', 'guide.txt');
+      reset = true;
+    }
+    return result;
+  };
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+  expect(reset).toBe(true);
+  expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
+});
+
 test('a restarted source replaces a prepared copy with its current checkout', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'boite-move-restart-'));
   directories.push(dataDir);
@@ -447,7 +473,8 @@ test('discarding an imported worktree removes the transferred changes and preser
   writeFileSync(join(thread.cwd, 'guide.txt'), 'Staged guide.\n');
   git(thread.cwd, 'add', 'guide.txt');
   writeFileSync(join(thread.cwd, 'guide.txt'), 'Unstaged guide.\n');
-  writeFileSync(join(thread.cwd, 'untracked.txt'), 'Untracked guide.\n');
+  // macOS keeps raw imports when it cannot exclude writers. The open-editor test covers retention.
+  if (process.platform !== 'darwin') writeFileSync(join(thread.cwd, 'untracked.txt'), 'Untracked guide.\n');
   writeFileSync(join(thread.cwd, 'dropped.txt'), 'Dropped plan.\n');
   git(thread.cwd, 'add', '--intent-to-add', 'dropped.txt');
   rmSync(join(thread.cwd, 'dropped.txt'));
@@ -535,6 +562,32 @@ test('discard preserves a file staged after the first rollback index read', asyn
   await waitFor(() => staged && existsSync(prepared), DRAFT_CLEANUP_TIMEOUT_MS);
   expect(readFileSync(join(prepared, 'new-guide.txt'), 'utf8')).toBe('Imported notes.\n');
   expect(git(prepared, 'status', '--short', '--', 'new-guide.txt')).toBe('A  new-guide.txt\n');
+});
+
+test('discard preserves imported bytes while an editor has the file open for writing', async () => {
+  const { source, destination, owner, remoteOwner, thread, move } = await repositories();
+  writeFileSync(join(thread.cwd, 'new-guide.txt'), 'Imported notes.\n');
+  const ledger = new DraftReservationLedger(destination.core);
+  const send = source.core.coordination.request.bind(source.core.coordination);
+  let prepared = '';
+  let writer: number | undefined;
+  source.core.coordination.request = async (peer, operation, payload) => {
+    if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
+      prepared = ledger.list()[0]!.path;
+      writeFileSync(join(prepared, 'keep.txt'), 'Unrelated notes.\n');
+      writer = openSync(join(prepared, 'new-guide.txt'), 'a');
+      await remoteOwner.call('settings.set', { groupThreads: false });
+    }
+    return send(peer, operation, payload);
+  };
+  try {
+    expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+    // Let the first cleanup finish with the handle held. A second attempt must also preserve it.
+    await ledger.recover();
+    expect(writer).toBeDefined();
+    writeSync(writer!, 'Local destination edit.\n');
+    expect(readFileSync(join(prepared, 'new-guide.txt'), 'utf8')).toBe('Imported notes.\nLocal destination edit.\n');
+  } finally { if (writer !== undefined) closeSync(writer); }
 });
 
 test('move recovery still reads a checkout state recorded before intent-to-add flags', async () => {

@@ -103,6 +103,9 @@ source stays read-only and **Open thread** opens the destination, even from
 the archive. You can still pin, archive or delete the source. An agent can
 propose a move in chat. You choose the machine.
 
+A failed move keeps its destination worktree if its files have changed or
+Boite cannot rule out a local writer while cleaning up untracked files.
+
 ## When a machine is off
 
 Its conversations stay listed, greyed, and still open with what was last
