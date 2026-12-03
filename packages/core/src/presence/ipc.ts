@@ -11,11 +11,8 @@
  * sandbox folder of a Flatpak or a Snap. A chat app takes the first free
  * number, so Discord and a bridge for another app sit side by side.
  */
-import { markFeature } from '@boite/contracts';
 import { createConnection, type Socket } from 'node:net';
 import { posix } from 'node:path';
-
-markFeature('boite-feature:discord-presence');
 
 export const Op = { Handshake: 0, Frame: 1, Close: 2, Ping: 3, Pong: 4 } as const;
 

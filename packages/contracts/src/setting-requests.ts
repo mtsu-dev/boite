@@ -131,6 +131,7 @@ export const REQUESTABLE_SETTINGS = {
   cacheKeepalive: { page: 'advanced', section: 'cache-keepalive', sensitive: false },
   backgroundCompaction: { page: 'experiments', section: 'background-compaction', sensitive: false },
   deviceStream: { page: 'experiments', section: 'device-stream', sensitive: false },
+  discordPresence: { page: 'general', section: 'discord-presence', sensitive: false },
   groupThreads: { page: 'machines', section: 'machines', sensitive: false },
   groupBots: { page: 'machines', section: 'machines', sensitive: false },
   agentBotCreation: { page: 'general', section: AGENTS_ALONE_SECTION, sensitive: false },
@@ -183,6 +184,20 @@ export function experimentOf(key: string): ExperimentId | null {
 export function settingExperimentKey(key: string): ExperimentalSetting | null {
   const id = experimentOf(key) ?? experimentOfSetting(key);
   return id !== null && isSettingExperiment(id) ? EXPERIMENT_SETTINGS[id] : null;
+}
+
+/**
+ * Experiments that became an owner setting as they left the Experiments page:
+ * a request that still names the old `experiment.<id>` key asks about the
+ * setting. A card saved with the old key stays a card about a finished
+ * experiment, which the app answers as such.
+ */
+export const FORMER_EXPERIMENT_SETTINGS: Readonly<Record<string, RequestableSetting>> = { 'discord-presence': 'discordPresence' };
+
+/** The owner setting an old `experiment.<id>` key now names, or null. */
+export function formerExperimentSetting(key: string): RequestableSetting | null {
+  const id = key.startsWith('experiment.') ? key.slice('experiment.'.length) : null;
+  return id !== null && Object.hasOwn(FORMER_EXPERIMENT_SETTINGS, id) ? FORMER_EXPERIMENT_SETTINGS[id] ?? null : null;
 }
 
 /**
@@ -290,6 +305,7 @@ const MISSING: Partial<Record<RequestableSetting, unknown>> = {
   cacheKeepalive: null,
   backgroundCompaction: false,
   deviceStream: false,
+  discordPresence: false,
   groupThreads: false,
   groupBots: false,
   agentBotCreation: 'ask',
@@ -397,7 +413,7 @@ export function checkSettingRequest(params: SettingRequestParams, settings: Sett
     };
   }
   const { key: requested, value } = params;
-  const key = typeof requested === 'string' ? settingExperimentKey(requested) ?? requested : requested;
+  const key = typeof requested === 'string' ? settingExperimentKey(requested) ?? formerExperimentSetting(requested) ?? requested : requested;
   if (machine !== null && !isMachineSetting(key)) {
     return { ok: false, message: `${String(key)} is this machine's own; a card for another machine asks about ${MACHINE_SETTINGS.join(', ')}`, data: { field: 'key', expected: MACHINE_SETTINGS } };
   }

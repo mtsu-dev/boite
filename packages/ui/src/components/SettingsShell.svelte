@@ -166,6 +166,7 @@
       ...(store.owner ? [{ id: 'thread-retention', label: strings.settings.deleted.heading }] : []),
       ...(store.owner ? [{ id: 'worktrees', label: strings.settings.worktrees.heading }] : []),
       { id: 'app', label: strings.settings.app },
+      ...(store.owner ? [{ id: 'discord-presence', label: strings.presence.title }] : []),
       ...(store.owner ? [{ id: 'privacy', label: strings.telemetry.heading }] : []),
       ...(target.policy?.present ? [{ id: 'policy', label: strings.policy.heading }] : [])
     ],
@@ -313,6 +314,8 @@
     ['general', 'quiet', strings.settings.muteAgents],
     ['general', 'agents-alone', strings.agentsAlone.reach],
     ['general', 'agents-alone', strings.agentsAlone.bots],
+    ['general', 'discord-presence', strings.presence.show],
+    ['general', 'discord-presence', strings.presence.showProjects],
     ['resources', 'limits', strings.settings.memoryProtection],
     ['resources', 'tasks', strings.settings.reapOrphans],
     ['resources', 'tasks', strings.settings.keepAwake],

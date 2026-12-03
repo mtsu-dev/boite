@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PresenceCard from './presence/PresenceCard.svelte';
   import TelemetrySettings from './TelemetrySettings.svelte';
   import { ArrowLeft, ChevronRight, Monitor } from '@lucide/svelte';
   import CardScope from './CardScope.svelte';
@@ -289,7 +290,8 @@
               {@render row('mobile-settings-worktrees', strings.settings.worktrees.heading, () => store.showSettings('general', 'worktrees'), 'worktrees')}
             {/if}
           </div>
-          <!-- Privacy is two switches: a card at the index's foot, not a page of its own. -->
+          <!-- The rich presence and Privacy are a switch or two each: cards at the index's foot, not pages of their own. -->
+          {#if store.owner}<PresenceCard {store} />{/if}
           <TelemetrySettings {store} />
         </div>
       {:else if shown === 'advanced'}

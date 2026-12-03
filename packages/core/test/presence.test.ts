@@ -190,3 +190,22 @@ test('presence.set checks its activity, is the owner\'s alone, and clears from a
     expect(await device.call('presence.set', { activity: { details: 'Working' } }).catch(error => error)).toMatchObject({ rpc: { code: RpcErrorCode.Refused } });
   } finally { device.close(); }
 });
+
+test('a Release core shows the desktop app\'s presence too, under the Release brand: it is no longer an experiment', async () => {
+  harness = await startTestCore({ version: '2.0.0', agentDefaults: 'boot' });
+  const app = await chatApp('discord-ipc-0', { username: 'tester' });
+  const saved = { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
+  // The core looks for chat apps in this folder: the fake one, and no real one of the machine running the test.
+  for (const name of Object.keys(saved)) process.env[name] = dir;
+  try {
+    const shell = await connect(harness.url, harness.token, { client: { name: 'shell', version: 'test' } });
+    try {
+      const shown = await shell.call('presence.set', { activity: { details: 'Working', state: '4.2M tokens burned today' } });
+      expect(shown.active).toBe(true);
+      await waitFor(() => app.activities().length > 0);
+      expect(app.activities()[0]).toMatchObject({ details: 'Working', name: PRESENCE_BRANDS.release.name, assets: { large_image: PRESENCE_BRANDS.release.image } });
+    } finally { shell.close(); }
+  } finally {
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
+});
