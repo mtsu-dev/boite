@@ -18,6 +18,7 @@ import { abortable } from '../abortable.ts';
 import { messageOf } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
 import { reconcileTurnSwitch } from './switch-notice.ts';
+import { logAttemptEnd, quiet } from './turn-attempt-log.ts';
 
 /** The current attempt snapshots, shared with live controls and final settlement. */
 export interface TurnAttemptState {
@@ -30,6 +31,8 @@ export interface TurnAttemptState {
   finishing: boolean;
   thread: ThreadSummary;
   running: Turn;
+  /** Background loss notices the live native session received, acknowledged by a done settlement. */
+  backgroundLossSent?: Set<string>;
 }
 
 /** Resolved once from the admitted execution target, before native preparation yields. */
@@ -300,6 +303,10 @@ export class TurnAttempts {
         : !beforeDispatch && note ? { prompt: note.prompt } : undefined);
       retryContinuation = undefined;
       afterCapacity = false;
+      // A process that exited on its own is still reading its last frames: the prompt waits, within that bounded drain,
+      // for the work it lost, which the context reads into the prompt. A Stop still ends the wait.
+      const exiting = driver.exiting?.(threadId);
+      if (exiting) { if (state.quota) state.quota.waited = true; await abortable(exiting, signal); }
       const prepared = this.threads.contexts.prepareContext(
         state.thread, provider, this.#core.accounts.require(accountId), state.running,
         resume !== undefined || continuing ? { memory: '', deferred: '', letters: '' } : carried,
@@ -462,6 +469,8 @@ export class TurnAttempts {
         this.steering.end(threadId);
       }
       totals = result.agentTotals ?? totals;
+      // The session that answers holds every notice an earlier attempt in it received.
+      for (const id of context.backgroundLossSent?.() ?? []) (state.backgroundLossSent ??= new Set()).add(id);
       logAttemptEnd(this.#core, threadId, turnId, attempt, result, performance.now() - attemptAt);
       permissions.detach();
       settings?.detach();
@@ -490,11 +499,15 @@ export class TurnAttempts {
       }
       // The composer owns the follow-up. Settle the interrupted input before any retry can send it.
       if (result.queuedInputCancelled || result.queuedInputInterrupted) break;
+      // A background work recovery is one try: a later prompt carries its notice again.
+      if (queued.execution?.backgroundRecovery) break;
       // A keepalive on a fresh session would write the whole history to warm nothing: it fails, and the wait ends.
       if (fresh !== null && result.status === 'error' && queued.execution?.operation !== 'keepalive') {
         // A refused ACP load never sent this note. The new session also needs this turn's recorded work.
         if (provider.protocol === 'acp' && !attemptDispatched) retryContinuation = resume;
         state.thread = fresh;
+        // The new session never received what the lost one did.
+        state.backgroundLossSent = undefined;
         retriedLostSession = true;
         totals = undefined;
         state.running = { ...state.running, ...(state.running.execution ? { execution: { ...state.running.execution, sessionId: null, sessionGeneration: fresh.sessionGeneration ?? 0 } } : {}) };
@@ -846,20 +859,6 @@ export class TurnAttempts {
     }, STOP_DEADLINE.ms);
     deadline.timer.unref?.();
   }
-}
-
-/** One line per driver attempt: how it ended and, for a failure, the cause the driver gave. */
-function logAttemptEnd(core: Core, threadId: ThreadId, turnId: TurnId, attempt: number, result: TurnResult, ms: number): void {
-  const cause = result.status === 'error' ? `: ${result.diagnosticError ?? result.error ?? 'no reason given'}` : '';
-  quiet(() => core.logs.record(result.status === 'error' ? 'warn' : 'info', `Attempt ${attempt} ended ${result.status} after ${Math.round(ms / 100) / 10} s${result.sessionLost ? ', the agent lost its session' : ''}${cause}`, {
-    source: 'turns', event: 'turn.attempt.finished', threadId, turnId, durationMs: ms,
-    data: { attempt, status: result.status, sessionLost: result.sessionLost === true, ...(result.usage ? { outputTokens: result.usage.outputTokens } : {}) },
-  }));
-}
-
-/** A diagnostic storage failure must not break a turn: its result, its retries or its pause. */
-function quiet(write: () => void): void {
-  try { write(); } catch { /* the turn goes on without the record */ }
 }
 
 /**

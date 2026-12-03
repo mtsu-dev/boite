@@ -575,6 +575,8 @@ export class RestartHandoff {
     if (turn === null || thread === null || thread.archived) return null;
     // A turn the user stopped goes on in neither mode, whatever a failed clearing left recorded.
     if (this.#core.journal.stopRequested(turnId)) return null;
+    // A background work recovery is one try; its notice waits for the next prompt.
+    if (turn.execution?.backgroundRecovery) return null;
     const operation = turn.execution?.operation;
     if (thread.parentThreadId) {
       // A subagent's quota continuation admitted but still queued goes back in line as it is, not again; a workflow's or council's step stays theirs.
@@ -601,7 +603,7 @@ export class RestartHandoff {
   }
 
   #turnStarted(turn: Turn): void {
-    if (this.#inherited === null || this.#entries !== null || turn.execution?.operation === 'keepalive') return;
+    if (this.#inherited === null || this.#entries !== null || turn.execution?.operation === 'keepalive' || turn.execution?.backgroundRecovery) return;
     for (const entry of this.#inherited.turns) {
       if (entry.threadId !== turn.threadId) continue;
       const admitted = this.#admitted(entry);

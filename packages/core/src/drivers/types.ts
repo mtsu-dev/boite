@@ -305,6 +305,8 @@ export interface TurnContext {
   openLateUsage?<T>(): LateUsageReports<T>;
   /** The running turn can now accept native user input. Does not report model progress. */
   inputReady?(): void;
+  /** The background loss notices this attempt's prompt carries, cleared when the turn settles done. */
+  backgroundLossSent?(): readonly string[];
   /** Native output or acknowledgement proves the first prompt belongs to this resumable session. */
   sessionAccepted?(sessionId: string): void;
   /** A native authentication refusal invalidates the account's passive status. */
@@ -325,6 +327,8 @@ export interface TurnContext {
   background?(list: import('@boite/contracts').BackgroundTask[]): void;
   /** Explicit native terminal outcome, reported through the task's original context. */
   backgroundFinished?(taskId: string, state: 'completed' | 'error' | 'cancelled'): void;
+  /** Named work still owed when the session process unexpectedly became unusable. */
+  backgroundLost?(work: readonly string[], nativeCrons?: readonly NativeScheduledJob[]): void;
   /**
    * The agent resumed on its own after the turn ended (a background shell
    * finished and it went on). The core opens a turn for it with `text` as its
@@ -393,11 +397,17 @@ export interface TurnContext {
   killTree?(): void;
 }
 
+export interface NativeScheduledJob {
+  prompt: string;
+  recurring: boolean;
+  schedule: string;
+}
+
 /** Native session setup without a prompt, a turn or a message sink. */
 export type SessionContext = Pick<TurnContext,
   'thread' | 'account' | 'provider' | 'sessionId' | 'resumeAt' | 'sessionBefore' |
   'accountEnv' | 'catalog' | 'readCatalogIdentity' | 'systemGuide' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
-  'background' | 'backgroundFinished' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'captureChildTree' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
+  'background' | 'backgroundFinished' | 'backgroundLost' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'captureChildTree' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
 
 type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error';
 /** Scalars only: never a prompt, a tool input or output, a command line or a token. */
@@ -627,6 +637,12 @@ export interface Driver {
   prepare?(ctx: SessionContext, options?: { forTurn?: boolean }): Promise<void>;
   /** Keep a viewed session resident; releasing the last viewer starts its idle grace. */
   setViewed?(threadId: ThreadId, viewed: boolean): void;
+  /**
+   * The thread's agent process exited on its own and its last output is still
+   * being read, within a bounded grace: settles once the work it lost was
+   * reported (`backgroundLost`), so the next prompt can carry that loss.
+   */
+  exiting?(threadId: ThreadId): Promise<void> | undefined;
   /**
    * The models the agent itself lists, for a protocol whose descriptor cannot
    * know them. Cached per provider and account; two callers at once share one

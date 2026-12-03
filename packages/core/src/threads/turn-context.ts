@@ -3,7 +3,6 @@ import type {
   Account,
   AgentCommand,
   AgentTotals,
-  Attachment,
   Message,
   MessageId,
   MessagePart,
@@ -15,7 +14,6 @@ import type {
   Turn,
   TurnId,
 } from '@boite/contracts';
-import { activityPrompt } from '../activity-prompt.ts';
 import { agentEnvOf } from '../agent.ts';
 import { agentGuide, SHORT_ANSWERS } from '../agent-guide.ts';
 import { nativeSkillFiles } from '../brain.ts';
@@ -35,7 +33,8 @@ import { noteStderr } from '../drivers/stderr-tail.ts';
 import { watchProviderProcess } from './provider-process-log.ts';
 import type { ThreadStore } from '../threads.ts';
 import { BACKGROUND_COMPACT, compactionTail } from './background-compact.ts';
-import { nativeCommandPrompt, systemOperation } from './operations.ts';
+import { nativeCommandPrompt } from './operations.ts';
+import { lastUserInput } from './inputs.ts';
 import { stoppedInput } from './stopped-input.ts';
 import { brainContextFor, forgetBrainContext } from './brain-context.ts';
 import { coordinationGuideFor, forgetCoordinationGuide } from './coordination-context.ts';
@@ -43,6 +42,7 @@ import { delegationReminder } from '../delegation/guide.ts';
 import { sessionUsage } from '../usage.ts';
 import { clearStaleLateUsage, openLateUsage, reviseTurnUsage } from './late-usage.ts';
 import { pluginGuideLines } from '../plugins/extensions.ts';
+import type { BackgroundLossNotice } from './background-loss.ts';
 
 /**
  * The parts of a turn's prompt that building it consumes: the async answers
@@ -189,6 +189,7 @@ export class TurnContexts {
       hook: report => this.#core.hooks.record({ providerId: provider.id, accountId: account.id, threadId }, report),
       background: list => this.#threads.agentState.noteBackground(threadId, list, backgroundOwner),
       backgroundFinished: (id, state) => this.#threads.agentState.finishBackground(threadId, id, backgroundOwner, state),
+      backgroundLost: (work, crons) => this.#threads.backgroundLosses.report(threadId, backgroundOwner, work, crons),
       wake: (text, display) => this.#threads.deferred.wake(threadId, text, display),
       notice: part => this.#notice(threadId, part),
       loopWake: scheduledFor => this.#core.wakes.cliFired(threadId, scheduledFor),
@@ -451,7 +452,7 @@ export class TurnContexts {
     // No closure of this context may reach `input` or `prepared`: they share one
     // scope, and a driver keeps the callbacks of its session between turns.
     const resumePrompt = resume?.prompt;
-    const input = resumePrompt !== undefined ? { prompt: resumePrompt, attachments: [] } : this.#lastUserInput(threadId, turn.id);
+    const input = resumePrompt !== undefined ? { prompt: resumePrompt, attachments: [] } : lastUserInput(this.#core, threadId, turn.id);
     const kind = turn.execution?.operation;
     // A resume's attachments were copied from the interrupted turn. A fresh
     // session gets them from that history, including after a failed native load.
@@ -531,6 +532,7 @@ export class TurnContexts {
       carried.deferred ??= operation || nativeCommandPrompt(preparedPrompt) ? '' : this.#threads.deferred.takeDeferred(threadId);
       carried.memory ??= operation === 'keepalive' ? '' : this.#threads.deferred.memory.take(threadId);
       carried.letters ??= bare ? '' : this.#core.delegation.initialInput(threadId, turn.id);
+      let backgroundLoss: BackgroundLossNotice | undefined;
       const deferred = carried.deferred;
       // A context mode without guides gets its brief and the letters meant for it, nothing from the brain, Boite or the team.
       const mode = thread.contextMode ?? null;
@@ -540,6 +542,12 @@ export class TurnContexts {
       // Skills the harness already names to its model stay out of the brain's catalog.
       const listedSkills = nativeSkillFiles(provider.protocol, env, { cwd: thread.cwd, skillTool: !mode?.tools || mode.tools.includes('Skill') });
       const compose = (body: string, sessionId: string | null, requestBody = preparedPrompt): string => {
+        // The recovery and the next prompt the agent works on carry it: the user's, or a delegated agent's task.
+        // Boite's own wakes, resumes and pings, and another agent's letters, do not.
+        const regular = operation === undefined && !turn.execution?.automatic && !nativeCommandPrompt(input.prompt);
+        const delegated = operation === 'delegation' && (thread.parentThreadId != null || this.#core.delegation.remote.parentOf(threadId) !== undefined);
+        const carriesLoss = regular || delegated || (operation === 'resume' && turn.execution?.backgroundRecovery === true);
+        backgroundLoss = !carriesLoss || nativeCommandPrompt(body) ? undefined : this.#threads.backgroundLosses.notice(threadId, turn.id, regular);
         const inject = !((operation && sessionId !== null) || nativeCommandPrompt(body));
         // Echo treats "question" as a test directive, including in injected help.
         const guideEnabled = !noGuides && this.#core.brain.config().boiteGuide !== false;
@@ -571,7 +579,8 @@ export class TurnContexts {
         // include old briefs, so only skip the role when the current input has it.
         const role = delegationGuide.trim();
         const roleInBody = role && input.prompt.startsWith(role) && body.includes(role);
-        return prefix + (prefix ? 'User request:\n' : '') + said + deferred + body + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
+        // Boite's notice, not the user's words: it stays above the delimiter.
+        return prefix + (backgroundLoss?.text ?? '') + (prefix ? 'User request:\n' : '') + said + deferred + body + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
       };
       let prompt = livePrompt ? undefined : compose(preparedPrompt, thread.sessionId);
       let received: TurnId | undefined;
@@ -596,7 +605,11 @@ export class TurnContexts {
         provider,
         turn,
         get prompt() { return prompt ??= compose(preparedPrompt, thread.sessionId); },
-        set prompt(value) { prompt = value; },
+        set prompt(value) {
+          if (backgroundLoss && !value.includes(backgroundLoss.text)) backgroundLoss = undefined;
+          prompt = value;
+        },
+        backgroundLossSent: () => backgroundLoss?.ids ?? [],
         prepareSessionPrompt,
         systemGuide,
         continuation: freshStart(this.#core.dataDir, carry, compose, provider),
@@ -660,6 +673,7 @@ export class TurnContexts {
         },
         background: list => this.#threads.agentState.noteBackground(threadId, list, backgroundOwner),
         backgroundFinished: (id, state) => this.#threads.agentState.finishBackground(threadId, id, backgroundOwner, state),
+        backgroundLost: (work, crons) => this.#threads.backgroundLosses.report(threadId, backgroundOwner, work, crons),
         wake: (text, display) => this.#threads.deferred.wake(threadId, text, display),
         notice: part => this.#notice(threadId, part),
         loopWake: scheduledFor => this.#core.wakes.cliFired(threadId, scheduledFor),
@@ -804,35 +818,6 @@ export class TurnContexts {
     } finally { statement.finalize(); }
   }
 
-  /** The user message of the turn, read back from the journal: the text and the images it carried. */
-  #lastUserInput(threadId: ThreadId, turnId: TurnId): { prompt: string; attachments: Attachment[]; moved?: true; sentFrom?: { from: SentFrom; messageId: MessageId } } {
-    const execution = this.#core.journal.getTurn(turnId)?.execution;
-    const message = systemOperation(execution?.operation) || execution?.automatic
-      ? Array.from(this.#core.journal.walkTurnMessages(threadId, turnId)).find(m => m.role === 'system') ?? null
-      : this.#core.journal.lastUserMessage(threadId, turnId);
-    if (message !== null) {
-      const attachments: Attachment[] = [];
-      for (const part of message.parts) {
-        if (part.type === 'file') attachments.push({ kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name });
-        if (part.type === 'image') {
-          attachments.push({ kind: 'image', mimeType: part.mimeType, data: part.data, name: part.alt });
-        }
-      }
-      // A thread moved since the last message: the note goes first, so the
-      // agent reads where it works before what it is asked.
-      const moved = message.parts.find((part) => part.type === 'text' && part.moved !== undefined);
-      const note = moved?.type === 'text' ? moved.moved?.note ?? '' : '';
-      const sent = message.role === 'user' ? message.parts.find((part) => part.type === 'text' && part.sentFrom !== undefined) : undefined;
-      return {
-        // The user's turn an automatic goal adopted carries the goal's rules, its message left as typed.
-        prompt: note + message.parts.map((part) => part.type === 'text' ? part.activity ? activityPrompt(part.activity.kind, part.text, part.activity.iteration, part.activity.review, part.activity.checklist) : message.role === 'user' && this.#core.activity.autoGoalTurn(turnId) ? activityPrompt('goal', `/goal2 ${part.text}`, 1) : part.text : '').join(''),
-        attachments,
-        ...(note ? { moved: true as const } : {}),
-        ...(sent?.type === 'text' && sent.sentFrom ? { sentFrom: { from: sent.sentFrom, messageId: message.id } } : {}),
-      };
-    }
-    return { prompt: '', attachments: [] };
-  }
 }
 
 type TurnInput = Parameters<typeof continuationInput>[3];

@@ -26,6 +26,8 @@ export type TurnExecution = Pick<ThreadSummary,
   queuedInputInterrupted?: true;
   /** The original user turn whose request the resume note already includes. */
   resumeSourceTurnId?: TurnId;
+  /** One attempt to tell the agent which background jobs its previous CLI lost. */
+  backgroundRecovery?: true;
   /**
    * A resume's: the user turn whose request it carries, on any provider. A
    * later resume or handoff of this turn, whose note may hold none of that

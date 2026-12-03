@@ -50,12 +50,12 @@ function keptUsage(): Record<string, unknown> | null {
   lastTokenUsage ??= existsSync(`${process.env['CODEX_FAKE_LOG']}.last-usage`) ? JSON.parse(readFileSync(`${process.env['CODEX_FAKE_LOG']}.last-usage`, 'utf8')) : null;
   return lastTokenUsage;
 }
-const DIRECTIVE = /\[(agents|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut|replay-last|usage-big|usage-same|usage-after)\]/g;
+const DIRECTIVE = /\[(agents|background-work|command|command-failed|approve|thought|summary|usage|late-context|partial-usage|slow|slow-usage|crash|input|async|stream|elicit|elicit-url|permissions|time|hook-block|limits|flood|cut|replay-last|usage-big|usage-same|usage-after)\]/g;
 const CHUNKS = 3;
 
 type Directive =
   | 'command' | 'command-failed' | 'approve' | 'thought' | 'summary' | 'usage' | 'replay-last' | 'usage-big' | 'usage-same' | 'usage-after' | 'late-context' | 'partial-usage' | 'slow' | 'slow-usage' | 'crash' | 'input' | 'async' | 'stream'
-  | 'elicit' | 'elicit-url' | 'permissions' | 'time' | 'hook-block' | 'agents' | 'limits' | 'flood' | 'cut';
+  | 'elicit' | 'elicit-url' | 'permissions' | 'time' | 'hook-block' | 'agents' | 'background-work' | 'limits' | 'flood' | 'cut';
 
 let threadCounter = 0;
 let turnCounter = 0;
@@ -460,6 +460,18 @@ async function runTurn(turnId: string, text: string): Promise<void> {
 
   for (const directive of directives) {
     switch (directive) {
+      case 'background-work': {
+        notify('item/completed', { threadId, turnId, item: {
+          type: 'collabAgentToolCall', id: 'spawn-async', tool: 'spawnAgent', status: 'completed',
+          receiverThreadIds: ['native-async'], prompt: 'Review the async parser', agentsStates: { 'native-async': { status: 'running' } },
+        } });
+        for (const [command, processId] of [['watch the build', '123'], ['already ended', '456']] as const) {
+          const item = { type: 'commandExecution', id: `exec-${processId}`, command, source: 'unifiedExecStartup', processId };
+          notify('item/started', { threadId, turnId, item: { ...item, exitCode: null, status: 'inProgress' } });
+          if (processId === '456') notify('item/completed', { threadId, turnId, item: { ...item, processId: null, exitCode: 0, status: 'completed' } });
+        }
+        break;
+      }
       case 'agents': {
         const item = { type: 'collabAgentToolCall', id: 'spawn-reviewer', tool: 'spawnAgent', status: 'completed', senderThreadId: threadId, receiverThreadIds: ['native-reviewer'], prompt: 'Review parser boundaries', model: 'fake-smart', agentsStates: { 'native-reviewer': { status: 'running', message: null } } };
         notify('item/completed', { threadId, turnId, item });

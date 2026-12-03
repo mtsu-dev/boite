@@ -9,7 +9,8 @@ import { drawUpdate } from '../src/drivers/acp/updates.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { recordReadings, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { recordReadings, startTestCore, startTurn, waitFor, type TestCore } from './harness.ts';
+import { countProcesses, expectBackgroundRecovery } from './scripted-provider.ts';
 
 let harness: TestCore | undefined;
 afterEach(async () => {
@@ -33,6 +34,48 @@ async function loopbackThread() {
   const thread = await owner.call('threads.create', { projectId: project.id, accountId: account.id, providerId: 'opencode-v2' });
   return { owner, threadId: thread.id, trace: () => existsSync(trace) ? readFileSync(trace, 'utf8') : '' };
 }
+
+test('a crashed OpenCode server reports its running jobs and child sessions once', async () => {
+  const { owner, threadId } = await loopbackThread();
+  await owner.call('settings.set', { warmProcessMinutes: 5 });
+  await owner.call('threads.update', { threadId, title: 'OpenCode fixture' });
+  await expectBackgroundRecovery(owner, threadId, ['Review the follow-up', 'Review the async parser', 'Watch the build'], '[background-work][child-work][done]');
+});
+
+test('a crashed OpenCode prompt reports jobs without counting its foreground child', async () => {
+  const { owner, threadId } = await loopbackThread();
+  await owner.call('threads.subscribe', { threadId });
+  const processes = countProcesses(owner, threadId);
+  const ready = owner.next('message.delta', event => event.threadId === threadId && event.text.includes('child started'), 5000);
+  const turn = await owner.call('turns.start', { threadId, prompt: '[background-work][child-work][slow]' });
+  await ready;
+  const finished = owner.next('turn.finished', event => event.id === turn.id, 5000);
+  expect(processes.started).toHaveLength(1);
+  process.kill(processes.started[0]!.pid, 'SIGKILL');
+  expect((await finished).status).toBe('error');
+  const { messages } = await owner.call('threads.get', { threadId });
+  const notices = messages.flatMap(message => message.parts)
+    .filter(part => part.type === 'text' && part.text.startsWith('Background work did not finish'));
+  expect(notices).toEqual([expect.objectContaining({
+    type: 'text', text: 'Background work did not finish before the agent process exited: "Review the async parser", "Watch the build".',
+  })]);
+});
+
+test('a later OpenCode prompt does not promote the child of an interrupted prompt', async () => {
+  const { owner, threadId } = await loopbackThread();
+  await owner.call('settings.set', { warmProcessMinutes: 5 });
+  await owner.call('threads.subscribe', { threadId });
+  const processes = countProcesses(owner, threadId);
+  expect((await (await startTurn(owner, threadId, '[child-work][interrupted]')).finished).status).toBe('stopped');
+  expect((await (await startTurn(owner, threadId, '[background-work][done]')).finished).status).toBe('done');
+  expect(processes.started).toHaveLength(1);
+  const notice = owner.next('message.started', message => message.threadId === threadId && message.parts.some(
+    part => part.type === 'text' && part.text.startsWith('Background work did not finish')), 4000);
+  process.kill(processes.started[0]!.pid, 'SIGKILL');
+  expect((await notice).parts).toEqual([expect.objectContaining({
+    type: 'text', text: 'Background work did not finish before the agent process exited: "Review the async parser", "Watch the build".',
+  })]);
+});
 
 test.each(['documents', 'steer acknowledgement'] as const)('OpenCode handles the Stop terminal event during %s', async blocked => {
   const { owner, threadId, trace } = await loopbackThread();

@@ -18,7 +18,7 @@ import {setPiReopenGraceForTests} from '../src/drivers/pi/session-process.ts';
 import {PiTurn} from '../src/drivers/pi/turn.ts';
 import {currentOs} from '../src/paths.ts';
 import {sessionKey as museKey} from '../src/drivers/muse/mapping.ts';
-import {sessionKey as acpKey} from '../src/drivers/acp/session.ts';
+import {sessionKey as acpKey} from '../src/drivers/acp/transport.ts';
 import {SessionControls} from '../src/drivers/acp/controls.ts';
 import type {ClientContext, SessionConfigOption} from '@agentclientprotocol/sdk/unstable';
 import {protectedMuse} from '../src/drivers/muse/protected.ts';

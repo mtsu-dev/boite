@@ -24,6 +24,7 @@ type Pending = {
   awaitingInbox: Set<string>;
   earlyInbox: Set<string> | null;
   receivedTerminal: boolean;
+  runningChildren: Set<string>;
 };
 type Notify = (notification: SessionNotification) => void;
 type Terminal = { stopReason: 'end_turn' | 'cancelled'; error?: string };
@@ -51,8 +52,13 @@ export class OpenCodeConnection {
   #commitInput: (() => void) | null = null;
   readonly #permissions = new Map<string, PermissionTicket>();
   readonly #children = new Set<string>();
+  readonly #childNames = new Map<string, string>();
+  /** Running children no prompt waits for: started while idle, or still running when the prompt that started them succeeded. */
+  readonly #backgroundChildren = new Set<string>();
+  readonly #jobs = new Map<string, { label: string; child: string }>();
   readonly #inbox = new Set<string>();
   #deferredTerminal: Terminal | null = null;
+  readonly #readerEnded = Promise.withResolvers<void>();
 
   readonly #url: string;
   readonly #authorization: string;
@@ -90,7 +96,11 @@ export class OpenCodeConnection {
     return bridge;
   }
 
+  /** Settles once the event stream ended or the connection closed: no event of this server is read after it. */
+  get ended(): Promise<void> { return this.#readerEnded.promise; }
+
   close(): void {
+    this.#readerEnded.resolve();
     this.#commitInput?.();
     this.#abort.abort();
     for (const ticket of this.#permissions.values()) ticket.withdraw();
@@ -108,6 +118,13 @@ export class OpenCodeConnection {
   }
 
   get sessionCost(): number | null { return this.#sessionCost; }
+
+  lostWork(): string[] {
+    const jobs = [...this.#jobs.values()];
+    const jobChildren = new Set(jobs.map(job => job.child));
+    const children = [...this.#backgroundChildren].filter(id => !jobChildren.has(id));
+    return [...children.map(id => this.#childNames.get(id) ?? `subagent ${id}`), ...jobs.map(job => job.label)];
+  }
 
   async readSessionCost(turn: AcpTurn): Promise<number | null> {
     try {
@@ -170,7 +187,7 @@ export class OpenCodeConnection {
     const response = Promise.withResolvers<PromptResponse>();
     const pending: Pending = {
       ...response, admitted: false, cancelSent: false, output: Promise.resolve(), buffered: 0,
-      awaitingInbox: new Set(), earlyInbox: null, receivedTerminal: false,
+      awaitingInbox: new Set(), earlyInbox: null, receivedTerminal: false, runningChildren: new Set(),
     };
     this.#pending = pending;
     void this.#submit(pending, params['prompt'] as ContentBlock[], true).catch(error => {
@@ -263,14 +280,29 @@ export class OpenCodeConnection {
     void consume().catch(error => {
       clearTimeout(timer); failed(error);
       this.#pending?.reject(error); this.close();
-    });
+    }).finally(() => this.#readerEnded.resolve());
     try { await ready; } finally { clearTimeout(timer); }
   }
 
   #receive(type: string, data: Record<string, unknown>, size: number): void {
-    if (type === 'session.created' && (data['parentID'] === this.#sessionId || this.#children.has(text(data['parentID'])))) {
-      this.#children.add(text(data['sessionID']));
+    if (type === 'experimental.job.updated') {
+      this.#noteJob(object(data['info']));
       return;
+    }
+    const sessionId = text(data['sessionID']);
+    if (type === 'session.created' && (data['parentID'] === this.#sessionId || this.#children.has(text(data['parentID'])))) {
+      if (sessionId) {
+        this.#children.add(sessionId);
+        const title = text(data['title']);
+        if (title) this.#childNames.set(sessionId, title);
+      }
+      return;
+    }
+    if (this.#children.has(sessionId)) {
+      if (type === 'session.execution.started') {
+        if (this.#pending) this.#pending.runningChildren.add(sessionId);
+        else this.#backgroundChildren.add(sessionId);
+      } else if (type === 'session.execution.succeeded' || type === 'session.execution.failed' || type === 'session.execution.interrupted') this.#childEnded(sessionId);
     }
     const pending = this.#pending;
     const turn = this.#current();
@@ -311,6 +343,28 @@ export class OpenCodeConnection {
       pending.reject(error);
       this.close();
     }).finally(() => { pending.buffered -= size; });
+  }
+
+  #noteJob(info: Record<string, unknown>): void {
+    const id = text(info['id']);
+    const sessionId = text(info['sessionID']);
+    if (!id || (sessionId !== this.#sessionId && !this.#children.has(sessionId))) return;
+    const child = text(info['childSessionID']);
+    if (info['status'] === 'running') {
+      if (child) this.#children.add(child);
+      const label = text(info['description']) || text(info['command']) || text(info['title']) || id;
+      this.#jobs.set(id, { label, child });
+    } else {
+      // A terminal update can omit the child the running one named.
+      const known = child || this.#jobs.get(id)?.child;
+      this.#jobs.delete(id);
+      if (known) this.#childEnded(known);
+    }
+  }
+
+  #childEnded(id: string): void {
+    this.#pending?.runningChildren.delete(id);
+    this.#backgroundChildren.delete(id);
   }
 
   /**
@@ -463,6 +517,10 @@ export class OpenCodeConnection {
       return;
     }
     if (terminal.error) this.#current()?.fail(terminal.error);
+    // A child that outlives a prompt which succeeded runs in the background; a failed or stopped prompt promotes none.
+    else if (terminal.stopReason === 'end_turn' && this.#pending && !this.#current()?.isStopped) {
+      for (const id of this.#pending.runningChildren) this.#backgroundChildren.add(id);
+    }
     void this.#finish(terminal.stopReason);
   }
 

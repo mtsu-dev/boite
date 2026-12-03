@@ -17,6 +17,8 @@ interface Settlement {
   result: TurnResult;
   started: boolean;
   stageResume?: () => (() => void) | undefined;
+  /** Background loss notices the agent received during this turn. */
+  backgroundLossSent?: ReadonlySet<string>;
   /** A failed turn's result owed to its parent, staged with its terminal write (a quota resume refused before an attempt), unless a resume was planned. */
   stageResult?: () => void;
 }
@@ -201,6 +203,11 @@ export async function settleTurn(core: Core, state: Settlement): Promise<Complet
         }
         // A driver can revise its usage after returning while the same execution is still settling.
         finished.usage = owned!.usage ?? finished.usage;
+        // Only the answer that settles here clears them: a Stop or a rollback leaves them for the next prompt.
+        const { result } = state;
+        if (state.backgroundLossSent && finished.status === 'done' && !result.queuedInputCancelled && !result.queuedInputInterrupted) {
+          core.threads.backgroundLosses.acknowledge(running.threadId, state.backgroundLossSent);
+        }
         let announceResume: (() => void) | undefined;
         // Committed observers of tool and mail changes must already see the resume.
         if (state.stageResume) core.bus.whenCommitted(() => announceResume?.());

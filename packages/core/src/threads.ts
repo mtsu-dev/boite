@@ -56,10 +56,11 @@ import { checkEffort, checkModel, checkSpeed, defaultModel, selectionFor } from 
 import { TurnContexts } from './threads/turn-context.ts';
 import { TurnRunner } from './threads/turn-runner.ts';
 import { markQueuedStopped } from './threads/turn-settlement.ts';
-import { recordStopTarget, stopUnscheduled } from './delegation/composer-results.ts';
+import { stopThreadWork } from './threads/stop-work.ts';
 import { ThreadFocus } from './threads/focus.ts';
 import { ThreadListLog } from './threads/list-changes.ts';
 import { ProgressState } from './threads/progress.ts';
+import { BackgroundLosses } from './threads/background-loss.ts';
 import { eraseIncognito } from './threads/incognito.ts';
 import { AccountSessions } from './threads/account-sessions.ts';
 import { purgeExpiredThreads } from './threads/deletion-retention.ts';
@@ -98,6 +99,7 @@ export class ThreadStore {
   readonly focus: ThreadFocus;
   readonly creation: ThreadCreation;
   readonly progress: ProgressState;
+  readonly backgroundLosses: BackgroundLosses;
   /** Permission and question cards. */
   readonly cards: ThreadCards;
   /** Held asynchronous answers and wakes. */
@@ -146,6 +148,7 @@ export class ThreadStore {
     this.focus = new ThreadFocus(core);
     this.creation = new ThreadCreation(core);
     this.progress = new ProgressState(core);
+    this.backgroundLosses = new BackgroundLosses(core, this);
     this.cards = new ThreadCards(core, this);
     this.deferred = new DeferredInput(core, this);
     this.agentState = new AgentState(core);
@@ -667,6 +670,7 @@ export class ThreadStore {
         sessionGeneration: thread.sessionGeneration ?? 0, selectionVersion: thread.selectionVersion ?? 0,
         ...(executionChoice ? { frozenSelection: true as const } : {}),
         ...(operation ? { operation } : {}), ...(automatic ? { automatic: true as const } : {}),
+        ...(origin.kind === 'resume' && origin.reason === 'background-loss' ? { backgroundRecovery: true as const } : {}),
         ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }),
         ...(requestTurnId === undefined ? {} : { requestTurnId }),
         ...(effectiveModel === undefined || effectiveModel === thread.model ? {} : { effectiveModel }),
@@ -755,32 +759,7 @@ export class ThreadStore {
   }
 
   stopThreadWork(threadId: ThreadId): { stopped: boolean; childrenStopped: number } {
-    const thread = this.require(threadId);
-    const running = this.#core.journal.runningTurn(threadId);
-    // A subagent commits its Stop and the result its cut owes through delegation before its handoff entry goes, so a failed clearing loses neither.
-    const subagent = Boolean(thread.parentThreadId || this.#core.delegation.remote.parentOf(threadId));
-    if (running) this.handoff.recordUserStop(running.id);
-    else if (!subagent) recordStopTarget(this.#core, threadId);
-    const forgotten = !subagent && this.handoff.forget(threadId);
-    this.cacheKeepalive.forget(threadId);
-    // Stop on a thread waiting for a usage limit to reset, or for the wake its agent scheduled, means: do not resume it.
-    // A limited thread with no resume planned still loses its chance of one after a switch, but no planned work stopped.
-    const resumePlanned = this.resumes.entry(threadId)?.plan !== undefined;
-    const resumeCancelled = this.resumes.cancel(threadId, 'the thread was stopped') && resumePlanned;
-    const wakeCancelled = this.#core.wakes.cancel(threadId, 'the thread was stopped');
-    this.#core.coordination.pause(threadId);
-    // Runs first: once they are stopped, a team with no child has nothing left to pause.
-    const childrenStopped = this.#core.workflows.stopRoot(threadId, 'Stopped with its thread') + this.#core.delegation.stop(threadId);
-    const handoffCancelled = subagent ? this.handoff.forget(threadId) : forgotten;
-    const planned = [handoffCancelled, resumeCancelled, wakeCancelled].includes(true);
-    const stopped = this.#core.scheduler.stop(threadId) || stopUnscheduled(this.#core, threadId);
-    if (stopped || childrenStopped > 0) return { stopped: stopped || planned, childrenStopped };
-    // No turn left, but the agent still runs work in the background: Stop ends
-    // the agent process, and that work with it.
-    if ((this.agentState.background.get(threadId)?.length ?? 0) === 0) return { stopped: planned, childrenStopped };
-    this.releaseAgent(threadId);
-    this.agentState.noteBackground(threadId, []);
-    return { stopped: true, childrenStopped };
+    return stopThreadWork(this.#core, threadId);
   }
 
   /**
@@ -832,8 +811,9 @@ export class ThreadStore {
   noteCoordination(threadId: string, turnId: string, text: string): void { this.noteSystem(threadId, turnId, text, 'Agent coordination', 'coordination.context'); }
 
   /** A line of Boite's own, attached to the turn that received it. */
-  noteSystem(threadId: string, turnId: string, text: string, displayText: string, eventType: 'coordination.context' | 'turn.pausedForUpdate' | 'turn.resumedAfterUpdate' | 'turn.cutByUpdate'): void {
-    const message: Message = { id: newId('msg_'), threadId, turnId, role: 'system', parts: [{ type: 'text', text, displayText }], state: 'complete', createdAt: Date.now() };
+  noteSystem(threadId: string, turnId: string, text: string, displayText: string, eventType: 'coordination.context' | 'turn.pausedForUpdate' | 'turn.resumedAfterUpdate' | 'turn.cutByUpdate' | 'thread.background.lost', id = newId('msg_')): void {
+    const lost = eventType === 'thread.background.lost' ? { backgroundLost: true as const } : {};
+    const message: Message = { id, threadId, turnId, role: 'system', parts: [{ type: 'text', text, displayText, ...lost }], state: 'complete', createdAt: Date.now() };
     this.#core.journal.append({ type: eventType, threadId, version: 1, payload: message }, () => this.#core.journal.putMessage(message));
     this.runner.noteMail(threadId, message.createdAt, turnId);
     this.#core.bus.emit('message.started', message);

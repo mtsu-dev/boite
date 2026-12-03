@@ -9,7 +9,7 @@ import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
 import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import type { LiveTurnSettings, ProbeContext, QuestionAsk, SessionContext, TurnContext } from '../types.ts';
 import { noteOpening, preparedModels } from './models.ts';
-import { exitSentence, exitWithin } from '../exit.ts';
+import { afterProcessExit, afterReport, type ExitReport, exitSentence, exitWithin, settleWithin } from '../exit.ts';
 import { answerTextOf, imageInputsOf, modelOf, optionsOf, planTasksOf, questionTextOf, servedOf, textOf, toolViewOf } from './mapping.ts';
 import type { CodexHookRun, CodexHooksListed, CodexItem, CodexQuestion, CodexThreadOpened, CodexTurnRecord, Timer } from './protocol.ts';
 import {
@@ -42,6 +42,7 @@ import { SessionRetention } from '../session-retention.ts';
 import { endOnClose, releaseChild } from '../session-close.ts';
 import { noteReady } from '../driver-log.ts';
 import { CodexWriter } from './writer.ts';
+import { CodexBackground } from './background.ts';
 import {PROTECTED_CODEX_ARGS, protectedCodexConfig, protectedCodexThread} from './protected.ts';
 import {PROTECTED_TOOL, protectedTool, PROTECTED_COMMIT, protectedCommit} from '../protected.ts';
 
@@ -75,9 +76,10 @@ export class CodexSession {
   #exitCode: number | null = null;
   #exited: Promise<number | null> | null = null;
   #processClosed: Promise<void> = Promise.resolve();
+  #exitReport: ExitReport | null = null;
   readonly #writer: CodexWriter;
   #mcp: ReturnType<typeof sessionMcp> = null;
-  readonly #idle = new IdleTimer(() => this.#drop());
+  readonly #idle = new IdleTimer(() => afterReport(this.exiting(), () => this.#drop()));
   /** The turn whose `turn/start` is in flight. Context updates also arrive while idle. */
   #current: CodexTurn | null = null;
   readonly #usage = new CodexUsageReports();
@@ -99,6 +101,7 @@ export class CodexSession {
   readonly #prediction = new CodexPrediction();
   /** `agentMessage` items that are asynchronous questions: drawn as cards, their text deltas dropped. */
   readonly #asyncItems = new Set<string>();
+  readonly #background = new CodexBackground();
   /** Codex's skills as the thread's commands: a leading `/name` sends one as a skill item. */
   private readonly skills = new CodexSkillCommands(() => this.#rpc);
   #closing = false;
@@ -142,6 +145,8 @@ export class CodexSession {
     if (!this.#threadId || this.#ended || this.#closing || this.#initializing || this.busy()) return null;
     return preparedModels(ctx, this.#opener, this.#rpc);
   }
+
+  exiting(): Promise<void> | null { return this.#ended ? null : this.#exitReport?.pending ?? null; }
 
   busy(): boolean {
     return this.#turns.busy;
@@ -331,11 +336,12 @@ export class CodexSession {
     if (this.#active === turn) this.#active = null;
     this.#clearStopGrace();
     this.#turns.end();
-    if (drop || this.#closing) {
-      this.#drop();
-    } else if (turn.isStopped || this.#retention.idleMs(this.warmMs) <= 0) {
-      this.release();
-    } else if (!this.busy() && !this.#retention.viewed) this.#armIdle();
+    // A process that exited on its own reports the work it lost before it is let go; a Stop still ends it at once.
+    const exiting = turn.isStopped ? null : this.exiting();
+    if (exiting !== null) { this.#closing = true; afterReport(exiting, () => this.#drop()); }
+    else if (drop || this.#closing) this.#drop();
+    else if (turn.isStopped || this.#retention.idleMs(this.warmMs) <= 0) this.release();
+    else if (!this.busy() && !this.#retention.viewed) this.#armIdle();
     turn.settle();
   }
 
@@ -420,20 +426,13 @@ export class CodexSession {
           });
           return rpc;
         } catch (error) {
-          await this.#waitForStartupClose();
+          // An RPC error can arrive before the child exits and drains stderr.
+          await settleWithin(SQLITE_INIT_CLOSE_MS, this.#processClosed, ...(this.#active === null ? [] : [this.#active.stopped]));
           if (this.#closing || this.#active?.isStopped || !this.#exitCode) throw error;
           if (this.#exitCode !== 1 || !this.#sqliteInitFailed || attempt >= SQLITE_INIT_ATTEMPTS) throw withLogDiagnostic(new Error(this.#exitSentence(this.#exitCode)), this.#exitSentence(this.#exitCode, true));
           const delay = SQLITE_INIT_BACKOFF_MS * attempt;
           ctx.log('warn', `codex: retrying SQLite initialization in ${delay} ms (attempt ${attempt + 1}/${SQLITE_INIT_ATTEMPTS})`);
-          let timer: Timer | undefined;
-          try {
-            await Promise.race([
-              new Promise<void>(resolve => { timer = setTimeout(resolve, delay); }),
-              ...(this.#active === null ? [] : [this.#active.stopped]),
-            ]);
-          } finally {
-            clearTimeout(timer);
-          }
+          await settleWithin(delay, ...(this.#active === null ? [] : [this.#active.stopped]));
         }
       }
     } finally {
@@ -473,6 +472,9 @@ export class CodexSession {
   }
 
   #watch(child: SpawnedChild, ctx: SessionContext, rpc: CodexRpc): void {
+    this.#exitReport = afterProcessExit(child, () => {
+      if (this.#child === child && !this.#initializing) this.#reportLoss(ctx);
+    });
     // Refuse warm reuse without interrupting drainage; initialize owns SQLite retries.
     child.stdin.once('close', () => { if (this.#child === child && !this.#initializing) this.#closing = true; });
     let closed: () => void = () => undefined;
@@ -522,30 +524,24 @@ export class CodexSession {
     // initialize owns SQLite failures and can replace this child before a late close.
     if (this.#child !== child || this.#initializing) return;
     this.#closing = true;
+    this.#exitReport?.begin();
     const code = await exitWithin(this.#exited, EXIT_GRACE_MS, this.#processClosed);
     if (this.#child !== child) return;
+    this.#reportLoss(this.#opener);
     this.#failCurrent(code === undefined ? reason : this.#exitSentence(code), code === undefined ? reason : this.#exitSentence(code, true));
     this.#drop();
+  }
+
+  #reportLoss(ctx: SessionContext | null): void {
+    const work = this.#background.take();
+    if (this.#drainingUsage || this.#current?.isStopped === true) return;
+    (this.#current?.ctx ?? ctx)?.backgroundLost?.(work);
   }
 
   #failCurrent(reason: string, diagnostic: string): void {
     const turn = this.#current;
     if (turn?.isStopped) turn.endStopped();
     else turn?.fail(reason, diagnostic);
-  }
-
-  /** An RPC error can arrive before the failed child exits and drains stderr. */
-  async #waitForStartupClose(): Promise<void> {
-    let timer: Timer | undefined;
-    try {
-      await Promise.race([
-        this.#processClosed,
-        ...(this.#active === null ? [] : [this.#active.stopped]),
-        new Promise<void>(resolve => { timer = setTimeout(resolve, SQLITE_INIT_CLOSE_MS); }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
   }
 
   #exitSentence(code: number | null, diagnostic = false): string {
@@ -586,6 +582,10 @@ export class CodexSession {
       return;
     }
     if (method === 'thread/prediction/updated') return this.#prediction.updated(params);
+    if (method === 'item/started' || method === 'item/completed') {
+      const item = params['item'] as CodexItem | undefined;
+      if (item && typeof item.id === 'string') this.#background.note(item, method === 'item/completed');
+    }
     const turn = this.#current;
     if (turn === null) return;
     if (typeof params['turnId'] === 'string' && turn.turnId !== null && params['turnId'] !== turn.turnId) return;

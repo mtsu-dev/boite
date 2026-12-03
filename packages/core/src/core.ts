@@ -657,6 +657,7 @@ export class Core {
     this.threads.cacheKeepalive.close();
     this.threads.resumes.close();
     this.wakes.close();
+    this.threads.backgroundLosses.close();
     this.threads.autoContinue.close();
     this.quotas.alerts.close();
     this.#drainPromise = this.agentRuntime.close().then(() => this.scheduler.drain(timeoutMs));
@@ -683,6 +684,8 @@ export class Core {
 
   async close(): Promise<void> {
     this.#closing = true;
+    // Before any await: a recovery timer must not start a turn during teardown.
+    this.threads.backgroundLosses.close();
     this.composer.stop();
     const closingAt = performance.now();
     await this.browser.close();

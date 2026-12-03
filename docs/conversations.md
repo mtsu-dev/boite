@@ -36,6 +36,14 @@ the tooltip), while rows waiting on your answer keep the steady Needs you dot.
 When a pull request watch pauses, the header gives the reason and the next
 check time.
 
+If an agent process exits unexpectedly, the conversation names the background
+jobs it last reported as unfinished. An idle conversation gives the agent one
+chance to check that work. If the check cannot run, or the work it restarted
+is lost again before another message arrives, the notice goes with the next
+regular message you send to the agent. Stop holds automatic recovery until
+that message. Slash commands leave the notice waiting. If you retry the latest
+prompt that failed because the process exited, the retry carries its notice too.
+
 An agent can warn that something went wrong beside its work while it carries
 on: the disk was full and part of the conversation was not saved, attached
 files did not reach it, or its instruction files are too long. The warning

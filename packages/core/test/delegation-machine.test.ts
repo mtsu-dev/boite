@@ -20,6 +20,9 @@ const cores: TestCore[] = [];
 const restores: (() => void)[] = [];
 afterEach(async () => { for (const h of cores.splice(0)) await h.stop(); for (const restore of restores.splice(0)) restore(); });
 
+// Let the original failure settle on slow runners before the quota window ends.
+const REMOTE_QUOTA_RESET_MS = 1_500;
+
 /** An echo driver that records every prompt and answers with its folder's name; a prompt with HOLD-ON waits until released or stopped, and a stopped turn ends once `stopping` settles. */
 function answering(stopping?: () => Promise<void>) {
   const prompts = new Map<string, string[]>();
@@ -351,7 +354,7 @@ test.each(['stopped', 'approved'] as const)('a restart continues a remote child\
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
     const cut = pc.core.journal.listTurns(agentId)[1]!;
     expect(pc.core.journal.turnRequest(agentId, `limit-resume_${pc.core.journal.listTurns(agentId)[0]!.id}`)?.turn_id).toBe(cut.id);
@@ -406,7 +409,7 @@ test('a targeted Stop of a remote child while its handoff continuation waits for
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
     const cut = pc.core.journal.listTurns(agentId)[1]!;
     await pc.core.threads.handoff.begin(0);
@@ -448,7 +451,7 @@ test.each(['cleared', 'its handoff clearing fails'] as const)('a Stop on the chi
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
     const cut = pc.core.journal.listTurns(agentId)[1]!;
     await pc.core.threads.handoff.begin(0);
@@ -501,7 +504,7 @@ test('a committed Stop of a queued remote continuation keeps it from running aft
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
     const cut = pc.core.journal.listTurns(agentId)[1]!;
     await pc.core.threads.handoff.begin(0);
@@ -581,7 +584,7 @@ test.each(['the parent stops it', 'automatic resume is turned off', 'the new acc
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
     const cut = pc.core.journal.listTurns(agentId)[1]!;
     await pc.core.threads.handoff.begin(0);
@@ -626,7 +629,7 @@ async function cutOnSwitchedSeat(s: Awaited<ReturnType<typeof setup>>, held: Ret
   const child = await s.spawn('Review the index HOLD-ON', '--project', 'notes');
   const agentId = child.thread.id;
   await waitFor(() => held.has(agentId));
-  held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+  held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
   await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
   const cut = s.pc.core.journal.listTurns(agentId)[1]!;
   await s.pc.core.threads.handoff.begin(0);
@@ -1590,9 +1593,10 @@ test('a stop sent again because its answer was lost does not stop the instructio
   pc.core.coordination.request = ((peer, operation, payload) => (operation === 'delegation.report' ? Promise.reject(new Error('no reports')) : report(peer, operation, payload))) as typeof pc.core.coordination.request;
   const request = desk.core.coordination.request.bind(desk.core.coordination);
   let lost: unknown;
+  let dropReply = true;
   desk.core.coordination.request = (async (peer, operation, payload) => {
     const answer = await request(peer, operation, payload);
-    if (operation === 'delegation.stop' && lost === undefined) { lost = payload; throw new Error('lost stop reply'); }
+    if (operation === 'delegation.stop' && dropReply) { lost ??= payload; throw new Error('lost stop reply'); }
     return answer;
   }) as typeof desk.core.coordination.request;
   desk.core.delegation.remote.stop(threadId, child.thread.id);
@@ -1603,6 +1607,7 @@ test('a stop sent again because its answer was lost does not stop the instructio
   await waitFor(() => held.has(child.thread.id));
   expect(prompts.get(child.thread.id)).toHaveLength(2);
   // The same stop arrives again, from the outbox or the transport's own retry.
+  dropReply = false;
   await request(desk.core.group.peers().find(peer => peer.coreId === pcId)!, 'delegation.stop', lost);
   await desk.core.delegation.remote.flush(pcId);
   expect(desk.core.delegation.remote.waiting(pcId).stops).toBe(0);
@@ -1858,7 +1863,7 @@ test.each(['planner', 'handoff'] as const)('a remote child\'s quota resume reads
     pc.core.journal.putAccount(identity);
     pc.core.bus.emit('accounts.updated', identity);
     const first = pc.core.journal.lastTurn(id)!;
-    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 250 } });
+    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     let next = pc;
     let source = first;
     if (mode === 'handoff') {
@@ -1952,7 +1957,7 @@ test('a remote child\'s cut quota resume ends when this machine stopped letting 
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const id = child.thread.id;
     await waitFor(() => held.has(id));
-    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 250 } });
+    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await waitFor(() => prompts.get(id)?.length === 2 && held.has(id), 5_000);
     const cut = pc.core.journal.lastTurn(id)!;
     await pc.core.threads.handoff.begin(0);
@@ -1987,7 +1992,7 @@ test('a remote child\'s quota resume never falls back to another account when it
       if (operation === 'delegation.resume') { ask.resolve(); await reply.promise; }
       return request(peer, operation, payload);
     }) as typeof pc.core.coordination.request;
-    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 250 } });
+    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
     await ask.promise;
     const invalid = { ...pc.core.accounts.require(selected), status: 'unauthenticated' as const };
     pc.core.journal.putAccount(invalid);

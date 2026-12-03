@@ -97,6 +97,25 @@ if (!process.argv.includes('serve')) {
         return Response.json({ data: inbox });
       }
       event('session.inbox.delivered', { inboxID: inbox.id });
+      if (instructions.includes('[background-work]')) {
+        event('session.created', { sessionID: 'ses_child', parentID: sessionID, title: 'Review the async parser' });
+        event('session.execution.started', { sessionID: 'ses_child' });
+        event('experimental.job.updated', { info: { sessionID, id: 'child-job', kind: 'subagent', childSessionID: 'ses_child', description: 'Review the async parser', status: 'running' } });
+        for (const [id, command] of [['shell-live', 'Watch the build'], ['shell-done', 'Already ended']] as const) {
+          const info = { id, kind: 'shell', sessionID, command };
+          event('experimental.job.updated', { info: { ...info, status: 'running' } });
+          if (id === 'shell-done') event('experimental.job.updated', { info: { ...info, status: 'completed' } });
+        }
+      }
+      if (instructions.includes('[child-work]')) {
+        event('session.created', { sessionID: 'ses_followup', parentID: sessionID, title: 'Review the follow-up' });
+        event('session.execution.started', { sessionID: 'ses_followup' });
+        event('session.text.delta', { delta: 'child started' });
+      }
+      if (instructions.includes('[interrupted]')) {
+        event('session.execution.interrupted', {});
+        return Response.json({ data: inbox });
+      }
       if (body.text === '[child-permission]') {
         event('session.created', { sessionID: 'ses_child', parentID: sessionID });
         event('permission.asked', { sessionID: 'ses_child', id: 'permission_child', action: 'shell', metadata: { command: 'git status' } });
@@ -161,7 +180,7 @@ if (!process.argv.includes('serve')) {
         })();
       } else {
         event('session.text.delta', { delta: `Received: ${body.text}; images: ${body.files?.length ?? 0}\n` });
-        if (body.text.includes('[done]')) {
+        if (body.text.includes('[done]') || body.text.includes('Background work did not finish')) {
           if (instructions.includes('[fail-cost-read]')) failedCostReadsLeft = 1;
           if (instructions.includes('[fail-two-cost-reads]')) failedCostReadsLeft = 2;
           if (instructions.includes('[hold-cost-reload]')) holdCostReload = true;

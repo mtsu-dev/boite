@@ -17,6 +17,21 @@ import { jsonLinesOnly } from './stdout.ts';
 import type { AcpTurn } from './turn.ts';
 import { answerPermission, sessionNotificationOf } from './updates.ts';
 
+/** Launch settings the running session cannot change. ACP can set its model and mode in place, except Grok's mode. */
+export function sessionKey(ctx: SessionContext): string {
+  return JSON.stringify({
+    mcp: ctx.thread.contextMode?.mcp === false ? false : ctx.mcpRevision,
+    protection: ctx.protectedExecution?.fingerprint ?? null,
+    permissionMode: isGrok(ctx.provider) ? ctx.thread.permissionMode : null,
+    cwd: ctx.thread.cwd,
+    contextMode: ctx.thread.contextMode,
+    launch: profileFor(ctx.provider),
+    accountId: ctx.account.id,
+    providerId: ctx.provider.id,
+    env: ctx.accountEnv,
+  });
+}
+
 export function spawnTransport(
   ctx: SessionContext, deps: AcpDeps, memory: CompactionCaches, current: () => AcpTurn | null, mcp: McpRegistration | null = null,
 ) {

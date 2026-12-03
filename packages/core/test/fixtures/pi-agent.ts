@@ -22,7 +22,7 @@ import { pathToFileURL } from 'node:url';
 import { piArgs, piArgValue } from '../../src/drivers/pi/args.ts';
 import { instructionsOf } from './history.ts';
 
-const DIRECTIVE = /\[(agents|tool|thought|usage|slow|crash|splitcrash|ask|select|input|editor|retry|giveup|deaf|noclear|notify|timeout|compacted|swapped|taken|switch-quick)\]/g;
+const DIRECTIVE = /\[(agents|background-work|tool|thought|usage|slow|crash|splitcrash|ask|select|input|editor|retry|giveup|deaf|noclear|notify|timeout|compacted|swapped|taken|switch-quick)\]/g;
 const CHUNKS = 3;
 
 /**
@@ -37,6 +37,7 @@ const CHUNKS = 3;
  */
 type Directive =
   | 'agents'
+  | 'background-work'
   | 'tool'
   | 'thought'
   | 'usage'
@@ -559,6 +560,14 @@ async function runPrompt(text: string): Promise<void> {
 
   for (const directive of directives) {
     switch (directive) {
+      case 'background-work': {
+        for (const [id, description] of [['ended', 'Already reviewed'], ['running', 'Review the async parser']] as const) {
+          send({ type: 'tool_execution_start', toolCallId: id, toolName: 'Agent', args: { description, run_in_background: true } });
+          send({ type: 'tool_execution_end', toolCallId: id, toolName: 'Agent', isError: false, result: { content: [], details: { status: 'background', agentId: id } } });
+        }
+        send({ type: 'message_start', message: { role: 'custom', customType: 'subagent-notification', content: 'Already reviewed', details: { id: 'ended', status: 'completed' } } });
+        break;
+      }
       case 'switch-quick': {
         selectModel(MODELS.find(model => model.provider === 'fake-a' && model.id === 'quick')!);
         break;

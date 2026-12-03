@@ -229,13 +229,14 @@ export class TurnRunner {
       ...(result.agentTotals ? { agentTotals: result.agentTotals } : {}),
     };
     const keepalive = queued.execution?.operation === 'keepalive';
+    const mayResumeLimit = !keepalive && !queued.execution?.backgroundRecovery;
     const remoteParent = this.#core.delegation.remote.parentOf(threadId);
     const child = !!thread.parentThreadId || (remoteParent !== undefined && !remoteWorkflow(remoteParent));
-    const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && !keepalive && result.refusal?.kind === 'usage-limit'
+    const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit'
       ? await this.threads.limitResumes.prepareChild(thread, finished, result.refusal, state.stop.signal) : undefined;
     // A quota resume refused before its agent, or before a later attempt: its parent's result commits with the failure, for the results recovery to send.
     const stageResult = child && quota && (!started || state.quota?.refused) && result.status === 'error' ? () => stageComposerResult(this.#core, finished) : undefined;
-    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageResult };
+    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageResult, backgroundLossSent: state.backgroundLossSent };
     const completion = await settleTurn(this.#core, settlement).finally(() => {
       if (handoffOutcome) this.threads.handoff.releaseQueuedInputOutcome(turnId);
       this.#attempts.close(threadId);
@@ -257,7 +258,7 @@ export class TurnRunner {
       } catch (error) { reportSettlementError(this.#core, threadId, turnId, 'card cleanup', error); }
     }
     const queuedInputInterrupted = result.queuedInputInterrupted === true;
-    const limit = result.status === 'error' && !queuedInputInterrupted && !keepalive && result.refusal?.kind === 'usage-limit' ? result.refusal : null;
+    const limit = result.status === 'error' && !queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit' ? result.refusal : null;
     this.#core.bus.emit('turn.finished', finished);
     if (result.status === 'error') {
       this.#core.log('error', `turn ${turnId} failed: ${result.diagnosticError ?? result.error ?? 'unknown error'}`, { source: thread.providerId, event: 'turn.failed', threadId, turnId });

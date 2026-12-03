@@ -1,7 +1,7 @@
 import type { SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import { acpSteeringKind, type AccountId, type ModelInfo, type ProviderDescriptor, type ProviderId, type ThreadId } from '@boite/contracts';
 import { agentModelsOf, modelsFrom, plainObject } from './acp/models.ts';
-import { AcpSession, sessionKey, type AcpMemory } from './acp/session.ts';
+import { AcpSession, type AcpMemory } from './acp/session.ts';
 import { forgetCompaction, forgetFolder, forgetThreadResolution, type CompactionPlace } from './acp/opencode-compaction.ts';
 import { readModels, withModelEffort, type ProbeEntry } from './acp/probe.ts';
 import { isGrok, MINUTE_MS, type AcpDeps } from './acp/protocol.ts';
@@ -9,6 +9,7 @@ import { AcpTurn } from './acp/turn.ts';
 import type { Driver, LiveTurnSettings, ProbeContext, ProbeFilter, ProbeResult, SessionContext, TurnContext, TurnHandle } from './types.ts';
 import { noteWarmSession } from './driver-log.ts';
 import { ThreadSessions } from './thread-sessions.ts';
+import { sessionKey } from './acp/transport.ts';
 
 /**
  * One ACP agent process per thread, kept between turns the way the Claude one is.
@@ -56,10 +57,10 @@ export function createAcpDriver(deps: AcpDeps, memory: AcpMemory = { costPerProc
     noteWarmSession(ctx, `${ctx.provider.id} ACP`, { kept: session !== null, usable, sameSetup: sameSetup && !compaction && !moved,
       setupChange: !sameSetup ? changed : compaction ? 'the compaction limit changed' : 'the agent changed outside Boite' });
     if (session !== null && !usable) {
-      sessions.current.delete(threadId);
       if (sameSetup && compaction) ctx.log('info', 'acp session: OpenCode 2 restarts with the compaction limit of the thread');
       if (sameSetup && moved) ctx.log('info', 'acp session: the agent changed outside Boite, its next turn starts it again');
-      session.close(sameSetup ? null : changed, ctx);
+      const replaced = session;
+      void sessions.retire(threadId, replaced, () => replaced.close(sameSetup ? null : changed, ctx));
       session = null;
     }
     const probeKey = keyOf(ctx.provider.id, ctx.account.id);
@@ -108,6 +109,7 @@ export function createAcpDriver(deps: AcpDeps, memory: AcpMemory = { costPerProc
   return {
     prepare: (ctx, options) => acquire(ctx, options?.forTurn === true).prepare(ctx, options?.forTurn),
     setViewed: sessions.setViewed,
+    exiting: threadId => sessions.exiting(threadId),
     protocol: 'acp',
 
     async probe(ctx: ProbeContext): Promise<ProbeResult> {
