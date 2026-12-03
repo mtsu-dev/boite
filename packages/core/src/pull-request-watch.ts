@@ -402,9 +402,11 @@ export class PullRequestWatches {
    * next read finds the same state and asks again.
    */
   async #end(threadId: ThreadId, record: WatchRecord, runtime: Runtime, pass: ReadPass, seen: { at: number; seq: number }, state: 'MERGED' | 'CLOSED'): Promise<void> {
-    const { value: closer } = await this.#shared('closer', record, pass, { after: seen.seq }, () => this.#graphql(threadId, record, CLOSER_QUERY).then(parseCloser));
+    const { value: closer, at: closerAt, seq: closerSeq } = await this.#shared('closer', record, pass, { after: seen.seq }, () => this.#graphql(threadId, record, CLOSER_QUERY).then(parseCloser));
     if (this.#find(threadId, record.url) !== record) return;
-    await this.core.linkedPullRequests.observe(threadId, record.url, state, undefined, seen.at);
+    // The closer read answered too, and when it saw the same state it dates it.
+    runtime.readSeq = Math.max(runtime.readSeq, closerSeq);
+    await this.core.linkedPullRequests.observe(threadId, record.url, state, undefined, closer.state === state ? Math.max(seen.at, closerAt) : seen.at);
     if (this.#find(threadId, record.url) !== record) return;
     this.#answered(runtime, record);
     this.core.log('info', `pull request #${record.number} is ${state.toLowerCase()}${closer.by ? ` by ${closer.by}` : ''}: its watch ended`, { source: 'pull-request-watch', threadId });

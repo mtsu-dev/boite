@@ -1443,6 +1443,44 @@ test('a pass that reaches a watch stopped and started again while it waited leav
   expect(watches.of(second)[0]?.seen?.behind).toBe(true);
 });
 
+test('the read that confirms a close dates it and shows GitHub answering again', async () => {
+  const { owner, threadId: first, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
+  const core = harness!.core;
+  const { threadId: third } = await echoThread(harness!, owner, 'Third');
+  const other = URL.replace('/7', '/9');
+  const key = `linked-pull-requests:${first}`;
+  core.journal.setSetting(`linked-pull-requests:${third}`, (core.journal.getSetting(key) as { url: string }[]).map(link => ({ ...link, url: other, number: 9 })));
+  const start = Date.now();
+  let clock = start;
+  const now = spyOn(Date, 'now').mockImplementation(() => clock);
+  let between = false;
+  (core.pullRequests.gh as ReturnType<typeof spyOn>).mockImplementation(async (thread: unknown, args: string[]) => {
+    if (thread === third) throw new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)');
+    const reply = answer(github, args);
+    if (clock === start + 60_000 && github.calls.at(-1) === 'fingerprint' && !between) {
+      // Between the fingerprint that saw the close at 60 s and the read that
+      // confirms it at 62 s, GitHub refuses a read at 61 s and a refresh
+      // found the pull request open then.
+      between = true;
+      clock = start + 61_000;
+      await owner.call('threads.watchPullRequest', { threadId: third });
+      core.journal.setSetting(key, (core.journal.getSetting(key) as object[]).map(link => ({ ...link, state: 'OPEN', checkedAt: start + 61_000 })));
+      clock = start + 62_000;
+    }
+    return reply;
+  });
+  try {
+    await owner.call('threads.watchPullRequest', { threadId: first });
+    clock = start + 60_000;
+    github.state = 'CLOSED';
+    github.closedBy = 'maintainer';
+    await watches.pass();
+  } finally { now.mockRestore(); }
+  expect(between).toBe(true);
+  expect(core.linkedPullRequests.saved(first)[0]?.state).toBe('CLOSED');
+  expect(watches.of(third)[0]?.paused).toBeNull();
+});
+
 test('a first read that answers after its watch was stopped and started again leaves the new watch alone', async () => {
   const { owner, threadId, github, watches } = await watchedThread({ intervalMs: 60_000, coalesceMs: 0 });
   const gate = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
