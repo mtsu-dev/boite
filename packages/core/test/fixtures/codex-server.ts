@@ -122,6 +122,18 @@ function log(line: string): void {
   appendFileSync(file, `${line}\n`, 'utf8');
 }
 
+const limitRefusals = new Set<string>();
+
+/** Fail once per marker, across server restarts when a log is configured. */
+function hitLimitOnce(marker: string): boolean {
+  if (limitRefusals.has(marker)) return false;
+  const file = process.env['CODEX_FAKE_LOG'];
+  if (file && existsSync(file) && readFileSync(file, 'utf8').includes(`${marker}\n`)) return false;
+  limitRefusals.add(marker);
+  log(marker);
+  return true;
+}
+
 /** The `model_provider` this process was started with, `openai` without one, as the real server reads it. */
 function providerOf(): string {
   const flag = process.argv.find(arg => arg.startsWith('model_provider='));
@@ -329,8 +341,7 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     return;
   }
   // `[usage-limited-once]`: as `[usage-limited]` the first time only, so a resume that carries the request does not hit it again.
-  const limitedOnce = instructions.includes('[usage-limited-once]') && !readFileSync(process.env['CODEX_FAKE_LOG']!, 'utf8').includes('usage limited once\n');
-  if (limitedOnce) log('usage limited once');
+  const limitedOnce = instructions.includes('[usage-limited-once]') && hitLimitOnce('usage limited once');
   // A spent five-hour window, reported the way the app-server does before the turn fails on it.
   if (instructions.includes('[usage-limited]') || limitedOnce) {
     notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 4_102_444_800 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 4_102_444_000 } } });
@@ -987,8 +998,7 @@ function handle(method: string, raw: unknown): unknown {
       // `CODEX_FAKE_LIMITED_MODEL`: the first turn sent on that model fails on a usage limit that names no reset.
       const limitedModel = process.env['CODEX_FAKE_LIMITED_MODEL'];
       const limitedNow = limitedModel !== undefined && params['model'] === limitedModel
-        && !readFileSync(process.env['CODEX_FAKE_LOG']!, 'utf8').includes(`limited model ${limitedModel}\n`);
-      if (limitedNow) log(`limited model ${limitedModel}`);
+        && hitLimitOnce(`limited model ${limitedModel}`);
       setTimeout(() => {
         void runTurn(turnId, limitedNow ? `${promptOf(params)}\n[usage-limited-no-reset]` : promptOf(params)).finally(() => activeTurns.delete(turnId));
       }, 0);
