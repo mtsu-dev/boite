@@ -691,27 +691,29 @@ export class Drafts {
 }
 
 /**
- * What the journal keeps of a composer whose prompt is on its way: an outbox
- * prompt at the head of its queue; one with no request to ask again under in
- * the empty box, still the edit it was, else held at the head of the queue,
- * as a refused prompt comes back (`returnPrompt`).
- */
-/**
  * The open draft's words and files, taken out of its machine so they can
  * follow the draft to a project on another one; that draft empties. Null when
  * there is nothing to carry or it cannot leave: a private draft, one being
- * sent, one holding prompts queued for its machine, or one another device is changing.
+ * sent, one holding prompts queued for its machine, one with a file whose
+ * bytes are still on its core, or one another device is changing.
  */
 export function handOver(store: Store): Box | null {
   const open = store.draft;
   const input = store.composerStates.draft;
-  if (!open || open.incognito || !input || !hasContent(input) || input.sending || input.queued.length) return null;
+  if (!open || open.incognito || !input || !hasContent(input) || input.sending || input.queued.length
+    || input.attachments.some(file => unresolvedAssetId(file) !== undefined)) return null;
   const box = { text: input.text, attachments: [...input.attachments], previewReferences: [...(input.previewReferences ?? [])] };
   const id = draftKey(open);
   store.discardDraft(id);
   return store.draft && draftKey(store.draft) !== id ? box : null;
 }
 
+/**
+ * What the journal keeps of a composer whose prompt is on its way: an outbox
+ * prompt at the head of its queue; one with no request to ask again under in
+ * the empty box, still the edit it was, else held at the head of the queue,
+ * as a refused prompt comes back (`returnPrompt`).
+ */
 function withInFlight(input: Input, held: ReturnType<Composer['inFlight']>): Input {
   if (!held) return input;
   const { editing, ...prompt } = held;

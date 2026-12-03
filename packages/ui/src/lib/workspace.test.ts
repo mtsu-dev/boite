@@ -1201,6 +1201,13 @@ test('a draft moved to a project on another machine takes its words and files th
   await w.select(a, undefined, a.projects[0]!.id);
   await w.moveDraft(a, b, project.id);
   expect(b.composerStates.draft?.text).toBe('Half a prompt');
+  // A file whose bytes are still on its core cannot leave it: the draft stays whole there.
+  await w.select(a, undefined, a.projects[0]!.id);
+  a.editComposerText('draft', 'Synced file');
+  a.composerStates.draft!.attachments = [{ ...file, data: '', pendingDraftAsset: 'on-the-core' } as typeof file];
+  await w.moveDraft(a, b, project.id);
+  expect(b.composerStates.draft?.text).not.toBe('Synced file');
+  expect(a.draftEntries.find((entry) => entry.text === 'Synced file')).toBeDefined();
 });
 
 test('identical ids on two hosts route rename, pin, permission and notifications to their owner', async () => {
