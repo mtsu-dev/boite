@@ -1,10 +1,12 @@
-import { MCP_PRESETS, McpInputError, mcpEnvKey, normalizeMcpServer, RpcErrorCode, type McpServer } from '@boite/contracts';
+import { MCP_PRESETS, McpInputError, mcpEnvKey, mcpServerReaches, mcpWithAgentChoice, normalizeMcpServer, RpcErrorCode, type McpConnector, type McpServer, type McpTool } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { policyRefusal } from './policy';
 import type { FakeContext, FakeMethods } from './context';
 
 export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` & keyof FakeMethods> {
   let servers: McpServer[] = [];
+  /** What the last successful test listed, as the core keeps it until the server's settings change. */
+  const tested = new Map<string, McpTool[]>();
   const updated = (next: McpServer[]): void => {
     servers = next;
     ctx.emit('mcp.changed', {});
@@ -16,6 +18,15 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
     const server = servers.find(item => item.id === id);
     if (!server) throw invalid('id', 'an installed MCP server id');
     return server;
+  }
+  const profiles = () => new Set(ctx.agents.snapshot().profiles.map(profile => profile.id));
+  function agent(id: unknown): string {
+    if (typeof id !== 'string' || !profiles().has(id)) throw invalid('agentId', 'the id of a mochi on this machine');
+    return id;
+  }
+  function connector(server: McpServer, agentId: string): McpConnector {
+    const tools = tested.get(server.id)?.map(({ name, readOnly }) => ({ name, readOnly: readOnly === true })) ?? null;
+    return structuredClone({ server, on: ctx.policy.values.mcp !== false && mcpServerReaches(server, null, agentId), tools });
   }
   return {
     'mcp.list': async () => structuredClone({ servers, presets: MCP_PRESETS, encrypted: !ctx.plainLink }),
@@ -34,6 +45,7 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
         if (!(error instanceof McpInputError)) throw error;
         throw invalid(error.field, error.expected);
       }
+      tested.delete(server.id);
       updated(input.id === undefined ? [...servers, server] : servers.map(old => old.id === server.id ? server : old));
       return structuredClone(server);
     },
@@ -47,6 +59,7 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
     },
     'mcp.remove': async input => {
       const server = get(input?.id);
+      tested.delete(server.id);
       updated(servers.filter(old => old.id !== server.id));
       return { removed: true as const };
     },
@@ -54,9 +67,25 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
       if (ctx.policy.values.mcp === false) throw policyRefusal(ctx, 'mcp');
       const server = get(input?.id);
       const tools = server.id === 'filesystem'
-        ? [{ name: 'list_directory', description: 'List the files and folders at a path.' }, { name: 'read_text_file', description: 'Read the contents of a text file.' }]
-        : [{ name: 'example_tool', description: 'A sample tool from this server.' }];
+        ? [{ name: 'list_directory', description: 'List the files and folders at a path.', readOnly: true }, { name: 'read_text_file', description: 'Read the contents of a text file.', readOnly: true }, { name: 'write_file', description: 'Create or overwrite a file.', readOnly: false }]
+        : [{ name: 'example_tool', description: 'A sample tool from this server.', readOnly: false }];
+      if (JSON.stringify(tested.get(server.id)) !== JSON.stringify(tools)) {
+        tested.set(server.id, tools);
+        ctx.emit('mcp.changed', {});
+      }
       return { ok: true, latencyMs: 24, serverName: server.name, tools };
+    },
+    'mcp.agent.list': async input => {
+      const agentId = agent(input?.agentId);
+      return { connectors: servers.map(server => connector(server, agentId)) };
+    },
+    'mcp.agent.toggle': async input => {
+      if (typeof input?.enabled !== 'boolean') throw invalid('enabled', 'a boolean');
+      const current = get(input?.id);
+      const agentId = agent(input?.agentId);
+      const server = mcpWithAgentChoice(current, agentId, input.enabled, other => profiles().has(other));
+      if (JSON.stringify(server) !== JSON.stringify(current)) updated(servers.map(old => old.id === server.id ? server : old));
+      return connector(server, agentId);
     },
   };
 }

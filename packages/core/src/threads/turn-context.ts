@@ -198,7 +198,7 @@ export class TurnContexts {
       captureChildTree: child => this.#core.procs.captureChildTree(child),
       finishStartup: () => this.#core.procs.finishStartup(this.#core.procs.protection.controlScope(threadId) ?? threadId),
       lazyMcp: this.#lazyMcpFor(thread),
-      mcpRevision: this.#core.mcp.revision(thread.projectId),
+      mcpRevision: this.#core.mcp.revision(thread.projectId, this.#core.workforce.resident.ownerOf(thread.id)),
     };
   }
 
@@ -717,7 +717,7 @@ export class TurnContexts {
         captureChildTree: child => this.#core.procs.captureChildTree(child),
         finishStartup: () => this.#core.procs.finishStartup(this.#core.procs.protection.controlScope(threadId) ?? threadId),
         lazyMcp: this.#lazyMcpFor(thread),
-        mcpRevision: this.#core.mcp.revision(thread.projectId),
+        mcpRevision: this.#core.mcp.revision(thread.projectId, this.#core.workforce.resident.ownerOf(thread.id)),
         killTree: () => {
           this.#core.procs.killTree(threadId);
         },
@@ -739,12 +739,12 @@ export class TurnContexts {
     };
   }
 
-  /** The thread's MCP servers through the core, unless `BOITE_LAZY_MCP=0` turned that off. */
+  /** The thread's MCP servers through the core, unless `BOITE_LAZY_MCP=0` turned that off. A mochi's thread and its subagents' follow its own switches. */
   #lazyMcpFor(thread: ThreadSummary): NonNullable<SessionContext['lazyMcp']> {
     return (env, servers) => {
       if (thread.contextMode?.mcp === false) return null;
       let managed: ReturnType<Core['mcp']['resolve']>;
-      try { managed = this.#core.mcp.resolve(thread.projectId); }
+      try { managed = this.#core.mcp.resolve(thread.projectId, this.#core.workforce.resident.ownerOf(thread.id)); }
       catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         this.#core.log('warn', `mcp: skipping managed servers: ${reason}`, { source: 'mcp', threadId: thread.id });

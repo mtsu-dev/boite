@@ -204,6 +204,15 @@ and opens on the note.
 - A mochi can propose a change to its own settings on a card. Nothing changes
   until you apply it.
 
+## Connectors
+
+Connectors, in its settings, lists the [MCP servers](mcp.md) installed on its
+machine: what each one reads, what it writes, and a switch for this mochi
+alone. A change applies from its next message, to the mochi and its
+subagents. Until you change it, a mochi gets the servers set to All projects.
+**All connectors** opens Settings > MCP Servers, where you add servers. A
+server turned off there is off for every mochi.
+
 ## Cost and control
 
 | Setting | What it does |
@@ -228,7 +237,8 @@ On the desktop, pick Move to a machine in the more menu at the head of its
 column, or use the Machine row of its settings.
 Its memory, notes, routines and the end of its conversation go along; the old
 conversation stays archived where it was. A mochi at work moves once its turn
-and the threads it started are done. Its `skills/` folder stays behind.
+and the threads it started are done. Its `skills/` folder and its choice of
+connectors stay behind.
 
 ## Teams
 

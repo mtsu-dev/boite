@@ -72,5 +72,21 @@ export const strings = {
       notion: 'Search and update pages in a Notion workspace.',
       sentry: 'Investigate errors and find related Sentry events.',
     },
+    /** A mochi's settings: the servers of its machine, each with the mochi's own switch. */
+    connectors: {
+      heading: 'Connectors',
+      hint: 'The MCP servers on this machine that {name} can use. A change applies from its next message.',
+      reads: 'Reads',
+      writes: 'Writes',
+      untested: 'Test it to see what it can do.',
+      noTools: 'No tools.',
+      toggle: 'Let {agent} use {name}',
+      off: 'Turned off for every thread. Turn it back on in All connectors.',
+      all: 'All connectors',
+      empty: 'No connectors on this machine yet. Add one in All connectors.',
+      missing: 'Update this machine’s Boite core to choose a mochi’s connectors.',
+      runs: 'Runs {command} on this machine.',
+      reaches: 'Connects to {host}.',
+    },
   },
 } as const;

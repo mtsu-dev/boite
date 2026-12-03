@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { McpProbeResult, McpServer } from '@boite/contracts';
+import type { McpProbeResult, McpServer, McpTool } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { LineSplitter, stderrDrained, STDOUT_LINE_MAX } from '../drivers/lines.ts';
@@ -32,6 +32,15 @@ function resultOf(value: unknown, id: number): Record<string, unknown> | undefin
 type Send = (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
 type Probed = Omit<McpProbeResult, 'ok' | 'latencyMs' | 'error'>;
 
+/** The first 250 named tools of a `tools/list` answer; only `readOnlyHint: true` makes one read-only. */
+export function mcpToolsOf(tools: unknown[]): McpTool[] {
+  return tools.slice(0, 250).flatMap(item => {
+    const tool = object(item);
+    if (typeof tool.name !== 'string') return [];
+    return [{ name: tool.name, ...(typeof tool.description === 'string' ? { description: tool.description } : {}), readOnly: object(tool.annotations).readOnlyHint === true }];
+  });
+}
+
 async function handshake(send: Send): Promise<Probed> {
   const init = await send('initialize', { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'Boite', version: '1' } });
   if (typeof init.protocolVersion !== 'string') throw new Error('The MCP server returned no protocol version');
@@ -42,10 +51,7 @@ async function handshake(send: Send): Promise<Probed> {
   return {
     ...(typeof info.name === 'string' ? { serverName: info.name } : {}),
     ...(typeof info.version === 'string' ? { serverVersion: info.version } : {}),
-    tools: tools.slice(0, 250).flatMap(item => {
-      const tool = object(item);
-      return typeof tool.name === 'string' ? [{ name: tool.name, ...(typeof tool.description === 'string' ? { description: tool.description } : {}) }] : [];
-    }),
+    tools: mcpToolsOf(tools),
   };
 }
 

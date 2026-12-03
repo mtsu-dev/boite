@@ -34,7 +34,7 @@ const MCP_PROTOCOL_KEYS = new Set([
   'content', 'structuredContent', 'isError', 'type', 'text', 'blob', 'resource',
   'properties', 'items', 'additionalProperties', 'enum', 'default', '$schema',
   'version', 'listChanged', 'subscribe', 'logging', 'completions', 'experimental',
-  'ok', 'latencyMs', 'serverName',
+  'ok', 'latencyMs', 'serverName', 'readOnly', 'readOnlyHint',
 ]);
 
 export function redactMcp<T>(value: T, redact: (text: string) => string): T {

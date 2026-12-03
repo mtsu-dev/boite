@@ -133,7 +133,7 @@ export function normalizeMcpServer(raw: unknown, servers: readonly McpServer[], 
   if (Object.keys(headers).some(key => ['authorization', 'cookie', 'x-api-key'].includes(key.toLowerCase()))) {
     throw new McpInputError('headers', 'Authorization, Cookie and X-API-Key in secretHeaders');
   }
-  const base: Omit<McpServer, 'transport'> = { id, name, enabled, scope: p.scope, projectIds, env, headers, envKeys: Object.keys(env), headerKeys: Object.keys(headers), secretEnvKeys, secretHeaderKeys };
+  const base: Omit<McpServer, 'transport'> = { id, name, enabled, scope: p.scope, projectIds, env, headers, envKeys: Object.keys(env), headerKeys: Object.keys(headers), secretEnvKeys, secretHeaderKeys, ...(previous?.agents ? { agents: previous.agents } : {}) };
   if (p.transport === 'stdio') {
     if (base.headerKeys.length || secretHeaderKeys.length || p.url !== undefined) throw new McpInputError('headers', 'empty for stdio');
     const command = valueText(p.command, 'command', 4096).trim();
@@ -145,4 +145,28 @@ export function normalizeMcpServer(raw: unknown, servers: readonly McpServer[], 
     throw new McpInputError('url', 'HTTPS or loopback HTTP when using secret headers');
   }
   return { ...base, transport: p.transport, url };
+}
+
+/**
+ * Whether a thread gets this server: off while its switch is; else the
+ * choice of the mochi the thread works for, else the scope. The machine
+ * policy is the caller's.
+ */
+export function mcpServerReaches(server: McpServer, projectId: string | null, agentId: string | null): boolean {
+  if (!server.enabled) return false;
+  if (agentId !== null && server.agents !== undefined && Object.hasOwn(server.agents, agentId)) return server.agents[agentId] === true;
+  return server.scope === 'global' || (projectId !== null && server.projectIds.includes(projectId));
+}
+
+/**
+ * The server with one mochi's choice set. A choice equal to what the scope
+ * gives a mochi's projectless thread is dropped, so turning a switch back
+ * leaves the server as it was; ids `keep` refuses (mochis no longer on this
+ * machine) go too.
+ */
+export function mcpWithAgentChoice(server: McpServer, agentId: string, enabled: boolean, keep: (agentId: string) => boolean): McpServer {
+  const choices = Object.entries(server.agents ?? {}).filter(([id]) => id !== agentId && keep(id));
+  if (enabled !== (server.scope === 'global')) choices.push([agentId, enabled]);
+  const { agents: _previous, ...rest } = server;
+  return choices.length ? { ...rest, agents: Object.fromEntries(choices) } : rest;
 }

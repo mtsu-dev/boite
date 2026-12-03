@@ -37,6 +37,22 @@ next message to load changes. Use the switch to disable a server, **Edit** to
 change its scope or connection, or **Remove** to delete it and its credentials.
 Saving edits preserves the switch setting.
 
+## Give a server to a mochi
+
+A mochi's settings list every server installed on its machine under
+**Connectors** (**Connecteurs** in French), with what each one reads and what
+it writes. A tool that does not say it only reads counts as one that writes.
+Click **Test** on a server nobody has tested yet to see its tools.
+
+Use the switch to give a server to that mochi or keep it away. The choice
+applies to the mochi and its subagents from its next message, and leaves your
+other threads as they are. A mochi you have not set keeps the servers set to
+**All projects**. A server turned off on this page stays off for every mochi.
+**All connectors** opens this page. The choices stay on the machine: a mochi
+moved to another machine gets that machine's servers.
+
+## Supported agents
+
 Boite passes these servers to Claude, Codex, OpenCode 2, compatible Muse
 versions and ACP agents that support HTTP MCP. A conversation with MCP turned
 off or protected execution active skips these servers.

@@ -66,4 +66,58 @@ export const MCP_SCENARIOS: Record<string, Scenario> = {
       stop();
     }
   },
+  'mcp.agent.* gives one mochi its own switch over the scope, keeps it through edits and refuses agent peers': async (env: ContractEnv) => {
+    const { loaded } = await env.call('providers.list', {});
+    const provider = loaded.find(entry => entry.protocol === 'echo');
+    check(provider !== undefined, 'no echo provider');
+    const account = (await env.call('accounts.list', {})).find(entry => entry.providerId === provider.id);
+    check(account !== undefined, 'no echo account');
+    const model = provider.models.find(entry => entry.default === true) ?? provider.models[0];
+    const selection = { providerId: provider.id, accountId: account.id, model: model?.id ?? null, effort: null, permissionMode: 'default' as const };
+    const mochi = await env.call('agents.profile.save', { value: { name: 'Connector mochi', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+    const other = await env.call('agents.profile.save', { value: { name: 'Other mochi', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+    const project = await env.call('projects.add', { path: await env.newFolder(), name: 'MCP mochi contract' });
+    const stdio = { transport: 'stdio' as const, command: 'contract-mcp', args: [] };
+    const global = await env.call('mcp.save', { ...stdio, name: 'Mochi global', enabled: true, scope: 'global', projectIds: [] });
+    const scoped = await env.call('mcp.save', { ...stdio, name: 'Mochi scoped', enabled: true, scope: 'projects', projectIds: [project.id] });
+    const of = async (agentId: string, id: string) => (await env.call('mcp.agent.list', { agentId })).connectors.find(entry => entry.server.id === id)!;
+    try {
+      const listed = (await env.call('mcp.agent.list', { agentId: mochi.id })).connectors;
+      check(listed.map(entry => entry.server.id).join() === [global.id, scoped.id].join(), 'mcp.agent.list follows the order of mcp.list');
+      check(listed[0]!.on && !listed[1]!.on, 'a mochi with no choice gets what its projectless thread got: global servers only');
+      check(listed.every(entry => entry.tools === null), 'an untested server lists no tools');
+
+      const off = await env.call('mcp.agent.toggle', { id: global.id, agentId: mochi.id, enabled: false });
+      check(!off.on && off.server.agents?.[mochi.id] === false, 'turning a global server off records the mochi\'s choice');
+      check((await of(other.id, global.id)).on, 'another mochi keeps the server');
+      const edited = await env.call('mcp.save', { ...stdio, id: global.id, name: 'Mochi global', command: 'contract-mcp-2', scope: 'global', projectIds: [] });
+      check(edited.agents?.[mochi.id] === false, 'an edit keeps the mochis\' choices');
+      const back = await env.call('mcp.agent.toggle', { id: global.id, agentId: mochi.id, enabled: true });
+      check(back.on && back.server.agents === undefined, 'turning it back drops the choice');
+
+      const on = await env.call('mcp.agent.toggle', { id: scoped.id, agentId: mochi.id, enabled: true });
+      check(on.on && on.server.agents?.[mochi.id] === true, 'a project server can be given to one mochi');
+      check(!(await of(other.id, scoped.id)).on, 'another mochi still follows the scope');
+      await env.call('mcp.toggle', { id: scoped.id, enabled: false });
+      check(!(await of(mochi.id, scoped.id)).on, 'the server\'s own switch turns it off for every mochi');
+
+      await refused(env.call('mcp.agent.list', { agentId: 'missing-mochi' }), RpcErrorCode.InvalidParams, 'agentId');
+      await refused(env.call('mcp.agent.toggle', { id: global.id, agentId: 'missing-mochi', enabled: true }), RpcErrorCode.InvalidParams, 'agentId');
+      await refused(env.call('mcp.agent.toggle', { id: 'missing-server', agentId: mochi.id, enabled: true }), RpcErrorCode.InvalidParams, 'id');
+      await refused(env.call('mcp.agent.toggle', { id: global.id, agentId: mochi.id, enabled: 'no' as unknown as boolean }), RpcErrorCode.InvalidParams, 'enabled');
+
+      const { threadId } = await env.call('agents.open', { agentId: mochi.id });
+      const agent = await env.peer({ agentThreadId: threadId });
+      try {
+        await refused(agent.call('mcp.agent.list', { agentId: mochi.id }), RpcErrorCode.Refused);
+        await refused(agent.call('mcp.agent.toggle', { id: scoped.id, agentId: mochi.id, enabled: true }), RpcErrorCode.Refused);
+      } finally { agent.disconnect(); }
+    } finally {
+      for (const id of [global.id, scoped.id]) await env.call('mcp.remove', { id }).catch(() => undefined);
+      for (const agent of [mochi, other]) {
+        const latest = (await env.call('agents.snapshot', {})).profiles.find(entry => entry.id === agent.id);
+        if (latest) await env.call('agents.profile.save', { id: latest.id, expectedRevision: latest.revision, value: { ...latest, status: 'archived' } }).catch(() => undefined);
+      }
+    }
+  },
 };

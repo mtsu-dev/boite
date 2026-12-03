@@ -1,7 +1,8 @@
 # MCP servers
 
 The [MCP Servers settings](../mcp.md) use the owner-only `mcp.list`, `mcp.save`,
-`mcp.toggle`, `mcp.remove` and `mcp.test` RPCs. `mcp.changed` tells open owner
+`mcp.toggle`, `mcp.remove` and `mcp.test` RPCs, and a mochi's Connectors card
+(`AgentConnectors.svelte`) uses `mcp.agent.list` and `mcp.agent.toggle`. `mcp.changed` tells open owner
 clients to refresh the list. Configuring a server can start programs and
 send credentials, so agents, plugins and paired sessions cannot call these
 methods. The fake client shares the validation and simulates tests.
@@ -37,9 +38,39 @@ masked alongside full header values); tokens placed in `url` or `args` stay in
 prefix bare tokens on add and edit (`Sentry-Bearer ` for Sentry, `Bearer `
 otherwise) while preserving any explicit scheme; raw `mcp.save` RPC callers
 supply the exact header value. Provider session keys include the revision for
-that project. Edits, disabling and removal revoke the affected server in warm
+that project and, on a mochi's threads, for the mochi's own choices. Edits, disabling and removal revoke the affected server in warm
 sessions. New provider sessions load the current registry. A protected turn or
 a context mode with MCP disabled skips registration.
+
+## A mochi's connectors
+
+A definition's optional `agents` map holds the mochis given a choice of their
+own, by profile id: `true` gives the server to that mochi outside its scope,
+`false` keeps it away. `mcpServerReaches` (`packages/contracts/src/mcp-input.ts`)
+decides for a thread: a disabled server is off for everyone, then the mochi's
+own choice applies, then the scope. A mochi's thread is projectless, so a mochi
+with no choice gets the global servers, as before. The mochi of a thread is
+`core.workforce.resident.ownerOf(threadId)`: the mochi's own threads and the
+subagent threads they start, one level down. Any other thread follows the scope.
+
+`mcp.agent.list` returns each server with `on`, what the mochi's thread gets
+under the `mcp: false` policy too, and `tools`: names and read-only flags from
+the last successful test (journal setting `mcp-tools:<id>`), else from the
+`tools/list` a conversation cached (`mcp-manifest:managed:<id>`), else `null`.
+A tool is read-only only when its `annotations.readOnlyHint` is `true`. An edit
+or a removal clears both; the server's switch keeps them; a test that finishes
+after an edit records nothing.
+
+`mcp.agent.toggle` writes only the `agents` map. A choice equal to the scope's
+answer is dropped, and ids of mochis that no longer exist are pruned on the next
+toggle; `mcp.save` keeps the map (`McpServerInput` has no `agents`). The toggle
+bumps a revision of that mochi's, which `revision(projectId, agentId)` adds to
+the session key: the mochi's next message starts a new provider session while
+other threads keep theirs. Turning a server off also revokes it at once in the
+warm sessions of the mochi's threads (`LazyMcp.revoke(id, true, only)`). The
+choices live in this machine's registry, so a mochi moved to another machine
+gets that machine's servers. Both methods are owner-only: a mochi cannot give
+itself a connector.
 
 ## Proxy and tests
 
@@ -61,6 +92,11 @@ manifests while keeping JSON-RPC protocol keys intact. POST requests allow a
 event streams open while receiving data. An upstream 404 expires the session
 locally. Release stops stdio children and closes upstream HTTP sessions with
 the negotiated protocol version.
+
+Every tool call of a managed server reaches the core at `LazyMcp.http`
+(`packages/core/src/mcp/lazy.ts`): a stdio server's goes through `#post` to
+`#forward`, which writes `tools/call` to the child, and a Streamable HTTP
+server's through `HttpMcpProxy.handle` (`packages/core/src/mcp/http.ts`).
 
 Tests perform `initialize`, `notifications/initialized` and `tools/list`
 against the actual server with a 12 second deadline. A stdio test uses the
