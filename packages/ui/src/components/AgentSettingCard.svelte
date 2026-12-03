@@ -132,7 +132,7 @@
     {#if delta}
       <div class="delta projects" data-testid="agent-setting-delta">
         <span class="name">{agentSettingLabel(setting.key)}</span>
-        <div class="rows">
+        <div class="rows" data-testid="agent-setting-rows">
           {#each [...delta.added.map((id) => ({ id, add: true })), ...delta.removed.map((id) => ({ id, add: false }))] as row (row.id)}
             <label class="row" class:removal={!row.add}>
               <input type="checkbox" checked={!unticked.has(row.id)} disabled={busy || !store.owner} onchange={() => toggle(row.id)} data-testid="agent-setting-project" data-project={row.id} />
@@ -201,6 +201,17 @@
     box-shadow: none;
     padding: 4px 10px 8px;
   }
+  /* Docked, the card stands under the composer's cap (ThreadDecision): the
+     project list, then a long reason, give way and scroll down to one line
+     each, so the pair under them stays whole even on a small phone. */
+  .agent-setting-card.docked { min-height: 0; }
+  .agent-setting-card.docked > :global(*) { flex: none; }
+  .agent-setting-card.docked > .reason { flex: 0 1 auto; min-height: 1lh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  /* Its label, one row and its padding: the content would otherwise floor it at the whole list. */
+  .agent-setting-card.docked > .delta.projects { flex: 0 1000 auto; min-height: calc(1lh + 6px + var(--control-sm) + 16px); }
+  /* Shorter still (a phone with its keyboard up), the card scrolls whole (ThreadDecision) and its pair sticks to the foot. */
+  .agent-setting-card.docked > :global(.decision-actions) { position: sticky; bottom: 0; z-index: 1; background: var(--decision-fill, var(--color-composer-surface)); }
+  .docked .delta.projects > .rows { flex: 0 1000 auto; min-height: var(--control-sm); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 
   .head { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .head .muted { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -219,7 +230,7 @@
     background: var(--color-surface-2);
     font-size: var(--text-sm);
   }
-  .delta.projects { flex-direction: column; align-items: stretch; }
+  .delta.projects { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
   .name { min-width: 0; overflow-wrap: anywhere; }
   .values { display: inline-flex; align-items: center; gap: 8px; color: var(--color-subtle); min-width: 0; }
   .old { color: var(--color-muted-foreground); text-decoration: line-through; overflow-wrap: anywhere; }
