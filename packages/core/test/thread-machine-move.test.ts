@@ -43,18 +43,30 @@ function git(cwd: string, ...args: string[]) {
   return result.stdout.toString();
 }
 
+// Git for Windows turns on core.autocrlf: a move writes tracked files as Git on the destination
+// checks them out, so these checkouts convert nothing and the tests compare exact bytes.
+// Untracked files keep their bytes whatever the configuration.
+function plainRepository(cwd: string) {
+  git(cwd, 'init', '-q');
+  git(cwd, 'config', 'core.autocrlf', 'false');
+}
+
+function plainClone(cwd: string, from: string, to: string) {
+  git(cwd, 'clone', '-q', '-c', 'core.autocrlf=false', from, to);
+}
+
 async function repositories(dataDir?: string) {
   const pair = await group(dataDir);
   const { source, destination, owner, remoteOwner, account } = pair;
   const here = join(source.dataDir, 'field-guide');
   const there = join(destination.dataDir, 'guide-clone');
   mkdirSync(here);
-  git(here, 'init', '-q');
+  plainRepository(here);
   writeFileSync(join(here, 'guide.txt'), 'base\n');
   writeFileSync(join(here, 'keep-local.txt'), 'Keep the file outside the index.\n');
   git(here, 'add', '.');
   git(here, 'commit', '-qm', 'Initial guide');
-  git(destination.dataDir, 'clone', '-q', here, there);
+  plainClone(destination.dataDir, here, there);
   // Both are local fixture clones. Their configured remote identifies the same upstream.
   git(here, 'remote', 'add', 'origin', 'https://example.invalid/fixture/guide.git');
   git(there, 'remote', 'set-url', 'origin', 'git@example.invalid:fixture/guide');
@@ -171,12 +183,12 @@ test('a diverged clone with large shared history receives only the local commit,
   const here = join(source.dataDir, 'field-guide');
   const there = join(destination.dataDir, 'guide-clone');
   mkdirSync(here);
-  git(here, 'init', '-q');
+  plainRepository(here);
   // Incompressible and over the 8 MiB move limit: sending the shared commit fails the move.
   writeFileSync(join(here, 'atlas.bin'), randomBytes(9 * 1024 * 1024));
   git(here, 'add', '.');
   git(here, 'commit', '-qm', 'Shared atlas');
-  git(destination.dataDir, 'clone', '-q', here, there);
+  plainClone(destination.dataDir, here, there);
   git(here, 'remote', 'add', 'origin', 'https://example.invalid/fixture/guide.git');
   git(there, 'remote', 'set-url', 'origin', 'https://example.invalid/fixture/guide.git');
   // The destination advanced on its own; the source never fetched that commit.
@@ -316,6 +328,15 @@ test.each(['missing directory', 'changed branch', 'changed commit', 'changed ind
     const request = source.core.coordination.request.bind(source.core.coordination);
     let replay: (() => Promise<unknown>) | undefined;
     let preparedPath = '';
+    // The refusal discards in the background, and an import's undo stages the checkout away
+    // from its path while it runs: the kept checkout is checked once that removal settles.
+    const removals: Promise<unknown>[] = [];
+    const remove = destination.core.worktrees.remove.bind(destination.core.worktrees);
+    destination.core.worktrees.remove = (...args) => {
+      const removal = remove(...args);
+      removals.push(removal);
+      return removal;
+    };
     source.core.coordination.request = async (peer, operation, payload) => {
       if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate' && !replay) {
         preparedPath = new DraftReservationLedger(destination.core).list()[0]!.path;
@@ -338,7 +359,11 @@ test.each(['missing directory', 'changed branch', 'changed commit', 'changed ind
     expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
     const continued = await owner.call('turns.start', { threadId: thread.id, prompt: 'Continue on the source.' });
     await waitFor(() => source.core.journal.getTurn(continued.id)?.status === 'done');
-    if (change === 'changed branch' || change === 'changed commit' || change === 'changed index') expect(existsSync(preparedPath)).toBe(true);
+    if (change !== 'missing directory' && change !== 'missing untracked file') {
+      await waitFor(() => removals.length > 0);
+      await Promise.allSettled(removals);
+      expect(existsSync(preparedPath)).toBe(true);
+    }
     if (change === 'staged intent-to-add file') expect(git(preparedPath, 'status', '--short', '--', 'empty-guide.txt')).toBe('A  empty-guide.txt\n');
   },
 );
@@ -479,8 +504,9 @@ test('discarding an imported worktree removes the transferred changes and preser
   git(thread.cwd, 'add', '--intent-to-add', 'dropped.txt');
   rmSync(join(thread.cwd, 'dropped.txt'));
   const request = source.core.coordination.request.bind(source.core.coordination);
-  const worktree = () => git(there, 'worktree', 'list', '--porcelain').split('\n')
-    .find(line => line.startsWith('worktree ') && line.slice(9) !== there)?.slice(9);
+  // Git lists the main checkout first, with forward slashes on Windows.
+  const worktrees = () => git(there, 'worktree', 'list', '--porcelain').match(/^worktree /gm)!.length;
+  const ledger = new DraftReservationLedger(destination.core);
   let keepFile = false;
   let preparedPath: string | undefined;
   let preparedStatus = '';
@@ -504,8 +530,8 @@ test('discarding an imported worktree removes the transferred changes and preser
   });
   source.core.coordination.request = async (peer, operation, payload) => {
     if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
-      preparedPath = worktree();
-      if (!preparedPath) throw Error('transfer did not prepare a checkout');
+      preparedPath = ledger.list()[0]?.path;
+      if (!preparedPath || worktrees() !== 2) throw Error('transfer did not prepare a checkout');
       preparedStatus = git(preparedPath, 'status', '--short');
       if (keepFile) writeFileSync(join(preparedPath, 'destination.txt'), 'Keep the destination file.\n');
       await remoteOwner.call('settings.set', { groupThreads: false });
@@ -515,12 +541,11 @@ test('discarding an imported worktree removes the transferred changes and preser
   expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed', reason: expect.stringMatching(/groupThreads is off/) } });
   expect(preparedStatus).toBe(git(thread.cwd, 'status', '--short'));
   expect(preparedPath).toBeDefined();
-  const ledger = new DraftReservationLedger(destination.core);
   await waitFor(() => !existsSync(preparedPath!) && ledger.list().length === 0, DRAFT_CLEANUP_TIMEOUT_MS).catch(error => {
     throw new Error(`The destination did not discard the worktree: ${cleanupWarnings.join('\n')}`, { cause: error });
   });
   expect(staleIndexStat).toBe(true);
-  expect(worktree()).toBeUndefined();
+  expect(worktrees()).toBe(1);
   expect(readFileSync(join(thread.cwd, 'guide.txt'), 'utf8')).toBe('Unstaged guide.\n');
 
   keepFile = true;
@@ -1000,8 +1025,10 @@ test('a transfer that outlasts the reply bound answers as journaled and still fi
   try {
     const left = await within(owner.call('threads.moveToMachine', move), 3_000);
     if (left === 'pending') throw Error('the RPC still waits for the whole transfer');
-    expect(preparing).toBe(true);
     expect(left.value.machineMove).toMatchObject({ status: 'moving' });
+    // The bound may expire before the source sends its prepare, as on Windows where packing the
+    // work is slower: either way the answered move goes on to the destination, held there.
+    await waitFor(() => preparing);
     expect(await thrown(owner.call('turns.start', { threadId: thread.id, prompt: 'Must wait for the move' }))).toThrow(/moving/);
   } finally { release(); }
   await waitFor(() => source.core.threads.machineMoves.state(thread.id)?.status === 'moved');
