@@ -1184,6 +1184,25 @@ async function setup() {
   return { w: workspace, a, b, ca, cb };
 }
 
+test('a draft moved to a project on another machine takes its words and files there', async () => {
+  const { w, a, b } = await setup();
+  const project = b.projects.find((entry) => entry.kind !== 'drafts')!;
+  await w.select(a, undefined, a.projects[0]!.id);
+  const file = { kind: 'file' as const, mimeType: 'text/plain', name: 'notes.txt', data: 'aGk=' };
+  a.editComposerText('draft', 'Half a prompt');
+  a.composerStates.draft!.attachments = [file];
+  await w.moveDraft(a, b, project.id);
+  expect(w.active).toBe(b);
+  expect(b.draft?.projectId).toBe(project.id);
+  expect(b.composerStates.draft).toMatchObject({ text: 'Half a prompt', attachments: [file] });
+  expect(a.composerStates.draft?.text).toBe('');
+  expect(a.draftEntries.some((entry) => entry.text)).toBe(false);
+  // Nothing typed, the pick is a plain visit: the project's own draft opens.
+  await w.select(a, undefined, a.projects[0]!.id);
+  await w.moveDraft(a, b, project.id);
+  expect(b.composerStates.draft?.text).toBe('Half a prompt');
+});
+
 test('identical ids on two hosts route rename, pin, permission and notifications to their owner', async () => {
   const { w, a, b } = await setup();
   const id = a.threads[0]!.id;

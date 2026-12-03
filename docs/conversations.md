@@ -9,7 +9,8 @@ draft folder when you have no project yet.
 1. Press New thread at the top of the sidebar, or pick New thread in a
    project's menu.
 2. The heading reads Start a thread, followed by the project. Open the project
-   name to change it, or pick Open a folder to add one.
+   name to change it, or pick Open a folder to add one. What you already typed
+   moves with it, even to a project on another machine.
 3. Turn on Worktree under the message box to work in a git worktree on its own
    branch instead of the project folder.
 4. Type your request and send it.
