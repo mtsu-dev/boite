@@ -289,6 +289,9 @@ export async function removeDir(dir: string, attempts = 20): Promise<void> {
  * the subagent guide would fill and compact in the middle of it.
  */
 export async function quietAgent(client: { call: Awaited<ReturnType<TestCore['connect']>>['call'] }, agent: { id: string; revision: number }) {
+  // Nor a morning brief, which would wake it at 09:00 in the middle of a scenario (agents-writing.test.ts covers it).
+  const { routines } = await client.call('agents.snapshot', {});
+  for (const routine of routines) if (routine.agentId === agent.id && routine.builtin === 'morning') await client.call('agents.routine.remove', { routineId: routine.id });
   const runtime = await client.call('agents.runtime.get', { agentId: agent.id });
   return client.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: agent.revision, config: { ...runtime, subagents: { ...runtime.subagents, enabled: false }, autoMemory: false } });
 }

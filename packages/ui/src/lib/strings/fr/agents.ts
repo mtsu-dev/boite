@@ -61,6 +61,23 @@ export const fr: Translation = {
       name: { contacts: 'Standardiste' },
       away: '{name} est sur {machine}, hors ligne pour l\'instant : rien n\'est recréé ailleurs en attendant.'
     },
+    writes: {
+      title: 'Quand il vous écrit',
+      hint: 'Entre vos messages, il travaille en silence et n\'écrit que comme indiqué ici.',
+      notify: 'Me prévenir',
+      notifyHint: 'Ce qu\'il vous dit entre vos messages.',
+      notifyModes: { 'when-needed': 'Quand c\'est utile', 'each-step': 'À chaque étape', 'morning-only': 'Seulement au point du matin' },
+      watch: 'Veille',
+      watchHint: 'À quel rythme ses routines avec une vérification cherchent du nouveau. Une vérification qui ne trouve rien ne coûte rien.',
+      watchOwn: 'Le rythme de chaque routine',
+      everyMinutes: 'Toutes les {count} min',
+      everyHours: 'Toutes les {count} h',
+      daily: 'Une fois par jour',
+      morning: 'Point du matin',
+      morningHint: 'Trois lignes au plus : ce qui vous attend, ce qui a bougé depuis hier, une proposition. Rien à dire, aucun message.',
+      at: 'À',
+      morningName: 'Point du matin',
+    },
     move: {
       label: 'Machine',
       menu: 'Déplacer vers une machine',
