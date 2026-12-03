@@ -40,12 +40,35 @@ updates entirely, including an app update already downloaded.
 
 ### Switch between Release and Nightly
 
+Release is the channel for everyone. Nightly builds are unstable: they are
+meant for developers and for people who want to contribute or test new
+features.
+
 1. Back up your Boite data. On Windows it is in `%LOCALAPPDATA%\boite2`, on
    macOS in `~/Library/Application Support/boite2`; on Linux,
    [install](install.md#install-on-linux) gives the folder.
-2. In Settings, Machines and updates, press Release or Nightly.
+2. In Settings, Machines and updates, press Release or Nightly. Nightly first
+   asks Switch to Nightly?: press Switch to Nightly to go on, or Stay on
+   Release to change nothing. Release asks nothing.
 3. Boite checks that channel at once and downloads its newest release.
 4. Press Restart, then confirm. Boite comes back on the other channel.
+
+Boite asks again each time you go from Release to Nightly. The Android app
+follows the same rule.
+
+### Moved to Release automatically
+
+Before the first Release, every copy of Boite followed Nightly. An app that
+follows Nightly without having confirmed Switch to Nightly? moves to Release
+by itself the first time it starts. The update button at the foot of the rail
+shows Boite is out in Release!, and on a wide window its card opens once with
+that message. Got it, closing the card or starting an update from it puts the
+message away. To
+stay on Nightly, choose it again in Settings, Machines and updates and confirm.
+
+When the Release found cannot read your data yet, the card says so and Boite
+stays on the version it runs: the move finishes with the next Release that can
+read it.
 
 Going back from Nightly to Release is allowed even when the version number is
 lower. Both channels keep the same conversations, accounts and settings. When
