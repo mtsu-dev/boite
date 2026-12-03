@@ -10,6 +10,8 @@ import { summaryOf } from '../thread-rows';
 import type { StoreContext } from './context';
 
 const encoder = new TextEncoder();
+/** How long a copy shows with no hello before its notice says so: a machine that answers says hello well within it. */
+const COPY_NOTICE_MS = 3000;
 
 const scopeUrl = (endpoint: Endpoint) => endpoint.local ? 'local' : withoutTrailingSlashes(endpoint.url);
 
@@ -71,6 +73,26 @@ export class StartupListState {
   painted = $state(false);
   projectIdentity = $state.raw<StartupList['projectIdentity']>();
   history = $state.raw<ThreadSummary[]>([]);
+  /**
+   * Which machine the copy painted before any hello was written by, and as whom: its core id and principal, read from the
+   * encrypted list this credential (`scope`) wrote. Held until a hello replaces it (`verify`) or a purge takes the copy, so a
+   * machine off at launch still opens its conversations from this device, read-only (`offlineCopy`).
+   */
+  identity = $state.raw<{ machine: string; principal: StartupList['principal'] } | null>(null);
+  /** The conversations this Store showed from the copy: each stays read-only, after the hello too, until the machine's own page replaces it (`fromCopy`). */
+  copied = $state.raw<ReadonlySet<string>>(new Set());
+  /** Notes a page read from the copy, or, with `copied` false, the machine's page that replaced it. */
+  note(threadId: string, copied: boolean): void {
+    if (this.copied.has(threadId) === copied) return;
+    const next = new Set(this.copied);
+    if (copied) next.add(threadId); else next.delete(threadId);
+    this.copied = next;
+  }
+  /** The identity has stood `COPY_NOTICE_MS` with no hello (`offlineCopyNotice`). */
+  overdue = $state(false);
+  #overdue: ReturnType<typeof setTimeout> | undefined;
+  /** Reads of the copy still running: a machine that refused its socket meanwhile may yet show from it (`errorOffline`). */
+  reading = $state(0);
   scope: string | undefined;
   #endpoint: Endpoint | null = null;
   /**
@@ -149,20 +171,36 @@ export class StartupListState {
       const { store } = this.ctx;
       if (all || machines.includes(store.core?.coreId ?? this.#preview?.machine ?? '') || urls.includes(withoutTrailingSlashes(endpoint.url))) this.discard(true);
       else if (scope !== undefined) {
-        if (scope === this.scope) this.#block();
+        const own = scope === this.scope;
+        if (own) this.#block();
+        const handled = this.#handles(scope), marks = this.#marksUnder(scope, own);
         this.#forget(true, scope);
+        this.#dropCopied(handled, marks);
       }
     });
   }
 
-  previewLocal(endpoint: Endpoint, requested: string | null): void {
+  /** Settles once the copy painted, or found nothing to paint. */
+  previewLocal(endpoint: Endpoint, requested: string | null): Promise<void> {
     this.#watch(endpoint);
     const current = () => !this.#blocked && !this.#verified && this.ctx.client?.state !== 'ready' &&
       (this.#endpoint === endpoint || (this.painted && this.#endpoint?.local === true && this.#endpoint.token === endpoint.token));
     const navigation = this.ctx.threads.openGeneration;
-    void endpointScope(endpoint).then(scope => {
+    return this.#counted(endpointScope(endpoint).then(scope => {
       if (scope && current()) return this.#paintFrom(endpoint, scope, requested, navigation, current);
-    }).catch(() => undefined);
+    })).catch(() => undefined);
+  }
+
+  #hold(identity: StartupListState['identity']): void {
+    clearTimeout(this.#overdue);
+    this.identity = identity;
+    this.overdue = false;
+    if (identity) this.#overdue = setTimeout(() => { this.overdue = true; }, COPY_NOTICE_MS);
+  }
+
+  #counted<T>(read: Promise<T>): Promise<T> {
+    this.reading++;
+    return read.finally(() => { this.reading--; });
   }
 
   /** Held before the read, so a revocation purging that credential meanwhile takes the rows off (`#watch`). */
@@ -177,8 +215,7 @@ export class StartupListState {
     const current = () => !this.#blocked && !this.#verified && !this.ctx.client && this.#endpoint === endpoint;
     const navigation = this.ctx.threads.openGeneration;
     try {
-      const scope = await endpointScope(endpoint);
-      if (scope && current()) await this.#paintFrom(endpoint, scope, null, navigation, current);
+      await this.#counted(endpointScope(endpoint).then(scope => scope && current() ? this.#paintFrom(endpoint, scope, null, navigation, current) : undefined));
     } catch { /* drawn when it connects */ }
     return this.painted && current();
   }
@@ -214,7 +251,7 @@ export class StartupListState {
       this.changed();
       if (restore && !this.painted) await this.#restore(endpoint, scope, requested, navigation, current);
     }).catch(() => undefined);
-    this.#restoring = restore ? restoring : null;
+    this.#restoring = restore ? this.#counted(restoring) : null;
   }
 
   /** Give a fast hello's local read a chance to settle before opening the default draft. */
@@ -254,6 +291,7 @@ export class StartupListState {
           projects: true, threads: true, history: new Set(this.history.map(row => row.id)),
           rows: { projects: new Set(list.projects.map(project => project.id)), threads: new Set(list.threads.map(row => row.id)) }
         };
+        this.#hold({ machine, principal: list.principal });
         store.projects = list.projects;
         store.collapsedProjects = list.collapsed;
         store.threads = list.threads;
@@ -271,13 +309,6 @@ export class StartupListState {
     if (store.openThread?.id !== id && !threads.restoreStartup(id)) return;
     if (requested === null) this.#shownOpen = { id, generation: threads.openGeneration };
     await this.#restorePage(id, machine, scope, current);
-  }
-
-  /** An explicit tap can replace the automatic restore while its page is still loading. */
-  readSelectedPage(id: string): void {
-    const preview = this.#preview, { store } = this.ctx;
-    if (!preview || this.#verified || this.#summaryScope(id) === undefined || store.openThread?.id !== id || store.openThread.messages.length) return;
-    void this.#restorePage(id, preview.machine, preview.scope, () => this.#preview === preview);
   }
 
   async #restorePage(id: string, machine: string, scope: string, current: () => boolean): Promise<void> {
@@ -356,10 +387,13 @@ export class StartupListState {
 
   verify(client: Client): void {
     this.#verified = true;
+    this.#hold(null);
     if (!this.#preview) return;
     if (this.ctx.store.core?.coreId !== this.#preview.machine || client.principal !== this.#preview.principal) {
+      const marks = this.#marksUnder(this.#preview.scope, true);
       this.#clearPreview();
       this.history = [];
+      this.#unmark(marks);
       return;
     }
     this.#settlePreview();
@@ -480,6 +514,7 @@ export class StartupListState {
     store.threads = [];
     threads.clearStartup();
     this.projectIdentity = undefined;
+    this.#hold(null);
     this.painted = false;
     this.#shownOpen = null;
     this.#preview = null;
@@ -540,7 +575,39 @@ export class StartupListState {
   /** `reopen`: a purge while the machine is still here asks it again for the copy's thread on screen. */
   discard(reopen = false): void {
     this.#block();
+    const handled = this.#handles(), marks = this.#marksUnder();
     this.#forget(reopen);
+    this.#dropCopied(handled, marks);
+  }
+
+  /**
+   * The read-only marks a purge of `scope` takes: those of pages read under it, and with `own` (the credential in use) those
+   * of no known credential; without `scope`, every one. A page still provisional under another credential stays read-only.
+   */
+  #marksUnder(scope?: string, own = true): string[] {
+    return [...this.copied].filter(id => { const page = this.#pages.get(id); return scope === undefined || (page ? page.scope === scope : own); });
+  }
+
+  #unmark(ids: readonly string[]): void {
+    if (!ids.length) return;
+    const next = new Set(this.copied);
+    for (const id of ids) next.delete(id);
+    this.copied = next;
+  }
+
+  /** A page read from the copy goes with it, even after the hello, while the machine's own is on its way: on screen and kept. */
+  #dropCopied(handled: boolean, ids: readonly string[]): void {
+    // Off this screen's memory only: what the purge spared on disk (another credential's page of it) stays.
+    for (const id of ids) this.ctx.threads.readingThreads.delete(id);
+    const open = this.ctx.store.openThread?.id;
+    if (!handled && open !== undefined && ids.includes(open)) this.ctx.threads.clearStartup();
+    this.#unmark(ids);
+  }
+
+  /** The page on screen is one `#forget` takes off (and may ask the machine for again) under `scope`. */
+  #handles(scope?: string): boolean {
+    const open = this.ctx.store.openThread?.id, page = open === undefined ? undefined : this.#pages.get(open);
+    return !!page && (scope === undefined || scope === page.scope);
   }
 
   /**
@@ -589,6 +656,7 @@ export class StartupListState {
     // Whatever waited for the lists learns it is no longer current.
     for (const resolve of this.#listed.splice(0)) resolve();
     this.projectIdentity = undefined;
+    this.#hold(null);
     this.painted = false;
     this.#blocked = false;
   }

@@ -57,6 +57,13 @@ export const strings = {
     /** The notice over the box of a thread whose machine is out of reach, with Reconnect. */
     machineOffline: '{machine} is offline',
     machineOfflineHint: 'Messages sent now wait on this device and go out in order once {machine} answers again.',
+    /** The same notice before any answer from the machine: the conversation is the copy this device kept, read-only. */
+    machineOfflineCopy: '{machine} is offline: saved copy',
+    machineOfflineCopyHint: 'This conversation is the copy kept on this device. It is read-only and updates once {machine} answers.',
+    /** The field under that notice, and on a new conversation then: nothing sends from the copy. */
+    placeholderCopy: 'Read-only until {machine} answers',
+    /** A prompt put to the queue while that copy shows, whatever asked: it is refused rather than kept to send unseen. */
+    copyNotQueued: 'This conversation is a saved copy: nothing is sent or kept to send until its machine answers.',
     /** The foot's row while a permission waits out of view: what waits, by its title, and the way back to it. */
     footDecision: 'Waiting for approval:',
     footDecisions: '{count} decisions waiting:',

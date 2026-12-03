@@ -520,6 +520,37 @@ uses up to 2 MiB per list and 4 MiB across lists. The saved credential selects
 the list before hello. The core's identity and principal are checked when it
 answers, and live rows replace the cached data in place.
 
+Until that hello, the list's core id and principal stand in for the live ones
+(`StartupListState.identity`): `DeviceSnapshots` reads (`mayHold`, `read`, never
+`schedule` or `drop`) take them when `store.core` is still unset, so any of the
+machine's recent pages opens from the device while the machine is unreachable at
+launch, not only the list's own open thread. `store.offlineCopy` is set while
+that identity stands and the connection is not ready: the composer sends
+nothing, not even into the outbox (`queuePrompt` refuses any caller), since the
+page may be stale, and shows the
+saved-copy notice (`composer-offline` with `data-kind="copy"`) once the attempt
+failed or 3 seconds passed with no hello. A done thread, which has no composer,
+shows that notice over its own, and a stop notice that replaces the box keeps it
+above. Such an open reads its page without the 250 ms cap, since there is
+nothing else to show, and keeps it if the machine list attaches a client
+meanwhile, as long as the cached identity still stands. In the desktop shell, a
+core that does not start, even at once, leaves the copy its last address draws on
+a client of that address that never opens by itself (`store/shell-copy.ts`): the
+error says why, and Reconnect asks the shell for its core before any socket to
+the old address. This holds for the machine the window opened on and for this
+computer beside a remote one, which then stays in the list as This computer.
+When the core comes back on another port, the conversation read from the copy
+opens again once the same machine answers, archived there meanwhile included,
+unless the user opened another page during the hello. A socket that never
+reached the machine fails as `unreachable` (`lib/rpc-error.ts`), and its error is
+minor and toast-free while the copy shows or is still being read. The hello clears the identity; the
+reconnect reopens the thread and resumes it from the snapshot's cursor. Until the machine's page applies, every
+conversation whose page was read from the copy stays read-only (`startup.copied`, `fromCopy`): Send and the
+queue wait, and a purge meanwhile takes that page off screen. A purge
+of the machine, its address or the credential's scope discards the list, the
+identity and every page, so an unlinked machine or a revoked device leaves
+nothing readable.
+
 The client does keep the last page of each machine's 8 most recently opened
 threads (`lib/thread-snapshots.ts`), so that one opened after a reload paints
 at once. A thread with nothing in memory opens from that snapshot, read from

@@ -3,11 +3,11 @@ import { messageCopies, RowIndex, threadCopies } from './thread-lookup';
 import type { Message, MessageId, PermissionMode, ProjectId, ProviderId, RpcParams, RpcResult, Thread, ThreadId, ThreadRewind, ThreadSummary } from '@boite/contracts';
 import { ReadingCache } from '../reading-cache';
 import { DeviceSnapshots, readingPage } from './device-snapshots';
-import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
+import { mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
 import { DeferredParts } from './deferred-parts';
 import { askPage, resumedPage, ThreadPreloads } from './thread-preload';
-import { markThreadOpened, openThreadRequests, paintWhileFetching, retireThreadOpen, showThreadTrace, threadGone, unsubscribeThreads, type PreviewOrigin } from './thread-open';
-import { publishSearchJump, lightPage, NewerPages, setMessagesAfter, type ReadingPosition } from './reading-pages.svelte';
+import { markThreadOpened, openThreadRequests, paintWhileFetching, reloadThreadPage, retireThreadOpen, showThreadTrace, threadGone, unsubscribeThreads, type PreviewOrigin } from './thread-open';
+import { publishSearchJump, lightPage, NewerPages, type ReadingPosition } from './reading-pages.svelte';
 import { LiveWeights } from './live-weights.svelte';
 export type { ReadingPosition } from './reading-pages.svelte';
 import { forgetArchivedThread } from '../archive-history';
@@ -291,25 +291,7 @@ export class Threads {
     if (stale) void this.reload(threadId);
   }
 
-  /** The last page of a thread again, over the copies held, when what they hold cannot be patched. */
-  async reload(threadId: ThreadId): Promise<void> {
-    const client = this.ctx.client;
-    const clientGeneration = this.ctx.clientGeneration;
-    if (!client) return;
-    try {
-      // The page a first visit reads: what the copies held cannot be patched, so they start over.
-      const fresh = this.ctx.positions.noted(threadId, await client.call('threads.get', { threadId, limit: INITIAL_MESSAGE_PAGE, maxBytes: INITIAL_PAGE_BYTES, ...lightPage(this.ctx) }));
-      if (!this.ctx.currentClient(client, clientGeneration)) return;
-      for (const held of this.threadSnapshots(threadId)) {
-        held.messages = fresh.messages;
-        held.turns = fresh.turns;
-        held.messagesBefore = fresh.messagesBefore;
-        setMessagesAfter(held, fresh.messagesAfter);
-      }
-    } catch (error) {
-      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
-    }
-  }
+  reload(threadId: ThreadId): Promise<void> { return reloadThreadPage(this.ctx, threadId); }
 
   /** The newest visit subscribes before leaving. A `listed` open shares its row with the list read. */
   async open(threadId: ThreadId, navigate = true, options: { requests?: boolean; liveCreation?: boolean; listed?: boolean; restored?: boolean; match?: { messageId: MessageId; query: string } } = {}): Promise<void> {
@@ -325,7 +307,7 @@ export class Threads {
     const preview = this.#preview && this.#preview.generation === this.openGeneration && this.openThread?.id === this.#preview.threadId ? this.#preview : null;
     const generation = this.invalidateNavigation(navigate);
     this.#openTarget = threadId;
-    if (!client || s.connection !== 'ready') { this.#openOffline(threadId, navigate); this.ctx.connection.startup.readSelectedPage(threadId); return; }
+    if (!client || s.connection !== 'ready') { this.loadingThreadId = null; this.#openOffline(threadId, navigate); return; }
     // An answer that lands after the link dropped predates the gap: it does not catch the next connection up.
     const readEpoch = this.ctx.connection.readEpoch;
     const newest = (): boolean => this.ctx.currentNavigation(client, generation);
@@ -423,8 +405,8 @@ export class Threads {
       this.preloads.done(preloaded);
       loaded = true;
       this.ctx.connection.opened(readEpoch);
-      this.loadingThreadId = null;
-      this.loadingBytes = null;
+      this.loadingThreadId = null; this.loadingBytes = null;
+      this.ctx.connection.startup.note(threadId, false);
       this.snapshots.schedule(threadId);
       await requests.apply(newest, unsubscribed);
       if (!newest()) return;
@@ -486,6 +468,7 @@ export class Threads {
 
   #showHeld(held: Thread, navigate: boolean, row?: ThreadSummary): Thread {
     this.#show(row && this.ctx.connection.startup.canOverlaySummary(held.id) ? patchFields(held, row) : held, navigate);
+    if (this.ctx.store.offlineCopy) this.ctx.connection.startup.note(held.id, true); // Painted from the copy: read-only until the machine's page.
     const shown = this.openThread;
     if (!shown || Object.is(shown, held) || shown.id !== held.id) return held; // Object.is: a proxy of `held` is another object, without `===`'s dev warning.
     this.readingThreads.replace(held.id, held, shown);
@@ -549,13 +532,14 @@ export class Threads {
 
   /**
    * A machine that dropped keeps its rows, and one of them still opens: the
-   * timeline this client last read, or the bare row, so a prompt can wait in
-   * the composer's queue until the machine is back. Nothing is asked of the
-   * core; the reconnect's boot reopens the thread and fetches what it holds.
+   * timeline this client last read, this device's page of it or the bare row,
+   * so a prompt can wait in the composer's queue until the machine is back.
+   * Nothing is asked of the core; the reconnect reopens it and fetches the rest.
    */
   #openOffline(threadId: ThreadId, navigate: boolean): void {
     const s = this.ctx.store;
     const row = this.rowOf(threadId) ?? s.startupHistory.find(t => t.id === threadId);
+    const readKept = () => this.snapshots.readOffline(threadId, () => this.openThread?.id === threadId && this.#unloaded.delete(threadId), page => this.#showHeld(page, false, this.rowOf(threadId) ?? row));
     if (this.openThread?.id !== threadId) {
       const held = this.readingThreads.get(threadId);
       if (!row && !held) return;
@@ -563,14 +547,18 @@ export class Threads {
       // A bare row has no messages in hand and says so: nothing above it to page in.
       if (!held && row) { this.#unloaded.add(threadId); this.ctx.connection.startup.provisionalSummary(row.id); }
       this.openThread = held ? { ...held, ...(this.ctx.connection.startup.canOverlaySummary(threadId) ? row : undefined) } : { ...row!, messages: [], turns: [], commands: [], messagesBefore: null };
+      if (!held) readKept();
+    } else if (row && !this.openThread.messages.length && !this.readingThreads.get(threadId)) {
+      // A bare row still being read (the launch copy's): this open took over its navigation, so this read replaces it; one claim applies.
+      this.#unloaded.add(threadId);
+      readKept();
     }
     showThreadTrace(this.ctx, threadId, false);
     if (navigate) {
       s.page = this.openThread ? this.pageOf(this.openThread) : 'chat';
       s.sidebarOpen = false;
       if (s.page === 'chat' && this.openThread) this.lastChatThreadId = this.openThread.id;
-      const projectId = this.openThread?.projectId;
-      if (projectId) this.ctx.projects.rememberProject(projectId);
+      if (this.openThread?.projectId) this.ctx.projects.rememberProject(this.openThread.projectId);
     }
   }
 

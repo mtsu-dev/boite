@@ -468,10 +468,7 @@ export class Workspace {
     const adopt = !existing && mobileApp() && !store.localCore && (store.endpointUrl === null || !this.machines.some((m) => m.store === store));
     const drawn = existing || adopt ? undefined : takePreview(this, id);
     const target = existing?.store ?? drawn?.store ?? (adopt ? store : new Store());
-    if (!drawn) {
-      target.client?.close();
-      target.detach();
-    }
+    if (!drawn) { target.client?.close(); target.detach(); }
     target.machineId = id;
     target.visible = this.active === target;
     if (!existing) {

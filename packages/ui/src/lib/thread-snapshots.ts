@@ -223,8 +223,13 @@ export class MemorySnapshotDb implements SnapshotDb {
   }
   async deleteScope(scope: string) {
     this.#bump(scopeKey(encodeURIComponent(scope)));
-    const gone = new Set(revokedRows(this.meta.values(), scope));
-    for (const [key, meta] of this.meta) if (gone.has(meta)) { this.meta.delete(key); this.records.delete(key); }
+    for (const { machine, threadId } of revokedRows(this.meta.values(), scope)) {
+      // Old unscoped records do not see the credential's generation move.
+      this.#bump(dropKey(machine, threadId));
+      const key = recordKey(machine, threadId);
+      this.meta.delete(key);
+      this.records.delete(key);
+    }
   }
   async clear() {
     this.#bump(allKey());
@@ -409,8 +414,9 @@ export class IndexedSnapshotDb implements SnapshotDb {
       const reading = meta.getAll() as IDBRequest<SnapshotMeta[]>;
       reading.onsuccess = () => {
         const data = t.objectStore('data');
-        for (const row of revokedRows(reading.result, scope)) {
-          const key = [row.machine, row.threadId];
+        for (const { machine, threadId } of revokedRows(reading.result, scope)) {
+          this.#bump(t, dropKey(machine, threadId));
+          const key = [machine, threadId];
           meta.delete(key);
           data.delete(key);
         }

@@ -8,7 +8,7 @@ import {
   type RpcEventName, type RpcMethodName, type RpcParams, type RpcResult, type StreamChannel, type ThreadId
 } from '@boite/contracts';
 import type { CallOptions, ClientState, EventHandler, FrameSocket, ObservableClient, Session, SocketLike, WsClientOptions } from './client';
-import { RpcFailure, closedFailure, droppedFailure, transportFailure, unansweredFailure } from './rpc-error';
+import { RpcFailure, closedFailure, droppedFailure, transportFailure, unansweredFailure, unreachableFailure } from './rpc-error';
 import { receiveFrame, type Pending } from './ws-client-frames';
 import {
   IDLE_PROBE_MS, PROBE_DEADLINE_MS, QUIET_CALL_MS, RACE_AFTER_HIDDEN_MS, RESUME_PROBE_MS, MESSAGE_TOO_BIG, STEADY_MS, UPLOAD_FLOOR_BYTES_PER_S,
@@ -457,14 +457,14 @@ export class WsClient implements ObservableClient {
     return new Promise<CoreInfo>((resolve, reject) => {
       let settled = false, held = false;
       const timeout = setTimeout(() => {
-        fail(`connection did not answer within ${deadline / 1000} seconds`);
+        fail(`connection did not answer within ${deadline / 1000} seconds`, true);
         socket.close();
       }, deadline);
-      const fail = (message: string) => {
+      const fail = (message: string, unreachable = false) => { // `unreachable`: no answer at all, not a refusal or a reported break.
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
-        reject(transportFailure(message));
+        reject(unreachable ? unreachableFailure(message) : transportFailure(message));
       };
       /** A candidate that will not be the client's: its attempt ends and its socket closes, unheard. */
       const dropAside = (message: string): void => {
@@ -479,7 +479,7 @@ export class WsClient implements ObservableClient {
         if (!aside()) this.#receive(event.data);
         else if (candidate !== null) this.#receiveAside(event.data, candidate.pending);
       };
-      socket.onerror = () => fail('socket error');
+      socket.onerror = () => fail('socket error', true);
       socket.onclose = (event) => {
         if (aside()) { dropAside('connection closed'); return; }
         const wasReady = this.#state === 'ready';

@@ -144,7 +144,7 @@ test.each([false, true])('a returning window draws its list and conversation bef
     }
 
     if (phone) {
-      // The only machine does not answer: the copy stays while the first connection tries, then the way to reconnect shows.
+      // The only machine does not answer: the copy stays readable once the first connection gives up, and the way to reconnect is in its conversation.
       await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: hello.identifier });
       await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
         const refusal = Promise.withResolvers();
@@ -166,7 +166,10 @@ test.each([false, true])('a returning window draws its list and conversation bef
       await page.waitFor(`${row}?.checkVisibility({ visibilityProperty: true })`, 3000);
       expect(await page.evaluate(`!!document.querySelector('[data-testid="mobile-connect"]')`)).toBe(false);
       await page.evaluate('window.refuseSocket()');
-      await page.waitFor(`document.querySelector('[data-testid="mobile-reconnect"]')?.checkVisibility({ visibilityProperty: true })`, 10_000);
+      await page.waitFor(screensSettled);
+      await page.click(active);
+      await page.waitFor(`document.querySelector('[data-testid="thread-reconnect"]')?.checkVisibility({ visibilityProperty: true })`, 10_000);
+      expect(await page.evaluate(`!!document.querySelector('[data-testid="mobile-connect"]')`)).toBe(false);
     }
   } finally {
     rpc.close();

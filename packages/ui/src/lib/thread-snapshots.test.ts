@@ -111,8 +111,11 @@ test('revoking a credential keeps another account at the same address and blocks
   // Written before copies had a credential: read by none of them now, it goes with the machine's revoked one.
   for (const machine of [core, 'core-b']) await snapshots.write(machine, url, thread('old'), null);
   const pending = otherWindow.markList(core, revoked, url);
-  await pending;
+  const pendingLegacy = otherWindow.mark(core, 'old', url);
+  await Promise.all([pending, pendingLegacy]);
   await snapshots.purgeScope(revoked);
+  const legacyPage = new TextEncoder().encode(JSON.stringify({ thread: thread('old'), after: null }));
+  expect(await otherWindow.writePrepared(core, 'old', pendingLegacy, legacyPage, () => true)).toBe(false);
   expect(await snapshots.read(core, 'old')).toBeUndefined();
   expect(await snapshots.read('core-b', 'old')).toBeDefined();
   expect(await otherWindow.writeList(core, revoked, pending, list, () => true)).toBe(false);

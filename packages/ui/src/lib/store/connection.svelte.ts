@@ -4,7 +4,7 @@ import { RpcFailure, WsClient, type Client, type ClientState, type ObservableCli
 import { confirm } from '../confirm.svelte';
 import { deviceLabel, noteThisComputer } from '../device';
 import { deviceKey } from '../device-key';
-import { clearStoredEndpoint, droppedSince, relayKeyFor, rememberDevice, revokeDeviceKey, forgetGroupOf, rememberSession, refreshLocalEnvironment, removeBrought, fromTauri, recordedShellEndpoint, shellEndpointError, takeShellRestartGeneration, restartTauriCore, parsePairingLink, readEnvironments, removeEnvironment, revokeEnvironment, resolveEndpoint, servesThisPage, storeEndpoint, upsertEnvironment, type Endpoint, type StoredEnvironment } from '../endpoint';
+import { clearStoredEndpoint, droppedSince, relayKeyFor, rememberDevice, revokeDeviceKey, forgetGroupOf, rememberSession, refreshLocalEnvironment, removeBrought, fromTauri, shellEndpointError, takeShellRestartGeneration, restartTauriCore, parsePairingLink, readEnvironments, removeEnvironment, revokeEnvironment, resolveEndpoint, servesThisPage, storeEndpoint, upsertEnvironment, type Endpoint, type StoredEnvironment } from '../endpoint';
 import { onboardingSeen } from '../onboarding';
 import { rightPanel } from '../right-panel.svelte';
 import { fill, strings } from '../strings';
@@ -17,8 +17,9 @@ import { SETTINGS_TABS, type SettingsTab } from '../settings-tabs';
 import { retainRows, type SnapshotRead } from './snapshot-reads';
 import { applyThreadChanges, readThreadList } from './thread-list';
 import { CaughtUp } from './caught-up.svelte';
-import { desktopShell, mobileApp } from '../shell-platform';
+import { desktopShell } from '../shell-platform';
 import { StartupListState } from './startup-list.svelte';
+import { drawShellCopy, resolveStartupEndpoint } from './shell-copy';
 
 /** Use the build version for the device's `hello`, including on nightlies. */
 export const UI_VERSION: string = RELEASE_VERSION;
@@ -31,19 +32,6 @@ const FORCE_RESTART_SILENCE_MS = 30_000;
 
 export function observable(client: Client): client is ObservableClient {
   return 'onState' in client;
-}
-
-/** A link names a core this device never met: the user says whether to go there. */
-function askToFollowLink(url: string): Promise<boolean> {
-  let host = url;
-  try { host = new URL(url).host; } catch { /* Show the raw address. */ }
-  return confirm.ask({
-    title: fill(strings.machines.linkTitle, { host }),
-    body: strings.machines.linkBody,
-    confirmLabel: strings.machines.linkConfirm,
-    cancelLabel: strings.common.cancel,
-    danger: true
-  });
 }
 
 /** Core selection, boot, recovery and the reload that fills the Store. */
@@ -98,29 +86,26 @@ export class Connection {
   constructor(private readonly ctx: StoreContext) { this.startup = new StartupListState(ctx); }
 
   /**
-   * What this client may ask of the core. A paired device reaches the list in
-   * `packages/core/src/access.ts` and nothing else, so everything outside it
-   * comes off its screen rather than throwing under a finger. The `null` of a
-   * `hello` still in flight counts as the owner: the desktop must not blink its
-   * own controls away, and a phone showing one for a frame is the cheaper miss.
+   * What this client may ask of the core. A paired device reaches the list in `packages/core/src/access.ts` and nothing
+   * else, so everything outside it comes off its screen rather than throwing under a finger. The `null` of a `hello`
+   * still in flight counts as the owner: the desktop must not blink its own controls away, and a phone showing one for a
+   * frame is the cheaper miss; before it, the saved copy's word.
    */
   get owner(): boolean {
-    return this.principal !== 'session';
+    return (this.principal ?? this.startup.identity?.principal) !== 'session';
   }
 
   /**
-   * The Add a project form works here: always for the owner, and for a paired
-   * device once its core lets one browse and add (`deviceProjects`). An older
-   * core refuses a device, so the form stays off its screen there.
+   * The Add a project form works here: always for the owner, and for a paired device once its core lets one browse and
+   * add (`deviceProjects`). An older core refuses a device, so the form stays off its screen there.
    */
   get addsProjects(): boolean {
     return this.owner || this.core?.features?.deviceProjects === true;
   }
 
   /**
-   * The native folder dialog names a path on this computer, which is only a
-   * path the core can open when the core runs here too. A shell paired with a
-   * core on a server types the server's path instead.
+   * The native folder dialog names a path on this computer, which is only a path the core can open when the core runs
+   * here too. A shell paired with a core on a server types the server's path instead.
    */
   get pickerAvailable(): boolean {
     return desktopShell() && this.localCore;
@@ -139,8 +124,7 @@ export class Connection {
     this.attachEndpoint(endpoint, rememberActive, restoreList ? null : undefined, acceptTicketSession);
     const client = this.ctx.client;
     const generation = this.ctx.clientGeneration;
-    // Only a handshake that never finished stops holding the caller. Once the
-    // machine said hello, a slow link still loading the lists is waited for.
+    // Only a handshake that never finished stops holding the caller: after hello, a slow link loading the lists is waited for.
     // The client is never closed here: it keeps trying, and its first ready clears the message.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<'late'>((resolve) => {
@@ -217,29 +201,8 @@ export class Connection {
         );
       } else {
         const generation = this.ctx.clientGeneration;
-        const endpoint = await resolveEndpoint(preferLocal, askToFollowLink, async () => {
-          let resolving = true;
-          void recordedShellEndpoint().then(recorded => {
-            if (!recorded || !resolving || generation !== this.ctx.clientGeneration) return;
-            this.endpointUrl = recorded.url;
-            this.localCore = true;
-            this.startup.previewLocal(recorded, requested);
-          });
-          try { return await fromTauri(); }
-          finally { resolving = false; }
-        });
-        if (generation !== this.ctx.clientGeneration) return;
-        if (!endpoint) {
-          this.startup.stop();
-          this.connection = 'closed';
-          // Prefer the shell's startup error when it has one.
-          const refusal = desktopShell() ? shellEndpointError() : null;
-          if (refusal) s.error = fill(strings.errors.coreStart, { reason: refusal });
-          // The Android app before any machine: its screen is the way in.
-          if (mobileApp()) this.pairingRequired = true;
-          this.booted = true;
-          return;
-        }
+        const endpoint = await resolveStartupEndpoint(this, this.ctx, preferLocal, requested);
+        if (!endpoint || generation !== this.ctx.clientGeneration) return;
         if (endpoint.local) this.rememberShellLocal(endpoint);
         this.attachEndpoint(endpoint, true, endpoint.local || servesThisPage(endpoint.url) ? requested : null);
         // `onSession` stores grant links. Other links are stored after hello.
@@ -274,8 +237,7 @@ export class Connection {
     const s = this.ctx.store;
     if (kind === null || !s.openThread) return;
     const panel = s.panel;
-    // `file:<path>` and `files:<path>` carry what the surface opens on, which
-    // is how a capture reaches one file with no click.
+    // `file:<path>` and `files:<path>` carry what the surface opens on: how a capture reaches one file with no click.
     const cut = kind.indexOf(':');
     const name = cut < 0 ? kind : kind.slice(0, cut);
     const path = cut < 0 ? '' : kind.slice(cut + 1);
@@ -367,9 +329,8 @@ export class Connection {
       onUngrouped: () => {
         if (this.ctx.client === client) this.ctx.store.ungrouped = true;
       },
-      // Revoked from the desktop: the dead key goes here and in the
-      // remembered cores, and the page says what to do rather than
-      // retrying every ten seconds.
+      // Revoked from the desktop: the dead key goes here and in the remembered cores,
+      // and the page says what to do rather than retrying every ten seconds.
       onRevoked: () => {
         if (this.ctx.client !== client) return;
         this.startup.discard();
@@ -402,12 +363,17 @@ export class Connection {
     this.startup.attach(endpoint, client, startupThread !== undefined && !repairing, startupThread ?? null, knownCore);
   }
 
+  /** The shell's own core that did not start, beside the machine this window opened on (`shell-copy.ts`). */
+  keepShellCopy(recorded: Endpoint): Promise<boolean> { return drawShellCopy(this, this.ctx, recorded); }
+
   /** Drops the last client's data, then connects to the next core. */
   async #switchTo(endpoint: Endpoint, reconnectingLocal = false): Promise<void> {
     const s = this.ctx.store;
     // A private draft lives only here in memory. Keep it while reconnecting to this machine.
     const privateDraft = reconnectingLocal && s.draft?.incognito ? s.draft : null;
     const draftInput = privateDraft ? s.composerStates.draft : undefined;
+    // The conversation read here, from the copy or archived, opens again once the same machine answers at the new port, unless the user moved since.
+    const reading = reconnectingLocal ? s.openThread?.id : undefined, machine = this.core?.coreId ?? this.startup.identity?.machine;
     this.ctx.client?.close();
     s.detach();
     s.composerStates = draftInput ? { draft: draftInput } : {};
@@ -432,20 +398,19 @@ export class Connection {
     this.ctx.accounts.proxyQuotas = null;
     this.ctx.workbench.tracedThreadId = null;
     this.principal = null;
-    this.core = null;
-    this.clockOffset = 0;
+    this.core = null; this.clockOffset = 0;
     this.attachEndpoint(endpoint);
+    const navigation = s.userNavigation;
     await s.connect();
+    if (reading && s.core?.coreId === machine && s.userNavigation === navigation && s.page === 'chat') await s.automatic(() => s.open(reading, true, { restored: true }));
     await s.automatic(() => s.openWhereLeft());
   }
 
   /**
-   * The core this shell started, lost for `LOCAL_RECOVERY_MS`: the shell is
-   * asked for it again, which starts a new core when the old one exited (a
-   * crash, a kill), and the store follows it if it moved. A start that fails
-   * (a full disk, #596) is asked again, twice as late each time up to
-   * `LOCAL_RECOVERY_MAX_MS`, until a core answers. A client closed on
-   * purpose ("Stop this core") is not watched: that stop is meant to hold.
+   * The core this shell started, lost for `LOCAL_RECOVERY_MS`: the shell is asked for it again, which starts a new core
+   * when the old one exited (a crash, a kill), and the store follows it if it moved. A start that fails (a full disk,
+   * #596) is asked again, twice as late each time up to `LOCAL_RECOVERY_MAX_MS`, until a core answers. A client closed
+   * on purpose ("Stop this core") is not watched: that stop is meant to hold.
    */
   watchLocalCore(client: Client, state: ClientState): void {
     if (state !== 'connecting' || !this.localCore) {
@@ -563,9 +528,10 @@ export class Connection {
     const client = this.ctx.client;
     if (!client) return;
     const generation = this.ctx.clientGeneration;
-    // A closed client of the shell's own core: its core may be gone, and the
-    // shell starts another on this ask, maybe on a new port.
-    if (client.state === 'closed' && await this.#followLocalCore(client) !== 'same') return;
+    // A closed client of the shell's own core, or the unopened one a saved copy kept when it did not start (`boot`):
+    // its core may be gone, and the shell starts another on this ask, maybe on a new port.
+    const lost = client.state === 'closed' || client.state === 'idle' && this.connection === 'closed';
+    if (lost && await this.#followLocalCore(client) !== 'same') return;
     try {
       s.error = null;
       const core = await client.connect(admit);

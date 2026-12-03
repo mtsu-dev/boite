@@ -441,40 +441,30 @@
     const stopToasts = onNotificationOpen((threadId) => void workspace.openNotification(threadId));
     // A mouse's back and forward buttons walk the threads, drafts and settings tabs shown.
     const stopViewHistory = startViewHistory();
-    if (!inShell) {
-      return () => {
-        stopViewHistory();
-        stopTheme();
-        stopToasts();
-        stopSettingsSync();
-        stopGroupLinks();
-        workspace.close();
-      };
-    }
-
-    // A drag from the Explorer: the shell says what each path is, a folder
-    // becomes a project and a file goes to the message being written.
     let unlisten: (() => void) | undefined;
     let disposed = false;
     let stopTray: (() => void) | undefined;
-    const traySettings = async (tab: 'accounts' | 'limits') => {
-      const local = workspace.machines.find((machine) => machine.store.localCore)?.store;
-      if (!local) return;
-      await workspace.select(local);
-      if (workspace.active === local) local.showSettings(tab);
-    };
-    void import('@tauri-apps/api/event').then(async ({ listen }) => {
-      const stops = await Promise.all([
-        listen('tray://providers', () => void traySettings('accounts')),
-        listen('tray://limits', () => void traySettings('limits')),
-      ]);
-      const stop = () => stops.forEach((off) => off());
-      if (disposed) stop(); else stopTray = stop;
-    });
-    void import('./lib/native-drop').then(async ({ listenNativeDrop }) => {
-      const stop = await listenNativeDrop(workspace);
-      if (disposed) stop(); else unlisten = stop;
-    });
+    if (inShell) {
+      const traySettings = async (tab: 'accounts' | 'limits') => {
+        const local = workspace.machines.find((machine) => machine.store.localCore)?.store;
+        if (!local) return;
+        await workspace.select(local);
+        if (workspace.active === local) local.showSettings(tab);
+      };
+      void import('@tauri-apps/api/event').then(async ({ listen }) => {
+        const stops = await Promise.all([
+          listen('tray://providers', () => void traySettings('accounts')),
+          listen('tray://limits', () => void traySettings('limits')),
+        ]);
+        const stop = () => stops.forEach((off) => off());
+        if (disposed) stop(); else stopTray = stop;
+      });
+      // The shell delivers each dropped path. A folder becomes a project and a file goes to the draft.
+      void import('./lib/native-drop').then(async ({ listenNativeDrop }) => {
+        const stop = await listenNativeDrop(workspace);
+        if (disposed) stop(); else unlisten = stop;
+      });
+    }
     return () => {
       disposed = true;
       unlisten?.();

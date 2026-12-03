@@ -1,7 +1,7 @@
 import { startDiagnosticsReport } from './diagnostics-report';
 import { RpcErrorCode, type AgentShape, type Message, type MessageId, type PermissionMode, type ProjectId, type ProviderId, type RpcParams, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { Client } from './client';
-import { RpcFailure, wasClosed, wasDropped } from './rpc-error';
+import { RpcFailure, wasClosed, wasDropped, wasUnreachable } from './rpc-error';
 import { strings } from './strings';
 import { readModelDefaults } from './model-defaults';
 import { followDesktopOf } from './experiments';
@@ -46,10 +46,7 @@ export interface LoginState {
 
 /** A thread that exists only in the UI until its first message is sent. */
 export interface Draft {
-  /**
-   * Which draft this is: a project can hold several. Absent only on drafts
-   * made before ids existed, which are keyed by their project instead.
-   */
+  /** Which draft this is: a project can hold several. Absent only on drafts made before ids existed, keyed by their project. */
   id?: string;
   /** When the draft was opened, which orders the list of drafts, newest first. */
   createdAt?: number;
@@ -107,13 +104,13 @@ export class Store {
   readonly #ctx = new StoreContext(this);
   machineId = '';
   visible = $state(true);
-  #error = $state<{ message: string; severity: 'minor' | 'major'; offline: boolean } | null>(null);
+  #error = $state<{ message: string; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean } | null>(null);
   errorThreadId = $state<string | null>(null);
 
   get error(): string | null { return this.#error?.message ?? null; }
-  get errorSeverity(): 'minor' | 'major' { return this.#error?.severity ?? 'major'; }
-  /** The error only says the call found the machine not connected, which its status already shows. */
-  get errorOffline(): boolean { return this.#error?.offline ?? false; }
+  get errorSeverity(): 'minor' | 'major' { return this.errorOffline ? 'minor' : this.#error?.severity ?? 'major'; }
+  /** Hidden while the offline state or a saved copy shows; a machine that never answered, with no copy found, shows its toast. */
+  get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
   set error(value: string | null) {
     this.#error = value === null ? null : { message: value, severity: 'major', offline: false };
     this.errorThreadId = null;
@@ -122,11 +119,12 @@ export class Store {
   /**
    * Only explicitly minor action failures expire; unknown failures remain
    * visible. A call that failed because its machine is gone says only what the
-   * machine's offline state already shows, so it is minor too.
+   * machine's offline state already shows, so it is minor too, and so is a
+   * machine out of reach whose saved copy shows and says so (`errorOffline`).
    */
   reportError(error: unknown, severity: 'minor' | 'major' = 'major'): void {
     const offline = wasClosed(error) || (wasDropped(error) && this.connection !== 'ready');
-    this.#error = { message: this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline };
+    this.#error = { message: this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) };
     this.errorThreadId = null;
   }
 
@@ -277,11 +275,14 @@ export class Store {
   set machineStates(value) { this.#ctx.connection.machineStates = value; }
   get booted() { return this.#ctx.connection.booted; }
   get startupListPainted() { return this.#ctx.connection.startup.painted; }
+  /** What shows of this machine is the copy kept on this device, under its cached identity, with no hello yet: read-only. */
+  get offlineCopy() { return this.#ctx.connection.startup.identity !== null && this.#ctx.connection.connection !== 'ready'; }
+  /** A page read from the copy, still shown after the hello until the machine's page replaces it: read-only too. */
+  fromCopy(threadId: string): boolean { return this.#ctx.connection.startup.copied.has(threadId); }
+  get offlineCopyNotice() { return this.offlineCopy && this.#ctx.connection.startup.overdue; } // Shown past `COPY_NOTICE_MS`: the notice says so.
   get startupProjectIdentity() { return this.#ctx.connection.startup.projectIdentity; }
   get startupHistory() { return this.#ctx.connection.startup.history; }
-  rememberStartupHistory(projects: readonly string[], rows: ThreadSummary[]): void {
-    this.#ctx.connection.startup.rememberHistory(projects, rows);
-  }
+  rememberStartupHistory(projects: readonly string[], rows: ThreadSummary[]): void { this.#ctx.connection.startup.rememberHistory(projects, rows); }
   rememberStartupList(): void { this.#ctx.connection.startup.changed(); }
   purgeLocalSnapshots(keep?: ReadonlySet<string>): Promise<void> { return this.#ctx.connection.startup.purgeLocal(keep); }
   set booted(value) { this.#ctx.connection.booted = value; }
@@ -297,6 +298,7 @@ export class Store {
     return this.#ctx.connection.startup.preview(endpoint);
   }
   boot(...args: Parameters<Connection['boot']>) { return this.#ctx.connection.boot(...args); }
+  keepShellCopy(...args: Parameters<Connection['keepShellCopy']>) { return this.#ctx.connection.keepShellCopy(...args); }
   connect(...args: Parameters<Connection['connect']>) { return this.#ctx.connection.connect(...args); }
   connectTo(...args: Parameters<Connection['connectTo']>) { return this.#ctx.connection.connectTo(...args); }
   switchEnvironment(...args: Parameters<Connection['switchEnvironment']>) { return this.#ctx.connection.switchEnvironment(...args); }

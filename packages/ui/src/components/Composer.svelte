@@ -139,14 +139,12 @@
       untrack(() => void store.probeModelEffort(id, accountId, model));
     }
   });
-  /**
-   * A thread whose machine dropped still takes prompts: they wait in its queue on the device and go out
-   * once the machine is back. The core starts a draft's conversation from its queue; an
-   * incognito draft is never kept on the device, so it waits for the machine.
-   */
+  // A thread whose machine dropped still takes prompts: they wait in its queue on the device and go out once the machine
+  // is back. The core starts a draft's conversation from its queue; an incognito draft is never kept, so it waits for it.
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
-  let away = $derived(offline && !!thread && machineAway(store));
-  let connecting = $derived(offline && !!thread && store.startupListPainted && !away);
+  let away = $derived(offline && !!thread && (machineAway(store) || store.offlineCopyNotice));
+  let copy = $derived(offline && store.offlineCopy || !!thread && store.fromCopy(thread.id)); // A saved copy shows, possibly stale, until the machine's page replaces it: nothing sends, not even queued.
+  let connecting = $derived(offline && store.startupListPainted && (thread ? !away : copy && !store.offlineCopyNotice));
   let machineLabel = $derived.by(() => { const found = workspace.machines.find((machine) => machine.store === store); return found ? machineName(found) : strings.machines.local; });
   /**
    * A question waiting for a written answer makes the box its free field: Send
@@ -168,7 +166,7 @@
       imageWarning === null &&
       !attachments.some(unresolvedAssetId) &&
       (reply !== null || choice !== null) &&
-      (store.connection === 'ready' || (offline && !reply)) &&
+      !copy && (store.connection === 'ready' || (offline && !reply)) &&
       !picking && !dictating && !loadingThread &&
       // A prompt on its way holds back an edit, an answer and a draft's second prompt; on a thread the next one queues.
       !(composer?.sending && (composer.editing || reply !== null || !thread))
@@ -211,7 +209,7 @@
 
   // What Send does to the question at the top of the box (composerPlaceholder's `answer`) or to a waiting permission.
   let answer = $derived(reply ? (reply.options.length ? 'options' as const : 'text' as const) : docked && docked.threadId === thread?.id && !docked.async && store.busy ? 'after' as const : null);
-  let placeholder = $derived(connecting ? strings.machines.adding : composerPlaceholder({ replying: !!thread && store.busy, answer, permission: !reply ? permission : null, bot, offline, away, accountGone, onThread: !!thread, machine: machineLabel, provider: provider?.name ?? null }));
+  let placeholder = $derived(connecting ? strings.machines.adding : composerPlaceholder({ replying: !!thread && store.busy, answer, permission: !reply ? permission : null, bot, offline, away, copy, accountGone, onThread: !!thread, machine: machineLabel, provider: provider?.name ?? null }));
 
   // -- the slash menu -----------------------------------------------------------
   // `/` on an empty box, then the word being typed: nothing else opens it, and a
@@ -763,7 +761,7 @@
   }
 }}>
   <ComposerStrip />
-  {#if away && !stopped}<ThreadOfflineNotice {store} machine={machineLabel} />{/if}
+  {#if away && (!stopped || copy)}<ThreadOfflineNotice {store} machine={machineLabel} {copy} />{/if}
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
