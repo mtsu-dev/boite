@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import { startupSeconds, waitForCoreEndpoint } from './desktop-smoke-endpoint.ts';
 import { startupEvidence } from './desktop-smoke-evidence.ts';
+import { runTerminalStep } from './desktop-smoke-terminal.ts';
 
 const executable = resolve(process.argv[2] ?? '');
 if (!process.argv[2] || !existsSync(executable)) throw new Error('Expected an installed shell executable');
@@ -100,23 +101,7 @@ try {
       throw new Error('The installed desktop stopped a small child under its default memory limits');
     }
   }
-  let terminalOutput = '';
-  const terminalId = `terminal:${thread.id}`;
-  const unwatch = client.on('terminal.output', event => { if (event.id === terminalId) terminalOutput += event.data; });
-  try {
-    const terminal = await client.call('terminals.open', { threadId: thread.id, cols: 160, rows: 30 });
-    if (terminal.cwd !== projectDirectory) throw new Error('The installed terminal opened in the wrong directory');
-    const exited = client.next('terminal.exited', event => event.id === terminal.id, 15_000);
-    await client.call('terminals.write', { id: terminal.id, data: process.platform === 'win32'
-      ? 'echo boite-terminal-ok & cd & exit\r' : "printf 'boite-terminal-ok\\n'; pwd; exit\n" });
-    await exited;
-    if (!terminalOutput.includes('boite-terminal-ok') || !terminalOutput.includes(projectDirectory)) {
-      throw new Error(`The installed terminal did not execute in the project: ${terminalOutput}`);
-    }
-  } finally {
-    unwatch();
-    await client.call('terminals.close', { id: terminalId });
-  }
+  await runTerminalStep(client, thread.id, projectDirectory, join(data, 'logs'));
   if (resident) {
     const shellPath = await readlink(`/proc/${child.pid}/exe`);
     if (!shellPath.includes('/.mount_')) throw new Error(`The AppImage shell did not start from a mount: ${shellPath}`);
