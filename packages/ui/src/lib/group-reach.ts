@@ -24,6 +24,8 @@ export function offlineProbeDelay(offlineFor: number): number {
 export interface Wanted {
   core: GroupCore;
   via: Machine;
+  /** The group it was read in: `via` may leave it while the pass awaits. */
+  groupId: string;
   /** Its own addresses this client may send a key to. */
   addresses: string[];
   /** Relay routes through hand-paired members that list it, tried all at once. */

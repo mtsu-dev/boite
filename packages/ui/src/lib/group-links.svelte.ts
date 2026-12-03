@@ -116,17 +116,16 @@ export class GroupLinks {
       // One reached through a member and saved before entries kept their group is of the group its carrier answers for.
       const voices = answers.filter((answer, at): answer is Group => answer != null
         && (entry.groupId === undefined && through !== null ? withoutTrailingSlashes(anchors[at]!.url) === through.member : answer.id === entry.groupId));
-      // With nobody of the group answering, a mark this device already holds for that member at that admission still holds the key back.
-      if (voices.length === 0) return !isMemberDropped(entry.groupId, entry.coreId, entry.epoch ?? 0);
       // A machine reached through a member stands while the group lists it: the member, not the address, is what the key went through.
       const relayed = through !== null;
+      // With nobody of the group answering, a mark this device already holds for that member at that admission still holds the key back.
       // Through a member, the admission the key was for must not be marked at an address of its own: the member may dial that one.
       // A key saved with no admission may be for any: every mark holds it back.
-      const stands = voices.every((voice) => {
+      const stands = voices.length === 0 ? !this.#memberMarked(entry.groupId, entry.coreId, entry.epoch ?? 0) : voices.every((voice) => {
         const core = voice.cores.find((listed) => listed.coreId === entry.coreId);
         return core !== undefined && (relayed
           ? core.addresses.every((address) => this.#open(address, entry.epoch ?? 0))
-            && (!isMemberDropped(voice.id, core.coreId, entry.epoch ?? 0) || this.#outlived(memberDroppedAt(voice.id, core.coreId)))
+            && !this.#memberMarked(voice.id, core.coreId, entry.epoch ?? 0)
           : usableAddresses(core.addresses, this.#secure()).includes(entry.url));
       });
       // Forgotten only while it is still the group's entry: the owner may have paired that machine by hand meanwhile.
@@ -381,7 +380,7 @@ export class GroupLinks {
           delete this.states[core.coreId];
           continue;
         }
-        wanted.set(core.coreId, { core, via, addresses, relays });
+        wanted.set(core.coreId, { core, via, groupId: group.id, addresses, relays });
       }
     }
 
@@ -407,7 +406,7 @@ export class GroupLinks {
         this.#failures.delete(coreId);
         if (gainsRoute(before, routes)) this.#wakeOffline(coreId, 'follow');
       }
-      this.#routes.set(coreId, { key: routes, groupId: want.via.store.group!.id, urls: [...addresses, ...relays] });
+      this.#routes.set(coreId, { key: routes, groupId: want.groupId, urls: [...addresses, ...relays] });
       // Back in sight before its turn: the wake put to sleep while nobody spoke for it is set again, from the same attempt.
       const at = this.#attempts.get(coreId), since = this.#unreached.get(coreId);
       if (at !== undefined && (since !== undefined || this.#directMiss.has(coreId)) && !this.#wakes.has(coreId) && !this.#running.has(coreId) && !this.#due(coreId)) this.#wake(coreId, at, since ?? at);
@@ -570,10 +569,15 @@ export class GroupLinks {
     return [...new Set([...listed.addresses, ...routes])].some((address) => !this.#open(address, epoch));
   }
 
-  /** Whether this machine lists the member at an admission dropped at one of its addresses: a carrier that has not caught up. */
+  /** Whether this machine lists the member at an admission dropped at one of its addresses, or for the member itself: a carrier that has not caught up. */
   #stale(machine: Machine, coreId: string): boolean {
-    const listed = machine.store.group?.cores.find((core) => core.coreId === coreId);
-    return listed !== undefined && this.#marked(listed);
+    const group = machine.store.group, listed = group?.cores.find((core) => core.coreId === coreId);
+    return listed !== undefined && (this.#marked(listed) || this.#memberMarked(group!.id, coreId, listed.epoch));
+  }
+
+  /** Whether the group dropped this admission of the member, in a mark that has not stood its hold. */
+  #memberMarked(groupId: string | undefined, coreId: string | undefined, epoch: number): boolean {
+    return isMemberDropped(groupId, coreId, epoch) && !this.#outlived(memberDroppedAt(groupId!, coreId!));
   }
 
   /**

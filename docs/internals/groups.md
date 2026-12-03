@@ -684,7 +684,10 @@ where it is. A link the owner refuses falls back on the stored core only when
 that is the core the start read, or a key no vetting holds back. A key saved
 without its group, reached through a member, is vetted against the roster of
 that member, and a mark of the member itself at that admission holds it back too,
-even when no roster answers.
+even when no roster answers; a key held back that way is let go, so a link naming
+its address does not read it again. A member whose roster lists an admission
+marked for the machine carries nothing: the race does not dial it, and a direct
+address or a member that caught up gets the machine.
 A window counts itself under the key its boot attached, though another window
 stores another at that address during the hello, and a pairing made by hand at
 start counts the machine as paired by hand.

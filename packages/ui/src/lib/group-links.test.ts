@@ -1417,7 +1417,10 @@ describe('group links', () => {
     localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [`member grp ${pc}`]: { at: Date.now(), epoch: 1 } }));
     const { workspace: ws } = workspace([machine('http://10.0.0.1:1', {})]);
     const links = new GroupLinks(ws, { secure: () => false, ask: async () => undefined });
+    localStorage.setItem(ENVIRONMENTS_STORAGE_KEY, JSON.stringify([old]));
     expect(await links.vet([old], [{ url: 'http://10.0.0.1:1', token: 'a-key' }])).toEqual([]);
+    // Refused, it is let go: a link naming that address does not read it again.
+    expect(readEnvironments().filter((env) => env.url === old.url)).toEqual([]);
   });
 
   it('at start, holds back a key reached through a member for an admission another window marked for that member', async () => {
@@ -1741,6 +1744,32 @@ describe('a member whose own addresses are slow to answer', () => {
     const { workspace: ws, removed } = workspace([a, c, carried]);
     await new GroupLinks(ws, { reach: async () => null, secure: () => false }).reconcile();
     await settle();
+    expect(removed).toEqual([through]);
+  });
+
+  it('dials no member whose roster lists an admission already marked for that member', () => race(async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ 'member grp b': { at: Date.now(), epoch: 1 } }));
+    // a has not caught up and lists the admission the group dropped; c lists the one let in since.
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core('b', [DIRECT], 1)]) });
+    const c = machine('http://10.0.0.7:1', { group: group('c', [members[0]!, core('b', [DIRECT], 2), core('c', ['http://10.0.0.7:1'])]) });
+    const { reach } = racing({ direct: [null, null], relay: [null, null] });
+    await new GroupLinks(workspace([a, c]).workspace, { reach, secure: () => false, now: () => Date.now() }).reconcile();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(reach.mock.calls.flatMap(([addresses]) => addresses).filter((url) => url.includes('/group/relay/'))).toEqual(['http://10.0.0.7:1/group/relay/b']);
+  }));
+
+  it('carries on when the member whose roster it reads leaves the group while a key it carried is let go', async () => {
+    localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify({ [DIRECT]: { at: Date.now(), epoch: 1 } }));
+    const pc = 'f'.repeat(64), through = groupRelayUrl('http://10.0.0.1:1', pc);
+    const a = machine('http://10.0.0.1:1', { group: group('a', [members[0]!, core(pc, [DIRECT], 1)]) });
+    const carried = machine(through, { group: group(pc, members) }, { coreId: pc });
+    const { stub, workspace: ws, removed } = workspace([a, carried]);
+    stub.remove.mockImplementation(async (id: string) => {
+      removed.push(id);
+      stub.machines = stub.machines.filter((entry) => entry.id !== id);
+      storeOf(a).group = null;
+    });
+    await expect(new GroupLinks(ws, { reach: async () => null, secure: () => false }).reconcile()).resolves.toBeUndefined();
     expect(removed).toEqual([through]);
   });
 
