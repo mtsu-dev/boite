@@ -37,13 +37,29 @@ test('an installed phone opens offline on its header and recovery screen', async
   // The worker installs and takes this page over; no second online load fills its cache.
   await browser.waitFor('navigator.serviceWorker.controller !== null', 30_000);
   await browser.waitFor(`${cachedConversations}.then(count => count === 2)`, 30_000);
+  // The machine's list, empty here, is saved before it goes: the next launch draws that copy, with nothing to open.
+  await browser.waitFor(`new Promise(resolve => {
+    const request = indexedDB.open('boite-thread-snapshots-v1');
+    request.onerror = () => resolve(false);
+    request.onsuccess = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('meta')) { db.close(); resolve(false); return; }
+      const keys = db.transaction('meta').objectStore('meta').getAllKeys();
+      keys.onerror = () => { db.close(); resolve(false); };
+      keys.onsuccess = () => { db.close(); resolve(keys.result.some(([, key]) => key.startsWith('startup-list:'))); };
+    };
+  })`, 30_000);
 
   await browser.send('Network.clearBrowserCache', {});
   await running.stop({ keepDataDir: true });
   await browser.navigate(`${running.url}/`);
 
   await browser.waitFor(`document.querySelector('.app.ready') !== null`, 30_000);
-  await browser.waitFor(`document.querySelector('[data-testid=mobile-header]') !== null && document.querySelector('[data-testid=mobile-list]') !== null`, 15_000);
+  const recovery = `document.querySelector('[data-testid=mobile-header]') !== null && document.querySelector('[data-testid=mobile-list] [data-testid=mobile-connect]') !== null`;
+  await browser.waitFor(recovery, 15_000);
+  // The saved copy, read meanwhile, has nothing to open: the way back to the machine stays.
+  await Bun.sleep(3_500);
+  expect(await browser.evaluate<boolean>(recovery)).toBe(true);
   expect(await browser.evaluate<boolean>(`document.querySelector('[data-testid=mobile-navigation-failed]') === null`)).toBe(true);
   expect(await browser.evaluate(cachedConversations)).toBe(2);
 }, TIMEOUT);

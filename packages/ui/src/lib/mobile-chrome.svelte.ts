@@ -53,8 +53,10 @@ export function startupFrame(
     booted: store.booted, painted: store.startupListPainted, navigated: store.userNavigation > 0
   }), showList);
   const navigationReady = $derived(navigation.current !== undefined || navigation.failed);
+  // A saved copy with a conversation to read stands in for the way back; an empty one leaves it on screen.
+  const readable = $derived(store.offlineCopy && (store.threads.length > 0 || store.startupHistory.length > 0));
   const recovery = $derived(!inShell && (store.pairingRequired || (!store.core && store.connection !== 'ready'
-    && (!store.startupListPainted || (machineAway(store) && !store.offlineCopy)))) && !workspace.machines.some(machine => machine.store.connection === 'ready'));
+    && (!store.startupListPainted || (machineAway(store) && !readable)))) && !workspace.machines.some(machine => machine.store.connection === 'ready'));
   // A fresh phone draws its pairing controls before it fetches mobile navigation.
   const earlyPairing = $derived(narrow() && recovery && store.pairingRequired && store.page === 'chat' && !navigation.current);
   const wideRecovery = $derived(!narrow() && recovery && store.pairingRequired && store.page !== 'settings');
