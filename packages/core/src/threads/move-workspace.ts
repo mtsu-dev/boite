@@ -8,8 +8,8 @@ import { messageOf, refused } from '../errors.ts';
 import { integer, object, oneOf, text } from '../agents/validation.ts';
 import type { PlacedWorktree } from '../worktree.ts';
 import {
-  absentIntents, applyArgs, changedNames, copyCreated, intentPatch, patchRows, patchState, rawMismatch, RAW_CREATE, writtenState,
-  type ImportedPatch, type PatchApply,
+  absentIntents, applyArgs, changedNames, copyCreated, intentPatch, patchRows, rawMismatch, RAW_CREATE, readPatchState, writtenState,
+  type ImportedPatch, type MoveFileState, type PatchApply,
 } from './move-workspace-state.ts';
 
 // Keep the total below the group receiver's per-minute request allowance
@@ -229,7 +229,7 @@ export async function placeMoveWorkspace(
     recordPatch: (patch: ImportedPatch) => void;
     assertActive: () => void;
   },
-): Promise<{ placed: PlacedWorktree; cwd: string }> {
+): Promise<{ placed: PlacedWorktree; cwd: string; files: ReadonlyMap<string, MoveFileState> }> {
   const { reserve, recordPatch, assertActive } = preparation;
   return scratch(core, async (directory, retain) => {
     const git = gitFor(core, threadId, project.path);
@@ -269,11 +269,16 @@ export async function placeMoveWorkspace(
     }, workspace.head);
     const checkout = gitFor(core, threadId, placed.path);
     const patchGit = (args: string[]) => core.worktrees.git(threadId, placed.path, args, GIT_TIMEOUT, undefined, undefined, process.env);
+    const files = new Map<string, MoveFileState>();
     const importPatch = async (path: string, staged: PatchApply, absent: { name: string; mode: string }[] = []) => {
       assertActive();
       const args = applyArgs(staged);
       const names = await changedNames(path, patchGit);
-      const before = await patchState(placed.path, names, patchGit);
+      const before = await readPatchState(placed.path, names, patchGit);
+      for (const [name, state] of before.files) {
+        const previous = files.get(name);
+        if (previous && JSON.stringify(state) !== JSON.stringify(previous)) throw refused(`An imported file changed before the next patch: ${name}`);
+      }
       await checkout([...args, '--check', '--', path]);
       // Untracked files are written in a scratch repository, checked against the blobs of the
       // patch itself, then created here: an import never replaces or removes a local file.
@@ -291,7 +296,7 @@ export async function placeMoveWorkspace(
         if (changed) throw refused(`Git on this machine would change the bytes of the untracked file ${changed}. Update Git to 2.43 or later, or remove its line-ending attributes, before trying again.`);
       }
       assertActive();
-      const patch = { path, staged, names, before };
+      const patch = { path, staged, names, before: before.digest };
       recordPatch(patch);
       let written: Map<string, string> | undefined;
       if (staged === 'raw') written = await copyCreated(tree, placed.path, names);
@@ -317,17 +322,35 @@ export async function placeMoveWorkspace(
           await checkout([add[0]!, `--work-tree=${intentTree}`, ...add.slice(1)]);
         }
       } else await checkout([...args, '--', path]);
-      const after = await patchState(placed.path, names, patchGit);
-      // A local write since the copy leaves the import without a known final state: rollback keeps it.
-      if (written && after !== writtenState(names, written)) throw refused('A file of the moved checkout changed while it was imported');
-      recordPatch({ ...patch, after });
+      const after = await readPatchState(placed.path, names, patchGit);
+      // Check the imported changes before trusting the snapshot. A concurrent edit leaves
+      // an unknown final state, which the rollback will keep unless still identical to before.
+      if (written) {
+        if (after.digest !== writtenState(names, written)) throw refused('A file of the moved checkout changed while it was imported');
+      } else if (staged === 'intent') {
+        for (const [name, [worktree, , intent]] of after.files) {
+          if (!intent || worktree !== before.files.get(name)?.[0]) throw refused(`An intent-to-add file changed while it was imported: ${name}`);
+        }
+      } else {
+        await checkout([...args, '--reverse', '--check', '--', path]);
+        if (!staged) {
+          for (const [name, [, index, intent]] of after.files) {
+            const previous = before.files.get(name)!;
+            if (intent !== previous[2] || JSON.stringify(index) !== JSON.stringify(previous[1])) throw refused(`The index changed while importing ${name}`);
+          }
+        }
+      }
+      recordPatch({ ...patch, after: after.digest });
+      for (const [name, state] of after.files) files.set(name, state);
     };
     if (workspace.sizes[1]) {
       await checkout(['update-index', '--refresh']);
       await importPatch(paths[1]!, true);
     }
     if (workspace.sizes[2]) {
-      const indexed = new Set((await checkout(['ls-files', '-z'])).split('\0'));
+      const index = await patchGit(['ls-files', '-z']);
+      if (index.code !== 0) throw refused(`Cannot read move checkout index: ${index.stderr.trim()}`);
+      const indexed = new Set(index.stdout.split('\0'));
       const split = absentIntents(await readFile(paths[2]!), await patchRows(paths[2]!, patchGit), indexed);
       const files = join(directory, 'unstaged.files.patch');
       await writeFile(files, split.files);
@@ -344,6 +367,6 @@ export async function placeMoveWorkspace(
     const within = relative(await realpath(placed.path), cwd);
     if (isAbsolute(within) || within === '..' || within.startsWith(`..${sep}`) || !(await stat(cwd)).isDirectory()) throw refused('The original working directory is outside the moved checkout');
     assertActive();
-    return { placed, cwd };
+    return { placed, cwd, files };
   });
 }

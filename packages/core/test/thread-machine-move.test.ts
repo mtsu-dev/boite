@@ -71,8 +71,15 @@ test('a group thread carries its commits, staged and unstaged files, and recent 
   writeFileSync(join(thread.cwd, '.gitattributes'), '*.crlf text eol=crlf\n*.auto text=auto\n*.shout filter=shout\n');
   git(here, 'config', 'filter.shout.clean', 'tr a-z A-Z');
   git(thread.cwd, 'add', '.gitattributes');
+  writeFileSync(join(thread.cwd, ' leading.txt'), '');
+  writeFileSync(join(thread.cwd, 'appendix'), 'Old appendix.\n');
+  git(thread.cwd, 'add', '--', ' leading.txt', 'appendix');
   git(thread.cwd, 'commit', '-qam', 'Local guide work');
   const head = git(thread.cwd, 'rev-parse', 'HEAD').trim();
+  rmSync(join(thread.cwd, ' leading.txt'));
+  git(thread.cwd, 'rm', 'appendix');
+  mkdirSync(join(thread.cwd, 'appendix'));
+  writeFileSync(join(thread.cwd, 'appendix', 'draft.txt'), 'New appendix.\n');
   writeFileSync(join(thread.cwd, 'guide.txt'), 'staged\n');
   git(thread.cwd, 'add', 'guide.txt');
   writeFileSync(join(thread.cwd, 'guide.txt'), 'unstaged\n');
@@ -88,6 +95,8 @@ test('a group thread carries its commits, staged and unstaged files, and recent 
   git(thread.cwd, 'add', '--intent-to-add', 'planned.txt', 'empty-plan.txt', 'dropped.txt');
   rmSync(join(thread.cwd, 'dropped.txt'));
   const exact = (cwd: string) => {
+    expect(git(cwd, 'diff', '--name-only', '-z', '--', ' leading.txt')).toBe(' leading.txt\0');
+    expect(readFileSync(join(cwd, 'appendix', 'draft.txt'), 'utf8')).toBe('New appendix.\n');
     expect(git(cwd, 'status', '--short', '--no-renames', '--', 'planned.txt', 'empty-plan.txt', 'dropped.txt')).toBe(' D dropped.txt\n A empty-plan.txt\n A planned.txt\n');
     expect(existsSync(join(cwd, 'dropped.txt'))).toBe(false);
     expect(readFileSync(join(cwd, 'planned.txt'), 'utf8')).toBe('Planned work.\n');
@@ -334,6 +343,45 @@ test.each(['missing directory', 'changed branch', 'changed commit', 'changed ind
   },
 );
 
+test.each(['during', 'between patches in', 'after'] as const)('a checkout reset %s its import cannot activate', async when => {
+  const { source, destination, owner, thread, move, target } = await repositories();
+  writeFileSync(join(thread.cwd, 'guide.txt'), 'Imported guide.\n');
+  git(thread.cwd, 'add', 'guide.txt');
+  if (when === 'between patches in') writeFileSync(join(thread.cwd, 'guide.txt'), 'Unstaged notes.\n');
+  writeFileSync(join(thread.cwd, 'new-guide.txt'), 'Imported notes.\n');
+  let reset = false;
+  if (when !== 'after') {
+    const ledger = new DraftReservationLedger(destination.core);
+    const run = destination.core.worktrees.git.bind(destination.core.worktrees);
+    destination.core.worktrees.git = (...args) => {
+      const prepared = ledger.list()[0];
+      const patch = prepared?.imported?.patches.at(-1);
+      if (!reset && args[1] === prepared?.path && patch?.staged === true
+        && (when === 'during' ? args[2].includes('--stage') : patch.after && args[2].includes('ls-files'))) {
+        if (when === 'during') git(prepared.path, 'reset', '--hard', 'HEAD');
+        else git(prepared.path, 'reset', '--quiet', 'HEAD', '--', 'guide.txt');
+        reset = true;
+      }
+      return run(...args);
+    };
+  } else {
+    const creation = destination.core.threads.creation;
+    const create = creation.create.bind(creation);
+    creation.create = (...args) => {
+      const checkout = create(...args);
+      git(checkout.cwd, 'reset', '--hard', 'HEAD');
+      rmSync(join(checkout.cwd, 'new-guide.txt'));
+      reset = true;
+      return checkout;
+    };
+  }
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+  expect(reset).toBe(true);
+  expect(destination.core.journal.listThreads(target.id)).toHaveLength(0);
+  const turn = await owner.call('turns.start', { threadId: thread.id, prompt: 'Continue on the source.' });
+  await waitFor(() => source.core.journal.getTurn(turn.id)?.status === 'done');
+});
+
 test('a restarted source replaces a prepared copy with its current checkout', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'boite-move-restart-'));
   directories.push(dataDir);
@@ -459,6 +507,36 @@ test.each(['write', 'stage'] as const)('a destination %s of a just-imported untr
   if (change === 'stage') expect(git(dirname(written), 'status', '--short', '--', 'new-guide.txt')).toBe('A  new-guide.txt\n');
 });
 
+test('discard preserves a file staged after the first rollback index read', async () => {
+  const { source, destination, owner, remoteOwner, thread, move } = await repositories();
+  writeFileSync(join(thread.cwd, 'new-guide.txt'), 'Imported notes.\n');
+  const ledger = new DraftReservationLedger(destination.core);
+  const send = source.core.coordination.request.bind(source.core.coordination);
+  const run = destination.core.worktrees.git.bind(destination.core.worktrees);
+  let prepared = '';
+  let staged = false;
+  source.core.coordination.request = async (peer, operation, payload) => {
+    if (operation === 'thread.move' && (payload as { phase: string }).phase === 'activate') {
+      prepared = ledger.list()[0]!.path;
+      await remoteOwner.call('settings.set', { groupThreads: false });
+    }
+    return send(peer, operation, payload);
+  };
+  destination.core.worktrees.git = async (...args) => {
+    const result = await run(...args);
+    const command = args[2];
+    if (prepared && !staged && command[0] === '-C' && command.includes('--stage')) {
+      git(command[1]!, 'add', 'new-guide.txt');
+      staged = true;
+    }
+    return result;
+  };
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
+  await waitFor(() => staged && existsSync(prepared), DRAFT_CLEANUP_TIMEOUT_MS);
+  expect(readFileSync(join(prepared, 'new-guide.txt'), 'utf8')).toBe('Imported notes.\n');
+  expect(git(prepared, 'status', '--short', '--', 'new-guide.txt')).toBe('A  new-guide.txt\n');
+});
+
 test('move recovery still reads a checkout state recorded before intent-to-add flags', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'boite-move-state-'));
   directories.push(cwd);
@@ -486,7 +564,7 @@ test('interrupted rollback never reverses the same import twice', async () => {
   let rollback = 0;
   let interrupted = false;
   destination.core.worktrees.git = (...args) => {
-    if (args[2].includes('--reverse')) rollback++;
+    if (args[2].includes('--reverse') && !args[2].includes('--check')) rollback++;
     return run(...args);
   };
   destination.core.journal.setSetting = (key, value) => {

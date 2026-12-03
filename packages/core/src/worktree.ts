@@ -2,7 +2,7 @@ import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync,
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BRANCH_NAME_MAX, type Project, type ThreadId, type WorktreeStorage } from '@boite/contracts';
 import { CheckoutReservations, keyOf } from './checkouts.ts';
-import { removeCleanCheckout, restoreInterruptedCheckout, withVacantCheckout } from './checkout-removal.ts';
+import { removeCleanCheckout, restoreInterruptedCheckout, withVacantCheckout, type CheckoutPreparation } from './checkout-removal.ts';
 import type { Core } from './core.ts';
 import { folderGone, messageOf, refused } from './errors.ts';
 import { newId } from './ids.ts';
@@ -401,7 +401,7 @@ export class Worktrees {
    * the path, so the user can finish the job himself.
    */
   async remove(threadId: ThreadId, project: Project, placed: PlacedWorktree, timeoutMs?: number, retiringThreadId?: ThreadId,
-    undoPreparation?: (cwd: string, git: (args: string[]) => ReturnType<Worktrees['git']>) => Promise<void>): Promise<boolean> {
+    undoPreparation?: CheckoutPreparation['undo']): Promise<boolean> {
     const deadline = timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
     const remaining = () => {
       if (deadline === undefined) return undefined;

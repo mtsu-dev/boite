@@ -276,10 +276,10 @@ export async function publishInterruptedCheckoutRecoveries(core: Core, registere
   }
 }
 
-interface CheckoutPreparation {
+export interface CheckoutPreparation {
   branch: string;
   head: string;
-  undo(cwd: string, git: CheckoutGit): Promise<void>;
+  undo(cwd: string, git: CheckoutGit, capture: (names: string[]) => Promise<string>): Promise<void>;
 }
 
 /** Reclaims a clean directory only by rmdir, then asks Git to remove its obsolete registration. */
@@ -312,7 +312,11 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
       if (branch.code !== 0 || current.code !== 0 || branch.stdout.trim() !== preparation.branch || current.stdout.trim() !== preparation.head) {
         return failure('the checkout changed branch or commit before import cleanup');
       }
-      await preparation.undo(staged, local);
+      await preparation.undo(staged, local, async names => {
+        const obstruction = await setAside(staged, saved, names);
+        if (obstruction !== null) throw refused(obstruction, { path });
+        return saved;
+      });
     }
     const status = await git(statusArgs(staged));
     if (status.code !== 0) return status;

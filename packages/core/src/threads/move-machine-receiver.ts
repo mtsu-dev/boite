@@ -14,7 +14,7 @@ import {
   checkMoveCandidates, checkMoveGit, checkMoveIdentity, inspectMoveProject, knownMoveCommit, matchesMoveProject, MAX_WORKSPACE_BYTES,
   MOVE_CHUNK_BYTES, placeMoveWorkspace, type MoveGit, type MoveProjectIdentity,
 } from './move-workspace.ts';
-import { patchState } from './move-workspace-state.ts';
+import { readPatchState, type MoveFileState } from './move-workspace-state.ts';
 import { MOVE_NOTE_PREFIX } from './records.ts';
 import { checkStoredSpeed } from './selection.ts';
 
@@ -44,7 +44,7 @@ interface Prepared {
   project: Project;
   thread: ThreadSummary;
   directory: BigIntStats;
-  files?: { names: string[]; state: string };
+  files?: ReadonlyMap<string, MoveFileState>;
   offer: MoveOffer;
   machine: string;
 }
@@ -196,12 +196,7 @@ export class ThreadMoveReceiver {
         { id, branch: moved?.placed.branch ?? null }, false,
       );
       const directory = statSync(thread.cwd, { bigint: true });
-      const names = [...new Set(ownership?.imported?.patches.flatMap(patch => patch.names))].sort();
-      const files = ownership && names.length ? {
-        names, state: await patchState(ownership.path, names, this.#checkoutGit(thread.id, ownership.path)),
-      } : undefined;
-      active();
-      incoming.prepared = { project, ownership, thread: { ...thread, titleSource: 'user', sessionGeneration: 1 }, directory, files, offer, machine: peer.name };
+      incoming.prepared = { project, ownership, thread: { ...thread, titleSource: 'user', sessionGeneration: 1 }, directory, files: moved?.files, offer, machine: peer.name };
       incoming.changedAt = Date.now();
       return { thread: this.#link(incoming.prepared) };
     } catch (error) {
@@ -245,14 +240,14 @@ export class ThreadMoveReceiver {
     const [branch, checkout, state] = await Promise.all([
       git(['symbolic-ref', '-q', 'HEAD']),
       git(['rev-parse', '--show-toplevel', 'HEAD^{commit}']),
-      files ? patchState(ownership.path, files.names, this.#checkoutGit(thread.id, ownership.path)) : undefined,
+      files?.size ? readPatchState(ownership.path, [...files.keys()], this.#checkoutGit(thread.id, ownership.path)) : undefined,
     ]);
     const output = checkout.stdout.trimEnd().replace(/\r\n/g, '\n');
     const end = output.lastIndexOf('\n');
     return branch.code === 0 && checkout.code === 0
       && branch.stdout.trim() === `refs/heads/${thread.branch}`
       && output.slice(end + 1) === offer.workspace.head
-      && state === files?.state
+      && (!state || [...state.files].every(([name, entry]) => JSON.stringify(entry) === JSON.stringify(files?.get(name))))
       && realpathSync(output.slice(0, end)) === realpathSync(ownership.path);
   }
 

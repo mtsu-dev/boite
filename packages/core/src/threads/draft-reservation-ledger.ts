@@ -1,5 +1,6 @@
 import type { Project, ThreadId } from '@boite/contracts';
-import { rm } from 'node:fs/promises';
+import { rm, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { CheckoutGit } from '../checkout-recovery.ts';
 import type { Core } from '../core.ts';
 import { removeDir } from '../fs-retry.ts';
@@ -67,7 +68,7 @@ export class DraftReservationLedger {
     try {
       const removed = ownership.kind === 'worktree' && ownership.branch
         ? await this.core.worktrees.remove(ownership.threadId, ownership.project, { path: ownership.path, branch: ownership.branch, base: ownership.base },
-          DRAFT_CLEANUP_TIMEOUT_MS, undefined, ownership.imported ? (cwd, git) => this.#undoImport(ownership, cwd, git) : undefined)
+          DRAFT_CLEANUP_TIMEOUT_MS, undefined, ownership.imported ? (cwd, git, capture) => this.#undoImport(ownership, cwd, git, capture) : undefined)
         : await withVacantCheckout(this.core, ownership.project, ownership.path,
           () => removeDir(ownership.path, message => this.core.log('warn', message)));
       if (removed) this.forget(ownership.threadId);
@@ -78,7 +79,7 @@ export class DraftReservationLedger {
     }
   }
 
-  async #undoImport(ownership: DraftOwnership, cwd: string, git: CheckoutGit): Promise<void> {
+  async #undoImport(ownership: DraftOwnership, cwd: string, git: CheckoutGit, capture: (names: string[]) => Promise<string>): Promise<void> {
     const patches = ownership.imported!.patches;
     for (const { path, staged, names, before, after } of [...patches].reverse()) {
       // An import recorded by an earlier build hashed its state without intent-to-add flags.
@@ -86,9 +87,19 @@ export class DraftReservationLedger {
       const state = await patchState(cwd, names, git, legacy);
       if (state !== before) {
         if (state !== after) throw new Error(`the files changed after import: ${names.join(', ')}`);
-        const result = await git([...applyArgs(staged), '--reverse', '--', path]);
-        if (result.code !== 0 || await patchState(cwd, names, git, legacy) !== before) {
-          throw new Error(result.stderr.trim() || `could not restore the original state of ${names.join(', ')}`);
+        if (staged === 'raw') {
+          // Recheck the index and bytes after the files leave their names. Until then the
+          // checkout removal journal can put the originals back, including after a crash.
+          const saved = await capture(names);
+          if (await patchState(saved, names, git, legacy) !== after || await patchState(cwd, names, git, legacy) !== before) {
+            throw new Error(`the files changed during import cleanup: ${names.join(', ')}`);
+          }
+          for (const name of names) await unlink(join(saved, name));
+        } else {
+          const result = await git([...applyArgs(staged), '--reverse', '--', path]);
+          if (result.code !== 0 || await patchState(cwd, names, git, legacy) !== before) {
+            throw new Error(result.stderr.trim() || `could not restore the original state of ${names.join(', ')}`);
+          }
         }
       }
       patches.pop();

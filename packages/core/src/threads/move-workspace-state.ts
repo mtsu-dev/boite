@@ -197,15 +197,41 @@ async function fileState(root: string, name: string): Promise<string | null> {
  * entries are intent-to-add. `legacy` reads a hash recorded before that, which has no `v2:` prefix.
  */
 export async function patchState(checkout: string, names: string[], git: CheckoutGit, legacy = false): Promise<string> {
+  return (await readPatchState(checkout, names, git, legacy)).digest;
+}
+
+export type MoveFileState = readonly [worktree: string | null, staged: string[], intent: boolean];
+
+export async function readPatchState(checkout: string, names: string[], git: CheckoutGit, legacy = false): Promise<{
+  digest: string;
+  files: Map<string, MoveFileState>;
+}> {
   const directory = await realpath(checkout);
   // Keep the command line bounded on Windows, even for patches with many names.
   const index = await git(['ls-files', '--stage', '-z']);
   if (index.code !== 0) throw refused(`Cannot read move checkout index: ${index.stderr.trim()}`);
   const included = new Set(names);
-  const staged = index.stdout.split('\0').filter(entry => included.has(entry.slice(entry.indexOf('\t') + 1)));
-  const hash = indexHash(staged, legacy ? undefined : await intentEntries(git, staged));
-  for (const name of names) hash.update(JSON.stringify([name, await fileState(directory, name)]));
-  return `${legacy ? '' : 'v2:'}${hash.digest('hex')}`;
+  const staged: string[] = [];
+  const byName = new Map<string, string[]>();
+  for (const entry of index.stdout.split('\0')) {
+    const name = entry.slice(entry.indexOf('\t') + 1);
+    if (!included.has(name)) continue;
+    staged.push(entry);
+    const existing = byName.get(name);
+    if (existing) existing.push(entry);
+    else byName.set(name, [entry]);
+  }
+  const intent = legacy ? undefined : await intentEntries(git, staged);
+  const intents = new Set(intent);
+  const hash = indexHash(staged, intent);
+  const files = new Map<string, MoveFileState>();
+  for (const name of names) {
+    const state = await fileState(directory, name);
+    hash.update(JSON.stringify([name, state]));
+    // A patch names files. A later patch may create a child in place of a deleted file.
+    files.set(name, [state === 'directory' ? null : state, byName.get(name) ?? [], intents.has(name)]);
+  }
+  return { digest: `${legacy ? '' : 'v2:'}${hash.digest('hex')}`, files };
 }
 
 /** Expected state for newly copied untracked files with no entries in the index. */
