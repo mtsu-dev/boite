@@ -2,7 +2,7 @@ import { expect, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { test } from '../../test/fake-client';
 import { AgentsView, openAgent } from '../../lib/agents.svelte';
-import { mochiLayout } from '../../lib/mochi-layout.svelte';
+import { mochiPanel } from '../../lib/mochi-panel.svelte';
 import AgentDesk from './AgentDesk.svelte';
 import BotWorkList from './BotWorkList.svelte';
 import { readFileSync } from 'node:fs';
@@ -19,9 +19,8 @@ const titles = (section: 'handling' | 'done') => {
 };
 const card = (title: string) => [...document.querySelectorAll<HTMLElement>('[data-testid=desk-card]')].find(node => node.querySelector('.desk-card-title')?.textContent === title);
 
-test('Nova\'s desk is one column: who it is, its routines and its notes, its live step only away from its conversation, and no spend', async ({ ready }) => {
+test("Nova's panel has three tabs: Activity says what it does now and its day, Info who it is, its routines and its notes", async ({ ready }) => {
   let desk: ReturnType<typeof mount> | null = null;
-  mochiLayout.set(false);
   try {
     const { store } = await ready({ delayMs: 0, agentsDemo: true });
     const view = AgentsView.of(store);
@@ -29,38 +28,38 @@ test('Nova\'s desk is one column: who it is, its routines and its notes, its liv
     const nova = view.snapshot!.profiles.find(p => p.name === 'Nova')!;
     store.showAgents();
     await openAgent(store, nova.id);
+    mochiPanel.tab = 'activity';
     desk = mount(AgentDesk, { target: document.body, props: { store } });
-    await vi.waitFor(() => expect(document.querySelector('[data-testid=desk-ident]')).not.toBeNull());
-    flushSync();
-
-    // What it is for, its model, its machine and since when; its face and name are the column's, not repeated here; no tabs and no day's spend.
-    const ident = document.querySelector('[data-testid=desk-ident]')!;
-    expect(ident.textContent).not.toContain('Nova');
-    expect(ident.querySelector('.agent-avatar')).toBeNull();
-    expect(document.querySelector('[data-testid=desk-domain]')?.textContent).toBe(nova.domain);
-    expect(document.querySelector('[data-testid=desk-model]')?.textContent?.trim()).not.toBe('');
-    expect(document.querySelector('[data-testid=desk-since]')?.textContent).toMatch(/^Since /);
-    expect(document.querySelector('[role=tablist]')).toBeNull();
-    expect(document.querySelector('[data-testid=desk-today]')).toBeNull();
-    expect(document.body.textContent).not.toContain('$');
-    // Without Mochi layout, the sidebar lists all mochis so the desk carries this mochi's threads while keeping Now out beside the chat.
-    expect(document.querySelector('[data-testid=desk-work]')).not.toBeNull();
-    expect(document.querySelector('[data-testid=desk-now]')).toBeNull();
-    // With Mochi layout on, the threads move to the bot column and stay out of the desk.
-    mochiLayout.set(true);
-    flushSync();
-    expect(document.querySelector('[data-testid=desk-work]')).toBeNull();
-    expect(document.querySelector('[data-testid=desk-now]')).toBeNull();
-
-    // Away from that page the desk carries Now: the step its turn is on, live, and the calls so far on the rail.
-    store.page = 'chat';
     await vi.waitFor(() => expect(document.querySelector('[data-testid=desk-now-step]')).not.toBeNull());
+    flushSync();
+
+    // Its head says what it is for. On the Mochis page the conversation's head holds the three buttons: no tab strip here.
+    expect(document.querySelector('[data-testid=desk-domain]')?.textContent).toBe(nova.domain);
+    expect(document.querySelector('[role=tablist]')).toBeNull();
+    expect(document.querySelector('[data-testid=mochi-panel-body][data-tab=activity]')).not.toBeNull();
+
+    // Activity: Now, the step its turn is on, live, and the calls so far; then its threads.
     expect(document.querySelector('[data-testid=desk-now]')?.getAttribute('data-state')).toBe('working');
     expect(document.querySelector('[data-testid=desk-now-step]')?.textContent).toBe('Run the UI tests');
     expect(document.querySelector('[data-testid=desk-now]')?.textContent).toContain('4 steps so far');
     expect(document.querySelector<HTMLDetailsElement>('[data-testid=desk-activity]')?.open).toBe(false);
     expect(document.querySelectorAll('[data-testid=desk-steps] li')).toHaveLength(4);
     expect(document.querySelector('[data-testid=desk-steps] li:last-child')?.getAttribute('data-status')).toBe('running');
+    expect(document.querySelector('[data-testid=desk-work]')).not.toBeNull();
+    // Today: how often it woke alone and what it spent, against its daily budget once its settings are read.
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=desk-day]')?.textContent).toContain('$2.00'));
+    expect(document.querySelector('[data-testid=desk-ident]')).toBeNull();
+
+    // Info: what it is for, its model, its machine and since when; its face and name are the header's, not repeated here.
+    mochiPanel.tab = 'card';
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=desk-ident]')).not.toBeNull());
+    const ident = document.querySelector('[data-testid=desk-ident]')!;
+    expect(ident.textContent).not.toContain('Nova');
+    expect(ident.querySelector('.agent-avatar')).toBeNull();
+    expect(document.querySelector('[data-testid=desk-model]')?.textContent?.trim()).not.toBe('');
+    expect(document.querySelector('[data-testid=desk-since]')?.textContent).toMatch(/^Since /);
+    expect(document.querySelector('[data-testid=desk-now]')).toBeNull();
+    expect(document.querySelector('[data-testid=desk-work]')).toBeNull();
 
     // Routines: Run now waits while Nova works, as the core refuses a second turn in flight.
     const run = document.querySelector<HTMLButtonElement>('[data-testid=routine-run]')!;
@@ -83,11 +82,21 @@ test('Nova\'s desk is one column: who it is, its routines and its notes, its liv
     flushSync();
     expect(document.querySelector('[data-testid=desk-memory] [aria-label="Memory update failed"]')).not.toBeNull();
     expect(document.querySelector('[data-testid=desk-memory-alert]')?.getAttribute('title')).toContain('8000 characters');
+
+    // Away from the Mochis page no header holds the buttons: the panel draws them as its own tabs, the open one selected.
+    store.page = 'chat';
+    flushSync();
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role=tablist] [data-testid=mochi-panel-tab]')];
+    expect(tabs.map(tab => [tab.dataset.tab, tab.getAttribute('aria-selected')])).toEqual([['activity', 'false'], ['screen', 'false'], ['card', 'true']]);
+    tabs[1]!.click();
+    flushSync();
+    expect(mochiPanel.tab).toBe('screen');
+    expect(document.querySelector('[data-testid=mochi-panel-body][data-tab=screen]')).not.toBeNull();
   } finally {
+    mochiPanel.tab = 'activity';
     if (desk) await unmount(desk);
     document.body.innerHTML = '';
     localStorage.clear();
-    mochiLayout.load();
   }
 });
 
@@ -159,8 +168,6 @@ test('an empty desk on the Desk panel is a line under its heading, its action be
     list = mount(BotWorkList, { target: document.body, props: { view, agentId: idle.id, ontask } });
     flushSync();
     const work = document.querySelector('[data-testid=desk-work]')!;
-    expect(work.classList.contains('idle')).toBe(false);
-    expect(work.querySelector('.bot-work-face')).toBeNull();
     const heading = work.querySelector('h3.bot-section')!;
     const line = heading.nextElementSibling!;
     expect(line.matches('.desk-empty-row')).toBe(true);

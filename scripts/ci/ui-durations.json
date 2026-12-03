@@ -195,7 +195,6 @@
     "src/components/agents/AgentRuntimeSettings.svelte.test.ts": 5.8,
     "src/components/agents/AgentsPage.test.ts": 4.4,
     "src/components/agents/AgentsRail.test.ts": 1.2,
-    "src/components/agents/BotColumnHead.svelte.test.ts": 0.8,
     "src/components/agents/BotComposerChips.test.ts": 3.1,
     "src/components/agents/BuiltinBot.test.ts": 2,
     "src/components/council/CouncilSalon.test.ts": 3.2,

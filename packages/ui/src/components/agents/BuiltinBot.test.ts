@@ -3,7 +3,6 @@ import { flushSync, mount, unmount } from 'svelte';
 import { test } from '../../test/fake-client';
 import { AgentsView } from '../../lib/agents.svelte';
 import { confirm } from '../../lib/confirm.svelte';
-import { mochiLayout } from '../../lib/mochi-layout.svelte';
 import { strings } from '../../lib/strings';
 import AgentsPage from './AgentsPage.svelte';
 import TitleBar from '../TitleBar.svelte';
@@ -18,7 +17,6 @@ const one = <T extends HTMLElement>(selector: string) => document.querySelector<
 test('a built-in mochi carries its badge, locks its texts and resets after the app asks', async ({ ready }) => {
   let page: ReturnType<typeof mount> | null = null;
   let bar: ReturnType<typeof mount> | null = null;
-  mochiLayout.set(true);
   try {
     const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
     const made = await client.call('agents.builtin.ensure', { kind: 'contacts', name: strings.agents.builtin.name.contacts });
@@ -33,10 +31,10 @@ test('a built-in mochi carries its badge, locks its texts and resets after the a
     bar = mount(TitleBar, { target: document.body, props: { store } });
     await vi.waitFor(() => { flushSync(); expect(one('[data-testid="agent-sheet"] [data-testid="agent-editor"]')).not.toBeNull(); });
 
-    // The badge in its column's head and in its header; an owner's bot has none.
-    expect(one('[data-testid="bot-column-head"] [data-testid="agent-builtin-badge"]')?.getAttribute('title')).toBe(strings.agents.builtin.badgeTip);
+    // The badge in its header, the word and its tooltip; an owner's bot has none.
+    expect(one('[data-testid="agent-header"] [data-testid="agent-builtin-badge"]')?.getAttribute('title')).toBe(strings.agents.builtin.badgeTip);
     expect(one('[data-testid="agent-header"] [data-testid="agent-builtin-badge"]')?.textContent).toContain(strings.agents.builtin.badge);
-    expect(document.querySelectorAll('[data-testid="agent-builtin-badge"]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-testid="agent-builtin-badge"]')).toHaveLength(1);
 
     // Role and instructions read, never typed into; the name stays editable.
     expect(one<HTMLInputElement>('[data-testid="agent-domain"]')!.readOnly).toBe(true);
@@ -78,6 +76,5 @@ test('a built-in mochi carries its badge, locks its texts and resets after the a
     if (page) await unmount(page);
     confirm.answer(false);
     localStorage.clear();
-    mochiLayout.load();
   }
 });

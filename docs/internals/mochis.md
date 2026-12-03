@@ -45,30 +45,47 @@ thread is archived too and read-only; unarchiving the mochi restores it.
 
 ## The page
 
-On a desktop, every mochi of every machine is a picture in the app rail, the
-column down the window's left edge (`AppRail.svelte`), under Threads and the
-contacts; its `+` makes a mochi, a team or opens the mochi engine. Teams lead,
-then pinned mochis, then mochis by creation; a picture dragged 6 px or moved with
-the arrow keys reorders mochis and teams together (`QuotaReorder`), and the order
-stays on the device under `boite.rail.order` (`lib/rail-order.svelte.ts`),
-keyed `machineId:bot:id` or `machineId:team:id`. A picture says
-how the mochi stands (`railBotState`, `lib/app-rail.ts`, which the phone's mochi
-list reads too): an amber count while it needs the user, a red `!` after a
-failure, a turning accent arc while it works, dimmed while paused. Clicking
-one opens the Mochis page: the chat page with the mochi column in the thread
-list's place (`BotColumnHead` and `BotColumn`); unlike the thread list
-beside a chat panel, the column is not lent to a docked Desk. The column's head shows the
-mochi's squircle, its name and one live line (the step and a timer, what it
-waits on, an error, its next wake); its more menu holds the row menu below,
-the brain and the mochi engine. Under it come Conversation, then the threads
-it handles and those it finished.
+On a desktop, every mochi and team of every machine sits at the head of the
+thread list (`SidebarMochis.svelte`, mounted by `Sidebar.svelte`), under For
+you and above the threads; the list stays drawn for them before any project
+(`mochisListed`, `lib/sidebar-mochis.ts`). How each stands comes from
+`railBotState` (`lib/app-rail.ts`, which the phone's mochi list reads too); a
+team stands as its chat. One that works, queues, waits on the user or failed
+keeps a row: its robot in its state ring, its name and a live line
+(`mochiLine`): the step (`liveActivity`) and a timer from the turn's start,
+the question in `--color-live`, the failure in `--color-danger`. One idle or
+paused folds into a 22 px face, the faces in a row followed by "N at rest"
+(`splitMochis`, `restingLabel`); a face's tooltip and label give its name,
+unread answers and machine. Teams lead, then pinned mochis, then mochis by
+creation; a row dragged up or down, or a face left or right, 6 px reorders
+mochis and teams together (`QuotaReorder`, its `axis` option per entry), and
+the arrow keys, Home and End move the focused one within the group it is
+drawn in (`moveInGroup`). The order stays on the device under
+`boite.rail.order` (`lib/rail-order.svelte.ts`), keyed `machineId:bot:id` or
+`machineId:team:id`. The section head's `+` makes a mochi, a team or opens
+the mochi engine; a right click or a long press opens the row menu below, a
+team's its chat's (`teamMenuItems`, loaded with the Teams chunk).
+
+For you (`ForYou.svelte`) counts what waits on the user across every machine
+(`forYou`, `lib/for-you.ts`): each machine's `pendingQuestions` and
+`pendingPermissions`, once per request id, a setting, mochi setting or team
+card counted as a change to approve. Its list is a menu, newest first, each
+item naming the mochi whose conversation asks (else the thread's title) with
+the request's excerpt; a pick opens that mochi (`workspace.showAgents`) or
+the thread.
+
+Clicking a mochi opens the Mochis page in the main column, the sidebar left as
+it was: its conversation with `AgentHeader.svelte` in the window's top bar
+(the robot in its ring, the name with the view menu, one live line: the step
+and a timer, what it waits on, an error, its next wake) and three buttons on
+the right, Activity, Screen and Info, each toggling the `desk` surface of the
+right panel on its tab (`lib/mochi-panel.svelte.ts`). Below 720 px the page
+keeps its own list (`AgentsRail.svelte`) and the phone's header.
 
 Opening a mochi opens its thread on the store of the machine that owns it, in
 the ordinary `ChatView` with the ordinary `Composer`, so questions, the
 browser watch and `openQuestionPage` work as in any thread, and Open on a
-login card shows the browser beside the conversation. The window's top bar
-names the mochi and "Conversation", with its pin, info panel and more buttons
-on the right; a `problem` shows as a warning with its fix above the
+login card shows the browser beside the conversation. A `problem` shows as a warning with its fix above the
 conversation. A phone shows the mochi list, then the conversation full screen
 under its own header, with the info panel and the browser in its panel.
 
@@ -149,18 +166,30 @@ settings page beside the chat rereads what another writer changed. Only the
 owner's app changes those settings: on a paired device the chips stay read
 only, and a click says so.
 
-The info panel is a surface of the thread's right panel (`desk`), opened
-by the top bar's info button and, the first time this device shows a mochi on
-a wide window, by itself. Alone in the panel it draws no tab strip; its
-close and expand buttons show on hover. It is one column: the mochi's
-squircle, name and description over chips for its model, machine and age;
-then, while it is busy, a Now card with the step, a timer and a fold with
-the last steps; its routines with a `+`; and its memory, the note count and
-the first three notes, with a warning mark and the full error in its tooltip
-after a failed update. The threads it handles sit in the mochi column (status,
-title, time, one meta line with state, project, pull request and checks; a
-needs-you row opens its question to answer in place; its cross, shown on
-hover and focus, takes it off the desk). The daily budget is set in the
+The info panel is a surface of the thread's right panel (`desk`,
+`AgentDesk.svelte`), opened by the top bar's three buttons and, the first time
+this device shows a mochi on a wide window, by itself. Alone in the panel it
+draws no surface strip; its close and expand buttons show on hover. It holds
+one tab at a time (`mochiPanel.tab`, kept while the app runs), each its own
+component:
+- Activity (`MochiActivityTab.svelte`): while the mochi is busy, a Now card
+  with the step, a timer and a fold with the last steps, or what it waits on,
+  its failure or its pause; Today, its wakes alone today and its spend beside
+  the daily budget (`dayLine`, `lib/agent-desk.ts`, the budget read with
+  `agents.runtime.get`); then the threads it handles (`BotWorkList`: status,
+  title, time, one meta line with state, project, pull request and checks; a
+  needs-you row opens its question to answer in place; its cross, shown on
+  hover and focus, takes it off the desk).
+- Screen (`MochiScreenTab.svelte`): the browser of its thread, live
+  (`watchAgentBrowser`, `AgentBrowserSurface`), else an empty state. Alone in
+  the panel the desk keeps a 380 px column; on this tab it takes the panel's
+  width (`RightPanel.svelte`).
+- Info (`MochiCardTab.svelte`): chips for its model, machine and age; its
+  routines with a `+` and its triggers; its memory, the note count and the
+  first three notes, with a warning mark and the full error in its tooltip
+  after a failed update.
+On a phone, and wherever the page's header does not draw the three buttons,
+the desk draws them as a tab strip at its top. The daily budget is set in the
 mochi's settings.
 
 A new mochi needs a name and what it does; its robot, model and projects come
@@ -1222,11 +1251,11 @@ thread:
   characters;
 - `today`: its turns since local midnight, the wakes among them (`routine` and
   `event`), the quiet ones and their spend in API-equivalent dollars. The
-  mochi column's head shows it behind an "i", against `dailyBudgetUsd` read
+  info panel's Activity tab shows it under Today, against `dailyBudgetUsd` read
   with `agents.runtime.get`; an occurrence a check held back starts no turn
   and is not counted.
 
-The head's one line (`BotColumnHead.svelte`) reads the step while it works,
+The header's one line (`AgentHeader.svelte`) reads the step while it works,
 what it waits on, why it failed, its pause, else `nextWake`, else its role.
 
 `agents.changed` is an invalidation: clients fetch a snapshot. It goes out at

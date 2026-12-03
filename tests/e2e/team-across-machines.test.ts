@@ -7,7 +7,7 @@ import { quietAgent } from '../../packages/core/test/harness.ts';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { startCore, type RunningCore } from './lib/core.ts';
 import { startUi } from './lib/ui.ts';
-import { openRailBot, openRailTeam, railAdd } from './lib/bots.ts';
+import { openSidebarBot, openSidebarTeam, mochiAdd } from './lib/bots.ts';
 
 /* A team across machines (`docs/internals/teams.md`): two real core processes of one group, a bot on each, a machine cut off and back, and the app showing a member of the other machine. */
 
@@ -119,7 +119,7 @@ test('a post, an @name and a private post reach the mochi of the other machine, 
   await page.waitFor(`document.querySelector('[data-testid="confirm-ok"]')`);
   await page.click('[data-testid="confirm-ok"]');
   await page.waitFor(`globalThis.__boiteTest.workspace.machines.filter(machine => machine.store.connection === 'ready').length === 2`, 30_000);
-  await openRailTeam(page, team.id);
+  await openSidebarTeam(page, team.id);
   await page.waitFor(`document.querySelectorAll('[data-testid=team-post]').length > 0`);
 
   const shot = async (name: string) => {
@@ -151,7 +151,7 @@ test('a post, an @name and a private post reach the mochi of the other machine, 
   // A bot's card names the machine of the bot it would bring.
   await a.call('teams.propose', { threadId: huginn.threadId, name: 'Backups', members: [huginn.id, 'Firebat/Munin'], brief: 'The backups of both machines.' });
   await page.send('Emulation.setDeviceMetricsOverride', WIDE);
-  await openRailBot(page, huginn.id);
+  await openSidebarBot(page, huginn.id);
   const card = '.agents-main [data-testid=team-card][data-state=pending]';
   await page.waitFor(`document.querySelector('${card}')`);
   expect(await page.text(card)).toContain('Munin (Firebat)');
@@ -163,7 +163,7 @@ test('a post, an @name and a private post reach the mochi of the other machine, 
 
   // A team written by hand takes that bot too, through the real core, and the dialog says where it runs.
   await page.send('Emulation.setDeviceMetricsOverride', WIDE);
-  await railAdd(page, 'team');
+  await mochiAdd(page, 'team');
   const far = `[data-testid=team-dialog-member][data-key="${distant.key}"]`;
   await page.waitFor(`document.querySelector('${far}')`);
   // Both cores run on this PC here, so the app may add its "(you)".

@@ -6,9 +6,9 @@
   import { inbox } from '../../lib/inbox.svelte';
 
   /**
-   * The head of a list column that took the threads' place on a desktop: the
-   * Bots column or the Contacts one, each reached from its own place in the
-   * app rail. Its title leads back to the threads with one press on the name.
+   * The head of a list column that took the threads' place on a desktop, the
+   * Contacts one, reached from the list's foot. Its title leads back to the
+   * threads with one press on the name.
    */
   let { store, current, actions }: { store: Store; current: 'agents' | 'home'; actions?: Snippet } = $props();
 
