@@ -21,7 +21,9 @@ Leaving or removing a migrated machine is remembered on this client, so opening
 Settings again does not join it back automatically. A migrated connection is
 then followed as a machine the group brought, except the desktop app's own
 core: it stays one paired by hand ([trust](#trust)), whichever machine the
-window opened on.
+window opened on. A mark an earlier version saved on that core goes when the
+window starts, from memory and from the saved entry and stored core; its keys
+stay.
 
 ## Trust
 
