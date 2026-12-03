@@ -88,7 +88,10 @@ export class BackgroundLosses {
       // Interrupted turns already have their own recovery rules.
       if (wasBusy && core.journal.getTurn(turn.id)?.status !== 'done') return;
       if (threads.resumes.planned(threadId)) return;
-      if (core.journal.getThread(threadId)?.archived !== false) return;
+      const current = core.journal.getThread(threadId);
+      if (!current || current.archived) return;
+      // An account switch can resume the limited turn even without a reset timer.
+      if (threads.resumes.recoveryOf(current)?.kind === 'usage-limit') return;
       try {
         threads.startTurn(threadId, {
           prompt: 'Review the unfinished background work Boite reports. Check its state, restart it where appropriate, or report what did not finish.',
