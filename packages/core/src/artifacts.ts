@@ -78,11 +78,11 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
       : mediaOf(found.relative).mime;
     if (total <= ATTACHMENT_MAX_BYTES) {
       const data = (await readFile(temporary)).toString('base64');
-      return { part: { type: 'file', name, mimeType, data }, stored: null };
+      return { part: { type: 'file', name, mimeType, data, source: found.relative }, stored: null };
     }
     await rename(temporary, destination);
     completed = true;
-    return { part: { type: 'artifact', id, name, mimeType, bytes: total }, stored: destination };
+    return { part: { type: 'artifact', id, name, mimeType, bytes: total, source: found.relative }, stored: destination };
   } finally {
     await source.close();
     if (!completed) await unlink(temporary).catch(() => {});

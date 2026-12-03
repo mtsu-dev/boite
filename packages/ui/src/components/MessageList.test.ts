@@ -1369,9 +1369,9 @@ test.for([false, true])('four hundred messages, two hundred deltas: the window a
   // the walk ran on every token of a turn that published a view (15.7 s on a CI runner).
   expect(deltas.placements).toBe(0);
   if (withView) {
-    // The token that writes the line placing the page is still read: the view leaves its row for the answer.
+    // The token that closes the paragraph placing the page is still read: the view leaves its row for the answer.
     const placedBefore = viewStats.placements;
-    part.text += '\n\n![Chart](chart.html)';
+    part.text += '\n\n![Chart](chart.html)\n\n';
     flushSync();
     await settle();
     expect(viewStats.placements - placedBefore).toBe(1);

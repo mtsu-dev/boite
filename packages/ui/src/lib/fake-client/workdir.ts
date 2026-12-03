@@ -168,11 +168,11 @@ export function workdirMethods(ctx: FakeContext, all: () => Pick<FakeMethods, 'b
         const url = URL.createObjectURL(new Blob([body], { type: mimeType }));
         ctx.artifactUrls.add(url);
         snapshots.set(id, { name, mimeType, url, bytes: body.length });
-        parts.push({ type: 'artifact', id, name, mimeType, bytes: body.length });
+        parts.push({ type: 'artifact', id, name, mimeType, bytes: body.length, source: path });
       } else {
         let binary = '';
         for (const byte of body) binary += String.fromCharCode(byte);
-        parts.push({ type: 'file', name, mimeType, data: btoa(binary) });
+        parts.push({ type: 'file', name, mimeType, data: btoa(binary), source: path });
       }
     }
     const message: Message = { id: `m-${++ctx.seq}`, threadId, turnId: turn.id, role: 'assistant', state: 'complete', createdAt: ctx.now(), parts };
