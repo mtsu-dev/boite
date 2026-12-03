@@ -6,6 +6,15 @@
 
 import type { Database } from 'bun:sqlite';
 
+/**
+ * The provider session a turn ran in and the one its checkpoint names, as
+ * their indexes store them: a row whose JSON is malformed indexes null
+ * rather than failing the write. A query must repeat the expression exactly
+ * for SQLite to use the index.
+ */
+export const TURN_EXECUTION_SESSION = "(CASE WHEN json_valid(execution) THEN json_extract(execution, '$.sessionId') END)";
+export const TURN_CHECKPOINT_SESSION = "(CASE WHEN json_valid(checkpoint) THEN json_extract(checkpoint, '$.sessionId') END)";
+
 export interface NativeSession {
   accountId: string;
   sessionId: string;
@@ -71,15 +80,15 @@ export function threadSessions(db: Database, threadIds: readonly string[]): Nati
  * Whether any thread still in the journal names the session: a fork can
  * resume its source's. Asked right before each removal, so a thread that
  * took the session up while the purge was waiting on the disk keeps it. The
- * LIKE only narrows the scan; the JSON field decides.
+ * turns are found through their session indexes (`schema.ts`); the LIKE only
+ * narrows the few account settings.
  */
 export function sessionReferenced(db: Database, sessionId: string): boolean {
   return db.query(`SELECT 1 FROM threads WHERE session_id = ?1
     UNION ALL SELECT 1 FROM settings WHERE key LIKE 'account-sessions:%' AND value LIKE '%' || ?1 || '%' AND json_valid(value)
       AND EXISTS (SELECT 1 FROM json_each(settings.value, '$.saved') AS saved WHERE json_extract(saved.value, '$.sessionId') = ?1)
-    UNION ALL SELECT 1 FROM turns WHERE
-      (execution LIKE '%' || ?1 || '%' AND json_valid(execution) AND json_extract(execution, '$.sessionId') = ?1)
-      OR (checkpoint LIKE '%' || ?1 || '%' AND json_valid(checkpoint) AND json_extract(checkpoint, '$.sessionId') = ?1)
+    UNION ALL SELECT 1 FROM turns WHERE ${TURN_EXECUTION_SESSION} = ?1
+    UNION ALL SELECT 1 FROM turns WHERE ${TURN_CHECKPOINT_SESSION} = ?1
     LIMIT 1`).get(sessionId) !== null;
 }
 

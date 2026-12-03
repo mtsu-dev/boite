@@ -10,7 +10,7 @@ import { sessionReferenced } from '../src/threads/native-sessions.ts';
 import { Journal } from '../src/journal.ts';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { holdAccountTurns, echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { holdAccountTurns, echoThread, fullScans, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
 let h: TestCore;
@@ -64,8 +64,12 @@ test('account switching keeps the thread and a switch back resumes the session i
   expect(seen[1]?.sessionId).toBeNull();
   await checkImage(seen[1]!, 'opening.png', original, 1280, 720);
   expect(seen[1]?.attachments.at(-1)?.data).toBe(portrait.toString('base64'));
-  // The session left stays on disk for the switch back: transcript purge sees it referenced.
+  // The session left stays on disk for the switch back: transcript purge sees it referenced,
+  // through the turns' session indexes, not a read of every turn per removed session.
+  const scans = fullScans(h, 'turns');
   expect(sessionReferenced(h.core.journal.db, 'native-1')).toBe(true);
+  expect(sessionReferenced(h.core.journal.db, 'native-gone')).toBe(false);
+  expect(scans()).toEqual([]);
   const back = await client.call('threads.update', { threadId, accountId, model: 'echo' });
   expect(back).toMatchObject({ sessionId: 'native-1', sessionGeneration: 2 });
   await run('back again');
@@ -429,7 +433,7 @@ test('migration preserves legacy native sessions and persists new selections and
   legacy.putThread({ ...h.core.threads.require(threadId), sessionId: 'legacy-session' });
   legacy.db.exec('DROP TABLE agent_entities; DROP TABLE agent_requests; ALTER TABLE threads DROP COLUMN agent_session_id;');
   legacy.db.exec('DROP TABLE delegated_agents; DROP TABLE delegation_messages; DROP INDEX threads_parent; ALTER TABLE threads DROP COLUMN parent_thread_id;');
-  legacy.db.exec('DROP TABLE coordination_letters; DROP TABLE coordination_wakes; DROP TABLE turn_requests; ALTER TABLE threads DROP COLUMN prompt_cache; ALTER TABLE threads DROP COLUMN speed; ALTER TABLE threads DROP COLUMN session_generation; ALTER TABLE threads DROP COLUMN selection_version; DROP INDEX turns_stated_by_thread; ALTER TABLE turns DROP COLUMN execution; PRAGMA user_version = 8;');
+  legacy.db.exec('DROP TABLE coordination_letters; DROP TABLE coordination_wakes; DROP TABLE turn_requests; ALTER TABLE threads DROP COLUMN prompt_cache; ALTER TABLE threads DROP COLUMN speed; ALTER TABLE threads DROP COLUMN session_generation; ALTER TABLE threads DROP COLUMN selection_version; DROP INDEX turns_stated_by_thread; DROP INDEX turns_execution_session; ALTER TABLE turns DROP COLUMN execution; PRAGMA user_version = 8;');
   legacy.close();
   const migrated = new Journal(path);
   try {

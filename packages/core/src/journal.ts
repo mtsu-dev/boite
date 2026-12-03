@@ -104,7 +104,7 @@ export class Journal {
       this.db.exec('PRAGMA synchronous = NORMAL');
       this.db.exec('PRAGMA busy_timeout = 5000');
       // The WAL file shrinks back to this at a restart, so it grows past it only once that much was written since.
-      this.db.exec(`PRAGMA journal_size_limit = ${WAL_LIMIT_BYTES}`);
+      this.db.exec(`PRAGMA journal_size_limit = ${options.checkpoints?.limitBytes ?? WAL_LIMIT_BYTES}`);
       this.schema = this.db.transaction(() => migrate(this.db, file))();
       foldStreamingParts(this.db); // What a stream left beside its row when the last core stopped without closing.
       // An incognito conversation never outlives the core that held it.
