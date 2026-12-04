@@ -61,6 +61,10 @@ on:
         description: Drive the built Windows shell with tests/e2e/shell.test.ts.
         type: boolean
         default: true
+      retention-days:
+        description: Days to keep the packages.
+        type: number
+        default: 7
 
 permissions:
   contents: read
@@ -192,7 +196,7 @@ jobs:
             apps/shell/src-tauri/target/release/bundle/nsis/*.sig
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: ${{ inputs.retention-days }}
       - uses: ./.github/actions/upload-artifact
         if: failure() || cancelled()
         with:
@@ -433,7 +437,7 @@ jobs:
           path: ${{ runner.temp }}/desktop-bundles/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: ${{ inputs.retention-days }}
 
   portable-linux-arm64:
     name: Linux arm64

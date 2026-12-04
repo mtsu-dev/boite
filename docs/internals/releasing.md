@@ -272,6 +272,46 @@ otherwise a development shell can adopt a stable core and journal. Stable and
 nightly share the regular WebView2 profile; Boite Dev has its own. Core adoption
 and version/hash checks belong to the [architecture](architecture.md).
 
+## The release candidate
+
+A stable release runs in two workflows, so that starting it costs no build.
+Every push to a `release/<x.y>` branch starts `release-candidate.yml` on its
+commit at once:
+
+- `version` checks the version files (`scripts/ci/release-version.ts`) and
+  requires every UI sentence in every language.
+- `verify` runs the whole of `ci.yml` on that exact tree, every suite on every
+  platform with `sign-updates` on: the Release feature cut of
+  `scripts/ci/feature-cut.ts` on what was packaged, and the desktop packages
+  built with the shipped profile, signed and notarized.
+- `image` tests the two server images and pushes them by digest only.
+
+Its packages and digests stay 30 days. A newer push to the branch cancels the
+candidate still running: only the branch head is a candidate.
+
+`release.yml`, dispatched on the branch or started by the `v<version>` tag,
+then drafts from that run in one job. `scripts/ci/commit-ci.ts`, with
+`COMMIT_CI_SCOPE=release`, accepts a `release-candidate.yml` run of the exact
+commit that is not a dry run and was pushed to a `release/` branch or
+dispatched. It waits for one still running, reruns a failed one's failed jobs
+once, and fails when that rerun fails, when the candidate was cancelled, or
+when none exists after ten minutes. The job then downloads that run's
+packages and digests, generates the notes, `latest.json` and `SHA256SUMS.txt`,
+records the candidate run in `server-images.json` and creates the draft, which
+stays a draft until the owner publishes it. Nothing is built or tested again:
+the files drafted are the files the candidate tested.
+
+A release dispatched more than 30 days after its candidate finds the packages
+gone: push the branch again or dispatch `release-candidate.yml` on it. A
+commit that was never pushed to a release branch has no candidate either; the
+same dispatch makes one. A nightly is never one: its version, icons and
+Nightly features differ ([experiments](experiments.md)).
+
+Dispatching `release.yml` with `dry-run` does everything but the draft, prints
+the checksums and notes in the job summary, and accepts a candidate's dry run
+too, which builds with throwaway keys and pushes no image. Both are how to
+test or time a release without publishing anything.
+
 ## Signed update artifacts
 
 Release and nightly callers enable `BOITE_SIGN_UPDATES=1` and provide

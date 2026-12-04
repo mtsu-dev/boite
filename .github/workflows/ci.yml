@@ -42,6 +42,10 @@ on:
       sign-updates:
         type: boolean
         default: false
+      retention-days:
+        description: Days to keep the desktop packages; a release candidate keeps them until its release.
+        type: number
+        default: 7
 
 permissions:
   contents: read
@@ -119,7 +123,7 @@ jobs:
         run: bun audit --ignore=GHSA-gcqx-w48m-w2h4 --ignore=GHSA-fc5q-39xc-vjpf
       - run: bun scripts/check-docs.ts
       - run: bun test scripts/ci scripts/dev scripts/migrate ./bench ./apps/shell/scripts ./apps/android-server ./packages/plugin-sdk
-      # Missing sentences are warnings here and in the nightly; release.yml refuses them.
+      # Missing sentences are warnings here and in the nightly; release-candidate.yml refuses them.
       - run: bun scripts/ci/translations.ts
       - run: bun run check:copy
       # No U+2014 in any tracked file; pr-title.ts refuses it in the squash title.
@@ -721,6 +725,7 @@ jobs:
       # Only apps/shell, two embedded page scripts and shared inputs reach them (changes.ts).
       rust-tests: ${{ needs.changes.outputs.shellRust == 'true' }}
       sign-updates: ${{ inputs.sign-updates == true }}
+      retention-days: ${{ inputs.retention-days || 7 }}
       native-e2e: ${{ needs.changes.outputs.e2e == 'true' }}
     permissions:
       contents: read
