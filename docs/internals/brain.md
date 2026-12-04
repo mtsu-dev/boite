@@ -60,7 +60,17 @@ in the thread folder's `.claude/skills` to its model, so the catalog leaves out 
 brain skill whose file, resolved through links, is one of those; other agents get the whole catalog. A context mode
 without the Skill tool also gets it whole. Skill bodies stay on disk for the agent
 to read when needed. Project instruction
-files still follow each agent's native discovery rules.
+files still follow each agent's native discovery rules, with one exception.
+Claude Code reads them from the thread folder up to the filesystem root, so a
+worktree under `<project>/.boite/worktrees` also finds the project root's own
+copy. The CLI skips that copy only when the worktree's git common dir is
+`<project>/.git`, and a sandbox that gives the thread a common dir of its own
+(BoiteOS) breaks the match. The Claude driver therefore passes every
+instruction file of the main checkout that the worktree also has (`AGENTS.md`,
+`CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/**/*.md`) as the session's
+`claudeMdExcludes`, found from the worktree's `.git` file
+(`packages/core/src/drivers/claude/instructions.ts`). A file only the project
+root has, such as an untracked `CLAUDE.local.md`, still loads.
 
 The shared driver context carries the prefix once per native session: whole
 on the session's first turn, then again only when its text changed, since the
