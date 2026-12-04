@@ -8,17 +8,18 @@ function opening() {
   const frames: FrameRequestCallback[] = [];
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
   vi.stubGlobal('cancelAnimationFrame', () => { frames.length = 0; });
-  document.body.innerHTML = '<div class="list" style="overflow-y: auto"><section><button class="header">Other projects</button></section></div>';
+  document.body.innerHTML = '<div class="list" style="overflow-y: auto"><section><button class="header">Other projects</button></section><section><button class="other">Archived</button></section></div>';
   const scroller = document.querySelector<HTMLElement>('.list')!;
   const section = document.querySelector('section')!;
   const header = document.querySelector<HTMLElement>('.header')!;
+  const other = document.querySelector<HTMLElement>('.other')!;
   let height = 220;
   scroller.getBoundingClientRect = () => new DOMRect(0, 0, 300, 300);
   // The fold's bottom sits past the edge by what the list has not scrolled yet.
   section.getBoundingClientRect = () => new DOMRect(0, 200 - scroller.scrollTop, 300, height);
   scroller.scrollTo = ((options: ScrollToOptions) => { scroller.scrollTop = options.top ?? 0; }) as typeof scroller.scrollTo;
   const frame = (time = performance.now()) => { const pending = frames.splice(0); for (const callback of pending) callback(time); };
-  return { scroller, header, frame, setHeight: (value: number) => { height = value; } };
+  return { scroller, header, other, frame, setHeight: (value: number) => { height = value; } };
 }
 
 test('a scrolling key or a press on the list hands it back to the user', () => {
@@ -61,5 +62,41 @@ test('rows loaded after opening become visible unless the user takes over or clo
     frame();
     expect(scroller.scrollTop).toBe(cancel === 'none' ? 120 : 0);
     stop();
+  }
+});
+
+test("the list's own snapping is off while it follows the fold, and back once it stops", () => {
+  for (const end of ['time', 'pointer']) {
+    const { scroller, header, frame } = opening();
+    scroller.style.scrollSnapType = 'y proximity';
+    const own = scroller.style.scrollSnapType;
+    expect(own).not.toBe('');
+    revealFold(header, 700);
+    // Snapped back to the row it rested on, each step would leave the list where it was.
+    expect(scroller.style.scrollSnapType).toBe('none');
+    frame();
+    expect([scroller.scrollTop, scroller.style.scrollSnapType]).toEqual([120, 'none']);
+    if (end === 'pointer') header.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    else frame(performance.now() + 1000);
+    expect(scroller.style.scrollSnapType).toBe(own);
+  }
+});
+
+test('two follows on one list keep its snapping off until the last one stops, then give back its own', () => {
+  for (const order of ['first stops first', 'second stops first']) {
+    const { scroller, header, other } = opening();
+    scroller.style.scrollSnapType = 'y proximity';
+    const own = scroller.style.scrollSnapType;
+    const first = revealFold(header, 700);
+    // Another header of the list opened from the keyboard while the first follow runs: no press stopped it.
+    const second = revealFold(other, 700);
+    expect(scroller.style.scrollSnapType).toBe('none');
+    const [early, late] = order === 'first stops first' ? [first, second] : [second, first];
+    early();
+    // Stopped twice, as a fold closed after its follow ended is: the other follow still holds the list.
+    early();
+    expect(scroller.style.scrollSnapType).toBe('none');
+    late();
+    expect(scroller.style.scrollSnapType).toBe(own);
   }
 });

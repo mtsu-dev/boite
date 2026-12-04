@@ -33,7 +33,7 @@ test('a machine out of reach keeps its project card\'s count of what needs the u
   store.connection = 'closed';
   await settle();
   expect(document.querySelector('[data-testid=project][data-project-id=p-boite]')).not.toBeNull();
-  // The rail sums every machine's (AppRail.svelte): the card says the same while its machine is away.
+  // Activity's badge sums every machine's (SidebarFoot.svelte): the card says the same while its machine is away.
   expect(card()).toBe(reached);
   expect(threadsNeedingYou([store])).toBeGreaterThanOrEqual(card());
 });

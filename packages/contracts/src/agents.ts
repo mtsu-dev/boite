@@ -117,6 +117,32 @@ export interface AgentRoutine extends AgentRecord {
    * mochi's own routines.
    */
   builtin?: 'morning';
+  /**
+   * The routine runs apart (`agents/apart.ts`): when it comes due, after its
+   * check, a pass with a fresh context prepares it below the mochi's thread
+   * and the mochi's conversation hears only what the pass found, once, as an
+   * event. A pass that finds nothing leaves nothing there. Each pass writes a
+   * checkpoint the next one reads (`AgentCheckpoint`). A morning brief Boite
+   * creates runs apart; missing or false: the routine wakes the conversation.
+   */
+  apart?: boolean;
+}
+
+/**
+ * What one pass of a routine run apart left in the mochi's brain, under
+ * `runs/<routine-id>/`: its summary, findings, what it checked and what it
+ * could not, where the next pass resumes. `text` is missing from a listing of
+ * every routine, which names the last checkpoint of each.
+ */
+export interface AgentCheckpoint {
+  routineId: string;
+  /** The routine's name, or null once it was removed. */
+  routineName: string | null;
+  path: string;
+  at: number;
+  /** A failed pass writes none: the next one resumes from the last that ended well. */
+  outcome: 'quiet' | 'finding';
+  text?: string;
 }
 
 /** The local time a new mochi's morning brief runs at. */
@@ -374,6 +400,13 @@ export interface AgentStatus {
    * the first pass.
    */
   memory?: { threadId: string; status: 'running' | 'done' | 'unchanged' | 'error'; summary: string | null; at: number } | null;
+  /**
+   * The passes of its routines run apart that are at work now
+   * (`AgentRoutine.apart`): `threadId` is the core's own child conversation,
+   * which clients leave out of subagent lists and notification gates as they
+   * do a memory pass. Missing when none runs.
+   */
+  passes?: { threadId: string; routineId: string; startedAt: number }[];
   /** The move waiting for its turn to end (`agents.move.queue`); null or missing when none waits. */
   leaving?: AgentQueuedMove | null;
 }
@@ -523,8 +556,18 @@ export interface AgentsRpcMethods {
   'agents.session.new': { params: { threadId?: string; agentId?: string; note?: string }; result: { agentId: string; threadId: string; when: 'done' | 'turn-end' } };
   'agents.routine.save': { params: AgentSave<AgentRoutine> & { threadId?: string }; result: AgentRoutine };
   'agents.routine.remove': { params: { routineId: string; threadId?: string }; result: { removed: true } };
-  /** Runs a routine now, as a turn on the agent's thread. Refused while that thread has a turn in flight. */
+  /**
+   * Runs a routine now, as a turn on the agent's thread. Refused while that thread has a turn in flight.
+   * A routine run apart starts its pass instead, whatever the agent's thread is doing; `turnId` is the pass's turn.
+   */
   'agents.routine.run': { params: { routineId: string; requestId: string }; result: { turnId: string } };
+  /**
+   * The checkpoints the passes of the agent's routines run apart left, newest
+   * first: with `routineId`, the last few of that routine with their text;
+   * without, the last one of each routine, without text. From its own thread
+   * (`boite mochi checkpoints`), the owner or a paired device.
+   */
+  'agents.checkpoints': { params: { threadId?: string; agentId?: string; routineId?: string }; result: AgentCheckpoint[] };
   'agents.trigger.save': { params: { id?: string; expectedRevision?: number; value: AgentTriggerConfig }; result: { trigger: AgentTrigger; secret?: string } };
   'agents.trigger.remove': { params: { triggerId: string }; result: { removed: true } };
   'agents.trigger.test': { params: { triggerId: string; requestId: string }; result: { outcome: NonNullable<AgentTrigger['lastOutcome']>; turnId: string | null } };

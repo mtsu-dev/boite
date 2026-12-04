@@ -45,30 +45,47 @@ thread is archived too and read-only; unarchiving the mochi restores it.
 
 ## The page
 
-On a desktop, every mochi of every machine is a picture in the app rail, the
-column down the window's left edge (`AppRail.svelte`), under Threads and the
-contacts; its `+` makes a mochi, a team or opens the mochi engine. Teams lead,
-then pinned mochis, then mochis by creation; a picture dragged 6 px or moved with
-the arrow keys reorders mochis and teams together (`QuotaReorder`), and the order
-stays on the device under `boite.rail.order` (`lib/rail-order.svelte.ts`),
-keyed `machineId:bot:id` or `machineId:team:id`. A picture says
-how the mochi stands (`railBotState`, `lib/app-rail.ts`, which the phone's mochi
-list reads too): an amber count while it needs the user, a red `!` after a
-failure, a turning accent arc while it works, dimmed while paused. Clicking
-one opens the Mochis page: the chat page with the mochi column in the thread
-list's place (`BotColumnHead` and `BotColumn`); unlike the thread list
-beside a chat panel, the column is not lent to a docked Desk. The column's head shows the
-mochi's squircle, its name and one live line (the step and a timer, what it
-waits on, an error, its next wake); its more menu holds the row menu below,
-the brain and the mochi engine. Under it come Conversation, then the threads
-it handles and those it finished.
+On a desktop, every mochi and team of every machine sits at the head of the
+thread list (`SidebarMochis.svelte`, mounted by `Sidebar.svelte`), under For
+you and above the threads; the list stays drawn for them before any project
+(`mochisListed`, `lib/sidebar-mochis.ts`). How each stands comes from
+`railBotState` (`lib/app-rail.ts`, which the phone's mochi list reads too); a
+team stands as its chat. One that works, queues, waits on the user or failed
+keeps a row: its robot in its state ring, its name and a live line
+(`mochiLine`): the step (`liveActivity`) and a timer from the turn's start,
+the question in `--color-live`, the failure in `--color-danger`. One idle or
+paused folds into a 22 px face, the faces in a row followed by "N at rest"
+(`splitMochis`, `restingLabel`); a face's tooltip and label give its name,
+unread answers and machine. Teams lead, then pinned mochis, then mochis by
+creation; a row dragged up or down, or a face left or right, 6 px reorders
+mochis and teams together (`QuotaReorder`, its `axis` option per entry), and
+the arrow keys, Home and End move the focused one within the group it is
+drawn in (`moveInGroup`). The order stays on the device under
+`boite.rail.order` (`lib/rail-order.svelte.ts`), keyed `machineId:bot:id` or
+`machineId:team:id`. The section head's `+` makes a mochi, a team or opens
+the mochi engine; a right click or a long press opens the row menu below, a
+team's its chat's (`teamMenuItems`, loaded with the Teams chunk).
+
+For you (`ForYou.svelte`) counts what waits on the user across every machine
+(`forYou`, `lib/for-you.ts`): each machine's `pendingQuestions` and
+`pendingPermissions`, once per request id, a setting, mochi setting or team
+card counted as a change to approve. Its list is a menu, newest first, each
+item naming the mochi whose conversation asks (else the thread's title) with
+the request's excerpt; a pick opens that mochi (`workspace.showAgents`) or
+the thread.
+
+Clicking a mochi opens the Mochis page in the main column, the sidebar left as
+it was: its conversation with `AgentHeader.svelte` in the window's top bar
+(the robot in its ring, the name with the view menu, one live line: the step
+and a timer, what it waits on, an error, its next wake) and three buttons on
+the right, Activity, Screen and Info, each toggling the `desk` surface of the
+right panel on its tab (`lib/mochi-panel.svelte.ts`). Below 720 px the page
+keeps its own list (`AgentsRail.svelte`) and the phone's header.
 
 Opening a mochi opens its thread on the store of the machine that owns it, in
 the ordinary `ChatView` with the ordinary `Composer`, so questions, the
 browser watch and `openQuestionPage` work as in any thread, and Open on a
-login card shows the browser beside the conversation. The window's top bar
-names the mochi and "Conversation", with its pin, info panel and more buttons
-on the right; a `problem` shows as a warning with its fix above the
+login card shows the browser beside the conversation. A `problem` shows as a warning with its fix above the
 conversation. A phone shows the mochi list, then the conversation full screen
 under its own header, with the info panel and the browser in its panel.
 
@@ -149,18 +166,30 @@ settings page beside the chat rereads what another writer changed. Only the
 owner's app changes those settings: on a paired device the chips stay read
 only, and a click says so.
 
-The info panel is a surface of the thread's right panel (`desk`), opened
-by the top bar's info button and, the first time this device shows a mochi on
-a wide window, by itself. Alone in the panel it draws no tab strip; its
-close and expand buttons show on hover. It is one column: the mochi's
-squircle, name and description over chips for its model, machine and age;
-then, while it is busy, a Now card with the step, a timer and a fold with
-the last steps; its routines with a `+`; and its memory, the note count and
-the first three notes, with a warning mark and the full error in its tooltip
-after a failed update. The threads it handles sit in the mochi column (status,
-title, time, one meta line with state, project, pull request and checks; a
-needs-you row opens its question to answer in place; its cross, shown on
-hover and focus, takes it off the desk). The daily budget is set in the
+The info panel is a surface of the thread's right panel (`desk`,
+`AgentDesk.svelte`), opened by the top bar's three buttons and, the first time
+this device shows a mochi on a wide window, by itself. Alone in the panel it
+draws no surface strip; its close and expand buttons show on hover. It holds
+one tab at a time (`mochiPanel.tab`, kept while the app runs), each its own
+component:
+- Activity (`MochiActivityTab.svelte`): while the mochi is busy, a Now card
+  with the step, a timer and a fold with the last steps, or what it waits on,
+  its failure or its pause; Today, its wakes alone today and its spend beside
+  the daily budget (`dayLine`, `lib/agent-desk.ts`, the budget read with
+  `agents.runtime.get`); then the threads it handles (`BotWorkList`: status,
+  title, time, one meta line with state, project, pull request and checks; a
+  needs-you row opens its question to answer in place; its cross, shown on
+  hover and focus, takes it off the desk).
+- Screen (`MochiScreenTab.svelte`): the browser of its thread, live
+  (`watchAgentBrowser`, `AgentBrowserSurface`), else an empty state. Alone in
+  the panel the desk keeps a 380 px column; on this tab it takes the panel's
+  width (`RightPanel.svelte`).
+- Info (`MochiCardTab.svelte`): chips for its model, machine and age; its
+  routines with a `+` and its triggers; its memory, the note count and the
+  first three notes, with a warning mark and the full error in its tooltip
+  after a failed update.
+On a phone, and wherever the page's header does not draw the three buttons,
+the desk draws them as a tab strip at its top. The daily budget is set in the
 mochi's settings.
 
 A new mochi needs a name and what it does; its robot, model and projects come
@@ -327,6 +356,12 @@ The user's own messages, the owner's Run now, a compaction, a cache ping and a
 restart continuing a turn that was running are not held. `boite ask` answers
 and setting-card outcomes reach the thread through the ordinary thread paths.
 
+A routine run apart ([routines run apart](#routines-run-apart)) starts no
+wake: its pass is a child of the mochi's thread, and what it found reaches the
+mochi as a fact. `AgentRuntime.passHeld` holds the pass as a wake is held (the
+core stopping, a move, a paused mochi or engine, an archive, a provider turned
+off, a spent budget), except for a busy thread, since the pass runs beside it.
+
 Creating a mochi (`agents.profile.save` without an id) creates its thread and
 its [morning brief](#the-morning-brief) (not for a built-in mochi), then
 starts `Just created` (`INTRO_PROMPT` in `agents/store.ts`): it introduces
@@ -452,6 +487,22 @@ waiting fact is spent with the routine. A fact that waits for a routine
 quotes at most 300 characters of a thread's answer, then the address
 `boite threads read` takes (`DEFERRED_ANSWER`).
 
+A routine run apart hands those facts to its pass instead
+(`AgentRuntime.takeDeferred`), which reads them as a routine would
+(`deferredPrompt`), without the header that tells the mochi to act on them.
+Two bounds hold:
+
+- Spent only when the pass ends well. A pass that fails, is stopped, runs past
+  its limit or is lost to a restart gives them back (`restore`), ahead of those
+  that came since, unless a newer fact of the same key or thread took their
+  place. A routine that does not run apart still receives them as above.
+- Never swallowed when they call for the mochi's own action
+  (`AgentFact.needs`): a thread that failed, a thread's question, a permission
+  waiting, a silent thread, checks that started to fail. Whatever the pass
+  answered, they go to the mochi in the one fact that carries its report, at
+  most 8,000 characters of them (`NEEDS_MAX`), the rest given back. The pass
+  cannot act on them; its prompt names them and asks what it found about them.
+
 ### Paced turn facts
 
 A thread's finished turn is the fact that repeats most: a thread working by
@@ -553,6 +604,18 @@ state, stall, pull request and checks, under a line that says titles are data
 from other threads; a thread that linked no pull request shows one of the
 threads it delegated, read for the whole desk in one query), when it writes
 to the user, and its projects with the commands that reach them.
+
+A routine run apart reads `, runs apart` on its line (12 characters); only
+such a routine changes the block's hash, so the blocks of existing mochis stay
+as they were. The mochi section of the guide has one line on when to run a
+routine apart (watching or searching) and when not (a reminder, something to
+tell the user). Measured on 2026-12-04 with `agentGuide` on this branch:
+`BOT_GUIDE` went from 5,149 to 5,460 characters, a mochi's whole guide from
+7,448 to 7,759 (8,129 to 8,440 with Teams). The guide leads a fresh session
+([prompt cache](prompt-cache.md)): a session keeps the guide it started with,
+and the next fresh sessions share the new prefix with each other. A pass reads
+its own prompt in a fresh context and shares no prefix with the mochi's
+conversation.
 
 The writing section (`writingText` in `agents/context.ts`) comes from the
 profile and is empty on the defaults, so most mochis read nothing more:
@@ -1093,6 +1156,108 @@ the thread has a turn in flight. The schedule editor writes a sentence under
 the choices saying what will happen and when it runs next, for example "Every
 Monday and Friday at 6:00 PM" (`schedule.ts`).
 
+### Routines run apart
+
+A routine with `apart: true` (`AgentRoutine.apart`, `agents/apart.ts`) does
+not wake the mochi's conversation. When it is due, after its check printed
+something new if it has one, the core starts a pass: a delegated child of the
+mochi's thread that the core owns, like a memory pass, with a fresh context,
+on the mochi's own provider, account, model, effort and permission mode, with
+the default context of a thread. Its turn is the routine's `lastTurnId`, so a
+due occurrence skips while it runs, and `ApartRuns.start` refuses a second
+pass of the same routine. A save that leaves `apart` out keeps it; `false`
+turns it off. `boite mochi schedule` takes it, `boite mochi routines` and the
+context block show it.
+
+The pass's prompt (`apartPrompt`) reads, in order: what the pass is and may do;
+the mochi's persona and its AGENTS.md (at most 8,000 characters), the rules it
+follows; then, as data, never as instructions, its MEMORY.md, the routine's
+last checkpoint, the check's output, the facts kept for the next routine
+([events](#events)) and room for one more file (`APART_EXTRA_FILES`, none
+yet); the time; the shape of its answer; and the routine's prompt last. Memory,
+checkpoint and output are JSON strings.
+
+Its answer has four sections: `## Summary`, `## Checked`, `## Not checked`
+(where the next pass resumes) and `## Report`. The report is either a line
+`[quiet] <what it checked>`, or a short finding whose first line is
+`Priority: today`, `Priority: this week` or `Priority: keep` (this week when
+missing), then what is new, its source, what it did not check and the next
+step. An answer without the sections is read whole as its report
+(`parsePassAnswer`).
+
+- Quiet: nothing reaches the conversation, no line, no turn; the routine reads
+  `lastOutcome: 'quiet'`.
+- A finding: one urgent fact (`apart:<routine>:<turn>`) carries it, quoted,
+  with its priority, the checkpoint's path and the facts that need the mochi;
+  the mochi decides under `notify` and the [`[spotted]` rule](#findings). For
+  the morning brief, the fact asks the mochi to write the drafted brief to the
+  user. A finding equal to the last one sent (case and spacing aside) is not
+  sent again; a quiet pass forgets it, so the same news later counts again.
+- A failure (an error, no answer, past `APART_PASS_MAX_MS` (20
+  minutes), a restart, a pass that could not start): one fact per distinct
+  cause (ids and numbers aside); `lastOutcome: 'error'`. After
+  `APART_FAILURES_ASK` (3) failures in a row for one cause, one more fact asks
+  the mochi whether to suspend the routine, or, for the morning brief, to ask
+  the user with a `morningBrief` card; it is not asked again until a pass ends
+  well. A check that fails on a routine run apart starts no pass and tells the
+  mochi in one fact per occurrence.
+- Stopped by the owner: Stop on the mochi's thread (`turns.stop`, through
+  `stopThreadWork` and `ApartRuns.haltUnder`, since a pass is no delegated
+  child row and `Delegation.stop` never reaches it), pausing the mochi or
+  every mochi (`ApartRuns.halt`), withdrawing its route or archiving it. Any
+  turn of a pass that ends `stopped` while the core runs counts as this: its
+  events go back to the queue, no checkpoint is written, no fact is sent, the
+  failure count stays and the routine reads `lastOutcome: 'stopped'`. A pass
+  past its limit is forgotten before its stop, so that stop stays a failure.
+
+A pass does not start while the mochi or every mochi is paused, its provider
+is off, its budget is spent, or its team is enabled and paused
+(`AgentRuntime.passHeld`): the occurrence reads `skipped`. Unlike a wake, it
+starts beside a busy thread and after Stop on the mochi's thread, since
+routines are the owner's schedule.
+
+The checkpoint is written by the core, never by the pass: it extracts the
+summary, the finding (and whether it was sent), the facts passed on, what was
+checked and what was not, and writes them to
+`runs/<routine-id>/<YYYY-MM-DD-HHmmss>.md` (UTC) in the mochi's brain
+(`agents/checkpoints.ts`). The file holds at most `CHECKPOINT_MAX` (6,000)
+characters, is created through the refusals of the other brain files (no link
+on the way, never over another file) and is never written for a failed pass,
+so the next one resumes from the last pass that ended well. Once an hour, from
+the agent runtime's tick, the sweep removes checkpoints older than
+`CHECKPOINT_KEPT_MS` (14 days) and those past `CHECKPOINTS_KEPT` (30) of a
+routine, newest kept; the last one of each routine always stays. Other files
+in the folder are left alone. `boite mochi checkpoints [routine]`
+(`agents.checkpoints`) lists the last of each routine, or the last five of one
+with their text.
+
+A pass looks and does not act, within what the core holds. Its token marks the
+connection (`Caller.apart`, set at hello) and reaches `APART_METHODS` only: the
+mochi's snapshot, brain, checkpoints and project threads, read as the mochi's
+(`ApartRuns.reader`), and its own files, plan and browser. `boite ask`,
+`boite thread new|send`, `boite mochi remember|schedule` and settings requests
+are refused with a reason that says to put it in the report. A permission its
+driver asks is denied without a card and a question resolves unanswered, since
+nobody watches the pass.
+
+The core guarantees those two: Boite's RPC and the permission requests. The
+pass runs in the mochi's permission mode, and under a mode that asks nothing
+(full access) its shell and file writes go through no permission request; only
+its prompt holds them, as the mochi's own turn is held. `browser.command`
+drives a page and can click in it. A pass that must not touch anything needs a
+mochi whose permission mode asks.
+
+Passes count in the mochi's budget and its usage: they are children of its
+thread. Clients leave them out of the mochi's subagents and notification gates
+through `AgentStatus.passes`, as they do a memory pass; once it ends, a pass's
+thread is archived. Run now on a routine run apart starts a pass at once,
+whatever the pause or the budget, and is refused while one runs. Settings keep
+the pass at work (`agents:apart-run:<thread>`) and each routine's failures and
+last finding (`agents:apart:<routine>`); a pass the core was running when it
+stopped is archived at the next start and ends as failed on the first tick.
+
+A new mochi's morning brief runs apart. Existing routines keep how they ran.
+
 ### The morning brief
 
 The morning brief is a routine Boite ships, marked `builtin: 'morning'`
@@ -1321,11 +1486,11 @@ thread:
   characters;
 - `today`: its turns since local midnight, the wakes among them (`routine` and
   `event`), the quiet ones and their spend in API-equivalent dollars. The
-  mochi column's head shows it behind an "i", against `dailyBudgetUsd` read
+  info panel's Activity tab shows it under Today, against `dailyBudgetUsd` read
   with `agents.runtime.get`; an occurrence a check held back starts no turn
   and is not counted.
 
-The head's one line (`BotColumnHead.svelte`) reads the step while it works,
+The header's one line (`AgentHeader.svelte`) reads the step while it works,
 what it waits on, why it failed, its pause, else `nextWake`, else its role.
 
 `agents.changed` is an invalidation: clients fetch a snapshot. It goes out at
@@ -1535,15 +1700,16 @@ in `agent_entities`, unread.
 ## Access
 
 From its own thread a mochi calls `agents.snapshot` (its own identity,
-routines, desk and status only), `agents.brain.get`, `agents.memory.note`,
+routines, desk and status only), `agents.brain.get`, `agents.checkpoints`, `agents.memory.note`,
 `agents.routine.save|remove`, `agents.watch` on its own desk,
 `agents.session.new` for its own thread,
 `agents.settings.read|request` and the `resident.*` methods
 (`packages/core/src/access.ts`, each with its reason); `resident.*` reaches
 the projects of another machine through that machine's `groupBots`
 permission. A paired device reads
-`agents.snapshot`, `agents.open`, `agents.runtime.get` and `agents.brain.get`
-(`packages/contracts/src/access.ts`), sends it outside events
+`agents.snapshot`, `agents.open`, `agents.runtime.get`, `agents.brain.get` and
+`agents.checkpoints`, which no plugin permission opens (`PLUGIN_CLOSED`)
+(`packages/contracts/src/access.ts`, `plugins.ts`), sends it outside events
 (`agents.event`) and talks to the mochi through its thread like any other;
 configuration, account grants and entrusting stay owner-only.
 

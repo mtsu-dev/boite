@@ -5,9 +5,9 @@ import * as find from '../../lib/find';
 import { Store, store as primaryStore } from '../../lib/store.svelte';
 import { followDesktopOf, setExperiment, writeExperiments } from '../../lib/experiments';
 import { workspace } from '../../lib/workspace.svelte';
-import { mochiLayout } from '../../lib/mochi-layout.svelte';
 import MobileNavigation from '../MobileNavigation.svelte';
 import AgentsPage from '../agents/AgentsPage.svelte';
+import SidebarMochis from '../SidebarMochis.svelte';
 import TeamChat from './TeamChat.svelte';
 
 const mounted: ReturnType<typeof mount>[] = [];
@@ -21,7 +21,6 @@ afterEach(async () => {
   followDesktopOf(primaryStore);
   writeExperiments([]);
   vi.restoreAllMocks(); document.body.innerHTML = ''; localStorage.clear();
-  mochiLayout.load();
   document.documentElement.classList.remove('agents-detail-open');
 });
 
@@ -122,28 +121,37 @@ test("a phone's Mochis list holds the teams above the mochis, opens a team's cha
   expect(all('.agents-rail .section-label')).toHaveLength(0);
 });
 
-test("a desktop's column shows the open team: its picture, its name, who is in it, its chat, and its members open their mochi", async () => {
-  mochiLayout.set(true);
+test("a desktop's sidebar lists the team before its mochis: the team opens its chat, marked as the open one, and a member opens its mochi", async () => {
   const { store, team, huginn } = await skollheim();
   botsPage(store, false);
-  // The desktop's default bot is open first; the rail then opens the team.
+  mounted.push(mount(SidebarMochis, { target: document.body, props: { store } }));
+  // The desktop's default bot is open first; the sidebar then opens the team.
   await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
-  await store.open(team.threadId);
-  store.showAgents();
-  await vi.waitFor(() => query('[data-testid=team-chat]'));
+  const teamEntry = `[data-testid=sidebar-mochi][data-team-id="${team.id}"]`;
+  const botEntry = `[data-testid=sidebar-mochi][data-agent-id="${huginn.id}"]`;
+  await vi.waitFor(() => query(teamEntry));
   await settle();
-  expect(query('[data-testid=bot-column-head]').textContent).toContain('Skollheim');
-  expect(query('[data-testid=bot-column-head]').textContent).toContain('Huginn (Réseaux) and Jeux (Producteur)');
-  expect(query('[data-testid=bot-conversation]').getAttribute('aria-current')).toBe('page');
-  expect(all('[data-testid=bot-member]').map(row => row.querySelector('strong')?.textContent)).toEqual(['Huginn (Réseaux)', 'Jeux (Producteur)']);
+  // Teams lead: the team stands before every mochi of its group, named on its face.
+  const kinds = all('[data-testid=sidebar-mochi]').map(entry => entry.dataset.kind);
+  expect(kinds.indexOf('team')).toBeLessThan(kinds.indexOf('bot'));
+  expect(query(teamEntry).getAttribute('aria-label')).toContain('Skollheim');
   // No list of bots or teams on a desktop's page, and no way back to one.
   expect(document.querySelector(`[data-testid="agent-team-${team.id}"]`)).toBeNull();
   expect(document.querySelector('[data-testid=agent-back]')).toBeNull();
-  all('[data-testid=bot-member]')[0]!.click();
-  await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
-  await vi.waitFor(() => expect(query('[data-testid=bot-column-head]').textContent).toContain(huginn.name));
-});
 
+  query<HTMLButtonElement>(teamEntry).click();
+  await vi.waitFor(() => expect(store.openThread?.id).toBe(team.threadId));
+  await vi.waitFor(() => query('[data-testid=team-chat]'));
+  expect(store.page).toBe('agents');
+  await vi.waitFor(() => { flushSync(); expect(query(teamEntry).getAttribute('aria-current')).toBe('page'); });
+
+  // A member's own entry opens its mochi, in the team's place.
+  query<HTMLButtonElement>(botEntry).click();
+  await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
+  expect(store.openThread?.id).not.toBe(team.threadId);
+  await vi.waitFor(() => { flushSync(); expect(query(botEntry).getAttribute('aria-current')).toBe('page'); });
+  expect(query(teamEntry).hasAttribute('aria-current')).toBe(false);
+});
 test("a phone's Mochis list holds the teams, a team's chat opens full screen over it and goes back to it, and no thread row lists the chat", async () => {
   const { store, team } = await skollheim();
   phone();

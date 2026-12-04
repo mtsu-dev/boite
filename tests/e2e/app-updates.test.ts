@@ -47,22 +47,21 @@ beforeEach(async () => { page = await BrowserPage.launch({ url: `${base}/?fake=1
 afterEach(async () => { await page?.close(); }, 15_000);
 afterAll(async () => { await server?.close(); }, 30_000);
 
-test('the rail\'s foot button and Machines both reach updates, and the foot fits its controls', async () => {
-  await page.evaluate(`localStorage.setItem('boite.mochi-layout', '1')`);
+test('the list foot\'s button and Machines both reach updates, and the foot fits its controls', async () => {
   await page.navigate(`${base}/?fake=1&open=recent&machines=1&appUpdate=ready&appUpdateChannel=nightly`);
-  // The machines, updates, limits and Settings stand in the rail's foot, in that order.
+  // The machines, updates, limits and Settings stand in the list's foot, in that order.
   const foot = ['machine-status', 'nav-updates', 'nav-limits', 'nav-settings'];
-  await page.waitFor(`window.__boiteTest?.workspace.machines.length === 2 && ${JSON.stringify(foot)}.every(name => document.querySelector('${id('app-rail')} .foot [data-testid="' + name + '"]'))`);
-  // A downloaded release is announced in the app rail's foot, bottom left, above Settings.
+  await page.waitFor(`window.__boiteTest?.workspace.machines.length === 2 && ${JSON.stringify(foot)}.every(name => document.querySelector('${id('sidebar-foot')} [data-testid="' + name + '"]'))`);
+  // A downloaded release is announced in the list's foot, bottom left, before Settings.
   expect(await page.evaluate(`document.querySelector('${id('nav-updates')}') !== null`)).toBe(true);
-  // The panels' door is a glyph named by its tooltip, as the rail's controls are icons.
+  // The panels' door is a glyph named by its tooltip, as the foot's controls are icons.
   expect(await page.evaluate(`(() => { const door = document.querySelector('${id('panel-toggle')}'); return [door.innerText.trim(), door.querySelectorAll('svg').length, door.getAttribute('aria-label'), door.title.startsWith(door.getAttribute('aria-label'))]; })()`)).toEqual(['', 1, "Panels: this thread's changes, files, browser and tools, beside the chat", true]);
-  expect(await page.evaluate(`${JSON.stringify(foot)}.every(name => document.querySelector('${id('app-rail')} .foot [data-testid="' + name + '"]').innerText.trim() === '')`)).toBe(true);
-  // Stacked in the 72 px rail, each control keeps its size and its own row.
+  expect(await page.evaluate(`${JSON.stringify(foot)}.every(name => document.querySelector('${id('sidebar-foot')} [data-testid="' + name + '"]').innerText.trim() === '')`)).toBe(true);
+  // In a row along the list's foot, each control keeps its size and its own place.
   expect(await page.evaluate(`(() => {
-    const controls = ${JSON.stringify(foot)}.map(name => document.querySelector('${id('app-rail')} .foot [data-testid="' + name + '"]').getBoundingClientRect());
-    const rail = document.querySelector('${id('app-rail')}').getBoundingClientRect();
-    return controls.every((box, index) => box.width >= 26 && box.left >= rail.left && box.right <= rail.right && box.bottom <= innerHeight && (!index || box.top >= controls[index - 1].bottom));
+    const controls = ${JSON.stringify(foot)}.map(name => document.querySelector('${id('sidebar-foot')} [data-testid="' + name + '"]').getBoundingClientRect());
+    const list = document.querySelector('${id('sidebar')}').getBoundingClientRect();
+    return controls.every((box, index) => box.width >= 26 && box.left >= list.left && box.right <= list.right && box.bottom <= innerHeight && (!index || box.left >= controls[index - 1].right));
   })()`)).toBe(true);
   const active = await page.evaluate('window.__boiteTest.workspace.active.machineId');
   await page.evaluate(`document.querySelector('${id('nav-settings')}').focus()`);

@@ -44,6 +44,7 @@
   import PluginTabSurface from './PluginTabSurface.svelte';
   import { pluginUi } from '../lib/plugin-ui.svelte';
   import { workspace } from '../lib/workspace.svelte';
+  import { mochiPanel } from '../lib/mochi-panel.svelte';
 
   let {
     store,
@@ -130,8 +131,8 @@
   let surfaces = $derived(panel.surfaces);
   let active = $derived(panel.active);
   let empty = $derived(surfaces.length === 0);
-  /** A bot's desk alone keeps the side card's form, at a column's width. */
-  let deskOnly = $derived(!phone && !rightPanel.floating && surfaces.length === 1 && surfaces[0]!.kind === 'desk');
+  /** A bot's desk alone keeps the side card's form, at a column's width; its screen takes the panel's own width. */
+  let deskOnly = $derived(!phone && !rightPanel.floating && surfaces.length === 1 && surfaces[0]!.kind === 'desk' && mochiPanel.tab !== 'screen');
   /** A bot's desk alone stays a side column at any panel width: the chat beside it is the page. */
   const DESK_MAX = 380;
 

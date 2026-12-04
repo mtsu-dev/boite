@@ -41,7 +41,9 @@ export class ConnectionGroup {
   #adoptMember(group: Group | null, target: Machine, groupId: string, alreadyGrouped = false): boolean {
     const member = group?.cores.find(core => core.coreId === group.self);
     if (!member) return false;
-    if (!alreadyGrouped || target.coreId !== member.coreId || target.groupId !== groupId || target.epoch !== member.epoch) {
+    // The shell's own core is this computer, not a connection the group brought: marked, it would stop saying who is in the
+    // group, and a window opened on a machine the group brought would have nobody left to ask a member's ticket of.
+    if (!target.store.localCore && (!alreadyGrouped || target.coreId !== member.coreId || target.groupId !== groupId || target.epoch !== member.epoch)) {
       this.workspace.markGrouped(target, groupId, member);
     }
     this.#remember(target);

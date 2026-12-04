@@ -34,8 +34,8 @@
   import './agents.css';
 
   /**
-   * The Agents page is the chat with the agents list for its column: an
-   * agent's conversation is its own thread, opened on the machine that owns
+   * The Agents page is the chat beside the window's sidebar, which lists the
+   * mochis at its head: an agent's conversation is its own thread, opened on the machine that owns
    * it and drawn by the ordinary chat view with the ordinary composer, under
    * the agent's header. The right panel beside it is that thread's, drawn by
    * the app like any thread's. The card shows a form instead while a new agent
@@ -311,10 +311,11 @@
   {/if}
 {/snippet}
 
-<AgentsRail {view} {lists} active={focus ? null : (agent?.id ?? openingAgentId)} activeTeam={focus ? null : teamThread?.id ?? null}
-  agent={thread ? agent : pendingAgent} status={thread ? status : pendingStatus} {thread} team={teamThread ? team : null} conversation={!focus && !pane && !!(thread || teamThread || pendingAgent)}
-  onopen={open} onteam={openTeam} oncreate={() => { focus = { kind: 'new' }; }} onnewteam={teamsOn ? () => { creatingTeam = true; } : undefined} onengine={() => { focus = focus?.kind === 'engine' ? null : { kind: 'engine' }; }}
-  onpane={next => { focus = null; pane = pane === next ? null : next; }} />
+<!-- A phone lists the mochis on a screen of their own; a desktop keeps its sidebar beside the card, the mochis at its head (SidebarMochis.svelte). -->
+{#if narrow.current}
+  <AgentsRail {view} {lists} active={focus ? null : (agent?.id ?? openingAgentId)} activeTeam={focus ? null : teamThread?.id ?? null}
+    onopen={open} onteam={openTeam} oncreate={() => { focus = { kind: 'new' }; }} onnewteam={teamsOn ? () => { creatingTeam = true; } : undefined} />
+{/if}
 
 {#if teamsOn && teamToEdit && TeamDialog}
   <TeamDialog {view} {others} team={teamToEdit} onclose={() => { editingTeam = null; }} ondone={() => {}} />

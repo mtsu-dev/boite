@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENT_HANDOFF_MAX, AGENT_MORNING_TIME, agentMorningRoutine, builtinSettingRefusal, isAgentPicture, turnIsNews } from '@boite/contracts';
 import type {
-  AccountId, AgentBrain, AgentBuiltin, AgentProfile, AgentRoutine, AgentSave, AgentSession, AgentStatus, AgentWatch, AgentsSnapshot, ModelInfo, RpcParams, RpcResult, ThreadSummary, Turn,
+  AccountId, AgentBrain, AgentBuiltin, AgentCheckpoint, AgentProfile, AgentRoutine, AgentSave, AgentSession, AgentStatus, AgentWatch, AgentsSnapshot, ModelInfo, RpcParams, RpcResult, ThreadSummary, Turn,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
@@ -22,6 +22,7 @@ import { GroupBots, remoteGrant } from './group-bots.ts';
 import { GroupBotHost } from './group-host.ts';
 import { AgentSettingCards, registerAgentSettingMethods } from './setting-cards.ts';
 import { MemoryKeeper, NOTE_MAX } from './memory.ts';
+import { ApartRuns } from './apart.ts';
 import { agentContextIf, deskPullRequest, deskState, descendantLinks, linkedPullRequests, type ContextSnapshot } from './context.ts';
 import { EVENT_PROMPT_MAX, eventPrompt, finalText, midnight, type AgentFact, type AgentWake } from './runtime.ts';
 import { agentSpend, rootThread } from './spend.ts';
@@ -92,6 +93,8 @@ export class AgentStore {
   /** The bots of the other machines of the group on this machine's projects (group-host.ts). */
   readonly groupHost: GroupBotHost;
   readonly memory: MemoryKeeper;
+  /** The passes of routines run apart, and their checkpoints (apart.ts). */
+  readonly apart: ApartRuns;
   readonly settingCards: AgentSettingCards;
   /** A new conversation on a mochi's thread (new-session.ts). */
   readonly newSessions: AgentNewSessions;
@@ -129,7 +132,7 @@ export class AgentStore {
     });
     for (const session of this.records.list('session')) this.#threads.set(session.threadId, session.agentId);
     this.entrusted = new AgentEntrustments(core, this);
-    this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.settingCards = new AgentSettingCards(core, this);
+    this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.apart = new ApartRuns(core, this); this.settingCards = new AgentSettingCards(core, this);
     this.newSessions = new AgentNewSessions(core);
     // The status of an agent follows its thread: a step, a card, a title, an answer.
     this.#off = core.bus.onAny((name, payload) => {
@@ -155,7 +158,7 @@ export class AgentStore {
   }
   close(): void {
     this.triggers.close();
-    this.#off(); this.projects.close(); this.group.close(); this.groupHost.close(); this.memory.close(); this.settingCards.close();
+    this.#off(); this.projects.close(); this.group.close(); this.groupHost.close(); this.memory.close(); this.apart.close(); this.settingCards.close();
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
@@ -195,6 +198,8 @@ export class AgentStore {
     const next = { paused: boolean(value.paused, 'paused') };
     this.core.journal.append({ type: 'agents.limits', threadId: null, version: 1, payload: next }, () => this.core.journal.setSetting('agents:limits', next));
     this.#held = Object.freeze({ ...next });
+    // Every mochi paused: their routines' passes at work stop too (`ApartRuns.halt`).
+    if (next.paused) this.apart.halt();
     this.changed();
     return next;
   }
@@ -373,7 +378,7 @@ export class AgentStore {
     }
     // What runs in memory waits for the write: inside a transaction (`ContactBotHome.commit`), a failed commit leaves it as it was.
     if (saved.status === 'archived') this.core.bus.whenCommitted(() => this.core.agentRuntime.forget(saved.id));
-    if (previous.status !== saved.status) this.core.bus.whenCommitted(() => this.resident.enforce());
+    if (previous.status !== saved.status) this.core.bus.whenCommitted(() => { this.resident.enforce(); if (saved.status === 'paused') this.apart.halt(saved.id); });
     if (previous.status !== saved.status || JSON.stringify(previous.projectIds ?? []) !== JSON.stringify(saved.projectIds ?? [])) {
       this.core.bus.whenCommitted(() => this.triggers.syncWatches(saved.id));
     }
@@ -457,6 +462,17 @@ export class AgentStore {
   brainOf(params: RpcParams<'agents.brain.get'>): AgentBrain {
     object(params, 'params');
     return this.resident.brain(this.#named(params, 'agents.brain.get').id);
+  }
+
+  /** The checkpoints of the agent's routines run apart, read as its brain is (`apart.ts`). */
+  checkpointsOf(params: RpcParams<'agents.checkpoints'>): AgentCheckpoint[] {
+    object(params, 'params');
+    const agent = this.#named(params, 'agents.checkpoints');
+    const routineId = params.routineId === undefined ? undefined : text(params.routineId, 'routineId', 160);
+    if (routineId !== undefined && this.records.find('routine', routineId)?.agentId !== agent.id && !this.apart.checkpoints(agent.id).some(c => c.routineId === routineId)) {
+      throw refused(`agents.checkpoints.routineId: ${routineId} is no routine of ${agent.name}; boite mochi routines lists them`, { field: 'routineId', expected: 'one of its routine ids' });
+    }
+    return this.apart.checkpoints(agent.id, routineId);
   }
 
   noteMemory(params: RpcParams<'agents.memory.note'>): AgentBrain {
@@ -651,10 +667,11 @@ export class AgentStore {
       }
       if (thread.unread) unread = Math.max(1, (this.core.journal.getSetting(`${UNREAD}${thread.id}`) as number | undefined) ?? 0);
     }
+    const passes = this.apart.passes(agent.id);
     return {
       agentId: agent.id, threadId, state, activity: thread && state !== 'archived' ? this.#activity(thread) : null, problem,
       nextWake: next ? { at: next.nextAt!, routineId: next.id, label: next.name } : null, unread, last, today,
-      memory: this.memory.lastPass(agent.id), leaving: this.moves.leaving(agent.id),
+      memory: this.memory.lastPass(agent.id), leaving: this.moves.leaving(agent.id), ...(passes.length ? { passes } : {}),
     };
   }
 
@@ -725,7 +742,8 @@ export class AgentStore {
 
 export function registerPersistentAgents(core: Core): void {
   const store = core.workforce;
-  core.router.register('agents.snapshot', p => store.snapshot(p.threadId, p.desk));
+  // A routine's pass run apart reads its mochi's records as the mochi (apart.ts `reader`).
+  core.router.register('agents.snapshot', p => store.snapshot(store.apart.reader(p.threadId), p.desk));
   // A built-in bot goes only when the group does not use it: that check waits on the Mochis machine.
   core.router.register('agents.profile.save', p => store.builtins.archiving(p) ? store.builtins.archive(p) : store.saveProfile(p, undefined, { resumeOnSwitch: true }));
   core.router.register('agents.picture.put', p => store.pictures.put(p.dataUrl));
@@ -741,7 +759,8 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.runtime.get', p => store.resident.config(p.agentId));
   core.router.register('agents.runtime.configure', p => store.resident.configure(p, true));
   core.router.register('agents.accounts.set', p => store.resident.setGrants(p.grants));
-  core.router.register('agents.brain.get', p => store.brainOf(p));
+  core.router.register('agents.brain.get', p => store.brainOf({ ...p, threadId: store.apart.reader(p.threadId) }));
+  core.router.register('agents.checkpoints', p => store.checkpointsOf({ ...p, threadId: store.apart.reader(p.threadId) }));
   core.router.register('agents.brain.save', p => store.resident.saveBrain(p));
   core.router.register('agents.brain.root', p => store.resident.setBrainRoot(p.path));
   core.router.register('agents.memory.note', p => store.noteMemory(p));

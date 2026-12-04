@@ -292,9 +292,13 @@ test.each(['delivered', 'removed', 'archived after removal', 'rejoined'] as cons
       if (outcome !== 'rejoined') await release.promise;
       return response;
     }) as typeof pc.core.coordination.request;
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 800 } });
-    if (outcome === 'rejoined') await requested.promise;
-    else expect(await permitted.promise).toEqual({ allowed: true });
+    const resetsAt = Date.now() + 800;
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } });
+    if (outcome === 'rejoined') {
+      // Asked nothing yet, the parent knows the resume only from the child's report of its retry: its Stop waits for one it knows of.
+      await requested.promise;
+      await waitFor(() => desk.core.delegation.remote.members(threadId)[0]?.thread.retry?.resetsAt === resetsAt);
+    } else expect(await permitted.promise).toEqual({ allowed: true });
     if (outcome !== 'delivered') {
       const send = desk.core.coordination.request.bind(desk.core.coordination);
       desk.core.coordination.request = ((peer, operation, payload) => operation === 'group.sync' || operation === 'delegation.stop'

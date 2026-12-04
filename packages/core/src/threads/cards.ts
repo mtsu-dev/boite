@@ -430,6 +430,11 @@ export class ThreadCards {
       this.#core.logs.info(`Permission for ${toolName} denied: council members are read-only`, { source: 'permissions', event: 'permission.denied', threadId: thread.id, turnId: turn.id, data: { tool: toolName, council: true } });
       return Object.assign(Promise.resolve('deny' as const), { requestId: newId('req_'), withdraw: () => undefined });
     }
+    // Nobody watches a routine's pass run apart: what its mode asks about is denied without a card (agents/apart.ts).
+    if (this.#core.workforce?.apart.owns(thread.id)) {
+      this.#core.logs.info(`Permission for ${toolName} denied: a routine's pass run apart asks no one`, { source: 'permissions', event: 'permission.denied', threadId: thread.id, turnId: turn.id, data: { tool: toolName, apart: true } });
+      return Object.assign(Promise.resolve('deny' as const), { requestId: newId('req_'), withdraw: () => undefined });
+    }
     const request: PermissionRequest = {
       id: newId('req_'),
       threadId: thread.id,
@@ -458,8 +463,8 @@ export class ThreadCards {
   }
 
   askQuestion(thread: ThreadSummary, turn: Turn, ask: QuestionAsk): QuestionTicket {
-    // Nobody reads a council member's thread to answer it, so its turn does not wait for the round's deadline.
-    if (ask.async !== true && this.#core.council?.owns(thread.id)) return Object.assign(Promise.resolve(null), { questionId: newId('qst_') });
+    // Nobody reads a council member's thread to answer it, so its turn does not wait for the round's deadline; nor a routine's pass run apart.
+    if (ask.async !== true && (this.#core.council?.owns(thread.id) || this.#core.workforce?.apart.owns(thread.id))) return Object.assign(Promise.resolve(null), { questionId: newId('qst_') });
     const request: QuestionRequest = {
       id: newId('qst_'),
       threadId: thread.id,
