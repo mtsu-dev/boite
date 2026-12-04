@@ -220,8 +220,8 @@ republishes its group entry instead of waiting for the next 15 second pass
 (`packages/core/src/network-watch.ts`).
 
 A machine out of reach has one mark everywhere: a hollow grey ring beside
-"Offline", on its list line, in the rail's machine card and its menu. The
-rail's button has one look per state: the monitor with a green dot while every
+"Offline", on its list line, in the machine card at the sidebar's foot and its
+menu. Its button there has one look per state: the monitor with a green dot while every
 machine answers, the monitor with the ring while one is offline, and a crossed
 monitor once none answers. A laptop switched off between uses and a machine
 the user depends on (one that refused this device's key, the machine the window
@@ -453,7 +453,7 @@ back to All projects. Inside projects and in Recent, pinned threads come
 first, followed by threads needing attention and then recent user messages.
 
 All machines can be narrowed to one machine from the machine button at the
-foot of the app rail, or from the display menu over the thread list. The
+foot of the thread list, or from the display menu over it. The
 search icon over the list opens the command palette, also available with
 Ctrl+K, without a permanent search field.
 It matches thread titles, project names and machine names across connected

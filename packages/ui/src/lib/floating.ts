@@ -147,7 +147,7 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
   if (anchor) observer.observe(anchor);
   const sideAnchor = options.sideAnchor?.();
   if (sideAnchor) observer.observe(sideAnchor);
-  // A control arriving in the rail foot moves the trigger without resizing it or the rail.
+  // A control arriving in the list's foot moves the trigger without resizing it or the rail.
   const layoutAnchor = options.layoutAnchor?.();
   if (layoutAnchor) observer.observe(layoutAnchor);
   anchor?.addEventListener('animationend', place);

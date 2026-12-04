@@ -17,6 +17,14 @@ export function agentSettingLabel(key: AgentSettingKey): string {
   return strings.agentSettingRequest.keys[key] ?? key;
 }
 
+/** A watch pace as the settings say it: `Every 30 min`, `Every 2 h`, `Once a day`; null is each routine's own. */
+export function watchPaceText(minutes: number | null): string {
+  const words = strings.agents.writes;
+  if (minutes === null) return words.watchOwn;
+  if (minutes === 1440) return words.daily;
+  return minutes % 60 === 0 ? fill(words.everyHours, { count: String(minutes / 60) }) : fill(words.everyMinutes, { count: String(minutes) });
+}
+
 export function projectName(id: string, names: AgentSettingNames): string {
   return names.projects.find((project) => project.id === id)?.name ?? id;
 }
@@ -33,6 +41,9 @@ export function agentSettingValueText(key: AgentSettingKey, value: unknown, name
   }
   if (key === 'effort' && (value === null || value === undefined)) return words.defaultEffort;
   if (key === 'dailyBudget' && (value === null || value === undefined)) return words.noCap;
+  if (key === 'watch' && (value === null || typeof value === 'number')) return watchPaceText(value);
+  if (key === 'morningBrief' && (value === null || value === undefined)) return words.off;
+  if (key === 'notify' && typeof value === 'string') return strings.agents.writes.notifyModes[value as keyof typeof strings.agents.writes.notifyModes] ?? value;
   if (value === null || value === undefined || value === '') return words.none;
   if (key === 'instructions' && typeof value === 'string') return fill(words.characters, { count: value.length.toLocaleString() });
   if (key === 'status' && typeof value === 'string') return words.statuses[value as keyof typeof words.statuses] ?? value;

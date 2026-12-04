@@ -199,18 +199,18 @@ function parse(raw: string): Record<string, PanelState> {
 
 /**
  * What shares the row with the chat and the panel: the thread list on the
- * left and the contacts column on the right. A phone gives the panel the
- * whole screen.
+ * left, on every page the Mochis one included, and the contacts column on the
+ * right. A phone gives the panel the whole screen.
  */
 export function panelSibling(
-  layout: { sidebarCollapsed: boolean; sidebarWidth: number; agentsSidebarWidth?: number | null; page?: SidebarPage } & Parameters<typeof contactsRail.shown>[0],
+  layout: { sidebarCollapsed: boolean; sidebarWidth: number; page?: SidebarPage } & Parameters<typeof contactsRail.shown>[0],
   viewport: number
 ): number {
   if (viewport <= 720) return 0;
-  return (layout.sidebarCollapsed ? 0 : visibleSidebarWidth(layout)) + (contactsRail.shown(layout) ? CONTACTS_RAIL_WIDTH : 0);
+  return (layout.sidebarCollapsed ? 0 : visibleSidebarWidth({ sidebarWidth: layout.sidebarWidth })) + (contactsRail.shown(layout) ? CONTACTS_RAIL_WIDTH : 0);
 }
 
-/** The app rail and the frame gaps between the columns, measured on a desktop window. */
+/** The frame's gaps between the columns on a desktop window, plus the 80 px the left rail once took: the panel's limits did not move when it went. */
 const DESK_CHROME = 116;
 
 /**

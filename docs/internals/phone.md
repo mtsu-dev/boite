@@ -355,7 +355,7 @@ followed by running and queued turns. A failure or a stop stays in Activity whil
 unread, as a finish does; Mark all as read (`MarkAllRead.svelte`, desktop and
 phone) calls `threads.markRead` on each machine's core for every listed
 failure, stop and finish, and leaves questions and permissions; a middle click on the
-desktop rail's Activity button (`AppRail.svelte`) does the same for the finished rows
+desktop list foot's Activity button (`SidebarFoot.svelte`) does the same for the finished rows
 alone, on every machine, without opening the page (`readableThreads` with `['done']`). Each list's header shows the machine,
 which opens its connection settings, over the screen's name, and the project
 the + starts in, whose sheet also adds a project for owners. A conversation, a mochi's

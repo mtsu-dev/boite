@@ -93,13 +93,20 @@ export const CONTROL_HELP = `  threads [list] [--project <p>] [--archived]
   machine entrusted to it, which that machine lets mochis of the group drive`;
 
 /** The lines of USAGE for a mochi's own commands (agents/cli.ts). */
-export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md and its path
+export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, its path and its notebooks
+                                 (--domain <name>: that notebook)
   mochi remember <fact>          add a dated line to MEMORY.md
                                  (--section <title>: under that heading, else at
                                  the end; --replace <start>: in place of the one
-                                 line that starts so, refused on none or several)
+                                 line that starts so, refused on none or several;
+                                 --domain <name> [--about <text>]: to a notebook)
+  mochi recall <words>           dated excerpts of notebooks, older notes, earlier
+                                 conversations and desk answers (--limit <n>)
   mochi routines|triggers        list routines or event triggers
-  mochi schedule <json>          name, prompt, schedule; optional id (an edit keeps what it leaves out), enabled and check (a command: wake only when it prints something new)
+  mochi schedule <json>          name, prompt, schedule; optional id (an edit keeps what it leaves out), enabled, check (a command: wake only when it prints something new) and apart (true: a pass apart prepares it, you hear only what it found)
+  mochi checkpoints [routine]    what the passes of routines run apart left: the
+                                 last of each, or the last few of one routine
+                                 (its id or name) with their text
   mochi unschedule <routine-id>  remove one routine
   mochi watch|unwatch <thread-id>
                                  put a thread of its projects on its desk, or

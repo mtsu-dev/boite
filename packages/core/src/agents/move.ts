@@ -31,8 +31,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  AGENT_BUILTINS, AGENT_DAILY_BUDGET, AGENT_PICTURE_MAX_BYTES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX,
-  type AgentBuiltin, type AgentMoveResult, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSchedule, type AgentSelection, type AgentSession,
+  AGENT_BUILTINS, AGENT_DAILY_BUDGET, AGENT_NOTIFY, AGENT_WATCH_MINUTES, AGENT_PICTURE_MAX_BYTES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX,
+  type AgentBuiltin, type AgentMoveResult, type AgentNotify, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSchedule, type AgentSelection, type AgentSession,
   type CoordinationPeer, type Message, type MoveNotice, type RpcParams, type ThreadSummary, type Turn,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -92,7 +92,7 @@ export interface MoveHooks {
 
 /** One carried message: its excerpt, its role, the turn it belonged to (counted within the move) and when it was written. */
 interface MovedMessage { role: Message['role']; text: string; turn: number; at: number }
-interface MovedRoutine { name: string; prompt: string; schedule: AgentSchedule; enabled: boolean; spent: boolean; check?: string }
+interface MovedRoutine { name: string; prompt: string; schedule: AgentSchedule; enabled: boolean; spent: boolean; check?: string; builtin?: 'morning' }
 interface MovedSettings { autoMemory: boolean; eventWakes: boolean; addProjects: boolean; dailyBudgetUsd: number | null; subagents: { enabled: boolean; paused: boolean; anyModel: boolean } }
 /** One waiting fact: `written` orders the versions of a key on the source. */
 interface MovedFact { key: string; text: string; written: number }
@@ -111,6 +111,8 @@ export interface BotMovePayload {
     picture?: string;
     /** Kept at the top of the bots list; a target that predates it reads the bot unpinned. */
     pinned?: true;
+    /** When it writes to the user; a target that predates them reads the defaults. */
+    notify?: AgentNotify; watchMinutes?: number;
   };
   settings: MovedSettings | null;
   brain: Partial<Record<(typeof MOVED_BRAIN_FILES)[number], string>>;
@@ -376,13 +378,14 @@ export class BotMoves {
     const routines = this.#store.records.list('routine').filter(routine => routine.agentId === agent.id).map(routine => ({
       name: routine.name, prompt: routine.prompt, schedule: routine.schedule, enabled: routine.enabled,
       spent: routine.schedule.kind === 'once' && routine.lastScheduledAt !== null,
-      ...(routine.check ? { check: routine.check } : {}),
+      ...(routine.check ? { check: routine.check } : {}), ...(routine.builtin ? { builtin: routine.builtin } : {}),
     }));
     const payload: BotMovePayload = {
       v: 1, requestId, from: { coreId: self, name },
       profile: {
         id: agent.id, name: agent.name, domain: agent.domain, instructions: agent.instructions, avatar: agent.avatar, status: agent.status === 'paused' ? 'paused' : 'active',
         ...(agent.builtin === undefined ? {} : { builtin: agent.builtin }), ...(agent.pinned === true ? { pinned: true as const } : {}), projectIds,
+        ...(agent.notify === undefined ? {} : { notify: agent.notify }), ...(agent.watchMinutes == null ? {} : { watchMinutes: agent.watchMinutes }),
         selection: { providerId: agent.selection.providerId, model: agent.selection.model, effort: agent.selection.effort, permissionMode: agent.selection.permissionMode },
         ...(this.#store.pictures.has(agent.avatar) ? { picture: this.#store.pictures.get(agent.avatar).dataUrl } : {}),
       },
@@ -542,8 +545,8 @@ export class BotMoves {
       }
       const placed = applied.profile !== profilePrint ? this.#place(peer, payload.profile) : null;
       const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, ...kept } = before;
-      // The source's profile replaces the pin with the rest: unpinned there while it moved, it is unpinned here.
-      const { pinned: _pinned, ...unpinned } = kept;
+      // The source's profile replaces the pin and when it writes with the rest: unpinned there while it moved, it is unpinned here.
+      const { pinned: _pinned, notify: _notify, watchMinutes: _watch, ...unpinned } = kept;
       const current = placed === null ? kept : unpinned;
       const after = this.#store.records.update('profile', before.id, before.revision, { ...current, ...placed?.value, selection });
       this.#store.group.profileChanged(before, after);
@@ -598,6 +601,7 @@ export class BotMoves {
       value: {
         name: moved.name, domain: shipped?.domain ?? moved.domain, instructions: shipped?.instructions ?? moved.instructions, avatar: this.#picture(moved),
         status: moved.status, projectIds, ...(moved.builtin === undefined ? {} : { builtin: moved.builtin }), ...(moved.pinned === true ? { pinned: true } : {}),
+        ...(moved.notify === undefined ? {} : { notify: moved.notify }), ...(moved.watchMinutes === undefined ? {} : { watchMinutes: moved.watchMinutes }),
       },
       projectIds, groupProjects,
     };
@@ -656,7 +660,7 @@ export class BotMoves {
         nextAt: !enabled ? null : routine.schedule.kind === 'once' ? routine.schedule.at : nextOccurrence(routine.schedule, now),
         lastTurnId: null, lastScheduledAt: routine.spent ? (routine.schedule as { at: number }).at : null, lastOutcome: null,
         // Its check comes along and starts from nothing seen: the same command may print something else on this machine.
-        check: routine.check ?? null, checkSeen: null,
+        check: routine.check ?? null, checkSeen: null, ...(routine.builtin ? { builtin: routine.builtin } : {}),
       });
     }
   }
@@ -753,6 +757,8 @@ function readPayload(raw: unknown): BotMovePayload {
     status: oneOf(p.status, 'bot.move.profile.status', ['active', 'paused']),
     ...(p.builtin === undefined ? {} : { builtin: oneOf(p.builtin, 'bot.move.profile.builtin', AGENT_BUILTINS) }),
     ...(p.pinned === undefined || !boolean(p.pinned, 'bot.move.profile.pinned') ? {} : { pinned: true as const }),
+    ...(p.notify === undefined ? {} : { notify: oneOf(p.notify, 'bot.move.profile.notify', AGENT_NOTIFY) }),
+    ...(p.watchMinutes === undefined ? {} : { watchMinutes: integer(p.watchMinutes, 'bot.move.profile.watchMinutes', AGENT_WATCH_MINUTES.min, AGENT_WATCH_MINUTES.max) }),
     projectIds: ids(p.projectIds, 'bot.move.profile.projectIds', 50),
     ...(p.picture === undefined ? {} : { picture: text(p.picture, 'bot.move.profile.picture', PICTURE_URL_MAX) }),
     selection: {
@@ -797,8 +803,10 @@ function readPayload(raw: unknown): BotMovePayload {
       name: text(entry.name, `${field}.name`, AGENT_ROUTINE_NAME_MAX), prompt: text(entry.prompt, `${field}.prompt`, AGENT_ROUTINE_PROMPT_MAX),
       schedule: checkSchedule(entry.schedule as unknown as AgentSchedule), enabled: boolean(entry.enabled, `${field}.enabled`), spent: boolean(entry.spent, `${field}.spent`),
       ...(entry.check === undefined ? {} : { check: text(entry.check, `${field}.check`, AGENT_ROUTINE_CHECK_MAX) }),
+      ...(entry.builtin === undefined ? {} : { builtin: oneOf(entry.builtin, `${field}.builtin`, ['morning'] as const) }),
     };
   });
+  if (routines.filter(routine => routine.builtin).length > 1) throw invalidParams('bot.move.routines: expected at most one morning brief');
   object(raw.history, 'bot.move.history');
   const h = raw.history;
   if (!Array.isArray(h.messages) || h.messages.length > MOVE_MESSAGES_MAX) throw invalidParams(`bot.move.history.messages: expected at most ${MOVE_MESSAGES_MAX} messages`);

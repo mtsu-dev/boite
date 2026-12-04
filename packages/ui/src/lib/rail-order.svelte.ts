@@ -1,8 +1,8 @@
 /**
- * The order of the app rail's pictures (AppRail.svelte), bots and teams mixed, as the user dragged them. Each entry
- * is `machineId:bot:id` or `machineId:team:id`; this device keeps it, the way it keeps its column widths. With
- * nothing saved, or for a picture the saved order does not name yet, the rail's own order stands: teams first, then
- * pinned bots, then the rest as they were made.
+ * The order of the mochis at the head of the desktop's list (SidebarMochis.svelte), bots and teams mixed, as the
+ * user dragged them. Each entry is `machineId:bot:id` or `machineId:team:id`; this device keeps it, the way it keeps
+ * its column widths. With nothing saved, or for an entry the saved order does not name yet, the list's own order
+ * stands: teams first, then pinned bots, then the rest as they were made.
  */
 const STORAGE_KEY = 'boite.rail.order';
 
@@ -11,7 +11,7 @@ function read(): string[] {
     const stored: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
     return Array.isArray(stored) ? stored.filter((entry): entry is string => typeof entry === 'string') : [];
   } catch {
-    // A damaged order starts over from the rail's own.
+    // A damaged order starts over from the list's own.
     return [];
   }
 }

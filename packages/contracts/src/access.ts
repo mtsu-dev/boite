@@ -52,6 +52,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // The agent's own thread, created again if it was lost: a thread the phone then opens like any other.
   'agents.open',
   'agents.runtime.get', 'agents.brain.get', // Read the same identity settings and memory shown on its host.
+  'agents.checkpoints', // The brain's checkpoints of routines run apart, read as agents.brain.get reads its memory.
+  'agents.notebooks.list', 'agents.notebook.get', // The rest of that memory: its notebooks, read as MEMORY.md is.
   // A bot's imported picture, drawn on its rows: bounded image bytes the owner stored, named by their hash; no path.
   'agents.picture.get',
   'agents.event', // A paired script wakes a bot with an outside event, quoted as data; pair one device per service to revoke it alone.
@@ -352,7 +354,12 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   // A persistent agent's own records, from its own thread only (agents/store.ts refuses any other agent's).
   ['agents.snapshot', 'its own identity, routines, desk and status; no other agent, grant or entrustment'],
   ['agents.brain.get', 'its own AGENTS.md and MEMORY.md, which its context block already carries'],
+  ['agents.checkpoints', 'the checkpoints its own routines run apart wrote in its brain, which its shell reads anyway'],
   ['agents.memory.note', 'a dated line in its own MEMORY.md, at the end, under a heading or in place of one line, refused past the size every turn reads'],
+  ['agents.notebooks.list', 'the names, subjects and sizes of its own notebooks, files of its own brain'],
+  ['agents.notebook.get', 'one of its own notebooks, a file of its own brain it could open anyway'],
+  ['agents.notebook.note', 'a dated line in one of its own notebooks, created at need, under the same caps as MEMORY.md plus a count of notebooks'],
+  ['agents.memory.recall', 'bounded excerpts of what it already reads: its own notebooks and older notes, its own thread before its current session, and the final answers of the threads on its own desk'],
   ['agents.session.new', 'a fresh provider session for its own thread, applied when its turn ends; memory, routines, desk and history stay, a mochi at most once in 30 minutes'],
   ['agents.routine.save', 'its own routines, the clock its wakes run on; the owner pauses it or caps its daily spend'],
   ['agents.routine.remove', 'removing one of its own routines'],
@@ -545,6 +552,32 @@ export interface Caller {
   permissions?: readonly PluginPermission[];
   /** Set on a plugin connection: the plugin its token was minted for. */
   pluginId?: string;
+  /** Set on an agent connection of a routine's pass run apart (`agents/apart.ts`): it reaches `APART_METHODS` only. */
+  apart?: boolean;
+}
+
+/**
+ * What a routine's pass run apart reaches of `AGENT_METHODS`: it looks and
+ * does not act. Its mochi's records, projects and threads read as the mochi's
+ * own (`agents/apart.ts` names the mochi's thread for it); its own thread's
+ * files, plan and browser. Asking the user, starting or steering a thread,
+ * writing the mochi's memory or routines and asking for a setting are the
+ * mochi's, which reads the pass's report and decides.
+ */
+export const APART_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>([
+  'agents.snapshot', 'agents.brain.get', 'agents.checkpoints',
+  'resident.view', 'resident.threads', 'resident.thread',
+  'agent.where', 'agent.projects', 'agent.state', 'agent.settings',
+  'threads.capabilities', 'threads.pullRequests', 'threads.tasks.get', 'threads.tasks.set', 'threads.tasks.change',
+  'files.list', 'files.read', 'git.status', 'git.diff', 'todos.list', 'questions.list', 'browser.command',
+]);
+
+/** What a pass run apart is told to do instead of the action it was refused. */
+function apartHint(method: RpcMethodName): string {
+  if (method === 'questions.ask' || method === 'secrets.ask') return 'nobody answers a pass: put the question in your report and your mochi asks the user';
+  if (method === 'agents.memory.note' || method.startsWith('agents.routine.')) return 'put it in your report: your mochi keeps its memory and routines';
+  if (method === 'settings.request' || method === 'agents.settings.request') return 'suggest the change in your report: your mochi asks the user';
+  return 'suggest it as the next step in your report: your mochi reads it and acts';
 }
 
 /**
@@ -605,6 +638,9 @@ export function accessRefusal(method: RpcMethodName, caller: Caller, params?: un
     const named = (params as { threadId?: unknown } | null | undefined)?.threadId;
     if (caller.threadId === null || named !== caller.threadId) {
       return { message: `${method} is for thread ${caller.threadId ?? 'none'}, not thread ${String(named)}`, data: { method, threadId: named } };
+    }
+    if (caller.apart === true && !APART_METHODS.has(method)) {
+      return { message: `${method} is refused in a routine pass run apart, which looks and does not act; ${apartHint(method)}`, data: { method, principal: 'agent' } };
     }
     return null;
   }

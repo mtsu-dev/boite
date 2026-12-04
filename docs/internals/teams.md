@@ -276,8 +276,9 @@ and an update of the app.
 ### In the app
 
 Turn on Teams in Settings > Experiments in Nightly or Dev. A Teams section
-then heads the Mochis page's list, above the mochis, on the desktop and on the phone
-(`components/agents/AgentsRail.svelte`). The heading stays while there is no
+then heads the Mochis list on a phone and below 720 px, above the mochis
+(`components/agents/AgentsRail.svelte`); on the desktop the teams lead the mochis
+at the head of the sidebar (`SidebarMochis.svelte`), whose `+` makes one. The heading stays while there is no
 team yet, with one line under it, "No team yet: put a few mochis in one chat.",
 and beside it the New team button; a search shows the section only over the
 teams it finds. Each team that is not archived is a
@@ -320,9 +321,9 @@ Paused or Archived; on a phone over the chat, with the way back and the team's
 pictures. It has no terminal or panel. Its menu holds Edit the team,
 Pause or Resume, and Archive, which asks first; an archived team's menu holds
 Edit the team and Restore (`teamMenuItems` and `pickTeamAction`,
-`lib/team-menu.ts`). A right click on the team's picture in the window's rail
+`lib/team-menu.ts`). A right click on the team's entry at the head of the sidebar
 opens that menu after Open, a module the Teams' lazy entry loads; a refusal
-shows in the window. Open, or a click on the picture, shows the team's chat in
+shows in the window. Open, or a click on the entry, shows the team's chat in
 place of any form on the Mochis page, Edit with the dialog over it: a request
 the page answers (`showTeam`, `lib/agents-view.svelte.ts`).
 Edit opens the same dialog on the team: its name and

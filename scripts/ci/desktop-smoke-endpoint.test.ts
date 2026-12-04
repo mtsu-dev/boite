@@ -71,4 +71,43 @@ describe('desktop smoke evidence', () => {
       '  401   400   400 R     98.0       00:30 /tmp/Boite.app/Contents/MacOS/boite-core',
     ]);
   });
+
+  test('keeps the app group, the keeper of the data directory and everything below them, even listed before its parent', async () => {
+    const { processTree } = await import('./desktop-smoke-evidence.ts');
+    const header = '  PID  PPID  PGID TPGID STAT  %CPU     ELAPSED TTY      COMMAND';
+    const ps = [
+      header,
+      '  400     1   400     0 S      0.0       00:31 ??       /tmp/Boite.app/Contents/MacOS/boite-shell',
+      '  401   400   400     0 S      0.5       00:30 ??       /tmp/Boite.app/Contents/MacOS/boite-core',
+      '  390   410   390   390 Ss+    0.0       00:02 ttys003  /bin/sh',
+      '  410     1   410     0 Ss     0.1       00:20 ??       /tmp/Boite.app/Contents/MacOS/boite-core --keeper --data-dir /tmp/boite-installed-a/data --socket /tmp/k.sock',
+      '  420     1   420     0 Ss     0.0       00:20 ??       /tmp/Boite.app/Contents/MacOS/boite-core --keeper --data-dir /tmp/boite-installed-b/data --socket /tmp/other.sock',
+      '  421   420   421   421 Ss+    0.0       00:02 ttys004  /bin/sh',
+    ].join('\n');
+    const tree = processTree(ps, row => row.pgid === 400 || row.command.includes('/tmp/boite-installed-a/data'));
+    expect(tree.rows.map(row => [row.pid, row.tty])).toEqual([[400, '??'], [401, '??'], [390, 'ttys003'], [410, '??']]);
+    expect(tree.text.split('\n')[0]).toBe(header);
+    expect(tree.rows[3]!.command).toEndWith('--socket /tmp/k.sock');
+  });
+
+  test('times a launch that ends, and stops one still running at its deadline instead of waiting for it', async () => {
+    const { timedLaunch } = await import('./desktop-smoke-evidence.ts');
+    expect(await timedLaunch([process.execPath, '-e', 'process.exit(3)'], 30)).toMatch(/^exited with 3 after \d+ ms$/);
+    const at = performance.now();
+    expect(await timedLaunch([process.execPath, '-e', 'setTimeout(() => {}, 60_000)'], 1)).toBe('still running after 1 s, stopped');
+    expect(performance.now() - at).toBeLessThan(10_000);
+  });
+
+  test('keeps the header and the busiest rows by CPU, each cut', async () => {
+    const { busiest } = await import('./desktop-smoke-evidence.ts');
+    const ps = [
+      '  PID  PPID STAT  %CPU %MEM     ELAPSED COMMAND',
+      '  101     1 Ss     0.0  0.1       10:00 /usr/libexec/idle',
+      '  102     1 Rs    97.5  2.0       00:40 /usr/libexec/oahd-helper ' + 'x'.repeat(300),
+      '  103     1 S     12.0  0.5       01:00 /usr/sbin/mds',
+    ].join('\n');
+    const lines = busiest(ps, 2).split('\n');
+    expect(lines.map(line => line.trim().split(/\s+/)[0])).toEqual(['PID', '102', '103']);
+    expect(lines[1]!.length).toBe(200);
+  });
 });

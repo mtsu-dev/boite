@@ -2,8 +2,9 @@ import type { AgentSchedule, RpcParams } from '@boite/contracts';
 import { memoryHeading, spentAgentRoutine } from '@boite/contracts';
 import type { CoreClient } from '../client.ts';
 import { targetOf } from '../control-cli.ts';
+import { notebookCommand } from './notebook-cli.ts';
 
-const BOT_ACTIONS = 'memory, remember, routines, triggers, schedule, unschedule, watch, unwatch or new-session';
+const BOT_ACTIONS = 'memory, remember, recall, routines, checkpoints, triggers, schedule, unschedule, watch, unwatch or new-session';
 
 
 /** `boite mochi ...` (`boite agent` before) from a bot's own thread. Authentication stays in the existing boite CLI. */
@@ -21,11 +22,10 @@ export async function botCommand(client: CoreClient, threadId: string, args: str
     try { return JSON.parse(rest.join(' ')) as T; }
     catch { throw new Error(`mochi ${action} needs a JSON object`); }
   };
+  // MEMORY.md with its notebooks, one notebook, `remember --domain` and `recall` (notebook-cli.ts).
+  const notebooks = await notebookCommand(client, threadId, agent.id, action, rest);
+  if (notebooks !== undefined) return notebooks;
   switch (action) {
-    case 'memory': {
-      const brain = await client.call('agents.brain.get', { threadId, agentId: agent.id });
-      return { memory: `${brain.path}/MEMORY.md`, text: brain.memory };
-    }
     case 'remember': {
       // --replace "<start of a line>" and --section "<heading>", anywhere among the words of the fact.
       const words: string[] = [];
@@ -48,8 +48,14 @@ export async function botCommand(client: CoreClient, threadId: string, args: str
     }
     case 'routines': return snapshot.routines;
     case 'triggers': return snapshot.triggers ?? [];
+    case 'checkpoints': {
+      // `[routine]`: its id or its name; without, the last checkpoint of each routine run apart.
+      const named = rest.join(' ').trim();
+      const routine = named ? snapshot.routines.find(r => r.id === named) ?? snapshot.routines.find(r => r.name.toLowerCase() === named.toLowerCase()) : undefined;
+      return client.call('agents.checkpoints', { threadId, ...(named ? { routineId: routine?.id ?? named } : {}) });
+    }
     case 'schedule': {
-      const value = json<{ name?: string; prompt?: string; schedule?: AgentSchedule; id?: string; expectedRevision?: number; enabled?: boolean; check?: string | null }>();
+      const value = json<{ name?: string; prompt?: string; schedule?: AgentSchedule; id?: string; expectedRevision?: number; enabled?: boolean; check?: string | null; apart?: boolean }>();
       const previous = value.id ? snapshot.routines.find(r => r.id === value.id) : undefined;
       if (value.id && !previous) throw new Error(`mochi schedule: no routine ${value.id}; boite mochi routines lists yours`);
       // A spent once routine was disabled by the scheduler; giving it a new schedule re-arms it.
@@ -61,7 +67,9 @@ export async function botCommand(client: CoreClient, threadId: string, args: str
         value: { agentId: agent.id, name: value.name ?? previous?.name as string, prompt: value.prompt ?? previous?.prompt as string, schedule: value.schedule ?? previous?.schedule as AgentSchedule,
           enabled: value.enabled ?? (rearm ? true : previous?.enabled ?? true), nextAt: null, lastTurnId: null, lastScheduledAt: null,
           // Left out, an edit keeps the check it had; null or "" removes it.
-          check: value.check === undefined ? previous?.check ?? null : value.check },
+          check: value.check === undefined ? previous?.check ?? null : value.check,
+          // Left out, an edit keeps whether the routine runs apart.
+          apart: value.apart ?? previous?.apart === true },
       };
       return client.call('agents.routine.save', params);
     }

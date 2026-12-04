@@ -4,7 +4,7 @@ import { echoThread, quietAgent, startTestCore, waitFor } from '../../packages/c
 import { setDriver } from '../../packages/core/src/drivers/index.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { ensureProductionUi } from './lib/prod-ui.ts';
-import { openRailBot } from './lib/bots.ts';
+import { openSidebarBot } from './lib/bots.ts';
 
 /*
  * A mochi's conversation on a real core: its composer's model, effort and mode
@@ -38,7 +38,7 @@ test("a mochi's composer chips change its settings, and its next turn runs on th
     await waitFor(() => harness.core.journal.listTurns(threadId).some(turn => turn.status === 'done'), 10_000);
     const profile = () => harness.core.workforce.records.get('profile', agent.id)!;
     page = await BrowserPage.launch({ url: `${harness.url}/?token=${harness.token}`, windowSize: { width: 1440, height: 900 } });
-    await openRailBot(page, agent.id, 30_000);
+    await openSidebarBot(page, agent.id, 30_000);
     const chip = (testid: string) => `.agents-main [data-testid=composer] [data-testid=${testid}]`;
     await page.waitFor(`document.querySelector('${chip('composer-picker')}')?.getAttribute('aria-haspopup') === 'menu'`, 30_000);
 
