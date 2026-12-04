@@ -117,17 +117,18 @@ test('a finished feature is on in every build and experiments have their switche
   expect(phonePage('experiments', null, true)).toBe('home');
   // A Release has no switch to flip: the stored choice stays as it was.
   setExperiment('draft-backdrop', false);
-  expect(chosenExperiments()).toEqual(['draft-backdrop', 'discord-presence']);
+  // The rich presence left the experiments for a setting in General: its old id is dropped like the others.
+  expect(chosenExperiments()).toEqual(['draft-backdrop']);
 
   // The same device on a Nightly finds its switch as it left it.
   primarySays(NIGHTLY);
-  expect(readExperiments()).toEqual([...FINISHED, 'draft-backdrop', 'discord-presence']);
+  expect(readExperiments()).toEqual([...FINISHED, 'draft-backdrop']);
   expect(experimentsShown()).toBe(true);
   expect(navOf('advanced', true)).toContain('experiments');
   expect(desktopPage('experiments', true)).toBe('experiments');
   // A finished feature has no switch, on any build.
   setExperiment('resident-agents', false);
-  expect(readExperiments()).toEqual([...FINISHED, 'draft-backdrop', 'discord-presence']);
+  expect(readExperiments()).toEqual([...FINISHED, 'draft-backdrop']);
 
   running = mount(ExperimentsPage, { target: document.body, props: { store: new Store() } });
   flushSync();
@@ -137,24 +138,14 @@ test('a finished feature is on in every build and experiments have their switche
   const backdrop = () => document.querySelector<HTMLInputElement>('input[data-testid=experiment-draft-backdrop]')!;
   expect(backdrop().checked).toBe(true);
   expect(backdrop().closest('label')?.textContent).toContain(strings.experiments['draft-backdrop'].title);
-  // The rich presence's switch, on, has its preview under it, fetched on demand: idle with no agent at work.
-  await vi.waitFor(() => expect(document.querySelector('[data-testid=presence-details]')?.textContent).toBe('Idle'));
-  // A Nightly's card says so, under the name its window title uses, with the night icon, as the core sends it.
-  expect(document.querySelector('[data-testid=presence-name]')?.textContent).toBe(strings.app.nightlyName);
-  expect(document.querySelector('[data-testid=presence-logo]')?.getAttribute('src')).toBe('./icons/icon-nightly.svg');
-  // The primary core moves to a Dev build while the page is open: the card follows it.
-  primarySays('2.0.0-dev.20261129.1');
-  flushSync();
-  expect(document.querySelector('[data-testid=presence-name]')?.textContent).toBe('Boite Dev');
-  expect(document.querySelector('[data-testid=presence-logo]')?.getAttribute('src')).toBe('./icons/icon-dev.svg');
-  primarySays(NIGHTLY);
-  flushSync();
-  expect(document.querySelector('[data-testid=presence-name]')?.textContent).toBe(strings.app.nightlyName);
+  // No switch and no preview of the rich presence here: it has its own card in General.
+  expect(document.querySelector('[data-testid=experiment-discord-presence]')).toBeNull();
+  expect(document.querySelector('[data-testid=presence-settings]')).toBeNull();
   backdrop().click();
   flushSync();
   await tick();
   expect(backdrop().checked).toBe(false);
-  expect(readExperiments()).toEqual([...FINISHED, 'discord-presence']);
+  expect(readExperiments()).toEqual(FINISHED);
 });
 
 test('a phone keeps the list its desktop app chose, and has the experiment of it once its core runs experiments', async () => {

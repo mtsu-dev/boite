@@ -2,10 +2,11 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { PRESENCE_BRANDS, PRESENCE_LINK, RpcErrorCode, type PresenceStatus } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { encodeFrame, FrameReader, Op, socketCandidates, socketLabel } from '../src/presence/ipc.ts';
+import { registerPresence } from '../src/presence/rpc.ts';
 import { PresenceService, type PresenceOwner } from '../src/presence/service.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 
@@ -56,9 +57,13 @@ afterEach(async () => {
   dir = '';
 });
 
-async function chatApp(name: string, user: { username: string; global_name?: string } | null): Promise<FakeChatApp> {
+function chatPath(name: string): string {
   if (!dir) dir = mkdtempSync(join(tmpdir(), 'boite-presence-'));
-  const app = new FakeChatApp(join(dir, name), user);
+  return process.platform === 'win32' ? `\\\\.\\pipe\\${basename(dir)}-${name}` : join(dir, name);
+}
+
+async function chatApp(name: string, user: { username: string; global_name?: string } | null): Promise<FakeChatApp> {
+  const app = new FakeChatApp(chatPath(name), user);
   await app.listen();
   apps.push(app);
   return app;
@@ -84,7 +89,7 @@ function service(paths: () => string[], paceMs = 4_000): PresenceService {
 test('one activity reaches Discord and a second chat app side by side, paced, then is cleared when the app that set it leaves', async () => {
   const discord = await chatApp('discord-ipc-0', { username: 'ada', global_name: 'Ada' });
   const bridge = await chatApp('discord-ipc-1', null);
-  const presence = service(() => [discord.path, bridge.path, join(dir, 'discord-ipc-2')], 300);
+  const presence = service(() => [discord.path, bridge.path, chatPath('discord-ipc-2')], 300);
   const app = owner();
 
   const status = await presence.set({ details: 'Working on boite', state: '2 agents · Opus 5.5', startedAt: 1_700_000_000_000, button: 'Get Boite' }, app);
@@ -97,7 +102,7 @@ test('one activity reaches Discord and a second chat app side by side, paced, th
     assets: { large_image: PRESENCE_BRANDS.nightly.image, large_text: 'boite (de nuit)' }, buttons: [{ label: 'Get Boite', url: PRESENCE_LINK }],
   });
   await waitFor(() => presence.status().targets.length === 2);
-  expect(presence.status().targets.sort((a, b) => a.socket.localeCompare(b.socket))).toEqual([{ socket: 'discord-ipc-0', user: 'Ada' }, { socket: 'discord-ipc-1', user: null }]);
+  expect(presence.status().targets.sort((a, b) => a.socket.localeCompare(b.socket))).toEqual([{ socket: socketLabel(discord.path), user: 'Ada' }, { socket: socketLabel(bridge.path), user: null }]);
 
   // Three changes inside one pace: the chat app gets the last, once, after the pause.
   await presence.set({ details: 'Working on boite', state: '3 agents' }, app);
@@ -115,14 +120,13 @@ test('one activity reaches Discord and a second chat app side by side, paced, th
 });
 
 test('a chat app started later gets the activity at the next look, and one that leaves is dropped from the status', async () => {
-  if (!dir) dir = mkdtempSync(join(tmpdir(), 'boite-presence-'));
-  const path = join(dir, 'discord-ipc-0');
+  const path = chatPath('discord-ipc-0');
   const presence = service(() => [path]);
   const app = owner();
   expect((await presence.set({ details: 'Idle in Boite' }, app)).targets).toEqual([]);
   const discord = await chatApp('discord-ipc-0', { username: 'ada' });
   await waitFor(() => discord.activities().length === 1 && app.statuses.length > 0);
-  expect(app.statuses.at(-1)).toEqual({ active: true, targets: [{ socket: 'discord-ipc-0', user: 'ada' }] });
+  expect(app.statuses.at(-1)).toEqual({ active: true, targets: [{ socket: socketLabel(discord.path), user: 'ada' }] });
   await discord.close();
   apps.splice(apps.indexOf(discord), 1);
   await waitFor(() => app.statuses.at(-1)?.targets.length === 0);
@@ -139,11 +143,11 @@ test('a chat app\'s close frame or a refusal leaves the others showing', async (
   await waitFor(() => presence.status().targets.length === 2 && refusing.activities().length === 1);
   // The app that answered with an error is not listed as showing it.
   await Bun.sleep(50);
-  expect(presence.status().targets.map(t => t.socket).sort()).toEqual(['discord-ipc-0', 'discord-ipc-1']);
+  expect(presence.status().targets.map(t => t.socket).sort()).toEqual([socketLabel(quitting.path), socketLabel(staying.path)]);
   for (const socket of quitting.sockets) socket.write(encodeFrame(Op.Close, { code: 4000, message: 'Invalid Client ID' }));
   await waitFor(() => presence.status().targets.length === 1);
-  expect(presence.status().targets[0]!.socket).toBe('discord-ipc-1');
-  expect(app.statuses.at(-1)).toEqual({ active: true, targets: [{ socket: 'discord-ipc-1', user: 'ada' }] });
+  expect(presence.status().targets[0]!.socket).toBe(socketLabel(staying.path));
+  expect(app.statuses.at(-1)).toEqual({ active: true, targets: [{ socket: socketLabel(staying.path), user: 'ada' }] });
 });
 
 test('only the socket that set the presence clears it', async () => {
@@ -189,4 +193,23 @@ test('presence.set checks its activity, is the owner\'s alone, and clears from a
   try {
     expect(await device.call('presence.set', { activity: { details: 'Working' } }).catch(error => error)).toMatchObject({ rpc: { code: RpcErrorCode.Refused } });
   } finally { device.close(); }
+});
+
+test('a Release core shows the desktop app\'s presence too, under the Release brand: it is no longer an experiment', async () => {
+  harness = await startTestCore({ version: '2.0.0', agentDefaults: 'boot' });
+  const app = await chatApp('discord-ipc-0', { username: 'tester' });
+  expect(harness.core.router.has('presence.set')).toBe(true);
+  // Use only the test socket. The real Windows pipe names cannot be redirected by a temporary directory.
+  const presence = new PresenceService({ applicationId: '1234', kind: 'release', log: () => {}, candidates: () => [app.path] });
+  services.push(presence);
+  registerPresence(harness.core, presence);
+  const shell = await connect(harness.url, harness.token, { client: { name: 'shell', version: 'test' } });
+  try {
+    const shown = await shell.call('presence.set', { activity: { details: 'Working', state: '4.2M tokens burned today' } });
+    expect(shown.active).toBe(true);
+    await waitFor(() => app.activities().length > 0);
+    expect(app.activities()[0]).toMatchObject({ details: 'Working', name: PRESENCE_BRANDS.release.name, assets: { large_image: PRESENCE_BRANDS.release.image } });
+  } finally {
+    shell.close();
+  }
 });

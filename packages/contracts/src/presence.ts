@@ -73,7 +73,8 @@ export interface PresenceRpcMethods {
    * Shows `activity` in every chat app listening on this machine, or clears
    * it (`null`). Owner only, from this machine's loopback: a chat app's socket
    * is on the machine that runs the core. Cleared too when the socket that set
-   * it closes. Refused in a build without the `discord-presence` experiment.
+   * it closes. The desktop app sets one only while this machine's
+   * `discordPresence` setting is on.
    */
   'presence.set': { params: { activity: PresenceActivity | null }; result: PresenceStatus };
 }

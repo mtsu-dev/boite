@@ -98,15 +98,21 @@ function spawnRead(core: Core, threadId: ThreadId, cwd: string, args: string[], 
 }
 
 /**
- * Waits for `work`, and stops that one git by its own process when it has not
- * answered in time: the thread's other processes are the agent's, never touched.
+ * Waits for `work`, and stops that one git with what it started when it has
+ * not answered in time: its own group and descendants, never the thread's
+ * other processes, which are the agent's. Stopping its pid alone left them
+ * running: `/usr/bin/git` on macOS is a shim whose child does the work, and
+ * under Rosetta those children kept loading Xcode's frameworks for minutes,
+ * each launch of a translated program on the machine waiting behind them.
  * `onLate` runs only when the deadline fired, not for a read or exit failure.
  */
-async function bounded<T>(spawned: { proc: { kill(): void } }, cwd: string, args: string[], work: Promise<T>, timeoutMs = GIT_READ_TIMEOUT_MS, onLate: () => void = () => undefined): Promise<T> {
+async function bounded<T>(spawned: { stop(): Promise<void> }, cwd: string, args: string[], work: Promise<T>, timeoutMs = GIT_READ_TIMEOUT_MS, onLate: () => void = () => undefined): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      spawned.proc.kill();
+      // SIGTERM to the group and its captured descendants now, SIGKILL to what is left after the grace.
+      // A stop that throws must not keep the timeout from being reported either.
+      try { void spawned.stop().catch(() => undefined); } catch { /* the rejection below still runs */ }
       // A log that throws must not keep the timeout from being reported.
       try { onLate(); } catch { /* the rejection below still runs */ }
       reject(refused(`git ${args[0] ?? ''} did not answer within ${timeoutMs / 1000} s in ${cwd}`, { args, cwd }));
