@@ -1,7 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import App from './App.svelte';
-import railSource from './components/AppRail.svelte?raw';
 import { store } from './lib/store.svelte';
 import { machineName, workspace } from './lib/workspace.svelte';
 import { writeExperiments } from './lib/experiments';
@@ -18,8 +17,6 @@ import { AgentsView, openAgent } from './lib/agents.svelte';
 import { saveAgent } from './lib/agent-menu';
 import { teamsOf } from './lib/teams.svelte';
 import { botEngine } from './lib/agents-view.svelte';
-import { subagentsAtWork, threadsAtWork } from './lib/work-counts';
-import { MOCHI_LAYOUT_STORAGE_KEY, mochiLayout } from './lib/mochi-layout.svelte';
 
 /**
  * The desktop behaviours the UX audit found broken, on the whole app over the
@@ -45,44 +42,45 @@ afterEach(() => {
   // A panel a test opened stays in memory: the next test starts with none, its thread list in place.
   rightPanel.threads = {};
   work.load();
-  mochiLayout.load();
   workspace.view = 'projects';
   undo.dismiss();
 });
 
-test('Mochi layout starts on with the app rail; switched off, a compact sidebar foot opens Mochis in the sidebar list, toggles the rail from Filter, and keeps Settings reachable when folded', async () => {
+test('a desktop draws one list: For you and the mochis at its head, the threads under them, a foot with Activity, Limits and Settings; folded, Mochis and Settings stay in the title bar', async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
   try {
-    // A fresh desktop draws the vertical AppRail and no sidebar foot.
-    await waitFor(() => document.querySelector('[data-testid=app-rail]') !== null);
-    expect(document.querySelector('[data-testid=sidebar-foot]')).toBeNull();
-    expect(window.localStorage.getItem(MOCHI_LAYOUT_STORAGE_KEY)).toBeNull();
-
-    // Switched off: no AppRail, the compact footer holds Activity, Mochis, Limits and Settings.
-    mochiLayout.set(false);
-    await waitFor(() => document.querySelector('[data-testid=sidebar-foot]') !== null);
+    await waitFor(() => document.querySelector('[data-testid=sidebar-foot]') !== null && document.querySelector('[data-testid=sidebar-mochi]') !== null && document.querySelector('[data-testid=thread-row]') !== null);
     expect(document.querySelector('[data-testid=app-rail]')).toBeNull();
     const foot = query('[data-testid=sidebar-foot]');
     expect(foot.querySelector('[data-testid=nav-activity]')).not.toBeNull();
-    expect(foot.querySelector('[data-testid=nav-agents]')).not.toBeNull();
     expect(foot.querySelector('[data-testid=nav-limits]')).not.toBeNull();
     expect(foot.querySelector('[data-testid=nav-settings]')).not.toBeNull();
     expect(document.querySelectorAll('[data-testid=nav-settings]')).toHaveLength(1);
+    // The mochis are the list's head, For you first: the foot has no Mochis button.
+    expect(document.querySelector('[data-testid=nav-agents]')).toBeNull();
+    const head = query('[data-testid=sidebar] [data-testid=sidebar-mochis]');
+    expect(head.firstElementChild?.getAttribute('data-testid')).toBe('for-you');
+    expect(head.compareDocumentPosition(query('[data-testid=thread-row]')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Mochis opens from the foot with the full list in the sidebar and a + menu; Back returns to threads.
-    query<HTMLButtonElement>('[data-testid=nav-agents]').click();
-    await waitFor(() => document.querySelector('[data-testid=agents-rail-add]') !== null && document.querySelector('[data-testid^="agent-entry-"]') !== null);
-    expect(document.querySelector('[data-testid=bot-column-head]')).toBeNull();
-    query<HTMLButtonElement>('[data-testid=side-back]').click();
-    await waitFor(() => store.page === 'chat' && document.querySelector('[data-testid=thread-row]') !== null);
+    // A mochi opens its conversation in the main column: the list stays, the mochi marked as the open one.
+    const entry = query<HTMLButtonElement>('[data-testid=sidebar-mochi][data-kind=bot]');
+    const id = entry.dataset['agentId']!;
+    entry.click();
+    await waitFor(() => store.page === 'agents' && !!store.openThread?.agentSessionId);
+    await waitFor(() => query(`[data-testid=sidebar-mochi][data-agent-id="${id}"]`).getAttribute('aria-current') === 'page');
+    expect(document.querySelector('.agents-rail')).toBeNull();
+    expect(document.querySelector('[data-testid=sidebar] [data-testid=thread-row]')).not.toBeNull();
+    store.showChat();
+    await waitFor(() => store.page === 'chat');
 
-    // Collapsing the sidebar removes the foot and puts the fallback Settings button in the titlebar; status-connection stays mounted.
+    // Collapsing the sidebar removes the foot and puts Mochis and Settings in the title bar; status-connection stays mounted.
     expect(document.querySelectorAll('[data-testid=status-connection]')).toHaveLength(1);
     store.sidebarCollapsed = true;
     flushSync();
     expect(document.querySelector('[data-testid=sidebar-foot]')).toBeNull();
     expect(document.querySelector('[data-testid=titlebar] [data-testid=nav-settings]')).not.toBeNull();
+    expect(document.querySelector('[data-testid=titlebar] [data-testid=nav-agents]')).not.toBeNull();
     expect(document.querySelectorAll('[data-testid=nav-settings]')).toHaveLength(1);
     expect(document.querySelectorAll('[data-testid=status-connection]')).toHaveLength(1);
     expect(query('[data-testid=status-connection]').getAttribute('data-state')).toBe('ready');
@@ -90,29 +88,40 @@ test('Mochi layout starts on with the app rail; switched off, a compact sidebar 
     flushSync();
     expect(document.querySelector('[data-testid=titlebar] [data-testid=nav-settings]')).toBeNull();
 
-    // Filter > Display switches Mochi layout on and persists it on this device; switching back restores the foot.
+    // Filter > Display has no layout switch left: one desktop layout.
     query<HTMLButtonElement>('[data-testid=grouping-options]').click();
-    await waitFor(() => document.querySelector('[data-value=mochi-layout]') !== null);
-    const toggle = () => query<HTMLButtonElement>('[data-value=mochi-layout]');
-    expect(toggle().getAttribute('aria-checked')).toBe('false');
-    toggle().click();
-    await waitFor(() => document.querySelector('[data-testid=app-rail]') !== null);
-    expect(document.querySelector('[data-testid=sidebar-foot]')).toBeNull();
-    expect(document.querySelectorAll('[data-testid=status-connection]')).toHaveLength(1);
-    expect(window.localStorage.getItem(MOCHI_LAYOUT_STORAGE_KEY)).toBe('1');
-    expect(toggle().getAttribute('aria-checked')).toBe('true');
-
-    toggle().click();
-    await waitFor(() => document.querySelector('[data-testid=sidebar-foot]') !== null);
-    expect(document.querySelector('[data-testid=app-rail]')).toBeNull();
-    expect(document.querySelectorAll('[data-testid=status-connection]')).toHaveLength(1);
-    expect(window.localStorage.getItem(MOCHI_LAYOUT_STORAGE_KEY)).toBe('0');
+    await waitFor(() => document.querySelector('[data-value=done]') !== null);
+    expect(document.querySelector('[data-value=mochi-layout]')).toBeNull();
   } finally {
     store.sidebarCollapsed = false;
     store.showChat();
   }
 });
-
+test('For you counts what waits on you across the mochis, lists who asks and what, and a pick opens that mochi', async () => {
+  writeExperiments(['resident-agents']);
+  await mountOnFake('/?fake=1&agents=1');
+  try {
+    await waitFor(() => document.querySelector('[data-testid=for-you-count]') !== null);
+    const button = query<HTMLButtonElement>('[data-testid=for-you]');
+    const total = Number(query('[data-testid=for-you-count]').textContent);
+    expect(total).toBeGreaterThan(0);
+    expect(button.getAttribute('aria-label')).toBe(fill(strings.sidebar.mochis.forYouWaiting, { count: String(total) }));
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    // One row per request, named by the mochi that asks.
+    button.click();
+    await waitFor(() => document.querySelectorAll('[data-testid=context-menu] [data-testid=for-you-item]').length === total);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    const iris = [...document.querySelectorAll<HTMLElement>('[data-testid=context-menu] [data-testid=for-you-item]')].find(row => row.textContent?.includes('Iris'));
+    expect(iris).toBeDefined();
+    const entry = [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochi]')].find(item => item.getAttribute('aria-label')?.startsWith('Iris'))!;
+    expect(entry.dataset['state']).toBe('waiting');
+    iris!.click();
+    await waitFor(() => store.page === 'agents' && entry.getAttribute('aria-current') === 'page');
+    expect(document.querySelector('[data-testid=context-menu]')).toBeNull();
+  } finally {
+    store.showChat();
+  }
+});
 test('a maximized panel stays with its thread: the Contacts page beside the list is not squeezed to nothing', async () => {
   writeExperiments([]);
   await mountOnFake();
@@ -131,13 +140,12 @@ test('a maximized panel stays with its thread: the Contacts page beside the list
   }
 });
 
-test('contacts are a place at the top of the rail, under Activity and above the bots, never a side of the Mochis column: its head folds the column on the right, a row opens a contact', async () => {
-  mochiLayout.set(true);
+test('contacts are a place in the list foot, after Activity, never a side of the Mochis page: its head folds the column on the right, a row opens a contact', async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake();
   try {
-    // A first start finds the column folded; the rail keeps Contacts with the places, right under Activity.
-    // The Bots page draws no such column: read it afresh each time.
+    // A first start finds the column folded; the list foot keeps Contacts with the places, right after Activity.
+    // The Mochis page draws no such column: read it afresh each time.
     const rail = () => query('[data-testid=contacts-rail]');
     // The column is fetched after the shell (`lib/contacts-entry.ts`).
     await waitFor(() => document.querySelector('[data-testid=contacts-rail]') !== null);
@@ -145,12 +153,12 @@ test('contacts are a place at the top of the rail, under Activity and above the 
     expect(query('main').compareDocumentPosition(rail()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(query('[data-testid=rail-contacts]').getAttribute('aria-current')).toBeNull();
     expect(document.querySelector('[data-testid=contacts-toggle]')).toBeNull();
-    const places = [...query('[data-testid=app-rail]').querySelectorAll('[data-testid=view-threads], [data-testid=nav-activity], [data-testid=rail-contacts], [data-testid=rail-add]')];
-    expect(places.map(button => button.getAttribute('data-testid'))).toEqual(['view-threads', 'nav-activity', 'rail-contacts', 'rail-add']);
+    const places = [...query('[data-testid=sidebar-foot]').querySelectorAll('[data-testid=nav-activity], [data-testid=rail-contacts]')];
+    expect(places.map(button => button.getAttribute('data-testid'))).toEqual(['nav-activity', 'rail-contacts']);
 
-    // The Bots column has no switch to Contacts: the rail's button opens the Contacts page in the main card.
+    // The Mochis page has no switch to Contacts: the foot's button opens the Contacts page in the main card.
     workspace.showAgents(store);
-    await waitFor(() => document.querySelector('[data-testid=side-head]') !== null);
+    await waitFor(() => store.page === 'agents');
     expect(document.querySelector('[data-testid=side-switch]')).toBeNull();
     query<HTMLButtonElement>('[data-testid=rail-contacts]').click();
     await waitFor(() => document.querySelector('[data-testid=home-add]') !== null);
@@ -222,7 +230,7 @@ test('a panel widened while the contacts column was folded gives the chat its ro
   }
 });
 
-test('a docked side panel leaves the list column alone: the thread list beside a chat panel, the mochi column beside a Desk card', async () => {
+test("a docked side panel leaves the list column alone: the thread list beside a chat panel and beside a mochi's panel", async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
   const folded = () => query('.body').classList.contains('sidebar-folded');
@@ -257,8 +265,7 @@ test('a docked side panel leaves the list column alone: the thread list beside a
   }
 });
 
-test('the rail puts teams first, and a picture moved with the keyboard keeps its new place on this device', async () => {
-  mochiLayout.set(true);
+test('the sidebar puts teams first among the mochis, says what a busy one does, and one moved with the keyboard keeps its new place on this device', async () => {
   writeExperiments(['teams']);
   localStorage.removeItem('boite.rail.order');
   await mountOnFake('/?fake=1&agents=1');
@@ -267,91 +274,57 @@ test('the rail puts teams first, and a picture moved with the keyboard keeps its
     await view.refresh();
     const [first] = view.snapshot!.profiles;
     await store.client!.call('teams.create', { name: 'Release crew', members: [first!.id] });
-    const order = () => [...document.querySelectorAll<HTMLElement>('.app-rail .bots > .slot')].map(slot => slot.dataset['railId']!.split(':').slice(1).join(':'));
-    await waitFor(() => order().some(key => key.startsWith('team:')) && order().filter(key => key.startsWith('bot:')).length >= 2);
-    // Untouched, the team leads.
-    expect(order()[0]).toMatch(/^team:/);
-    // A bot whose picture carries a badge says what the badge means beside its name, under the pointer.
-    const badged = [...document.querySelectorAll<HTMLElement>('[data-testid=rail-bot]')].filter(bot => ['waiting', 'failed', 'working', 'paused'].includes(bot.dataset['state']!));
-    expect(badged.length).toBeGreaterThan(0);
-    for (const bot of badged) expect(bot.closest('.slot')!.querySelector('.rail-name .note')?.textContent).toBe(strings.app.rail.state[bot.dataset['state'] as 'waiting']);
-    const bots = order().filter(key => key.startsWith('bot:'));
-    // ArrowUp on the second bot moves it above the first; the device keeps the order.
-    const second = query<HTMLButtonElement>(`[data-testid=rail-bot][data-agent-id="${bots[1]!.slice(4)}"]`);
+    const keyOf = (entry: HTMLElement) => entry.dataset['railId']!.split(':').slice(1).join(':');
+    const group = (list: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid=sidebar-mochis] .${list} > .mochi-entry`)].map(keyOf);
+    const rows = () => group('rows');
+    const faces = () => group('faces');
+    await waitFor(() => faces().some(key => key.startsWith('team:')) && rows().filter(key => key.startsWith('bot:')).length >= 2);
+    // Untouched, the team leads: at rest, it is the first face.
+    expect(faces()[0]).toMatch(/^team:/);
+    // A busy mochi says what it does under its name: the step of its turn, or that it waits on you, in the waiting colour.
+    const live = (name: string) => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochis] .row')]
+      .find(row => row.querySelector('.name')?.textContent === name)?.querySelector('[data-testid=sidebar-mochi-live]');
+    expect(live('Nova')?.textContent).toContain('Run the UI tests');
+    expect(live('Nova')?.getAttribute('data-tone')).toBe('working');
+    expect(live('Iris')?.getAttribute('data-tone')).toBe('waiting');
+    const bots = rows().filter(key => key.startsWith('bot:'));
+    // ArrowUp on the second row moves it above the first; the device keeps the order.
+    const second = query<HTMLButtonElement>(`[data-testid=sidebar-mochi][data-agent-id="${bots[1]!.slice(4)}"]`);
     second.focus();
     second.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
-    await waitFor(() => order().indexOf(bots[1]!) < order().indexOf(bots[0]!));
-    const saved = JSON.parse(localStorage.getItem('boite.rail.order') ?? '[]') as string[];
-    expect(saved.map(key => key.split(':').slice(1).join(':')).slice(0, order().length)).toEqual(order());
+    await waitFor(() => rows().indexOf(bots[1]!) < rows().indexOf(bots[0]!));
+    const saved = (JSON.parse(localStorage.getItem('boite.rail.order') ?? '[]') as string[]).map(key => key.split(':').slice(1).join(':'));
+    expect(saved.filter(key => rows().includes(key))).toEqual(rows());
+    expect(saved.filter(key => faces().includes(key))).toEqual(faces());
   } finally {
     localStorage.removeItem('boite.rail.order');
     store.showChat();
   }
 });
 
-test("the rail counts the threads and subagents at work and a mochi's unread replies, and the open mochi's working arc follows its squircle", async () => {
-  mochiLayout.set(true);
+test("a mochi at rest with replies not read carries a mark on its face and says so in its name; opened, the mark goes", async () => {
   writeExperiments(['resident-agents']);
-  await mountOnFake('/?fake=1&agents=1&working=3&team=1');
+  await mountOnFake('/?fake=1&agents=1');
   try {
-    // The Threads button: how many conversations work, as the projects' Working counts read them, then their subagents at work.
-    const working = threadsAtWork([store]);
-    const helpers = subagentsAtWork([store]);
-    expect(working).toBeGreaterThan(0);
-    expect(helpers).toBeGreaterThan(1);
-    await waitFor(() => document.querySelector('[data-testid=rail-threads-working]')?.textContent === String(working));
-    await waitFor(() => document.querySelector('[data-testid=rail-threads-subagents]')?.textContent === String(helpers));
-    // Both in one pill, stacked so the glyph stays readable beside it: the conversations on top, their subagents under.
-    const pill = query('[data-testid=view-threads] .count');
-    expect([...pill.children].map(number => number.getAttribute('data-testid'))).toEqual(['rail-threads-working', 'rail-threads-subagents']);
-    // jsdom applies no component style: the rail's own rules for the pair, injected as written.
-    const style = document.createElement('style');
-    style.textContent = [/\.count\.pair \{[^}]*\}/, /\.count\.pair\.wide \{[^}]*\}/].map(rule => railSource.match(rule)?.[0] ?? '').join('\n');
-    document.head.append(style);
-    try {
-      expect(getComputedStyle(pill).flexDirection).toBe('column');
-      // Past the tile, on the rail: its ring keeps the rail's ground, whatever the tile's state sets for the single pill.
-      expect((style.sheet!.cssRules[0] as CSSStyleRule).style.getPropertyValue('--count-ring').trim()).toBe('var(--rail-ground)');
-      expect(pill.classList.contains('wide')).toBe(working > 9 || helpers > 9);
-      expect(query('[data-testid=view-threads]').getAttribute('aria-label')).toBe(`${strings.sidebar.threads}, ${fill(strings.app.rail.workingMany, { count: String(working) })}, ${fill(strings.app.rail.subagentsMany, { count: String(helpers) })}`);
-      // Ten subagents or more: a tighter pill, so the two digits keep clear of the glyph.
-      const busy = store.threads.find(thread => thread.parentThreadId && subagentsAtWork([{ projects: store.projects, threads: [thread] }]) === 1)!;
-      store.threads = [...store.threads, ...Array.from({ length: 10 }, (_, at) => ({ ...busy, id: `wide-${at}` }))];
-      await waitFor(() => document.querySelector('[data-testid=rail-threads-subagents]')?.textContent === String(helpers + 10));
-      const wide = query('[data-testid=view-threads] .count');
-      expect(wide.classList.contains('wide')).toBe(true);
-      expect([getComputedStyle(wide).paddingTop, getComputedStyle(wide).paddingLeft]).toEqual(['2px', '3px']);
-    } finally {
-      style.remove();
-      store.threads = store.threads.filter(thread => !thread.id.startsWith('wide-'));
-    }
-    // A mochi with replies not read: their number on its picture, where a bare dot stood.
-    await waitFor(() => !!document.querySelector('[data-testid=rail-bot-unread]'));
-    const unread = query('[data-testid=rail-bot-unread]');
-    const count = Number(unread.dataset['count']);
-    expect(count).toBeGreaterThan(0);
-    expect(unread.textContent).toBe(String(count));
-    expect(unread.closest('[data-testid=rail-bot]')!.getAttribute('aria-label')).toContain(count === 1 ? strings.app.rail.unreadOne : fill(strings.app.rail.unreadMany, { count: String(count) }));
-    // At work, the arc is a circle around the disc; opened, the picture turns squircle and the arc follows its corners.
-    const worker = query<HTMLButtonElement>('[data-testid=rail-bot][data-state=working]');
-    const arc = () => worker.querySelector<HTMLElement>('[data-testid=rail-bot-orbit]')!.style.getPropertyValue('--orbit-radius');
-    expect(arc()).toBe('25.75px');
-    worker.click();
-    await waitFor(() => worker.getAttribute('aria-current') === 'page');
-    expect(arc()).toBe(`${Math.round(44 * 0.32) + 3.75}px`);
-    expect(worker.querySelector('.agent-avatar.squircle')).not.toBeNull();
+    await waitFor(() => !!document.querySelector('[data-testid=sidebar-mochis] .face-button [data-testid=sidebar-mochi-unread]'));
+    const face = query('[data-testid=sidebar-mochis] .face-button [data-testid=sidebar-mochi-unread]').closest<HTMLButtonElement>('[data-testid=sidebar-mochi]')!;
+    expect(face.getAttribute('aria-label')).toContain(strings.app.rail.unreadOne);
+    expect(face.getAttribute('title')).toContain(strings.app.rail.unreadOne);
+    face.click();
+    await waitFor(() => face.getAttribute('aria-current') === 'page');
+    expect(face.querySelector('[data-testid=sidebar-mochi-unread]')).toBeNull();
+    expect(face.getAttribute('aria-label')).not.toContain(strings.app.rail.unreadOne);
   } finally {
     store.showChat();
   }
 });
 
-test("a mochi's rail menu opens by keyboard and pointer, returns focus and acts on that mochi", async () => {
-  mochiLayout.set(true);
+test("a mochi's sidebar menu opens by keyboard and pointer, returns focus and acts on that mochi", async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
   try {
-    await waitFor(() => document.querySelector('[data-testid=rail-bot]') !== null);
-    const bot = query<HTMLButtonElement>('[data-testid=rail-bot]');
+    await waitFor(() => document.querySelector('[data-testid=sidebar-mochi][data-kind=bot]') !== null);
+    const bot = query<HTMLButtonElement>('[data-testid=sidebar-mochi][data-kind=bot]');
     const id = bot.dataset['agentId']!;
     bot.focus();
     const menuKey = new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true });
@@ -376,7 +349,7 @@ test("a mochi's rail menu opens by keyboard and pointer, returns focus and acts 
     query<HTMLButtonElement>('[data-testid=context-menu] [data-value=pin]').click();
     await waitFor(() => revision() > before);
     expect(view.snapshot?.profiles.find(profile => profile.id === id)?.pinned).toBe(true);
-    // Edit opens its settings on the Bots page.
+    // Edit opens its settings on the Mochis page.
     bot.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 80 }));
     await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=edit]') !== null);
     query<HTMLButtonElement>('[data-testid=context-menu] [data-value=edit]').click();
@@ -386,25 +359,19 @@ test("a mochi's rail menu opens by keyboard and pointer, returns focus and acts 
   }
 });
 
-test("the rail's Add rests out of sight beside the mochis and stays while its menu is open, so the menu keeps it shown", async () => {
-  mochiLayout.set(true);
+test("the Mochis head's + says its menu is open only while the menu is its own", async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
   try {
-    await waitFor(() => document.querySelector('[data-testid=rail-bot]') !== null);
-    const add = query<HTMLButtonElement>('[data-testid=rail-add]');
-    // Hidden by its style alone (AppRail.svelte, touch-quiet.test.ts): still a named button in the tree.
-    expect(add.classList.contains('tucked')).toBe(true);
-    // Its slot with it: hidden, Add gives its room to the mochis (touch-quiet.test.ts).
-    expect(add.parentElement!.classList.contains('tucked')).toBe(true);
-    expect(add.getAttribute('aria-hidden')).toBeNull();
-    expect(add.getAttribute('aria-label')).toBe(strings.app.rail.add);
+    await waitFor(() => document.querySelector('[data-testid=sidebar-mochi]') !== null);
+    const add = query<HTMLButtonElement>('[data-testid=sidebar-mochis-add]');
+    expect(add.getAttribute('aria-label')).toBe(strings.sidebar.mochis.add);
     expect(add.getAttribute('aria-expanded')).toBe('false');
     add.click();
     await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
     expect(add.getAttribute('aria-expanded')).toBe('true');
     // Another opener's menu is not Add's.
-    const bot = query<HTMLButtonElement>('[data-testid=rail-bot]');
+    const bot = query<HTMLButtonElement>('[data-testid=sidebar-mochi][data-kind=bot]');
     bot.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 80 }));
     await waitFor(() => add.getAttribute('aria-expanded') === 'false');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -415,18 +382,15 @@ test("the rail's Add rests out of sight beside the mochis and stays while its me
   }
 });
 
-test("with no mochi or team in the rail yet, its Add always shows: nothing else there would bring it", async () => {
-  mochiLayout.set(true);
+test("with no mochi or team yet, the Mochis head still shows its +: the way to make the first one", async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1');
-  await waitFor(() => document.querySelector('[data-testid=rail-add]') !== null);
-  expect(document.querySelector('[data-testid=rail-bot], [data-testid=rail-team]')).toBeNull();
-  expect(query('[data-testid=rail-add]').classList.contains('tucked')).toBe(false);
-  expect(query('[data-testid=rail-add]').parentElement!.classList.contains('tucked')).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=sidebar-mochis-add]') !== null);
+  expect(document.querySelector('[data-testid=sidebar-mochi]')).toBeNull();
+  expect(document.querySelector('[data-testid=sidebar-mochis-resting]')).toBeNull();
 });
 
-test("a right click on a team's rail picture opens the team's menu, and its picks reach the team", async () => {
-  mochiLayout.set(true);
+test("a right click on a team's sidebar entry opens the team's menu, and its picks reach the team", async () => {
   writeExperiments(['teams']);
   await mountOnFake('/?fake=1&agents=1');
   try {
@@ -435,8 +399,8 @@ test("a right click on a team's rail picture opens the team's menu, and its pick
     const [first] = view.snapshot!.profiles;
     const created = await store.client!.call('teams.create', { name: 'Menu crew', members: [first!.id] });
     const teamId = created.id;
-    await waitFor(() => document.querySelector(`[data-testid=rail-team][data-team-id="${teamId}"]`) !== null);
-    const picture = query<HTMLButtonElement>(`[data-testid=rail-team][data-team-id="${teamId}"]`);
+    await waitFor(() => document.querySelector(`[data-testid=sidebar-mochi][data-team-id="${teamId}"]`) !== null);
+    const picture = query<HTMLButtonElement>(`[data-testid=sidebar-mochi][data-team-id="${teamId}"]`);
     const menu = () => {
       const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 80 });
       picture.dispatchEvent(event);
@@ -1111,7 +1075,7 @@ test('a page says where it applies once: one line for most of its cards, a tag o
   expect(document.querySelectorAll('[data-testid=card-scope]')).toHaveLength(0);
 });
 
-test('the mochis column caps its visible width at 280 px across the bar, right panel and handle without altering the thread list width', async () => {
+test("a mochi's conversation keeps the thread list at its own width: the title bar, the right panel and the list's handle agree on every page", async () => {
   const drag = (handle: HTMLElement, fromX: number, toX: number) => {
     const pointer = (type: string, x: number) => {
       const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: 100 });
@@ -1123,6 +1087,12 @@ test('the mochis column caps its visible width at 280 px across the bar, right p
     handle.dispatchEvent(pointer('pointerup', toX));
     flushSync();
   };
+  const agree = (width: number) => {
+    expect(query('.app').style.getPropertyValue('--bar-left')).toBe(`calc(${width}px + var(--frame-gap))`);
+    expect(query('[data-testid=sidebar]').style.getPropertyValue('--sidebar-width')).toBe(`${width}px`);
+    expect(query('[data-testid=sidebar-resize]').getAttribute('aria-valuenow')).toBe(String(width));
+    expect(panelSibling(store, 1400)).toBe(width);
+  };
 
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
@@ -1130,62 +1100,29 @@ test('the mochis column caps its visible width at 280 px across the bar, right p
     await waitFor(() => store.openThread !== null);
     store.setSidebarWidth(360);
     flushSync();
-    expect(query('.app').style.getPropertyValue('--bar-left')).toBe('calc(360px + var(--frame-gap))');
-    expect(query('[data-testid=sidebar]').style.getPropertyValue('--sidebar-width')).toBe('360px');
-    expect(query('[data-testid=sidebar-resize]').getAttribute('aria-valuenow')).toBe('360');
+    agree(360);
     expect(query('[data-testid=sidebar-resize]').getAttribute('aria-valuemax')).toBe('440');
-    expect(panelSibling(store, 1400)).toBe(360);
 
-    // On the Mochis page the column caps at 280 px: title bar, column, right panel and handle agree.
+    // A mochi opens beside the list, not in a column of its own: nothing narrows to the old Mochis column's 280 px.
     workspace.showAgents(store);
     const view = AgentsView.of(store);
     await view.refresh();
     await openAgent(store, view.snapshot!.profiles[0]!.id);
-    await waitFor(() => store.page === 'agents' && document.querySelector('[data-testid=agents-resize]') !== null);
+    await waitFor(() => store.page === 'agents' && !!store.openThread?.agentSessionId);
     flushSync();
+    expect(document.querySelector('[data-testid=agents-resize]')).toBeNull();
+    agree(360);
 
-    const agentsRail = () => query<HTMLElement>('.agents-rail');
-    const agentsHandle = () => query<HTMLElement>('[data-testid=agents-resize]');
-    expect(agentsRail().style.getPropertyValue('--sidebar-width')).toBe('280px');
-    expect(query('.app').style.getPropertyValue('--bar-left')).toBe('calc(280px + var(--frame-gap))');
-    expect(agentsHandle().getAttribute('aria-valuenow')).toBe('280');
-    expect(agentsHandle().getAttribute('aria-valuemax')).toBe('280');
-    expect(panelSibling(store, 1400)).toBe(280);
+    // The list's handle moves there the one width every page shares.
+    drag(query('[data-testid=sidebar-resize]'), 360, 300);
+    agree(300);
+    expect(store.sidebarWidth).toBe(300);
 
-    // Dragging past 280 px stops at the cap and leaves the thread list's chosen 360 px intact.
-    drag(agentsHandle(), 280, 440);
-    expect(agentsRail().style.getPropertyValue('--sidebar-width')).toBe('280px');
-    expect(query('.app').style.getPropertyValue('--bar-left')).toBe('calc(280px + var(--frame-gap))');
-    expect(agentsHandle().getAttribute('aria-valuenow')).toBe('280');
-    expect(panelSibling(store, 1400)).toBe(280);
-    expect(store.sidebarWidth).toBe(360);
-
-    // Dragging narrower shrinks the Mochis column in sync without changing the thread list's width.
-    drag(agentsHandle(), 280, 240);
-    expect(agentsRail().style.getPropertyValue('--sidebar-width')).toBe('240px');
-    expect(query('.app').style.getPropertyValue('--bar-left')).toBe('calc(240px + var(--frame-gap))');
-    expect(agentsHandle().getAttribute('aria-valuenow')).toBe('240');
-    expect(panelSibling(store, 1400)).toBe(240);
-    expect(store.sidebarWidth).toBe(360);
-
-    // Keyboard stepping past the cap and resetting stay within the Mochis cap and leave Threads alone.
-    agentsHandle().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
-    flushSync();
-    expect(agentsHandle().getAttribute('aria-valuenow')).toBe('256');
-    agentsHandle().dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-    flushSync();
-    expect(agentsHandle().getAttribute('aria-valuenow')).toBe('280');
-    expect(store.sidebarWidth).toBe(360);
-
-    // Back on Threads: the user's 360 px width is still there.
     store.showChat();
-    await waitFor(() => store.page === 'chat' && document.querySelector('[data-testid=sidebar]') !== null);
+    await waitFor(() => store.page === 'chat');
     flushSync();
-    expect(query('[data-testid=sidebar]').style.getPropertyValue('--sidebar-width')).toBe('360px');
-    expect(query('.app').style.getPropertyValue('--bar-left')).toBe('calc(360px + var(--frame-gap))');
-    expect(panelSibling(store, 1400)).toBe(360);
+    agree(300);
   } finally {
     store.showChat();
   }
 });
-

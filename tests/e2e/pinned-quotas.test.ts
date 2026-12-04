@@ -269,7 +269,7 @@ test('dock reserves rail space above the foot and leaves the final thread reacha
   expect(page.errors()).toEqual([]);
 }, 60_000);
 
-test('a saved dock preference uses the mochi sidebar and reserves space in a phone conversation', async () => {
+test('a saved dock preference uses the sidebar beside a mochi and reserves space in a phone conversation', async () => {
   await boot(1440, false, true);
   await enableAndPin();
   await move('dock');
@@ -286,7 +286,7 @@ test('a saved dock preference uses the mochi sidebar and reserves space in a pho
     await page.send('Emulation.setDeviceMetricsOverride', { width, height: width === 390 ? 844 : 1000, deviceScaleFactor: 1, mobile: width === 390 });
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: width === 390, maxTouchPoints: 1 });
     await page.settleAnimations();
-    expect(await page.evaluate(`document.querySelector('${width === 390 ? '.agents-main' : '.agents-rail'} ${card}')?.checkVisibility() === true`)).toBe(true);
+    expect(await page.evaluate(`document.querySelector('${width === 390 ? '.agents-main' : '[data-testid=sidebar]'} ${card}')?.checkVisibility() === true`)).toBe(true);
     expect(await page.evaluate(`document.querySelectorAll('${card}').length`)).toBe(1);
     expect(await page.evaluate(`document.querySelector('${card}')?.dataset.position`)).toBe(width === 390 ? 'bottom-left' : 'dock');
     expect(await page.evaluate(`document.querySelectorAll('${account}').length`)).toBe(2);

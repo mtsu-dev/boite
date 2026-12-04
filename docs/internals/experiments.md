@@ -375,11 +375,11 @@ runner without WebGL 2 checks the canvas and skips the frames.
 
 ## Whip
 
-A small Whip icon sits beside the other controls at the foot of the app rail
+A small Whip icon sits beside the other controls at the foot of the sidebar
 and in the phone navigation. Throw it to pick up the animated rope from Boite Legacy:
 it follows the pointer, cracks on a fast flick, and falls off screen on a click.
 On a phone, drag the rope with a finger and release to drop it. Escape also drops it.
-The rail's control remains available to drop or rethrow while the previous rope falls.
+The foot's control remains available to drop or rethrow while the previous rope falls.
 After release, Escape resumes its usual app action.
 The opening arc uses unstretched links and fits the available side of the screen.
 Its switch is in Settings > Appearance, on by default (`whip` in
@@ -399,7 +399,7 @@ settings, with the Windows path. It comes back as soon as the setting changes.
 ## Mochis
 
 The Mochis page ([mochis](mochis.md)) and every button that leads there: the
-mochis' pictures and `+` in the app rail, the phone's Mochis tab and the link
+mochis and `+` at the head of the sidebar, the phone's Mochis tab and the link
 from a mochi's own thread. The command palette has no Mochis row. Mochis are finished
 (`resident-agents` is `release`): the page is there in every build, with no
 switch.
@@ -440,8 +440,8 @@ desktop window the contacts stand in a column on the right edge, the thread
 list keeping the left one: one row per contact with its link and what it asks.
 Its title, with a house, opens the Contacts page with no contact picked, and
 Add beside it the same page. A row opens that contact's page in the chat's
-card, between the two lists. The column starts folded: the Contacts button in
-the app rail unfolds and folds it, remembered on the device,
+card, between the two lists. The column starts folded: the Contacts button at
+the sidebar's foot unfolds and folds it, remembered on the device,
 and shows a dot while a folded column hides a request. It slides in when
 unfolded, not when the app starts or another machine is picked. The right panel leaves the column its width. A phone
 has no right edge: its list shows the contacts as a section under the

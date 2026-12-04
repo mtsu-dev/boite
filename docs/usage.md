@@ -61,7 +61,7 @@ signed-in accounts, such as 5 hours and Weekly, with their reset times.
   reading, dimmed and labelled Last successful reading.
 - With a banked Claude or Codex reset, Use reset consumes the one closest to
   expiring, after a confirmation. It cannot be undone.
-- The tray icon and the gauge above Settings in the app rail open the same
+- The tray icon and the gauge beside Settings at the foot of the sidebar open the same
   limits in a small popup. Look for the blue Meta logo to find a Muse Code
   subscription connected through Douane. Drag a row's handle to reorder
   accounts. The account the open thread runs on is highlighted and tagged

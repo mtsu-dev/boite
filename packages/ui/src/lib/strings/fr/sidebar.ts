@@ -41,8 +41,6 @@ export const fr: Translation = {
     groupIdleRow: 'Projets inactifs',
     showDoneRow: 'Fils terminés',
     showDoneHint: 'Affiche les fils terminés après les autres, dans Projets et Récent. Cet appareil seulement.',
-    mochiLayoutRow: 'Disposition Mochi',
-    mochiLayoutHint: 'Affiche la barre latérale avec vos mochis, équipes et raccourcis sur le bord gauche. Cet appareil seulement.',
     autoArchiveMergedPrHint: 'Une fois toutes ses PR fusionnées ou fermées, Boite demande à l’agent si le fil est terminé. S’applique à ce projet.',
     autoRemoveWorktreesHint: 'Une heure après que tous les fils d’un worktree sont terminés ou archivés, Boite supprime le worktree si rien ne se perd : son dernier commit est sur une autre branche, ou une pull request fusionnée a exactement ce commit. Une branche fusionnée part aussi. Les modifications non commitées restent toujours. S’applique à ce projet.',
     noActiveProjects: 'Aucun fil à traiter.',
@@ -183,6 +181,15 @@ export const fr: Translation = {
     draftQueued: 'Démarre au retour de {machine}',
     draftStarting: 'Démarrage sur {machine}',
     draftQueueFailed: 'Non démarré : {reason}',
-    cancelQueuedDraft: 'Annuler le démarrage'
+    cancelQueuedDraft: 'Annuler le démarrage',
+    mochis: {
+      heading: 'Mochis',
+      add: 'Nouveau mochi ou nouvelle équipe',
+      resting: '{count} au repos',
+      forYou: 'Pour vous',
+      forYouWaiting: 'Pour vous, {count} en attente',
+      forYouEmpty: 'Rien ne vous attend',
+      kind: { question: 'Question', permission: 'Permission', card: 'Changement à approuver' },
+    }
   }
 };

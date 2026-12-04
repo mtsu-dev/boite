@@ -19,21 +19,15 @@
   import AgentAvatar from './AgentAvatar.svelte';
   import { avatarLit } from '../../lib/avatar-lit';
   import AgentRow from './AgentRow.svelte';
-  import BotColumn from './BotColumn.svelte';
-  import BotColumnHead from './BotColumnHead.svelte';
-  import SideHead from './SideHead.svelte';
   import { minuteClock } from '../../lib/clock.svelte';
   import { tabHeader } from '../../lib/tab-header.svelte';
-  import { separator } from '../../lib/menu';
-  import { mochiLayout } from '../../lib/mochi-layout.svelte';
 
   /**
-   * The Bots page's column. On a desktop the window's rail lists the bots, so
-   * the column is the selected bot's (`BotColumnHead`, `BotColumn`): who it
-   * is, its conversation and the threads it handles, or a team's chat and
-   * members.
+   * The Bots screen on a phone, and in a window as narrow. A desktop lists the
+   * mochis at the head of its sidebar instead (`SidebarMochis.svelte`), beside
+   * the open mochi's conversation.
    *
-   * On a phone there is no rail: the column is the Bots screen, the agents
+   * The screen lists the agents
    * listed the way a messenger lists its chats in the thread list's frame
    * (`RailFrame`) under the phone header, which this page lends its search and
    * its one "+" (`tabHeader`): one card of rows,
@@ -55,7 +49,7 @@
    * team stays on the computer.
    */
   type MachineAgents = { machine: Machine; view: AgentsView };
-  let { view, lists, active, activeTeam = null, agent = null, status = null, thread = null, team = null, conversation = false, onopen, onteam, oncreate, onnewteam, onengine, onpane }: {
+  let { view, lists, active, activeTeam = null, onopen, onteam, oncreate, onnewteam }: {
     /** The page's machine: the one a new agent and the engine settings belong to. */
     view: AgentsView;
     /** Each listed machine's agents, the page's own first. */
@@ -64,32 +58,21 @@
     active: string | null;
     /** The chat thread of the team open, on the page's machine. */
     activeTeam?: string | null;
-    /** The open bot, its status and thread row, for its desktop column. */
-    agent?: AgentProfile | null;
-    status?: AgentStatus | null;
-    thread?: ThreadSummary | null;
-    /** The open team, for its desktop column. */
-    team?: Team | null;
-    /** The card beside shows the conversation, no form over it. */
-    conversation?: boolean;
+
     /** Opens the agent, with one of its panes when named. */
     onopen: (machine: Machine, agentId: string, pane?: AgentPane) => void;
     onteam: (machine: Machine, team: Team) => void;
     oncreate: () => void;
     /** Opens the dialog that creates a team on the page's machine. */
     onnewteam?: () => void;
-    onengine: () => void;
-    /** Opens one of the open bot's panes over its conversation. */
-    onpane: (pane: AgentPane) => void;
   } = $props();
+
 
   const labels = $derived(strings.agents);
   const uid = $props.id();
   const now = $derived(minuteClock.now);
 
   const phone = new MediaQuery('(max-width: 720px)');
-  /** The page's own machine, which a desktop column's actions go through. */
-  const here = $derived(lists.find(list => list.view === view)?.machine ?? null);
   const multi = $derived(workspace.machinesOr(view.store).length > 1);
   /** A row names its machine only when the bot lives on another one, or its own is out of reach: on this window's machine the glyph says nothing. */
   const elsewhere = (machine: Machine) => multi && (machine.store !== workspace.primary || machine.store.connection !== 'ready') ? machine : undefined;
@@ -200,45 +183,12 @@
       } : null,
     });
   });
-  let addButton = $state<HTMLButtonElement>();
-  const listMode = $derived(phone.current || !mochiLayout.on);
-  function addMenu(anchor: HTMLElement) {
-    const rect = anchor.getBoundingClientRect();
-    contextMenu.show({ x: rect.left, y: rect.bottom + 4 }, [
-      { id: 'bot', label: labels.newAgent },
-      ...(onnewteam && view.store.owner ? [{ id: 'team', label: strings.teamChat.newTeam }] : []),
-      ...(view.store.owner ? [separator('sep-engine'), { id: 'engine', label: labels.engineSettings }] : [])
-    ], id => { if (id === 'bot') oncreate(); else if (id === 'team') newTeam(); else onengine(); }, anchor);
-  }
 </script>
 
-<RailFrame store={view.store} kind="agents-rail" label={listMode ? labels.heading : agent?.name ?? team?.name ?? labels.heading}>
-  {#snippet head()}
-    {#if !phone.current}
-      {#if mochiLayout.on}
-        <SideHead store={view.store} current="agents" />
-        <BotColumnHead {view} {agent} {status} {thread} {team} {onpane} {onengine} onopen={pane => agent && here && onopen(here, agent.id, pane)} />
-      {:else}
-        <SideHead store={view.store} current="agents">
-          {#snippet actions()}
-            <button type="button" class="icon-button" title={strings.app.rail.add} aria-label={strings.app.rail.add}
-              aria-haspopup="menu" aria-expanded={contextMenu.current !== null && contextMenu.anchor === addButton}
-              bind:this={addButton} data-testid="agents-rail-add" onclick={(event) => addMenu(event.currentTarget)}>
-              <Plus size={16} />
-            </button>
-          {/snippet}
-        </SideHead>
-      {/if}
-    {/if}
-  {/snippet}
-
-  {#if !listMode}
-    <BotColumn {view} {agent} {team} {conversation}
-      onconversation={() => { if (agent && here) onopen(here, agent.id); else if (team && here) onteam(here, team); }}
-      onmember={id => here && onopen(here, id)} />
-  {:else}
-    {@render list()}
-  {/if}
+<RailFrame store={view.store} kind="agents-rail" label={labels.heading}>
+  <!-- A phone's page head is the tab header's (tabHeader above). -->
+  {#snippet head()}{/snippet}
+  {@render list()}
 </RailFrame>
 
 {#snippet teamsBlock()}

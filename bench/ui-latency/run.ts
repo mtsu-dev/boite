@@ -31,8 +31,8 @@ const probe = '__latency';
 const composer = query(testId('composer-input'));
 const paintedMessages = query(`${testId('timeline')} [data-mid]`);
 const threadReady = (id: string) => `${store}.openThread?.id === ${JSON.stringify(id)} && ${paintedMessages} ? ${chat} : null`;
-const mochiRail = `${testId('rail-bot')}[aria-label^="${MOCHI}"]`;
-const mochiReady = `${query(mochiRail + '[aria-current=page]')} && ${store}.page === 'agents' && ${paintedMessages} ? ${chat} : null`;
+const mochiEntry = `${testId('sidebar-mochi')}[aria-label^="${MOCHI}"]`;
+const mochiReady = `${query(mochiEntry + '[aria-current=page]')} && ${store}.page === 'agents' && ${paintedMessages} ? ${chat} : null`;
 
 function quantile(values: number[], p: number): number | null {
   if (!values.length) return null;
@@ -187,13 +187,13 @@ function switchThread(size: number): Cases[string] {
 function switchTabs(size: number, mochi: boolean): Cases[string] {
   return async bench => {
     await bench.open(size, mochi ? 'mochi=1' : '');
-    if (mochi) await bench.click(mochiRail, mochiReady, 'setup/mochi');
+    if (mochi) await bench.click(mochiEntry, mochiReady, 'setup/mochi');
     else await bench.thread(HISTORY);
     const loadedBeforeTab = await bench.prepareHistory(size);
     const activity = await bench.measure(`tabs/${mochi ? 'mochi-' : ''}${size}/activity`, () =>
       bench.click(testId('nav-activity'), query(testId('activity-list')), 'rail/activity'));
     const threads = await bench.measure(`tabs/${mochi ? 'mochi-' : ''}${size}/threads`, () =>
-      bench.click(testId('view-threads'), `${query(testId('view-threads') + '[aria-current=page]')} && ${query(row(HISTORY))} ? ${chat} : null`, 'rail/threads'));
+      bench.click(testId('nav-activity'), `!${query(testId('activity-list'))} && ${query(row(HISTORY))} ? ${chat} : null`, 'rail/threads'));
     return { loadedBeforeTab, activity, threads };
   };
 }
@@ -202,12 +202,11 @@ function switchMochi(size: number): Cases[string] {
   return async bench => {
     await bench.open(size, 'mochi=1');
     await bench.thread(SHORT);
-    const cold = await bench.measure(`mochi/${size}/cold`, () => bench.click(mochiRail, mochiReady, 'mochi/cold'));
+    const cold = await bench.measure(`mochi/${size}/cold`, () => bench.click(mochiEntry, mochiReady, 'mochi/cold'));
     const coldEntries = await bench.messageCount();
     const preparedEntries = await bench.prepareHistory(size);
-    await bench.click(testId('view-threads'), query(testId('view-threads') + '[aria-current=page]'), 'setup/threads');
     await bench.thread(SHORT);
-    const warm = await bench.measure(`mochi/${size}/warm`, () => bench.click(mochiRail, mochiReady, 'mochi/warm'));
+    const warm = await bench.measure(`mochi/${size}/warm`, () => bench.click(mochiEntry, mochiReady, 'mochi/warm'));
     const warmEntries = await bench.messageCount();
     return { cold, coldEntries, preparedEntries, warm, warmEntries };
   };
@@ -265,7 +264,7 @@ async function panels(bench: Bench): Promise<Record<string, unknown>> {
   for (const kind of [...launcherPanels, 'file', 'window'] as const) {
     activate[kind] = await bench.measure(`panels/${kind}/activate`, () => bench.click(panelTab(kind), panelReady(kind), `panel/activate/${kind}`));
   }
-  await bench.click(mochiRail, mochiReady, 'setup/mochi');
+  await bench.click(mochiEntry, mochiReady, 'setup/mochi');
   await page.evaluate(`${store}.panel.open('desk'); ${store}.panel.open('trace');`);
   activate.desk = await bench.measure('panels/desk/activate', () => bench.click(panelTab('desk'), panelReady('desk'), 'panel/activate/desk'));
   return { open, activate };

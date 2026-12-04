@@ -52,8 +52,6 @@ export const strings = {
     groupIdleRow: 'Inactive projects',
     showDoneRow: 'Done threads',
     showDoneHint: 'Lists finished threads after the live ones, in Projects and Recent. This device only.',
-    mochiLayoutRow: 'Mochi layout',
-    mochiLayoutHint: 'Shows the side rail with your mochis, teams and shortcuts along the left edge. This device only.',
     autoArchiveMergedPrHint: 'After every PR merges or closes, Boite asks the agent whether the conversation is done. Applies to this project.',
     autoRemoveWorktreesHint: 'An hour after every conversation in a worktree is done or archived, Boite deletes the worktree if nothing would be lost: its last commit is on another branch, or a merged pull request has that exact commit. A merged branch goes too. Uncommitted changes always stay. Applies to this project.',
     noActiveProjects: 'No conversations need attention.',
@@ -219,6 +217,17 @@ export const strings = {
     draftStarting: 'Starting on {machine}',
     draftQueueFailed: 'Not started: {reason}',
     /** Its menu takes the queued prompt back into the draft, which then waits to be sent again. */
-    cancelQueuedDraft: 'Cancel the start'
+    cancelQueuedDraft: 'Cancel the start',
+    /** The head of the desktop's list (SidebarMochis.svelte): what waits on you, then the mochis and teams. */
+    mochis: {
+      heading: 'Mochis',
+      add: 'New mochi or team',
+      /** The mochis and teams with nothing in hand, folded into small faces before this count. */
+      resting: '{count} at rest',
+      forYou: 'For you',
+      forYouWaiting: 'For you, {count} waiting',
+      forYouEmpty: 'Nothing waits on you',
+      kind: { question: 'Question', permission: 'Permission', card: 'Change to approve' },
+    }
   }
 } as const;

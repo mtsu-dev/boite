@@ -26,7 +26,7 @@
      so each layer reads as its own tone without glass or a glow. The pressed fill stays at 14.8, where the
      secondary text still clears its floor on it (lib/contrast.test.ts). */
   --color-background: #111114;
-  /* The window's chrome: the app rail, the sidebar and the top bars on one
+  /* The window's chrome: the sidebar and the top bars on one
      near black, the work inset in panels of the page colour with a hairline. */
   --color-frame: #030306;
   --color-frame-edge: rgba(255, 255, 255, 0.09);
@@ -334,10 +334,6 @@
 
   /* The main column's top bar, on the chrome above its panel. */
   --titlebar: 46px;
-  /* The app rail down the window's left edge (AppRail.svelte): its width, a button's side and corner. */
-  --app-rail: 80px;
-  --rail-button: 44px;
-  --radius-rail: 14px;
   /* A caption button, Windows' own width, the bar's full height. */
   --caption: 46px;
   --sidebar: 280px;
@@ -401,7 +397,7 @@
   --dur-1: 90ms;
   --dur-2: 150ms;
   --dur-3: 220ms;
-  /* A picture taking or leaving its colours (the rail's bots), and the wait before a rail button's name shows. */
+  /* A picture taking or leaving its colours (the list's mochis), and the wait before a foot button's name shows. */
   --dur-tint: 320ms;
   --tip-delay: 500ms;
   --dur-whip: 360ms;
@@ -426,8 +422,6 @@
   --motion: 1;
   /* A bot's picture at rest: grey, a touch under its lit tone (lib/avatar-lit.ts). */
   --avatar-rest: grayscale(1) brightness(0.92) contrast(0.95);
-  /* A sleeping bot in the rail (AppRail.svelte): its face says it sleeps, so it keeps some of its colour, dimmed. */
-  --avatar-asleep: grayscale(0.6) brightness(0.78);
   --z-whip: 100;
   --z-window-resize: 11000;
   --window-resize-edge: 5px;

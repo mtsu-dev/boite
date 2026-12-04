@@ -34,47 +34,31 @@ test('a long line that does not wrap inside a project card leaves the thread lis
   }
 });
 
-test('overflow fades the mochis at the hidden edges and scroll leaves the thread header clear', async () => {
+test('the mochis scroll with the threads under them, and the scroll leaves the list header clear', async () => {
   const port = await freePort();
   const server = await startUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: 'about:blank', windowSize: { width: 1100, height: 520 } });
-    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('boite.mochi-layout', '1');` });
-    await page.navigate(`http://127.0.0.1:${port}/?fake=1&agents=1&working=20`);
-    const bots = `document.querySelector('[data-testid=app-rail] .bots')`;
+    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&agents=1&working=20`, windowSize: { width: 1100, height: 520 } });
+    const mochis = `document.querySelector('[data-testid=sidebar] [data-testid=sidebar-mochis]')`;
     const threads = `document.querySelector('[data-testid=sidebar] .scroll')`;
     const header = `document.querySelector('[data-testid=sidebar] .views')`;
-    const fades = `['::before', '::after'].map(edge => {
-      const style = getComputedStyle(${bots}, edge);
-      return style.content !== 'none' && Number(style.opacity) > 0;
-    })`;
-    await page.waitFor(`${bots}?.scrollHeight > ${bots}?.clientHeight && ${threads}?.scrollHeight > ${threads}?.clientHeight`);
+    await page.waitFor(`${mochis}?.querySelector('[data-testid=sidebar-mochi]') && ${threads}?.scrollHeight > ${threads}?.clientHeight`);
+    // The list's head, For you and the mochis, sits in the threads' one scroll: no box of its own squeezes them.
+    expect(await page.evaluate(`${threads}.contains(${mochis})`)).toBe(true);
+    // A busy mochi's live line keeps its elapsed time beside the step it names, on one line.
+    const lines = await page.evaluate<{ height: number; line: number }[]>(`[...${mochis}.querySelectorAll('[data-testid=sidebar-mochi-live]')].filter(line => line.querySelector('.live-time [data-testid=agent-elapsed]'))
+      .map(line => ({ height: line.getBoundingClientRect().height, line: parseFloat(getComputedStyle(line).lineHeight) }))`);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const { height, line } of lines) expect(height).toBeLessThan(line * 1.25);
     await page.evaluate(`globalThis.__boiteTest.setTheme('dark')`);
     await page.evaluate(`${threads}.scrollTop = 140`);
     await page.waitFor(`${threads}.classList.contains('scrolled')`);
     await page.settleAnimations();
     await page.screenshot(join(import.meta.dir, '.artifacts', 'sidebar-scroll-top.png'));
-    expect(await page.evaluate(`({ line: getComputedStyle(${header}).borderBottomColor, fades: ${fades} })`)).toEqual({
-      line: 'rgba(0, 0, 0, 0)', fades: [false, true],
+    expect(await page.evaluate(`({ line: getComputedStyle(${header}).borderBottomColor, sideways: ${threads}.scrollWidth > ${threads}.clientWidth })`)).toEqual({
+      line: 'rgba(0, 0, 0, 0)', sideways: false,
     });
-
-    await page.evaluate(`${bots}.scrollTop = (${bots}.scrollHeight - ${bots}.clientHeight) / 2`);
-    await page.waitFor(`${fades}.every(Boolean)`);
-    await page.screenshot(join(import.meta.dir, '.artifacts', 'sidebar-scroll-middle.png'));
-
-    await page.evaluate(`${bots}.scrollTop = ${bots}.scrollHeight`);
-    await page.waitFor(`${fades}.join() === 'true,false'`);
-
-    // A small overflow still cuts across a picture. The edge needs its full fade even here.
-    const fitHeight = await page.evaluate<number>(`innerHeight + ${bots}.scrollHeight - ${bots}.clientHeight`);
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: fitHeight - 9, deviceScaleFactor: 1, mobile: false });
-    await page.evaluate(`${bots}.scrollTop = 0`);
-    await page.waitFor(`${bots}.scrollHeight - ${bots}.clientHeight === 9`);
-    await page.waitFor(`Number(getComputedStyle(${bots}, '::after').opacity) === 1`, 2000);
-
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: fitHeight + 1, deviceScaleFactor: 1, mobile: false });
-    await page.waitFor(`${bots}.scrollHeight === ${bots}.clientHeight && ${fades}.every(fade => !fade)`);
   } finally {
     await page?.close();
     await server.close();

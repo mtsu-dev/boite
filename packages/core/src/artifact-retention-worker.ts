@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { ARTIFACT_REFERENCES } from './journal/artifact-references.ts';
+import { scanRecall } from './agents/recall-scan.ts';
 import { searchChat } from './chat-search.ts';
 import { searchThreadMessages } from './journal/message-search.ts';
 import type { JournalSearchReply, JournalSearchRequest } from './journal-reads.ts';
@@ -35,6 +36,8 @@ scope.onmessage = ({ data }): void => {
       scope.postMessage({ ids: rows.map(row => row.id) });
     } else if (data.kind === 'chat') {
       scope.postMessage({ hits: searchChat(db, data.search) });
+    } else if (data.kind === 'recall') {
+      scope.postMessage({ hits: scanRecall(db, data.scan) });
     } else {
       scope.postMessage({ hits: searchThreadMessages(db, data.params.query, data.params) });
     }

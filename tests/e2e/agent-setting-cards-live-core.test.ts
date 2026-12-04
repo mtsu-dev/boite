@@ -4,7 +4,7 @@ import { echoThread, quietAgent, startTestCore, waitFor } from '../../packages/c
 import { setDriver } from '../../packages/core/src/drivers/index.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { ensureProductionUi } from './lib/prod-ui.ts';
-import { openRailBot } from './lib/bots.ts';
+import { openSidebarBot } from './lib/bots.ts';
 
 test('a real agent thread receives new setting cards and removes settled cards on desktop and phone', async () => {
   ensureProductionUi();
@@ -27,7 +27,7 @@ test('a real agent thread receives new setting cards and removes settled cards o
     const { threadId } = await owner.call('agents.open', { agentId: agent.id });
     await waitFor(() => harness.core.journal.listTurns(threadId).some(turn => turn.status === 'done'), 10_000);
     page = await BrowserPage.launch({ url: `${harness.url}/?token=${harness.token}`, windowSize: { width: 1440, height: 900 } });
-    await openRailBot(page, agent.id, 30_000);
+    await openSidebarBot(page, agent.id, 30_000);
     await page.waitFor('[...document.querySelectorAll("[data-testid=agent-header]")].some(head => head.textContent.includes("Mira"))');
 
     // A pending card waits for the user; once settled, the thread keeps one row saying how it ended.

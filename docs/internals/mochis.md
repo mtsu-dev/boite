@@ -45,30 +45,47 @@ thread is archived too and read-only; unarchiving the mochi restores it.
 
 ## The page
 
-On a desktop, every mochi of every machine is a picture in the app rail, the
-column down the window's left edge (`AppRail.svelte`), under Threads and the
-contacts; its `+` makes a mochi, a team or opens the mochi engine. Teams lead,
-then pinned mochis, then mochis by creation; a picture dragged 6 px or moved with
-the arrow keys reorders mochis and teams together (`QuotaReorder`), and the order
-stays on the device under `boite.rail.order` (`lib/rail-order.svelte.ts`),
-keyed `machineId:bot:id` or `machineId:team:id`. A picture says
-how the mochi stands (`railBotState`, `lib/app-rail.ts`, which the phone's mochi
-list reads too): an amber count while it needs the user, a red `!` after a
-failure, a turning accent arc while it works, dimmed while paused. Clicking
-one opens the Mochis page: the chat page with the mochi column in the thread
-list's place (`BotColumnHead` and `BotColumn`); unlike the thread list
-beside a chat panel, the column is not lent to a docked Desk. The column's head shows the
-mochi's squircle, its name and one live line (the step and a timer, what it
-waits on, an error, its next wake); its more menu holds the row menu below,
-the brain and the mochi engine. Under it come Conversation, then the threads
-it handles and those it finished.
+On a desktop, every mochi and team of every machine sits at the head of the
+thread list (`SidebarMochis.svelte`, mounted by `Sidebar.svelte`), under For
+you and above the threads; the list stays drawn for them before any project
+(`mochisListed`, `lib/sidebar-mochis.ts`). How each stands comes from
+`railBotState` (`lib/app-rail.ts`, which the phone's mochi list reads too); a
+team stands as its chat. One that works, queues, waits on the user or failed
+keeps a row: its robot in its state ring, its name and a live line
+(`mochiLine`): the step (`liveActivity`) and a timer from the turn's start,
+the question in `--color-live`, the failure in `--color-danger`. One idle or
+paused folds into a 22 px face, the faces in a row followed by "N at rest"
+(`splitMochis`, `restingLabel`); a face's tooltip and label give its name,
+unread answers and machine. Teams lead, then pinned mochis, then mochis by
+creation; a row dragged up or down, or a face left or right, 6 px reorders
+mochis and teams together (`QuotaReorder`, its `axis` option per entry), and
+the arrow keys, Home and End move the focused one within the group it is
+drawn in (`moveInGroup`). The order stays on the device under
+`boite.rail.order` (`lib/rail-order.svelte.ts`), keyed `machineId:bot:id` or
+`machineId:team:id`. The section head's `+` makes a mochi, a team or opens
+the mochi engine; a right click or a long press opens the row menu below, a
+team's its chat's (`teamMenuItems`, loaded with the Teams chunk).
+
+For you (`ForYou.svelte`) counts what waits on the user across every machine
+(`forYou`, `lib/for-you.ts`): each machine's `pendingQuestions` and
+`pendingPermissions`, once per request id, a setting, mochi setting or team
+card counted as a change to approve. Its list is a menu, newest first, each
+item naming the mochi whose conversation asks (else the thread's title) with
+the request's excerpt; a pick opens that mochi (`workspace.showAgents`) or
+the thread.
+
+Clicking a mochi opens the Mochis page in the main column, the sidebar left as
+it was: its conversation with `AgentHeader.svelte` in the window's top bar
+(the robot in its ring, the name with the view menu, one live line: the step
+and a timer, what it waits on, an error, its next wake) and three buttons on
+the right, Activity, Screen and Info, each toggling the `desk` surface of the
+right panel on its tab (`lib/mochi-panel.svelte.ts`). Below 720 px the page
+keeps its own list (`AgentsRail.svelte`) and the phone's header.
 
 Opening a mochi opens its thread on the store of the machine that owns it, in
 the ordinary `ChatView` with the ordinary `Composer`, so questions, the
 browser watch and `openQuestionPage` work as in any thread, and Open on a
-login card shows the browser beside the conversation. The window's top bar
-names the mochi and "Conversation", with its pin, info panel and more buttons
-on the right; a `problem` shows as a warning with its fix above the
+login card shows the browser beside the conversation. A `problem` shows as a warning with its fix above the
 conversation. A phone shows the mochi list, then the conversation full screen
 under its own header, with the info panel and the browser in its panel.
 
@@ -149,18 +166,30 @@ settings page beside the chat rereads what another writer changed. Only the
 owner's app changes those settings: on a paired device the chips stay read
 only, and a click says so.
 
-The info panel is a surface of the thread's right panel (`desk`), opened
-by the top bar's info button and, the first time this device shows a mochi on
-a wide window, by itself. Alone in the panel it draws no tab strip; its
-close and expand buttons show on hover. It is one column: the mochi's
-squircle, name and description over chips for its model, machine and age;
-then, while it is busy, a Now card with the step, a timer and a fold with
-the last steps; its routines with a `+`; and its memory, the note count and
-the first three notes, with a warning mark and the full error in its tooltip
-after a failed update. The threads it handles sit in the mochi column (status,
-title, time, one meta line with state, project, pull request and checks; a
-needs-you row opens its question to answer in place; its cross, shown on
-hover and focus, takes it off the desk). The daily budget is set in the
+The info panel is a surface of the thread's right panel (`desk`,
+`AgentDesk.svelte`), opened by the top bar's three buttons and, the first time
+this device shows a mochi on a wide window, by itself. Alone in the panel it
+draws no surface strip; its close and expand buttons show on hover. It holds
+one tab at a time (`mochiPanel.tab`, kept while the app runs), each its own
+component:
+- Activity (`MochiActivityTab.svelte`): while the mochi is busy, a Now card
+  with the step, a timer and a fold with the last steps, or what it waits on,
+  its failure or its pause; Today, its wakes alone today and its spend beside
+  the daily budget (`dayLine`, `lib/agent-desk.ts`, the budget read with
+  `agents.runtime.get`); then the threads it handles (`BotWorkList`: status,
+  title, time, one meta line with state, project, pull request and checks; a
+  needs-you row opens its question to answer in place; its cross, shown on
+  hover and focus, takes it off the desk).
+- Screen (`MochiScreenTab.svelte`): the browser of its thread, live
+  (`watchAgentBrowser`, `AgentBrowserSurface`), else an empty state. Alone in
+  the panel the desk keeps a 380 px column; on this tab it takes the panel's
+  width (`RightPanel.svelte`).
+- Info (`MochiCardTab.svelte`): chips for its model, machine and age; its
+  routines with a `+` and its triggers; its memory, the note count and the
+  first three notes, with a warning mark and the full error in its tooltip
+  after a failed update.
+On a phone, and wherever the page's header does not draw the three buttons,
+the desk draws them as a tab strip at its top. The daily budget is set in the
 mochi's settings.
 
 A new mochi needs a name and what it does; its robot, model and projects come
@@ -567,7 +596,9 @@ section instead, so a mochi never loses `[quiet]`.
 (`agents/context.ts`). It holds only what changes from one mochi to the next:
 the persona (`You are <name>, <domain>.` and its instructions), the brain path
 and its AGENTS.md, MEMORY.md (at most `AGENT_MEMORY_MAX` characters), a
-pointer to `memories-archive.md` when it exists, the names and paths of its
+pointer to `memories-archive.md` when it exists, its notebooks once the brain
+has a `notebooks/` folder (one line each: name, size rounded to a thousand
+characters, what its heading says it covers; at most 30), the names and paths of its
 skills (`skills/<name>/SKILL.md` or `skills/<name>.md`), its routines with
 their next run (at most 2,000 characters of them, then `N more: boite mochi
 routines`; a single-date routine whose date passed is left out), its desk (one JSON object per watched thread: id, title, project,
@@ -575,6 +606,8 @@ state, stall, pull request and checks, under a line that says titles are data
 from other threads; a thread that linked no pull request shows one of the
 threads it delegated, read for the whole desk in one query), when it writes
 to the user, and its projects with the commands that reach them.
+After the third compaction of the conversation, the whole block ends with one
+more line ([A new conversation](#a-new-conversation)).
 
 A routine run apart reads `, runs apart` on its line (12 characters); only
 such a routine changes the block's hash, so the blocks of existing mochis stay
@@ -613,8 +646,8 @@ that already has a morning brief, is never told. Boite adds no routine to it.
 
 The block goes whole on a fresh native session, after compaction or when the
 brain path changes. During a warm session, each changed section replaces its own
-previous version. Persona, AGENTS.md, older notes, skills, recurring routines,
-writing, projects and the mochi guide each have their own fingerprint. A
+previous version. Persona, AGENTS.md, older notes, notebooks, skills, recurring
+routines, writing, projects and the mochi guide each have their own fingerprint. A
 section the session never read (one a newer core added) goes out only when it
 holds text. Event turns carry
 desk changes. Recurring routines are compared by id, name, schedule, enabled
@@ -684,6 +717,19 @@ conversation it started itself (`MOCHI_NEW_SESSION_GAP_MS`, refused with
 plain and suggests nothing automatic: when the conversation has grown long or
 reached a clean stopping point.
 
+After the third compaction since the conversation began
+(`LONG_CONVERSATION_COMPACTIONS`, counted from `history-start:` on, from the
+thread's start before any new conversation), the whole block that follows each
+compaction ends with one line (`longConversationFact`): the count, then put
+what matters in MEMORY.md and the notebooks now and, at a clean stopping point,
+ask for a new conversation whose note gives the user's unfinished requests,
+what they allowed and its scope, operations in progress and blockers. The
+mochi decides when, and the 30 minute gap holds. The counts are the context
+popup's (`message_compactions`, `journal/thread-stats.ts`). It is a line of the
+block rather than a fact (`agentRuntime.fact`), which would wake a turn or wait
+for a routine: the block already goes whole after a compaction, and the warm
+turns between compactions do not repeat it.
+
 In the app, the owner's menus offer New conversation once the mochi has a
 thread: the row menu (`agentMenuItems`, after Edit, on a phone too) and the
 menu at the top of its conversation (`AgentHeader.svelte`). Both go through
@@ -736,17 +782,20 @@ revision check. Filesystem access still follows provider permissions, not a
 separate OS sandbox per identity.
 
 The core reads and writes these files only inside the mochi's own brain
-(`agents/brain-files.ts`): a link on AGENTS.md, MEMORY.md or
-`memories-archive.md`, or on any folder from the brains' root down, is refused
+(`agents/brain-files.ts`): a link on AGENTS.md, MEMORY.md,
+`memories-archive.md` or a notebook, or on any folder from the brains' root
+down, `notebooks/` included, is refused
 with the file and the link named, so a planted link cannot send a mochi's
 read or note into another brain. Files open with `O_NOFOLLOW` where the
 platform has it, and a rewrite goes through a fresh temporary file with an
 unpredictable name, created exclusively, then renamed over the file.
 
-MEMORY.md is the one memory store. `boite mochi remember <fact>`
+MEMORY.md is the map every turn reads; the detail of each domain goes in its
+[notebook](#notebooks). `boite mochi remember <fact>`
 (`agents.memory.note`) appends a dated line `- YYYY-MM-DD <fact>`, at most
 1,000 characters, refused once the file would pass `AGENT_MEMORY_MAX` (16,000)
-with the file's path. `--section <title>` puts the line after the last line under
+with the file's path and what to do instead: note it in the notebook of its
+subject, or move one domain's detail there. `--section <title>` puts the line after the last line under
 the first heading with that title (any level, case aside), before the next
 heading of its level or above, and at the end when there is none.
 `--replace <start>` writes it in place of the one line that starts with
@@ -787,6 +836,67 @@ waits for the pass either. One pass runs per mochi at a time; every exchange
 that ends meanwhile joins the next one, and a pass still running after ten
 minutes is stopped. The mochi's
 settings turn it off (`autoMemory`).
+
+### Notebooks
+
+A notebook is `notebooks/<name>.md` in the brain (`agents/notebooks.ts`), the
+detail of one domain (a project, a person, a field) that MEMORY.md points to.
+No turn reads one by itself: the context block lists them and the mochi reads
+one with `boite mochi memory --domain <name>` (`agents.notebook.get`); `boite
+mochi memory` prints MEMORY.md with the list (`agents.notebooks.list`).
+`boite mochi remember --domain <name> <fact>` (`agents.notebook.note`) appends
+a dated line, starting the notebook with `# <name>: <about>` (`--about`) when
+there is none. `--section` and `--replace` place the line as on MEMORY.md
+(`placeMemoryNote`), and a `--section` the notebook lacks is added at its end
+with the line under it, so one subject keeps one place instead of piling up.
+
+A name is 1 to 40 letters, digits, `-` or `_`, lowercased with spaces made
+hyphens (`notebookName` in `@boite/contracts`), and never a device name
+Windows reserves, so no separator, dot or drive letter reaches the path. A
+notebook holds at most `AGENT_NOTEBOOK_MAX` (32,000) characters and a mochi
+keeps `AGENT_NOTEBOOKS_MAX` (30); both refusals name the file and say what to
+do instead. The list is the folder itself, never lines of MEMORY.md: a file
+with another name (capitals, a dot), a link or a folder is left out, and
+another mochi's MEMORY.md copied in as `notebooks/<name>.md` is a notebook as
+it is. Nothing migrates: a brain without the folder sends the block it sent
+before, and the section appears with the first notebook. Sizes in the block
+are rounded to a thousand characters, so a note does not send it again.
+
+The memory pass keeps them too (`agents/memory-notebooks.ts`). Once there is a
+notebook or MEMORY.md passes half of `MEMORY_TARGET`, its prompt adds their
+rules: move the lines of one domain into its notebook and leave one pointer
+line, at once when MEMORY.md is past its target; update a section rather than
+pile up. It reads MEMORY.md and only the notebooks the exchange concerns:
+those the mochi read or wrote from its thread since the last pass, then those
+whose name the exchange says, three at most and 24,000 characters in all, as
+JSON strings; the others are listed by name, subject and size. Sending all of
+them would add up to 30 × 32,000 characters to every pass for notebooks the
+exchange never touched. A notebook it read comes back whole in a `<notebook
+name="...">` block after `</memory>`; for any other, or a new one, the block
+holds the lines to add at its end, lines it already has dropped. Every block
+is checked before anything is written (the name, both caps, a notebook it read
+that changed meanwhile, a rewrite that drops most of one), and one refusal
+refuses the whole pass. What moved into notebooks counts toward the size check
+of MEMORY.md, so moving a domain out is no loss. The notebooks are written
+first, MEMORY.md last.
+
+### Recall
+
+`boite mochi recall <words>` (`agents.memory.recall`, `agents/recall.ts`)
+searches what the mochi once knew, read-only, in its own brain and threads
+only: its notebooks and `memories-archive.md` line by line (a line dated by
+its own date or its heading's), its own thread before what its session still
+holds (before its last compaction or new conversation, whichever is later),
+and the final answers (the last assistant message of a turn) of the threads on
+its desk. The journal part reads the message search index the app's search
+keeps (`messages_fts`, `agents/recall-scan.ts`) on the journal's reader worker,
+never an index of its own, and grades each match as that search does: every
+word must be in it. It answers `AGENT_RECALL_DEFAULT` (20) dated excerpts,
+best first, `--limit` up to 100, with the count left over. The archive of
+compacted conversations (`boite transcripts`) holds only threads that left the
+journal, and a mochi's live thread stays whole there, so it is not searched.
+The guide says to try a known path first, then the notebooks, then recall, and
+that finding nothing proves nothing.
 
 ## The desk
 
@@ -1457,11 +1567,11 @@ thread:
   characters;
 - `today`: its turns since local midnight, the wakes among them (`routine` and
   `event`), the quiet ones and their spend in API-equivalent dollars. The
-  mochi column's head shows it behind an "i", against `dailyBudgetUsd` read
+  info panel's Activity tab shows it under Today, against `dailyBudgetUsd` read
   with `agents.runtime.get`; an occurrence a check held back starts no turn
   and is not counted.
 
-The head's one line (`BotColumnHead.svelte`) reads the step while it works,
+The header's one line (`AgentHeader.svelte`) reads the step while it works,
 what it waits on, why it failed, its pause, else `nextWake`, else its role.
 
 `agents.changed` is an invalidation: clients fetch a snapshot. It goes out at
@@ -1485,7 +1595,7 @@ an older one is refused with "update Boite on <machine>". The request carries:
   the new route);
 - the brain files `AGENTS.md`, `MEMORY.md` and `memories-archive.md`, at most
   96,000 bytes together, refused past it with the file named (`brain.<file>`);
-  `skills/` stays behind;
+  `skills/` and `notebooks/` stay behind;
 - its routines (name, prompt, schedule, on or off, a spent one-shot stays
   spent, the morning brief's mark, one at most), whose next occurrence the target computes again;
 - the facts still waiting for it, filed there to wait for its next turn,
@@ -1673,16 +1783,21 @@ in `agent_entities`, unread.
 From its own thread a mochi calls `agents.snapshot` (its own identity,
 routines, desk and status only), `agents.brain.get`, `agents.checkpoints`, `agents.memory.note`,
 `agents.routine.save|remove`, `agents.watch` on its own desk,
-`agents.session.new` for its own thread,
+`agents.session.new` for its own thread, `agents.notebooks.list`,
+`agents.notebook.get|note`, `agents.memory.recall`,
 `agents.settings.read|request` and the `resident.*` methods
 (`packages/core/src/access.ts`, each with its reason); `resident.*` reaches
 the projects of another machine through that machine's `groupBots`
 permission. A paired device reads
-`agents.snapshot`, `agents.open`, `agents.runtime.get`, `agents.brain.get` and
-`agents.checkpoints`, which no plugin permission opens (`PLUGIN_CLOSED`)
-(`packages/contracts/src/access.ts`, `plugins.ts`), sends it outside events
+`agents.snapshot`, `agents.open`, `agents.runtime.get`, `agents.brain.get`,
+`agents.checkpoints`, `agents.notebooks.list` and `agents.notebook.get`
+(`packages/contracts/src/access.ts`), sends it outside events
 (`agents.event`) and talks to the mochi through its thread like any other;
-configuration, account grants and entrusting stay owner-only.
+configuration, account grants and entrusting stay owner-only. No plugin reads
+its checkpoints or notebooks: `agents.read` opens `agents.brain.get`, while
+`agents.checkpoints`, `agents.notebooks.list` and `agents.notebook.get` are in
+`PLUGIN_CLOSED` (`plugins.ts`) and no permission opens `agents.notebook.note`
+or `agents.memory.recall`.
 
 ## Verification
 
@@ -1698,6 +1813,10 @@ from a paired device),
 earlier messages, memory, routines and desk kept, the note read once and kept
 after a failed turn, a request during the mochi's own turn applied at its end,
 the 30 minute gap),
+`agents-notebooks.test.ts` (notebooks started, placed and read, names and caps,
+a linked folder refused, the block's list, a pass moving a domain into its
+notebook and reading only the ones concerned, recall across its four sources
+and no further, the third-compaction line),
 `agents-desk.test.ts` (desk rows from a started, an entrusted and a watched
 thread, follows kept while open and dropped a day after done, the open cap,
 the stall event once per turn, an entrusted goal waking the mochi, pull
