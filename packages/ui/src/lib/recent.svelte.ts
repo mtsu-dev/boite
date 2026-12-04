@@ -1,4 +1,4 @@
-import { threadActive, type ThreadSummary } from '@boite/contracts';
+import { machineMoveLocks, threadActive, type ThreadSummary } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { hasUnsentDraft } from './composer-queue';
 import { archiveThread } from './archive';
@@ -55,7 +55,7 @@ export function workingThread(store: Pick<Store, 'subagents' | 'pendingQuestions
 /** Marking done requires an idle thread and accepts unsent drafts. */
 export function canMarkDone(store: Store, thread: ThreadSummary): boolean {
   return !thread.archived && store.connection === 'ready' && !threadActive(thread.status)
-    && !thread.backgroundWork?.kinds.length && !thread.pendingMove && !store.moveBlocked(thread.id);
+    && !thread.backgroundWork?.kinds.length && !thread.pendingMove && !machineMoveLocks(thread.machineMove) && !store.moveBlocked(thread.id);
 }
 
 /** Why Mark done is off for a kept thread, in a few words for its disabled row; null when it can be done. */

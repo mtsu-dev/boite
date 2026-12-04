@@ -362,6 +362,7 @@ export class ThreadCards {
    * background shell of its own, say), in a message of its own.
    */
   askAsync(params: { threadId: ThreadId; text: string; options?: string[]; multiple?: boolean; open?: string }): { questionId: RequestId } {
+    this.threads.machineMoves.assertWritable(params.threadId);
     const thread = this.threads.require(params.threadId);
     if (thread.archived) throw refused('cannot ask on an archived thread', { threadId: thread.id });
     const text = typeof params.text === 'string' ? params.text.trim() : '';

@@ -57,7 +57,7 @@ export class ScheduledWakes {
     core.bus.onCommitted((name, payload) => {
       if (this.#closed) return;
       if (name === 'message.part') this.#part(payload as RpcEvents['message.part']);
-      else if (name === 'turn.finished') this.#turnFinished(payload as Turn);
+      else if (name === 'turn.finished') this.resumeDue((payload as Turn).threadId);
       else if (name === 'thread.updated' && (payload as ThreadSummary).archived) this.cancel((payload as ThreadSummary).id, 'the thread was archived');
       // A handoff's stops pause nothing that belongs to the next core.
       else if (name === 'collaboration.changed' && !core.stopping) this.#paused((payload as { threadId: ThreadId }).threadId);
@@ -71,7 +71,7 @@ export class ScheduledWakes {
     let changed = false;
     for (const [threadId, entry] of Object.entries(record)) {
       const thread = this.#core.journal.getThread(threadId);
-      if (thread === null || thread.archived) {
+      if (thread === null || thread.archived || this.threads.machineMoves.state(threadId)?.status === 'moved') {
         delete record[threadId];
         changed = true;
         continue;
@@ -165,10 +165,10 @@ export class ScheduledWakes {
     if (this.#load()[threadId]?.wake && this.#core.coordination.heldByUser(threadId)) this.cancel(threadId, 'the thread was paused');
   }
 
-  /** The thread is free again: a wake that came due meanwhile goes once the CLI had its moment. */
-  #turnFinished(turn: Turn): void {
-    const wake = this.#load()[turn.threadId]?.wake;
-    if (wake && wake.at <= Date.now()) this.#arm(turn.threadId, WAKE_TIMING.graceMs);
+  /** After a turn or a refused move, give a due wake a chance to start on this machine. */
+  resumeDue(threadId: ThreadId): void {
+    const wake = this.#load()[threadId]?.wake;
+    if (wake && wake.at <= Date.now()) this.#arm(threadId, WAKE_TIMING.graceMs);
   }
 
   #arm(threadId: ThreadId, delayMs: number): void {
@@ -203,6 +203,7 @@ export class ScheduledWakes {
     if (this.threads.isBusy(threadId)) return;
     // Stop pauses the thread's coordination until the user writes; the owner's pause stays.
     if (this.#core.coordination.heldByUser(threadId)) { this.cancel(threadId, 'the thread is paused'); return; }
+    if (this.threads.machineMoves.blocked(threadId)) return;
     try {
       // Taken off the record in the commit that queues its turn: a core that dies under the start neither loses it nor sends it twice.
       const turn = this.threads.startTurn(threadId, { prompt: SENTINEL_TEXT[wake.prompt] ?? wake.prompt, display: WAKE_LABEL },

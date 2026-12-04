@@ -542,6 +542,7 @@ export class Core {
     try { this.teams.recover(); } catch (error) { this.log('warn', `teams recovery failed: ${String(error)}`); }
     // After recovery: a resume planned before the previous core stopped, a usage limit's among them, goes on.
     this.threads.resumes.start();
+    this.threads.machineMoves.start();
     // A wake an agent scheduled before the previous core stopped is this core's to open.
     this.wakes.start();
     // Watched limits are read on their own, so an alert reaches a phone with no window open.
@@ -615,7 +616,7 @@ export class Core {
       version: this.version,
       ...(this.bundleHash ? { bundleHash: this.bundleHash } : {}),
       protocolVersion: PROTOCOL_VERSION,
-      features: { threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, composerPersistence: true, composerPages: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, listChanges: true, threadListPages: true, messageSearch: true, streamChannels: true, browserStream: true, diffOnlyToolParts: true },
+      features: { threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, composerPersistence: true, composerPages: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, threadMachineMove: true, listChanges: true, threadListPages: true, messageSearch: true, streamChannels: true, browserStream: true, diffOnlyToolParts: true },
       coreId: this.coordination.card().coreId,
       hostname: machineName(),
       os: currentOs(),
@@ -648,6 +649,7 @@ export class Core {
     this.workflows.beginClose();
     this.council.beginClose();
     this.coordination.beginClose();
+    this.threads.machineMoves.close();
     this.teams.close();
     void this.mergedPrAsk.close();
     void this.worktreeCleanup.close();
@@ -694,6 +696,7 @@ export class Core {
     this.#closing = true;
     // Before any await: a recovery timer must not start a turn during teardown.
     this.threads.backgroundLosses.close();
+    this.threads.machineMoves.close();
     this.composer.stop();
     const closingAt = performance.now();
     await this.browser.close();

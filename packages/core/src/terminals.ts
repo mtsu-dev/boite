@@ -289,6 +289,7 @@ export class TerminalStore {
       throw invalidParams(`terminalId must be term-2 to term-${MAX_THREAD_TERMINALS}, not ${JSON.stringify(terminalId)}`, { field: 'terminalId', expected: `term-2 to term-${MAX_THREAD_TERMINALS}` });
     }
     const thread = this.#core.threads.require(threadId);
+    this.#core.threads.machineMoves.assertWritable(threadId);
     if (thread.archived) throw refused(`the thread ${threadId} is archived`, { threadId, field: 'archived', expected: false });
     // The ids bound the count: the first shell and `term-2` to `term-16`.
     const id = threadTerminalId(threadId, terminalId);
@@ -302,6 +303,7 @@ export class TerminalStore {
       throw invalidParams(`terminalId must be term-2 to term-${MAX_THREAD_TERMINALS}, not ${JSON.stringify(terminalId)}`, { field: 'terminalId', expected: `term-2 to term-${MAX_THREAD_TERMINALS}` });
     }
     const thread = this.#core.threads.require(threadId);
+    this.#core.threads.machineMoves.assertWritable(threadId);
     if (thread.archived) throw refused(`the thread ${threadId} is archived`, { threadId, field: 'archived', expected: false });
     return this.openKept(threadTerminalId(threadId, terminalId), { cwd: thread.cwd, env: { ...process.env }, cols, rows, threadId, integrate: true });
   }
@@ -314,6 +316,12 @@ export class TerminalStore {
       ...(session.id === first ? {} : { terminalId: session.id.slice(first.length + 1) }),
       cwd: session.cwd,
     }));
+  }
+
+  hasThreadShell(threadId: ThreadId): boolean {
+    return this.#threadSessions(threadId).length > 0
+      || [...this.#opening.keys()].some(id => isThreadTerminal(threadId, id))
+      || this.threadProcesses(threadId) > 0;
   }
 
   /** Closes every shell of the thread, one the keeper is still starting included. */

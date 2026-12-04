@@ -25,18 +25,24 @@ export async function recoverFolder(core: Core, params: RpcParams<'threads.recov
   }
   const thread = core.threads.require(threadId);
   requireMovable(core, thread);
-  if (action === 'check') return check(core, thread);
-  if (await folderPresent(thread.cwd)) {
-    throw refused(`the folder ${thread.cwd} of thread ${threadId} is there: there is nothing to recover`, { threadId, field: 'threadId', expected: 'a thread whose folder is gone' });
-  }
-  if (thread.agentSessionId || thread.projectId === null) {
-    throw refused('a mochi\'s own thread keeps its folder: put that folder back and check again', { threadId, field: 'threadId', expected: 'a conversation thread' });
-  }
-  return action === 'folder' ? intoFolder(core, thread, params.projectId) : intoWorktree(core, thread);
+  return core.threads.machineMoves.duringFolderRecovery(threadId, async () => {
+    if (action === 'check') return check(core, thread);
+    if (await folderPresent(thread.cwd)) {
+      throw refused(`the folder ${thread.cwd} of thread ${threadId} is there: there is nothing to recover`, { threadId, field: 'threadId', expected: 'a thread whose folder is gone' });
+    }
+    if (thread.agentSessionId || thread.projectId === null) {
+      throw refused('a mochi\'s own thread keeps its folder: put that folder back and check again', { threadId, field: 'threadId', expected: 'a conversation thread' });
+    }
+    return action === 'folder' ? intoFolder(core, thread, params.projectId) : intoWorktree(core, thread);
+  });
 }
 
 function requireMovable(core: Core, thread: ThreadSummary): void {
   const threadId = thread.id;
+  core.threads.machineMoves.assertWritable(threadId);
+  if (core.threads.machineMoves.state(threadId)?.status === 'waiting') {
+    throw refused('Cancel the move to another machine before recovering this folder', { threadId });
+  }
   if (thread.archived) throw refused('an archived thread runs nothing: restore it first', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
   if (thread.parentThreadId) {
     throw refused('a sub-thread works where its parent does; recover the parent thread instead', { threadId, parentThreadId: thread.parentThreadId, field: 'threadId', expected: 'a thread that is not a sub-thread' });
