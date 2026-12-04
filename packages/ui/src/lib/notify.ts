@@ -398,7 +398,7 @@ export async function sendNotification(toast: Toast): Promise<boolean> {
  */
 export async function requestNotificationPermission(): Promise<'granted' | 'denied' | 'unavailable'> {
   try {
-    // A shell toast asks nobody: the system's own switch decides, silently.
+    // The shell owns system permission. macOS asks when it first sends a toast.
     if (desktopShell()) return await shellNotifies() ? 'granted' : 'unavailable';
     if (typeof Notification === 'undefined') return 'denied';
     if (Notification.permission === 'granted') return 'granted';

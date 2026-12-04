@@ -218,6 +218,10 @@ On a desktop, notifications appear in the top-right corner, under the top bar,
 without moving the conversation. On a phone, they sit
 above the message box or the bottom tabs.
 
+On macOS, the installed app sends system notifications as Boite. macOS asks
+for permission on the first system notification. Change that permission in
+System Settings > Notifications > Boite.
+
 ## Done, archived and deleted
 
 - Mark done moves a thread to the Done group. Archive puts it aside to pick up
