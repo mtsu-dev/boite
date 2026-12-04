@@ -41,6 +41,9 @@ export const strings = {
       autoMemory: 'Update memory after each task',
       subagents: 'Subagents',
       dailyBudget: 'Daily budget for its own wakes',
+      notify: 'Notify me',
+      watch: 'Watch pace',
+      morningBrief: 'Morning brief',
     },
   }
 } as const;

@@ -9,7 +9,7 @@ import { describeTool, permissionSentence } from './tool-summary';
  * when, one event per row. A sub-agent that asks for what its parent asks
  * sits under the parent's row, which is listed for it even when the parent
  * itself only waits on it; any other event of it is its own row. A bot's own
- * conversation stays out: its picture on the rail already says how it stands.
+ * conversation stays out: its entry at the list's head already says how it stands.
  */
 export type FeedSource<M> = { machine: M; thread: ThreadSummary; project: Project | undefined };
 /** `needs`: the user acts; `updates`: the user reads. A sub-agent sits in its parent's section. */
@@ -140,7 +140,7 @@ export function activityFeed<M extends { id: string; store: Owner }>(all: readon
 /**
  * The threads "Mark all as read" clears: every row but a decision (a permission, a question), which only the user's
  * answer settles; a sub-agent's row counts as its own. Each machine's threads apart, since ids collide between them.
- * `kinds` narrows it: the rail's middle click on Activity clears the finished rows alone (AppRail.svelte).
+ * `kinds` narrows it: the middle click on the list foot's Activity clears the finished rows alone (SidebarFoot.svelte).
  */
 export function readableThreads<M>(rows: readonly Pick<FeedRow<M>, 'machine' | 'thread' | 'kind'>[], kinds: readonly ('failed' | 'stopped' | 'done')[] = ['failed', 'stopped', 'done']): Map<M, RpcParams<'threads.markRead'>[]> {
   const byMachine = new Map<M, RpcParams<'threads.markRead'>[]>();

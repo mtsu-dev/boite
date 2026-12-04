@@ -1,5 +1,4 @@
 import { expect, vi } from 'vitest';
-import type { AgentCreated } from '@boite/contracts';
 import { flushSync, mount, unmount } from 'svelte';
 import { test } from '../../test/fake-client';
 import { AgentsView, agentOfThread, agentRows, openAgent } from '../../lib/agents.svelte';
@@ -7,8 +6,10 @@ import { rightPanel } from '../../lib/right-panel.svelte';
 import { strings } from '../../lib/strings';
 import { newBot, newTeam } from '../../lib/agents-view.svelte';
 import { setExperiment } from '../../lib/experiments';
-import { mochiLayout } from '../../lib/mochi-layout.svelte';
 import AgentsPage from './AgentsPage.svelte';
+import AgentDesk from './AgentDesk.svelte';
+import SidebarMochis from '../SidebarMochis.svelte';
+import { mochiPanel } from '../../lib/mochi-panel.svelte';
 import TitleBar from '../TitleBar.svelte';
 import { agentsChat } from '../../lib/keep-screen-on.svelte';
 
@@ -154,10 +155,10 @@ test('a default mochi that cannot be opened offers a retry instead of loading fo
   }
 });
 
-test("a desktop's column is the open mochi's: who it is, its conversation, its threads; the rail's New mochi opens the form here", async ({ ready }) => {
+test("a desktop's Mochis page is the open mochi's conversation, the list left to the sidebar; New mochi opens the form here", async ({ ready }) => {
   let page: ReturnType<typeof mount> | null = null;
   let bar: ReturnType<typeof mount> | null = null;
-  mochiLayout.set(true);
+  let desk: ReturnType<typeof mount> | null = null;
   try {
     const { store } = await ready({ delayMs: 0, agentsDemo: true });
     const view = AgentsView.of(store);
@@ -169,7 +170,7 @@ test("a desktop's column is the open mochi's: who it is, its conversation, its t
     // The fake core seeds Nova's desk as its thread opens, without the change event the real core sends.
     await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
     await view.refresh();
-    await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=bot-handling]')).not.toBeNull(); });
+    await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=titlebar] [data-testid=agent-header]')).not.toBeNull(); });
     expect(agentsChat.shown).toBe(true);
     // The New team form over the conversation: not on screen for the screen's hold until it closes.
     setExperiment('teams', true);
@@ -180,74 +181,43 @@ test("a desktop's column is the open mochi's: who it is, its conversation, its t
     await vi.waitFor(() => { flushSync(); expect(agentsChat.shown).toBe(true); });
     setExperiment('teams', false);
 
-    // Its head names it and says what it does; no list of bots, no search, no Teams or Bots heading.
-    const head = document.querySelector('[data-testid=bot-column-head]')!;
-    expect(head.textContent).toContain('Nova');
-    expect(document.querySelector('[data-testid=bot-column-live]')?.textContent).toContain('Run the UI tests');
+    // No list of its own: the mochis sit at the sidebar's head, which stays.
+    expect(document.querySelector('.agents-rail')).toBeNull();
     expect(document.querySelector('[data-testid^="agent-entry-"]')).toBeNull();
     expect(document.querySelector('[data-testid=agents-search-toggle]')).toBeNull();
-    expect(document.querySelectorAll('.agents-rail .section-label')).toHaveLength(0);
-    // The window's top bar carries the chat's header in a thread header's pattern: its name, its view menu, the panel's glyph.
-    expect(document.querySelector('[data-testid=titlebar] [data-testid=agent-header]')).not.toBeNull();
+    // The window's top bar carries the mochi's header: its robot, its name, its view menu, its live line and three panel buttons.
     const botHead = document.querySelector('[data-testid=agent-header]')!;
+    expect(botHead.querySelector('.agent-avatar')).not.toBeNull();
     expect(botHead.querySelector('.agent-head-name')?.textContent).toBe(nova.name);
     expect(botHead.querySelector('[data-testid=agent-menu]')).not.toBeNull();
-    // One door: the panel glyph, its name in the tooltip, pressed while the panel is open.
-    const door = botHead.querySelector<HTMLElement>('[data-testid=agent-desk-toggle]')!;
-    expect(door.title).toContain(strings.thread.panelHint);
-    expect(door.getAttribute('aria-pressed')).toBe(String(store.panelOpen));
-    expect(door.textContent).not.toContain(strings.agents.desk);
-    expect(botHead.querySelectorAll('[data-testid=agent-desk-toggle]')).toHaveLength(1);
-    expect(document.querySelector('[data-testid=agent-live]')).toBeNull();
-    const conversation = document.querySelector<HTMLButtonElement>('[data-testid=bot-conversation]')!;
-    expect(conversation.getAttribute('aria-current')).toBe('page');
+    expect(botHead.querySelector('[data-testid=agent-live]')?.textContent).toContain('Run the UI tests');
+    expect([...botHead.querySelectorAll<HTMLElement>('[data-testid^=mochi-tab-]')].map(button => button.title))
+      .toEqual([strings.agents.deskPanel.tabs.activity, strings.agents.deskPanel.tabs.screen, strings.agents.deskPanel.tabs.card]);
+    expect(botHead.querySelector('[data-testid=agent-desk-toggle]')).toBeNull();
 
-    // A row opens its thread the way the desk does.
+    // A row of its panel's Activity opens its thread.
+    mochiPanel.tab = 'activity';
+    desk = mount(AgentDesk, { target: document.body, props: { store } });
+    await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=bot-handling]')).not.toBeNull(); });
     const row = [...document.querySelectorAll<HTMLElement>('[data-testid=desk-card]')].find(node => node.querySelector('.desk-card-title')?.textContent === 'Fix login redirect loop')!;
     const id = row.dataset.thread!;
     row.querySelector<HTMLButtonElement>('.desk-card-open')!.click();
     await vi.waitFor(() => expect(store.openThread?.id).toBe(id));
 
-    // The window's rail asks for a new bot: the form opens on this page.
+    // The sidebar's "+" asks for a new mochi: the form opens on this page.
     newBot(store);
     await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=agent-editor]')).not.toBeNull(); });
     expect(store.page).toBe('agents');
     // The form stands in the conversation's place, whatever thread the Store keeps open.
     expect(agentsChat.shown).toBe(false);
   } finally {
+    if (desk) unmount(desk);
     if (bar) unmount(bar);
     if (page) unmount(page);
     document.body.innerHTML = '';
     localStorage.clear();
-    mochiLayout.load();
   }
 });
-
-test('an empty desk is one centred prompt in the column, the way into its first task', async ({ ready }) => {
-  let page: ReturnType<typeof mount> | null = null;
-  mochiLayout.set(true);
-  try {
-    const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
-    const view = AgentsView.of(store);
-    const { id: threadId } = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
-    const { agent } = await client.call('agents.create', { threadId, name: 'Scribe' }) as AgentCreated;
-    await view.refresh();
-    store.showAgents(agent.id);
-    page = mount(AgentsPage, { target: document.body, props: { store } });
-    await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
-    await view.refresh();
-    // A new bot already holds its introduction: the prompt is the column's, centred, and nothing covers the chat.
-    await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=desk-work].idle [data-testid=desk-work-start]')).not.toBeNull(); });
-    expect(document.querySelector('[data-testid=desk-work]')!.textContent).toContain(strings.agents.deskPanel.workEmpty);
-    expect(document.querySelectorAll('[data-testid=desk-work-start]')).toHaveLength(1);
-    expect(document.querySelector('[data-testid=bot-first-task]')).toBeNull();
-  } finally {
-    if (page) unmount(page);
-    localStorage.clear();
-    mochiLayout.load();
-  }
-});
-
 test('on a phone, Back during a pending mochi open cancels it so the late response does not reopen detail', async ({ ready }) => {
   let page: ReturnType<typeof mount> | null = null;
   const origMatchMedia = window.matchMedia;
@@ -320,10 +290,9 @@ test('on a phone, Back during a pending mochi open cancels it so the late respon
   }
 });
 
-test('re-selecting the already open mochi cancels an in-flight open for a different mochi', async ({ ready }) => {
+test('re-selecting the already open mochi in the sidebar cancels an in-flight open for a different mochi', async ({ ready }) => {
   let page: ReturnType<typeof mount> | null = null;
-  // The sidebar list holds the mochi rows only with Mochi layout off.
-  mochiLayout.set(false);
+  let list: ReturnType<typeof mount> | null = null;
   try {
     const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
     const view = AgentsView.of(store);
@@ -342,15 +311,15 @@ test('re-selecting the already open mochi cancels an in-flight open for a differ
 
     store.showAgents(first.id);
     page = mount(AgentsPage, { target: document.body, props: { store } });
+    list = mount(SidebarMochis, { target: document.body, props: { store } });
     await vi.waitFor(() => expect(agentOfThread(view.snapshot, store.openThread?.id)?.id).toBe(first.id));
     flushSync();
 
     // Start opening a different mochi, then re-select the already open one before the second responds.
-    const secondRow = document.querySelector<HTMLButtonElement>(`[data-testid="agent-entry-${second.id}"]`)!;
-    const firstRow = document.querySelector<HTMLButtonElement>(`[data-testid="agent-entry-${first.id}"]`)!;
-    secondRow.click();
+    const entry = (id: string) => document.querySelector<HTMLButtonElement>(`[data-testid=sidebar-mochi][data-agent-id="${id}"]`)!;
+    entry(second.id).click();
     flushSync();
-    firstRow.click();
+    entry(first.id).click();
     flushSync();
 
     releaseSecond();
@@ -358,13 +327,12 @@ test('re-selecting the already open mochi cancels an in-flight open for a differ
     flushSync();
     expect(agentOfThread(view.snapshot, store.openThread?.id)?.id).toBe(first.id);
   } finally {
+    if (list) unmount(list);
     if (page) unmount(page);
     document.body.innerHTML = '';
     localStorage.clear();
-    mochiLayout.load();
   }
 });
-
 test.for([
   { how: 'retapping its row', settings: false },
   { how: 'following a link to its settings', settings: true },

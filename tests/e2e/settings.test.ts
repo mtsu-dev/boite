@@ -210,11 +210,10 @@ test('Short answers starts on and saves when flipped', async () => {
   await page.waitFor(`globalThis.__boiteTest.workspace.active.settings?.shortAnswers === true`);
 }, 30_000);
 
-test('the mochis are in the app rail on the desktop and in the phone bar, with no switch', async () => {
+test('the mochis are at the head of the sidebar on the desktop and in the phone bar, with no switch', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
   await page.waitFor(`!document.querySelector('${id('mobile-settings-detail')}') && !history.state?.boiteOverlay`);
-  // The agents fixture with Mochi layout on, so the rail has bots to draw.
-  await page.evaluate(`localStorage.setItem('boite.mochi-layout', '1')`);
+  // The agents fixture, so the sidebar has mochis to list.
   await page.navigate(`${uiUrl}/?fake=1&open=recent&agents=1`);
   await page.waitFor(`document.querySelector('${id('nav-settings')}')`);
   // Bots are on in every build, with no switch: the Experiments page lists none for them.
@@ -224,16 +223,14 @@ test('the mochis are in the app rail on the desktop and in the phone bar, with n
   await page.waitFor(`document.querySelector('${id('experiments-page')} input[data-testid^="experiment-"]')`);
   expect(await page.evaluate(`document.querySelector('${id('experiment-resident-agents')}')`)).toBeNull();
   await page.click(id('settings-back'));
-  await page.waitFor(`document.querySelector('${id('app-rail')} ${id('rail-bot')}') && document.querySelector('${id('app-rail')} ${id('rail-add')}')`);
-  expect(await page.evaluate(`document.querySelector('${id('app-rail')} ${id('view-threads')}').getAttribute('aria-current')`)).toBe('page');
+  await page.waitFor(`document.querySelector('${id('sidebar')} ${id('sidebar-mochi')}') && document.querySelector('${id('sidebar')} ${id('sidebar-mochis-add')}')`);
   await capture('agents-launcher-enabled-desktop.png');
-  await page.click(id('rail-bot'));
-  await page.waitFor(`document.querySelector('${id('agents-page')}') && document.querySelector('${id('rail-bot')}[aria-current="page"]') && !document.querySelector('${id('view-threads')}[aria-current]')`);
+  await page.click(`${id('sidebar-mochi')}[data-kind="bot"]`);
+  await page.waitFor(`document.querySelector('${id('agents-page')}') && document.querySelector('${id('sidebar-mochi')}[aria-current="page"]')`);
   await capture('agents-switch-agents-desktop.png');
-  // The rail's Threads button leads back to the threads.
-  await page.click(id('view-threads'));
-  await page.waitFor(`!document.querySelector('${id('agents-page')}') && document.querySelector('${id('view-threads')}')?.getAttribute('aria-current') === 'page'`);
-  await page.evaluate(`localStorage.removeItem('boite.mochi-layout')`);
+  // The thread rows stay under the mochis: one leads back to the threads.
+  await page.click(`${id('sidebar')} ${id('thread-row')}`);
+  await page.waitFor(`!document.querySelector('${id('agents-page')}') && !document.querySelector('${id('sidebar-mochi')}[aria-current]')`);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await toMobileList(page);
   expect(await page.evaluate(`document.querySelector('${id('mobile-agents')}').closest('[data-testid=mobile-tabs]') !== null`)).toBe(true);

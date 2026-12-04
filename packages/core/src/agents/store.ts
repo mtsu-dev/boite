@@ -1,8 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_HANDOFF_MAX, builtinSettingRefusal, isAgentPicture, turnIsNews } from '@boite/contracts';
+import { AGENT_HANDOFF_MAX, AGENT_MORNING_TIME, agentMorningRoutine, builtinSettingRefusal, isAgentPicture, turnIsNews } from '@boite/contracts';
 import type {
-  AccountId, AgentBrain, AgentBuiltin, AgentProfile, AgentRoutine, AgentSave, AgentSession, AgentStatus, AgentWatch, AgentsSnapshot, ModelInfo, RpcParams, RpcResult, ThreadSummary, Turn,
+  AccountId, AgentBrain, AgentBuiltin, AgentCheckpoint, AgentProfile, AgentRoutine, AgentSave, AgentSession, AgentStatus, AgentWatch, AgentsSnapshot, ModelInfo, RpcParams, RpcResult, ThreadSummary, Turn,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
@@ -22,6 +22,7 @@ import { GroupBots, remoteGrant } from './group-bots.ts';
 import { GroupBotHost } from './group-host.ts';
 import { AgentSettingCards, registerAgentSettingMethods } from './setting-cards.ts';
 import { MemoryKeeper, NOTE_MAX } from './memory.ts';
+import { ApartRuns } from './apart.ts';
 import { agentContextIf, deskPullRequest, deskState, descendantLinks, linkedPullRequests, type ContextSnapshot } from './context.ts';
 import { EVENT_PROMPT_MAX, eventPrompt, finalText, midnight, type AgentFact, type AgentWake } from './runtime.ts';
 import { agentSpend, rootThread } from './spend.ts';
@@ -29,7 +30,7 @@ import { migrateAgents } from './migration.ts';
 import { BuiltinBots } from './builtin.ts';
 import { BotMoves } from './move.ts';
 import { AgentPictures } from './pictures.ts';
-import { boolean, ids, integer, object, oneOf, quoted, text } from './validation.ts';
+import { boolean, ids, integer, object, oneOf, quoted, text, writingFields } from './validation.ts';
 
 const DEFAULT_LIMITS: AgentsSnapshot['limits'] = { paused: false };
 /** `agents.changed` goes out at most this often while agents work. */
@@ -56,12 +57,26 @@ const CONTEXT = 'agents:context:';
 /** Answers the user has not read on an agent's thread, counted since it was last read. */
 const UNREAD = 'agents:unread:';
 
-/** The first turn of a new agent: it introduces itself and schedules what its instructions call for. */
+/**
+ * The first turn of a new agent: it introduces itself, schedules what its
+ * instructions call for, then looks around its projects and proposes routines
+ * without creating them: the user says which.
+ */
 export const INTRO_PROMPT = 'You were just created. Introduce yourself to the user in two sentences. Read your instructions and create the routines they call for '
-  + '(for example "check every day" means a daily routine, with `boite mochi schedule`; one that only watches for something gets a "check"), then say what you will do and when.';
+  + '(for example "check every day" means a daily routine, with `boite mochi schedule`; one that only watches for something gets a "check"). '
+  + 'Then look at your projects over the last four weeks: their threads (`boite threads`), pull requests and CI; check that something is still open before you call it open. Propose one to three routines that would save the user time, one line each, and create none of them until the user says which. '
+  + 'End with what you will do and when.';
 /** The turn after the owner changed an agent's instructions. */
 const INSTRUCTIONS_PROMPT = 'The user changed your instructions. Check that your routines still match them (`boite mochi routines`, `boite mochi schedule`, `boite mochi unschedule`) '
   + 'and tell the user in one or two lines what changes for them.';
+/**
+ * A mochi made before the morning brief existed hears of it once, on its next
+ * turn, and may propose it on a card: Boite never adds it to one by itself.
+ * `{ turnId }` is the turn that carried it; one that did not end done gives it back.
+ */
+const MORNING_OFFER = 'agents:morning-offer:';
+export const MORNING_OFFER_NOTE = `Boite: a mochi can now write the user a morning brief at ${AGENT_MORNING_TIME}, in three lines at most (what waits for them, what moved since yesterday, one suggestion). You have none. `
+  + `If it would help them, propose it once: \`boite settings mochi request morningBrief ${AGENT_MORNING_TIME} --why <reason>\`. Otherwise say nothing about it.`;
 
 /** `memory`: the MEMORY.md the session last read, which the next change is told against. */
 interface ContextSent extends Partial<ContextSnapshot> { hash: string; sessionGeneration: number; turnId: string }
@@ -78,6 +93,8 @@ export class AgentStore {
   /** The bots of the other machines of the group on this machine's projects (group-host.ts). */
   readonly groupHost: GroupBotHost;
   readonly memory: MemoryKeeper;
+  /** The passes of routines run apart, and their checkpoints (apart.ts). */
+  readonly apart: ApartRuns;
   readonly settingCards: AgentSettingCards;
   /** A new conversation on a mochi's thread (new-session.ts). */
   readonly newSessions: AgentNewSessions;
@@ -115,7 +132,7 @@ export class AgentStore {
     });
     for (const session of this.records.list('session')) this.#threads.set(session.threadId, session.agentId);
     this.entrusted = new AgentEntrustments(core, this);
-    this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.settingCards = new AgentSettingCards(core, this);
+    this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.apart = new ApartRuns(core, this); this.settingCards = new AgentSettingCards(core, this);
     this.newSessions = new AgentNewSessions(core);
     // The status of an agent follows its thread: a step, a card, a title, an answer.
     this.#off = core.bus.onAny((name, payload) => {
@@ -141,7 +158,7 @@ export class AgentStore {
   }
   close(): void {
     this.triggers.close();
-    this.#off(); this.projects.close(); this.group.close(); this.groupHost.close(); this.memory.close(); this.settingCards.close();
+    this.#off(); this.projects.close(); this.group.close(); this.groupHost.close(); this.memory.close(); this.apart.close(); this.settingCards.close();
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
@@ -181,6 +198,8 @@ export class AgentStore {
     const next = { paused: boolean(value.paused, 'paused') };
     this.core.journal.append({ type: 'agents.limits', threadId: null, version: 1, payload: next }, () => this.core.journal.setSetting('agents:limits', next));
     this.#held = Object.freeze({ ...next });
+    // Every mochi paused: their routines' passes at work stop too (`ApartRuns.halt`).
+    if (next.paused) this.apart.halt();
     this.changed();
     return next;
   }
@@ -309,6 +328,7 @@ export class AgentStore {
       selection: { providerId: provider.id, accountId: account.id, model, effort, permissionMode: oneOf(v.selection.permissionMode, 'permissionMode', ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'yolo', 'dontAsk']) },
       ...(kind === undefined ? {} : { builtin: kind }),
       ...(pinned ? { pinned: true } : {}),
+      ...writingFields(v, previous),
     };
     // A built-in bot's text is Boite's (builtin.ts). It is never put away, only reset, except a spare Contacts copy that `BuiltinBots.archive` retires (`retire`).
     if (previous?.builtin !== undefined) {
@@ -323,6 +343,11 @@ export class AgentStore {
     const saved = previous === null ? this.records.create('profile', value) : this.records.update('profile', previous.id, integer(params.expectedRevision, 'expectedRevision', 1, Number.MAX_SAFE_INTEGER), value);
     this.group.profileChanged(previous, saved);
     if (previous === null) {
+      // A new mochi of the owner's starts with its morning brief on, so its introduction lists it, and is never offered one.
+      if (kind === undefined) {
+        try { this.routines.morning(saved.id, AGENT_MORNING_TIME); } catch (error) { this.core.log('warn', `agent ${saved.id}: no morning brief: ${messageOf(error)}`); }
+      }
+      this.core.journal.setSetting(`${MORNING_OFFER}${saved.id}`, { turnId: null });
       this.#createThread(saved, null);
       this.#wakeSoon(saved, 'intro', 'Just created', INTRO_PROMPT);
     } else this.#edited(previous, saved, resumeOnSwitch);
@@ -353,7 +378,7 @@ export class AgentStore {
     }
     // What runs in memory waits for the write: inside a transaction (`ContactBotHome.commit`), a failed commit leaves it as it was.
     if (saved.status === 'archived') this.core.bus.whenCommitted(() => this.core.agentRuntime.forget(saved.id));
-    if (previous.status !== saved.status) this.core.bus.whenCommitted(() => this.resident.enforce());
+    if (previous.status !== saved.status) this.core.bus.whenCommitted(() => { this.resident.enforce(); if (saved.status === 'paused') this.apart.halt(saved.id); });
     if (previous.status !== saved.status || JSON.stringify(previous.projectIds ?? []) !== JSON.stringify(saved.projectIds ?? [])) {
       this.core.bus.whenCommitted(() => this.triggers.syncWatches(saved.id));
     }
@@ -375,8 +400,22 @@ export class AgentStore {
     // A new conversation's first turn: the block whole, since the session is fresh, then the handoff note once.
     const handoff = this.newSessions.handoffFor(thread.id, turnId);
     const block = this.#contextBlock(agent, thread, sessionId, turnId);
-    // The block ends with a blank line, as the prefix it joins does (`turn-context.ts`): the handoff keeps it.
-    return handoff ? `${block}${handoff}\n\n` : block;
+    const offer = this.#morningOffer(agent, turnId);
+    // The block ends with a blank line, as the prefix it joins does (`turn-context.ts`): the handoff and the offer keep it.
+    return `${block}${handoff ? `${handoff}\n\n` : ''}${offer ? `${offer}\n\n` : ''}`;
+  }
+
+  /**
+   * The note that tells a mochi made before the morning brief of it, once
+   * (`MORNING_OFFER_NOTE`): never a built-in bot's, nor one that has a
+   * morning brief, on or off, which is then never told.
+   */
+  #morningOffer(agent: AgentProfile, turnId: string): string {
+    const key = `${MORNING_OFFER}${agent.id}`;
+    if (agent.builtin !== undefined || this.core.journal.getSetting(key) !== undefined) return '';
+    const has = agentMorningRoutine(this.records.list('routine'), agent.id) !== undefined;
+    this.core.journal.setSetting(key, has ? { turnId: null } : { turnId });
+    return has ? '' : MORNING_OFFER_NOTE;
   }
 
   #contextBlock(agent: AgentProfile, thread: ThreadSummary, sessionId: string | null, turnId: string): string {
@@ -407,6 +446,10 @@ export class AgentStore {
    */
   contextEnded(turn: Turn): void {
     this.newSessions.handoffEnded(turn);
+    // A turn that carried the morning offer and did not end done gives it to the next one.
+    const agentId = this.#threads.get(turn.threadId);
+    const offer = agentId === undefined ? undefined : this.core.journal.getSetting(`${MORNING_OFFER}${agentId}`) as { turnId: string | null } | undefined;
+    if (turn.status !== 'done' && offer?.turnId === turn.id) this.core.journal.deleteSetting(`${MORNING_OFFER}${agentId}`);
     const key = `${CONTEXT}${turn.threadId}`;
     const sent = this.core.journal.getSetting(key) as ContextSent | undefined;
     if (!sent) return;
@@ -419,6 +462,17 @@ export class AgentStore {
   brainOf(params: RpcParams<'agents.brain.get'>): AgentBrain {
     object(params, 'params');
     return this.resident.brain(this.#named(params, 'agents.brain.get').id);
+  }
+
+  /** The checkpoints of the agent's routines run apart, read as its brain is (`apart.ts`). */
+  checkpointsOf(params: RpcParams<'agents.checkpoints'>): AgentCheckpoint[] {
+    object(params, 'params');
+    const agent = this.#named(params, 'agents.checkpoints');
+    const routineId = params.routineId === undefined ? undefined : text(params.routineId, 'routineId', 160);
+    if (routineId !== undefined && this.records.find('routine', routineId)?.agentId !== agent.id && !this.apart.checkpoints(agent.id).some(c => c.routineId === routineId)) {
+      throw refused(`agents.checkpoints.routineId: ${routineId} is no routine of ${agent.name}; boite mochi routines lists them`, { field: 'routineId', expected: 'one of its routine ids' });
+    }
+    return this.apart.checkpoints(agent.id, routineId);
   }
 
   noteMemory(params: RpcParams<'agents.memory.note'>): AgentBrain {
@@ -613,10 +667,11 @@ export class AgentStore {
       }
       if (thread.unread) unread = Math.max(1, (this.core.journal.getSetting(`${UNREAD}${thread.id}`) as number | undefined) ?? 0);
     }
+    const passes = this.apart.passes(agent.id);
     return {
       agentId: agent.id, threadId, state, activity: thread && state !== 'archived' ? this.#activity(thread) : null, problem,
       nextWake: next ? { at: next.nextAt!, routineId: next.id, label: next.name } : null, unread, last, today,
-      memory: this.memory.lastPass(agent.id), leaving: this.moves.leaving(agent.id),
+      memory: this.memory.lastPass(agent.id), leaving: this.moves.leaving(agent.id), ...(passes.length ? { passes } : {}),
     };
   }
 
@@ -687,7 +742,8 @@ export class AgentStore {
 
 export function registerPersistentAgents(core: Core): void {
   const store = core.workforce;
-  core.router.register('agents.snapshot', p => store.snapshot(p.threadId, p.desk));
+  // A routine's pass run apart reads its mochi's records as the mochi (apart.ts `reader`).
+  core.router.register('agents.snapshot', p => store.snapshot(store.apart.reader(p.threadId), p.desk));
   // A built-in bot goes only when the group does not use it: that check waits on the Mochis machine.
   core.router.register('agents.profile.save', p => store.builtins.archiving(p) ? store.builtins.archive(p) : store.saveProfile(p, undefined, { resumeOnSwitch: true }));
   core.router.register('agents.picture.put', p => store.pictures.put(p.dataUrl));
@@ -703,7 +759,8 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.runtime.get', p => store.resident.config(p.agentId));
   core.router.register('agents.runtime.configure', p => store.resident.configure(p, true));
   core.router.register('agents.accounts.set', p => store.resident.setGrants(p.grants));
-  core.router.register('agents.brain.get', p => store.brainOf(p));
+  core.router.register('agents.brain.get', p => store.brainOf({ ...p, threadId: store.apart.reader(p.threadId) }));
+  core.router.register('agents.checkpoints', p => store.checkpointsOf({ ...p, threadId: store.apart.reader(p.threadId) }));
   core.router.register('agents.brain.save', p => store.resident.saveBrain(p));
   core.router.register('agents.brain.root', p => store.resident.setBrainRoot(p.path));
   core.router.register('agents.memory.note', p => store.noteMemory(p));

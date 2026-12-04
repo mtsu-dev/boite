@@ -78,10 +78,9 @@ it. See [Phone](phone.md) for when the screen may turn off again.
 Add a project with Add a project at the bottom of the sidebar. The sidebar
 lists threads by project or by recent activity: on a desktop, switch between
 Projects and Recent under View in the Filter menu; on a phone, in the list's
-title. On a desktop, the left app rail shows your mochis, teams and shortcuts
-along the window's edge. Turn off Mochi layout under Display in the Filter menu
-to hide it: Activity, Contacts, Mochis, machines, updates, limits and Settings
-then sit in a compact bar at the foot of the sidebar. The two arrows at the start of the
+title. On a desktop, your mochis and teams head the sidebar, above the threads
+([mochis](mochis.md)), and Activity, Contacts, machines, updates, limits and
+Settings sit in a compact bar at its foot. The two arrows at the start of the
 list's head go back and forward through the conversations and pages you opened,
 as a mouse's side buttons do.
 
@@ -106,11 +105,9 @@ A thread with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the thread is listed, and Boite
 updates it when it checks again.
 
-The Threads button in the app rail (when Mochi layout is on) and the Threads
-tab on a phone show how many threads are at work across your machines. When
-subagents are at work too, a second, lighter number counts them: in the rail,
-under the first, both at the rail's edge so the button's icon stays readable;
-beside it on the phone's tab.
+The Threads tab on a phone shows how many threads are at work across your
+machines. When subagents are at work too, a second, lighter number beside it
+counts them.
 
 A middle click on the Activity button takes the finished threads off Activity
 on every machine, without opening it. Failures, stops, questions and

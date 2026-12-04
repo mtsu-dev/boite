@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, Brain, ChevronDown, Ellipsis, Search, Settings2 } from '@lucide/svelte';
+  import { ArrowLeft, Brain, ChevronDown, Clock, Ellipsis, Monitor, Search, Settings2, SlidersHorizontal } from '@lucide/svelte';
   import type { AgentProfile, AgentStatus, ThreadSummary } from '@boite/contracts';
   import { moodOf, liveState, liveStep, waitingOn, type AgentsView } from '../../lib/agents.svelte';
   import { agentLifecycleItems, pickAgentLifecycle } from '../../lib/agent-menu';
@@ -22,19 +22,22 @@
   import { threadExportItem } from '../../lib/thread-menu';
   import { openThreadExport } from '../../lib/thread-export-request.svelte';
   import { tick } from 'svelte';
+  import { MOCHI_TABS, mochiTabOpen, toggleMochiTab } from '../../lib/mochi-panel.svelte';
 
   /**
-   * The top of an agent's conversation, in a thread header's pattern: on a
-   * desktop its name where a thread's crumb starts, the chevron that opens
-   * its view menu (find in the conversation, then its settings, its brain,
-   * a new conversation, pause and archive), and the same "Panels" door (`PanelDoor.svelte`),
-   * which opens on the desk. On a phone (`onback`) it is the screen's only
-   * head: its
-   * robot in its ring (breathing while it works), its name and one live line
-   * that says what it does this second (the step its turn is on, with the time
-   * it has run), what it waits on, or when it next wakes. A problem that keeps
-   * it from running shows under it, from the page, with the way to fix it.
-   * On a desktop the page draws this line in the window's top bar.
+   * The top of an agent's conversation: its robot (in its state ring on a
+   * desktop), its name and one live line that says what it does this second
+   * (the step its turn is on, with the time it has run), what it waits on, or
+   * when it next wakes. A problem that keeps it from running shows under it,
+   * from the page, with the way to fix it.
+   *
+   * On a desktop the page draws it in the window's top bar: the chevron after
+   * the name opens its view menu (find in the conversation, then its settings,
+   * its brain, a new conversation, pause and archive), and three icons open the
+   * right panel on one of its tabs, Activity, Screen and Info
+   * (`lib/mochi-panel.svelte.ts`), or close it when that tab is the one shown.
+   * On a phone (`onback`) it is the screen's only head, with the "Panels" door
+   * (`PanelDoor.svelte`) that opens on the desk and its tabs.
    */
   let { store, view, agent, status, thread, onpane, onback }: {
     store: Store;
@@ -49,6 +52,7 @@
   } = $props();
 
   const labels = $derived(strings.agents);
+  const TAB_ICONS = { activity: Clock, screen: Monitor, card: SlidersHorizontal } as const;
   const now = $derived(minuteClock.now);
   /** What it waits on: the question it asked, else the permission it needs. */
   const pending = $derived(waitingOn(store, thread?.id));
@@ -73,7 +77,7 @@
   async function backToList() {
     if (store.sidebarCollapsed) store.toggleSidebar();
     await tick();
-    document.querySelector<HTMLElement>(`[data-testid="agent-entry-${CSS.escape(agent.id)}"]`)?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>(`[data-testid="sidebar-mochi"][data-agent-id="${CSS.escape(agent.id)}"]`)?.focus({ preventScroll: true });
   }
 
   /** How many panels the door holds, as a thread's header counts them. */
@@ -107,32 +111,30 @@
     <span class="agent-crumb-sep" aria-hidden="true">/</span>
   {/if}
   <button type="button" class="ghost agent-head-identity" onclick={() => onpane('settings')} aria-label={fill(labels.settingsOf, { name: agent.name })}>
-    {#if onback}<span class="agent-head-robot"><AgentAvatar kind="profile" id={agent.id} name={agent.name} avatar={agent.avatar} mood={moodOf(state)} size={32} lit={avatarLit({ open: true })} /></span>{/if}
+    <span class="agent-head-robot"><AgentAvatar kind="profile" id={agent.id} name={agent.name} avatar={agent.avatar} mood={moodOf(state)} size={onback ? 32 : 26} ring={!onback} lit={avatarLit({ open: true })} /></span>
     <span class="agent-head-text">
       <span class="agent-head-name"><strong>{agent.name}</strong>{#if agent.builtin}<BuiltinBadge word />{/if}</span>
-      {#if onback}
-        <span class="agent-live" data-state={state} aria-live="polite" data-testid="agent-live">
-          <!-- One signal per state: the mark carries the hue, the words stay neutral (AgentRow.svelte). -->
-          {#if state === 'working' || state === 'waiting' || state === 'error'}<StatusMark tone={state === 'working' ? 'running' : state} label={labels.state[state]} />{/if}
-          {#if wait}<WaitLine {wait} />
-          {:else if state === 'working'}
-            <span class="agent-live-text">{step ?? labels.state.working}</span>
-            {#if since !== null}<span class="agent-live-time">· <Elapsed startedAt={since} finishedAt={null} active /></span>{/if}
-          {:else if state === 'queued'}
-            <span class="agent-live-text">{labels.state.queued}</span>
-          {:else if state === 'waiting'}
-            <span class="agent-live-text">{pending ? fill(labels.waitingOn, { what: pending }) : labels.state.waiting}</span>
-          {:else if state === 'error'}
-            <span class="agent-live-text" data-testid="agent-live-error">{gone ? labels.needsAccount : labels.state.error}</span>
-          {:else if state === 'paused' || state === 'archived'}
-            <span class="agent-live-text">{labels.state[state]}</span>
-          {:else if status?.nextWake}
-            <span class="agent-live-text">{fill(labels.nextWake, { name: status.nextWake.label, when: dateTime(status.nextWake.at, now) })}</span>
-          {:else}
-            <span class="agent-live-text">{agent.domain || labels.state.idle}</span>
-          {/if}
-        </span>
-      {/if}
+      <span class="agent-live" data-state={state} aria-live="polite" data-testid="agent-live">
+        <!-- One signal per state: the mark carries the hue, the words stay neutral (AgentRow.svelte). -->
+        {#if state === 'working' || state === 'waiting' || state === 'error'}<StatusMark tone={state === 'working' ? 'running' : state} label={labels.state[state]} />{/if}
+        {#if wait}<WaitLine {wait} />
+        {:else if state === 'working'}
+          <span class="agent-live-text">{step ?? labels.state.working}</span>
+          {#if since !== null}<span class="agent-live-time">· <Elapsed startedAt={since} finishedAt={null} active /></span>{/if}
+        {:else if state === 'queued'}
+          <span class="agent-live-text">{labels.state.queued}</span>
+        {:else if state === 'waiting'}
+          <span class="agent-live-text">{pending ? fill(labels.waitingOn, { what: pending }) : labels.state.waiting}</span>
+        {:else if state === 'error'}
+          <span class="agent-live-text" data-testid="agent-live-error">{gone ? labels.needsAccount : labels.state.error}</span>
+        {:else if state === 'paused' || state === 'archived'}
+          <span class="agent-live-text">{labels.state[state]}</span>
+        {:else if status?.nextWake}
+          <span class="agent-live-text">{fill(labels.nextWake, { name: status.nextWake.label, when: dateTime(status.nextWake.at, now) })}</span>
+        {:else}
+          <span class="agent-live-text">{agent.domain || labels.state.idle}</span>
+        {/if}
+      </span>
     </span>
   </button>
   {#if !onback}
@@ -142,11 +144,17 @@
         <ChevronDown size={16} />
       </Menu>
     </span>
-    {#if wait && store.sidebarCollapsed}<span class="header-wait"><WaitLine {wait} /></span>{/if}
   {/if}
   <nav class="agent-head-actions" aria-label={agent.name}>
-    <PanelDoor {store} count={panelCount} ontoggle={togglePanel} testid="agent-desk-toggle" />
-    {#if onback}
+    {#if !onback}
+      {#each MOCHI_TABS as tab (tab)}
+        {@const Icon = TAB_ICONS[tab]}
+        {@const shown = mochiTabOpen(store, tab)}
+        <button type="button" class="ghost icon mochi-tab-door" aria-pressed={shown} aria-label={labels.deskPanel.tabs[tab]} title={labels.deskPanel.tabs[tab]}
+          data-testid="mochi-tab-{tab}" onclick={() => toggleMochiTab(store, tab)}><Icon size={17} strokeWidth={1.75} /></button>
+      {/each}
+    {:else}
+      <PanelDoor {store} count={panelCount} ontoggle={togglePanel} testid="agent-desk-toggle" />
       <Menu placement="bottom" align="end" variant="ghost" label={labels.more} heading={agent.name} testid="agent-menu" items={menuItems} onpick={pick}>
         <Ellipsis size={18} strokeWidth={1.75} />
       </Menu>
@@ -155,7 +163,7 @@
 </header>
 
 <style>
-  .header-wait { min-width: 0; max-width: 32%; }
+  .mochi-tab-door[aria-pressed='true'] { color: var(--color-foreground); background: var(--color-active); }
   .agent-crumb { flex: none; height: var(--control); padding: 0 6px; margin-left: -6px; color: var(--color-muted-foreground); font-weight: 500; }
   .agent-crumb:hover { color: var(--color-foreground); }
   /* The slash sits midway, as in a thread's "project / title": the name's button has a narrower inset than a title's. */

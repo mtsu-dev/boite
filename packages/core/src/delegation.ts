@@ -360,11 +360,11 @@ export class Delegation {
   }
   /**
    * A child the core runs for a plan rather than for the agent: a workflow
-   * step, a `/goal2` reviewer or checklist tracker, an agent's memory pass or a council member. It needs no enabled team, only an unpaused
+   * step, a `/goal2` reviewer or checklist tracker, an agent's memory pass, a routine's pass run apart or a council member. It needs no enabled team, only an unpaused
    * one, and its answer never comes back as mail.
    */
   #stepOwned(threadId: string): boolean {
-    return !!this.#core.sharedCompute?.journal.worker(threadId) || this.#core.workflows.owns(threadId) || this.#core.activity.ownsReviewer(threadId) || this.#core.activity.ownsTracker(threadId) || this.#core.workforce.memory.owns(threadId) || !!this.#core.council?.owns(threadId);
+    return !!this.#core.sharedCompute?.journal.worker(threadId) || this.#core.workflows.owns(threadId) || this.#core.activity.ownsReviewer(threadId) || this.#core.activity.ownsTracker(threadId) || this.#core.workforce.memory.owns(threadId) || this.#core.workforce.apart.owns(threadId) || !!this.#core.council?.owns(threadId);
   }
   /**
    * Whether a child's team lets its turn start. The scheduler passes the parent it

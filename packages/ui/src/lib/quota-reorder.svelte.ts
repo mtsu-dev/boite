@@ -13,7 +13,9 @@ export type QuotaReorderOptions = {
   onreorder: () => ((order: string[]) => Promise<boolean>) | undefined;
   /** What one item is, matched from the pointer: it carries `data-account-id`, or the `attribute` below. */
   item: string;
-  /** The `dataset` key that names an item, `accountId` (`data-account-id`) by default: the app rail reorders bots and teams by theirs. */
+  /** The `dataset` key that names an item, `accountId` (`data-account-id`) by default: the sidebar's mochis reorder bots and teams by theirs. */
+  /** How an item lies among its neighbours, `y` (one above the other) by default: a row of faces is `x`, so the pointer's left or right half of one places the item before or after it. */
+  axis?: (item: HTMLElement) => 'x' | 'y';
   attribute?: string;
   /** Where a touch drag may start inside an item. */
   grip: string;
@@ -136,7 +138,8 @@ export class QuotaReorder {
     const index = ids.indexOf(id);
     if (index < 0) return;
     const box = target.getBoundingClientRect();
-    ids.splice(index + (y > box.top + box.height / 2 ? 1 : 0), 0, this.dragging);
+    const after = this.#options.axis?.(target) === 'x' ? x > box.left + box.width / 2 : y > box.top + box.height / 2;
+    ids.splice(index + (after ? 1 : 0), 0, this.dragging);
     this.draft = ids;
   }
 

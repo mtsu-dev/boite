@@ -116,11 +116,11 @@ with `experimentRefusal` and still accepts a clear.
 
 ## The words
 
-`storeWork` counts on every connected machine what the rail counts there
-(`work-counts.ts`): the agents are the conversations the Threads button
-counts (`threadsWorkingIn`) plus each mochi at work that the rail's mochi
-badge counts (`agentsWorkingIn`), one thread once, so a thread entrusted to a
-mochi is one agent; the sub agents are the Threads button's second number
+`storeWork` counts on every connected machine what the phone's tabs count
+there (`work-counts.ts`): the agents are the conversations the Threads tab
+counts (`threadsWorkingIn`) plus each mochi at work that the Mochis tab
+counts (`agentsWorkingIn`), one thread once, so a thread entrusted to a
+mochi is one agent; the sub agents are the Threads tab's second number
 (`subagentsWorkingIn`). A mochi waiting on the user is left out, as a
 conversation asking is. The publisher keeps every machine's agents snapshot
 loaded while it shows (`followAgentDirectories`). It then leaves out private work. A thread below an incognito conversation is stored

@@ -13,13 +13,23 @@ import { SETTING_REASON_MAX, sameSetting } from './setting-requests.ts';
  * message, the way a `boite ask` answer does.
  */
 
-/** The settings a card may propose, each drawn where the agent's settings show it. */
-export const AGENT_SETTING_KEYS = ['name', 'domain', 'instructions', 'avatar', 'status', 'projects', 'model', 'effort', 'autoMemory', 'eventWakes', 'addProjects', 'subagents', 'dailyBudget'] as const;
+/**
+ * The settings a card may propose, each drawn where the agent's settings show it.
+ * `notify`, `watch` and `morningBrief` are When it writes to you: `watch` is
+ * `watchMinutes` or null, `morningBrief` the time of its morning brief or null for off.
+ */
+export const AGENT_SETTING_KEYS = ['name', 'domain', 'instructions', 'avatar', 'status', 'projects', 'model', 'effort', 'autoMemory', 'eventWakes', 'addProjects', 'subagents', 'dailyBudget', 'notify', 'watch', 'morningBrief'] as const;
 export type AgentSettingKey = (typeof AGENT_SETTING_KEYS)[number];
 
 export function isAgentSettingKey(key: unknown): key is AgentSettingKey {
   return typeof key === 'string' && (AGENT_SETTING_KEYS as readonly string[]).includes(key);
 }
+
+/** When a mochi writes to the user on its own (`AgentProfile.notify`); the first is the default. */
+export const AGENT_NOTIFY = ['when-needed', 'each-step', 'morning-only'] as const;
+export type AgentNotify = typeof AGENT_NOTIFY[number];
+/** The bounds of `AgentProfile.watchMinutes`: every 5 minutes to once a day. */
+export const AGENT_WATCH_MINUTES = { min: 5, max: 1440 } as const;
 
 /** The bounds `agents.profile.save` puts on a bot's name, domain, instructions and avatar. */
 export const AGENT_NAME_MAX = 100;
@@ -128,6 +138,8 @@ export interface AgentSettingContext {
   effort: (effort: string | null) => Checked<string | null>;
   /** Whether this machine holds the imported picture an `img:` avatar names (`agents.picture.put`). */
   picture: (avatar: string) => boolean;
+  /** The time its morning brief runs at, null when it has none or it is off (`agentMorningTime`). */
+  morning: string | null;
 }
 
 /** A model as a card names it, `<provider>/<model>`; null runs on the provider's default. */
@@ -141,8 +153,11 @@ export function agentModelRoute(ref: string): { providerId: string; model: strin
   return { providerId: ref.slice(0, slash), model: ref.slice(slash + 1) };
 }
 
-/** The value a setting has now; projects sorted, so two lists compare by their ids. */
-export function agentSettingValue(profile: AgentProfile, config: AgentRuntimeConfig, key: AgentSettingKey): unknown {
+/**
+ * The value a setting has now; projects sorted, so two lists compare by their ids.
+ * `morning`: the time its morning brief runs at, which lives in its routines.
+ */
+export function agentSettingValue(profile: AgentProfile, config: AgentRuntimeConfig, key: AgentSettingKey, morning: string | null = null): unknown {
   switch (key) {
     case 'name':
     case 'domain':
@@ -157,6 +172,9 @@ export function agentSettingValue(profile: AgentProfile, config: AgentRuntimeCon
     case 'addProjects': return config.addProjects === true;
     case 'subagents': return config.subagents.enabled;
     case 'dailyBudget': return config.dailyBudgetUsd ?? null;
+    case 'notify': return profile.notify ?? AGENT_NOTIFY[0];
+    case 'watch': return profile.watchMinutes ?? null;
+    case 'morningBrief': return morning;
   }
 }
 
@@ -245,6 +263,17 @@ export function normalizeAgentSetting(key: AgentSettingKey, raw: unknown, ctx: A
       return raw === null || (typeof raw === 'number' && Number.isFinite(raw) && raw >= AGENT_DAILY_BUDGET.min && raw <= AGENT_DAILY_BUDGET.max)
         ? { ok: true, value: raw === null ? null : Math.round(raw * 100) / 100 }
         : { ok: false, message: `dailyBudget: expected dollars a day from ${AGENT_DAILY_BUDGET.min} to ${AGENT_DAILY_BUDGET.max}, or null for no cap` };
+    case 'notify':
+      return typeof raw === 'string' && (AGENT_NOTIFY as readonly string[]).includes(raw.trim()) ? { ok: true, value: raw.trim() } : { ok: false, message: `notify: expected ${AGENT_NOTIFY.join(', ')}` };
+    case 'watch':
+      return raw === null || (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= AGENT_WATCH_MINUTES.min && raw <= AGENT_WATCH_MINUTES.max)
+        ? { ok: true, value: raw }
+        : { ok: false, message: `watch: expected minutes from ${AGENT_WATCH_MINUTES.min} to ${AGENT_WATCH_MINUTES.max} between two runs of its watching routines, or null to let each keep its own` };
+    case 'morningBrief': {
+      if (raw === null || raw === false || raw === 'off') return { ok: true, value: null };
+      const time = typeof raw === 'string' ? raw.trim().replace(/^(\d):/, '0$1:') : '';
+      return /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? { ok: true, value: time } : { ok: false, message: 'morningBrief: expected the local time it runs at, as HH:mm (09:00), or off' };
+    }
   }
 }
 
@@ -280,7 +309,7 @@ export function checkAgentSettingRequest(params: Pick<AgentSettingRequestParams,
   if (!normalized.ok) return { ok: false, message: normalized.message, data: { field: 'value', key } };
   const locked = builtinSettingRefusal(ctx.profile, key, normalized.value);
   if (locked !== null) return { ok: false, message: locked, data: { field: 'key', key } };
-  const previous = agentSettingValue(ctx.profile, ctx.config, key);
+  const previous = agentSettingValue(ctx.profile, ctx.config, key, ctx.morning);
   if (sameSetting(normalized.value, previous)) return { ok: false, message: `${ctx.profile.name}'s ${key} is already ${capped(JSON.stringify(previous))}`, data: { field: 'value', key } };
   if (open.some(card => card.agentId === ctx.profile.id && card.key === key)) return { ok: false, message: `a card asking about ${ctx.profile.name}'s ${key} is already open in this thread`, data: { field: 'key', key } };
   const remote = key === 'projects' ? [...new Set([...(normalized.value as string[]), ...(previous as string[])])].filter(id => id.includes('/')) : [];
@@ -296,13 +325,14 @@ export function checkAgentSettingRequest(params: Pick<AgentSettingRequestParams,
  * The answer a card settles with once the agent's setting left the value it
  * was asked from, or null while it holds it. A removed or archived agent
  * closes it unanswered: `close`, unless the card asked to archive it.
+ * `morning`: the time its morning brief runs at now (`agentMorningTime`).
  */
-export function settledAgentSetting(setting: AgentSettingAsk, profile: AgentProfile | null, config: AgentRuntimeConfig | null): QuestionAnswer | 'close' | null {
+export function settledAgentSetting(setting: AgentSettingAsk, profile: AgentProfile | null, config: AgentRuntimeConfig | null, morning: string | null = null): QuestionAnswer | 'close' | null {
   // A card asked about a key this core no longer has (`maxRunMinutes`) closes unanswered.
   if (profile === null || !isAgentSettingKey(setting.key)) return 'close';
   const archiving = setting.key === 'status' && setting.value === 'archived';
   if (!archiving && (config === null || profile.status === 'archived')) return 'close';
-  const now = archiving ? profile.status : agentSettingValue(profile, config!, setting.key);
+  const now = archiving ? profile.status : agentSettingValue(profile, config!, setting.key, morning);
   // A model card drawn before cards named the provider compares model ids.
   const held = setting.key === 'model' && setting.modelRefs !== true ? profile.selection.model : now;
   if (sameSetting(held, setting.previous)) return null;

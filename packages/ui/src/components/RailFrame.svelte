@@ -8,16 +8,15 @@
   import { pinnedQuotas } from '../lib/pinned-quotas.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
-  import { mochiLayout } from '../lib/mochi-layout.svelte';
   import ResizeHandle from './ResizeHandle.svelte';
   import SidebarFoot from './SidebarFoot.svelte';
 
   /**
-   * The column right of the app rail, for the thread list and the Bots list
-   * alike: one width the user drags, one fold from the title bar, the head on
-   * top and the rows in one scroll. On a desktop it reaches the window's top, its head level with
-   * the main column's bar; the limits, the machines and Settings live on the
-   * app rail.
+   * The column at the window's left edge, for the thread list and the narrow
+   * window's Mochis list alike: one width the user drags, one fold from the
+   * title bar, the head on top and the rows in one scroll. On a desktop it
+   * reaches the window's top, its head level with the main column's bar; its
+   * foot holds Activity, the machines, the limits and Settings (SidebarFoot.svelte).
    *
    * `drawer` is the thread list's phone form, a sheet over the chat; the Agents
    * list is a whole screen on a phone and stays in the flow.
@@ -172,10 +171,10 @@
   {#if (store.page === 'chat' || store.page === 'agents') && dockVisible && pinnedQuotas.current.pinned && pinnedQuotas.wantsDock(store)}
     <Deferred part={parts.PinnedQuota} quiet>{#snippet children(PinnedQuota)}<PinnedQuota {store} dock />{/snippet}</Deferred>
   {/if}
-  <!-- No app rail below 720 pixels: the drawer's foot keeps the update button, and its card opens as a sheet. -->
+  <!-- Below 720 pixels the drawer's foot keeps only the update button, and its card opens as a sheet. -->
   {#if drawer && phone.current}
     <div class="foot"><Deferred part={parts.UpdatesNotice} quiet>{#snippet children(UpdatesNotice)}<UpdatesNotice />{/snippet}</Deferred></div>
-  {:else if !phone.current && !mochiLayout.on && !absent && !store.sidebarCollapsed}
+  {:else if !phone.current && !absent && !store.sidebarCollapsed}
     <SidebarFoot {store} />
   {/if}
   <div class="resize">

@@ -11,6 +11,7 @@ import * as shellPlatform from './shell-platform';
 import * as draftJournal from './draft-journal';
 import { PROTOCOL_VERSION, RpcErrorCode, type RpcMethodName } from '@boite/contracts';
 import { MemorySnapshotDb, setThreadSnapshots, ThreadSnapshots } from './thread-snapshots';
+import { GroupLinks } from './group-links.svelte';
 
 let workspace: Workspace | undefined;
 afterEach(() => {
@@ -366,6 +367,33 @@ test('a machine the group brought never becomes the page core by claiming this c
   expect(add.mock.calls.map(([endpoint]) => endpoint.url)).toEqual(['http://10.0.0.7:1']);
   expect(restore).not.toHaveBeenCalled();
   expect(w.machines.map((machine) => [machine.id, machine.coreId])).toEqual([['http://local.test', undefined], ['http://10.0.0.7:1', 'b']]);
+});
+
+test('the shell\'s own core sheds a group mark an earlier Machines page saved on it, and asks a member\'s ticket again', async () => {
+  const { w, a } = await setup();
+  const LOCAL = 'http://127.0.0.1:41000', A = 'https://pve.test:18443';
+  a.localCore = true;
+  a.endpointUrl = LOCAL;
+  // What the Machines page saved on it before: a machine the group brought, in the list and as the stored core.
+  const mark = { coreId: 'skoll', groupId: 'grp', epoch: 1 };
+  upsertEnvironment({ url: LOCAL, token: 'local-key', paired: false, label: 'This computer', ...mark });
+  endpoints.storeEndpoint({ url: LOCAL, token: 'local-key', ...mark });
+  vi.spyOn(w.groups, 'vet').mockImplementation(async (held) => held);
+  // The shell's core connects as it does at every start: its entry at that address goes (`rememberShellLocal`).
+  vi.spyOn(a, 'boot').mockImplementation(async () => { endpoints.refreshLocalEnvironment({ url: LOCAL, token: 'local-key', local: true }); });
+  const add = vi.spyOn(w, 'add').mockResolvedValue(true);
+  await w.boot();
+  // Its group lists boite, whose key died: the shell's own core vouches for it, and a ticket is asked of it.
+  a.group = { id: 'grp', name: 'Home', self: 'skoll', devices: [], cores: [{ coreId: 'skoll', name: 'skoll', addresses: [LOCAL], epoch: 1 }, { coreId: 'boite', name: 'boite', addresses: [A], epoch: 1 }] };
+  a.groupKnown = true;
+  const client = a.client!, call = client.call.bind(client);
+  const ticket = vi.spyOn(client, 'call').mockImplementation(async (method, params) => (method === 'group.ticket' ? { ticket: 'fresh' } : call(method, params)) as never);
+  await new GroupLinks(w, { reach: async (addresses) => addresses[0] ?? null, secure: () => false }).reconcile();
+  await vi.waitFor(() => expect(ticket).toHaveBeenCalledWith('group.ticket', { coreId: 'boite', url: A }));
+  await vi.waitFor(() => expect(add).toHaveBeenCalledWith({ url: A, token: '', ticket: 'fresh', coreId: 'boite', groupId: 'grp', epoch: 1 }, 'boite', true, expect.any(Function)));
+  // Gone where it was saved too, the keys kept: the next start reads no mark.
+  expect(endpoints.readStoredEndpoint()).toEqual({ url: LOCAL, token: 'local-key' });
+  expect(endpoints.readEnvironments().filter((env) => env.url === LOCAL && env.coreId !== undefined)).toEqual([]);
 });
 
 test('the window opens on a machine paired by hand when the key of the one it would open on is refused at start', async () => {
