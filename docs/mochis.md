@@ -32,6 +32,9 @@ list, with who asks and what; pick one to open its conversation.
    want it to ask.
 4. Press Create. Its conversation opens: it introduces itself, reads its
    instructions, sets up the routines they call for and tells you its plan.
+   It also looks at the last four weeks of its projects (threads, pull
+   requests, CI) and proposes one to three routines; it sets up none of those until you say which. A new
+   mochi starts with its morning brief on.
 
 You can also ask the agent of any conversation to set a mochi up for you. A
 card then appears in that conversation with the mochi's name, role, projects and
@@ -42,7 +45,11 @@ Settings, General, What agents may do alone. A mochi created this way has full
 access to this machine. An install that already held conversations before this
 setting existed starts with it on, as it worked before.
 
-You talk to a mochi in its conversation like in any thread. On the desktop,
+You talk to a mochi in its conversation like in any thread. A request it
+needs tools for gets one sentence first, saying what it will look at and what
+it will not touch; then the result, and a last line on what it did
+not do or check. A quick question gets its answer straight away. Ask it how it
+knows and it gives its source. On the desktop,
 clicking it at the head of the sidebar opens its conversation in the middle of
 the window, and the sidebar stays as it was. The conversation's head shows its
 picture, its name and what it does right now, what it waits on, an error, or
@@ -53,6 +60,26 @@ asks you to type the mochi's exact name; its conversation stays readable.
 
 ## Routines and wakes
 
+- A new mochi writes you a morning brief at 9:00, your time: three lines at
+  most, what waits for you, what moved since yesterday in its projects (pull
+  requests, threads, CI) and one suggestion. With nothing to say it sends
+  nothing. It is listed with its routines as Morning brief. A mochi made
+  before the morning brief existed gets none: it may propose one to you, once,
+  on a card.
+- In the mochi's settings, When it writes to you sets:
+  - Notify me: When needed (it writes when something needs you), At each step
+    (a short line each time a wake moved something) or Only in the morning
+    brief (it keeps the rest for its brief, unless only you can unblock
+    something).
+  - Watch: how often its routines that only look for news (those with
+    "Only when there is news") check. Each routine's own pace keeps theirs;
+    another pace applies to all of them from the mochi's next turn.
+  - Morning brief: on or off, and its time.
+- A mochi that notices something on its own sends one short message starting
+  with `[spotted]`: what it saw, why it matters, where, what it did not check
+  and the next step it suggests. Related things come in one message, and it
+  does not repeat one unless it changed. It sends at most one a day while you
+  have not answered.
 - Add a routine with the `+` beside its routines in the info panel, or ask
   the mochi to plan one. A routine runs Once, Every day, Some days, Monthly,
   Yearly or Repeatedly. Run now starts one at once. A mochi holds up to 50

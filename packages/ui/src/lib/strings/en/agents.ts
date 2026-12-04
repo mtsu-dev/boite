@@ -63,6 +63,25 @@ export const strings = {
       /** The group's Mochis machine holds the built-in mochi and this window does not reach it. */
       away: '{name} is on {machine}, offline for now: none is made elsewhere meanwhile.'
     },
+    /** When a mochi writes to the user, in its settings: its news, its watch and its morning brief. */
+    writes: {
+      title: 'When it writes to you',
+      hint: 'Between your messages it works quietly and writes only as set here.',
+      notify: 'Notify me',
+      notifyHint: 'What it tells you between your messages.',
+      notifyModes: { 'when-needed': 'When needed', 'each-step': 'At each step', 'morning-only': 'Only in the morning brief' },
+      watch: 'Watch',
+      watchHint: 'How often its routines with a check look for news. A check that finds nothing new costs nothing.',
+      watchOwn: 'Each routine\'s own pace',
+      everyMinutes: 'Every {count} min',
+      everyHours: 'Every {count} h',
+      daily: 'Once a day',
+      morning: 'Morning brief',
+      morningHint: 'Three lines at most: what waits for you, what moved since yesterday, one suggestion. Nothing to say, no message.',
+      at: 'At',
+      /** The name of the morning brief's routine when it is turned on here. */
+      morningName: 'Morning brief',
+    },
     /** Moving a mochi to another machine of the group, from its settings or its row's menu. */
     move: {
       label: 'Machine',

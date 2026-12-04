@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentProfile, CoordinationPeer } from '@boite/contracts';
+import { AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, type AgentProfile, type CoordinationPeer } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { MEMORY_ARCHIVE } from '../src/agents/context.ts';
 import { TriggerSecrets } from '../src/agents/trigger-secrets.ts';
@@ -77,7 +77,7 @@ test.each([null, 'low'])('a moved mochi resolves a legacy model with stored effo
 test('a move carries the mochi, its memory, routines, projects and the end of its conversation; the next prompt there says so once', async () => {
   const { desk, pc, owner, pcOwner, deskId, pcId, pcPeer, deskProject, pcProject } = await group();
   const { agent: made, threadId } = await makeAgent(desk, owner, {
-    name: 'Ada', domain: 'Gardens', instructions: 'Water the plants.', avatar: 'bot:c.1.2.3.4.1.1.0', projectIds: [deskProject.id, `${pcId}/${pcProject.id}`], pinned: true,
+    name: 'Ada', domain: 'Gardens', instructions: 'Water the plants.', avatar: 'bot:c.1.2.3.4.1.1.0', projectIds: [deskProject.id, `${pcId}/${pcProject.id}`], pinned: true, notify: 'each-step', watchMinutes: 45,
   });
   // A turn the user and the bot had: its end goes with the bot.
   await owner.call('turns.start', { threadId, prompt: 'The door is blue.' });
@@ -87,6 +87,8 @@ test('a move carries the mochi, its memory, routines, projects and the end of it
   writeFileSync(join(brain.path, MEMORY_ARCHIVE), 'An old memory.\n');
   await owner.call('agents.routine.save', { value: { agentId: made.id, name: 'Morning round', prompt: 'Check the plants.', schedule: { kind: 'interval', everyMinutes: 60 }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
   await owner.call('agents.routine.save', { value: { agentId: made.id, name: 'Sunday', prompt: 'Plan the week.', schedule: { kind: 'daily', time: '09:00', timezone: 'UTC', days: [0] }, enabled: false, check: 'ls notes', nextAt: null, lastTurnId: null, lastScheduledAt: null } });
+  // Its morning brief goes as one: still the brief there, so that machine never offers a second.
+  desk.core.workforce.routines.morning(made.id, '08:00');
   desk.core.workforce.fact(made.id, { key: 'letter', text: 'A letter about the roses came.', urgent: false });
   // A setting the owner turned on goes with it.
   await owner.call('agents.runtime.configure', { agentId: made.id, expectedRevision: desk.core.workforce.records.get('profile', made.id).revision, config: { ...desk.core.workforce.resident.config(made.id), addProjects: true } });
@@ -99,7 +101,7 @@ test('a move carries the mochi, its memory, routines, projects and the end of it
   // There: the same bot, on that machine's echo account.
   const there = pc.core.workforce.records.get('profile', agent.id);
   const pcEcho = pc.core.accounts.list().find(a => a.providerId === 'echo')!.id;
-  expect(there).toMatchObject({ name: 'Ada', domain: 'Gardens', instructions: 'Water the plants.', avatar: 'bot:c.1.2.3.4.1.1.0', status: 'active', projectIds: moved.projectIds, pinned: true });
+  expect(there).toMatchObject({ name: 'Ada', domain: 'Gardens', instructions: 'Water the plants.', avatar: 'bot:c.1.2.3.4.1.1.0', status: 'active', projectIds: moved.projectIds, pinned: true, notify: 'each-step', watchMinutes: 45 });
   expect(there.selection).toEqual({ ...agent.selection, accountId: pcEcho });
   expect(pc.core.workforce.resident.config(agent.id)).toMatchObject({ addProjects: true, eventWakes: false });
   expect(pc.core.workforce.sessionOf(agent.id)?.threadId).toBe(moved.threadId);
@@ -110,9 +112,10 @@ test('a move carries the mochi, its memory, routines, projects and the end of it
   expect(ours.memory).toContain('The door is blue.');
   expect(readFileSync(join(theirs.path, MEMORY_ARCHIVE), 'utf8')).toBe('An old memory.\n');
   const routines = pc.core.workforce.records.list('routine').filter(r => r.agentId === agent.id);
-  expect(routines.map(r => [r.name, r.prompt, r.enabled])).toEqual([['Morning round', 'Check the plants.', true], ['Sunday', 'Plan the week.', false]]);
+  expect(routines.map(r => [r.name, r.prompt, r.enabled])).toEqual([['Morning round', 'Check the plants.', true], ['Sunday', 'Plan the week.', false], [AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, true]]);
+  expect(routines.map(r => r.builtin ?? null)).toEqual([null, null, 'morning']);
   // A routine's check travels with it; what it printed last on the other machine does not.
-  expect(routines.map(r => [r.check ?? null, r.checkSeen ?? null])).toEqual([[null, null], ['ls notes', null]]);
+  expect(routines.map(r => [r.check ?? null, r.checkSeen ?? null])).toEqual([[null, null], ['ls notes', null], [null, null]]);
   expect(routines[0]!.nextAt).toBeGreaterThan(Date.now());
   expect(routines[1]!.nextAt).toBeNull();
   expect(pc.core.agentRuntime.facts(agent.id).map(f => [f.key, f.text])).toEqual([['letter', 'A letter about the roses came.']]);
