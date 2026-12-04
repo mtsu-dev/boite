@@ -7,6 +7,7 @@ import { closeTour } from '../lib/onboarding.svelte';
 import { chatPrefs, readChatPrefs, setChatPref } from '../lib/chat-prefs.svelte';
 import { strings } from '../lib/strings';
 import { confirm } from '../lib/confirm.svelte';
+import { workspace } from '../lib/workspace.svelte';
 
 /**
  * A message sent to a long conversation whose prompt cache expired, on the
@@ -16,25 +17,29 @@ import { confirm } from '../lib/confirm.svelte';
 
 let running: Record<string, unknown> | null = null;
 
-const test = fixtureTest.extend<{ app: void }>({
+async function mountApp(search: string): Promise<void> {
+  window.history.replaceState(null, '', search);
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  store.page = 'chat';
+  store.visible = true;
+  store.booted = false;
+  store.composerStates = {};
+  store.openThread = null;
+  store.draft = null;
+  closeTour();
+  running = mount(App, { target });
+  await waitFor(() => store.booted && store.openThread !== null && target.querySelector('[data-testid=composer-input]') !== null, 4_000);
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
+}
+
+const test = fixtureTest.extend<{ app: void; machines: void }>({
   // oxlint-disable-next-line no-empty-pattern -- Vitest reads fixture dependencies from this pattern
-  app: async ({}, use) => {
-    window.history.replaceState(null, '', '/?fake=1&open=recent');
-    const target = document.createElement('div');
-    document.body.appendChild(target);
-    store.page = 'chat';
-    store.visible = true;
-    store.booted = false;
-    store.composerStates = {};
-    store.openThread = null;
-    store.draft = null;
-    closeTour();
-    running = mount(App, { target });
-    await waitFor(() => store.booted && store.openThread !== null && target.querySelector('[data-testid=composer-input]') !== null, 4_000);
-    await store.open('t-trace');
-    await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
-    await use();
-  },
+  app: async ({}, use) => { await mountApp('/?fake=1&open=recent'); await use(); },
+  // A second machine, Builder, beside this one.
+  // oxlint-disable-next-line no-empty-pattern -- Vitest reads fixture dependencies from this pattern
+  machines: async ({}, use) => { await mountApp('/?fake=1&machines=1&open=recent'); await use(); },
 });
 
 afterEach(() => {
@@ -181,6 +186,7 @@ test('the dialog takes no held Enter and Enter on the checkbox only ticks it', a
   box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(dialog()).not.toBeNull();
+  expect(box.checked).toBe(true);
   expect(userTexts()).not.toContain('Read me first');
   query<HTMLButtonElement>('[data-testid=confirm-cancel]').click();
   await waitFor(() => dialog() === null);
@@ -224,4 +230,68 @@ test('typing on or leaving the thread while the core answers sends nothing and k
   await waitFor(() => store.openThread?.id === 't-trace');
   expect(store.openThread!.messages.length).toBe(sent);
   expect(input().value).toBe('Meant for the trace tab');
+});
+
+/** Holds every call of `method` on `client` until the returned release is called. */
+function hold(client: NonNullable<typeof store.client>, method: string) {
+  const call = client.call.bind(client);
+  const calls = vi.fn();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  vi.spyOn(client, 'call').mockImplementation(async (name, params) => {
+    if (name === method) { calls(); await gate; }
+    return call(name, params);
+  });
+  return { calls, release: () => release() };
+}
+
+test('while the compaction is asked for, the prompt is out of the box and nothing overtakes it or comes twice', async ({ app: _app }) => {
+  const compact = hold(store.client!, 'threads.compact');
+  coldThread();
+  await write('Resume the trace tab');
+  await waitFor(() => dialog() !== null);
+  query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+  await waitFor(() => compact.calls.mock.calls.length === 1);
+  // Out of the box at once: what is typed now is the next prompt, and a second Enter waits.
+  expect(input().value).toBe('');
+  await write('And then the panel');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(input().value).toBe('And then the panel');
+  compact.release();
+  await waitFor(() => userTexts().includes('Resume the trace tab') && !store.busy);
+  expect(userTexts().filter(text => text === 'Resume the trace tab')).toHaveLength(1);
+  expect(userTexts()).not.toContain('And then the panel');
+  expect(input().value).toBe('And then the panel');
+});
+
+test('leaving for another machine while the core answers or the question is open sends nothing on either', async ({ machines: _machines }) => {
+  await waitFor(() => workspace.machines.some(machine => machine.label === 'Builder'));
+  const home = workspace.active;
+  const builder = workspace.machines.find(machine => machine.label === 'Builder')!.store;
+  await waitFor(() => builder.threads.length > 0);
+  const capabilities = hold(home.client!, 'threads.capabilities');
+  coldThread();
+  const before = home.openThread!.messages.length;
+  await write('Only for this machine');
+  await waitFor(() => capabilities.calls.mock.calls.length === 1);
+  await workspace.select(builder, builder.threads[0]!.id);
+  await waitFor(() => workspace.active === builder);
+  capabilities.release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(dialog()).toBeNull();
+  expect(home.composerStates['t-trace']!.text).toBe('Only for this machine');
+
+  // The question already open: the answer comes back to another machine.
+  await workspace.select(home, 't-trace');
+  await waitFor(() => workspace.active === home && home.openThread?.id === 't-trace');
+  coldThread();
+  await write('Only for this machine');
+  await waitFor(() => dialog() !== null);
+  await workspace.select(builder, builder.threads[0]!.id);
+  await waitFor(() => workspace.active === builder);
+  query<HTMLButtonElement>('[data-testid=confirm-alt]').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(home.openThread!.messages.length).toBe(before);
+  expect(builder.openThread!.messages.some(message => message.parts.some(part => part.type === 'text' && part.text === 'Only for this machine'))).toBe(false);
+  expect(home.composerStates['t-trace']!.text).toBe('Only for this machine');
 });

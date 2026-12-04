@@ -100,24 +100,47 @@ export function coldAsks(store: Store, thread: Thread, choice: Choice, now = Dat
   return chatPrefs.coldResume !== 'send' && coldPrefix(thread, now) !== null && keepsModel(store, thread, choice);
 }
 
-/** A second Enter while the question is open waits for its answer. */
+/** One cold send at a time, from the first await until its prompt is queued or back in the box. */
 let asking = false;
+
+/** A send is between its question and its queue: the composer takes no other until it lands. */
+export function coldBusy(): boolean {
+  return asking;
+}
+
+/** The composer's side of a cold send: where it stands and what it does to the box and queue. */
+export interface ColdPrompt {
+  /** The composer still shows this machine's thread. */
+  here(): boolean;
+  /** The box still holds the prompt, its text and attachments. */
+  unchanged(): boolean;
+  /** Empties the box: what is typed during the compaction stays the owner's. */
+  take(): void;
+  /** Puts the prompt back in the box, or at the head of a held queue if the box was written in. */
+  give(): void;
+  /** Queues the prompt; the queue sends it once the compaction's turn ends. */
+  queue(): boolean;
+}
 
 /**
  * What the composer does with a prompt for `thread` that `coldAsks` let
- * through: `send` it now, `stop` (cancelled, already asking, the compaction
- * refused, or the owner left the thread or changed the box meanwhile: the text
- * stays where it is), or `compact`, the compaction started and the prompt joins
- * the queue, which sends it once that turn ends. `unchanged` says whether the
- * box still holds the prompt: what was typed during the wait is never taken.
+ * through: `send` it now; `stop`, cancelled, the owner left the thread or the
+ * machine or changed the box meanwhile, or the compaction was refused (the
+ * text stays, or comes back, in the box); or `compact`, the compaction started
+ * and the prompt is queued. The prompt leaves the box before `threads.compact`
+ * and joins the queue before any other send of this composer.
  */
-export async function coldSend(store: Store, thread: Thread, unchanged: () => boolean): Promise<'send' | 'stop' | 'compact'> {
+export async function coldSend(store: Store, thread: Thread, prompt: ColdPrompt): Promise<'send' | 'stop' | 'compact'> {
   if (asking) return 'stop';
   asking = true;
-  const still = () => store.openThread?.id === thread.id && unchanged();
-  let answer: ColdResumeAnswer;
-  try { answer = await coldResume(store, thread, still); } finally { asking = false; }
-  if (answer === 'cancel' || !still()) return 'stop';
-  if (answer === 'send') return 'send';
-  return await store.compact() && store.openThread?.id === thread.id ? 'compact' : 'stop';
+  try {
+    const still = () => prompt.here() && prompt.unchanged();
+    const answer = await coldResume(store, thread, still);
+    if (answer === 'cancel' || !still()) return 'stop';
+    if (answer === 'send') return 'send';
+    prompt.take();
+    if (await store.compact() && prompt.here() && prompt.queue()) return 'compact';
+    prompt.give();
+    return 'stop';
+  } finally { asking = false; }
 }

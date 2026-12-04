@@ -46,7 +46,7 @@
   import { permissionRedirect } from '../lib/permission-redirect.svelte';
   import { ComposerSide } from '../lib/composer-side.svelte';
   import { chipChoice, queuedChoice } from '../lib/composer-choice';
-  import { coldAsks, coldSend } from '../lib/cold-resume';
+  import { coldAsks, coldBusy, coldSend } from '../lib/cold-resume';
   import { folderTrouble } from '../lib/folder-recovery.svelte';
 
   /**
@@ -59,6 +59,7 @@
   const side = new ComposerSide();
   $effect(() => { void key; void store.client; return () => side.clear(); });
   let key = $derived(store.openThread?.id ?? DRAFT_STASH_KEY);
+  let mounted = true; $effect(() => () => { mounted = false; }); // Another machine's view replaces this box: its cold send stops (`coldSend`).
   $effect(() => { const left = key; if (left === DRAFT_STASH_KEY) void store.draft?.id; return () => closeDraftUndo(left); }); // A phone's Undo toast ends as the box moves to another draft, new conversations included.
   /** The thread this box sends to: none when it speaks to an agent, whatever thread is open behind it. */
   let thread = $derived(store.openThread);
@@ -419,7 +420,7 @@
   }
 
   async function submit(nextDraft = false) {
-    if (stopped || imageWarning !== null) return;
+    if (stopped || imageWarning !== null || coldBusy()) return;
     if (attachments.some(unresolvedAssetId)) { store.error = strings.errors.draftAttachment; return; }
     if (loadingFiles) { if (sendable) sendWhenLoaded = { store, key, state: stateForInput(), shape: sendShape(text, attachments), nextDraft, to: sendTarget(choice, thread ? null : store.draft) }; return; }
     if (reply) {
@@ -458,15 +459,11 @@
     }
     // A long conversation whose prompt cache expired asks first (`lib/cold-resume.ts`), checked at once so a warm send empties the box before any await.
     const resumed = !editedThread && inputStore.openThread?.id === inputKey && !prompt.trimStart().startsWith('/') ? inputStore.openThread : null;
-    const cold = resumed && coldAsks(inputStore, resumed, sendChoice) ? await coldSend(inputStore, resumed, () => state.text === prompt && state.attachments === images) : 'send';
-    if (cold === 'stop') return;
-    if (cold === 'compact') {
-      state.paused = false;
-      const kept = queuedChoice(inputStore, inputStore.openThread?.id === inputKey ? inputStore.openThread : null, $state.snapshot(sendChoice));
-      if (!inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, choice: kept, ...(references.length ? { previewReferences: references } : {}) })) return;
-      if (state.text === prompt) { emptyBox(state); resetHistory(state); } recall = null; requestAnimationFrame(grow);
-      return;
-    }
+    const cold = resumed && coldAsks(inputStore, resumed, sendChoice) ? await coldSend(inputStore, resumed, {
+      here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === prompt && state.attachments === images,
+      take: () => { emptyBox(state); resetHistory(state); recall = null; }, give: () => returnPrompt(state, prompt, images, references),
+      queue: () => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) }) : 'send';
+    if (cold !== 'send') { requestAnimationFrame(grow); return; }
     state.sending = true;
     const finishImageSend = trackImageSend(state, prompt, images);
     // The box empties and the prompt joins the timeline now; the core's answer only ticks its receipts. A `/goal` writes no message.

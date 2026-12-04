@@ -42,8 +42,14 @@
     trapModalTab(event, card);
     // A held Enter, the one that sent the message behind this question, answers nothing: it would press the focused button unread.
     if (event.key === 'Enter' && event.repeat) { event.preventDefault(); event.stopPropagation(); return; }
-    // A text field answers on Enter; a checkbox (Remember my choice) only toggles.
-    if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement && event.target.type !== 'checkbox' && card?.contains(event.target)) {
+    // A text field answers on Enter; a checkbox (Remember my choice) toggles, as Space does.
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'checkbox' && card?.contains(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.target.click();
+      return;
+    }
+    if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement && card?.contains(event.target)) {
       event.preventDefault();
       event.stopPropagation();
       confirm.answer(true);
