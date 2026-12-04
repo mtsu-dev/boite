@@ -33,3 +33,22 @@ export function pendingMail(db: Database): { root_id: string; recipient_id: stri
       AND COALESCE(json_extract(s.value, '$.paused'), ?2) = 0))`)
     .all(DEFAULT_DELEGATION_CONFIG.enabled ? 1 : 0, DEFAULT_DELEGATION_CONFIG.paused ? 1 : 0) as { root_id: string; recipient_id: string; data: string | null }[];
 }
+
+/** Expires stale mail and collects recipients whose teams are enabled and unpaused. */
+export function sweepPendingMail(
+  db: Database,
+  configOf: (rootId: string) => { enabled: boolean; paused: boolean },
+  expire: (letter: AgentLetter) => void,
+): { pending: number; recipients: Set<string> } {
+  const rows = pendingMail(db);
+  const recipients = new Set<string>(), configs = new Map<string, { enabled: boolean; paused: boolean }>();
+  for (const row of rows) {
+    const letter = row.data === null ? null : JSON.parse(row.data) as AgentLetter;
+    if (letter && letter.expiresAt <= Date.now()) { expire(letter); continue; }
+    if (recipients.has(row.recipient_id)) continue;
+    let config = configs.get(row.root_id);
+    if (config === undefined) configs.set(row.root_id, config = configOf(row.root_id));
+    if (config.enabled && !config.paused) recipients.add(row.recipient_id);
+  }
+  return { pending: rows.length, recipients };
+}

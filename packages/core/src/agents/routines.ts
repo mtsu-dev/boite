@@ -274,6 +274,7 @@ export class AgentRoutines {
       if(this.#core.stopping||!this.#r.find('routine',routine.id))return;
       this.#found.set(routine.id,{nextAt,command,result});
       this.#next=null;
+      this.#core.agentRuntime?.nudge();
     });
   }
 
@@ -324,6 +325,10 @@ export class AgentRoutines {
   #next:{writes:number;at:number|null}|null=null;
   /** When the scheduler next looks for spent single-date routines. */
   #sweepAt=0;
+  nextTickAt(now=Date.now()):number|null {
+    if(this.#checking.size>0||this.#found.size>0||!this.#next||this.#next.writes!==this.#r.writes)return now+500;
+    return this.#next.at===null?this.#sweepAt:Math.min(this.#sweepAt,this.#next.at);
+  }
   tick(now=Date.now()):void {
     if(this.#core.stopping)return;
     if(now>=this.#sweepAt)this.#sweep(now);

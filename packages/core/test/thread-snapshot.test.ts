@@ -55,6 +55,19 @@ test('a quiet return omits its unchanged payload and an unseen tool suffix still
   expect(fresh.messagesUnchanged).toBeUndefined();
   expect(fresh.messages).toHaveLength(1);
   expect(fresh.messagesSync?.hash).not.toBe(first.messagesSync?.hash);
+  // Populate the resume cache on the updated proof, then mutate the row from a second SQLite connection.
+  const quietAgain = await client.call('threads.get', { threadId, after: 'latest', compactTools: true, sync: fresh.messagesSync });
+  expect(quietAgain.messagesUnchanged).toBe(true);
+  const { Database } = await import('bun:sqlite');
+  const external = new Database(harness.core.journal.db.filename);
+  try {
+    const updatedParts = JSON.stringify([{ type: 'text', text: 'edited by external connection' }]);
+    external.query('UPDATE messages SET parts = ? WHERE id = ?').run(updatedParts, 'latest');
+  } finally { external.close(); }
+  const afterExternal = await client.call('threads.get', { threadId, after: 'latest', compactTools: true, sync: fresh.messagesSync });
+  expect(afterExternal.messagesUnchanged).toBeUndefined();
+  expect(afterExternal.messages).toHaveLength(1);
+  expect(afterExternal.messages[0]?.parts).toEqual([{ type: 'text', text: 'edited by external connection' }]);
 });
 
 test('compact attachment pages skip cached blobs and match legacy rows in both resume proofs', async () => {

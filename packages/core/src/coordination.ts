@@ -1,6 +1,4 @@
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { defaultCoordinationConfig, reachRefusal, TEAM_LETTERS_PER_BATCH } from '@boite/contracts';
 import type { AgentAddress, AgentContact, AgentLetter, AgentMatch, AgentTranscript, CoordinationBridgeResponse, CoordinationConfig, CoordinationPeer, CoordinationView, RpcParams } from '@boite/contracts';
 import { checkRemoteContact } from './coordination-lookup.ts';
@@ -29,6 +27,8 @@ import { datedByPeer, PeerClocks } from './peer-clock.ts';
 import { trustCoordination, trustedCoordinationPeers } from './coordination-trust.ts';
 import { TeamLetters } from './coordination-team.ts';
 import { contactsOff } from './contacts/switch.ts';
+import { DeadlineTimer } from './timers.ts';
+import { CoordinationKey } from './coordination-key.ts';
 
 const HOUR = 3_600_000;
 /** How long a delivered, expired, rejected or uncertain letter stays in the journal. */
@@ -48,9 +48,8 @@ export class Coordination {
   readonly mailboxes: ContactMailboxes;
   readonly teamLetters: TeamLetters;
   readonly #lookups: CoordinationLookups;
-  #key: ReturnType<typeof createPrivateKey> | null = null;
-  #publicKey = '';
-  #coreId = '';
+  readonly #keys: CoordinationKey;
+  get #coreId(): string { return this.#keys.coreId; }
   #closed = false;
   readonly #closing = new AbortController();
   readonly #pending = new Set<Promise<unknown>>();
@@ -63,7 +62,7 @@ export class Coordination {
   /** Agents blocked in `collaboration.wait`, by thread. */
   readonly #waiters = new Map<string, Set<{ from: AgentAddress | null; done: (letters: AgentLetter[]) => void; fail: (error: unknown) => void }>>();
   #ticking = false;
-  readonly #timer: ReturnType<typeof setInterval>;
+  readonly #timer = new DeadlineTimer(() => { void this.tick(); }, HOUR);
   readonly #off: () => void;
   /** When the sweep last pruned the wake log and old letters; both are hourly bookkeeping. */
   private swept = 0;
@@ -72,7 +71,8 @@ export class Coordination {
   readonly #core: Core;
   constructor(core: Core, threadJsonChecked = false) {
     this.#core = core;
-    this.mailboxes = new ContactMailboxes(core);
+    this.#keys = new CoordinationKey(core.dataDir);
+    this.mailboxes = new ContactMailboxes(core, () => this.#schedule(2000));
     this.teamLetters = new TeamLetters(core, { rows: (where, ...params) => this.rows(where, ...params), update: (letter, status, error) => this.update(letter, status, error), accept: letter => this.acceptLetter(letter),
       receive: (letter, threadId) => this.#core.journal.append({ type: 'coordination.received', threadId, version: 1, payload: letter }, () => this.#put(letter, 'in', threadId)),
       kick: threadId => this.#kick(threadId), changed: threadId => this.#changed(threadId), handToWaiter: threadId => this.#handToWaiter(threadId, null), self: threadId => this.#self(threadId) });
@@ -91,10 +91,11 @@ export class Coordination {
     this.#off = core.bus.onAny((name, payload) => {
       if (name === 'turn.finished' && !this.#closed) this.#kick((payload as { threadId: string }).threadId);
     });
-    // The sweep remains for expiry, remote retries and a steer a driver was not ready for.
-    this.#timer = setInterval(() => { void this.tick(); }, 2000);
-    this.#timer.unref?.();
+    // The sweep remains for expiry, remote retries and a steer a driver was not ready for; idle sleeps until the hourly prune.
+    this.#schedule(2000);
   }
+
+  #schedule(delayMs: number): void { if (!this.#closed) this.#timer.schedule(delayMs); }
 
   /** Delivery to one thread once the current synchronous work (a journal write, a turn end) is done. */
   #kick(threadId: string): void {
@@ -106,25 +107,14 @@ export class Coordination {
     });
   }
 
-  #identityKey(): void {
-    if (this.#key) return;
-    const file = join(this.#core.dataDir, 'coordination-key.pem');
-    if (!existsSync(file)) {
-      const pair = generateKeyPairSync('ed25519');
-      writeFileSync(file, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600, flag: 'wx' });
-    }
-    this.#key = createPrivateKey(readFileSync(file));
-    this.#publicKey = createPublicKey(this.#key).export({ type: 'spki', format: 'pem' }).toString();
-    this.#coreId = createHash('sha256').update(this.#publicKey).digest('hex');
-  }
   identity(): CoordinationPeer {
-    this.#identityKey();
-    return { coreId: this.#coreId, name: this.#core.info().hostname ?? 'Boite', url: coordinationUrl(this.#core.settings.get().publicUrl || this.#core.baseUrl()), publicKey: this.#publicKey };
+    const { coreId, publicKey } = this.#keys.card();
+    return { coreId, name: this.#core.info().hostname ?? 'Boite', url: coordinationUrl(this.#core.settings.get().publicUrl || this.#core.baseUrl()), publicKey };
   }
-  #self(threadId: string): AgentAddress { this.#identityKey(); return { coreId: this.#coreId, threadId }; }
+  #self(threadId: string): AgentAddress { return { coreId: this.#keys.card().coreId, threadId }; }
   /** This core's identity without an address: what a group lists and signs with. */
-  card(): { coreId: string; publicKey: string } { this.#identityKey(); return { coreId: this.#coreId, publicKey: this.#publicKey }; }
-  signature(input: Buffer): Buffer { this.#identityKey(); return sign(null, input, this.#key!); }
+  card(): { coreId: string; publicKey: string } { return this.#keys.card(); }
+  signature(input: Buffer): Buffer { return this.#keys.signature(input); }
   /** The links the owner made by hand, each with its own permissions. A group's members are trusted too, and listed by the group. */
   peers(): CoordinationPeer[] { return (this.#core.journal.getSetting('coordination:peers') as CoordinationPeer[] | undefined) ?? []; }
   trusted(): CoordinationPeer[] { return trustedCoordinationPeers(this.#core); }
@@ -505,6 +495,7 @@ export class Coordination {
   }
   #put(letter: AgentLetter, direction: string, threadId: string, requestId: string | null = null, fingerprint: string | null = null): void {
     this.#core.journal.db.query('INSERT INTO coordination_letters (id, thread_id, direction, status, created_at, request_id, fingerprint, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(letter.id, threadId, direction, letter.status, letter.createdAt, requestId, fingerprint, JSON.stringify(letter));
+    if (letter.status === 'queued' || letter.status === 'received' || letter.status === 'uncertain') this.#schedule(2000);
   }
   private update(letter: AgentLetter, status: AgentLetter['status'], error: string | null = null): void {
     const before = letter.to.coreId === this.#coreId && (letter.status === 'received' || letter.status === 'uncertain' && letter.error === 'Queued for provider delivery');
@@ -516,6 +507,7 @@ export class Coordination {
       // A team letter's snapshot is marked seen or released with its state (`teams/store.ts`).
       if (next.team && letter.to.coreId === this.#self('').coreId) this.#core.teams.snapshots.letterChanged(next);
     });
+    if (status === 'queued' || status === 'received' || status === 'uncertain') this.#schedule(2000);
     for (const endpoint of [letter.from, letter.to]) if (endpoint.coreId === this.#coreId) this.#changed(endpoint.threadId);
     // Mail held for the owner came or went: the owner's list of it changed.
     if (letter.contact && letter.to.coreId === this.#coreId && (status === 'received' || letter.status === 'received') && contactMailGate(this.#core, letter.to.threadId).held(letter)) this.#core.contacts.changed();
@@ -750,12 +742,16 @@ export class Coordination {
   private async tick(): Promise<void> {
     if (this.#closed || this.#ticking) return;
     this.#ticking = true;
-    const job = this.#work();
+    let active = false;
+    const job = this.#work().then(hasWork => { active = hasWork; });
     this.#pending.add(job);
     try { await job; } catch (error) { if (!this.#closed) this.#core.log('warn', `coordination: ${messageOf(error)}`); }
-    finally { this.#pending.delete(job); this.#ticking = false; }
+    finally {
+      this.#pending.delete(job); this.#ticking = false;
+      if (!this.#closed && !this.#core.journal.isClosed()) this.#schedule(active ? 2000 : Math.max(2000, HOUR - (Date.now() - this.swept)));
+    }
   }
-  async #work(): Promise<void> {
+  async #work(): Promise<boolean> {
     this.mailboxes.tick();
     const now = Date.now();
     if (now - this.swept >= HOUR) {
@@ -767,13 +763,14 @@ export class Coordination {
       // and a month later no receipt will tell what became of it.
       this.#core.journal.db.query("DELETE FROM coordination_letters WHERE status IN ('delivered', 'expired', 'rejected', 'uncertain') AND created_at < ?").run(now - LETTER_RETENTION_MS);
     }
+    const mailboxesActive = this.mailboxes.hasWork();
     // Nothing waits on the sweep: a probe or two on the status index, then back to sleep.
     const db = this.#core.journal.db;
-    if (!db.query(SWEEP_PROBES[0]).get() && !db.query(SWEEP_PROBES[1]).get(now - GROUP_LETTER_TTL_MS, now)) return;
+    if (!db.query(SWEEP_PROBES[0]).get() && !db.query(SWEEP_PROBES[1]).get(now - GROUP_LETTER_TTL_MS, now)) return mailboxesActive;
     for (const row of this.rows("status IN ('queued', 'received') AND json_extract(data, '$.expiresAt') <= ?", Date.now())) this.update(JSON.parse(row.data), 'expired', 'Message expired before delivery');
     const threads = this.#core.journal.db.query("SELECT DISTINCT thread_id FROM coordination_letters WHERE direction = 'in' AND status = 'received'").all() as { thread_id: string }[];
     for (const { thread_id } of threads) {
-      if (this.#closed) return;
+      if (this.#closed) return true;
       // One slow provider must not block delivery to every other local agent.
       if (this.#delivering.size >= 4) break;
       const job = this.deliver(thread_id);
@@ -786,6 +783,7 @@ export class Coordination {
     for (const id of this.#attempts.keys()) if (!ids.has(id)) this.#attempts.delete(id);
     const next = outgoing.sort((a, b) => (this.#attempts.get(a.id) ?? 0) - (this.#attempts.get(b.id) ?? 0)).slice(0, 4);
     await Promise.all(next.map(letter => this.#relay(letter)));
+    return true;
   }
 
   async #relay(letter: AgentLetter): Promise<void> {
@@ -826,7 +824,7 @@ export class Coordination {
    * both machines.
    */
   private async exchange(peer: CoordinationPeer, operation: Operation, payload: unknown): Promise<unknown> {
-    this.#identityKey();
+    this.#keys.card();
     const routes = policedRoutes(this.#core, peer, operation);
     // A contact another member of the group holds is asked through that member.
     if (this.#core.contacts.isRelayPeer(peer)) {
@@ -843,7 +841,7 @@ export class Coordination {
       policedRoutes(this.#core, peer, operation);
       const nonce = randomUUID();
       const body = JSON.stringify({ from: this.#coreId, to: peer.coreId, at: this.clocks.now(peer.coreId), nonce, operation, payload } satisfies Envelope);
-      const signed = sign(null, Buffer.from(body), this.#key!).toString('base64');
+      const signed = this.#keys.signature(Buffer.from(body)).toString('base64');
       const packed = pack(body, signed);
       const sealing = this.#core.group.sealFor(peer.coreId, packed) ?? (contact ? this.#core.contacts.sealFor(peer.coreId, packed) : null);
       // Begun for a member of the group, it ends sealed or not at all: this core may have left the group between two attempts.
@@ -891,7 +889,7 @@ export class Coordination {
     this.#closing.abort();
     this.bridge.close();
     this.mailboxes.beginClose();
-    clearInterval(this.#timer); this.#off();
+    this.#timer.clear(); this.#off();
     for (const set of [...this.#waiters.values()]) for (const waiter of [...set]) waiter.done([]);
   }
   async close(): Promise<void> { this.beginClose(); await Promise.allSettled([...this.#pending, this.mailboxes.close()]); }

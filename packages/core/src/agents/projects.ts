@@ -407,6 +407,12 @@ export class AgentProjects {
     this.#core.journal.setSetting(`${STALL}${threadId}`, stall);
   }
 
+  nextTickAt(now = Date.now()): number | null {
+    if (this.#closed) return null;
+    if (this.#deskIndex().size === 0 && this.#stalls.size === 0) return null;
+    return Math.max(now + 500, this.#checkedAt + STALL_CHECK_MS);
+  }
+
   /** Called on the agents' tick: every `STALL_CHECK_MS`, desk threads whose running turn went silent. */
   tick(now = Date.now()): void {
     if (this.#closed || now - this.#checkedAt < STALL_CHECK_MS) return;

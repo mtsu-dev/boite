@@ -175,6 +175,13 @@ export class MemoryKeeper {
     return false;
   }
 
+  nextTickAt(now = Date.now()): number | null {
+    if (this.#keepers.size === 0) return null;
+    let earliest = Infinity;
+    for (const keeper of this.#keepers.values()) earliest = Math.min(earliest, keeper.startedAt + MEMORY_PASS_MAX_MS);
+    return Math.max(now + 500, earliest);
+  }
+
   /** Stop passes past their limit. Called on the agent runtime's tick. */
   tick(): void {
     for (const [threadId, keeper] of this.#keepers) {

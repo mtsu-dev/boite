@@ -5,6 +5,7 @@ import { messageOf, refused, RpcFailure } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { agentSpend } from './spend.ts';
 import { RETRY_PACE_MS, WakePace } from './wake-pace.ts';
+import { DeadlineTimer } from '../timers.ts';
 
 /** What a wake is: a turn the core starts on an agent's thread, with the label its opening line shows. */
 export interface AgentWake {
@@ -172,8 +173,13 @@ export function midnight(at = Date.now()): number {
  * held events wait for the thread to be free.
  */
 export class AgentRuntime {
+  static readonly #TICK_MS = 500;
   #closed = false;
-  readonly #timer: ReturnType<typeof setInterval>;
+  readonly #timer = new DeadlineTimer(() => {
+    try { this.tick(); }
+    catch (error) { this.#core.log('error', `Agent scheduler: ${messageOf(error)}`); }
+    finally { this.#armNext(); }
+  }, HOUR);
   readonly #off: () => void;
   private readonly pending = new Map<string, Pending>();
   /** Autonomous turns held by `admit`, by thread and source, each started again once the agent is admitted. */
@@ -202,19 +208,53 @@ export class AgentRuntime {
     this.#off = core.bus.onAny((name, payload) => {
       if (this.#closed || core.journal.isClosed()) return;
       try {
-        if (name === 'turn.finished') this.#finished(payload as Turn);
-        else if (name === 'turn.started' && this.#store.agentOfThread((payload as Turn).threadId)) {
+        if (name === 'turn.finished') {
+          this.#finished(payload as Turn);
+          if (this.pending.size > 0 || this.#waiting.size > 0 || this.#store.moves.nextTickAt(Date.now()) !== null) this.nudge();
+        } else if (name === 'turn.started' && this.#store.agentOfThread((payload as Turn).threadId)) {
           this.#resumed(payload as Turn);
           this.#store.changed();
+        } else if ((name === 'providers.updated' || name === 'thread.updated') && (this.pending.size > 0 || this.#waiting.size > 0)) {
+          this.nudge();
         }
       } catch (error) { core.log('warn', `agent runtime after ${name}: ${messageOf(error)}`); }
     });
-    this.#timer = setInterval(() => {
-      try { this.tick(); }
-      catch (error) { this.#core.log('error', `Agent scheduler: ${messageOf(error)}`); }
-    }, 500);
-    this.#timer.unref?.();
+    this.#timer.schedule(AgentRuntime.#TICK_MS);
   }
+
+  /** Ensures the scheduler wakes within `delayMs` when new agent work or state changes arrive. */
+  nudge(delayMs = AgentRuntime.#TICK_MS): void {
+    if (this.#closed || this.#core.stopping) return;
+    this.#timer.schedule(delayMs);
+  }
+
+  #armNext(): void {
+    if (this.#closed || this.#core.stopping || this.#core.journal.isClosed()) return;
+    const now = Date.now();
+    const nextAt = this.#nextTickAt(now);
+    if (nextAt !== null) this.#timer.schedule(Math.max(AgentRuntime.#TICK_MS, nextAt - now));
+  }
+
+  #nextTickAt(now: number): number | null {
+    let earliest = Infinity;
+    const take = (at: number | null) => { if (at !== null && at < earliest) earliest = at; };
+    take(this.#store.routines.nextTickAt(now));
+    take(this.#store.triggers.nextTickAt(now));
+    take(this.#store.memory.nextTickAt(now));
+    take(this.#store.apart.nextTickAt(now));
+    take(this.#store.projects.nextTickAt(now));
+    take(this.#store.moves.nextTickAt(now));
+    if (this.#waiting.size > 0) take(now + AgentRuntime.#TICK_MS);
+    if (this.pending.size > 0 && !this.#store.limits().paused) {
+      for (const [agentId, pending] of this.pending) {
+        if (pending.events.length > 0) { take(now + AgentRuntime.#TICK_MS); break; }
+        const eventWakes = this.#store.resident.config(agentId).eventWakes === true;
+        if (pending.facts.some(fact => eventWakes || fact.urgent)) { take(now + AgentRuntime.#TICK_MS); break; }
+      }
+    }
+    return earliest === Infinity ? null : earliest;
+  }
+
   get #store() { return this.#core.workforce; }
   /** Nothing the agents runtime holds keeps the core from restarting: pending wakes survive it. */
   get busy(): boolean { return false; }
@@ -326,6 +366,7 @@ export class AgentRuntime {
     const held = this.#waiting.get(threadId) ?? new Map<string, () => void>();
     held.set(key, retry);
     this.#waiting.set(threadId, held);
+    this.nudge();
   }
 
   /** The held autonomous turns of agents admitted again, each on a free thread. */
@@ -724,6 +765,8 @@ export class AgentRuntime {
   }
 
   async close(): Promise<void> {
-    this.#closed = true; clearInterval(this.#timer); this.#off();
+    this.#closed = true;
+    this.#timer.clear();
+    this.#off();
   }
 }

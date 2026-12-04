@@ -103,6 +103,9 @@ export class FrameQueue {
   readonly #detachedMethods = new Map<string, { all: number; agents: number }>();
   #warned = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
+  #queued = false;
+  #sliceSpentMs = 0;
+  #lastPumpAt = 0;
   private count = 0;
   private bytes = 0;
   #closed = false;
@@ -193,8 +196,13 @@ export class FrameQueue {
 
   #pump(): void {
     this.#timer = null;
-    const deadline = performance.now() + SLICE_MS;
-    while (this.#pending.size > 0 && this.#active < MAX_ACTIVE && performance.now() < deadline) {
+    const pumpStarted = performance.now();
+    if (pumpStarted - this.#lastPumpAt > 1) this.#sliceSpentMs = 0;
+    const deadline = pumpStarted + Math.max(0, SLICE_MS - this.#sliceSpentMs);
+    let yielded = false;
+    try {
+      while (this.#pending.size > 0 && this.#active < MAX_ACTIVE) {
+        if (performance.now() >= deadline) { yielded = true; break; }
       let available: [ServerConnection, Pending, Lane] | undefined;
       for (const [connection, queue] of this.#pending) {
         if ((this.#activeByConnection.get(connection) ?? 0) >= MAX_ACTIVE_PER_CONNECTION
@@ -283,8 +291,13 @@ export class FrameQueue {
       };
       try { void this.handle(connection, frame.raw, request.controller.signal).then(() => { complete(); frame.resolve(); }, error => { complete(); frame.reject(error); }); }
       catch (error) { complete(); frame.reject(error); }
+      }
+    } finally {
+      const ended = performance.now();
+      this.#sliceSpentMs += ended - pumpStarted;
+      this.#lastPumpAt = ended;
     }
-    if (this.#active < MAX_ACTIVE) this.#schedule();
+    if (this.#active < MAX_ACTIVE) this.#schedule(yielded);
   }
 
   /**
@@ -300,8 +313,19 @@ export class FrameQueue {
     return interactive === undefined ? null : queue.interactive;
   }
 
-  #schedule(): void {
-    if (!this.#closed && this.#pending.size > 0 && this.#timer === null) this.#timer = setTimeout(() => this.#pump(), 1);
+  #schedule(yieldMacro = false): void {
+    if (this.#closed || this.#pending.size === 0 || this.#timer !== null) return;
+    if (!yieldMacro && this.#sliceSpentMs > 0 && performance.now() - this.#lastPumpAt > 1) this.#sliceSpentMs = 0;
+    if (yieldMacro || this.#sliceSpentMs >= SLICE_MS) {
+      this.#timer = setTimeout(() => { this.#sliceSpentMs = 0; this.#pump(); }, 0);
+      return;
+    }
+    if (this.#queued) return;
+    this.#queued = true;
+    queueMicrotask(() => {
+      this.#queued = false;
+      if (!this.#closed && this.#timer === null) this.#pump();
+    });
   }
 
   /** Whether detached requests fill a cap this connection's request falls under; `null` asks for an agent. */
