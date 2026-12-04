@@ -1671,15 +1671,16 @@ in `agent_entities`, unread.
 ## Access
 
 From its own thread a mochi calls `agents.snapshot` (its own identity,
-routines, desk and status only), `agents.brain.get`, `agents.memory.note`,
+routines, desk and status only), `agents.brain.get`, `agents.checkpoints`, `agents.memory.note`,
 `agents.routine.save|remove`, `agents.watch` on its own desk,
 `agents.session.new` for its own thread,
 `agents.settings.read|request` and the `resident.*` methods
 (`packages/core/src/access.ts`, each with its reason); `resident.*` reaches
 the projects of another machine through that machine's `groupBots`
 permission. A paired device reads
-`agents.snapshot`, `agents.open`, `agents.runtime.get` and `agents.brain.get`
-(`packages/contracts/src/access.ts`), sends it outside events
+`agents.snapshot`, `agents.open`, `agents.runtime.get`, `agents.brain.get` and
+`agents.checkpoints`, which a plugin reads under `agents.read`
+(`packages/contracts/src/access.ts`, `plugins.ts`), sends it outside events
 (`agents.event`) and talks to the mochi through its thread like any other;
 configuration, account grants and entrusting stay owner-only.
 
