@@ -101,6 +101,17 @@ updates with owner access: Update installs, Cancel stops a download, and a
 failed update restores the previous version and its data. On the server:
 `boite server check`, `boite server update`, `boite server cancel`.
 
+A server run by a systemd user service also chooses its channel there: its
+row has the same Release and Nightly buttons as the app, and Nightly asks for
+the same confirmation. On the server, `boite server channel` shows it,
+`boite server channel stable` or `boite server channel nightly --yes` changes
+it. The server then checks at once, and it may offer a lower version: going
+back to Release installs the newest Release. A Release that cannot read the
+data Nightly wrote is not installed; the row says so until one can. A server
+found on Nightly without that confirmation moves to Release once and installs
+it by itself. Docker follows its image tag (`latest` or `nightly`) and the
+Android server its app's setting, so neither offers the choice.
+
 ## On an Android phone
 
 The Boite Server app runs Boite and its agents on the phone itself, in

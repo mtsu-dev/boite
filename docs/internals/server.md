@@ -187,7 +187,7 @@ The server checks eight seconds after startup, then every six hours. An owner
 client that connects, or whose window is shown again, asks it to check at once
 when its last check is more than 15 minutes old; a download, a wait or a
 failure is left as it is. It follows
-its installed stable or nightly channel, downloads an immutable release's
+its [channel](#update-channel), downloads an immutable release's
 signed server archive, and verifies the publisher signature and embedded
 version before staging the complete core, CLI and UI. The archive is hashed as
 it arrives and checked over every byte before anything unpacks; it is then
@@ -341,10 +341,73 @@ From a terminal on the server, the same owner actions need no thread:
 boite server check
 boite server update
 boite server cancel
+boite server channel
+boite server channel stable
+boite server channel nightly --yes
 ```
 
 Use `--data-dir <directory>` or `--channel dev` when that server uses a different
 data directory. An agent's thread token cannot use these owner-only methods.
+
+### Update channel
+
+Only a managed systemd server keeps a channel of its own
+(`packages/core/src/server-update/channel.ts`). A Docker server follows its
+image tag, a hand-made one its installed build, and the Android server the
+channel set in the Boite Server app. Its status says `choosesChannel: false`,
+and a change of channel is refused there with that reason. Two files sit in
+the data directory beside `server-update-result.json`:
+
+| File | Content | Written | Removed |
+| --- | --- | --- | --- |
+| `server-update-channel.json` | `{ "channel": "stable" \| "nightly", "consent"?: { "at", "version" } }` | by a change of channel, and by the move below; whole, through a temporary name | never; Release drops `consent` |
+| `server-moved-to-release.json` | `{ "at": <ISO date>, "from": <build> }` | once, by the move, with `wx` | never |
+
+Without a readable file the build's channel is in force, as before. The
+status's `channel` is the channel in force, so a moved nightly build says
+`stable`.
+
+**The rule.** It is the desktop's
+([consent to Nightly](updates.md#consent-to-nightly)). Each start of a managed
+server settles the channel before any check: when the channel in force is
+Nightly and the file holds no consent, it becomes Release, the file is
+rewritten and the marker is created. The marker is never rewritten: a second
+move only logs `server-update.moved`. A consent keeps Nightly, so an owner who
+confirms Nightly after the move is never moved again. A file that cannot be
+written leaves Release in force for that run, logs a warning, and the next start
+tries again. The status carries the marker as `movedToRelease: { at, from }`.
+
+**The change.** `core.updateChannel` takes `{ channel: "stable" | "nightly",
+consent?: boolean }`, for an owner only, and is not offered to paired devices
+or agents. Nightly without `consent: true` is refused as invalid params naming
+`consent`, by the shared rule in `packages/contracts/src/rpc-params.ts` that
+the router and the fake client both run, before anything changes. Nightly
+records the consent with the date and the running build, or keeps the one
+already there. Release drops it. A change is refused while an update downloads,
+waits or installs; otherwise the server checks the new channel at once and
+answers with that status. `updates.server: "off"` refuses it like the other
+update actions. In Settings, Machines and updates, a managed server's row
+offers the same Release and Nightly buttons as the app's card
+(`ChannelChoice.svelte`), with the same confirmation dialog before Nightly.
+`boite server channel nightly` asks for `--yes` as that confirmation.
+
+**Offers across channels.** When the channel in force differs from the
+build's, the check offers the newest build of that channel even when its
+version is lower, as the desktop's `offer_version` does: a nightly server on
+Release is offered the newest Release. A build of the same channel is offered
+only when newer. The offer then passes the same journal test as the desktop:
+`latest.json`'s `journal_schema` (`0.1.0` without the field counts as 50, any
+other build without it as 0) must be at least this core's `SCHEMA_VERSION`.
+A lower one answers with the `blocked` phase, its version, and
+`server-update.blocked-schema` in the logs; nothing installs it, an explicit
+Update included, and the next check looks again. The row says why.
+
+**The install after a move.** A moved server still running its nightly build
+installs the Release by itself, at start and at every scheduled check, through
+the same admission, idle gate and turn handoff as the owner's Update
+(`server-update.moved-install`). `updates.server: "check"` holds that install
+for the owner; `"off"` stops the check itself. Once the Release runs, nothing
+installs by itself again.
 
 ## Building without Docker
 
