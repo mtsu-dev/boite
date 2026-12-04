@@ -87,7 +87,7 @@
     .tab[aria-current=page] { color: var(--color-foreground); }
     .tab[aria-current=page] .glyph { background: var(--color-surface-3); }
     .tab:active .glyph { background: var(--color-surface-2); }
-    /* A bare amber count cut out of the bar, as the rail's (AppRail.svelte .count): amber is a dot or a count, never a
+    /* A bare amber count cut out of the bar, as the list foot's (SidebarFoot.svelte .count): amber is a dot or a count, never a
        filled badge. 11 px, the smallest a count may read at. */
     .badge {
       position: absolute; top: -3px; left: calc(50% + 5px); min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;

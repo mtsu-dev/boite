@@ -211,6 +211,11 @@ export const strings = {
       checks: { pending: 'checks running', passing: 'checks pass', failing: 'checks failing' },
       origin: { started: 'It started this', entrusted: 'Handed to it', followed: 'It follows this', touched: 'It wrote here' },
       memoryEmpty: 'Nothing noted yet.',
+      /** The panel's tabs, opened from the conversation's head (AgentDesk.svelte). */
+      tabs: { label: '{name}: panel', activity: 'Activity', screen: 'Screen', card: 'Info' },
+      today: 'Today',
+      screenEmpty: 'No screen open',
+      screenEmptyHint: 'When it opens a browser, you can watch it here.',
     },
     waitingOn: 'Waiting for you: {what}', nextWake: 'Next: {name}, {when}',
     today: {

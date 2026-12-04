@@ -21,13 +21,16 @@
   /**
    * The main column's top bar, on the chrome above its panel: the sidebar's
    * fold, the open thread's title and tools, the dev tag and, in the Windows
-   * shell, the caption buttons at the window's corner. On a desktop the app
-   * rail and the list column stand left of it up to the window's top
-   * (App.svelte sets `--bar-left`); `edge` says nothing stands there (Settings),
+   * shell, the caption buttons at the window's corner. On a desktop the list
+   * column stands left of it up to the window's top (App.svelte sets
+   * `--bar-left`); `edge` says nothing stands there (Settings, a folded list),
    * so macOS's traffic lights land on the bar itself.
    */
-  /** `listless`: the desktop draws no list column yet (lib/list-absent.ts), so there is nothing to fold. */
-  let { store, edge = false, listless = false, noRail = false }: { store: Store; edge?: boolean; listless?: boolean; noRail?: boolean } = $props();
+  /**
+   * `listless`: the desktop draws no list column yet (lib/list-absent.ts), so there is nothing to fold.
+   * `desktop`: the window draws a desktop's list, whose foot holds Settings and whose head the mochis.
+   */
+  let { store, edge = false, listless = false, desktop = false }: { store: Store; edge?: boolean; listless?: boolean; desktop?: boolean } = $props();
 
   const inShell = desktopShell();
   /** macOS draws its own traffic lights over the window's top left corner, and no caption buttons are drawn here. */
@@ -137,8 +140,8 @@
     <span class="name ui-label">{activity ? strings.mobile.activity : store.page === 'agents' ? strings.agents.heading : store.page === 'home' ? strings.contacts.heading : heading}</span>
   {/if}
   {#if contactNotice && ContactRequestNotice}<ContactRequestNotice {store} />{/if}
-  {#if noRail && !mobile.current && store.booted && store.page !== 'settings' && (listless || store.sidebarCollapsed)}
-    <!-- With the Mochi layout rail off and no sidebar column visible, Mochis and Settings stay one press away here. -->
+  {#if desktop && !mobile.current && store.booted && store.page !== 'settings' && (listless || store.sidebarCollapsed)}
+    <!-- With no list column visible, its mochis and its foot's Settings stay one press away here. -->
     {#if experimentOn('resident-agents') && store.page !== 'agents'}
       <button type="button" class="ghost icon edge-settings" title={strings.agents.heading} aria-label={strings.agents.heading}
         data-testid="nav-agents" data-preload-view="agents" onclick={() => store.showAgents()}><Bot size={16} strokeWidth={1.75} /></button>
@@ -147,7 +150,7 @@
       data-testid="nav-settings" data-preload-view="settings" onclick={() => store.showSettings()}><Settings size={16} strokeWidth={1.75} /></button>
   {/if}
   {#if inShell && store.booted && store.page !== 'settings'}
-    <!-- A shell window narrower than a phone has no app rail: Settings stays one press away here. -->
+    <!-- A shell window narrower than a phone has no list foot: Settings stays one press away here. -->
     <button type="button" class="ghost icon narrow-settings" title={strings.sidebar.settings} aria-label={strings.sidebar.settings}
       data-testid="titlebar-settings" onclick={() => store.showSettings()}><Settings size={17} strokeWidth={1.75} /></button>
   {/if}
@@ -208,7 +211,7 @@
   .narrow-settings { flex: none; display: none; margin-left: auto; }
   .slot-actions { display: flex; flex: none; align-items: center; gap: 4px; margin-left: auto; padding-right: 8px; }
   @media (min-width: 721px) {
-    /* Right of the app rail and the list column, which reach the window's top. */
+    /* Right of the list column, which reaches the window's top. */
     .titlebar { margin-left: var(--bar-left, 0px); }
     /* macOS: the traffic lights, 16 px in and about 52 px wide, then the usual gap, where nothing stands left of the bar. */
     .titlebar.mac.edge { padding-left: 80px; }

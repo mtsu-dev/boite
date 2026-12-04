@@ -113,7 +113,7 @@ read. A prompt you send there waits on your device and goes out once the
 machine is back; then it runs with the app closed. A machine that is off does
 not hold the others back: the window opens on one that answers. A machine
 out of reach shows a hollow grey ring beside Offline. The machine button at
-the foot of the app rail shows a monitor with a green dot while every
+the foot of the sidebar shows a monitor with a green dot while every
 machine answers, with the ring while one is offline, and a crossed monitor
 once none answers. Its card
 also counts the machines where you must act, such as a machine that refused

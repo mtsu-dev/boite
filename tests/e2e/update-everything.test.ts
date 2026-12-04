@@ -39,11 +39,11 @@ test('a release found opens the card beside its rail button at once, without dow
   expect(rows.map((row) => row.part)).toEqual(expect.arrayContaining(['app', 'boite', 'claude', 'codex']));
   expect(rows.every((row) => !/Downloading|Updating/.test(row.text))).toBe(true);
   expect(await page.text(id('updates-card'))).toContain('then asks to restart');
-  // Beside its button: right of the app rail, over nothing of it, its foot on the button's, growing upward.
+  // Beside its button: right of the list, over nothing of it, its foot on the button's, growing upward.
   await page.settleAnimations();
   const place = await page.evaluate<{ left: number; foot: number }>(`(() => {
     const card = document.querySelector('${id('updates-card')}').getBoundingClientRect();
-    const rail = document.querySelector('${id('app-rail')}, .rail').getBoundingClientRect();
+    const rail = document.querySelector('.rail').getBoundingClientRect();
     const button = document.querySelector('${id('nav-updates')}').getBoundingClientRect();
     return { left: Math.round(card.left - rail.right), foot: Math.round(card.bottom - button.bottom) };
   })()`);

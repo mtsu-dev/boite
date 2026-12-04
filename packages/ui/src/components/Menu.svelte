@@ -37,7 +37,7 @@
     switches?: boolean;
     disabled?: boolean;
     label: string;
-    /** False where the caller draws its own name card beside the trigger (the app rail): no native tooltip on top of it. */
+    /** False where the caller draws its own name card beside the trigger (the list's foot): no native tooltip on top of it. */
     titled?: boolean;
     /** What the menu acts on, a thread or a project: a phone sheet's title. The label stands in. */
     heading?: string;
@@ -216,8 +216,8 @@
       {onkeydown}
       use:popover.attach
       use:floating={{ anchor: () => trigger ?? null, placement, align: panel ? 'end' : align,
-        side: panel ? 'right' : undefined, sideAnchor: panel ? () => trigger?.closest<HTMLElement>('.app-rail, .rail') ?? null : undefined,
-        layoutAnchor: panel ? () => trigger?.closest<HTMLElement>('.app-rail > .foot') ?? null : undefined,
+        side: panel ? 'right' : undefined, sideAnchor: panel ? () => trigger?.closest<HTMLElement>('.rail') ?? null : undefined,
+        layoutAnchor: panel ? () => trigger?.closest<HTMLElement>('.sidebar-foot') ?? null : undefined,
         cap: panel ? 460 : cap, dismiss: () => close(false) }}
       onanimationend={popover.end}
       data-testid={popupTestid ?? (testid ? `${testid}-menu` : undefined)}

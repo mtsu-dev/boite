@@ -275,9 +275,9 @@ never spent, and the client joins again by itself for up to 15 minutes, with
 
 ## Projects and requests
 
-A pending incoming request the owner must answer appears as a bell in the
-app rail (a phone keeps it at the top of the app), with the contact,
-receiving machine and request text in its card: one with no Contacts mochi
+A pending incoming request the owner must answer appears as a card with a bell
+in the window's top-right corner (a phone keeps it at the top of the app), with
+the contact, receiving machine and request text: one with no Contacts mochi
 behind it, or one the mochi put on the owner's card (`stage: 'owner'`). A
 request with the mochi (`'bot'`) or on its way to the Mochis machine (`'host'`)
 is not the owner's yet and only shows in the Requests card. Dismissing the

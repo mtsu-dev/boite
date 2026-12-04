@@ -5,7 +5,10 @@
  * pushed past the bottom edge, and stops when the fold's header reaches the
  * top, so a fold longer than the list still starts at its header. A wheel,
  * a touch, a press on the list or its scrollbar, or a scrolling key hands it
- * back to the user at once.
+ * back to the user at once. The list's own snapping is off while it follows:
+ * each step would otherwise land back on the row the list last rested on.
+ * Folds of one list can follow at once (a second header opened from the
+ * keyboard): the list gets its own snapping back when the last one stops.
  */
 
 /** The keys that scroll a list with the focus inside it. */
@@ -15,6 +18,25 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 const MARGIN = 6;
 /** Longer than the fold's own transition, for rows that load at the first opening. */
 const FOLLOW_MS = 700;
+
+/** Each list whose snapping a follow took off: the value it had before the first, and how many follow it now. */
+const held = new WeakMap<HTMLElement, { own: string; follows: number }>();
+
+/** Takes the list's snapping off for one more follow. */
+function holdSnap(scroller: HTMLElement): void {
+  const hold = held.get(scroller);
+  if (hold) { hold.follows += 1; return; }
+  held.set(scroller, { own: scroller.style.scrollSnapType, follows: 1 });
+  scroller.style.scrollSnapType = 'none';
+}
+
+/** One follow fewer: the last one gives the list the snapping it had before the first. */
+function releaseSnap(scroller: HTMLElement): void {
+  const hold = held.get(scroller);
+  if (!hold || --hold.follows > 0) return;
+  held.delete(scroller);
+  scroller.style.scrollSnapType = hold.own;
+}
 
 /** The element that scrolls `node`, the nearest ancestor whose content may overflow vertically. */
 export function scrollerOf(node: Element): HTMLElement | null {
@@ -39,10 +61,14 @@ export function revealFold(header: Element, follow = FOLLOW_MS, contentReady?: P
   if (!section || !scroller || typeof requestAnimationFrame !== 'function') return () => {};
   const padding = parseFloat(getComputedStyle(scroller).paddingBottom) || 0;
   let frame = 0, until = 0, stopped = false;
+  /** Whether this follow holds the list's snapping off: released once, however many times it stops. */
+  let holding = false;
   const key = (event: KeyboardEvent) => { if (SCROLL_KEYS.has(event.key)) stop(); };
   const stop = () => {
     stopped = true;
     cancelAnimationFrame(frame);
+    if (holding) releaseSnap(scroller);
+    holding = false;
     scroller.removeEventListener('wheel', stop);
     scroller.removeEventListener('touchstart', stop);
     scroller.removeEventListener('pointerdown', stop);
@@ -62,6 +88,8 @@ export function revealFold(header: Element, follow = FOLLOW_MS, contentReady?: P
   };
   const start = () => {
     if (stopped) return;
+    holdSnap(scroller);
+    holding = true;
     until = performance.now() + follow;
     frame = requestAnimationFrame(step);
   };

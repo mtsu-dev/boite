@@ -29,7 +29,6 @@
   import DropOverlay from './components/DropOverlay.svelte';
 
   import TitleBar from './components/TitleBar.svelte';
-  import AppRail from './components/AppRail.svelte';
   import MachineStatus from './components/MachineStatus.svelte';
   import { Closing } from './lib/closing.svelte';
   import { focusComposer } from './lib/focus';
@@ -85,7 +84,7 @@
   import { startViewHistory } from './lib/view-history.svelte';
   import { agentAutoLink } from './lib/agent-links.svelte';
   import ThreadPreparation from './components/ThreadPreparation.svelte';
-  import { mochiLayout } from './lib/mochi-layout.svelte';
+  import { mochisListed } from './lib/sidebar-mochis';
   import { followActivityReturn } from './lib/activity-return.svelte';
   import { followAgentDirectories } from './lib/agent-directory.svelte';
   import { contactsShownAnywhere } from './lib/contacts-anywhere';
@@ -503,34 +502,36 @@
    * anywhere below restyle the body, right before the list read its layout.
    */
   /**
-   * The desktop's left edge: optionally the Mochi layout app rail on every page,
-   * then the list column (threads, bots, or the Settings pages, which never fold).
-   * Both reach the window's top, so the main column's bar starts right of them.
+   * The desktop's left edge: the list column (the mochis at its head, then the
+   * threads, on the chat and the Mochis pages; or the Settings pages, which
+   * never fold). It reaches the window's top, so the main column's bar starts
+   * right of it.
    */
   let desktopReady = $derived(frameReady && !wideRecovery);
-  // A phone-width window never mounts the rail: CSS hides it there, but it would still load teams and contacts.
-  let railShown = $derived(desktopReady && mochiLayout.on && !narrow.current);
-  let noRailDesktop = $derived(desktopReady && !railShown && !narrow.current);
-  let macEdge = $derived(desktopReady && !railShown && inShell && isMac());
+  // A phone-width window keeps its own navigation: the column's foot and the mochis at its head are a wide window's.
+  let wideDesktop = $derived(desktopReady && !narrow.current);
+  let macEdge = $derived(desktopReady && inShell && isMac());
   // Acting from Activity opens a thread; the root lives as long as the desktop frame, so it walks the way back.
   followActivityReturn();
-  // Without AppRail mounted, keep every machine's mochi directory live for the sidebar foot dot and palette search.
-  followAgentDirectories(() => workspace.machinesOr(store).map(machine => machine.store), () => noRailDesktop && experimentOn('resident-agents'));
+  // Every machine's mochi directory stays live for the mochis at the sidebar's head and the palette's search.
+  followAgentDirectories(() => workspace.machinesOr(store).map(machine => machine.store), () => wideDesktop && experimentOn('resident-agents'));
   let contactsAnywhere = $derived(contactsShownAnywhere(store));
   let ContactRequestNotice = $state<typeof import('./components/home/ContactRequestNotice.svelte').default>();
   $effect(() => {
-    if (!contactsParts || !noRailDesktop || !contactsAnywhere || ContactRequestNotice) return;
+    if (!contactsParts || !wideDesktop || !contactsAnywhere || ContactRequestNotice) return;
     void contactsParts.ContactRequestNotice().then(module => { ContactRequestNotice = module.default; }).catch(() => {});
   });
-  let agentsRailShown = $derived(store.page === 'agents' && experimentOn('resident-agents') && !(store.connection === 'closed' && !store.core));
   // Before the first project the desktop draws no list column (lib/list-absent.ts): it counts as folded, with no toggle.
-  let listGone = $derived(store.page !== 'settings' && !(store.page === 'agents' && experimentOn('resident-agents'))
-    && listAbsent(workspace.machinesOr(store).map((machine) => machine.store), narrow.current));
-  let footShown = $derived(noRailDesktop && !store.sidebarCollapsed
-    && (store.page === 'agents' ? agentsRailShown : store.page !== 'settings' && !listGone));
+  // Mochis keep it, since it lists them at its head.
+  let listGone = $derived.by(() => {
+    if (store.page === 'settings') return false;
+    const stores = workspace.machinesOr(store).map((machine) => machine.store);
+    return listAbsent(stores, narrow.current) && !mochisListed(stores);
+  });
+  let footShown = $derived(wideDesktop && !store.sidebarCollapsed && store.page !== 'settings' && !listGone);
   let listFolded = $derived((store.sidebarCollapsed || listGone) && store.page !== 'settings');
   let barLeft = $derived(!desktopReady ? '0px' : listFolded ? 'var(--frame-gap)'
-    : `calc(${visibleSidebarWidth({ sidebarWidth: store.sidebarWidth, agentsSidebarWidth: store.agentsSidebarWidth, page: agentsRailShown ? 'agents' : 'chat' })}px + var(--frame-gap))`);
+    : `calc(${visibleSidebarWidth({ sidebarWidth: store.sidebarWidth, agentsSidebarWidth: store.agentsSidebarWidth, page: 'chat' })}px + var(--frame-gap))`);
   let sidebarFolded = $derived(listFolded && frameReady);
   // A machine with no AI shows its one action first: the tour waits for something to show.
   let tour = $derived(store.booted && store.connection === 'ready' && (tourRequested() || (!tourSeen() && !needsAnAI(store))));
@@ -554,10 +555,13 @@
   <ThreadPreparation {store} visible={documentVisible && (inShell || mobileScreen === 'chat')} />
 {/if}
 
-<div class="app" class:shell={inShell} class:ready={frameReady} class:phone-chat={!inShell && !mobileRecovery && store.page === 'chat' && mobileScreen === 'chat'} class:off-chat={!inShell && store.page !== 'chat'} class:tabbed={!inShell && mobileTabs} class:railed={railShown} class:mac-edge={macEdge} class:quitting style:--bar-left={barLeft} bind:this={appRoot}>
-  {#if railShown}<AppRail {store} />{/if}
-  {#if desktopReady && !railShown && !footShown}<div class="visually-hidden"><MachineStatus {store} /></div>{/if}
-  {#if noRailDesktop && contactsAnywhere && ContactRequestNotice}<ContactRequestNotice {store} />{/if}
+{#snippet agentsCard()}
+  <Deferred part={agentsLayout}>{#snippet pending()}<main><div class="thread-chat framed">{@render loadingFrame()}</div></main>{/snippet}{#snippet children(AgentsLayout)}<AgentsLayout {store} panel={panelSlot} showPanel={(panelShown || panelSlot.shown) && panelThread !== null} RightPanel={appViews.RightPanel.current} panelFailure={appViews.RightPanel.failed ? () => need('RightPanel') : undefined} />{/snippet}</Deferred>
+{/snippet}
+
+<div class="app" class:shell={inShell} class:ready={frameReady} class:phone-chat={!inShell && !mobileRecovery && store.page === 'chat' && mobileScreen === 'chat'} class:off-chat={!inShell && store.page !== 'chat'} class:tabbed={!inShell && mobileTabs} class:mac-edge={macEdge} class:quitting style:--bar-left={barLeft} bind:this={appRoot}>
+  {#if desktopReady && !footShown}<div class="visually-hidden"><MachineStatus {store} /></div>{/if}
+  {#if wideDesktop && contactsAnywhere && ContactRequestNotice}<ContactRequestNotice {store} />{/if}
   {#if !inShell && frameReady}
     {#if earlyPairing}
       <MobilePairing {store} screen={mobileScreen} navigate={(screen) => { mobileScreen = screen; }} onpaired={() => { mobileScreen = 'threads'; }} />
@@ -571,7 +575,7 @@
       </p>
     {/if}
   {/if}
-  <TitleBar {store} edge={!desktopReady || (!railShown && listFolded)} listless={listGone} noRail={desktopReady && !railShown} />
+  <TitleBar {store} edge={!desktopReady || listFolded} listless={listGone} desktop={desktopReady} />
 
   <div class="body" class:under-settings={phoneSettings} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded}>
     {#if !frameReady}
@@ -591,10 +595,16 @@
           {strings.app.openSettings}
         </button>
       </div>
-    {:else if store.page === 'agents' && experimentOn('resident-agents')}
-      <Deferred part={agentsLayout}>{#snippet pending()}<main><div class="thread-chat framed">{@render loadingFrame()}</div></main>{/snippet}{#snippet children(AgentsLayout)}<AgentsLayout {store} panel={panelSlot} showPanel={(panelShown || panelSlot.shown) && panelThread !== null} RightPanel={appViews.RightPanel.current} panelFailure={appViews.RightPanel.failed ? () => need('RightPanel') : undefined} />{/snippet}</Deferred>
     {:else}
-      <Deferred part={sidebar}>{#snippet children(Sidebar)}<Sidebar {store} browserBackground={browserActivity.background} onbrowser={browserActivity.open} />{/snippet}</Deferred>
+      <!-- A phone's Mochis screen is their list, then one's conversation over it (AgentsRail.svelte), with no thread list.
+           The card below stays one block across the 720 px line, so a window resized keeps the open mochi's sheet or form. -->
+      {#if !(store.page === 'agents' && experimentOn('resident-agents') && narrow.current)}
+        <Deferred part={sidebar}>{#snippet children(Sidebar)}<Sidebar {store} browserBackground={browserActivity.background} onbrowser={browserActivity.open} />{/snippet}</Deferred>
+      {/if}
+      {#if store.page === 'agents' && experimentOn('resident-agents')}
+      <!-- A desktop opens a mochi's conversation in the card beside the sidebar, which keeps the threads and lists the mochis at its head. -->
+      {@render agentsCard()}
+      {:else}
       {#if scrim.shown}
         <button
           type="button"
@@ -661,6 +671,7 @@
       <!-- Not keyed on the machine: the column lists every machine's contacts, and a new one would slide in again.
            Not on the Contacts page: the list column's Contacts side holds the same rows there. -->
       {#if contacts.ContactsRail && contactsShown(store) && !narrow.current && store.page !== 'home'}<contacts.ContactsRail {store} />{/if}
+      {/if}
     {/if}
     <!-- One place for Settings at every width: a resize that turns it into a layer over the chat, or back, keeps it
          built, so its screens keep their history entries in the order they were opened. Its pages' list takes the
@@ -770,12 +781,10 @@
   }
 
   /* The frame: the cards keep `--frame-gap` from the window's right and bottom
-     edges and from each other. The rails on the left stand on the frame, so
+     edges and from each other. The list column on the left stands on the frame, so
      only a folded column (RailFrame) leaves the chat or Agents card a left gap
      to keep itself. */
   @media (min-width: 721px) {
-    .app.railed { padding-left: var(--app-rail); }
-
     .body {
       gap: var(--frame-gap);
       padding: 0 var(--frame-gap) var(--frame-gap) 0;
@@ -784,7 +793,7 @@
     /* The list column climbs over the bar's band to the window's top; the bar
        starts right of it (`--bar-left`). */
     .body > :global(.rail) { margin-top: calc(-1 * var(--titlebar)); }
-    /* On macOS without the app rail, the traffic lights sit in the top-left corner over the list column or Settings nav. */
+    /* On macOS, the traffic lights sit in the top-left corner over the list column or Settings nav. */
     .app.mac-edge .body > :global(.rail),
     .app.mac-edge .body :global(.settings > nav) { padding-top: var(--titlebar); }
 
