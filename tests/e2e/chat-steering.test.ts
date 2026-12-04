@@ -45,6 +45,8 @@ test('desktop and paired phone steer automatic follow-ups and interrupt a long t
       const turn = await client.call('turns.start', { threadId: thread.id, prompt: `Read the files [spawn:bun ${gate} ${release}][tool] Keep working [tool:60000] Finish` });
       await page.waitFor('document.querySelector("[data-testid=thread-header]")?.dataset.status === "running"');
       await page.type(input, 'Check the parser first');
+      // Send waits while the thread's first page is on its way: a click before then does nothing.
+      await page.waitFor(`document.querySelector(${JSON.stringify(send)})?.disabled === false`);
       await page.click(send);
       await page.waitFor('document.querySelector("[data-testid=composer-queued]")');
       await page.screenshot(join(import.meta.dir, '.artifacts', `steering-${mobile ? 'phone' : 'desktop'}-queued.png`));
