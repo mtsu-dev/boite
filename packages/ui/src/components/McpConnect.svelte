@@ -23,13 +23,14 @@
   let missing = $state(false);
   let busy = $state<'' | 'start' | 'complete' | 'disconnect'>('');
   let error = $state('');
+  let statusError = $state('');
   let pasted = $state('');
   let clientId = $state('');
   let clientSecret = $state('');
   const uid = $props.id();
   /** Only a web page: the address comes from the server's metadata. */
   const page = $derived(status?.url !== undefined && /^https?:\/\//i.test(status.url) ? status.url : undefined);
-  const failure = $derived(error || status?.error || '');
+  const failure = $derived(error || statusError || status?.error || '');
 
   $effect(() => {
     const client = store.client;
@@ -37,17 +38,22 @@
     void url;
     status = null;
     error = '';
+    statusError = '';
+    missing = false;
     if (!client || store.connection !== 'ready' || !store.owner || !signsIn) return;
     let live = true;
     let latest = 0;
     const refresh = () => {
       const request = ++latest;
       void client.call('mcp.oauth.status', { id: server }).then(next => {
-        if (live && request === latest) status = next;
+        if (live && request === latest) {
+          status = next;
+          statusError = '';
+        }
       }, cause => {
         if (!live || request !== latest) return;
         if (cause instanceof RpcFailure && cause.code === RpcErrorCode.MethodNotFound) missing = true;
-        else error = errorText(cause);
+        else statusError = errorText(cause);
       });
     };
     const off = client.on('mcp.changed', refresh);

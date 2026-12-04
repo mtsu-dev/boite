@@ -42,6 +42,7 @@ test('open add, update, close: one line per item in OPEN.md, a closed one dated 
   const before = agentContext(h.core, agent).text;
   expect(before).not.toContain('Open items');
   expect(await botCommand(client, threadId, ['open'])).toEqual({ list: file, items: [], none: 'no list yet: boite mochi open add <text> starts it' });
+  expect(await thrown(botCommand(client, threadId, ['open', '--constructor', 'ignored']))).toThrow('mochi open does not know --constructor');
   expect(existsSync(file)).toBe(false);
 
   const own = await connect(h.url, h.core.agents.tokenFor(threadId));
@@ -138,6 +139,15 @@ test('with a list, the memory pass puts follow-ups in it rather than in MEMORY.m
   expect(readFileSync(join(brain.path, 'memories-archive.md'), 'utf8')).toContain(`- ${today()} closed [${started.item.id}] waits other: Ship the beta | opened ${today()} | closed: the beta shipped`);
   expect(h.core.workforce.resident.brain(agent.id).memory).toBe('# Memory\n- 2026-12-01 user prefers short answers\n');
   expect(h.core.workforce.memory.lastPass(agent.id)).toMatchObject({ status: 'done', summary: 'follow-ups to the list Boite: 1 open change skipped.' });
+
+  const preserved = 'user said "keep the blue" (2026-11-01)';
+  const continuing = await client.call('agents.open.add', { agentId: agent.id, text: preserved });
+  const waiting = await client.call('agents.open.add', { agentId: agent.id, text: `Approve beta; ${preserved}`, waits: 'user' });
+  answer = `SUMMARY: item updates\n<memory>\n# Memory\n- 2026-12-01 user prefers short answers\n</memory>\n<open>\nupdate ${continuing.item.id} waits other: ${preserved} | blocked by: design\nupdate ${waiting.item.id} doing: ${waiting.item.text}\n</open>`;
+  await ask(threadId, 'Any updates?');
+  const updated = parseOpenItems(readFileSync(file, 'utf8'));
+  expect(updated.find(item => item.id === continuing.item.id)).toMatchObject({ text: preserved, state: 'waits other', blockedBy: 'design' });
+  expect(updated.find(item => item.id === waiting.item.id)).toMatchObject({ text: waiting.item.text, state: 'waits user' });
 
   // An addition the list refuses refuses the pass: nothing of it is written, so the line it moved out of MEMORY.md is not lost.
   writeFileSync(file, `# Open items\n\n${Array.from({ length: AGENT_OPEN_ITEMS_MAX }, (_, i) => `- [it${String(i).padStart(2, '0')}] doing: Item ${i} | opened ${today()} | changed ${today()}`).join('\n')}\n`);

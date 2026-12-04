@@ -163,6 +163,27 @@ test('the nightly tidy cleans the map, moves follow-ups to the list, closes what
   expect(await thrown(botCommand(client, threadId, ['tidy', 'undo']))).toThrow('no tidy to undo');
 }, 60_000);
 
+test('a tidy cannot replace most of the map with unverified notebook quotes', async () => {
+  const notes = Array.from({ length: 40 }, (_, index) => `- 2026-11-25 Release task ${index}: check the rollback instructions`);
+  const unverified = notes.map(line => `${line}: user said "I always prefer this release schedule" (2026-11-25)`).join('\n');
+  const answer = `SUMMARY: Moved preferences to a notebook\n<memory>\n# Memory\n- short\n</memory>\n<notebook name="release-train">\n# release-train\n${unverified}\n</notebook>`;
+  const { h, client } = await core(prompt => ({ text: prompt.startsWith(TIDY) ? answer : 'SUMMARY: no change' }));
+  const { agent } = await makeAgent(h, client, { name: 'Ada' }, false);
+  const service = h.core.workforce.memory;
+  await waitFor(() => !service.busy());
+  const brain = h.core.workforce.resident.brain(agent.id);
+  const memory = `# Memory\n${notes.join('\n')}\n`;
+  h.core.workforce.resident.saveBrain({ agentId: agent.id, expectedRevision: brain.revision, instructions: brain.instructions, memory });
+  const memoryFile = join(brain.path, 'MEMORY.md');
+  const seeded = readFileSync(memoryFile, 'utf8');
+  await client.call('agents.tidy.run', { agentId: agent.id });
+  await waitFor(() => !service.tidy.busy());
+  expect(service.tidy.notes(agent.id)[0]).toMatchObject({ status: 'error', note: 'The tidy dropped most of MEMORY.md; nothing was written.', files: [], backup: null });
+  expect(readFileSync(memoryFile, 'utf8')).toBe(seeded);
+  expect(existsSync(join(brain.path, 'notebooks', 'release-train.md'))).toBe(false);
+  expect(existsSync(join(brain.path, 'memories-archive.md'))).toBe(false);
+});
+
 test('the tidy is due from 3 a.m. for a mochi that spoke the day before and rests; its setting turns it off; a memory pass waits for it', async () => {
   const { h, client, ask, d, prompts } = await core(prompt => prompt.startsWith(TIDY) ? { text: 'SUMMARY: no change', hold: true } : prompt.startsWith(PASS) ? { text: 'SUMMARY: no change' } : { text: 'Noted.', hold: prompt.includes('Long work') });
   const { agent, threadId } = await makeAgent(h, client, { name: 'Ada' }, false);

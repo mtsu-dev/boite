@@ -307,7 +307,10 @@ export class MemoryKeeper {
     let writes: NotebookWrite[];
     let open: OpenPlan | null = null;
     try {
-      writes = planNotebooks(this.notebooks, brain.path, blocks, keeper.shown ?? {}).map(write => ({ ...write, text: checked(write.text, write.before ?? '') }));
+      writes = planNotebooks(this.notebooks, brain.path, blocks, keeper.shown ?? {}).map(write => {
+        const text = checked(write.text, write.before ?? '');
+        return { ...write, text, added: text.length - (write.before?.length ?? 0) };
+      });
       if (ops.length) open = planOpen(this.open, brain.path, ops, said, openToday());
     } catch (error) { return ['error', `${messageOf(error)}; nothing of the pass was written.`]; }
     if (open) { words.demoted.push(...open.demoted); words.dropped.push(...open.dropped); }

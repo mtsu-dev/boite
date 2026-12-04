@@ -15,7 +15,7 @@ function flags(action: string, words: readonly string[], names: Record<string, s
     const word = words[index]!;
     const name = word.startsWith('--') ? word.slice(2) : '';
     if (switches.includes(name)) { on.add(name); continue; }
-    if (!(name in names)) {
+    if (!Object.hasOwn(names, name)) {
       if (name) throw new Error(`mochi ${action} does not know ${word}; it takes ${[...Object.keys(names).map(n => `--${n}`), ...switches.map(n => `--${n}`)].join(', ') || 'no flag'}`);
       rest.push(word);
       continue;

@@ -333,7 +333,10 @@ export class NightlyTidy {
     let writes: NotebookWrite[];
     let open: OpenPlan;
     try {
-      writes = planNotebooks(this.#memory.notebooks, brain.path, blocks, run.shown).map(write => ({ ...write, text: checked(write.text, write.before ?? '') }));
+      writes = planNotebooks(this.#memory.notebooks, brain.path, blocks, run.shown).map(write => {
+        const text = checked(write.text, write.before ?? '');
+        return { ...write, text, added: text.length - (write.before?.length ?? 0) };
+      });
       // Even with no change answered, the list's old items are marked stale.
       open = planOpen(this.#memory.open, brain.path, listed.ops, run.said, today, today);
     } catch (error) { return failed(`${messageOf(error)}; nothing was written.`); }
