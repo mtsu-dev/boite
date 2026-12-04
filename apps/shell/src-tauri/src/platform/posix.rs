@@ -1,4 +1,5 @@
 use std::process::Command;
+#[cfg(not(target_os = "macos"))]
 use tauri::AppHandle;
 
 pub(crate) fn prepare_command(command: &mut Command) {
@@ -78,14 +79,12 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn a_notification_passes_its_text_as_arguments_and_never_as_script() {
         let args = |command: &Command| command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let linux = notify_command(false, "-t \"x\"", "body; rm -rf ~");
+        let linux = notify_command("-t \"x\"", "body; rm -rf ~");
         assert_eq!(linux.get_program(), "notify-send");
         assert_eq!(args(&linux), ["--app-name=Boite", "--", "-t \"x\"", "body; rm -rf ~"]);
-        let mac = notify_command(true, "Done \"now\"", "a\\\" & do shell script \"id\"\nnext");
-        assert_eq!(mac.get_program(), "osascript");
-        assert_eq!(args(&mac), ["-e", r#"display notification "a\\\" & do shell script \"id\" next" with title "Done \"now\"""#]);
     }
 }
 
@@ -126,36 +125,28 @@ pub(crate) fn before_webview() {
     }
 }
 
-/// A system notification through the desktop's own tool: `notify-send` on
-/// Linux, `osascript` on macOS. Neither tells the shell about a click, so the
-/// thread does not open from it. The tool runs on its own, never through a
-/// shell, and a thread reaps it: the command holds the main thread for no
-/// longer than the start. A missing tool is an error, which the UI turns into
-/// one "unavailable" message and the switch off.
+/// Send a desktop notification via libnotify. A click does not open the
+/// thread. The UI turns the switch off if `notify-send` is unavailable.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn notify(_app: AppHandle, title: String, body: String, _thread_id: String) -> Result<(), String> {
-    let mut command = notify_command(cfg!(target_os = "macos"), &title, &body);
+    let mut command = notify_command(&title, &body);
     let mut child = command.spawn().map_err(|error| format!("{:?} could not start: {error}", command.get_program()))?;
     std::thread::spawn(move || { let _ = child.wait(); });
     Ok(())
 }
 
-/// Whether `notify` can show anything here: every Mac has `osascript`, a
-/// Linux desktop needs libnotify's `notify-send` on the PATH.
+/// A Linux desktop needs libnotify's `notify-send` on the PATH.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn notify_supported() -> bool {
-    cfg!(target_os = "macos") || which("notify-send").is_some()
+    which("notify-send").is_some()
 }
 
-fn notify_command(macos: bool, title: &str, body: &str) -> Command {
-    if macos {
-        let mut command = Command::new("osascript");
-        command.arg("-e").arg(format!("display notification {} with title {}", applescript_string(body), applescript_string(title)));
-        command
-    } else {
-        let mut command = Command::new("notify-send");
-        // `--` so a title that starts with a dash is not read as an option.
-        command.args(["--app-name=Boite", "--", title, body]);
-        command
-    }
+#[cfg(not(target_os = "macos"))]
+fn notify_command(title: &str, body: &str) -> Command {
+    let mut command = Command::new("notify-send");
+    // `--` so a title that starts with a dash is not read as an option.
+    command.args(["--app-name=Boite", "--", title, body]);
+    command
 }
 
 /// An AppleScript string literal: its backslashes and quotes escaped, line

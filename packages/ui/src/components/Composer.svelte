@@ -46,6 +46,7 @@
   import { permissionRedirect } from '../lib/permission-redirect.svelte';
   import { ComposerSide } from '../lib/composer-side.svelte';
   import { chipChoice, queuedChoice } from '../lib/composer-choice';
+  import { folderTrouble } from '../lib/folder-recovery.svelte';
 
   /**
    * A centred draft drops the bottom padding so its heading and input form one block.
@@ -201,8 +202,8 @@
    * so the box is not drawn under it; it stays mounted, keeping what was
    * written for when the thread runs again.
    */
-  let stopped = $derived((!!thread?.worktreeRemoved || (store.openProject?.missing === true && !thread?.agentSessionId)
-    || (!!thread?.contactHold && !thread.archived)));
+  let stopped = $derived(folderTrouble(thread, store.openProject) !== null || (!thread && store.openProject?.missing === true)
+    || (!!thread?.contactHold && !thread.archived));
   /** The turn runs and the round button is Send (an answer, words typed, files to wait for): the turn's Stop goes to
    *  the foot's line, so a finger, which has no Escape, can still end it. */
   let stopsTurn = $derived(store.busy && thread?.status !== 'waiting' && (!!reply || sendWhenLoaded !== null || (sendable && !stopped && !accountGone)));

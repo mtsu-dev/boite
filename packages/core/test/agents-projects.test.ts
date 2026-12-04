@@ -9,7 +9,7 @@ import { connect } from '../src/client.ts';
 import { QUESTION_GRACE_MS } from '../src/agents/projects.ts';
 import { EVENT_HEADER } from '../src/agents/runtime.ts';
 import { makeAgent, settled } from './agent-fixture.ts';
-import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { echoThread, removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
 const cores: TestCore[] = [];
@@ -80,6 +80,26 @@ async function setup(entrusted: ('test' | 'Other' | 'Notes')[] = ['test', 'Other
 function lines(threadId: string, h: TestCore): string[] {
   return h.core.journal.listMessages(threadId).filter(m => m.role === 'system').flatMap(m => m.parts.flatMap(p => p.type === 'text' ? [p.text] : []));
 }
+
+test('a mochi gets a thread whose folder is gone out of waiting with the choices the owner has', async () => {
+  answering(); const { h, notes, other, cli, thread } = await setup(['Notes', 'Other']);
+  const worker = (await thread('Worker', notes.id)).id;
+  const gone = notes.path;
+  await removeDir(gone);
+
+  const still = await cli(['thread', 'recover', worker, 'check']);
+  expect(still).toMatchObject({ code: 0, err: '' });
+  expect(still.out).toContain(`folder-gone=${JSON.stringify(gone)}`);
+  expect(still.out).toContain(`folder still gone: ${gone}`);
+  expect((await cli(['thread', 'show', worker])).out).toContain(`folder-gone=${JSON.stringify(gone)}`);
+  expect((await cli(['thread', 'recover', worker, 'folder', 'test'])).err).toContain('test is not entrusted to this mochi');
+
+  const moved = await cli(['thread', 'recover', worker, 'folder', 'Other']);
+  expect(moved).toMatchObject({ code: 0, err: '' });
+  expect(moved.out).not.toContain('folder-gone=');
+  expect(h.core.threads.require(worker)).toMatchObject({ projectId: other.id, cwd: other.path });
+  expect(lines(worker, h)).toContain(`Moved to ${other.path} by Ada, the mochi the user entrusted this project to: its folder was gone.`);
+});
 
 test('an agent reads and drives only the threads of the projects entrusted to it; deleting and permissions stay the owner\'s', async () => {
   answering(); const { h, owner, self, worker, outside, notes, cli, entrust, agent } = await setup();

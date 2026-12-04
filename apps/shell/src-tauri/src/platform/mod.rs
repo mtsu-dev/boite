@@ -1,11 +1,15 @@
 //! OS integration. The shell's orchestration and IPC authorization stay outside it.
 mod paths;
 mod local_paths;
+#[cfg(test)]
+mod notification_tests;
 #[cfg(unix)]
 pub(crate) mod file_identity;
 pub(crate) use local_paths::require_client_path;
 pub(crate) use paths::default_data_dir;
 
+#[cfg(target_os = "macos")]
+pub(crate) mod macos_notifications;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_window;
 
@@ -41,7 +45,17 @@ pub(crate) use windows::{alert, before_webview, foreground, idle_ms, memory_leve
 #[cfg(not(windows))]
 mod posix;
 #[cfg(not(windows))]
-pub(crate) use posix::{alert, before_webview, foreground, idle_ms, memory_level, notify, notify_supported, prepare_command, suspend, tune_main_webview};
+pub(crate) use posix::{alert, before_webview, foreground, idle_ms, memory_level, prepare_command, suspend, tune_main_webview};
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) use posix::{notify, notify_supported};
+#[cfg(target_os = "macos")]
+pub(crate) fn notify(app: tauri::AppHandle, title: String, body: String, _thread_id: String) -> Result<(), String> {
+    app.run_on_main_thread(move || macos_notifications::notify(title, body))
+        .map_err(|error| error.to_string())
+}
+// A bare development executable skips delivery and keeps the saved preference.
+#[cfg(target_os = "macos")]
+pub(crate) fn notify_supported() -> bool { true }
 
 pub(crate) mod appbars;
 #[cfg(windows)]

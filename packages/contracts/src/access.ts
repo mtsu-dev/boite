@@ -194,6 +194,9 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // Taking back a move the device may ask for: it only forgets what waits in
   // memory for the turn's end, and changes nothing on disk.
   'threads.moveCancel',
+  // The way out of a thread whose folder is gone, from the phone's card: the
+  // device names a project it already lists, never a path, as for a move.
+  'threads.recoverFolder',
   'threads.pin',
   'threads.markRead',
   'threads.subscribe',
