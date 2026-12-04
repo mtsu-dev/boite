@@ -13,7 +13,7 @@ export class DeadlineTimer {
 
   schedule(delayMs: number): void {
     const clamped = Math.max(0, Math.min(delayMs, this.maxMs));
-    const due = Date.now() + clamped;
+    const due = performance.now() + clamped;
     if (this.#timer !== null && this.#due <= due) return;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#due = due;

@@ -410,4 +410,21 @@ test('fast frames dispatch in a microtask, heavy slices yield to macrotasks, and
     await recovered;
     expect(order).toEqual(['after-idle', 'timer-3']);
   } finally { queue.close(); }
+
+  // Synchronous work in Promise continuations (>1 ms per request) stays in the same microtask turn and must still yield.
+  let started = 0;
+  let startedBeforeTimer = 0;
+  const contQueue = new FrameQueue(async () => {
+    started++;
+    await Promise.resolve();
+    const stop = performance.now() + 1.5;
+    while (performance.now() < stop) { /* simulate post-await serialization */ }
+  });
+  try {
+    const batch = Array.from({ length: 32 }, (_, i) => contQueue.enqueue(connection, `req-${i}`));
+    await new Promise<void>(resolve => setTimeout(() => { startedBeforeTimer = started; resolve(); }, 0));
+    await Promise.all(batch);
+    expect(startedBeforeTimer).toBeGreaterThan(0);
+    expect(startedBeforeTimer).toBeLessThan(batch.length);
+  } finally { contQueue.close(); }
 });

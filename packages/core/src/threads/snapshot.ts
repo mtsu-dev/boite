@@ -1,4 +1,4 @@
-import { MESSAGE_PAGE, MESSAGE_PAGE_MAX, boundedMessageWindow, pageBytes, pageBytesProblem, resumeAnchor, snapshotOptionsProblem } from '@boite/contracts';
+import { MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, boundedMessageWindow, pageBytes, pageBytesProblem, resumeAnchor, snapshotOptionsProblem } from '@boite/contracts';
 import type { Message, MessageSync, RpcParams, Thread, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core';
 import type { Journal } from '../journal';
@@ -124,9 +124,8 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   // a page. The proof covers the stored rows, deferred content included.
   const transport = pageTransport(options, options.compactImages ? core.media.lookup(thread.id) : undefined);
   const prefix = known?.prefix;
-  // Prefix verification only hashes stored rows and never sends `page.sent`: skip projection.
   const preceding = from === null || !prefix ? undefined : prefix.count === 0 ? [] :
-    core.journal.listMessagePage(thread.id, { ...transport, project: undefined, beforeRowid: from, limit: prefix.count }).messages;
+    core.journal.listMessagePage(thread.id, { ...transport, beforeRowid: from, limit: prefix.count }).messages;
   const verified = !prefix || (preceding && known?.from === after && prefix.count === preceding.length
     && prefix.first === (preceding[0]?.id ?? after) && prefix.hash === hash(preceding, key));
   const tail = from === null || !verified ? null : core.journal.listMessagesFrom(thread.id, from, limit, transport.project, transport);
@@ -148,15 +147,20 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   const messageOffset = positionOf(core, thread.id, tail === null ? page.messages[0]?.id : after);
   if (proof && stamp !== null && (page.after === null || page.after === undefined) && dbStamp(core.journal) === stamp) {
     const tailMessages = anchorIndex === 0 ? page.messages : page.messages.slice(anchorIndex);
-    const tailTurnIds = new Set(tailMessages.map(message => message.turnId));
-    const tailTurns = anchorIndex === 0 ? turns : turns.filter(turn => tailTurnIds.has(turn.id));
-    rememberProof(core.journal, cacheKey, {
-      dbStamp: stamp,
-      proof,
-      tailCount: tailMessages.length,
-      tailTurns,
-      anchorOffset: messageOffset + anchorIndex,
-    });
+    const tailSent = anchorIndex === 0 ? page.sent : page.sent.slice(anchorIndex);
+    // `listMessagesFrom` rejects even a single message above MESSAGE_PAGE_MAX_BYTES; match that cap before caching.
+    const fitsResumeTail = tail !== null || tailSent.length !== 1 || Buffer.byteLength(JSON.stringify(tailSent[0])) + 2 <= MESSAGE_PAGE_MAX_BYTES;
+    if (fitsResumeTail) {
+      const tailTurnIds = new Set(tailMessages.map(message => message.turnId));
+      const tailTurns = anchorIndex === 0 ? turns : turns.filter(turn => tailTurnIds.has(turn.id) || turn.status === 'running' || turn.status === 'queued');
+      rememberProof(core.journal, cacheKey, {
+        dbStamp: stamp,
+        proof,
+        tailCount: tailMessages.length,
+        tailTurns,
+        anchorOffset: messageOffset + anchorIndex,
+      });
+    }
   }
   return {
     ...thread,

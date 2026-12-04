@@ -54,8 +54,17 @@ export class ContactMailboxes {
     });
   }
 
+  #isAdmitted(box: Mailbox): boolean {
+    try { this.#admitted(box); return true; } catch { return false; }
+  }
+
   hasWork(): boolean {
-    return this.#sources().length > 0 || this.#mailboxes().length > 0 || this.#busy.size > 0;
+    if (this.#busy.size > 0) return true;
+    if (this.#sources().some(route => !this.route(route.threadId, route.coreId))) return true;
+    const boxes = this.#mailboxes();
+    if (boxes.some(box => !box.notified && !this.#isAdmitted(box))) return true;
+    if (!boxes.length || contactsOff(this.#core) || !this.#initialized) return false;
+    return this.#core.journal.db.query('SELECT 1 FROM temp.contact_route_attempts LIMIT 1').get() !== null;
   }
 
   #self(): string { return this.#core.coordination.card().coreId; }
@@ -92,7 +101,6 @@ export class ContactMailboxes {
     const routes = this.#sources();
     const route: SourceRoute = { threadId, coreId: contact.coreId, via, name: contact.name, stamp: this.#stamp(via), admission };
     this.#core.journal.setSetting(SOURCES, [...routes.filter(entry => entry.threadId !== threadId || entry.coreId !== contact.coreId), route]);
-    this.#onWork?.();
     return route;
   }
   route(threadId: string, coreId: string): SourceRoute | undefined {

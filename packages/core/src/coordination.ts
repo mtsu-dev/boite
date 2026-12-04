@@ -742,7 +742,7 @@ export class Coordination {
   private async tick(): Promise<void> {
     if (this.#closed || this.#ticking) return;
     this.#ticking = true;
-    let active = false;
+    let active = true;
     const job = this.#work().then(hasWork => { active = hasWork; });
     this.#pending.add(job);
     try { await job; } catch (error) { if (!this.#closed) this.#core.log('warn', `coordination: ${messageOf(error)}`); }

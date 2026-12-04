@@ -104,8 +104,8 @@ export class FrameQueue {
   #warned = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #queued = false;
-  #sliceSpentMs = 0;
-  #lastPumpAt = 0;
+  #sliceStart: number | null = null;
+  #sliceReset: ReturnType<typeof setImmediate> | null = null;
   private count = 0;
   private bytes = 0;
   #closed = false;
@@ -191,18 +191,21 @@ export class FrameQueue {
     this.#closed = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
+    this.#clearSliceReset();
+    this.#sliceStart = null;
     for (const connection of this.#pending.keys()) this.drop(connection);
   }
 
   #pump(): void {
     this.#timer = null;
-    const pumpStarted = performance.now();
-    if (pumpStarted - this.#lastPumpAt > 1) this.#sliceSpentMs = 0;
-    const deadline = pumpStarted + Math.max(0, SLICE_MS - this.#sliceSpentMs);
+    if (this.#sliceStart === null) {
+      this.#sliceStart = performance.now();
+      this.#armSliceReset();
+    }
+    const deadline = this.#sliceStart + SLICE_MS;
     let yielded = false;
-    try {
-      while (this.#pending.size > 0 && this.#active < MAX_ACTIVE) {
-        if (performance.now() >= deadline) { yielded = true; break; }
+    while (this.#pending.size > 0 && this.#active < MAX_ACTIVE) {
+      if (performance.now() >= deadline) { yielded = true; break; }
       let available: [ServerConnection, Pending, Lane] | undefined;
       for (const [connection, queue] of this.#pending) {
         if ((this.#activeByConnection.get(connection) ?? 0) >= MAX_ACTIVE_PER_CONNECTION
@@ -291,11 +294,6 @@ export class FrameQueue {
       };
       try { void this.handle(connection, frame.raw, request.controller.signal).then(() => { complete(); frame.resolve(); }, error => { complete(); frame.reject(error); }); }
       catch (error) { complete(); frame.reject(error); }
-      }
-    } finally {
-      const ended = performance.now();
-      this.#sliceSpentMs += ended - pumpStarted;
-      this.#lastPumpAt = ended;
     }
     if (this.#active < MAX_ACTIVE) this.#schedule(yielded);
   }
@@ -313,11 +311,26 @@ export class FrameQueue {
     return interactive === undefined ? null : queue.interactive;
   }
 
+  #armSliceReset(): void {
+    if (this.#sliceReset !== null) return;
+    this.#sliceReset = setImmediate(() => {
+      this.#sliceReset = null;
+      this.#sliceStart = null;
+    });
+    this.#sliceReset.unref?.();
+  }
+
+  #clearSliceReset(): void {
+    if (this.#sliceReset !== null) clearImmediate(this.#sliceReset);
+    this.#sliceReset = null;
+  }
+
   #schedule(yieldMacro = false): void {
     if (this.#closed || this.#pending.size === 0 || this.#timer !== null) return;
-    if (!yieldMacro && this.#sliceSpentMs > 0 && performance.now() - this.#lastPumpAt > 1) this.#sliceSpentMs = 0;
-    if (yieldMacro || this.#sliceSpentMs >= SLICE_MS) {
-      this.#timer = setTimeout(() => { this.#sliceSpentMs = 0; this.#pump(); }, 0);
+    const spent = this.#sliceStart === null ? 0 : performance.now() - this.#sliceStart;
+    if (yieldMacro || spent >= SLICE_MS) {
+      this.#clearSliceReset();
+      this.#timer = setTimeout(() => { this.#sliceStart = null; this.#pump(); }, 0);
       return;
     }
     if (this.#queued) return;

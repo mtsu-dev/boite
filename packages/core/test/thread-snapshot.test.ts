@@ -176,3 +176,37 @@ test('a reconnect refreshes an older question answered outside the retained tail
     expect(answer(refreshed)).toEqual(['Answered elsewhere']);
   } finally { release(); }
 });
+
+test('cached resume keeps active turns without messages and matches the 12 MiB tail cap', async () => {
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const { journal } = harness.core;
+  journal.putTurn({ id: 'done-1', threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 2, usage: null, error: null });
+  journal.putTurn({ id: 'done-2', threadId, status: 'done', queuedAt: 3, startedAt: 3, finishedAt: 4, usage: null, error: null });
+  journal.putMessage({ id: 'm1', threadId, turnId: 'done-1', role: 'assistant', state: 'complete', createdAt: 2, parts: [{ type: 'text', text: 'first' }] });
+  journal.putMessage({ id: 'm2', threadId, turnId: 'done-2', role: 'assistant', state: 'complete', createdAt: 4, parts: [{ type: 'text', text: 'second' }] });
+  // Queued turn with no journaled message yet: anchor is m2 (anchorIndex === 1), and resume must still include it.
+  journal.putTurn({ id: 'queued-3', threadId, status: 'queued', queuedAt: 5, startedAt: null, finishedAt: null, usage: null, error: null });
+
+  const first = await client.call('threads.get', { threadId, sync: true });
+  expect(first.messagesSync?.from).toBe('m2');
+  expect(first.turns.map(turn => turn.id)).toContain('queued-3');
+
+  const cachedResume = await client.call('threads.get', { threadId, after: 'm2', sync: first.messagesSync });
+  expect(cachedResume.messagesUnchanged).toBe(true);
+  expect(cachedResume.turns.map(turn => turn.id)).toEqual(['done-2', 'queued-3']);
+
+  // Single message above MESSAGE_PAGE_MAX_BYTES (12 MiB) but below RPC_MAX_FRAME_BYTES (16 MiB):
+  // listMessagesFrom rejects it, so the resume cache must not serve messagesUnchanged for it either.
+  const huge = await echoThread(harness, client, 'Huge');
+  journal.putTurn({ id: 'huge-turn', threadId: huge.threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 2, usage: null, error: null });
+  journal.putMessage({
+    id: 'huge-msg', threadId: huge.threadId, turnId: 'huge-turn', role: 'assistant', state: 'complete', createdAt: 2,
+    parts: [{ type: 'text', text: 'a'.repeat(13 * 1024 * 1024) }],
+  });
+  const hugeInitial = await client.call('threads.get', { threadId: huge.threadId, sync: true });
+  expect(hugeInitial.messagesSync?.from).toBe('huge-msg');
+  const hugeResume = await client.call('threads.get', { threadId: huge.threadId, after: 'huge-msg', sync: hugeInitial.messagesSync });
+  expect(hugeResume.messagesUnchanged).toBeUndefined();
+  expect(hugeResume.messages).toHaveLength(1);
+});
