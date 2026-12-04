@@ -725,10 +725,13 @@ shards. Files run sequentially within a shard with separate ports, data and
 browser profiles. Matrix `fail-fast: false` preserves other shards' results
 after a failure.
 
-The `Build UI` job builds both UIs once on Linux: `bun run build:ui` (artifact
-`ui-dist`) and the fake-client bundle
+The `Build UI` job builds both UIs once on Linux: the production UI
+(`bun tests/e2e/lib/prod-ui.ts`, artifact `ui-dist`) and the fake-client bundle
 (`bun tests/e2e/lib/warm.ts --build-only`, artifact `ui-e2e-fake`). The shards
-and stress download them instead of building about 31 s each on Windows.
+and stress download them instead of building about 31 s each on Windows. Both
+are the suite's build, a Dev one whatever the tree is stamped
+(`tests/e2e/lib/suite-build.ts`), so no package ships them: the desktop and
+server builds build the UI again from the stamped version.
 On `6004522f` (2026-10-17), the Linux UI of `app.yml` run 39065496375 and a
 Windows build of the same commit had the same 459 files and, chunk hashes aside,
 the same JavaScript, HTML and manifest. The only differences: lightningcss

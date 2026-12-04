@@ -778,7 +778,7 @@ on Linux it stops when the WebKitGTK headers are missing
 bun run lint                # oxlint, fails on any warning
 bun run check               # lint, architecture and all declared TypeScript/Svelte checks
 bun run test                # isolated core file processes, then UI Vitest
-bun run build:ui            # production assets for core-backed browser tests
+bun tests/e2e/lib/prod-ui.ts # production assets for core-backed browser tests
 bun run e2e                 # builds UI, then runs tests/e2e
 bun scripts/check-docs.ts    # local documentation link targets
 ```

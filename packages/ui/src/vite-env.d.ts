@@ -4,7 +4,11 @@
 declare global {
   /** The release this build belongs to, from the root package.json (`release-version.ts`). */
   const __BOITE_VERSION__: string;
-  /** Set by the tests' setup only, on a tree stamped for a Release: the build `lib/experiments.ts` takes as the app's own. */
+  /**
+   * The build `lib/experiments.ts` takes as the app's own, where it is not the stamped one: the tests'
+   * setup sets it on a tree stamped for a Release or a Nightly, and a build of another kind defines it
+   * (`BOITE_BUILD_VERSION` in `vite.config.ts`). A published build has none.
+   */
   const __BOITE_SUITE_BUILD__: string | undefined;
   interface Window {
     __TAURI_INTERNALS__?: unknown;

@@ -2,6 +2,7 @@ import { afterAll } from 'bun:test';
 import { sweepStaleDirectories } from './e2e/lib/cleanup.ts';
 // The entry point a run stopped at its deadline asks (scripts/ci/hang-watch.ts).
 import './e2e/lib/hang-report.ts';
+import { SUITE_ENV } from './e2e/lib/suite-build.ts';
 
 // Tests never send production analytics. Telemetry tests inject their own relay.
 process.env.BOITE_TELEMETRY_URL = '';
@@ -14,6 +15,10 @@ process.env.BOITE_KEEP_AWAKE = '0';
 
 // Tests start no keeper, whose process would outlive the test's core. Keeper tests turn it on.
 process.env.BOITE_KEEPER = '0';
+
+// Tests run as a Dev build whatever the tree is stamped: the UI they build or
+// serve and the cores they start from the sources (e2e/lib/suite-build.ts).
+Object.assign(process.env, SUITE_ENV);
 
 // Profiles and data directories an interrupted run left behind, an hour old or more.
 sweepStaleDirectories();

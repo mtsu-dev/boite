@@ -9,7 +9,7 @@ import { newToken } from '../src/ids.ts';
 import { claudeProjectFolder } from '../src/imports/claude.ts';
 import { claudeSessionFixture, FIXTURE_SESSION_ID } from './fixtures/claude-session.ts';
 import { removeTranscripts } from '../src/threads/transcript-purge.ts';
-import { echoThread, startTestCore, testProject } from './harness.ts';
+import { echoThread, startTestCore, testProject, TEST_VERSION } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -171,7 +171,7 @@ test('a projects folder that cannot be read is one warning of the pass, and the 
 
 /** A core of its own on `dataDir`, as `main` runs one, for a test that stops and starts it again. */
 function coreOn(dataDir: string): Core {
-  const core = new Core({ dataDir, token: newToken(), version: '2.0.0-beta.1' });
+  const core = new Core({ dataDir, token: newToken(), version: TEST_VERSION });
   core.settings.set({ asyncQuestions: false, shortAnswers: false });
   return core;
 }
