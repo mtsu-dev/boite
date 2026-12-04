@@ -13,6 +13,7 @@ change that traffic. Besides it, Boite connects out for the following:
 | --- | --- | --- | --- |
 | Usage analytics | Boite's analytics relay | Every 5 minutes, a daily ping | Settings, General, Privacy and analytics |
 | App and server update checks | GitHub releases | After start, every 6 hours, Check for updates | Policy file only |
+| News from Boite | A file on Boite's GitHub repository | When the app first shows the news button, then at most every 6 hours while it is open | Policy file only, with update checks |
 | Agent version checks and updates | npm, the agent's vendor | After start, every 6 hours, Update | Turn the agent off |
 | Agent installs and sign-ins | The agent's vendor | When you press Install or Sign in | Do not press |
 | Limits | Each provider's usage service, with the account's token | Limits page and sidebar bars | Quota monitoring off for the account |

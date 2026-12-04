@@ -455,6 +455,7 @@
     </div>
     <!-- Each with the same name card as every rail button; a slot with no button (nothing to update) takes no room. -->
     {#if !narrow.current}<div class="slot extra"><Deferred part={parts.UpdatesNotice} quiet>{#snippet children(UpdatesNotice)}<UpdatesNotice name={statusName} />{/snippet}</Deferred></div>{/if}
+    {#if !narrow.current}<div class="slot extra"><Deferred part={parts.AnnouncementsButton} quiet>{#snippet children(AnnouncementsButton)}<AnnouncementsButton {store} name={statusName} />{/snippet}</Deferred></div>{/if}
     {#if featureOn('whip') && whipEntry.feature}{@const WhipButton = whipEntry.feature.WhipButton}<div class="slot extra"><WhipButton name={statusName} /></div>{/if}
     <div class="slot extra limits-slot"><LimitsButton {store} name={limitsName} /></div>
     <div class="slot" class:selected={store.page === 'settings'}>

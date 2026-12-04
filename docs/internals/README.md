@@ -7,6 +7,7 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 ## Setup and accounts
 
 - [Install and update the desktop app](updates.md): downloads, stable and nightly channels, and restarting.
+- [Announcements](announcements.md): the team's message file, its format and limits, how a core reads it and how to publish.
 - [The tour](onboarding.md): first launch, language, appearance and workspace choices.
 - [Accounts](accounts.md): agent sign-ins and isolated accounts on the machine running them.
 - [MCP servers](mcp.md): registry, credentials, proxy transports and provider wiring.

@@ -9,6 +9,7 @@ import MobileNavigation from './MobileNavigation.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
 import { tabHeader } from '../lib/tab-header.svelte';
 import { whipEntry } from '../lib/whip-entry.svelte';
+import { announcements } from '../lib/announcements.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -373,6 +374,26 @@ test("with two machines the gear names the machine on the threads list only: Act
   await settle();
   expect(document.querySelector('[data-testid=mobile-settings]')?.getAttribute('aria-label')).toBe('Settings');
   expect(document.querySelector('[data-testid=mobile-settings] .dot')).toBeNull();
+});
+
+test("the team's news waits beside the gear on every list but the threads', whose row is full", async () => {
+  history.replaceState(null, '', '/?announcements=seed');
+  try {
+    await onPhone();
+    workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+    await settle();
+    expect(document.querySelector('[data-testid=mobile-header] [data-testid=nav-announcements]')).toBeNull();
+    await unmount(mounted);
+    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=mobile-header] [data-testid=nav-announcements-dot]')).not.toBeNull());
+    const button = document.querySelector<HTMLElement>('[data-testid=mobile-header] [data-testid=nav-announcements]')!;
+    expect(button.getAttribute('aria-label')).toBe('News from Boite, 2 unread');
+    expect(button.nextElementSibling?.getAttribute('data-testid')).toBe('mobile-settings');
+  } finally {
+    announcements.follow(null, false);
+    history.replaceState(null, '', '/');
+  }
 });
 
 test("a project header names another machine as a place once two are connected, and an unreachable one's state once, in a line with Reconnect", async () => {

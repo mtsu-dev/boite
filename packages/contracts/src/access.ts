@@ -80,6 +80,9 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'speech.warm',
   // The admin policy draws a phone's locked controls as on the desktop; only the machine's policy file changes it.
   'policy.get',
+  // The Boite team's announcements: public text the core fetched, and the read marks a phone clears its own dot with.
+  // The read state is the owner's one list, as threads.markRead is; nothing else is written.
+  'announcements.list', 'announcements.markRead',
   // Paired phones stream their microphone to the owner's configured local engine.
   'speech.streamStart',
   'speech.streamChunk',
@@ -310,6 +313,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'quotas.alerted', // One window of a row quotas.list already answers the device.
   'settings.updated', 'keybindings.updated', 'sessions.updated',
   'policy.changed', // What policy.get answers the device.
+  'announcements.changed', // What announcements.list answers the device: public text and read marks.
   // Experiment ids of the desktop app, as client.preferences already answers the device.
   'client.desktopExperiments',
   'group.updated', // Invalidation only; group.get applies the device read policy.

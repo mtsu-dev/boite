@@ -63,12 +63,14 @@ the OpenCode server, protected bridges, health checks).
 | 48 | Boite-managed MCP servers | The configured HTTP endpoint or the destinations opened by a configured stdio server | A connection test or an enabled server's first handshake, then tool requests | MCP messages and configured credentials; stdio launchers such as `npx` can download packages | No, install a server first | Disable or remove it in MCP Servers | `mcp: false` |
 | 49 | Anonymized log download | The core selected in desktop Diagnostics, directly or through a group relay | Export anonymized logs | Short-lived file ticket; the core returns its anonymized report | No | Do not click | The export requires owner access; the connection follows the core's network policy |
 | 50 | Discord rich presence | The chat apps on this computer (Discord, Vesktop and other arRPC clients, a bridge to Fluxer), through local sockets `discord-ipc-N`; each publishes it to its own service; Discord fetches a Release's logo from its CDN and a Nightly's or Dev's from raw.githubusercontent.com through its media proxy | While the `discord-presence` experiment is on and the desktop app runs | Discord application id, `Playing Boite` with the build's name, the number of agents and sub agents at work, the tokens burned today, the start time; project names only when Show project names is on | No: an experiment, off by default, absent from a Release | Settings > Experiments: Discord rich presence off | None yet: experimental, cut from a Release build |
+| 51 | Announcements | `raw.githubusercontent.com/mtsu-dev/boite/announcements/announcements.json`, or `BOITE_ANNOUNCEMENTS_URL` | A client's first `announcements.list`, then at most every 6 h while a client that asked stays connected; nothing at startup | GET, IP | On | None | `updates.app: "off"` or `updates.server: "off"` |
 
 ## Flows with no user switch
 
 Each one is either blocked by a policy key or started by the user:
 
 - Rows 4 and 6, the app and server update checks: `updates.app`, `updates.server`.
+- Row 51, the announcements file: `updates.app` or `updates.server` set to `off`.
 - Row 8, agent version checks: `updates.agents`.
 - Row 21, recommended plugin checks, including on opening Settings > Plugins: `plugins.recommended`.
 - Row 30, pull request discovery and watch: `pullRequests`.

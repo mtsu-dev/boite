@@ -1,0 +1,155 @@
+# Announcements
+
+Short messages from the Boite team (a release, a warning, news) that every app
+shows behind one button with an unread dot. The user guide is
+[News from Boite](../announcements.md).
+
+## The file
+
+One public JSON file, `announcements.json`, on the `announcements` branch of
+`mtsu-dev/boite`. Every core reads it at
+`https://raw.githubusercontent.com/mtsu-dev/boite/announcements/announcements.json`
+(`ANNOUNCEMENTS_URL` in `packages/contracts/src/announcements.ts`).
+
+```json
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "2026-12-04-boite-2-1-is-out",
+      "at": "2026-12-04T09:00:00Z",
+      "channels": ["stable", "nightly"],
+      "minVersion": "2.1.0",
+      "maxVersion": "2.9.9",
+      "expires": "2027-01-31",
+      "url": "https://github.com/mtsu-dev/boite/releases",
+      "text": {
+        "en": { "title": "Boite 2.1 is out", "body": "Plain text.\nA line break is a line break." },
+        "fr": { "title": "Boite 2.1 est sortie", "body": "Texte brut." }
+      }
+    }
+  ]
+}
+```
+
+| Field | Rule |
+|---|---|
+| `version` | `1`. Another value refuses the whole file. |
+| `id` | Required. Lowercase letters, digits and inner dashes, at most 80 characters, unique in the file. The read marks are kept by id. |
+| `at` | Required. An ISO date (`2026-12-04`) or timestamp with a zone. The list is newest first. |
+| `channels` | Optional, a non-empty list of distinct values among `stable` and `nightly`. Absent means both. |
+| `minVersion`, `maxVersion` | Optional, semver, inclusive. A prerelease comes before its release, so `2.2.0-nightly.20261204.1` is below `2.2.0`. |
+| `expires` | Optional ISO date. From that moment no app shows the item. |
+| `url` | Optional. An `https://` address of at most 2000 characters, opened in the system browser. |
+| `text` | Required. Language code to `{ title, body }`. `en` is required; an app in another language falls back to it. Title: one line of 1 to 120 characters. Body: plain text of 1 to 4000 characters, line breaks and tabs allowed, no other control character. Never HTML or Markdown: the app draws it as text. |
+
+The file is at most 256 KB and 100 items. Fields this build does not know are
+dropped before an item reaches a client.
+
+`checkAnnouncements` in the same contract file is the only validator: the core
+reads the fetched file with it and the publishing script checks the file with
+it. A file that is not JSON, is too large, has another version or more than
+100 items is refused whole. A bad item is dropped alone, as is a second item
+with an id already seen, and the others stay. Every problem names the field
+and the value expected, for example
+`announcements.json: items[3].url is "http://example.com"; expected an https:// address of at most 2000 characters`.
+
+## Which items a build lists
+
+`announcementApplies` keeps an item when one of its channels is the build's,
+the build's version is within its bounds and it has not expired. The channel
+comes from the build kind (`buildKindOf(core.version)`): a Release reads
+`stable`, a Nightly `nightly`, and a Dev build both.
+
+## The core
+
+`packages/core/src/announcements.ts` registers `announcements.list` and
+`announcements.markRead`; the service in `announcements/service.ts` is
+imported on the first call, so nothing loads or fetches at startup.
+
+- The first `announcements.list` of a connection answers the cached list at
+  once and starts a fetch when one is due. Fetches are at most every 6 hours,
+  counted from the last attempt, failed or not, and only while a connection
+  that called `announcements.list` is open. The timer stops with the last one.
+- A fetch has 30 seconds. The body is read with a 256 KB cap enforced while
+  reading, whatever `content-length` says.
+- The cache is `announcements.json` in the data directory: the items the last
+  successful fetch kept, the read ids, `fetchedAt`, `attemptedAt` and the last
+  error. A restart or an offline start answers it before any fetch. The cached
+  items are checked again when read.
+- A failed fetch (network, HTTP status, timeout, a refused file) keeps the
+  cached list and sets `error`. A successful one replaces the list, clears
+  `error` and forgets the read ids of items no longer in the file.
+- `announcements.markRead` takes up to 200 ids; ids of no item in the file are
+  ignored. Each change sends `announcements.changed` with the whole state.
+- `BOITE_ANNOUNCEMENTS_URL` replaces the address. Tests serve the file locally
+  with a temporary `BOITE_DATA_DIR` (`packages/core/test/announcements.test.ts`).
+
+### Admin policy
+
+The fetch reaches GitHub like the update checks, so it obeys the same keys
+([admin policy](enterprise.md)): when `updates.app` or `updates.server` is
+`off`, nothing is fetched and the state carries
+`blocked: { policy, message }` with the refusal's text. The list then holds
+what an earlier fetch cached. When the policy file allows it again, the core
+fetches for the clients still connected. Row 51 of
+[network flows](network.md) lists the flow.
+
+### Who may call
+
+Both methods and the event are open to paired devices (`DEVICE_METHODS`,
+`DEVICE_EVENTS`): the text is public, and a phone must clear its own dot. The
+read state is the owner's one list, so reading on the phone clears the dot on
+the desktop too. Agents cannot call them.
+
+## The app
+
+`components/AnnouncementsButton.svelte` is a megaphone in the app rail's foot
+beside the update button, in the sidebar's compact foot, in the narrow
+desktop window's drawer foot, and in the phone header (`MobileNavigation`) on every
+list but the thread list, whose row is full, beside the gear. On a phone its
+card opens as a sheet. `lib/announcements.svelte.ts`
+holds one feed for every button: the core's list for the app's first machine
+(or the rail's), plus, on the desktop and Android apps, the move to Release
+(`movedToRelease` in the update snapshot) as a local first item with the copy
+of the update card's notice. Opening the card marks what it shows read; the
+local item is marked through `app_update_moved_seen`. A core without the
+method shows no button unless the local item is there.
+
+The in-memory client serves the same contract: `?fake=1&announcements=seed`
+seeds three invented messages (one read), `announcements=failed` the same list
+with a failed last fetch, and `policy=broken` shows the blocked state.
+
+## Publishing
+
+Run the `announce` workflow (Actions, announce, Run workflow) with:
+
+| Input | |
+|---|---|
+| `id` | Optional; empty derives `<date>-<slug of the English title>`. |
+| `title`, `body` | English, required. `\n` in the body is a line break. |
+| `title_fr`, `body_fr` | French, optional, both or neither. |
+| `channels` | `both`, `stable` or `nightly`. |
+| `url` | Optional https link. |
+| `expires` | Optional ISO date. |
+
+The job checks out `scripts/ci/announce.ts` and the contract file from the
+dispatched ref, then the `announcements` branch, creating it as an orphan
+branch with an empty list when it does not exist. It appends the item,
+validates the whole file and pushes one commit. Its only permission is
+`contents: write`, its actions are pinned by SHA, and the inputs reach the
+shell through the environment. actionlint checks it with the other workflows,
+and `scripts/ci/announce.test.ts` checks the trigger, the pins and the
+permission.
+
+The same script works by hand on a checkout of the branch:
+
+```sh
+bun scripts/ci/announce.ts check announcements.json
+bun scripts/ci/announce.ts add announcements.json --title "Boite 2.1 is out" --body "First line\nSecond line" \
+  --title-fr "Boite 2.1 est sortie" --body-fr "Texte brut." --channels stable --url https://example.com --expires 2027-01-31
+```
+
+`check` fails on any problem, a dropped item included. To remove or fix a
+message, edit the file on the branch and run `check` before pushing; an app
+drops a removed item, with its read mark, at its next fetch.

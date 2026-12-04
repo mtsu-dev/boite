@@ -20,6 +20,8 @@
   import type { MenuItem } from '../lib/menu';
   import type { ThreadSummary } from '@boite/contracts';
   import Menu from './Menu.svelte';
+  import Deferred from './Deferred.svelte';
+  import { parts } from '../lib/deferred-parts';
   import { whipEntry } from '../lib/whip-entry.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import { featureOn } from '../lib/features.svelte';
@@ -376,6 +378,10 @@
     {@const create = lent.create}
     {#if create.items}<Menu items={create.items} onpick={id => create.onpick(id)} label={create.label} placement="bottom" align="end" variant="ghost" testid={create.testid}><Plus size={20} /></Menu>
     {:else}<button class="ghost icon new" data-testid={create.testid} aria-label={create.label} title={create.label} onclick={() => create.onpick()}><Plus size={20} /></button>{/if}
+  {/if}
+  <!-- The team's news waits on the other lists too; its card opens as a sheet. -->
+  {#if tabbed && !recover && !newShown && !(searching && searchable)}
+    <Deferred part={parts.AnnouncementsButton} quiet>{#snippet children(AnnouncementsButton)}<AnnouncementsButton {store} mobile />{/snippet}</Deferred>
   {/if}
   {#if tabbed && !recover && !(searching && searchable)}
     <!-- Settings, a page with its way back: the gear closes every list's header. It names the machine in its label

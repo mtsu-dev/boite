@@ -88,6 +88,7 @@ import { browserMethods } from './fake-client/browser';
 import { devicesMethods } from './fake-client/devices';
 import { seedWindowsDemo, windowsMethods } from './fake-client/windows';
 import { presenceMethods } from './fake-client/presence';
+import { announcementMethods } from './fake-client/announcements';
 import { desktopMethods } from './fake-client/desktop';
 import { pullRequestMethods } from './fake-client/pull-requests';
 import { transcriptMethods } from './fake-client/transcripts';
@@ -723,6 +724,7 @@ export class FakeClient implements ObservableClient {
       ...devicesMethods(ctx),
       ...windowsMethods(ctx),
       ...presenceMethods(ctx),
+      ...announcementMethods(ctx),
       ...desktopMethods(ctx),
       ...pullRequestMethods(ctx),
       ...transcriptMethods(ctx),
