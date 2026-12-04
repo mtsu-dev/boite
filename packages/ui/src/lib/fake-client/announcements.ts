@@ -2,8 +2,8 @@
  * The Boite team's announcements on the fake core (packages/core/src/announcements/).
  * Nothing is fetched: `?announcements=seed` stands for a fetched file of
  * three messages, one already read, and `?announcements=failed` for a last
- * fetch that failed with that list cached. The admin policy blocks the list as
- * the core's does. The read marks live in memory only.
+ * fetch that failed with that list cached. An admin policy can block the
+ * fetch while leaving the cached list visible. The read marks live in memory only.
  */
 import { announcementApplies, buildKindOf, newestAnnouncementsFirst, type Announcement, type AnnouncementsState } from '@boite/contracts';
 import type { FakeContext, FakeMethods } from './context';
@@ -41,10 +41,9 @@ export function announcementMethods(ctx: FakeContext, seed: string | null = fixt
     const key = updates?.app === 'off' ? 'updates.app' : updates?.server === 'off' ? 'updates.server' : null;
     const build = { kind: buildKindOf(ctx.core.version), version: ctx.core.version, now: Date.now() };
     return {
-      // A policy that forbids the fetch leaves only what an earlier fetch cached: none on the fake machine.
-      items: key ? [] : newestAnnouncementsFirst(items.filter(item => announcementApplies(item, build))).map(item => ({ ...structuredClone(item), read: read.has(item.id) })),
-      fetchedAt: key ? null : fetchedAt,
-      error: key ? null : error,
+      items: newestAnnouncementsFirst(items.filter(item => announcementApplies(item, build))).map(item => ({ ...structuredClone(item), read: read.has(item.id) })),
+      fetchedAt,
+      error,
       blocked: key ? { policy: key, message: policyRefusal(ctx, key, 'the announcements fetch').message } : null,
     };
   };

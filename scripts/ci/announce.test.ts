@@ -9,6 +9,16 @@ const dir = mkdtempSync(join(tmpdir(), 'boite-announce-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const EMPTY = '{ "version": 1, "items": [] }\n';
 const NOW = new Date('2026-12-04T10:30:00.000Z');
+const WORKFLOW = join(ROOT, '.github/workflows/announce.yml');
+
+function stageTools(workspace: string): string {
+  const tools = join(workspace, 'tools');
+  mkdirSync(join(tools, 'scripts/ci'), { recursive: true });
+  mkdirSync(join(tools, 'packages/contracts/src'), { recursive: true });
+  copyFileSync(join(import.meta.dir, 'announce.ts'), join(tools, 'scripts/ci/announce.ts'));
+  copyFileSync(join(ROOT, 'packages/contracts/src/announcements.ts'), join(tools, 'packages/contracts/src/announcements.ts'));
+  return tools;
+}
 
 test('add derives the id from the day and the English title, keeps line breaks and leaves out what is not given', () => {
   expect(announcementId('2026-12-04T10:30:00Z', 'Boite 2.1 est sortie, déjà !')).toBe('2026-12-04-boite-2-1-est-sortie-deja');
@@ -39,11 +49,7 @@ test('add refuses a bad item or a bad file, naming the field and the value expec
 
 test('the script runs from the two files the workflow checks out, and check fails on any problem', () => {
   // The workflow's sparse checkout: the script and the contract's file, no node_modules.
-  const tools = join(dir, 'tools');
-  mkdirSync(join(tools, 'scripts/ci'), { recursive: true });
-  mkdirSync(join(tools, 'packages/contracts/src'), { recursive: true });
-  copyFileSync(join(import.meta.dir, 'announce.ts'), join(tools, 'scripts/ci/announce.ts'));
-  copyFileSync(join(ROOT, 'packages/contracts/src/announcements.ts'), join(tools, 'packages/contracts/src/announcements.ts'));
+  const tools = stageTools(dir);
   const feed = join(dir, 'announcements.json');
   writeFileSync(feed, EMPTY);
   const run = (...args: string[]) => Bun.spawnSync([process.execPath, join(tools, 'scripts/ci/announce.ts'), ...args], { cwd: dir });
@@ -61,7 +67,7 @@ test('the script runs from the two files the workflow checks out, and check fail
 });
 
 test('the publishing workflow is manual only, pins its actions and may only write contents', () => {
-  const workflow = readFileSync(join(ROOT, '.github/workflows/announce.yml'), 'utf8');
+  const workflow = readFileSync(WORKFLOW, 'utf8');
   const on = workflow.slice(workflow.indexOf('\non:'), workflow.indexOf('\n    inputs:'));
   expect(on.trim()).toBe('on:\n  workflow_dispatch:');
   const uses = [...workflow.matchAll(/uses: (\S+)/g)].map(match => match[1]!);
@@ -71,4 +77,66 @@ test('the publishing workflow is manual only, pins its actions and may only writ
   expect([...workflow.matchAll(/^ +permissions:\n((?: {6}.+\n)+)/gm)].map(match => match[1]!.trim())).toEqual(['contents: write']);
   // Inputs reach the shell through the environment, never spliced into a script.
   for (const run of workflow.split(/\n\s+run: \|\n/).slice(1)) expect(run.split(/\n\s+- /)[0]).not.toContain('${{');
+});
+
+test.skipIf(process.platform === 'win32')('a first dispatch creates the feed and a racing dispatch keeps the other commit', () => {
+  const workflow = readFileSync(WORKFLOW, 'utf8');
+  expect(workflow).not.toMatch(/^concurrency:/m); // GitHub otherwise replaces an existing pending run by default.
+  const publish = workflow.split(/\n        run: \|\n/)[1];
+  if (!publish) throw new Error('Missing publication step');
+  const workspace = join(dir, 'workflow');
+  const origin = join(workspace, 'origin');
+  stageTools(workspace);
+  mkdirSync(origin);
+  const git = (cwd: string, ...args: string[]) => {
+    const result = Bun.spawnSync(['git', ...args], { cwd });
+    if (result.exitCode !== 0) throw new Error(`git ${args[0]}: ${result.stderr.toString()}`);
+    return result.stdout.toString().trim();
+  };
+  git(origin, 'init', '-b', 'main');
+  writeFileSync(join(origin, 'README.md'), 'Source tree\n');
+  git(origin, 'add', 'README.md');
+  git(origin, 'config', 'user.name', 'Fixture');
+  git(origin, 'config', 'user.email', 'fixture@example.com');
+  git(origin, 'commit', '-m', 'Source');
+  const ref = 'refs/heads/announcements';
+
+  // Use real Git for branch discovery, sparse checkout, append and commit.
+  // Simulate push by updating a local ref, including one lost race.
+  const simulatedPush = `
+git() {
+  if [ "$1" != push ]; then command git "$@"; return; fi
+  local ref=${'$'}{3#HEAD:}
+  if [ -n "$CONTENDER" ]; then
+    command git -C "$ORIGIN" update-ref "$ref" "$CONTENDER"
+    CONTENDER=
+    return 1
+  fi
+  command git -C "$ORIGIN" fetch --quiet "$PWD" HEAD
+  command git -C "$ORIGIN" update-ref "$ref" FETCH_HEAD
+}
+`;
+  const run = (id: string, contender = '') => {
+    const feed = join(workspace, `feed-${id}`);
+    git(workspace, 'clone', '--no-checkout', '--depth=1', `file://${origin}`, feed);
+    git(feed, 'sparse-checkout', 'set', '--no-cone', 'announcements.json');
+    git(feed, 'switch', 'main');
+    const result = Bun.spawnSync(['bash', '-e', '-c', simulatedPush + publish], {
+      cwd: feed,
+      env: { ...process.env, ORIGIN: origin, CONTENDER: contender, ID: id, TITLE: id, BODY: 'A new item', CHANNELS: 'both',
+        TITLE_FR: '', BODY_FR: '', URL: '', EXPIRES: '' },
+    });
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return git(origin, 'rev-parse', ref);
+  };
+
+  const first = run('first');
+  expect(git(origin, 'rev-list', '--parents', '-1', ref)).toBe(first);
+  expect(git(origin, 'ls-tree', '-r', '--name-only', ref)).toBe('announcements.json');
+  const winner = run('winner');
+  git(origin, 'update-ref', ref, first, winner);
+  run('retry', winner);
+  expect(git(origin, 'rev-parse', `${ref}^`)).toBe(winner);
+  expect(JSON.parse(git(origin, 'show', `${ref}:announcements.json`)).items.map((item: { id: string }) => item.id))
+    .toEqual(['first', 'winner', 'retry']);
 });

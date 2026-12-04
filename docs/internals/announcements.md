@@ -70,7 +70,9 @@ imported on the first call, so nothing loads or fetches at startup.
 - The first `announcements.list` of a connection answers the cached list at
   once and starts a fetch when one is due. Fetches are at most every 6 hours,
   counted from the last attempt, failed or not, and only while a connection
-  that called `announcements.list` is open. The timer stops with the last one.
+  that called `announcements.list` is open. The core sends a fresh list when a
+  cached item expires, even when policy stops fetches. The timer stops with
+  the last connection.
 - A fetch has 30 seconds. The body is read with a 256 KB cap enforced while
   reading, whatever `content-length` says.
 - The cache is `announcements.json` in the data directory: the items the last
@@ -138,8 +140,9 @@ Run the `announce` workflow (Actions, announce, Run workflow) with:
 The job checks out `scripts/ci/announce.ts` and the contract file from the
 dispatched ref, then the `announcements` branch, creating it as an orphan
 branch with an empty list when it does not exist. It appends the item,
-validates the whole file and pushes one commit. Its only permission is
-`contents: write`, its actions are pinned by SHA, and the inputs reach the
+validates the whole file and pushes one commit. If another run advances the
+branch before it can push, it retries the append on that run's commit. Its
+only permission is `contents: write`, its actions are pinned by SHA, and the inputs reach the
 shell through the environment. actionlint checks it with the other workflows,
 and `scripts/ci/announce.test.ts` checks the trigger, the pins and the
 permission.
