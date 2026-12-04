@@ -264,6 +264,7 @@ export function androidBackend(
   });
 
   return {
+    opensPackage: true,
     status: async () => {
       await known;
       return snapshot;

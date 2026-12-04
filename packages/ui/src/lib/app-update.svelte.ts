@@ -69,6 +69,8 @@ export interface AppUpdateBackend {
   cancelInstall?(): Promise<boolean>;
   /** Marks the notice of the move to Release as seen; the marker stays. */
   markMovedSeen?(): Promise<UpdateSnapshot>;
+  /** `install` only opens a package the owner installs by hand (Android): nothing installs by itself. */
+  opensPackage?: boolean;
   listen(handler: (snapshot: UpdateSnapshot) => void): Promise<() => void>;
 }
 
@@ -274,6 +276,8 @@ export class AppUpdater {
   /** The notice of the move was dismissed here: a snapshot sent before the shell saved it cannot bring it back. */
   #movedSeen = $state(false);
   #downloadRequested = false;
+  /** `finishMove` under way: the start and the timer never run two at once. */
+  #moveRun: Promise<boolean> | null = null;
 
   constructor(
     backend: AppUpdateBackend = tauriBackend(),
@@ -350,6 +354,7 @@ export class AppUpdater {
     }).catch((error) => this.#fail(error, generation));
 
     this.#run(generation, () => this.#backend.status(), false);
+    void this.finishMove();
     this.#firstCheck = this.#clock.setTimeout(() => {
       this.#firstCheck = null;
       this.#scheduledCheck();
@@ -497,6 +502,10 @@ export class AppUpdater {
 
   #scheduledCheck(): void {
     if (!this.snapshot.supported) return;
+    if (this.#moveUnfinished) {
+      void this.finishMove();
+      return;
+    }
     // A release already found, or kept ready by a busy machine, is tried again on each tick.
     if (this.autoInstall && ['available', 'ready'].includes(this.snapshot.phase)) {
       void this.installByItself();
@@ -505,6 +514,46 @@ export class AppUpdater {
     if (['checking', 'downloading', 'ready', 'waiting', 'installing'].includes(this.snapshot.phase)) return;
     this.check(this.snapshot.channel);
     if (this.autoInstall) void this.installByItself();
+  }
+
+  /** The shell moved this app to Release and the build it runs is still a nightly. */
+  get #moveUnfinished(): boolean {
+    const { supported, movedToRelease, currentChannel, channel } = this.snapshot;
+    return supported && !!movedToRelease && currentChannel === 'nightly' && channel === 'stable' && !this.#backend.opensPackage;
+  }
+
+  /**
+   * Ends the move to Release without asking: checks Release at once, downloads
+   * what it finds and installs it, so the owner lands on the Release instead
+   * of being offered it. Runs at start and on each tick of the timer while the
+   * build is still a nightly; a Release that is absent or `blocked` installs
+   * nothing. The notice stays unseen: the Release that starts shows it. An
+   * owner back on Nightly by choice follows Nightly again, so nothing here
+   * applies. Resolves whether the install started.
+   */
+  finishMove(): Promise<boolean> {
+    this.#moveRun ??= this.#finishMove().finally(() => { this.#moveRun = null; });
+    return this.#moveRun;
+  }
+
+  /** Waits for a `finishMove` under way, the one `start` launches included. */
+  async moveSettled(): Promise<void> {
+    while (this.#moveRun) await this.#moveRun;
+  }
+
+  async #finishMove(): Promise<boolean> {
+    const generation = this.#generation;
+    const due = () => generation === this.#generation && this.#moveUnfinished;
+    const found = () => ['available', 'ready'].includes(this.snapshot.phase);
+    await this.settled();
+    if (!due() || ['waiting', 'installing'].includes(this.snapshot.phase)) return false;
+    if (!found()) {
+      this.checkNow('stable');
+      await this.settled();
+    }
+    if (!due() || !found() || !await this.prepare() || !due()) return false;
+    this.install();
+    return this.snapshot.phase === 'waiting';
   }
 
   /**

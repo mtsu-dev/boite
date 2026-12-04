@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NOTES_LIMIT, previousRelease, releaseNotes, type Release } from './changelog.ts';
+import { NOTES_LIMIT, SECTION_ENTRIES, previousRelease, releaseNotes, type Release } from './changelog.ts';
 
 const release = (tag: string, date: string, prerelease = false, draft = false): Release => ({
   tag_name: tag, published_at: date, prerelease, draft,
@@ -75,10 +75,30 @@ test('the first release has no invented previous version', () => {
   expect(releaseNotes([{ sha: 'a'.repeat(40), subject: 'Initial implementation' }], 'example/boite', 'v1.0.0')).not.toContain('/compare/');
 });
 
-test('notes past GitHub\'s body limit keep whole entries in order and link the rest', () => {
-  const commits = Array.from({ length: 1500 }, (_, index) => ({
+test('each section lists its latest entries and one line links the rest', () => {
+  const commits = Array.from({ length: 60 }, (_, index) => ({
     sha: index.toString(16).padStart(40, '0'),
-    subject: `${index < 500 ? 'feat' : 'fix'}: change number ${index} ${'x'.repeat(40)}`,
+    subject: `${index < 30 ? 'feat' : index < 33 ? 'perf' : 'fix'}: change number ${index}`,
+  }));
+  const notes = releaseNotes(commits, 'example/boite', 'v1.0.0', 'v0.9.0');
+  const lines = (from: string, to: string) =>
+    notes.slice(notes.indexOf(from), notes.indexOf(to)).split('\n').filter((line) => line.startsWith('- '));
+  const features = lines('### Features', '### Fixes');
+  expect(features).toHaveLength(SECTION_ENTRIES);
+  expect(features[0]).toContain('change number 0 ');
+  expect(lines('### Fixes', '### Performance')).toHaveLength(SECTION_ENTRIES);
+  expect(lines('### Performance', 'more changes')).toHaveLength(3);
+  const shown = SECTION_ENTRIES * 2 + 3;
+  expect(notes.trimEnd().endsWith(
+    `${60 - shown} more changes are in the [commit history](https://github.com/example/boite/commits/v1.0.0).\n\n[Full diff](https://github.com/example/boite/compare/v0.9.0...v1.0.0)`,
+  )).toBe(true);
+  expect(releaseNotes(commits.slice(0, SECTION_ENTRIES), 'example/boite', 'v1.0.0')).not.toContain('more change');
+});
+
+test('notes past GitHub\'s body limit keep whole entries in order and link the rest', () => {
+  const commits = Array.from({ length: 40 }, (_, index) => ({
+    sha: index.toString(16).padStart(40, '0'),
+    subject: `${index < 20 ? 'feat' : 'fix'}: change number ${index} ${'x'.repeat(12_000)}`,
     authors: ['meetsu <96637888+klNuno@users.noreply.github.com>'],
   }));
   const notes = releaseNotes(commits, 'example/boite', 'v1.0.0', undefined, 'Hello.');
@@ -86,13 +106,11 @@ test('notes past GitHub\'s body limit keep whole entries in order and link the r
   expect(notes.startsWith('Hello.\n\n### Features\n\n')).toBe(true);
   const shown = notes.split('\n').filter((line) => line.startsWith('- '));
   expect(shown.every((line) => line.endsWith(' by @klNuno'))).toBe(true);
+  expect(shown).toHaveLength(10);
   expect(shown[0]).toContain('change number 0 ');
-  expect(shown.at(-1)).toContain(`change number ${shown.length - 1} `);
+  expect(shown.at(-1)).toContain('change number 21 ');
   expect(notes).toContain('### Fixes');
-  expect(notes.trimEnd().endsWith(`${1500 - shown.length} more changes are in the [commit history](https://github.com/example/boite/commits/v1.0.0).`)).toBe(true);
-  expect(NOTES_LIMIT - notes.length).toBeLessThan(400);
-  const short = releaseNotes(commits.slice(0, 3), 'example/boite', 'v1.0.0');
-  expect(short).not.toContain('more change');
+  expect(notes.trimEnd().endsWith('30 more changes are in the [commit history](https://github.com/example/boite/commits/v1.0.0).')).toBe(true);
 });
 
 test('release downloads link the actual installers by platform before the changelog', () => {
