@@ -87,6 +87,10 @@ at the full price. Before sending, Boite asks:
 - Send as is: the message goes now, with the whole conversation.
 - Cancel: the message stays in the box.
 
+If another device compacts or writes to the conversation while the question
+is open, your answer sends the message as is: there is nothing left to
+summarize first.
+
 Tick Remember my choice on this device to stop the question. Settings,
 General, In the conversation, Resuming a long conversation changes or takes
 back that choice; on a phone the same row sits in the Conversations page.

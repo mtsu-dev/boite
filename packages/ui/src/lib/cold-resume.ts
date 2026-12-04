@@ -63,6 +63,16 @@ async function canCompact(store: Store, thread: Thread): Promise<boolean> {
 }
 
 /**
+ * The open thread is still idle and cold. Another device may have compacted
+ * it or sent to it while the core answered or the question stood: then there
+ * is nothing left to compact first, and the message goes as is.
+ */
+function stillCold(store: Store, thread: Thread): boolean {
+  const open = store.openThread;
+  return open?.id === thread.id && open.status === 'idle' && coldPrefix(open) !== null;
+}
+
+/**
  * What a send to `thread` does about an expired cache: `send` when nothing is
  * cold, the thread cannot compact or this device keeps `send`; `compact` when
  * it keeps that; otherwise the question, whose answer it keeps when asked to.
@@ -75,6 +85,7 @@ export async function coldResume(store: Store, thread: Thread, still: () => bool
   const tokens = coldPrefix(thread, now);
   if (tokens === null || !await canCompact(store, thread)) return 'send';
   if (!still()) return 'cancel';
+  if (!stillCold(store, thread)) return 'send';
   if (kept === 'compact') return 'compact';
   const { choice, remember } = await confirm.decide({
     title: fill(strings.composer.coldTitle, { tokens: formatTokens(tokens) }),
@@ -138,7 +149,7 @@ export async function coldSend(store: Store, thread: Thread, prompt: ColdPrompt)
     const still = () => prompt.here() && prompt.unchanged() && same();
     const answer = await coldResume(store, thread, still);
     if (answer === 'cancel' || !still()) return 'stop';
-    if (answer === 'send') return 'send';
+    if (answer === 'send' || !stillCold(store, thread)) return 'send';
     const compaction = await store.compact();
     return compaction !== null && still() && prompt.queue(compaction) ? 'compact' : 'stop';
   } finally { held.delete(thread.id); }

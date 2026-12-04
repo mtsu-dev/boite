@@ -312,6 +312,19 @@ test('while the compaction is asked for, the prompt stays in the box, comes once
   expect(input().value).toBe('Resume the panel, then the logs');
 });
 
+test('a compaction another device ran while the question is open is not run again: the message goes as is', async ({ app: _app }) => {
+  coldThread();
+  const before = compactions();
+  await write('Resume after the other device');
+  await waitFor(() => dialog() !== null);
+  // Another device, same thread, same box and selection: it compacts.
+  await store.client!.call('threads.compact', { threadId: 't-trace' });
+  await waitFor(() => compactions() === before + 1 && store.openThread?.status === 'idle');
+  query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+  await waitFor(() => userTexts().includes('Resume after the other device') && !store.busy);
+  expect(compactions()).toBe(before + 1);
+});
+
 test('a refused compaction sends nothing and leaves the message in the box', async ({ app: _app }) => {
   const client = store.client!;
   const call = client.call.bind(client);

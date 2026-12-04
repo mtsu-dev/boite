@@ -401,7 +401,9 @@ warm send empties the box at once. Once the core answered, after the question
 and after the compaction started, a send stops, leaving the text where it is,
 when the owner left the thread or the machine (a trip away and back included,
 by `navigationGeneration`), changed the box, or the thread's agent, account or
-model changed (its `selectionVersion`, from another device too). In the
+model changed (its `selectionVersion`, from another device too). When the
+open thread is no longer idle and cold by then (another device compacted it
+or sent to it), the message goes as is: no question, no second compaction. In the
 dialog a held Enter answers nothing, and Enter on the checkbox toggles it as
 Space does; in the composer a held Enter sends once, so its repeats never
 reach Send now on the queue the answer just filled. The dialog's buttons wrap
@@ -428,8 +430,19 @@ summary, so the owner chooses, from the held queue, to send it as is: its
 retry button, never a new send, which leaves it held (the queue shows the
 reason as `coldFailed`). A batch never joins prompts whose `afterCompaction`
 differs, and the device's journal keeps the field, so a reload cannot send it
-past the check. Send now on it skips the wait: the queue stops the compaction
-and sends it as is, as a stopped compaction (Stop) does not hold it either. A refused compaction leaves the text in the box. Text changed while the compaction
+past the check. Send now on it skips the wait and the hold, the owner's
+explicit choice for that message: the queue stops a compaction still running
+and sends it as is, even when the compaction failed between the click and the
+request. A stopped compaction (Stop) does not hold it either. A refused
+compaction leaves the text in the box.
+
+The hold reads the compaction turn's status, so every driver ends a failed
+compaction in error. An ACP agent reports it as `compaction_update` with
+`status: failed` and may still end its prompt with `end_turn`: during a
+compaction turn (`operation: 'compact'`) that update fails the turn
+(`drivers/acp/updates.ts`); the OpenCode 2 bridge fails it from
+`session.compaction.failed`. In an ordinary turn the same update only clears
+the compacting state. Text changed while the compaction
 starts stays in the box unsent: the compaction runs, the new words wait for
 their own Enter.
 

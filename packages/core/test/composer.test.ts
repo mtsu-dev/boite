@@ -917,7 +917,7 @@ test('a private draft transfer identifies its privacy before thread.created and 
   expect(h.core.journal.db.query('SELECT count(*) AS n FROM composer_records').get()).toEqual({ n: 0 });
 });
 
-test.each([['succeeds goes after it', 'done'], ['fails is held', 'error'], ['Send now stops goes at once', 'send-now']] as const)('a prompt queued behind a compaction that %s', async (_case, outcome) => {
+test.each([['succeeds goes after it', 'done'], ['fails is held', 'error'], ['Send now stops goes at once', 'send-now'], ['failed just before Send now goes as is', 'send-now-after-error']] as const)('a prompt queued behind a compaction that %s', async (_case, outcome) => {
   h = await startTestCore();
   const a = await h.connect();
   const { threadId } = await echoThread(h, a);
@@ -937,6 +937,15 @@ test.each([['succeeds goes after it', 'done'], ['fails is held', 'error'], ['Sen
   // Behind an ordinary prompt from another device: a batch may not carry the one that waits for the compaction past its check.
   const put = (sendNow: boolean) => a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0, ...(sendNow ? { sendNow } : {}),
     value: { input: { ...value('').input, queued: [...(sendNow ? [] : [queued('also this')]), queued('meant for the summary', { afterCompaction: compaction.id })] } } });
+  if (outcome === 'send-now-after-error') {
+    // Send now is the user's explicit choice for this message, whatever the compaction became meanwhile.
+    compacting('error');
+    await waitFor(() => h.core.journal.getTurn(compaction.id)?.status === 'error');
+    await put(true);
+    await waitFor(() => prompts.includes('meant for the summary'));
+    expect(h.core.composer.storage.get('inputs', threadId).value?.input.paused).not.toBe(true);
+    return;
+  }
   if (outcome === 'send-now') {
     await put(true);
     await waitFor(() => prompts.includes('meant for the summary'));
