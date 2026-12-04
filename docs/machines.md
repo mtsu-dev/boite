@@ -60,7 +60,7 @@ or when the network is public and must be marked private in Windows settings.
 ## Switch between machines
 
 - Opening a conversation switches the chat and the composer to its machine.
-- The machine button at the foot of the app rail, or the display menu over
+- The machine button at the foot of the sidebar, or the display menu over
   the thread list, narrows the list from All machines to one machine.
 - The command palette (Ctrl+K) finds conversations, projects and machine
   names. It lists conversations by state: Running, Finished, Done, then
