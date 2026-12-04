@@ -313,3 +313,19 @@ test.each([false, true])('as the core, a prompt queued behind a compaction that 
     await vi.waitFor(async () => expect(await sent()).toBe(true));
   } finally { window.history.replaceState(null, '', '/'); }
 });
+
+test('as the core, a prompt meant for a summary waits for a turn started after the compaction instead of steering into it', async () => {
+  const client = await ready(20);
+  const thread = await client.call('threads.get', { threadId: 't-trace' });
+  // Any finished turn stands in for the compaction that already ended.
+  const compaction = thread.turns.findLast(turn => turn.status === 'done')!;
+  await client.call('turns.start', { threadId: thread.id, prompt: '[tool] Review the workspace' });
+  const working = (await client.call('threads.get', { threadId: thread.id })).turns.at(-1)!;
+  const queued = value('');
+  queued.input.queued.push({ id: 'after-compact', text: 'Meant for the summary', attachments: [], choice: choiceOf(thread), afterCompaction: compaction.id });
+  await client.call('composer.put', { section: 'inputs', id: thread.id, expectedRevision: 0, value: queued });
+  await vi.waitFor(async () => expect(await queuedIds(client, thread.id)).toEqual([]), { timeout: 3000 });
+  const message = (await client.call('threads.get', { threadId: thread.id })).messages
+    .find(entry => entry.role === 'user' && entry.parts.some(part => part.type === 'text' && part.text === 'Meant for the summary'))!;
+  expect(message.turnId).not.toBe(working.id);
+});

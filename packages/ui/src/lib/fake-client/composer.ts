@@ -154,7 +154,7 @@ export class FakeComposerState {
     }
     const boundary = this.boundaries.get(row.id);
     const turn = running ? thread.turns.findLast(item => item.status === 'running') : undefined;
-    if (running && (!turn || boundary?.turnId !== turn.id || head.afterBoundary === boundary.boundary || head.request || isComposerActivity(head.text)
+    if (running && (!turn || boundary?.turnId !== turn.id || head.afterBoundary === boundary.boundary || head.request || head.afterCompaction || isComposerActivity(head.text)
       || !sameExecutionChoice(choiceOf({ ...thread, ...turn.execution }), choiceOf(head.choice ?? thread))
       || (turn.execution?.selectionVersion ?? 0) !== (thread.selectionVersion ?? 0))) return;
     const batch = composerBatch(value.input.queued, id => {

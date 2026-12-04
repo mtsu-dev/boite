@@ -338,7 +338,7 @@ export class Composer {
           continue;
         }
         const turn = active ? this.#core.journal.runningTurn(id) : null;
-        if (active && (!turn || boundary?.turnId !== turn.id || boundary.boundary === item.afterBoundary || item.request || isComposerActivity(item.text)
+        if (active && (!turn || boundary?.turnId !== turn.id || boundary.boundary === item.afterBoundary || item.request || item.afterCompaction || isComposerActivity(item.text)
           || !choice || !sameChoice(choice, choiceOf({ ...thread, ...turn.execution })))) return;
         const steeringReason = turn ? userSteeringUnavailable(this.#core, this.#core.threads, id, turn) : null;
         const handle = turn && cancel && steeringReason === 'unsupported' && runner.handles.get(id) === cancel.handle

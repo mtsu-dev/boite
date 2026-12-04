@@ -1024,3 +1024,36 @@ test.each([['a restart holds it', 'restart'], ['the user\'s Stop sends it', 'use
   expect(h.core.composer.storage.get('inputs', threadId).value!.input.queued.map(item => [item.text, item.request?.failed])).toEqual([['meant for the summary', COMPACTION_FAILED]]);
   expect(prompts).toEqual(['first', '[compact]']);
 });
+
+// A turn another device started between the compaction's end and the message's
+// arrival is not the turn the message was for: it waits for it to end and goes as its own turn.
+test('a prompt meant for a summary never steers into a turn that started after the compaction', async () => {
+  h = await startTestCore();
+  const a = await h.connect();
+  const { threadId } = await echoThread(h, a);
+  const prompts: string[] = [], steered: string[] = [];
+  let context!: TurnContext, finish!: () => void;
+  restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    prompts.push(ctx.prompt); context = ctx;
+    if (ctx.prompt !== 'working') return { stop() {}, done: Promise.resolve({ status: 'done', sessionId: 'echo-1', usage: null }) };
+    return { stop() { finish(); }, async steer(text: string) { steered.push(text); return true; },
+      done: new Promise<TurnResult>(resolve => { finish = () => resolve({ status: 'done', sessionId: 'echo-1', usage: null }); }) };
+  } });
+  await a.call('turns.start', { threadId, prompt: 'first' });
+  await waitFor(() => h.core.threads.get(threadId).status === 'idle' && !!h.core.threads.get(threadId).sessionId);
+  const compaction = await a.call('threads.compact', { threadId });
+  await waitFor(() => h.core.journal.getTurn(compaction.id)?.status === 'done' && h.core.threads.get(threadId).status === 'idle');
+  await a.call('turns.start', { threadId, prompt: 'working' });
+  await waitFor(() => h.core.threads.runner.handles.has(threadId));
+  const thread = h.core.threads.get(threadId);
+  const choice = { providerId: thread.providerId, accountId: thread.accountId, model: thread.model, effort: thread.effort, permissionMode: thread.permissionMode, speed: thread.speed ?? null };
+  await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0,
+    value: { input: { ...value('').input, queued: [{ id: 'after-summary', text: 'meant for the summary', attachments: [], choice, afterCompaction: compaction.id }] } } });
+  const message = context.emit.startMessage('assistant');
+  context.emit.part(message, 0, { type: 'tool', toolId: 'read-1', name: 'Read', input: {}, output: 'ok', status: 'done' });
+  await Bun.sleep(50);
+  expect(steered).toEqual([]);
+  finish();
+  await waitFor(() => prompts.includes('meant for the summary'));
+  expect(steered).toEqual([]);
+});

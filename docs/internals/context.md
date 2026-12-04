@@ -423,7 +423,9 @@ Until then `coldBusy` holds that thread's other
 sends on that machine, so nothing overtakes or repeats it; other threads and
 machines send freely. The core refuses to steer into a compaction
 (`threads/user-steering.ts`), so the queue sends the prompt as the next turn
-when the compaction ends, on the real core and the fake alike. The queue
+when the compaction ends, on the real core and the fake alike. A turn another
+device started after the compaction is not steered into either: the prompt
+waits for it to end and goes as its own turn. The queue
 waits while that turn is queued or running and holds the prompt with
 `COMPACTION_FAILED` when it ended in error: the message was meant for the
 summary, so the owner chooses, from the held queue, to send it as is: its
@@ -435,8 +437,10 @@ explicit choice for that message: the queue stops a compaction still running
 and sends it as is, even when the compaction failed between the click and the
 request. A compaction the owner stopped (Stop, or Send now on that message,
 both recorded on the turn with `Journal.requestStop`) does not hold it
-either; one the core stopped itself, at a shutdown that did not carry it to
-the next core, holds it as a failure. A refused compaction leaves the text in
+either; one the core stopped itself at a shutdown holds it as a failure,
+including a running compaction a restart handoff closes `stopped` before its
+continuation. A compaction still queued that the handoff carries to the next
+core keeps the message waiting. A refused compaction leaves the text in
 the box.
 
 The hold reads the compaction turn's status, so a failed compaction must end
@@ -444,7 +448,7 @@ its turn in error. An ACP agent reports it as `compaction_update` with
 `status: failed` and may still end its prompt with `end_turn` or
 `cancelled`: during a compaction turn (`operation: 'compact'`) that update
 fails the turn (`drivers/acp/updates.ts`), and a `cancelled` stop reason
-keeps that error unless the owner stopped the turn; the OpenCode 2 bridge fails it from
+keeps that compaction's error unless the owner stopped it; the OpenCode 2 bridge fails it from
 `session.compaction.failed`. In an ordinary turn the same update only clears
 the compacting state. Claude and Codex end a compaction as any other turn,
 in error when the agent reports a failed result or turn; neither was tried
