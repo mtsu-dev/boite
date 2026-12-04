@@ -303,5 +303,9 @@ test.each([false, true])('as the core, a prompt queued behind a compaction that 
       expect(input.queued[0]?.request?.failed).toBe(COMPACTION_FAILED);
     });
     expect(await sent()).toBe(false);
+    // A Send now that crossed the hold arrives with the held record merged in: it still sends the message as is.
+    const held = (await client.call('composer.list', {})).find(row => row.id === 't-trace')!;
+    await client.call('composer.put', { section: 'inputs', id: 't-trace', expectedRevision: held.revision, value: held.value!, sendNow: true });
+    await vi.waitFor(async () => expect(await sent()).toBe(true));
   } finally { window.history.replaceState(null, '', '/'); }
 });

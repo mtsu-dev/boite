@@ -365,6 +365,9 @@ export function composerMethods(ctx: FakeContext, methods: () => FakeMethods): P
         }
       }
       const thread = params.section === 'inputs' ? ctx.threads.get(params.id) : undefined;
+      // As the core: Send now that crossed a hold behind a failed compaction sends the message as is.
+      const forcedHead = params.section === 'inputs' && params.sendNow ? value?.input.queued[0] : undefined;
+      if (value && forcedHead?.request?.failed === COMPACTION_FAILED) { const { failed: _failed, ...request } = forcedHead.request; forcedHead.request = request; value.input.paused = false; }
       const newMessage = value?.input.queued.some(item => !existing.value?.input.queued.some(previous => previous.id === item.id));
       if (thread && (newMessage || params.sendNow)) assertFakeMachineWritable(thread);
       const record = state.write(params.section, params.id, value, privateMode ? ctx : undefined, ctx);

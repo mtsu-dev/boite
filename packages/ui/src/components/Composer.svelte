@@ -419,7 +419,7 @@
     store.editComposerText(key, value);
   }
 
-  async function submit(nextDraft = false) {
+  async function submit(nextDraft = false, asked = false) {
     if (stopped || imageWarning !== null || coldBusy(store, key)) return;
     if (attachments.some(unresolvedAssetId)) { store.error = strings.errors.draftAttachment; return; }
     if (loadingFiles) { if (sendable) sendWhenLoaded = { store, key, state: stateForInput(), shape: sendShape(text, attachments), nextDraft, to: sendTarget(choice, thread ? null : store.draft) }; return; }
@@ -459,11 +459,12 @@
       return;
     }
     // A long conversation whose prompt cache expired asks first (`lib/cold-resume.ts`), checked at once so a warm send empties the box before any await.
-    const resumed = !editedThread && inputStore.openThread?.id === inputKey && !prompt.trimStart().startsWith('/') ? inputStore.openThread : null;
+    const resumed = !asked && !editedThread && inputStore.openThread?.id === inputKey && !prompt.trimStart().startsWith('/') ? inputStore.openThread : null;
     const cold = resumed && coldAsks(inputStore, resumed, sendChoice) ? await coldSend(inputStore, resumed, {
       here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === prompt && state.attachments === images,
-      queue: afterCompaction => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, afterCompaction, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) && (emptyBox(state), resetHistory(state), recall = null, true) }) : 'send';
-    if (cold !== 'send') { requestAnimationFrame(grow); return; }
+      queue: afterCompaction => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, afterCompaction, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) && (emptyBox(state), resetHistory(state), recall = null, true) }) : null;
+    if (cold === 'send') return void submit(nextDraft, true); // After the question: the queue, the box and the connection are read again, as a fresh send.
+    if (cold !== null) { requestAnimationFrame(grow); return; }
     state.sending = true;
     const finishImageSend = trackImageSend(state, prompt, images);
     // The box empties and the prompt joins the timeline now; the core's answer only ticks its receipts. A `/goal` writes no message.

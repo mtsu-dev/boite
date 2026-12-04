@@ -10,7 +10,7 @@
  * (`chatPrefs.coldResume`).
  */
 
-import { contextTokens, type Thread, type ThreadSummary } from '@boite/contracts';
+import { contextTokens, threadActive, type Thread, type ThreadSummary } from '@boite/contracts';
 import { chatPrefs, setChatPref } from './chat-prefs.svelte';
 import { confirm } from './confirm.svelte';
 import { formatTokens } from './format';
@@ -63,13 +63,14 @@ async function canCompact(store: Store, thread: Thread): Promise<boolean> {
 }
 
 /**
- * The open thread is still idle and cold. Another device may have compacted
- * it or sent to it while the core answered or the question stood: then there
- * is nothing left to compact first, and the message goes as is.
+ * The open thread is still at rest (idle, or in error after a failed turn)
+ * and cold. Another device may have compacted it or sent to it while the core
+ * answered or the question stood: then there is nothing left to compact
+ * first, and the message goes as is.
  */
 function stillCold(store: Store, thread: Thread): boolean {
   const open = store.openThread;
-  return open?.id === thread.id && open.status === 'idle' && coldPrefix(open) !== null;
+  return open?.id === thread.id && !threadActive(open.status) && coldPrefix(open) !== null;
 }
 
 /**

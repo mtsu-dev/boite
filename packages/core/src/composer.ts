@@ -224,6 +224,9 @@ export class Composer {
         }
       }
     }
+    // Send now that crossed a hold behind a failed compaction sends the message as is, the user's choice for it.
+    const forcedHead = params.section === 'inputs' && params.sendNow ? value?.input.queued[0] : undefined;
+    if (value && forcedHead?.request?.failed === COMPACTION_FAILED) { const { failed: _failed, ...request } = forcedHead.request; forcedHead.request = request; value.input.paused = false; }
     const newMessage = params.section === 'inputs' && value?.input.queued.some(item => !current.value?.input.queued.some(previous => previous.id === item.id));
     if (newMessage || (params.section === 'inputs' && params.sendNow)) this.#core.threads.machineMoves.assertWritable(params.id);
     const record = this.#atomic(() => {

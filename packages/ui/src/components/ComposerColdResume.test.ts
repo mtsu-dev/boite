@@ -325,6 +325,31 @@ test('a compaction another device ran while the question is open is not run agai
   expect(compactions()).toBe(before + 1);
 });
 
+test('a thread resting in error after a failed turn still asks', async ({ app: _app }) => {
+  // A usage limit or a network error, then hours away: the typical cold resume.
+  store.openThread!.status = 'error';
+  coldThread();
+  await write('Try again after the limit');
+  await waitFor(() => dialog() !== null);
+  query<HTMLButtonElement>('[data-testid=confirm-cancel]').click();
+  await waitFor(() => dialog() === null);
+  expect(input().value).toBe('Try again after the limit');
+});
+
+test('Send as is never overtakes a message queued while the question was open', async ({ app: _app }) => {
+  coldThread();
+  await write('After the queued one');
+  await waitFor(() => dialog() !== null);
+  // Another device queued a message on the paused queue meanwhile.
+  store.composerStates['t-trace']!.paused = true;
+  store.queuePrompt('t-trace', { text: 'Queued meanwhile', attachments: [] });
+  query<HTMLButtonElement>('[data-testid=confirm-alt]').click();
+  await waitFor(() => userTexts().some(text => text.includes('After the queued one')) && !store.busy);
+  const all = userTexts().join('\n');
+  expect(all.indexOf('Queued meanwhile')).toBeGreaterThan(-1);
+  expect(all.indexOf('Queued meanwhile')).toBeLessThan(all.indexOf('After the queued one'));
+});
+
 test('a refused compaction sends nothing and leaves the message in the box', async ({ app: _app }) => {
   const client = store.client!;
   const call = client.call.bind(client);

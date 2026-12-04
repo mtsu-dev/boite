@@ -402,8 +402,8 @@ and after the compaction started, a send stops, leaving the text where it is,
 when the owner left the thread or the machine (a trip away and back included,
 by `navigationGeneration`), changed the box, or the thread's agent, account or
 model changed (its `selectionVersion`, from another device too). When the
-open thread is no longer idle and cold by then (another device compacted it
-or sent to it), the message goes as is: no question, no second compaction. In the
+open thread is no longer at rest and cold by then (another device compacted
+it or sent to it), the message goes as is: no question, no second compaction. In the
 dialog a held Enter answers nothing, and Enter on the checkbox toggles it as
 Space does; in the composer a held Enter sends once, so its repeats never
 reach Send now on the queue the answer just filled. The dialog's buttons wrap
@@ -436,13 +436,23 @@ and sends it as is, even when the compaction failed between the click and the
 request. A stopped compaction (Stop) does not hold it either. A refused
 compaction leaves the text in the box.
 
-The hold reads the compaction turn's status, so every driver ends a failed
-compaction in error. An ACP agent reports it as `compaction_update` with
+The hold reads the compaction turn's status, so a failed compaction must end
+its turn in error. An ACP agent reports it as `compaction_update` with
 `status: failed` and may still end its prompt with `end_turn`: during a
 compaction turn (`operation: 'compact'`) that update fails the turn
 (`drivers/acp/updates.ts`); the OpenCode 2 bridge fails it from
 `session.compaction.failed`. In an ordinary turn the same update only clears
-the compacting state. Text changed while the compaction
+the compacting state. Claude and Codex end a compaction as any other turn,
+in error when the agent reports a failed result or turn; neither was tried
+on a live failed compaction. A Send now on the held message (the click
+crossed the hold) lifts `COMPACTION_FAILED` and sends it as is.
+
+The question re-reads the open thread after `threads.capabilities` and after
+the answer: a thread no longer at rest (`threadActive`) or no longer cold
+sends as is. A thread resting in error after a failed turn is at rest and is
+asked. After the question, the send runs the composer's path again from the
+start, so a message queued meanwhile, the connection or a busy thread put it
+in the queue behind what is there. Text changed while the compaction
 starts stays in the box unsent: the compaction runs, the new words wait for
 their own Enter.
 
