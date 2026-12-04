@@ -38,6 +38,7 @@ import { strings as connect } from './strings/en/connect';
 import { strings as drop } from './strings/en/drop';
 import { strings as sidebar } from './strings/en/sidebar';
 import { strings as threadMove } from './strings/en/threadMove';
+import { strings as folderRecovery } from './strings/en/folderRecovery';
 import { strings as palette } from './strings/en/palette';
 import { strings as imports } from './strings/en/imports';
 import { strings as agentShape } from './strings/en/agentShape';
@@ -141,6 +142,7 @@ export const strings = {
   ...drop,
   ...sidebar,
   ...threadMove,
+  ...folderRecovery,
   ...palette,
   ...imports,
   ...agentShape,

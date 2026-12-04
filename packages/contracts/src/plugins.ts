@@ -94,7 +94,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   'threads.write': {
     methods: [
       'threads.create', 'threads.update', 'threads.retitle', 'threads.archive', 'threads.remove', 'threads.restore', 'threads.pin', 'threads.markRead',
-      'threads.move', 'threads.moveCancel', 'threads.fork', 'threads.rewind', 'threads.mergeBack', 'threads.compact',
+      'threads.move', 'threads.moveCancel', 'threads.recoverFolder', 'threads.fork', 'threads.rewind', 'threads.mergeBack', 'threads.compact',
       'threads.btw', 'threads.btw.cancel', 'threads.btw.fork', 'threads.activity.set', 'threads.activity.control', 'threads.unwatchPullRequest',
       'turns.start', 'turns.steer', 'turns.stop', 'turns.recover', 'turns.resume', 'turns.cancelRetry',
       'composer.asset.put', 'drafts.prepare', 'drafts.release', 'attachments.upload', 'attachments.release',
@@ -163,6 +163,8 @@ export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
   { name: 'agents.checkpoints', reason: 'a mochi\'s checkpoints are for the owner and their paired devices; no plugin permission opens them yet' },
   { name: 'agents.notebooks.list', reason: 'a mochi\'s notebooks, the detail of its memory, are for the owner and their paired devices; no plugin permission opens them for now' },
   { name: 'agents.notebook.get', reason: 'a mochi\'s notebooks, the detail of its memory, are for the owner and their paired devices; no plugin permission opens them for now' },
+  { name: 'agents.open.list', reason: 'a mochi\'s open list is for the owner and their paired devices' },
+  { name: 'agents.tidy.notes', reason: 'the notes of a mochi\'s nightly tidies are for the owner and their paired devices' },
   { name: 'accounts.', reason: 'the agents\' sign-ins and their settings are the owner\'s' },
   { name: 'quotas.alert', reason: 'an account\'s alert thresholds are the owner\'s account settings' },
   { name: 'providers.probe', reason: 'it starts an agent with the owner\'s login' },

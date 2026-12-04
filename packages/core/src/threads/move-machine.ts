@@ -27,6 +27,7 @@ interface Outgoing { id: string; view: ThreadMachineMove }
 export class ThreadMachineMoves {
   readonly receiver: ThreadMoveReceiver;
   readonly #working = new Set<string>();
+  readonly #folderRecoveries = new Map<string, number>();
   #timer: ReturnType<typeof setInterval> | null = null;
   #ticking = false;
   /** Aborted when the core drains or closes: a move waiting out a quota stops there and resumes after the restart. */
@@ -81,6 +82,17 @@ export class ThreadMachineMoves {
   assertWritable(threadId: string): void {
     const reason = this.blocked(threadId);
     if (reason) throw refused(reason, { threadId });
+  }
+
+  /** Folder recovery can await Git before it updates the thread that a move would capture. */
+  async duringFolderRecovery<T>(threadId: string, recover: () => Promise<T>): Promise<T> {
+    this.#folderRecoveries.set(threadId, (this.#folderRecoveries.get(threadId) ?? 0) + 1);
+    try { return await recover(); }
+    finally {
+      const active = this.#folderRecoveries.get(threadId)!;
+      if (active === 1) this.#folderRecoveries.delete(threadId);
+      else this.#folderRecoveries.set(threadId, active - 1);
+    }
   }
 
   /**
@@ -164,6 +176,7 @@ export class ThreadMachineMoves {
       return this.#reply(threadId, this.#run(threadId, current));
     }
     this.#source(threadId);
+    if (this.#folderRecoveries.has(threadId)) throw refused('Wait for folder recovery to finish before moving this thread', { threadId });
     this.#assertNoQueue(threadId);
     const id = newId('tm_');
     const target = { coreId, machine: peer.name, projectId: requestedProject, project: '' };

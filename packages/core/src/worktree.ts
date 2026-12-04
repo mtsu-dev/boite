@@ -21,6 +21,8 @@ const SLUG_MAX = 40;
 /** How many `-2`, `-3` suffixes are tried before a generated name is refused as taken. */
 const SUFFIX_MAX = 20;
 const REMOTE_BASE_TIMEOUT_MS = 2500;
+/** A branch fetched on a person's request may carry real history: it gets longer than a default's tip. */
+const REMOTE_BRANCH_TIMEOUT_MS = 60_000;
 
 /** A bounded folder name for projects and explicitly named branches. */
 export function slugOf(title: string): string {
@@ -481,14 +483,44 @@ export class Worktrees {
     return result.stdout.trim();
   }
 
+  /** The remote new checkouts follow: `checkout.defaultRemote`, else `origin`, else the first one; null without any. */
+  async #remote(threadId: ThreadId, cwd: string): Promise<string | null> {
+    const remotes = (await this.git(threadId, cwd, ['remote'])).stdout.trim().split(/\s+/).filter(Boolean);
+    if (remotes.length === 0) return null;
+    const preferred = (await this.git(threadId, cwd, ['config', '--get', 'checkout.defaultRemote'])).stdout.trim();
+    return remotes.includes(preferred) ? preferred : remotes.includes('origin') ? 'origin' : remotes[0]!;
+  }
+
+  /**
+   * `branch` as the remote has it now, checked out at `path` in a new
+   * worktree that tracks it. Null when the remote has no such branch or
+   * cannot be reached; refused like `add` when `branch` exists here.
+   */
+  async fromRemote(threadId: ThreadId, project: Project, branch: string, path: string): Promise<PlacedWorktree | null> {
+    const remote = await this.#remote(threadId, project.path);
+    if (remote === null) return null;
+    const tracking = `refs/remotes/${remote}/${branch}`;
+    const scope = `worktree-branch:${threadId}:${newId('')}`;
+    const fetched = await this.git(scope, project.path, ['fetch', '--no-tags', '--no-recurse-submodules', '--', remote, `+refs/heads/${branch}:${tracking}`],
+      REMOTE_BRANCH_TIMEOUT_MS, undefined, undefined, { GIT_TERMINAL_PROMPT: '0' }).catch((error: unknown) => ({ code: -1, stdout: '', stderr: messageOf(error) }));
+    if (fetched.code !== 0) {
+      this.#core.log('info', `${remote} has no branch ${branch} to check out again, or did not answer: ${fetched.stderr.trim()}`, { threadId });
+      return null;
+    }
+    const tip = (await this.git(threadId, project.path, ['rev-parse', '--verify', '--quiet', `${tracking}^{commit}`])).stdout.trim();
+    if (!tip) return null;
+    const placed = await this.add(threadId, project, branch, path, undefined, tip);
+    const upstream = await this.git(threadId, project.path, ['branch', `--set-upstream-to=${remote}/${branch}`, branch]);
+    if (upstream.code !== 0) this.#core.log('warn', `${branch} was checked out again from ${remote} but does not track it: ${upstream.stderr.trim()}`, { threadId });
+    return { ...placed, namingPending: false };
+  }
+
   /** Refresh the remote's advertised default; offline, use the corresponding local branch. */
   async defaultBase(threadId: ThreadId, cwd: string): Promise<string> {
-    const remotes = (await this.git(threadId, cwd, ['remote'])).stdout.trim().split(/\s+/).filter(Boolean);
+    const remote = await this.#remote(threadId, cwd);
     let branch: string | undefined;
     let remotePrefix: string | undefined;
-    if (remotes.length > 0) {
-      const preferred = (await this.git(threadId, cwd, ['config', '--get', 'checkout.defaultRemote'])).stdout.trim();
-      const remote = remotes.includes(preferred) ? preferred : remotes.includes('origin') ? 'origin' : remotes[0]!;
+    if (remote !== null) {
       const prefix = `refs/remotes/${remote}/`;
       remotePrefix = prefix;
       const known = (await this.git(threadId, cwd, ['symbolic-ref', '-q', `${prefix}HEAD`])).stdout.trim();

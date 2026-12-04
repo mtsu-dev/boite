@@ -86,8 +86,15 @@ function threadLine(row: ProjectThreadRow): string {
     row.questions ? `questions=${row.questions}` : null,
     row.permissions ? `permissions=${row.permissions}` : null,
     row.pullRequest ? `pr=#${row.pullRequest.number}:${row.pullRequest.state}` : null,
+    row.folderGone ? `folder-gone=${JSON.stringify(row.folderGone)}` : null,
   ].filter(Boolean).join(' ');
   return `${row.machine ? `${row.machine}/` : ''}${row.id} ${statusOf(row)} ${JSON.stringify(row.title)}${facts ? ` ${facts}` : ''}`;
+}
+
+/** What a recovery left: still the missing folder, or where the thread works now. */
+function recoveredLines(gone: string | null, cwd: string | null): string[] {
+  if (gone !== null) return [`folder still gone: ${gone}`, 'Put it back and check again, or continue in a fresh worktree or another project\'s folder.'];
+  return cwd === null ? ['folder: in place'] : [`cwd: ${cwd}`];
 }
 
 function listLine(row: ProjectThreadRow): string {
@@ -209,6 +216,7 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
     questions: questions.filter(question => question.threadId === thread.id).length,
     permissions: permissions.filter(request => request.threadId === thread.id).length,
     pullRequest: thread.pullRequest ?? null, updatedAt: thread.updatedAt, lastCompletedAt: null,
+    ...(thread.folderGone ? { folderGone: thread.folderGone.path } : {}),
   });
   const ownerThread = async (id: string): Promise<ThreadSummary> => {
     const found = (await client.call('threads.list', { includeArchived: true })).find(thread => thread.id === id);
@@ -390,6 +398,21 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
           print(letter.origin === 'resident'
             ? [`message: ${letter.id}`, `status: ${letter.status}`, 'as: the agent of its project', 'Its next answer comes back to you as a notice; do not poll.']
             : [`message: ${letter.id}`, `status: ${letter.status}`, 'as: agent', 'Its answer comes back as an agent message; do not poll.'], letter);
+        }
+        return;
+      }
+      if (action === 'recover') {
+        const recovery = want(2, 'check, worktree or folder');
+        if (recovery !== 'check' && recovery !== 'worktree' && recovery !== 'folder') throw new Usage(`thread recover: ${recovery} is not check, worktree or folder`);
+        const project = recovery === 'folder' ? requiredText(rest, 3, 'thread recover <id> folder needs the project to work in') : undefined;
+        if (recovery !== 'folder' && rest.length > 3) throw new Usage(`thread recover ${recovery} takes no project`);
+        if (owner) {
+          const projects = await client.call('projects.list', {});
+          const thread = await client.call('threads.recoverFolder', { threadId: target, action: recovery, ...(project === undefined ? {} : { projectId: projectOf(projects, project).id }) });
+          print([`thread: ${thread.id}`, ...recoveredLines(thread.folderGone?.path ?? null, thread.cwd)], thread);
+        } else {
+          const result = await client.call('resident.act', { threadId, target, action: 'recover', recovery, ...(project === undefined ? {} : { project }), ...remote });
+          print([threadLine(result.thread), ...recoveredLines(result.thread.folderGone ?? null, null)], result);
         }
         return;
       }

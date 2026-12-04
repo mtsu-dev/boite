@@ -8,11 +8,13 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { LIMIT_SWITCH_NO_QUOTA } from '@boite/contracts';
+  import { folderTrouble } from '../lib/folder-recovery.svelte';
 
   let { store }: { store: Store } = $props();
   let pending = $state(false);
   let held = $derived(store.scheduler?.queued.find(entry => entry.threadId === store.openThread?.id && entry.queueHold));
-  let interrupted = $derived(store.openThread?.retry ? null : store.openThread?.recovery ?? null);
+  // A thread without its folder says so on its own card, with the ways out: one card only.
+  let interrupted = $derived(store.openThread?.retry || folderTrouble(store.openThread, store.openProject) ? null : store.openThread?.recovery ?? null);
   // The core's fixed reason in the user's language; any other detail is the agent's or the provider's own words.
   let detail = $derived(interrupted?.detail === LIMIT_SWITCH_NO_QUOTA ? strings.thread.resumeNoQuota : interrupted?.detail);
   let execution = $derived(store.openThread?.turns.find(turn => turn.id === held?.turnId)?.execution);

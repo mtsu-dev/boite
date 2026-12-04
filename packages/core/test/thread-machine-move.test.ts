@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { deviceAdmitInput } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { DRAFT_CLEANUP_TIMEOUT_MS, DraftReservationLedger, type DraftOwnership } from '../src/threads/draft-reservation-ledger.ts';
+import { recordFolderGone } from '../src/threads/folder-gone-state.ts';
 import { patchState } from '../src/threads/move-workspace-state.ts';
 import { WAKE_TIMING } from '../src/threads/scheduled-wakes.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -763,6 +764,7 @@ test('a moved source is archived, pinned, deleted and its project removed like a
   // The destination may already be live: nothing here may let a second copy run.
   expect(await thrown(owner.call('threads.archive', { threadId: thread.id }))).toThrow(/moving/);
   expect(await thrown(owner.call('threads.pin', { threadId: thread.id }))).toThrow(/moving/);
+  expect(await thrown(owner.call('threads.recoverFolder', { threadId: thread.id, action: 'check' }))).toThrow(/moving/);
   expect(await thrown(owner.call('threads.remove', { threadId: thread.id }))).toThrow(/moving/);
   expect(await thrown(owner.call('projects.remove', { projectId: project.id }))).toThrow(/moving/);
   expect(await owner.call('threads.get', { threadId: thread.id })).toMatchObject({ archived: false, machineMove: { status: 'confirming' } });
@@ -774,6 +776,7 @@ test('a moved source is archived, pinned, deleted and its project removed like a
   expect(await owner.call('threads.archive', { threadId: thread.id })).toMatchObject({ archived: true, machineMove: link });
   expect(await owner.call('threads.archive', { threadId: thread.id, archived: false })).toMatchObject({ archived: false, machineMove: link });
   expect(await thrown(owner.call('turns.start', { threadId: thread.id, prompt: 'Restored, still read-only' }))).toThrow(/moved/);
+  expect(await thrown(owner.call('threads.recoverFolder', { threadId: thread.id, action: 'check' }))).toThrow(/moved/);
   await owner.call('threads.remove', { threadId: thread.id });
   expect(await owner.call('threads.restore', { threadId: thread.id })).toMatchObject({ machineMove: link });
   expect(await thrown(owner.call('turns.start', { threadId: thread.id, prompt: 'Undone, still read-only' }))).toThrow(/moved/);
@@ -786,6 +789,41 @@ test('a moved source is archived, pinned, deleted and its project removed like a
   await owner.call('threads.remove', { threadId: thread.id });
   source.core.journal.purgeDeletedThreads(Date.now() + 1);
   expect(source.core.threads.machineMoves.state(thread.id)).toBeNull();
+});
+
+test('a machine move is refused during folder recovery and can be retried after it', async () => {
+  const { source, owner, here, thread, move } = await repositories();
+  git(here, 'worktree', 'remove', thread.cwd);
+  recordFolderGone(source.core.journal, thread, true, null);
+  const entered = Promise.withResolvers<void>();
+  const reattach = Promise.withResolvers<void>();
+  const reattached = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const recover = source.core.worktrees.recover.bind(source.core.worktrees);
+  source.core.worktrees.recover = async (...args) => {
+    entered.resolve();
+    await reattach.promise;
+    const restored = await recover(...args);
+    reattached.resolve();
+    await release.promise;
+    return restored;
+  };
+  const checking = owner.call('threads.recoverFolder', { threadId: thread.id, action: 'check' });
+  const endedEarly = checking.then(() => { throw new Error('Recovery ended before the test released it'); });
+  try {
+    await Promise.race([entered.promise, endedEarly]);
+    expect(await thrown(owner.call('threads.moveToMachine', move))).toThrow(/folder recovery/);
+    expect(existsSync(thread.cwd)).toBe(false);
+    reattach.resolve();
+    await Promise.race([reattached.promise, endedEarly]);
+    expect(await thrown(owner.call('threads.moveToMachine', move))).toThrow(/folder recovery/);
+    expect(await owner.call('threads.get', { threadId: thread.id })).toMatchObject({ machineMove: null, folderGone: { path: thread.cwd } });
+  } finally {
+    reattach.resolve();
+    release.resolve();
+  }
+  expect(await checking).toMatchObject({ folderGone: null });
+  expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'moved' } });
 });
 
 test('archiving a thread cancels a waiting move before stopping the turn', async () => {

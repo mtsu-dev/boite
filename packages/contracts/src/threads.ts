@@ -8,6 +8,7 @@ import type { AgentShape } from './imports';
 import type { JournalInspection, JournalInspectionCursor } from './journal-inspection';
 import type { Attachment, Message, MoveNotice, PendingMove } from './messages';
 import type { ThreadRewind } from './rewind';
+import type { ThreadFolderGone } from './thread-folder';
 import type { ThreadMessageMatch } from './message-search';
 import type { OwnerThreadRequest } from './owner-thread';
 import type { PermissionRequest } from './permissions';
@@ -156,6 +157,8 @@ export interface ThreadSummary {
   createdBy?: PluginActor;
   /** Set once the core removed this thread's worktree, kept after a restore while `cwd` still names it. */
   worktreeRemoved?: ThreadWorktreeRemoval | null;
+  /** Set while the thread's folder is gone and waits for a `threads.recoverFolder` action. Absent on older cores. */
+  folderGone?: ThreadFolderGone | null;
   /** Core-owned delegation relationship. Absent on ordinary conversations. */
   parentThreadId?: ThreadId | null;
   /** True below an incognito conversation, here or on another machine: stored like any thread, left out of what others see (the rich presence). Absent from an older core, which others cannot trust. */

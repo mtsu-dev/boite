@@ -20,6 +20,7 @@
   import WorkspaceCard from './WorkspaceCard.svelte';
   import QuietCard from './QuietCard.svelte';
   import AgentsAloneCard from './AgentsAloneCard.svelte';
+  import PresenceCard from './presence/PresenceCard.svelte';
   import { untrack } from 'svelte';
   import { readTerminalGpu, setTerminalGpu } from '../lib/terminal-cursor';
 
@@ -85,6 +86,8 @@
     </div>
   </SettingsSection>
 
+  <!-- The Discord rich presence: the machine's switch, since the chat apps listen on the computer that runs it. -->
+  {#if store.owner}<PresenceCard {store} />{/if}
   <TelemetrySettings {store} />
   <PolicySettings {store} />
 </div>

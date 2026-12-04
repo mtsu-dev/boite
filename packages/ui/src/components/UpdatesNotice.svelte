@@ -2,14 +2,14 @@
   import { tick, untrack, type Snippet } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { slide } from 'svelte/transition';
-  import { ArrowRight, Check, CircleArrowDown, X } from '@lucide/svelte';
+  import { ArrowRight, Check, CircleArrowDown, PartyPopper, X } from '@lucide/svelte';
   import MachineIcon from './MachineIcon.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
   import { androidApp, appMark, appUpdater } from '../lib/app-update.svelte';
   import { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
   import { tourRequested, tourSeen } from '../lib/onboarding.svelte';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import { APP_MACHINE, BOITE_PARTS, DONE_LINGER_MS, reconcileRows, updateEverything, type PlannedPart, type UpdateRow } from '../lib/update-everything.svelte';
   import { workspace } from '../lib/workspace.svelte';
 
@@ -22,6 +22,9 @@
    * starts every update of every machine at once. Each row that lands shows
    * its check and goes, and the card ends on "Everything is up to date" or on
    * Restart once the app's release is downloaded: nothing restarts by itself.
+   * An app moved from Nightly to Release says so at the top of the card, which
+   * opens for it once too; closing the card or starting an update from it
+   * marks the notice seen.
    */
   /** The rail's name card, drawn beside the button in place of the native tooltip, as every rail button's. */
   let { name }: { name?: Snippet<[string, string | null]> } = $props();
@@ -68,8 +71,14 @@
   let finished = $derived(following && !updateEverything.running && remaining.every((row) => row.part.id === 'app' && row.part.state === 'ready'));
   let allDone = $derived(finished && remaining.length === 0);
   let failed = $derived(startable.some((part) => part.state === 'failed'));
-  let shown = $derived(rows.length > 0 || finished);
-  let label = $derived(underWay ? strings.updateAll.busy : strings.updateAll.trigger);
+  /** The move to Release, until the owner has seen its notice. */
+  let moved = $derived(appUpdater.movedNotice);
+  /** The release found cannot read this data yet: the move ends with the next one. */
+  let movedBlocked = $derived(appUpdater.snapshot.phase === 'blocked' && appUpdater.snapshot.channel === 'stable');
+  /** Updates to list, beside or without the notice. */
+  let listed = $derived(rows.length > 0 || finished);
+  let shown = $derived(listed || moved !== null);
+  let label = $derived(underWay ? strings.updateAll.busy : !listed && moved ? strings.appUpdate.movedTitle : strings.updateAll.trigger);
   let subtitle = $derived(allDone ? strings.updateAll.allDone : finished ? strings.updateAll.finish
     : underWay ? strings.updateAll.busy : strings.updateAll.summary(startable.length));
   let allLabel = $derived(updateEverything.running || !others ? strings.updateAll.busy
@@ -102,6 +111,13 @@
     if (!card.open) card.show();
   });
 
+  // The move to Release opens the card once in this window, as a release does.
+  $effect(() => {
+    const notice = moved;
+    if (!notice || narrow.current || tourRequested() || !tourSeen() || !updateEverything.announce([`moved-to-release:${notice.at}`])) return;
+    if (!card.open) untrack(() => card.show());
+  });
+
   // Nothing left and nothing to say: the card goes with the last row.
   $effect(() => { if (!shown && card.open) card.hide(); });
 
@@ -110,6 +126,14 @@
     if (!allDone) return;
     const timer = setTimeout(() => { following = false; card.hide(); }, ALL_DONE_MS);
     return () => clearTimeout(timer);
+  });
+
+  // Closing the card that showed the move, by any means, dismisses the notice.
+  let movedOpen = false;
+  $effect(() => {
+    if (moved === null) movedOpen = false;
+    else if (card.open) movedOpen = true;
+    else if (movedOpen) untrack(() => { movedOpen = false; void appUpdater.markMovedSeen(); });
   });
 
   // A press anywhere else puts it away, without putting the release off.
@@ -141,13 +165,26 @@
 
   function later() {
     updateEverything.later();
+    void appUpdater.markMovedSeen();
     following = false;
     close();
   }
 
   function start(appOnly: boolean) {
+    void appUpdater.markMovedSeen();
     following = true;
     void updateEverything.run({ appOnly });
+  }
+
+  function restart() {
+    void appUpdater.markMovedSeen();
+    updateEverything.restart();
+  }
+
+  /** Got it: the notice goes; the card stays while it lists updates. */
+  function seen() {
+    void appUpdater.markMovedSeen();
+    if (!listed) close();
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -174,85 +211,100 @@
 </script>
 
 {#if shown}
-  <button type="button" class="ghost icon update-trigger" class:busy={underWay} class:lit={fresh.length > 0 || finished} bind:this={trigger}
+  <button type="button" class="ghost icon update-trigger" class:busy={underWay} class:lit={fresh.length > 0 || finished || moved !== null} bind:this={trigger}
     title={name ? undefined : label} aria-label={label} aria-haspopup="dialog" aria-expanded={card.open} onclick={() => void toggle()} data-testid="nav-updates">
     <CircleArrowDown size={16} strokeWidth={1.75} />
-    {#if fresh.length > 0 || underWay || appReady}<span class="dot" data-testid="nav-updates-dot"></span>{/if}
+    {#if fresh.length > 0 || underWay || appReady || moved}<span class="dot" data-testid="nav-updates-dot"></span>{/if}
   </button>
-  {@render name?.(label, underWay ? null : subtitle)}
+  {@render name?.(label, underWay || !listed ? null : subtitle)}
 {/if}
 
 {#if card.shown && shown}
   <div class="updates-card" class:closing={card.closing} bind:this={content} role="dialog" tabindex="-1" aria-label={strings.updateAll.heading}
     {onkeydown} data-testid="updates-card" use:card.attach onanimationend={card.end}
     use:floating={{ anchor: () => trigger?.closest<HTMLElement>('.slot') ?? trigger ?? null, side: 'right', sideAnchor: () => trigger?.closest<HTMLElement>('.rail') ?? null, align: 'end', dismiss: close }}>
-    <header>
-      <span class="glyph" class:busy={underWay} class:done={allDone} aria-hidden="true">
-        {#if allDone}<Check size={18} strokeWidth={2} />{:else}<CircleArrowDown size={18} strokeWidth={1.75} />{/if}
-      </span>
-      <div class="title">
-        <h2>{strings.updateAll.heading}</h2>
-        <p role="status" aria-live="polite" data-testid="updates-status">{subtitle}</p>
-      </div>
-      <!-- Closing here puts these releases off until a newer one; a press elsewhere only hides the card. -->
-      <button type="button" class="ghost icon small close" title={strings.updateAll.later} aria-label={strings.updateAll.later} onclick={later} data-testid="updates-later"><X size={14} /></button>
-    </header>
-    {#if groups.length > 0}
-      <div class="hosts" transition:slide={{ duration: fold() }}>
-        {#each groups as group (group.id)}
-          <section class="host" data-testid="updates-machine" transition:slide={{ duration: fold() }}>
-            {#if groups.length > 1 || !group.local}
-              {@const owner = machineOf(group.id)}
-              <h3><MachineIcon os={owner?.store.core?.os} icon={owner?.icon} size={12} /><span>{group.label}</span></h3>
-            {/if}
-            <ul>
-              {#each group.rows as row (row.key)}
-                {@const part = row.part}
-                {@const status = stateText(row)}
-                <li class="part {row.doneAt === null ? part.state : 'done'}" data-testid="updates-part" data-part={part.id} data-done={row.doneAt !== null || undefined}
-                  title={part.message ?? undefined} transition:slide={{ duration: fold() }}>
-                  <span class="mark" aria-hidden="true">
-                    {#if BOITE_PARTS.includes(part.id)}<img src={mark} alt="" width="16" height="16" />{:else}<ProviderLogo providerId={part.id} size={16} />{/if}
-                  </span>
-                  <span class="name">{part.name}</span>
-                  <span class="versions">
-                    {#if row.doneAt !== null}<Check size={13} strokeWidth={2.25} class="tick" />
-                    {:else if fromShown(part)}<span class="from">{part.from}</span><ArrowRight size={11} strokeWidth={2} />{/if}<span class="to">{part.version}</span>
-                  </span>
-                  {#if status}<span class="state" role="status">{status}</span>{/if}
-                  {#if part.state === 'downloading' && row.doneAt === null}
-                    <span class="track" class:indeterminate={part.percent === null}><span style:width={part.percent === null ? '40%' : `${part.percent}%`}></span></span>
-                  {/if}
-                </li>
-              {/each}
-            </ul>
-          </section>
-        {/each}
-      </div>
+    {#if moved}
+      <section class="moved" aria-labelledby="updates-moved-title" data-testid="updates-moved">
+        <span class="glyph moved-glyph" aria-hidden="true"><PartyPopper size={18} strokeWidth={1.75} /></span>
+        <div class="title">
+          <h2 id="updates-moved-title">{strings.appUpdate.movedTitle}</h2>
+          <p>{strings.appUpdate.movedBody}</p>
+          {#if movedBlocked}
+            <p class="moved-blocked" data-testid="updates-moved-blocked">{fill(strings.appUpdate.blocked, { version: appUpdater.snapshot.version ?? '' })} {strings.appUpdate.movedBlocked}</p>
+          {/if}
+          <button type="button" class="small" onclick={seen} data-testid="updates-moved-seen"><span class="ui-label">{strings.appUpdate.movedSeen}</span></button>
+        </div>
+      </section>
     {/if}
-    <!-- Android restarts nothing: its own installer asks once the browser has the APK. -->
-    {#if appRow && !finished && !underWay && !androidApp()}<p class="note">{strings.updateAll.restarts}</p>{/if}
-    {#if !allDone}
-      <footer>
-        {#if appReady}
-          <!-- Downloaded and verified: the user restarts, once this computer's agents are done. -->
-          <button type="button" class={others ? 'small' : 'primary small'} disabled={localBusy} aria-busy={localBusy}
-            onclick={() => updateEverything.restart()} data-testid="updates-restart">
-            <span class="ui-label">{strings.updateAll.restart}</span>
-          </button>
-        {:else if appRow?.part.startable}
-          <button type="button" class={others ? 'small' : 'primary small'} disabled={updateEverything.running}
-            aria-busy={updateEverything.running} onclick={() => start(true)} data-testid="updates-app">
-            <span class="ui-label">{updateEverything.running && !others ? strings.updateAll.busy : strings.updateAll.app}</span>
-          </button>
-        {/if}
-        {#if others || (!appRow && underWay)}
-          <button type="button" class="primary small" disabled={!others || updateEverything.running}
-            aria-busy={updateEverything.running} onclick={() => start(false)} data-testid="updates-run">
-            <span class="ui-label">{allLabel}</span>
-          </button>
-        {/if}
-      </footer>
+    {#if listed}
+      <header>
+        <span class="glyph" class:busy={underWay} class:done={allDone} aria-hidden="true">
+          {#if allDone}<Check size={18} strokeWidth={2} />{:else}<CircleArrowDown size={18} strokeWidth={1.75} />{/if}
+        </span>
+        <div class="title">
+          <h2>{strings.updateAll.heading}</h2>
+          <p role="status" aria-live="polite" data-testid="updates-status">{subtitle}</p>
+        </div>
+        <!-- Closing here puts these releases off until a newer one; a press elsewhere only hides the card. -->
+        <button type="button" class="ghost icon small close" title={strings.updateAll.later} aria-label={strings.updateAll.later} onclick={later} data-testid="updates-later"><X size={14} /></button>
+      </header>
+      {#if groups.length > 0}
+        <div class="hosts" transition:slide={{ duration: fold() }}>
+          {#each groups as group (group.id)}
+            <section class="host" data-testid="updates-machine" transition:slide={{ duration: fold() }}>
+              {#if groups.length > 1 || !group.local}
+                {@const owner = machineOf(group.id)}
+                <h3><MachineIcon os={owner?.store.core?.os} icon={owner?.icon} size={12} /><span>{group.label}</span></h3>
+              {/if}
+              <ul>
+                {#each group.rows as row (row.key)}
+                  {@const part = row.part}
+                  {@const status = stateText(row)}
+                  <li class="part {row.doneAt === null ? part.state : 'done'}" data-testid="updates-part" data-part={part.id} data-done={row.doneAt !== null || undefined}
+                    title={part.message ?? undefined} transition:slide={{ duration: fold() }}>
+                    <span class="mark" aria-hidden="true">
+                      {#if BOITE_PARTS.includes(part.id)}<img src={mark} alt="" width="16" height="16" />{:else}<ProviderLogo providerId={part.id} size={16} />{/if}
+                    </span>
+                    <span class="name">{part.name}</span>
+                    <span class="versions">
+                      {#if row.doneAt !== null}<Check size={13} strokeWidth={2.25} class="tick" />
+                      {:else if fromShown(part)}<span class="from">{part.from}</span><ArrowRight size={11} strokeWidth={2} />{/if}<span class="to">{part.version}</span>
+                    </span>
+                    {#if status}<span class="state" role="status">{status}</span>{/if}
+                    {#if part.state === 'downloading' && row.doneAt === null}
+                      <span class="track" class:indeterminate={part.percent === null}><span style:width={part.percent === null ? '40%' : `${part.percent}%`}></span></span>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            </section>
+          {/each}
+        </div>
+      {/if}
+      <!-- Android restarts nothing: its own installer asks once the browser has the APK. -->
+      {#if appRow && !finished && !underWay && !androidApp()}<p class="note">{strings.updateAll.restarts}</p>{/if}
+      {#if !allDone}
+        <footer>
+          {#if appReady}
+            <!-- Downloaded and verified: the user restarts, once this computer's agents are done. -->
+            <button type="button" class={others ? 'small' : 'primary small'} disabled={localBusy} aria-busy={localBusy}
+              onclick={restart} data-testid="updates-restart">
+              <span class="ui-label">{strings.updateAll.restart}</span>
+            </button>
+          {:else if appRow?.part.startable}
+            <button type="button" class={others ? 'small' : 'primary small'} disabled={updateEverything.running}
+              aria-busy={updateEverything.running} onclick={() => start(true)} data-testid="updates-app">
+              <span class="ui-label">{updateEverything.running && !others ? strings.updateAll.busy : strings.updateAll.app}</span>
+            </button>
+          {/if}
+          {#if others || (!appRow && underWay)}
+            <button type="button" class="primary small" disabled={!others || updateEverything.running}
+              aria-busy={updateEverything.running} onclick={() => start(false)} data-testid="updates-run">
+              <span class="ui-label">{allLabel}</span>
+            </button>
+          {/if}
+        </footer>
+      {/if}
     {/if}
   </div>
 {/if}
@@ -297,6 +349,13 @@
   .track { grid-column: 2 / -1; height: 3px; overflow: hidden; border-radius: var(--radius-sm); background: var(--color-surface-3); }
   .track span { display: block; height: 100%; border-radius: inherit; background: var(--color-accent); transition: width var(--dur-2) var(--ease-out-quint); }
   .track.indeterminate span { opacity: 0.5; animation: loading-slide 1.2s ease-in-out infinite var(--loops); }
+
+  .moved { display: flex; align-items: flex-start; gap: 10px; padding: 14px 14px 12px; }
+  .moved + header { border-top: 1px solid var(--color-border); }
+  .moved-glyph { color: var(--color-success); background: color-mix(in oklch, var(--color-success) 16%, transparent); }
+  .moved p { margin: 4px 0 0; font-size: var(--text-xs); line-height: 1.45; color: var(--color-muted-foreground); }
+  .moved .moved-blocked { color: var(--color-foreground); }
+  .moved button { margin-top: 10px; }
 
   .note { margin: 4px 14px 0; font-size: var(--text-xs); line-height: 1.45; color: var(--color-subtle); }
   footer { display: flex; justify-content: flex-end; gap: 6px; padding: 10px 10px 10px; }

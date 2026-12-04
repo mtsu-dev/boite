@@ -463,7 +463,7 @@ http on loopback or a Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48),
 since the first frame carries the token.
 
 The commands that drive other threads (`threads`, `thread show|send|stop|
-archive|unarchive|remove|rename|deleted|restore`, `thread move <project> <id>`, `questions`,
+archive|unarchive|remove|rename|deleted|restore|recover`, `thread move <project> <id>`, `questions`,
 `answer`, `permissions`, `allow`, `deny`, `projects archive|unarchive|remove`)
 and `thread new` need no `--thread` from a terminal. There they use the owner
 methods. `thread send` adds the owner's prompt to the conversation's outbox,
@@ -541,6 +541,8 @@ boite thread deleted             list conversations the owner can restore
 boite thread restore <id>       restore a conversation from that list
 boite thread rename <id> <title>
 boite thread move <project> <id> move another thread
+boite thread recover <id> check|worktree|folder <project>
+                                 a thread whose folder is gone: look again, a fresh worktree, or a project's folder
 boite questions [<id>]           pending questions
 boite answer <id> <question-id> <option|text ...> [--text <note>] [--skip]
 boite permissions [<id>]         pending tool permissions
@@ -585,6 +587,11 @@ boite contacts [view]|forward|connect|start|share|ask-owner|refuse|cut|deliver|b
 boite mochi memory [--domain <name>]
 boite mochi remember [--domain <name> [--about <text>]] [--section <title>] [--replace <start>] <fact>
 boite mochi recall [--limit <n>] <words>
+boite mochi open [--waiting]
+boite mochi open add <text> [--waits user|other] [--blocked <what>] [--see <pointer>]
+boite mochi open update <id> [text] [--waits user|other|none] [--blocked <what>|none] [--see <pointer>|none]
+boite mochi open close <id> [how]
+boite mochi tidy [undo [<id>] [--force]]
 boite mochi routines
 boite mochi triggers
 boite mochi schedule <json>
@@ -722,6 +729,13 @@ line and the thread open. A sub-thread, a mochi's thread and an archived one are
 refused; a core restart drops a waiting request. Boite asks for it once a
 thread's pull requests are merged or closed
 ([merged pull requests](development.md#merged-pull-requests)).
+
+`thread recover` takes a thread whose line shows `folder-gone=<path>` out of
+waiting with the same actions as its card
+([a thread whose folder is gone](development.md#a-thread-whose-folder-is-gone)):
+`check` prints `folder still gone: <path>` while it is missing, and the other
+two print the new `cwd`. A mochi's `folder` names one of its own projects; the
+thread's timeline says which mochi moved it.
 
 `thread move` accepts a project ID, unique name or absolute registered folder.
 Ambiguous names are refused with matching IDs. It moves only the authenticated
@@ -1055,7 +1069,8 @@ thread. The MCP tool takes it as `boite_settings_request` with `page:
 `settings mochi [key]` reads a mochi's settings a card may change: `name`,
 `domain` (its role), `instructions`, `avatar`, `status` (`active`, `paused`,
 `archived`), `projects` (those entrusted to it), `model`, `effort`,
-`autoMemory` (the memory pass), `eventWakes` (automatic project and desk wakes),
+`autoMemory` (the memory pass), `nightlyTidy` (the nightly tidy, on by default),
+`eventWakes` (automatic project and desk wakes),
 `addProjects` (the mochi may add a folder of its machine as a project, off by
 default), `subagents`, `dailyBudget` (dollars a day,
 or `null` for none), and when it writes to the user: `notify`, `watch` and
@@ -1155,7 +1170,14 @@ list of notebooks ([Notebooks](mochis.md#notebooks)). `mochi recall <words>`
 prints dated excerpts holding every word from its notebooks, older notes,
 earlier conversations and the final answers of its desk threads, 20 unless
 `--limit <n>`, and says that finding nothing proves nothing
-([Recall](mochis.md#recall)). `mochi
+([Recall](mochis.md#recall)). `mochi open` prints its open list, one line per
+item, or with `--waiting` what waits for the user; `mochi open add|update|close`
+changes one item, a closed one moving to `memories-archive.md`, and a full list
+refuses with what to close or merge ([Open list](mochis.md#open-list)). `mochi
+tidy` prints the notes of its last nightly tidies, with the tokens each used,
+and `mochi tidy undo [<id>]`
+puts back the files of one, refused when one changed since unless `--force`
+([Nightly tidy](mochis.md#nightly-tidy)). `mochi
 routines` lists its routines, `mochi schedule <json>` saves one (`name`,
 `prompt`, `schedule`, with `id` to edit one, keeping what the edit leaves out, `enabled`, `check` and `apart`), `mochi unschedule
 <routine-id>` removes one. `mochi checkpoints` lists the last checkpoint each routine run apart left, `mochi checkpoints <routine>` (its id or name) the last five of one with their text (`agents.checkpoints`). `mochi watch|unwatch <thread-id>` puts a thread of

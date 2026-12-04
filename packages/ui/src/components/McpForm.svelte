@@ -1,10 +1,11 @@
 <script lang="ts">
   import { ExternalLink, Plus, TriangleAlert, X } from '@lucide/svelte';
   import { untrack } from 'svelte';
-  import { MCP_PRESETS, mcpEnvKey, mcpHttpOriginChanged, type McpPreset, type McpPresetField, type McpScope, type McpServer, type McpServerInput, type McpTransport, type Os, type Project } from '@boite/contracts';
+  import { MCP_PRESETS, mcpEnvKey, mcpHttpOriginChanged, type McpOAuthConfig, type McpPreset, type McpPresetField, type McpScope, type McpServer, type McpServerInput, type McpTransport, type Os, type Project } from '@boite/contracts';
   import { errorText } from '../lib/errors';
   import { projectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
+  import McpOAuthOption from './McpOAuthOption.svelte';
   import Notice from './Notice.svelte';
   import SettingsSection from './SettingsSection.svelte';
   import SettingSwitch from './SettingSwitch.svelte';
@@ -38,6 +39,7 @@
   let scope = $state<McpScope>(start.server?.scope ?? 'global');
   let selection = $state(start.server?.projectIds.slice() ?? []);
   let customized = $state(start.preset === undefined);
+  let oauth = $state<McpOAuthConfig | undefined>(start.server ? start.server.oauth : start.preset?.oauth);
   let pending = $state(false);
   let error = $state('');
   let env = $state(entries('env'));
@@ -143,7 +145,9 @@
     error = '';
     try {
       const vars = values(transport === 'stdio' ? env : [], server?.secretEnvKeys ?? [], key => mcpEnvKey(key, os));
-      const httpRows = transport === 'http' ? headers : [];
+      // A server that signs in gets its token from Boite: a saved Authorization header is dropped.
+      const signsIn = transport === 'http' && oauth !== undefined;
+      const httpRows = transport === 'http' ? headers.filter(entry => !signsIn || entry.key.trim().toLowerCase() !== 'authorization') : [];
       const auth = values(originChanged ? httpRows.filter(entry => !entry.savedKey || entry.value !== '' || !entry.secret) : httpRows,
         originChanged ? [] : server?.secretHeaderKeys ?? [], key => key.toLowerCase());
       const nextArgs = customized
@@ -152,7 +156,7 @@
       await onsave({
         ...(server ? { id: server.id } : { enabled: true }), name, transport, scope,
         projectIds: scope === 'global' ? [] : [...selection],
-        ...(transport === 'stdio' ? { command, args: nextArgs } : { url }),
+        ...(transport === 'stdio' ? { command, args: nextArgs } : { url, ...(oauth ? { oauth } : {}) }),
         env: vars.shown, secretEnv: vars.secret, headers: auth.shown, secretHeaders: auth.secret,
       });
     } catch (cause) { error = errorText(cause); }
@@ -217,6 +221,7 @@
         <button type="button" class="ghost" onclick={addEntry}><Plus size={15} />{transport === 'stdio' ? t.addVariable : t.addHeader}</button>
       </fieldset>
     {/if}
+    {#if transport === 'http'}<McpOAuthOption bind:oauth locked={!!preset && !customized} />{/if}
 
     <fieldset>
       <legend>{t.scope}</legend>

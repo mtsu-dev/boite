@@ -19,6 +19,7 @@ import { PRESENCE_SCENARIOS } from './presence.ts';
 import { MESSAGE_SEARCH_SCENARIOS } from './message-search.ts';
 import { NOTEBOOK_SCENARIOS } from './notebooks.ts';
 import { TRANSCRIPT_SCENARIOS } from './transcripts.ts';
+import { MOCHI_MEMORY_SCENARIOS } from './mochi-memory.ts';
 import {
   GROUP_INVITE_PREFIX,
   PROJECT_NAME_MAX,
@@ -299,6 +300,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...MESSAGE_SEARCH_SCENARIOS,
   ...NOTEBOOK_SCENARIOS,
   ...TRANSCRIPT_SCENARIOS,
+  ...MOCHI_MEMORY_SCENARIOS,
   'worktree recovery paths are visible to the owner only': async env => {
     same(await env.call('worktrees.recoveries', {}), [], 'the empty recovery inventory');
     const { id } = await thread(env, await echo(env), 'Worktree recovery access');
@@ -847,6 +849,29 @@ export const SCENARIOS: Record<string, Scenario> = {
       await env.call('projects.remove', { projectId: setup.projectId });
       check(!(await env.call('projects.list', {})).some((entry) => entry.id === setup.projectId), 'the project is still listed');
     } finally { updates.stop(); }
+  },
+  'a thread whose folder is gone is refused as cwd-gone, waits with folderGone and threads.recoverFolder puts it in another folder': async (env) => {
+    const setup = await echo(env);
+    const created = await thread(env, setup);
+    const elsewhere = await env.call('projects.add', { path: await env.newFolder(), name: 'contract elsewhere' });
+    same((await env.call('threads.recoverFolder', { threadId: created.id, action: 'check' })).folderGone ?? null, null, 'a folder that is there');
+    await refusedWith(env.call('threads.recoverFolder', { threadId: created.id, action: 'nope' as never }), RpcErrorCode.Refused, ['field']);
+    const present = await refusedWith(env.call('threads.recoverFolder', { threadId: created.id, action: 'worktree' }), RpcErrorCode.Refused, ['field']);
+    same(present.field, 'threadId', 'recovering a folder that is there');
+
+    await env.removeFolder(setup.projectPath);
+    const gone = await refusedWith(env.call('turns.start', { threadId: created.id, prompt: 'hello' }), RpcErrorCode.Refused, ['cwd', 'reason', 'expected']);
+    same([gone.reason, gone.cwd], ['cwd-gone', created.cwd], 'the missing folder refusal');
+    same((await summary(env, created.id)).folderGone?.path, created.cwd, 'the waiting row');
+    same((await env.call('threads.recoverFolder', { threadId: created.id, action: 'check' })).folderGone?.path, created.cwd, 'checking a folder still gone');
+    const noProject = await refusedWith(env.call('threads.recoverFolder', { threadId: created.id, action: 'folder' }), RpcErrorCode.Refused, ['field']);
+    same(noProject.field, 'projectId', 'another folder named no project');
+    const noRepository = await refusedWith(env.call('threads.recoverFolder', { threadId: created.id, action: 'worktree' }), RpcErrorCode.Refused, ['field']);
+    same(noRepository.field, 'projectId', 'a worktree of a project whose folder is gone');
+
+    const moved = await env.call('threads.recoverFolder', { threadId: created.id, action: 'folder', projectId: elsewhere.id });
+    same([moved.projectId, moved.cwd, moved.folderGone ?? null], [elsewhere.id, elsewhere.path, null], 'the recovered row');
+    same((await summary(env, created.id)).folderGone ?? null, null, 'the listed row once recovered');
   },
   'projects.add answers the same project for the same folder': async (env) => {
     const added = record(env, ['project.added']);

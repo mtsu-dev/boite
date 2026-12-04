@@ -32,10 +32,13 @@ export class FakeNotebooks {
   readonly #folder: (agentId: string) => string;
   readonly #refuse: (message: string) => never;
   readonly #ownerOf: (threadId: string) => string | null;
-  constructor(folder: (agentId: string) => string, refuse: (message: string) => never, ownerOf: (threadId: string) => string | null) {
+  /** The lines of the mochi's archive: its closed open items (fake-client/open-items.ts). */
+  readonly #archive: (agentId: string) => readonly string[];
+  constructor(folder: (agentId: string) => string, refuse: (message: string) => never, ownerOf: (threadId: string) => string | null, archive: (agentId: string) => readonly string[] = () => []) {
     this.#folder = folder;
     this.#refuse = refuse;
     this.#ownerOf = ownerOf;
+    this.#archive = archive;
   }
 
   /** FakeAgents' handlers for these methods, each for the mochi the call names. */
@@ -110,12 +113,16 @@ export class FakeNotebooks {
     const terms = messageSearchTerms(params.query);
     if (!terms.length) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'query: expected at least one word of letters or digits' });
     const limit = Math.min(Math.max(1, params.limit ?? AGENT_RECALL_DEFAULT), AGENT_RECALL_MAX);
-    const hits: AgentRecallHit[] = [...this.#book(agentId)].flatMap(([name, page]) => page.text.split('\n').flatMap(line => {
+    const hitsOf = (lines: readonly string[], source: 'notebook' | 'archive', where: string): AgentRecallHit[] => lines.flatMap(line => {
       const grade = line.trim() ? gradeMessage(line, terms) : null;
       const day = /\b(\d{4}-\d{2}-\d{2})\b/.exec(line)?.[1];
       const at = day ? Date.parse(`${day}T00:00:00Z`) : NaN;
-      return grade ? [{ source: 'notebook' as const, where: name, at: Number.isNaN(at) ? null : at, ...grade }] : [];
-    })).sort((a, b) => b.score - a.score || (b.at ?? 0) - (a.at ?? 0));
+      return grade ? [{ source, where, at: Number.isNaN(at) ? null : at, ...grade }] : [];
+    });
+    const hits: AgentRecallHit[] = [
+      ...[...this.#book(agentId)].flatMap(([name, page]) => hitsOf(page.text.split('\n'), 'notebook', name)),
+      ...hitsOf(this.#archive(agentId), 'archive', 'memories-archive.md'),
+    ].sort((a, b) => b.score - a.score || (b.at ?? 0) - (a.at ?? 0));
     return { query: params.query.trim(), hits: hits.slice(0, limit), more: Math.max(0, hits.length - limit) };
   }
 }

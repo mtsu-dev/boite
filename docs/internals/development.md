@@ -102,6 +102,7 @@ client. Development fixtures spend no provider tokens:
 | `?fake=1&council=1` | A thread with a running and a finished council and an older debate, with their cards and salon ([council](council.md)) |
 | `?fake=1&asks=1&open=recent` | The opened thread asked the Contacts mochi four times: one request with the mochi, one sent to Chris, one answered, one refused ([contacts](contacts.md#in-the-conversation)) |
 | `?fake=1&machines=1&spare=1` | A second machine, Builder, in the group Home; each runs its own Contacts mochi and this window's machine is the Mochis machine, so Builder's is a copy its menu archives ([mochis](mochis.md#built-in-mochis)) |
+| `?fake=1&folderGone=1&open=recent` | The opened thread's worktree folder and branch are gone: its turn failed and the recovery card replaces the composer ([a thread whose folder is gone](#a-thread-whose-folder-is-gone)) |
 | `?fake=1&pluginArchive=1` | "Finish the trace tab" is done, marked by the plugin Bureau through `threads.archive`, permission `threads.write` ([plugins](plugins.md#permissions)) |
 | `?fake=1&uninstalled=1` | No connected provider |
 | `?fake=1&policy=managed` | An admin policy that locks every key a control shows; `broken` adds problems, `closed` fails closed ([enterprise](enterprise.md)) |
@@ -250,6 +251,47 @@ never made again from HEAD: `turns.start` then refuses the missing folder, and
 an automatic turn fails with that sentence instead of the agent's own error
 (Claude Code blames its native binary) and plans no resume.
 
+### A thread whose folder is gone
+
+When the silent restore above cannot bring the folder back, the thread waits
+for a choice instead of failing every turn. `turns.start` refuses with
+`reason: 'cwd-gone'` in the error data (`ThreadCwdGoneData`), the composer
+holds the queued message with that refusal, and an automatic turn fails once
+without a retry. Both record the folder in the journal setting
+`folder-gone:<threadId>` (`threads/folder-gone-state.ts`): the path, the first
+failure's date, the failed turn, the branch and whether a worktree can be made.
+Every row carries it as `ThreadSummary.folderGone` while the thread still names
+that folder and is not archived, and `thread.updated` goes out when it appears
+or clears. A send or any turn that finds the folder again clears it, with the
+cleanup's `worktree-removed` notice for that folder; the row then carries
+`worktreeRemoved: null`, not an absent field, so a client patching its row
+drops the notice. A delegated worker's own checkout its cleanup removed is
+never recorded: the runner makes it again before the turn.
+
+`threads.recoverFolder` (`threads/folder-recovery.ts`) offers three actions,
+each refused by field before anything is made on disk:
+
+- `check` runs the silent restore again. When the folder is back and the turn
+  the record names is still the thread's resumable turn, it resumes it.
+- `folder` with `projectId`: that project's folder exists. Its own project puts
+  the thread back in the project folder (a new draft folder in the drafts);
+  another project is a move into that project's folder, without the new
+  worktree an ordinary move gives a thread that had a branch.
+- `worktree` needs the project folder in a git repository. The thread's branch
+  is checked out again from here, then from the remote (`Worktrees.fromRemote`
+  fetches it and sets its upstream), else a new worktree starts from the
+  remote's default branch.
+
+The folder and worktree actions go through `ThreadMove.relocate`, which writes
+the move note and resets the session as a move does, and clear the
+`folder-gone` and `worktree-removed` records. A sub-thread, an archived or busy
+thread, a thread with a busy sub-thread and a mochi's own thread are refused.
+Each action checks the row again after its git and disk waits: a thread
+archived, removed or moved meanwhile (another recovery included) is refused,
+and a worktree made for it is removed, its branch with it only when the
+recovery created that branch. Mochis reach the same actions with
+`resident.act` and `action: 'recover'`, and the CLI with `boite thread recover`.
+
 ### Settled worktree cleanup
 
 The core removes a worktree it created once its work is settled
@@ -318,8 +360,9 @@ a reason is looked at again an hour later, or as soon as its HEAD moves.
 Each thread that stood there gets `worktreeRemoved` on its summary: the path,
 branch, whether the branch went, the reason (`pr-merged` or `clean`) and the
 pull request. The done notice and, after Move to Recent, the composer show it:
-the thread can be read but a turn is refused because the folder is gone. The
-field disappears once the thread moves to another folder.
+the thread can be read but a turn is refused because the folder is gone, and
+the thread offers the recovery above. The field disappears once the thread
+moves to another folder.
 
 Owners turn this off per project through `projects.setAutoRemoveWorktrees`
 (owner only), shown as Remove settled worktrees beside Ask to finish
@@ -1057,9 +1100,11 @@ Rust updater unit tests use a local HTTP fixture and a signed inert payload;
 they launch no installer. Windows test executables include the Common Controls
 v6 manifest needed by the native dialog dependency.
 `tests/e2e/app-updates.test.ts` checks update states and phone restrictions.
-Development queries `?fake=1&appUpdate=available`, `ready`, `downloading` or
-`error`, with `appUpdateChannel` and `appUpdateCurrentChannel`, preview those
-states. `tests/e2e/update-everything.test.ts` opens the foot's update card with
+Development queries `?fake=1&appUpdate=available`, `ready`, `downloading`,
+`error`, `current` or `blocked`, with `appUpdateChannel` and
+`appUpdateCurrentChannel`, preview those states; `appUpdateMoved=1` adds the
+unseen move to Release and `appUpdateConsent=1` a recorded consent to Nightly
+([consent to Nightly](updates.md#consent-to-nightly)). `tests/e2e/update-everything.test.ts` opens the foot's update card with
 `updates=1&machines=1&appUpdate=available&serverUpdate=available`, checks that
 nothing downloads before the click, Remind me later, Update the app alone, the
 one request per machine, rows landing one at a time, and the card ending on

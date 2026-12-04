@@ -20,6 +20,7 @@ import { pluginActor, recordCreator } from '../plugins/actor.ts';
 import { trustLetters } from '../contacts/letter-scopes.ts';
 import { searchJournalMessages } from '../journal-reads.ts';
 import { stopTarget } from '../delegation/composer-results.ts';
+import { recoverFolder } from './folder-recovery.ts';
 import type { Connection } from '../router.ts';
 
 /**
@@ -281,6 +282,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
   core.router.register('threads.moveMachines', params => core.threads.machineMoves.machines(params.threadId));
   core.router.register('threads.moveToMachine', params => core.threads.machineMoves.move(params));
   core.router.register('threads.moveMachineCancel', params => core.threads.machineMoves.cancel(params.threadId));
+  core.router.register('threads.recoverFolder', (params) => recoverFolder(core, params));
   core.router.register('threads.pin',(params) => core.threads.pin(params.threadId, params.pinned !== false));
   core.router.register('threads.markRead', (params) => {
     core.threads.markRead(params.threadId, params.interruptionAt);

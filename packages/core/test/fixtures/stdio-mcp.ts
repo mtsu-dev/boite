@@ -1,7 +1,7 @@
 /*
  * A stdio MCP server for the lazy MCP tests. Each start appends a line to
  * `LAZY_MCP_STARTS`. `echo` answers with its arguments, its working directory
- * and the thread it was started for; `roots` asks the client for its roots
+ * and the thread it was started for; `roots`, marked read-only, asks the client for its roots
  * and answers with what it got; `chunked` answers a few bytes at a time and
  * `flood` writes `LAZY_MCP_FLOOD` characters with no newline. Like a strict server, it refuses other
  * requests until the client says it is initialized, and answers `initialize`
@@ -43,7 +43,7 @@ function handle(message: { id?: number | string; method?: string; params?: Recor
     case 'tools/list':
       send({ jsonrpc: '2.0', id, result: { tools: [
         { name: process.env.LAZY_MCP_TOOL ?? 'echo', inputSchema: { type: 'object' } },
-        { name: 'roots', inputSchema: { type: 'object' } },
+        { name: 'roots', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
       ] } });
       return;
     case 'tools/call': {
