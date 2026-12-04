@@ -72,6 +72,8 @@ device. A conversation with no message yet shows nothing.
 
 - The excerpts cover the opening and the most recent exchanges, about 20k
   tokens, plus tool results and recent images. Older details may be missing.
+  After a compaction Boite made by asking for a summary, the summary goes
+  first and the excerpts start after it. Switching does not compact.
   Private reasoning and past approvals do not carry over.
 - When the conversation holds more than 200,000 tokens, Boite asks before an
   account switch that starts a fresh session. It switches directly when the

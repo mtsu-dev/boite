@@ -29,8 +29,8 @@ export const strings = {
     /** Its tooltip, the permission named by its title ("Push orbit/csv-import"). */
     declineSendHint: 'Declines {title}, then sends your message',
     declineSendHintFallback: 'Declines this request, then sends your message',
-    switchTitle: 'Switch a {tokens} token thread to {provider}?',
-    switchBody: '{provider} starts a new session and receives excerpts of the opening and of the most recent exchanges, about 20k tokens. The rest is lost to it. Compacting first changes nothing.',
+    switchTitle: 'Switch this thread to {provider}?',
+    switchBody: '{provider} starts a new session that receives about 20K tokens of this thread: its last compaction summary, or excerpts of the opening, then the latest exchanges. The rest of the {tokens} tokens stays in the history, but {provider} does not read it. Nothing is compacted.',
     switchConfirm: 'Switch',
     switchCancel: 'Stay on {provider}',
     cacheTitle: 'Rebuild the cache of a {tokens} token thread?',

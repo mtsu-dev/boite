@@ -17,6 +17,7 @@ import { abortable } from '../abortable.ts';
 import { remoteWorkflow } from '../delegation/remote-wire.ts';
 import { stageComposerResult } from '../delegation/composer-results.ts';
 import type { QueuedInputOutcome } from './handoff.ts';
+import { NO_SUMMARY, type SummaryOutcome } from './summary-compact.ts';
 
 export { STOP_DEADLINE } from './turn-attempts.ts';
 
@@ -183,6 +184,12 @@ export class TurnRunner {
       catch (error) { reportSettlementError(this.#core, threadId, turnId, 'attempt cleanup', error); }
       this.answerAfter.delete(turnId);
     }
+    // A compaction by summary: an answer without one compacted nothing (`threads/summary-compact.ts`).
+    const collected = this.threads.summaryCompaction.take(turnId);
+    if (collected !== null && result.status === 'done' && !collected.summary) {
+      result = { ...result, status: 'error', error: NO_SUMMARY };
+    }
+    const summary: SummaryOutcome | undefined = collected?.summary ? collected : undefined;
 
     // Stopped before its launch, a quota resume is still queued: carried by a
     // handoff or shutdown unless a durable Stop overrides it, else stopped
@@ -245,7 +252,7 @@ export class TurnRunner {
       ? await this.threads.limitResumes.prepareChild(thread, finished, { ...result.refusal, reportedAt: answeredAt }, state.stop.signal) : undefined;
     // A quota resume refused before its agent, or before a later attempt: its parent's result commits with the failure, for the results recovery to send.
     const stageResult = child && quota && (!started || state.quota?.refused) && result.status === 'error' ? () => stageComposerResult(this.#core, finished) : undefined;
-    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageResult, backgroundLossSent: state.backgroundLossSent };
+    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageResult, backgroundLossSent: state.backgroundLossSent, summary };
     const completion = await settleTurn(this.#core, settlement).finally(() => {
       if (handoffOutcome) this.threads.handoff.releaseQueuedInputOutcome(turnId);
       this.#attempts.close(threadId);
@@ -310,6 +317,8 @@ export class TurnRunner {
     if (sameSession && !keepalive) this.threads.autoCompact.turnFinished(next, finished);
     if (sameSession) this.threads.cacheKeepalive.turnFinished(next, finished);
     if (sameSession) this.threads.accountSessions.turnFinished(next, finished);
+    // The settlement moved the thread to a fresh session: the old one's process and plans go.
+    if (summary) this.threads.summaryCompaction.applied(threadId, summary);
     // A mochi's new conversation asked during the turn (`agents/new-session.ts`): last of what reads the
     // session this turn ended on, before a wake or held answer starts the next turn on a fresh one.
     this.#core.workforce.newSessions.applyWaiting(threadId, turnId);
