@@ -13,7 +13,7 @@ function flags(action: string, words: readonly string[], names: Record<string, s
   for (let index = 0; index < words.length; index += 1) {
     const word = words[index]!;
     const name = word.startsWith('--') ? word.slice(2) : '';
-    if (!(name in names)) { rest.push(word); continue; }
+    if (!Object.hasOwn(names, name)) { rest.push(word); continue; }
     const value = words[index + 1];
     if (value === undefined || value.startsWith('--') || !value.trim()) throw new Error(`mochi ${action} ${word} needs a value: ${names[name]}`);
     values[name] = value;

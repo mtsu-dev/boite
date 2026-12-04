@@ -45,10 +45,12 @@ export class FakeNotebooks {
     'agents.memory.recall': p => this.recall(this.#mochiOf(p), p),
   };
 
-  /** The mochi a call names: the owner's agentId, or the one whose thread calls. */
+  /** The mochi a call names: the owner's agentId, or the one whose thread calls, which acts for itself only (`namedMochi`). */
   #mochiOf(p: { threadId?: string; agentId?: string }): string {
-    const agentId = p.threadId !== undefined ? this.#ownerOf(p.threadId) : p.agentId ?? null;
-    return agentId ?? this.#refuse('agentId: expected an agent, or the thread of one');
+    if (p.threadId === undefined) return p.agentId ?? this.#refuse('agentId: expected an agent, or the thread of one');
+    const owner = this.#ownerOf(p.threadId) ?? this.#refuse(`threadId: ${p.threadId} is no mochi's thread`);
+    if (p.agentId !== undefined && p.agentId !== owner) this.#refuse('agentId: an agent acts for itself only');
+    return owner;
   }
 
   #book(agentId: string): Map<string, Page> {
@@ -110,7 +112,8 @@ export class FakeNotebooks {
     const hits: AgentRecallHit[] = [...this.#book(agentId)].flatMap(([name, page]) => page.text.split('\n').flatMap(line => {
       const grade = line.trim() ? gradeMessage(line, terms) : null;
       const day = /\b(\d{4}-\d{2}-\d{2})\b/.exec(line)?.[1];
-      return grade ? [{ source: 'notebook' as const, where: name, at: day ? Date.parse(`${day}T00:00:00Z`) : null, ...grade }] : [];
+      const at = day ? Date.parse(`${day}T00:00:00Z`) : NaN;
+      return grade ? [{ source: 'notebook' as const, where: name, at: Number.isNaN(at) ? null : at, ...grade }] : [];
     })).sort((a, b) => b.score - a.score || (b.at ?? 0) - (a.at ?? 0));
     return { query: params.query.trim(), hits: hits.slice(0, limit), more: Math.max(0, hits.length - limit) };
   }

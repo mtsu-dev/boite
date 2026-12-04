@@ -170,6 +170,14 @@ test('the fake keeps notebooks as the core does: started with their subject, a m
   await expect(client.call('agents.notebook.get', { agentId: agent.id, name: 'garden' })).rejects.toThrow('no notebook garden');
   const found = await client.call('agents.memory.recall', { agentId: agent.id, query: 'lin signs' });
   expect(found.hits).toMatchObject([{ source: 'notebook', where: 'release-train' }]);
+  // A day that is no calendar date leaves the line undated, as in the core.
+  await client.call('agents.notebook.note', { agentId: agent.id, name: 'odd', about: 'stamped 2026-99-99', text: 'x' });
+  expect((await client.call('agents.memory.recall', { agentId: agent.id, query: 'stamped' })).hits).toMatchObject([{ where: 'odd', at: null }]);
+  // A mochi's thread acts for that mochi only: naming another one is refused, as in the core.
+  const other = await client.call('agents.profile.save', { value: { name: 'Bea', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+  const { threadId } = await client.call('agents.open', { agentId: agent.id });
+  await expect(client.call('agents.notebook.note', { threadId, agentId: other.id, name: 'garden', text: 'x' })).rejects.toThrow('an agent acts for itself only');
+  expect((await client.call('agents.notebooks.list', { agentId: other.id })).notebooks).toEqual([]);
 });
 
 test('entrusting a thread keeps the other mochis\' desks; archiving it ends the entrustment, as in the core', async ({ ready }) => {

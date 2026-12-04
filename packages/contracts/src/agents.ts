@@ -529,7 +529,8 @@ export interface AgentsRpcMethods {
    * `boite mochi recall <words>`: excerpts of the agent's notebooks, its older
    * notes, its earlier conversations (before its last compaction or new
    * conversation) and the final answers of the threads on its desk, best
-   * first, `limit` at most (`AGENT_RECALL_DEFAULT`). Reads only.
+   * first, at most `limit` of them (`AGENT_RECALL_DEFAULT` when absent, 1 to
+   * `AGENT_RECALL_MAX`), `more` counting the rest. Reads only.
    */
   'agents.memory.recall': { params: { threadId?: string; agentId?: string; query: string; limit?: number }; result: { query: string; hits: AgentRecallHit[]; more: number } };
   /**
