@@ -52,8 +52,8 @@ try {
   const seconds = startupSeconds(process.env.BOITE_SMOKE_STARTUP_SECONDS);
   const launched = performance.now();
   const endpoint = await waitForCoreEndpoint(file, { deadline: Date.now() + seconds * 1000, seconds, exitCode: () => child.exitCode })
-    .catch((error: unknown) => {
-      console.error(startupEvidence(child.pid, join(data, 'logs')));
+    .catch(async (error: unknown) => {
+      console.error(await startupEvidence(child.pid, join(data, 'logs')));
       throw error;
     });
   console.log(`Installed core published its endpoint ${((performance.now() - launched) / 1000).toFixed(1)} s after launch (budget ${seconds} s)`);
@@ -120,9 +120,9 @@ try {
     await client.call('terminals.write', { id: terminal.id, data: process.platform === 'win32'
       ? 'echo boite-terminal-ok & cd & exit\r' : "printf 'boite-terminal-ok\\n'; pwd; exit\n" });
     terminalStep('command written');
-    await exited.catch((error: unknown) => {
+    await exited.catch(async (error: unknown) => {
       // Before the close below ends the shell: what still runs, in which state, is the evidence.
-      console.error(terminalEvidence({ appPid: child.pid, dataDir: data, steps: terminalSteps, opened: terminal.output, output: terminalOutput }));
+      console.error(await terminalEvidence({ appPid: child.pid, dataDir: data, steps: terminalSteps, opened: terminal.output, output: terminalOutput }));
       throw error;
     });
     terminalStep('exited');
