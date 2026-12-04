@@ -74,6 +74,31 @@ summary once it is ready, behind a small divider. With a token limit, the copy
 also starts once the conversation reaches 85% of it, while you keep working. It works with Claude and Codex; OpenCode 2 uses its
 own. Copies spend the same account and are not counted in usage.
 
+### Resuming after a long pause
+
+When you write to a conversation of 60,000 tokens or more after the provider
+dropped its cached copy, the agent would read the whole conversation again
+at the full price. Before sending, Boite asks:
+
+- Compact, then send: the conversation is summarized first, and your message
+  goes as soon as the summary is ready. This turn costs a little more, every
+  later one less. If the summary fails, your message waits in the queue above
+  the box: send it from there, or compact again, then send it. Send now goes without waiting
+  for the summary.
+- Send as is: the message goes now, with the whole conversation.
+- Cancel: the message stays in the box.
+
+If another device compacts or writes to the conversation while the question
+is open, your answer sends the message as is: there is nothing left to
+summarize first.
+
+Tick Remember my choice on this device to stop the question. Settings,
+General, In the conversation, Resuming a long conversation changes or takes
+back that choice; on a phone the same row sits in the Conversations page.
+Boite does not ask for an agent that cannot compact, for a command, or when
+the message goes to another model or account: the summary would come from the
+old one.
+
 ### When compaction cannot help
 
 Claude Code stops a turn when three compactions in a row refilled the context

@@ -42,7 +42,7 @@ export type OutboxRequest = {
  * `experiments`: what this app had on when the prompt was queued, which the core runs it with.
  * `sentFrom`: the app the core saw queue it, kept so the turn names it; null for one it could not tell.
  */
-export type QueuedPrompt = { id?: string; text: string; attachments: Attachment[]; previewReferences?: PreviewReference[]; afterBoundary?: string; choice?: Choice; experiments?: ExperimentId[]; sentFrom?: SentFrom | null; request?: OutboxRequest };
+export type QueuedPrompt = { id?: string; text: string; attachments: Attachment[]; previewReferences?: PreviewReference[]; afterBoundary?: string; afterCompaction?: string; choice?: Choice; experiments?: ExperimentId[]; sentFrom?: SentFrom | null; request?: OutboxRequest };
 
 /** What became of one outbox prompt: taken, still to send, or refused with the core's reason. */
 export type Delivery = 'sent' | 'wait' | { failed: string };

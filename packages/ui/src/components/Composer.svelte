@@ -1,7 +1,7 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { tick, untrack, type Snippet } from 'svelte';
-  import { supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
+  import { COMPACTION_FAILED, supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
   import { restorePreviewMentions } from '../lib/preview-mentions';
   import { runCommand } from '../lib/commands.svelte';
   import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, listKey, mentionQueryOf, slashQueryOf, type ChipCommand } from '../lib/composer-menus';
@@ -46,6 +46,7 @@
   import { permissionRedirect } from '../lib/permission-redirect.svelte';
   import { ComposerSide } from '../lib/composer-side.svelte';
   import { chipChoice, queuedChoice } from '../lib/composer-choice';
+  import { coldAsks, coldBusy, coldSend } from '../lib/cold-resume';
   import { folderTrouble } from '../lib/folder-recovery.svelte';
 
   /**
@@ -58,6 +59,7 @@
   const side = new ComposerSide();
   $effect(() => { void key; void store.client; return () => side.clear(); });
   let key = $derived(store.openThread?.id ?? DRAFT_STASH_KEY);
+  let mounted = true; $effect(() => () => { mounted = false; }); // Another machine's view replaces this box: its cold send stops (`coldSend`).
   $effect(() => { const left = key; if (left === DRAFT_STASH_KEY) void store.draft?.id; return () => closeDraftUndo(left); }); // A phone's Undo toast ends as the box moves to another draft, new conversations included.
   /** The thread this box sends to: none when it speaks to an agent, whatever thread is open behind it. */
   let thread = $derived(store.openThread);
@@ -417,11 +419,12 @@
     store.editComposerText(key, value);
   }
 
-  async function submit(nextDraft = false) {
-    if (stopped || imageWarning !== null) return;
+  async function submit(nextDraft = false, asked = false) {
+    if (stopped || imageWarning !== null || coldBusy(store, key)) return;
     if (attachments.some(unresolvedAssetId)) { store.error = strings.errors.draftAttachment; return; }
     if (loadingFiles) { if (sendable) sendWhenLoaded = { store, key, state: stateForInput(), shape: sendShape(text, attachments), nextDraft, to: sendTarget(choice, thread ? null : store.draft) }; return; }
     if (reply) {
+      if (asked) return; // A question asked during the cold resume one: the message was not meant as its answer, so it stays in the box.
       const answeredKey = key;
       if (canSend && await sendAnswer(store, reply)) {
         const answered = store.composerStates[answeredKey];
@@ -446,7 +449,8 @@
       const kept = queuedChoice(inputStore, inputStore.openThread?.id === inputKey ? inputStore.openThread : null, $state.snapshot(sendChoice));
       if (!inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, afterBoundary: store.inputBoundaries[key]?.boundary, choice: kept, ...(references.length ? { previewReferences: references } : {}) },
         offline ? { choice: { ...kept } } : undefined)) return;
-      if (state.queued[0]?.request?.failed !== undefined) inputStore.retryQueued(inputKey, 0);
+      // A prompt held behind a failed compaction goes only from its own retry button.
+      if (state.queued[0]?.request?.failed !== undefined && state.queued[0].request.failed !== COMPACTION_FAILED) inputStore.retryQueued(inputKey, 0);
       if (!offline && inputStore === store && inputKey === key && permission) void redirect(inputStore, inputKey);
       state.editing = null;
       emptyBox(state);
@@ -455,6 +459,13 @@
       requestAnimationFrame(grow);
       return;
     }
+    // A long conversation whose prompt cache expired asks first (`lib/cold-resume.ts`), checked at once so a warm send empties the box before any await.
+    const resumed = !asked && !editedThread && inputStore.openThread?.id === inputKey && !prompt.trimStart().startsWith('/') ? inputStore.openThread : null;
+    const cold = resumed && coldAsks(inputStore, resumed, sendChoice) ? await coldSend(inputStore, resumed, {
+      here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === prompt && state.attachments === images && !state.editing,
+      queue: afterCompaction => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, afterCompaction, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) && (emptyBox(state), resetHistory(state), recall = null, true) }) : null;
+    if (cold === 'send') return void submit(nextDraft, true); // After the question: the queue, the box and the connection are read again, as a fresh send.
+    if (cold !== null) { requestAnimationFrame(grow); return; }
     state.sending = true;
     const finishImageSend = trackImageSend(state, prompt, images);
     // The box empties and the prompt joins the timeline now; the core's answer only ticks its receipts. A `/goal` writes no message.
@@ -733,6 +744,8 @@
     if (boxEmpty && docked && !event.shiftKey && pickOption(store, docked, event.key)) { event.preventDefault(); return; }
     if (event.key === 'Enter' && !event.shiftKey && !touchScreen()) {
       event.preventDefault();
+      // A held Enter sends once: its repeats would reach Send now on the queue it just filled.
+      if (event.repeat) return;
       if (boxEmpty && sendNow && !reply) sendQueuedNow();
       // A question the box does not answer goes with its picks.
       else if (boxEmpty && docked && docked.id !== reply?.id && repliesOf(store).picks[docked.id]?.length) void sendAnswer(store, docked);
