@@ -561,10 +561,26 @@ and 260 in pull request run 39165484727 to 1, 33 and 1 in run 39251281108 once
 neither was set. The desktop Rust caches moved
 to `-v2` keys at the same time: rust-cache never rewrites a key it restored in
 full, and the v1 caches of macOS x64 and Linux arm64 held only those crates.
-Both desktop jobs get 60 minutes instead of 35 when publishing. The cache is
-saved from `main`, so a publishing run also
-compiles its dependencies with LTO, an estimated 7 to 8 minutes more per
-platform. On Windows `stage:core` no longer compiles `dist/boite-core.exe`:
+Both desktop jobs get 60 minutes instead of 35 when publishing. Those flags
+change every crate's fingerprint, so a publishing build has a Rust cache of
+its own: the same keys with `-ship` added (`desktop-release-v2-ship`,
+`desktop-portable-<runner>-v2-ship`). The nightly saves it from `main`; a
+release candidate, on its release branch, restores it and never saves. The
+environment variables are set in the build step, after the cache step has
+hashed the environment, so without the suffix both profiles shared one key and
+rust-cache never rewrites a key it restored in full: every publishing build
+recompiled its dependencies. Measured on 2026-12-04 with `tauri build
+--no-bundle` on the shipped profile (run 47442227334, branch `bench/ship-lto`):
+
+| runner | fat LTO, no cache | fat LTO, `-ship` cache | thin LTO, cache | binary fat / thin |
+| --- | ---: | ---: | ---: | ---: |
+| Windows x64 | 302 s | 173 s | 110 s | 14.6 / 15.9 MB |
+| Linux x64 | 265 s | 144 s | 93 s | 50.3 / 72.1 MB |
+| macOS arm64 | 310 s | 137 s | 88 s | 13.0 / 22.9 MB |
+
+The cache saves two minutes per platform. Fat LTO stays: thin would save about
+one more minute but grow the macOS shell by 77 % and the Linux one by 43 %,
+which every user downloads. On Windows `stage:core` no longer compiles `dist/boite-core.exe`:
 2026-10-17, four alternating local runs of the old and new command, median
 5.4 s against 3.4 s, and a 105 MB write less.
 
@@ -916,15 +932,23 @@ resetting the counter each UTC day. For example, September 15's first build is
 `2.0.0-nightly.20260915.1`, then `.2` for a new commit. Build inputs stamp the
 version; source manifests retain theirs.
 
-The CI check runs first, since it decides which commit gets built; the
-version, desktop builds, APKs and native image builds follow on that commit,
+The run has two small Ubuntu jobs around the builds. `CI passed` checks CI,
+since it decides which commit gets built, then computes the version on that
+commit; the desktop builds, APKs and native image builds follow on it,
 alongside one another. A scheduled run usually finds its CI long finished, so
 the wait costs nothing there; a dispatch right after a merge waits for that
-run before building. Only after all pass does reservation bind the tag to the exact commit. A publishing
-failure keeps that tag for retry, including on a later day. A reserved tag alone
-is not a successful release. `server-manifest.yml` promotes the tested digests
-to `nightly`, the version and commit tags after reservation. It never moves
+run before building. Only after all pass does `Publish release` start: it
+reserves the tag on the exact commit, promotes the tested image digests to
+`nightly`, the version and commit tags (the `server-manifest` action, which
+`server-manifest.yml` also runs for main), creates the release and moves the
+desktop feed. A publishing failure keeps that tag for retry, including on a
+later day. A reserved tag alone is not a successful release. It never moves
 stable Docker `latest` or GitHub's latest stable release.
+
+These were six jobs, each waiting for a runner of its own: on 2026-12-04 the
+tag reservation alone waited 1 min 12 s behind merge queue runs for a 7 s step,
+and the image promotion after it was queued again (run 47439844248). One job
+pays that wait once. A dry run stops before `Publish release`.
 
 Stable and nightly desktop tracks share the regular install and data; Boite Dev
 is separate ([updates](updates.md)). The server uses `dev`; use separate Compose

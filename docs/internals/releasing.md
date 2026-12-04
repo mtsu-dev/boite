@@ -122,7 +122,9 @@ A published shell is built with fat LTO over one codegen unit:
 `desktop.yml` sets `CARGO_PROFILE_RELEASE_LTO=fat` and
 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` when `sign-updates` is on, and
 neither otherwise. Local builds and pull requests keep Cargo's release
-defaults, since that final step is serial ([CI](ci.md#build-cost)). `panic` stays `unwind`, which the update
+defaults, since that final step is serial ([CI](ci.md#build-cost)). Published
+builds restore a Rust cache of their own, so only the shell crate pays for
+LTO; thin LTO was measured again on 2026-12-04 and kept out for its size. `panic` stays `unwind`, which the update
 commands' `catch_unwind` needs, and nothing is stripped: the Windows symbols
 stay in the PDB beside the build, which a hang dump needs to name the frames.
 To reproduce the shipped executable locally:
