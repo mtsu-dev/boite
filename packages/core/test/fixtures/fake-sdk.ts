@@ -135,6 +135,17 @@ function writeState(root: string, state: FakeSdkState): void {
   }
 }
 
+/**
+ * The complete lines of a log the fake tools append to. A tool's append creates
+ * the file before it writes, and a reader can see part of a line: neither is read yet.
+ */
+function logLines(file: string): string[] {
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, 'utf8');
+  const end = text.lastIndexOf('\n');
+  return end < 0 ? [] : text.slice(0, end).split('\n');
+}
+
 /** Lays out a fake SDK and returns its root, its Xcode folder and a reader for its call log. */
 export function fakeSdk(state: Partial<FakeSdkState> = {}, tools: { adb?: boolean; emulator?: boolean; xcrun?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'boite-fake-sdk-'));
@@ -155,7 +166,7 @@ export function fakeSdk(state: Partial<FakeSdkState> = {}, tools: { adb?: boolea
   return {
     root,
     xcode: join(root, 'xcode'),
-    calls: () => (existsSync(join(root, 'calls.log')) ? readFileSync(join(root, 'calls.log'), 'utf8').trim().split('\n') : []),
+    calls: () => logLines(join(root, 'calls.log')),
     state: () => JSON.parse(readFileSync(join(root, 'state.json'), 'utf8')) as FakeSdkState,
     /** Changes what every screen shows from the next capture on. */
     paint: (screen: [number, number, number]) => {
@@ -177,9 +188,9 @@ export function fakeSdk(state: Partial<FakeSdkState> = {}, tools: { adb?: boolea
       writeState(root, { ...state, ...change });
     },
     /** The control messages every fake scrcpy server received, in order. */
-    controls: (): ScrcpyControl[] => (existsSync(join(root, 'control.log')) ? readFileSync(join(root, 'control.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []),
+    controls: (): ScrcpyControl[] => logLines(join(root, 'control.log')).map((line) => JSON.parse(line) as ScrcpyControl),
     /** `start <scid>` and `exit <scid>` for each fake scrcpy server. */
-    servers: () => (existsSync(join(root, 'scrcpy.log')) ? readFileSync(join(root, 'scrcpy.log'), 'utf8').trim().split('\n') : []),
+    servers: () => logLines(join(root, 'scrcpy.log')),
   };
 }
 
