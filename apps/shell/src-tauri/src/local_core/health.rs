@@ -125,12 +125,16 @@ fn judge(answer: Option<HealthBody>, version: &str, bundle_hash: Option<&str>) -
 /// not running is `Absent` without a connection: after a reboot `core.json`
 /// names a closed port, and Windows takes 2 s to refuse one, so `health`
 /// would spend its whole timeout on it.
-pub(super) fn probe(file: &CoreFile, version: &str, bundle_hash: Option<&str>) -> Probe {
+pub(super) fn probe<'a>(file: &CoreFile, version: &str, bundle_hash: impl FnOnce() -> Option<&'a str>) -> Probe {
     let Some(pid) = file.pid else { return Probe::Absent };
     if !same_core(pid, &file.start()) {
         return Probe::Absent;
     }
-    judge(health(file.port, pid), version, bundle_hash)
+    let answer = health(file.port, pid);
+    let expected = answer.as_ref()
+        .filter(|body| body.version.as_deref() == Some(version))
+        .and_then(|_| bundle_hash());
+    judge(answer, version, expected)
 }
 
 /// How far a process may seem to have started after the core recorded its own
@@ -302,7 +306,7 @@ mod tests {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let file = CoreFile { port, host: None, token: "t".to_string(), pid: Some(pid), started_at: None, start_key: None };
         let started = Instant::now();
-        assert_eq!(probe(&file, "2.0.0", None), Probe::Absent);
+        assert_eq!(probe(&file, "2.0.0", || panic!("dead pid should never hash core/main.js")), Probe::Absent);
         // A refused connection alone takes HEALTH_TIMEOUT (500 ms) on Windows.
         assert!(started.elapsed() < Duration::from_millis(100), "probing a dead core took {:?}", started.elapsed());
     }
@@ -318,7 +322,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let file = CoreFile { port, host: None, token: "t".to_string(), pid: Some(pid), started_at: earlier.at, start_key: earlier.key };
         let started = Instant::now();
-        assert_eq!(probe(&file, "2.0.0", None), Probe::Absent);
+        assert_eq!(probe(&file, "2.0.0", || panic!("reused pid should never hash core/main.js")), Probe::Absent);
         assert!(started.elapsed() < Duration::from_millis(100), "probing a reused pid took {:?}", started.elapsed());
         assert!(same_core(pid, &own), "the process that wrote the start is that core");
         // An unknown start keeps the bare liveness answer.

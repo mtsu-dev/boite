@@ -433,8 +433,9 @@ cover startup phases with their duration, the OS build and WebView version,
 core attach, spawn, readiness, exits and restarts, window and tray actions,
 updater steps, panics and, on Windows, WebView2 `ProcessFailed` events. A
 command that holds the main thread over 250 ms is a `debug` line, over 2 s a
-`warn`. A watchdog posts a no-op to the main thread every second
-(`src/watchdog.rs`). When 5 s pass without an answer it writes one
+`warn`. A watchdog posts a no-op to the main thread every second while the window
+is visible or a hang episode is open, and every 10 s while minimized or hidden
+in the tray (`src/watchdog.rs`). When 5 s pass without an answer it writes one
 `shell.main-thread.blocked` error naming the running command or the last
 window event, plus `IsHungAppWindow` on Windows and the main thread's id. While
 the thread stays blocked it writes `shell.main-thread.still-blocked` errors at

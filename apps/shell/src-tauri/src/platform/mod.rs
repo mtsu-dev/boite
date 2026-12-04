@@ -41,11 +41,11 @@ pub(crate) mod windows;
 #[cfg(windows)]
 pub(crate) mod windows_installer;
 #[cfg(windows)]
-pub(crate) use windows::{alert, before_webview, foreground, idle_ms, memory_level, notify, notify_supported, prepare_command, suspend};
+pub(crate) use windows::{alert, before_webview, foreground, idle_ms, memory_level, notify, notify_supported, prepare_command, suspend, tune_main_webview};
 #[cfg(not(windows))]
 mod posix;
 #[cfg(not(windows))]
-pub(crate) use posix::{alert, before_webview, foreground, idle_ms, memory_level, prepare_command, suspend};
+pub(crate) use posix::{alert, before_webview, foreground, idle_ms, memory_level, prepare_command, suspend, tune_main_webview};
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) use posix::{notify, notify_supported};
 #[cfg(target_os = "macos")]

@@ -52,7 +52,18 @@ pub(crate) fn browser_args() -> String {
 /// `HideCursorWhileTyping`, on by default since Chromium's July 2026 change,
 /// hid the mouse pointer at every letter typed in the composer whenever
 /// Windows' "Hide pointer while typing" is on, until the mouse moved again.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HideCursorWhileTyping";
+/// Background networking, component downloads, sync, domain reliability and
+/// first-run checks are disabled as in the headless browser (`chromium.ts`) so
+/// the embedded runtime does not fetch Edge components or phone home at idle.
+const BROWSER_ARGS: &str = concat!(
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HideCursorWhileTyping,Translate,MediaRouter,OptimizationHints",
+    " --disable-background-networking",
+    " --disable-component-update",
+    " --disable-domain-reliability",
+    " --disable-sync",
+    " --no-first-run",
+    " --no-default-browser-check",
+);
 
 /// The Chromium net log of a test shell's WebView2, in `<dataDir>/logs`.
 const TEST_NET_LOG: &str = "webview-net.json";
@@ -270,6 +281,9 @@ pub(crate) fn build_main_window<R: Runtime>(
     }
     builder = builder.additional_browser_args(&browser_args());
     let window = builder.build()?;
+    if let Some(page) = app.get_webview(MAIN_LABEL) {
+        crate::platform::tune_main_webview(&page);
+    }
     #[cfg(target_os = "macos")]
     {
         let arrange = |window: &tauri::WebviewWindow<R>| {
@@ -333,6 +347,7 @@ pub(crate) fn show_main<R: Runtime>(app: &AppHandle<R>) {
     }
     if let Some(window) = main_window(app) {
         crate::watchdog::saw(crate::watchdog::Seen::Shown);
+        crate::watchdog::set_quiet(false);
         crate::shell_log::info("window", "shell.window.show", "showing the main window",
             serde_json::json!({ "wasVisible": window.is_visible().unwrap_or(false), "wasMinimized": window.is_minimized().unwrap_or(false) }));
         let _ = window.unminimize();
@@ -347,6 +362,7 @@ pub(crate) fn show_main<R: Runtime>(app: &AppHandle<R>) {
 pub(crate) fn hide_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = main_window(app) {
         crate::watchdog::saw(crate::watchdog::Seen::Hidden);
+        crate::watchdog::set_quiet(true);
         crate::shell_log::info("window", "shell.window.hide", "hiding the main window to the tray", serde_json::json!({}));
         browser::park_all(app);
         let _ = window.hide();
@@ -397,11 +413,30 @@ mod tests {
     #[test]
     fn typing_never_hides_the_pointer_and_wry_keeps_its_disabled_features() {
         // Chromium honours one `--disable-features`: a second would drop Wry's.
-        let lists: Vec<&str> = super::BROWSER_ARGS.split_whitespace().filter_map(|arg| arg.strip_prefix("--disable-features=")).collect();
+        let args: Vec<&str> = super::BROWSER_ARGS.split_whitespace().collect();
+        let lists: Vec<&str> = args.iter().filter_map(|arg| arg.strip_prefix("--disable-features=")).collect();
         assert_eq!(lists.len(), 1, "{}", super::BROWSER_ARGS);
         let features: Vec<&str> = lists[0].split(',').collect();
-        for feature in ["HideCursorWhileTyping", "msWebOOUI", "msPdfOOUI", "msSmartScreenProtection"] {
+        for feature in [
+            "HideCursorWhileTyping",
+            "msWebOOUI",
+            "msPdfOOUI",
+            "msSmartScreenProtection",
+            "Translate",
+            "MediaRouter",
+            "OptimizationHints",
+        ] {
             assert!(features.contains(&feature), "{feature} missing from {}", super::BROWSER_ARGS);
+        }
+        for flag in [
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-domain-reliability",
+            "--disable-sync",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ] {
+            assert!(args.contains(&flag), "{flag} missing from {}", super::BROWSER_ARGS);
         }
     }
 
