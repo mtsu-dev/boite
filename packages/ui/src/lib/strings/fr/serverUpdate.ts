@@ -21,6 +21,8 @@ export const fr: Translation = {
     docker: 'Après la fin des agents, exécutez ceci dans le dossier Compose :',
     manual: 'Consultez le guide pour mettre à jour cette installation.',
     legacy: 'Une première mise à jour manuelle est nécessaire pour activer ce bouton.',
-    guide: 'Guide de mise à jour'
+    guide: 'Guide de mise à jour',
+    moved: 'Passé en Release depuis {version} : Nightly demande votre confirmation.',
+    movedInstalls: 'La Release s’installe toute seule.'
   }
 };

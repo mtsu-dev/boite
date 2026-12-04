@@ -8,6 +8,7 @@ import { closedFailure } from '../lib/rpc-error';
 import { confirm } from '../lib/confirm.svelte';
 import { setDropped } from '../lib/endpoint';
 import MachinesPage from './MachinesPage.svelte';
+import { RpcErrorCode } from '@boite/contracts';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let stop: (() => void) | undefined;
@@ -183,6 +184,55 @@ test('each row says where its updates stand and one button checks every machine'
   await vi.waitFor(() => expect(checks.map(check => check.mock.calls)).toEqual([[[true]], [[true]]]));
   expect(server).toHaveBeenCalledWith(true);
 
+});
+
+test('a managed server\'s row chooses its channel as the app\'s card does: Release at once, Nightly only once the dialog is confirmed', async () => {
+  const { target } = await setup();
+  const row = `[data-machine-id="${target.id}"]`;
+  const button = (channel: 'stable' | 'nightly') => document.querySelector<HTMLButtonElement>(`${row} [data-testid="machine-server-channel-${channel}"]`);
+  await vi.waitFor(() => { flushSync(); expect(button('stable')?.getAttribute('aria-pressed')).toBe('true'); });
+  const calls = vi.spyOn(target.store.client!, 'call');
+  const changes = () => calls.mock.calls.filter(([method]) => method === 'core.updateChannel');
+
+  // The core, and the fake with it, refuse Nightly without the consent the dialog gives.
+  await expect(target.store.client!.call('core.updateChannel', { channel: 'nightly' })).rejects.toMatchObject({ code: RpcErrorCode.InvalidParams, data: { field: 'consent' } });
+  calls.mockClear();
+  button('nightly')!.click();
+  await vi.waitFor(() => expect(confirm.current).toMatchObject({ title: strings.appUpdate.nightlyConfirmTitle, body: strings.appUpdate.nightlyConfirmBody,
+    confirmLabel: strings.appUpdate.nightlyConfirm, cancelLabel: strings.appUpdate.nightlyStay, danger: true }));
+  confirm.answer(false);
+  await Promise.resolve();
+  flushSync();
+  expect([changes(), button('stable')!.getAttribute('aria-pressed')]).toEqual([[], 'true']);
+  button('nightly')!.click();
+  await vi.waitFor(() => expect(confirm.current).not.toBeNull());
+  confirm.answer(true);
+  await vi.waitFor(() => { flushSync(); expect(button('nightly')!.getAttribute('aria-pressed')).toBe('true'); });
+  expect(changes().map(([, params]) => params)).toEqual([{ channel: 'nightly', consent: true }]);
+  // Release asks nothing.
+  button('stable')!.click();
+  await vi.waitFor(() => { flushSync(); expect(button('stable')!.getAttribute('aria-pressed')).toBe('true'); });
+  expect(confirm.current).toBeNull();
+  expect(changes().map(([, params]) => params)).toEqual([{ channel: 'nightly', consent: true }, { channel: 'stable' }]);
+
+  // The row says the server moved by itself and how the move ends, or why a Release it found waits.
+  const state = target.store.serverUpdater.snapshot!;
+  const from = '2.1.0-nightly.20261201.1';
+  const moved = { ...state, currentVersion: from, phase: 'available' as const, version: '2.0.0', movedToRelease: { at: new Date().toISOString(), from } };
+  const said = (id: string) => document.querySelector(`${row} [data-testid="${id}"]`)?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+  target.store.serverUpdater.apply(moved);
+  flushSync();
+  expect(said('machine-server-moved')).toBe(`${fill(strings.serverUpdate.moved, { version: from })} ${strings.serverUpdate.movedInstalls}`);
+  target.store.serverUpdater.apply({ ...moved, phase: 'blocked' });
+  flushSync();
+  expect(said('machine-server-moved')).toBe(`${fill(strings.serverUpdate.moved, { version: from })} ${strings.appUpdate.movedBlocked}`);
+  target.store.serverUpdater.apply({ ...state, phase: 'blocked', version: '2.0.0' });
+  flushSync();
+  expect([said('machine-server-moved'), said('machine-server-blocked')]).toEqual([null, fill(strings.appUpdate.blocked, { version: '2.0.0' })]);
+  // A server that keeps its own channel, Docker, Android or by hand, offers no choice here.
+  target.store.serverUpdater.apply({ ...state, mode: 'android', choosesChannel: false });
+  flushSync();
+  expect(document.querySelector(`${row} [data-testid="machine-server-channel"]`)).toBeNull();
 });
 
 test('a machine that does not answer is grey and offers only its name, its icon and its removal', async () => {

@@ -19,6 +19,8 @@ export const strings = {
     docker: 'After agents finish, run this in the Compose directory:',
     manual: 'Use the guide to update this installation.',
     legacy: 'Update it once manually to enable this button.',
-    guide: 'Update guide'
+    guide: 'Update guide',
+    moved: 'Moved to Release from {version}: Nightly needs your confirmation.',
+    movedInstalls: 'The Release installs by itself.'
   }
 } as const;

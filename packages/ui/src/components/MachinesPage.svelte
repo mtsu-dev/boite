@@ -19,6 +19,7 @@
   import GroupCard from './GroupCard.svelte';
   import MainMachine from './MainMachine.svelte';
   import UpdatesCard from './UpdatesCard.svelte';
+  import ChannelChoice from './ChannelChoice.svelte';
   import { appUpdater, showAppUpdateUi } from '../lib/app-update.svelte';
   import { machineUpdateFailures, machineUpdateState, type MachineUpdates, type MachineUpdateState } from '../lib/machine-updates';
   import PairMachine from './PairMachine.svelte';
@@ -26,6 +27,7 @@
   import WindowAllowlistCard from './WindowAllowlistCard.svelte';
   import WindowExclusionsCard from './WindowExclusionsCard.svelte';
   import type { Store } from '../lib/store.svelte';
+  import type { ServerUpdateStatus } from '@boite/contracts';
   /** `store`: the machine whose windows the page's last cards change, this window's own. */
   let { mobile = false, showTitle = true, onopenthread, store: here }: { mobile?: boolean; showTitle?: boolean; onopenthread?: () => void; store?: Store } = $props();
   /**
@@ -128,6 +130,24 @@
     return state.mode === 'docker' ? `${strings.serverUpdate.docker} docker compose pull && docker compose up -d` : strings.serverUpdate.manual;
   }
 
+  /**
+   * A managed server's channel, chosen on its row as the card chooses the
+   * app's: the server reports whether it keeps one (`choosesChannel`). Docker,
+   * hand-made and Android servers keep their own, and an older core says nothing.
+   */
+  function serverChannel(machine: Machine) {
+    const store = machine.store;
+    const state = store.serverUpdater.snapshot;
+    return !store.localCore && store.owner && store.connection === 'ready' && state?.choosesChannel === true ? state : null;
+  }
+  /** A week after the move, or until the Release replaced the nightly build, the row says it moved by itself. */
+  const MOVED_SHOWN_MS = 7 * 24 * 60 * 60 * 1000;
+  function movedFrom(state: ServerUpdateStatus): string | null {
+    const moved = state.movedToRelease;
+    if (!moved || state.channel !== 'stable') return null;
+    return state.currentVersion.includes('-nightly.') || Date.now() - Date.parse(moved.at) < MOVED_SHOWN_MS ? moved.from : null;
+  }
+
   /** The form already on the page takes it; a second one is drawn only when none is. */
   const topForm = $derived(!desktopShell() && groupStore.principal !== 'owner' && !workspace.machines.some(machine => machine.store.connection === 'ready'));
   async function repair() {
@@ -213,6 +233,8 @@
         {@const home = coreId !== undefined && owner.group?.settingsHome === coreId}
         {@const bots = coreId !== undefined && owner.group?.botsHome === coreId}
         {@const manual = byHand(machine)}
+        {@const channel = gone ? null : serverChannel(machine)}
+        {@const moved = channel && movedFrom(channel)}
         {@const shared = groupThreadsShown(machine, owner, coreId)}
         {@const options = optionsOf(machine, shared && !gone)}
         <li data-core-id={coreId} class="machine-card" class:away={gone} class:lost={away(machine) === 'lost'} data-testid="machine-card" data-group-member={coreId && owner.group?.cores.some(core => core.coreId === coreId) ? "true" : undefined} data-machine-id={machine.id} data-away={away(machine) ?? undefined}>
@@ -272,6 +294,16 @@
               </div>
             {/if}
           </div>
+          {#if channel}
+            <div class="server-channel" data-testid="machine-server-channel">
+              <ChannelChoice channel={channel.channel} testid="machine-server-channel"
+                disabled={machine.store.serverUpdater.busy || ['downloading', 'waiting', 'installing'].includes(channel.phase)}
+                onchoose={(next, consent) => machine.store.serverUpdater.setChannel(next, consent)} />
+              <!-- The move says how it ends: with the Release installing by itself, or with the first Release that reads the data. -->
+              {#if moved}<p class="note" data-testid="machine-server-moved">{fill(strings.serverUpdate.moved, { version: moved })}{#if channel.phase === 'blocked'}{' '}{strings.appUpdate.movedBlocked}{:else if channel.currentVersion.includes('-nightly.')}{' '}{strings.serverUpdate.movedInstalls}{/if}</p>
+              {:else if channel.phase === 'blocked' && channel.version}<p class="note" data-testid="machine-server-blocked">{fill(strings.appUpdate.blocked, { version: channel.version })}</p>{/if}
+            </div>
+          {/if}
           <div class="disclosure-fold" class:open={customizing === machine.id} inert={customizing !== machine.id}>
             <div>
               <div class="icon-choices" role="group" aria-label={strings.machines.icon}>
@@ -445,6 +477,9 @@
   .version::before,
   .last-seen::before,
   .updates::before { content: '·'; margin-right: 6px; color: var(--color-subtle); font-family: var(--font-sans); }
+  /* Under the name, where the icon choices open: the channel, then what it says about it. */
+  .server-channel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0 0 48px; }
+  .server-channel .note { margin: 0; flex: 1 1 260px; min-width: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .update-failure { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
   /* Out of reach: still named and still removable, its state the words a project card's head says ("Builder is
      offline", MachineOffline.svelte) after the status grammar's grey dot, Reconnect among the row's actions. */
@@ -518,7 +553,8 @@
     .row-end :global(.trigger) { min-width: var(--touch-target); min-height: var(--touch-target); }
     .row-end { order: 2; }
     .icon-choices,
-    .error {
+    .error,
+    .server-channel {
       padding-left: 0;
       margin-left: 0;
     }
