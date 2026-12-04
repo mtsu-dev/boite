@@ -491,7 +491,12 @@ The Intel Mac's on 2026-11-20 took 13 min
 after 14 of its 17 tests, on main three times. `browser-actions.test.ts` took
 the refs, actions, windows and native pointer tests (121 s of its 278 s on the
 last green Intel run, 44711558586); until a refresh, each runner's record
-gives the two files that share of the old file's time.
+gives the two files that share of the old file's time. On 2026-12-04 the Intel
+Mac cut `acp.test.ts` at its 300 s deadline after 188 of its 191 tests (run
+47236302185, attempt 1), and the rerun passed in 296 s. `acp-paused-queue.test.ts`
+took the paused-queue family, 45 tests and 131 s of those 296 s (44 to 51 % of
+the old file on every runner), with the helpers both files use in `acp-fixture.ts`;
+the record splits the same way until a refresh.
 
 The UI tests run in two jobs; the first also runs the type checks. Vitest's
 own `--shard` cuts by file count in hash order and put 1218 s of tests on one

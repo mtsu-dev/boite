@@ -43,8 +43,9 @@ test('an agent reads the app\'s language and this device\'s experiments, and a s
     ['experiment.draft-backdrop', false, 'Fond des nouvelles conversations'],
     ['experiment.teams', false, 'Équipes'],
     ['experiment.session-import', false, 'Import de sessions'],
-    ['experiment.discord-presence', false, 'Statut Discord'],
   ]);
+  // The rich presence left the experiments for a setting of the machine, under the name its card gives it.
+  expect(read.settings.find(reading => reading.key === 'discordPresence')).toMatchObject({ value: false, label: 'Statut Discord' });
   expect(read.settings.find(reading => reading.key === 'experiments')).toBeUndefined();
 
   // A sensitive switch shows in the card too, beside its warning, once the agent has read the card's report.

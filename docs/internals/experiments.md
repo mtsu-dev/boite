@@ -4,10 +4,9 @@ An experiment is unfinished work behind a switch in Settings > Experiments.
 Every feature has a tag, `release`, `nightly` or `dev`, and exists only in the
 builds at or above it: a Release has none of the unfinished ones.
 
-Eight experiments exist today, all tagged `nightly`: a Nightly and a Dev
+Seven experiments exist today, all tagged `nightly`: a Nightly and a Dev
 build list their switches, a Release has no Experiments page. They are the
-[new thread background](#new-thread-background) (`draft-backdrop`), the
-[Discord rich presence](presence.md) (`discord-presence`) and six
+[new thread background](#new-thread-background) (`draft-backdrop`) and six
 features released on 2026-11-20 (#1176) before they had run in real use and
 tagged `nightly` again on 2026-11-26: `contacts`, `teams`, `auto-goal`,
 `session-import`, `background-compaction` and `device-stream`.
@@ -20,12 +19,15 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `discord-presence` (Discord rich presence) |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream` |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | none today |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
 `pinned-quotas`, `whip` and `debates` (Council) left the list once nothing
-read them (`FINISHED_EXPERIMENT_IDS`). An
+read them (`FINISHED_EXPERIMENT_IDS`). The
+[Discord rich presence](presence.md) (`discord-presence`) left it on
+2026-12-03 for an owner setting of its own, `discordPresence`, off by default
+([below](#tagging-and-promoting-a-feature)). An
 older app may still report them in `client.preferences`, a device may still
 hold them in `boite.experiments`, and an older core may still send them in
 `client.desktopExperiments`: each side drops an id it does not know, and
@@ -164,21 +166,43 @@ page it belongs to, as [chat files and previews](chat-files.md),
 [preview comments](panel.md#preview-comments), the
 [pointer interactions](interactions.md) and the [Whip](#whip) (Appearance) did.
 
+A feature that starts off once finished is not named in
+`FINISHED_EXPERIMENT_IDS`: the core sends that list to older apps, which read
+each id there as on. The [Discord rich presence](presence.md) went this way on
+2026-12-03, from `nightly` straight to a finished feature in every build:
+
+- its id left `EXPERIMENT_IDS`, `EXPERIMENT_STAGES` and `FEATURE_CUTS`, its
+  flag `__BOITE_HAS_DISCORD_PRESENCE__` went, its modules dropped
+  `markFeature` and left `scripts/ci/feature-modules.ts`, and its two entries
+  became plain lazy loads (`feature-cut.test.ts` checks they name no flag);
+- `presence.set` no longer refuses an activity in a Release;
+- the switch is the machine setting `discordPresence`, off by default, on its
+  own card in Settings > General (`components/presence/PresenceCard.svelte`),
+  with the desktop nav, search and the phone's General index;
+- a card that names `experiment.discord-presence` asks about
+  `discordPresence` (`FORMER_EXPERIMENT_SETTINGS`, read by
+  `checkSettingRequest`), and a card saved before shows the finished
+  experiment's hint under the title "Discord rich presence" (`graduated()`);
+- a desktop app whose `boite.experiments` still holds `discord-presence`
+  saves `discordPresence: true` on the core it started, once, while the
+  setting was never saved (`carryPresenceExperiment` in
+  `lib/presence-switch.ts`), so whoever had it on keeps it on.
+
 ## Out of the build
 
 `FEATURE_CUTS` names the cuts in Release bundles. The UI loses
 the new thread background, Contacts screens, Teams screens, the automatic
-goal threshold control and the Discord rich presence. The core loses the Teams
-runtime, the automatic goal implementation and the Discord rich presence. The
+goal threshold control. The core loses the Teams runtime and the automatic
+goal implementation. The
 Contacts core, session import, background compaction and device stream are
-gated at run time. The Whip, the Council and Mochis ship in every build.
+gated at run time. The Whip, the Council, Mochis and the Discord rich presence ship in every
+build.
 
 A packaged build knows its kind when it is compiled. `featureDefines(version)`
 turns the stamped version into `__BOITE_BUILD_KIND__` and one boolean per
 feature tagged `nightly` or `dev`, derived from `EXPERIMENT_STAGES`. The cuts
 use `__BOITE_HAS_DRAFT_BACKDROP__`, `__BOITE_HAS_CONTACTS__`,
-`__BOITE_HAS_TEAMS__`, `__BOITE_HAS_AUTO_GOAL__` and
-`__BOITE_HAS_DISCORD_PRESENCE__`. Three builds receive the kind and flags:
+`__BOITE_HAS_TEAMS__` and `__BOITE_HAS_AUTO_GOAL__`. Three builds receive the kind and flags:
 
 - the UI, through Vite's `define` (`packages/ui/vite.config.ts`), from the
   root `package.json`;
@@ -208,15 +232,14 @@ the feature's modules. Nothing else may import those modules: one static
 import elsewhere puts them back in every build.
 
 The UI entries are `lib/backdrop-entry.svelte.ts`, `lib/contacts-entry.ts`,
-`lib/teams-entry.ts`, `lib/auto-goal-entry.ts` and
-`lib/presence-entry.svelte.ts`. Shared project rows and the
-Team card also use their flags in `lib/deferred-parts.ts`. The Whip and
-Council keep their lazy entries without build flags.
+`lib/teams-entry.ts` and `lib/auto-goal-entry.ts`. Shared project rows and the
+Team card also use their flags in `lib/deferred-parts.ts`. The Whip, the
+Council and the Discord rich presence keep their lazy entries without build
+flags.
 
 The core builds the Teams store in its constructor and admits a prompt
-synchronously. `teams-entry.ts`, `auto-goal-entry.ts` and `presence-entry.ts`
-put the flag before `require`, which Bun can drop the same way; without the
-presence the core has no `presence.set` method, as in a core from before it. `teams-entry.ts` also gates the
+synchronously. `teams-entry.ts` and `auto-goal-entry.ts` put the flag before
+`require`, which Bun can drop the same way. `teams-entry.ts` also gates the
 dynamic import of `team-cli.ts`. The team tables and the code for reading and
 removing stored records ship in every build.
 
@@ -245,8 +268,8 @@ checked as what they are; the Linux x64 job also runs the second.
 `scripts/ci/feature-cut.test.ts` plants a leak and a lost marker, checks the
 marker call in every listed module and that no other module calls
 `markFeature`, fails on a file of a feature's directory that is in neither
-list of `feature-modules.ts` and checks that the Whip and Council left
-`EXPERIMENT_IDS` and their entries read no flag. It also checks each cut's
+list of `feature-modules.ts` and checks that the Whip, the Council and the
+Discord rich presence left `EXPERIMENT_IDS` and their entries read no flag. It also checks each cut's
 entry and bundles a cut module with Bun as a Release. A direct import shows
 up in the scan, while an import behind its flag drops out.
 

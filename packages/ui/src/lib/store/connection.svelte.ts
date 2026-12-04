@@ -746,7 +746,14 @@ export class Connection {
       this.#threadList = kept ? { client, generation, cursor: answer.cursor! } : null;
       if (!kept) this.#listDrops += 1;
       this.threadListIssue = null;
-      const listedLive = () => { this.startup.threadsLoaded(); this.#caughtUp.listed(); };
+      const listedLive = () => {
+        this.startup.threadsLoaded(); this.#caughtUp.listed();
+        // Only a whole list says which layouts lost their thread. One that left rows to a newer read, a thread
+        // opening as the page loads, lacks those rows until that read lands them, and would drop that thread's panel.
+        const listed = new Set(s.threads.map(t => s.threadKey(t.id)));
+        const stale = unlistedPanels(s.machineId, listed, s.openThread ? s.threadKey(s.openThread.id) : null);
+        rightPanel.prune(key => stale(key) && !rightPanel.documents.drafted(key));
+      };
       if (threadRead.leftRows) this.startup.keepProvisionalThreads(threadRead.protected);
       // A newer read still owns some held rows. If it gives them up, read the list again.
       if (!threadRead.leftRows) listedLive();
@@ -759,9 +766,6 @@ export class Connection {
       const read = reopening && s.openThread?.id === reopening && !s.openThread.unread
         ? s.threads.find(t => t.id === reopening) : undefined;
       if (read) read.unread = false;
-      const listed = new Set(s.threads.map(t => s.threadKey(t.id)));
-      const stale = unlistedPanels(s.machineId, listed, s.openThread ? s.threadKey(s.openThread.id) : null);
-      rightPanel.prune(key => stale(key) && !rightPanel.documents.drafted(key));
       work.settle(s.threads.length > 0 || onboardingSeen());
     }).catch(error => {
       if (!current()) return;

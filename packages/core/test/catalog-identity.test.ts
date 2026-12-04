@@ -243,7 +243,8 @@ test('an agent that rewrites its own configuration on every run keeps the last g
   expect(await ask(account.id)).toEqual(first);
   const config = join(account.isolationDir!, 'models.toml');
   let run = 0;
-  during(() => writeFileSync(config, `run = ${++run}\n`));
+  // A stamp reads no file: each run's rewrite has its own size, since two of one size in one clock tick look alike.
+  during(() => writeFileSync(config, `run = ${++run}\n`.repeat(run)));
   writeFileSync(config, 'model = "edited"\n');
   expect(await ask(account.id)).toEqual(first);
   await settle();

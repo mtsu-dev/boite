@@ -5,7 +5,7 @@
  * output git produces for a rename and a binary file.
  */
 
-import { chmodSync, mkdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { DIFF_MAX_BYTES, RpcErrorCode } from '@boite/contracts';
@@ -130,20 +130,34 @@ describe('git.status', () => {
     expect(statSync(index).mtimeMs).toBe(old.getTime());
   });
 
-  test('a git that does not answer is stopped by its own process and the read refused by name', async () => {
+  test('a git that does not answer is stopped with what it started, and the read refused by name', async () => {
     const path = await fixture();
     const threadId = await threadIn(path, 'repo');
+    // Like `/usr/bin/git` on macOS, a shim whose own child does the work: under Rosetta that child
+    // took minutes, and outliving the stopped git it kept every translated launch of the machine waiting.
+    const childPid = `${path}.child-pid`;
+    const shim = `const child = Bun.spawn([process.execPath, '-e', 'await Bun.sleep(20000)'], { stdio: ['ignore', 'ignore', 'ignore'] });
+await Bun.write(${JSON.stringify(childPid)}, String(child.pid));
+await Bun.sleep(20000);`;
     const spawn = harness.core.procs.spawn.bind(harness.core.procs);
     const spy = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, _command, _args, options) =>
-      spawn(scope, process.execPath, ['-e', 'await Bun.sleep(20000)'], options),
+      spawn(scope, process.execPath, ['-e', shim], options),
     );
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    let child = 0;
     try {
       const started = Date.now();
-      expect(await thrown(readGit(harness.core, threadId, path, ['status'], 300))).toThrow(/git status did not answer within 0.3 s/);
-      expect(Date.now() - started).toBeLessThan(5_000);
+      const refused = thrown(readGit(harness.core, threadId, path, ['status'], 3000));
+      await waitFor(() => existsSync(childPid) && readFileSync(childPid, 'utf8') !== '');
+      child = Number(readFileSync(childPid, 'utf8'));
+      expect(await refused).toThrow(/git status did not answer within 3 s/);
+      expect(Date.now() - started).toBeLessThan(10_000);
       await waitFor(() => harness.core.procs.liveCount(threadId) === 0);
+      await waitFor(() => !alive(child));
     } finally {
       spy.mockRestore();
+      // Only on failure: the pid the shim captured at its spawn.
+      if (child > 0 && alive(child)) process.kill(child);
     }
   });
 
