@@ -199,8 +199,8 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
 function routineBlock(routines: readonly AgentRoutine[]): { routineLines: string[]; routinesHashed: unknown[] } {
   const coming = routines.filter(r => !spentAgentRoutine(r));
   return {
-    routineLines: coming.map(r => `- ${JSON.stringify(r.name)} (${r.id}): ${scheduleText(r.schedule)}${r.enabled ? r.nextAt !== null ? `, next ${new Date(r.nextAt).toISOString()}` : ', done' : ', off'}${r.check ? `, wakes you only when its check prints something new: ${JSON.stringify(r.check)}` : ''}`),
-    routinesHashed: coming.filter(r => r.schedule.kind !== 'once').map(r => [r.id, r.name, r.schedule, r.enabled, r.check ?? null]),
+    routineLines: coming.map(r => `- ${JSON.stringify(r.name)} (${r.id}): ${scheduleText(r.schedule)}${r.enabled ? r.nextAt !== null ? `, next ${new Date(r.nextAt).toISOString()}` : ', done' : ', off'}${r.check ? `, wakes you only when its check prints something new: ${JSON.stringify(r.check)}` : ''}${r.apart ? ', runs apart' : ''}`),
+    routinesHashed: coming.filter(r => r.schedule.kind !== 'once').map(r => [r.id, r.name, r.schedule, r.enabled, r.check ?? null, ...(r.apart ? [true] : [])]),
   };
 }
 

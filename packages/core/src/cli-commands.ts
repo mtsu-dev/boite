@@ -107,7 +107,10 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
                                  [text], close <id> [how]; --blocked, --see
   mochi tidy [undo [<id>]]       its nightly tidy's notes, or undo one
   mochi routines|triggers        list routines or event triggers
-  mochi schedule <json>          name, prompt, schedule; optional id (an edit keeps what it leaves out), enabled and check (a command: wake only when it prints something new)
+  mochi schedule <json>          name, prompt, schedule; optional id (an edit keeps what it leaves out), enabled, check (a command: wake only when it prints something new) and apart (true: a pass apart prepares it, you hear only what it found)
+  mochi checkpoints [routine]    what the passes of routines run apart left: the
+                                 last of each, or the last few of one routine
+                                 (its id or name) with their text
   mochi unschedule <routine-id>  remove one routine
   mochi watch|unwatch <thread-id>
                                  put a thread of its projects on its desk, or
