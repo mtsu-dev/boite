@@ -125,6 +125,11 @@ test('a turn Boite starts in a gone folder fails once with the folder named, and
   const summary = await client.call('threads.get', { threadId: lost.id });
   expect(summary.retry).toBeNull();
   expect(summary.folderGone).toMatchObject({ path: lost.cwd, turnId: delivered.id, branch: 'boite/lost-work', worktree: true });
+
+  // In a fresh worktree, the failed turn can still be resumed; the missing folder no longer explains it.
+  const fresh = await client.call('threads.recoverFolder', { threadId: lost.id, action: 'worktree' });
+  expect(fresh.recovery).toMatchObject({ kind: 'interrupted', turnId: delivered.id });
+  expect(fresh.recovery?.detail).toBeUndefined();
 });
 
 test('check again keeps the thread waiting while the folder is missing, then clears it and resumes the failed turn once it is back', async () => {

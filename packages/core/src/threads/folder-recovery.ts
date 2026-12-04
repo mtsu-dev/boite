@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Project, ProjectId, RpcParams, ThreadFolderAction, ThreadSummary } from '@boite/contracts';
+import type { Project, ProjectId, RpcParams, ThreadFolderAction, ThreadSummary, TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf, refused } from '../errors.ts';
 import { worktreeRemovalKey } from '../worktree-cleanup-state.ts';
@@ -76,9 +76,10 @@ async function intoFolder(core: Core, thread: ThreadSummary, projectId: ProjectI
   const target = core.projects.require(projectId);
   await requireProjectFolder(thread, target);
   if (target.id !== thread.projectId) {
+    const failed = folderGoneOf(core.journal, thread)?.turnId ?? null;
     const moved = await core.threads.move(thread.id, target.id, true);
-    recovered(core, thread);
-    return moved;
+    recovered(core, thread, failed);
+    return withLoad(core, core.threads.require(moved.id));
   }
   const cwd = target.kind === 'drafts' ? makeDraftFolder(target.path, draftFolderName(thread.title, new Date())) : target.path;
   return relocate(core, thread, target, cwd, null, false);
@@ -123,17 +124,29 @@ async function requireProjectFolder(thread: ThreadSummary, project: Project): Pr
  */
 function relocate(core: Core, thread: ThreadSummary, project: Project, cwd: string, branch: string | null, namingPending: boolean): ThreadSummary {
   const kept = [folderGoneKey(thread.id), worktreeRemovalKey(thread.id)].map(key => [key, core.journal.getSetting(key)] as const);
-  recovered(core, thread);
+  const failed = folderGoneOf(core.journal, thread)?.turnId ?? null;
+  clearRecords(core, thread);
+  let moved: ThreadSummary;
   try {
-    return withLoad(core, core.threads.moves.relocate(thread.id, project, cwd, branch, namingPending));
+    moved = core.threads.moves.relocate(thread.id, project, cwd, branch, namingPending);
   } catch (error) {
     for (const [key, value] of kept) if (value !== undefined) core.journal.setSetting(key, value);
     throw error;
   }
+  if (failed !== null) core.threads.resumes.forgetDetail(thread.id, failed);
+  return withLoad(core, core.threads.require(moved.id));
 }
 
-/** The cleanup's notice and the missing folder's record go once the thread works elsewhere. */
-function recovered(core: Core, thread: ThreadSummary): void {
+/**
+ * The thread works elsewhere: the cleanup's notice and the missing folder's
+ * record go, and the turn the folder failed keeps its Resume without that reason.
+ */
+function recovered(core: Core, thread: ThreadSummary, failed: TurnId | null): void {
+  clearRecords(core, thread);
+  if (failed !== null) core.threads.resumes.forgetDetail(thread.id, failed);
+}
+
+function clearRecords(core: Core, thread: ThreadSummary): void {
   clearFolderGone(core.journal, thread.id);
   core.journal.deleteSetting(worktreeRemovalKey(thread.id));
 }
