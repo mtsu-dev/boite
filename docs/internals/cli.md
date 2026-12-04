@@ -1056,8 +1056,9 @@ thread. The MCP tool takes it as `boite_settings_request` with `page:
 `archived`), `projects` (those entrusted to it), `model`, `effort`,
 `autoMemory` (the memory pass), `eventWakes` (automatic project and desk wakes),
 `addProjects` (the mochi may add a folder of its machine as a project, off by
-default), `subagents` and `dailyBudget` (dollars a day,
-or `null` for none). It prints the mochi's name, each value and, for status,
+default), `subagents`, `dailyBudget` (dollars a day,
+or `null` for none), and when it writes to the user: `notify`, `watch` and
+`morningBrief` ([mochis](mochis.md)). It prints the mochi's name, each value and, for status,
 projects, models and efforts, the choices; a model reads `<provider>/<model>`,
 and its choices span every provider signed in on the machine. The listing cuts
 long instructions and choice lists to their start, one key or `--json` prints

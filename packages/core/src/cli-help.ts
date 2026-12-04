@@ -99,7 +99,8 @@ ${CONTROL_HELP}
   settings mochi [key]           a mochi's settings a card may change:
                                  ${AGENT_SETTING_KEYS.slice(0, 5).join(', ')},
                                  ${AGENT_SETTING_KEYS.slice(5, 9).join(', ')},
-                                 ${AGENT_SETTING_KEYS.slice(9).join(', ')}
+                                 ${AGENT_SETTING_KEYS.slice(9, 13).join(', ')},
+                                 ${AGENT_SETTING_KEYS.slice(13).join(', ')}
                                  (--mochi <name>; yours in your own conversation)
   settings mochi request <key> <value> --why <text>
                                  a card asking the user to change one, for you

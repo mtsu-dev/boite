@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import { RpcErrorCode, type AgentCreated, type AgentProfile } from '@boite/contracts';
+import { agentMorningRoutine, RpcErrorCode, type AgentCreated, type AgentProfile } from '@boite/contracts';
 import { test } from '../test/fake-client';
 import { FakeClient } from './fake-client';
 import { sharedPair } from '../test/shared-projects';
@@ -320,4 +320,45 @@ test.each(['directory', 'search', 'read'] as const)('project reach excludes a gr
       expect(result).toMatchObject({ code: RpcErrorCode.Refused });
     }
   } finally { pair.close(); }
+});
+
+test('fake notify, watch and morningBrief cards as the core: a new mochi has its brief, the card switches that routine, and the profile keeps what a save leaves out', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const mira = await agent(client);
+  const brief = async () => agentMorningRoutine((await client.call('agents.snapshot', {})).routines, mira.id);
+  const made = (await brief())!;
+  expect(made).toMatchObject({ builtin: 'morning', enabled: true, schedule: { kind: 'daily', time: '09:00' } });
+  // A built-in mochi gets none.
+  const operator = await client.call('agents.builtin.ensure', { kind: 'contacts' });
+  expect(agentMorningRoutine((await client.call('agents.snapshot', {})).routines, operator.id)).toBeUndefined();
+
+  const { id: threadId } = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
+  await client.call('turns.start', { threadId, prompt: 'Configure the mochi.' });
+  await client.settled();
+  const read = await client.call('agents.settings.read', { threadId, agent: mira.id });
+  expect(['notify', 'watch', 'morningBrief'].map(key => read.settings.find(s => s.key === key)?.value)).toEqual(['when-needed', null, '09:00']);
+  await expect(client.call('agents.settings.request', { threadId, agent: mira.id, key: 'watch', value: 3, reason: 'Faster' })).rejects.toThrow();
+  const apply = async (key: 'notify' | 'watch' | 'morningBrief', value: unknown) => {
+    const card = await client.call('agents.settings.request', { threadId, agent: mira.id, key, value, reason: 'As the user said' });
+    await client.call('agents.settings.apply', { threadId, questionId: card.questionId });
+    return card.setting;
+  };
+  await apply('notify', 'each-step');
+  await apply('watch', 60);
+  expect(await apply('morningBrief', 'off')).toMatchObject({ previous: '09:00', value: null });
+  expect(await brief()).toMatchObject({ id: made.id, enabled: false });
+  expect(await apply('morningBrief', '7:30')).toMatchObject({ previous: null, value: '07:30' });
+  expect(await brief()).toMatchObject({ id: made.id, enabled: true, schedule: { time: '07:30' } });
+  // A save that names neither field keeps both, as the settings form saves.
+  const profile = (await client.call('agents.snapshot', {})).profiles.find(p => p.id === mira.id)!;
+  expect(profile).toMatchObject({ notify: 'each-step', watchMinutes: 60 });
+  const { notify: _notify, watchMinutes: _watch, id: _id, revision, createdAt: _created, updatedAt: _updated, ...form } = profile;
+  expect(await client.call('agents.profile.save', { id: mira.id, expectedRevision: revision, value: { ...form, name: 'Mira Two' } })).toMatchObject({ name: 'Mira Two', notify: 'each-step', watchMinutes: 60 });
+
+  // On or off is the user's: the mochi's own thread neither switches nor removes it, nor marks another.
+  const own = (await client.call('agents.open', { agentId: mira.id })).threadId;
+  const current = (await brief())!;
+  await expect(client.call('agents.routine.save', { threadId: own, id: current.id, expectedRevision: current.revision, value: { ...current, enabled: false } })).rejects.toThrow('the user turns the morning brief off');
+  await expect(client.call('agents.routine.remove', { threadId: own, routineId: current.id })).rejects.toThrow('the morning brief is the user\'s');
+  await expect(client.call('agents.routine.save', { value: { ...current, name: 'Second', builtin: 'morning' } })).rejects.toThrow('already has a morning brief');
 });

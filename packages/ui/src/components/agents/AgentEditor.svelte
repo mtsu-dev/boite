@@ -23,6 +23,7 @@
   import { avatarLit } from '../../lib/avatar-lit';
   import RobotPicker from './RobotPicker.svelte';
   import AgentMachine from './AgentMachine.svelte';
+  import AgentWhenItWrites from './AgentWhenItWrites.svelte';
 
   /**
    * Creates an agent with its Create button, or edits one in its settings (`embedded`), where
@@ -351,6 +352,7 @@
         <Menu placement="bottom" label={labels.status} items={(builtin ? ['active', 'paused'] as const : ['active', 'paused', 'archived'] as const).map(id => ({ id, label: labels[id], checked: status === id, radio: true }))} onpick={id => void pickStatus(id as AgentProfile['status'])} testid="agent-status"><span class="ui-label">{labels[status]}</span></Menu>
       </div>
       {#if profile}<AgentMachine {view} agent={stored() ?? profile} />{/if}
+      {#if profile}<AgentWhenItWrites {view} agent={stored() ?? profile} />{/if}
       {#if builtin && view.store.owner}
         <div class="agent-field agent-reset">
           <span>{labels.builtin.reset}<small class="hint">{labels.builtin.resetHint}</small></span>
