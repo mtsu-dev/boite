@@ -63,3 +63,20 @@ test('rows loaded after opening become visible unless the user takes over or clo
     stop();
   }
 });
+
+test("the list's own snapping is off while it follows the fold, and back once it stops", () => {
+  for (const end of ['time', 'pointer']) {
+    const { scroller, header, frame } = opening();
+    scroller.style.scrollSnapType = 'y proximity';
+    const own = scroller.style.scrollSnapType;
+    expect(own).not.toBe('');
+    revealFold(header, 700);
+    // Snapped back to the row it rested on, each step would leave the list where it was.
+    expect(scroller.style.scrollSnapType).toBe('none');
+    frame();
+    expect([scroller.scrollTop, scroller.style.scrollSnapType]).toEqual([120, 'none']);
+    if (end === 'pointer') header.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    else frame(performance.now() + 1000);
+    expect(scroller.style.scrollSnapType).toBe(own);
+  }
+});

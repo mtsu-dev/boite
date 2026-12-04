@@ -5,7 +5,8 @@
  * pushed past the bottom edge, and stops when the fold's header reaches the
  * top, so a fold longer than the list still starts at its header. A wheel,
  * a touch, a press on the list or its scrollbar, or a scrolling key hands it
- * back to the user at once.
+ * back to the user at once. The list's own snapping is off while it follows:
+ * each step would otherwise land back on the row the list last rested on.
  */
 
 /** The keys that scroll a list with the focus inside it. */
@@ -39,10 +40,14 @@ export function revealFold(header: Element, follow = FOLLOW_MS, contentReady?: P
   if (!section || !scroller || typeof requestAnimationFrame !== 'function') return () => {};
   const padding = parseFloat(getComputedStyle(scroller).paddingBottom) || 0;
   let frame = 0, until = 0, stopped = false;
+  /** The snapping the list had before the follow, set back when it stops; null while it was never taken off. */
+  let snap: string | null = null;
   const key = (event: KeyboardEvent) => { if (SCROLL_KEYS.has(event.key)) stop(); };
   const stop = () => {
     stopped = true;
     cancelAnimationFrame(frame);
+    if (snap !== null) scroller.style.scrollSnapType = snap;
+    snap = null;
     scroller.removeEventListener('wheel', stop);
     scroller.removeEventListener('touchstart', stop);
     scroller.removeEventListener('pointerdown', stop);
@@ -62,6 +67,8 @@ export function revealFold(header: Element, follow = FOLLOW_MS, contentReady?: P
   };
   const start = () => {
     if (stopped) return;
+    snap = scroller.style.scrollSnapType;
+    scroller.style.scrollSnapType = 'none';
     until = performance.now() + follow;
     frame = requestAnimationFrame(step);
   };
