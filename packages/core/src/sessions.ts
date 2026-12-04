@@ -80,6 +80,8 @@ export interface Identity {
   pluginId?: string;
   /** Set on a plugin connection: what the owner granted of what its manifest asks for, the whole of what it reaches. */
   permissions?: readonly PluginPermission[];
+  /** Set on an agent connection of a routine's pass run apart: it reaches `APART_METHODS` only. */
+  apart?: boolean;
 }
 
 /** Who a session key speaks as: an owner link's key is the owner, a device link's the guest. */

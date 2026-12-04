@@ -405,6 +405,7 @@ export class FakeAgents {
     'agents.routine.save': p => this.saveRoutine(p),
     'agents.routine.remove': p => this.removeRoutine(p),
     'agents.routine.run': p => this.runRoutine(p),
+    'agents.checkpoints': () => [],
     'agents.trigger.save': p => this.triggers.save(p),
     'agents.trigger.remove': p => this.triggers.remove(p),
     'agents.trigger.test': p => this.triggers.test(p),
@@ -776,8 +777,8 @@ export class FakeAgents {
       if (p.threadId !== undefined) this.refuse('builtin: only the owner adds the morning brief; ask for it with boite settings mochi request morningBrief <HH:mm> --why <reason>');
       if (agentMorningRoutine(this.routines.values(), agent.id)) this.refuse(`builtin: ${agent.name} already has a morning brief`);
     }
-    const builtin = previous?.builtin ?? sentMark;
-    const routine = this.stamp({ ...value, ...(builtin ? { builtin } : {}), check, checkSeen, nextAt, lastTurnId: previous?.lastTurnId ?? null, lastOutcome: previous?.lastOutcome ?? null, lastScheduledAt, quietRun }, previous, 'routine') as AgentRoutine;
+    const builtin = previous?.builtin ?? sentMark, { apart: sent, ...kept } = value, apart = sent === undefined || sent === null ? previous?.apart === true : sent === true;
+    const routine = this.stamp({ ...kept, ...(builtin ? { builtin } : {}), ...(apart ? { apart: true } : {}), check, checkSeen, nextAt, lastTurnId: previous?.lastTurnId ?? null, lastOutcome: previous?.lastOutcome ?? null, lastScheduledAt, quietRun }, previous, 'routine') as AgentRoutine;
     this.routines.set(routine.id, routine);
     this.bump();
     return structuredClone(routine);
@@ -787,7 +788,7 @@ export class FakeAgents {
     const current = agentMorningRoutine(this.routines.values(), agentId);
     if (time === null) return current?.enabled ? this.saveRoutine({ id: current.id, expectedRevision: current.revision, value: { ...current, enabled: false } }) : current ?? null;
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    if (!current) return this.saveRoutine({ value: { agentId, name: AGENT_MORNING_NAME, prompt: AGENT_MORNING_PROMPT, schedule: { kind: 'daily', time, timezone }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null, builtin: 'morning' } });
+    if (!current) return this.saveRoutine({ value: { agentId, name: AGENT_MORNING_NAME, prompt: AGENT_MORNING_PROMPT, schedule: { kind: 'daily', time, timezone }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null, builtin: 'morning', apart: true } });
     const schedule: AgentSchedule = current.schedule.kind === 'daily' ? { ...current.schedule, time } : { kind: 'daily', time, timezone };
     return this.saveRoutine({ id: current.id, expectedRevision: current.revision, value: { ...current, schedule, enabled: true } });
   }

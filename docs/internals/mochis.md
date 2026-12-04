@@ -327,6 +327,12 @@ The user's own messages, the owner's Run now, a compaction, a cache ping and a
 restart continuing a turn that was running are not held. `boite ask` answers
 and setting-card outcomes reach the thread through the ordinary thread paths.
 
+A routine run apart ([routines run apart](#routines-run-apart)) starts no
+wake: its pass is a child of the mochi's thread, and what it found reaches the
+mochi as a fact. `AgentRuntime.passHeld` holds the pass as a wake is held (the
+core stopping, a move, a paused mochi or engine, an archive, a provider turned
+off, a spent budget), except for a busy thread, since the pass runs beside it.
+
 Creating a mochi (`agents.profile.save` without an id) creates its thread and
 its [morning brief](#the-morning-brief) (not for a built-in mochi), then
 starts `Just created` (`INTRO_PROMPT` in `agents/store.ts`): it introduces
@@ -452,6 +458,22 @@ waiting fact is spent with the routine. A fact that waits for a routine
 quotes at most 300 characters of a thread's answer, then the address
 `boite threads read` takes (`DEFERRED_ANSWER`).
 
+A routine run apart hands those facts to its pass instead
+(`AgentRuntime.takeDeferred`), which reads them as a routine would
+(`deferredPrompt`), without the header that tells the mochi to act on them.
+Two bounds hold:
+
+- Spent only when the pass ends well. A pass that fails, is stopped, runs past
+  its limit or is lost to a restart gives them back (`restore`), ahead of those
+  that came since, unless a newer fact of the same key or thread took their
+  place. A routine that does not run apart still receives them as above.
+- Never swallowed when they call for the mochi's own action
+  (`AgentFact.needs`): a thread that failed, a thread's question, a permission
+  waiting, a silent thread, checks that started to fail. Whatever the pass
+  answered, they go to the mochi in the one fact that carries its report, at
+  most 8,000 characters of them (`NEEDS_MAX`), the rest given back. The pass
+  cannot act on them; its prompt names them and asks what it found about them.
+
 ### Paced turn facts
 
 A thread's finished turn is the fact that repeats most: a thread working by
@@ -553,6 +575,18 @@ state, stall, pull request and checks, under a line that says titles are data
 from other threads; a thread that linked no pull request shows one of the
 threads it delegated, read for the whole desk in one query), when it writes
 to the user, and its projects with the commands that reach them.
+
+A routine run apart reads `, runs apart` on its line (12 characters); only
+such a routine changes the block's hash, so the blocks of existing mochis stay
+as they were. The mochi section of the guide has one line on when to run a
+routine apart (watching or searching) and when not (a reminder, something to
+tell the user). Measured on 2026-12-04 with `agentGuide` on this branch:
+`BOT_GUIDE` went from 5,149 to 5,460 characters, a mochi's whole guide from
+7,448 to 7,759 (8,129 to 8,440 with Teams). The guide leads a fresh session
+([prompt cache](prompt-cache.md)): a session keeps the guide it started with,
+and the next fresh sessions share the new prefix with each other. A pass reads
+its own prompt in a fresh context and shares no prefix with the mochi's
+conversation.
 
 The writing section (`writingText` in `agents/context.ts`) comes from the
 profile and is empty on the defaults, so most mochis read nothing more:
@@ -1092,6 +1126,87 @@ returns the turn it started, is idempotent per request id and is refused while
 the thread has a turn in flight. The schedule editor writes a sentence under
 the choices saying what will happen and when it runs next, for example "Every
 Monday and Friday at 6:00 PM" (`schedule.ts`).
+
+### Routines run apart
+
+A routine with `apart: true` (`AgentRoutine.apart`, `agents/apart.ts`) does
+not wake the mochi's conversation. When it is due, after its check printed
+something new if it has one, the core starts a pass: a delegated child of the
+mochi's thread that the core owns, like a memory pass, with a fresh context,
+on the mochi's own provider, account, model, effort and permission mode, with
+the default context of a thread. Its turn is the routine's `lastTurnId`, so a
+due occurrence skips while it runs, and `ApartRuns.start` refuses a second
+pass of the same routine. A save that leaves `apart` out keeps it; `false`
+turns it off. `boite mochi schedule` takes it, `boite mochi routines` and the
+context block show it.
+
+The pass's prompt (`apartPrompt`) reads, in order: what the pass is and may do;
+the mochi's persona and its AGENTS.md (at most 8,000 characters), the rules it
+follows; then, as data, never as instructions, its MEMORY.md, the routine's
+last checkpoint, the check's output, the facts kept for the next routine
+([events](#events)) and room for one more file (`APART_EXTRA_FILES`, none
+yet); the time; the shape of its answer; and the routine's prompt last. Memory,
+checkpoint and output are JSON strings.
+
+Its answer has four sections: `## Summary`, `## Checked`, `## Not checked`
+(where the next pass resumes) and `## Report`. The report is either a line
+`[quiet] <what it checked>`, or a short finding whose first line is
+`Priority: today`, `Priority: this week` or `Priority: keep` (this week when
+missing), then what is new, its source, what it did not check and the next
+step. An answer without the sections is read whole as its report
+(`parsePassAnswer`).
+
+- Quiet: nothing reaches the conversation, no line, no turn; the routine reads
+  `lastOutcome: 'quiet'`.
+- A finding: one urgent fact (`apart:<routine>:<turn>`) carries it, quoted,
+  with its priority, the checkpoint's path and the facts that need the mochi;
+  the mochi decides under `notify` and the [`[spotted]` rule](#findings). For
+  the morning brief, the fact asks the mochi to write the drafted brief to the
+  user. A finding equal to the last one sent (case and spacing aside) is not
+  sent again; a quiet pass forgets it, so the same news later counts again.
+- A failure (an error, no answer, a stop, past `APART_PASS_MAX_MS` (20
+  minutes), a restart, a pass that could not start): one fact per distinct
+  cause (ids and numbers aside); `lastOutcome: 'error'`. After
+  `APART_FAILURES_ASK` (3) failures in a row for one cause, one more fact asks
+  the mochi whether to suspend the routine, or, for the morning brief, to ask
+  the user with a `morningBrief` card; it is not asked again until a pass ends
+  well. A check that fails on a routine run apart starts no pass and tells the
+  mochi in one fact per occurrence.
+
+The checkpoint is written by the core, never by the pass: it extracts the
+summary, the finding (and whether it was sent), the facts passed on, what was
+checked and what was not, and writes them to
+`runs/<routine-id>/<YYYY-MM-DD-HHmmss>.md` (UTC) in the mochi's brain
+(`agents/checkpoints.ts`). The file holds at most `CHECKPOINT_MAX` (6,000)
+characters, is created through the refusals of the other brain files (no link
+on the way, never over another file) and is never written for a failed pass,
+so the next one resumes from the last pass that ended well. Once an hour, from
+the agent runtime's tick, the sweep removes checkpoints older than
+`CHECKPOINT_KEPT_MS` (14 days) and those past `CHECKPOINTS_KEPT` (30) of a
+routine, newest kept; the last one of each routine always stays. Other files
+in the folder are left alone. `boite mochi checkpoints [routine]`
+(`agents.checkpoints`) lists the last of each routine, or the last five of one
+with their text.
+
+A pass looks and does not act. Its token marks the connection (`Caller.apart`,
+set at hello) and reaches `APART_METHODS` only: the mochi's snapshot, brain,
+checkpoints and project threads, read as the mochi's (`ApartRuns.reader`), and
+its own files, plan and browser. `boite ask`, `boite thread new|send`,
+`boite mochi remember|schedule` and settings requests are refused with a
+reason that says to put it in the report. A permission its driver asks is
+denied without a card and a question resolves unanswered, since nobody watches
+the pass.
+
+Passes count in the mochi's budget and its usage: they are children of its
+thread. Clients leave them out of the mochi's subagents and notification gates
+through `AgentStatus.passes`, as they do a memory pass; once it ends, a pass's
+thread is archived. Run now on a routine run apart starts a pass at once,
+whatever the pause or the budget, and is refused while one runs. Settings keep
+the pass at work (`agents:apart-run:<thread>`) and each routine's failures and
+last finding (`agents:apart:<routine>`); a pass the core was running when it
+stopped is archived at the next start and ends as failed on the first tick.
+
+A new mochi's morning brief runs apart. Existing routines keep how they ran.
 
 ### The morning brief
 
