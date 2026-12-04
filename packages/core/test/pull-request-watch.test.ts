@@ -431,7 +431,8 @@ async function watchedThread(timing = { intervalMs: 0, coalesceMs: 0 }) {
   harness = await startTestCore({ pullRequestWatches: timing });
   const owner = await harness.connect();
   const { threadId } = await echoThread(harness, owner);
-  harness.core.journal.setSetting(`linked-pull-requests:${threadId}`, [{ url: URL, repository: 'example/repo', number: 7, title: 'Change', state: 'OPEN', draft: false, head: 'feature', base: 'main', headRepository: 'example/repo', checkedAt: Date.now() }]);
+  // Seed the link 1 s before the watch starts so a sub-millisecond watch read is strictly newer.
+  harness.core.journal.setSetting(`linked-pull-requests:${threadId}`, [{ url: URL, repository: 'example/repo', number: 7, title: 'Change', state: 'OPEN', draft: false, head: 'feature', base: 'main', headRepository: 'example/repo', checkedAt: Date.now() - 1000 }]);
   const github = fakeGitHub();
   spyOn(harness.core.pullRequests, 'gh').mockImplementation((_thread, args) => answer(github, args));
   const watches = harness.core.pullRequestWatches;
