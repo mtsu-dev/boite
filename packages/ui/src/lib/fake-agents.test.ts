@@ -171,6 +171,21 @@ test('the fake keeps notebooks as the core does: started with their subject, a m
   expect(found.hits).toMatchObject([{ source: 'notebook', where: 'release-train' }]);
 });
 
+test('the fake keeps an open list as the core does: one line per item, a closed one in the archive where recall finds it', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  const agent = await client.call('agents.profile.save', { value: { name: 'Scout', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+  expect(await client.call('agents.open.list', { agentId: agent.id })).toMatchObject({ exists: false, items: [], count: 0 });
+  const mockup = await client.call('agents.open.add', { agentId: agent.id, text: 'Confirm the sidebar mockup', waits: 'user' });
+  const invoice = await client.call('agents.open.add', { agentId: agent.id, text: 'Send the invoice to Marc' });
+  expect(mockup.item).toMatchObject({ id: expect.stringMatching(/^[a-z2-9]{4}$/), state: 'waits user', text: 'Confirm the sidebar mockup' });
+  expect((await client.call('agents.open.list', { agentId: agent.id, waiting: true })).items.map(item => item.id)).toEqual([mockup.item.id]);
+  await expect(client.call('agents.open.update', { agentId: agent.id, id: 'zzzz', text: 'x' })).rejects.toThrow('no item zzzz');
+  await client.call('agents.open.close', { agentId: agent.id, id: invoice.item.id, reason: 'sent on Friday' });
+  expect(await client.call('agents.open.list', { agentId: agent.id })).toMatchObject({ exists: true, count: 1, waiting: 1 });
+  const found = await client.call('agents.memory.recall', { agentId: agent.id, query: 'invoice marc' });
+  expect(found.hits).toMatchObject([{ source: 'archive', snippet: expect.stringContaining(`closed [${invoice.item.id}] doing: Send the invoice to Marc`) }]);
+});
+
 test('entrusting a thread keeps the other mochis\' desks; archiving it ends the entrustment, as in the core', async ({ ready }) => {
   const { client } = await ready({ delayMs: 0 });
   const save = (name: string) => client.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'active' } });

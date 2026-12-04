@@ -1,6 +1,7 @@
 import { nextAgentOccurrence, placeMemoryNote, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './fake-client/builtin-bots';
 import { FakeNotebooks } from './fake-client/notebooks';
+import { FakeOpenItems } from './fake-client/open-items';
 import type {
   AgentAccountGrant, AgentBuiltin, AgentBrain, AgentBrainRoot, AgentEntrustment, AgentProfile, AgentQueuedMove, AgentRecord, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentSession, AgentStatus, AgentWatch, AgentsRpcMethods, AgentsSnapshot, RpcParams, RpcResult, Thread, Turn
 } from '@boite/contracts';
@@ -121,7 +122,9 @@ export class FakeAgents {
   private configs = new Map<string, AgentRuntimeConfig>();
   private brains = new Map<string, AgentBrain>();
   /** Each mochi's notebooks, beside its brain (fake-client/notebooks.ts). */
-  private notebooks = new FakeNotebooks(agentId => `${this.getBrain(agentId).path}/notebooks`, message => this.refuse(message));
+  /** Each mochi's open list, in its brain (fake-client/open-items.ts). */
+  private openItems = new FakeOpenItems(agentId => this.getBrain(agentId).path, message => this.refuse(message));
+  private notebooks = new FakeNotebooks(agentId => `${this.getBrain(agentId).path}/notebooks`, message => this.refuse(message), agentId => this.openItems.archived(agentId));
   private grants: AgentAccountGrant[] = [];
   private entrusted: AgentEntrustment[] = [];
   private limits: AgentsSnapshot['limits'] = { paused: false };
@@ -158,8 +161,8 @@ export class FakeAgents {
   private runtime(id: string): AgentRuntimeConfig {
     const agent = this.profile(id), saved = this.configs.get(id);
     // As on the core, the profile owns the default route: a profile save is what the runtime reads next.
-    if (saved) return structuredClone({ ...saved, eventWakes: saved.eventWakes === true, addProjects: saved.addProjects === true, defaultRoute: agent.selection });
-    return structuredClone({ defaultRoute: agent.selection, allowedRoutes: [{ ...agent.selection, model: agent.selection.model ?? 'default', id: 'default', name: 'Default' }], subagents: { enabled: true, paused: false, profiles: [], anyModel: true }, autoMemory: true, eventWakes: false, addProjects: false, dailyBudgetUsd: null });
+    if (saved) return structuredClone({ ...saved, nightlyTidy: saved.nightlyTidy !== false, eventWakes: saved.eventWakes === true, addProjects: saved.addProjects === true, defaultRoute: agent.selection });
+    return structuredClone({ defaultRoute: agent.selection, allowedRoutes: [{ ...agent.selection, model: agent.selection.model ?? 'default', id: 'default', name: 'Default' }], subagents: { enabled: true, paused: false, profiles: [], anyModel: true }, autoMemory: true, nightlyTidy: true, eventWakes: false, addProjects: false, dailyBudgetUsd: null });
   }
   private threadOf(agentId: string): string | null { return [...this.sessions.values()].find(s => s.agentId === agentId)?.threadId ?? null; }
 
@@ -407,6 +410,14 @@ export class FakeAgents {
     'agents.notebook.get': p => this.notebooks.get(this.mochiOf(p), p),
     'agents.notebook.note': p => this.notebooks.note(this.mochiOf(p), p),
     'agents.memory.recall': p => this.notebooks.recall(this.mochiOf(p), p),
+    'agents.open.list': p => this.openItems.list(this.mochiOf(p), p.waiting === true),
+    'agents.open.add': p => this.openItems.add(this.mochiOf(p), p),
+    'agents.open.update': p => this.openItems.update(this.mochiOf(p), p),
+    'agents.open.close': p => this.openItems.close(this.mochiOf(p), p),
+    // The fake runs no tidy: no note, nothing to undo.
+    'agents.tidy.notes': p => { const config = this.runtime(this.mochiOf(p)); return { enabled: config.autoMemory !== false && config.nightlyTidy !== false, running: false, notes: [] }; },
+    'agents.tidy.run': () => this.refuse('the in-memory client runs no nightly tidy'),
+    'agents.tidy.undo': () => this.refuse('no tidy to undo: boite mochi tidy lists them'),
     'agents.routine.save': p => this.saveRoutine(p),
     'agents.routine.remove': p => this.removeRoutine(p),
     'agents.routine.run': p => this.runRoutine(p),

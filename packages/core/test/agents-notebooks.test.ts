@@ -5,7 +5,7 @@ import { AGENT_MEMORY_MAX, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOKS_MAX } from '@boit
 import { connect } from '../src/client.ts';
 import { botCommand } from '../src/agents/cli.ts';
 import { agentContext } from '../src/agents/context.ts';
-import { MEMORY_TARGET } from '../src/agents/memory.ts';
+import { MEMORY_TARGET } from '../src/agents/pass-child.ts';
 import { makeAgent, scripted, settled } from './agent-fixture.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';

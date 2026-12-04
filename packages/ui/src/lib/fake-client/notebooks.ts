@@ -15,9 +15,12 @@ export class FakeNotebooks {
   readonly #books = new Map<string, Map<string, Page>>();
   readonly #folder: (agentId: string) => string;
   readonly #refuse: (message: string) => never;
-  constructor(folder: (agentId: string) => string, refuse: (message: string) => never) {
+  /** The lines of the mochi's archive: its closed open items (fake-client/open-items.ts). */
+  readonly #archive: (agentId: string) => readonly string[];
+  constructor(folder: (agentId: string) => string, refuse: (message: string) => never, archive: (agentId: string) => readonly string[] = () => []) {
     this.#folder = folder;
     this.#refuse = refuse;
+    this.#archive = archive;
   }
 
   #book(agentId: string): Map<string, Page> {
@@ -76,11 +79,15 @@ export class FakeNotebooks {
     const terms = messageSearchTerms(params.query);
     if (!terms.length) this.#refuse('query: expected at least one word of letters or digits');
     const limit = Math.min(Math.max(1, params.limit ?? AGENT_RECALL_DEFAULT), AGENT_RECALL_MAX);
-    const hits: AgentRecallHit[] = [...this.#book(agentId)].flatMap(([name, page]) => page.text.split('\n').flatMap(line => {
+    const hitsOf = (lines: readonly string[], source: 'notebook' | 'archive', where: string): AgentRecallHit[] => lines.flatMap(line => {
       const grade = line.trim() ? gradeMessage(line, terms) : null;
       const day = /\b(\d{4}-\d{2}-\d{2})\b/.exec(line)?.[1];
-      return grade ? [{ source: 'notebook' as const, where: name, at: day ? Date.parse(`${day}T00:00:00Z`) : null, ...grade }] : [];
-    })).sort((a, b) => b.score - a.score || (b.at ?? 0) - (a.at ?? 0));
+      return grade ? [{ source, where, at: day ? Date.parse(`${day}T00:00:00Z`) : null, ...grade }] : [];
+    });
+    const hits: AgentRecallHit[] = [
+      ...[...this.#book(agentId)].flatMap(([name, page]) => hitsOf(page.text.split('\n'), 'notebook', name)),
+      ...hitsOf(this.#archive(agentId), 'archive', 'memories-archive.md'),
+    ].sort((a, b) => b.score - a.score || (b.at ?? 0) - (a.at ?? 0));
     return { query: params.query.trim(), hits: hits.slice(0, limit), more: Math.max(0, hits.length - limit) };
   }
 }

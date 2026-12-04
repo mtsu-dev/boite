@@ -178,6 +178,24 @@ notebooks, its older notes, its earlier conversations and the final answers of
 the threads on its desk. A notebook you copy into that folder, another mochi's
 `MEMORY.md` for example, is read like the others.
 
+What the mochi follows or waits for, a promise it made, an answer it waits
+from you, a review it waits on, goes in its open list, `OPEN.md` in the brain
+folder: one line per item with a short id, its state and its dates. The mochi
+adds, updates and closes items itself; a closed item moves to its older notes,
+dated, where it can still find it. The list starts with the first item, or with
+the first nightly tidy, which moves the follow-ups out of `MEMORY.md`.
+
+At night, around 3 a.m., after a day you spoke with it and while it is not
+working, a mochi tidies its memory on its own, outside its conversation and
+without a message: it merges repeated lines, drops what the day made stale,
+moves the detail of a subject into its notebook, closes in its open list what
+the day settled and marks the items that have not moved in two weeks, so it
+asks you whether they still hold. A line it drops goes to the older notes, and
+each tidy keeps the files as they were for a week, so the last one can be
+undone. The mochi notes that you agreed to something only with your own words,
+the day you said them and what they answered; a "yes" it cannot tie to one
+proposal is noted as still waiting for your answer.
+
 The model, effort and permission chips under its message box change its
 settings, as its settings page does, and its next answer uses them. On a
 paired device they only show its settings.

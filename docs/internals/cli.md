@@ -585,6 +585,11 @@ boite contacts [view]|forward|connect|start|share|ask-owner|refuse|cut|deliver|b
 boite mochi memory [--domain <name>]
 boite mochi remember [--domain <name> [--about <text>]] [--section <title>] [--replace <start>] <fact>
 boite mochi recall [--limit <n>] <words>
+boite mochi open [--waiting]
+boite mochi open add <text> [--waits user|other] [--blocked <what>] [--see <pointer>]
+boite mochi open update <id> [text] [--waits user|other|none] [--blocked <what>|none] [--see <pointer>|none]
+boite mochi open close <id> [how]
+boite mochi tidy [undo [<id>] [--force]]
 boite mochi routines
 boite mochi triggers
 boite mochi schedule <json>
@@ -1153,7 +1158,14 @@ list of notebooks ([Notebooks](mochis.md#notebooks)). `mochi recall <words>`
 prints dated excerpts holding every word from its notebooks, older notes,
 earlier conversations and the final answers of its desk threads, 20 unless
 `--limit <n>`, and says that finding nothing proves nothing
-([Recall](mochis.md#recall)). `mochi
+([Recall](mochis.md#recall)). `mochi open` prints its open list, one line per
+item, or with `--waiting` what waits for the user; `mochi open add|update|close`
+changes one item, a closed one moving to `memories-archive.md`, and a full list
+refuses with what to close or merge ([Open list](mochis.md#open-list)). `mochi
+tidy` prints the notes of its last nightly tidies, with the tokens each used,
+and `mochi tidy undo [<id>]`
+puts back the files of one, refused when one changed since unless `--force`
+([Nightly tidy](mochis.md#nightly-tidy)). `mochi
 routines` lists its routines, `mochi schedule <json>` saves one (`name`,
 `prompt`, `schedule`, with `id` to edit one, keeping what the edit leaves out, and `enabled`), `mochi unschedule
 <routine-id>` removes one. `mochi watch|unwatch <thread-id>` puts a thread of
