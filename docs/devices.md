@@ -20,8 +20,10 @@ runs the conversation. Boite installs nothing.
 | Android | The Android SDK with Platform-Tools, and the Emulator package for emulators |
 | iOS | A Mac with the Xcode command line tools |
 
-Boite finds the Android SDK through `ANDROID_HOME`, then `ANDROID_SDK_ROOT`,
-then Android Studio's own folder. Set one of them if your SDK is elsewhere.
+Boite finds the Android SDK through `ANDROID_HOME`, or `ANDROID_SDK_ROOT`
+when that is unset. A set variable is the only place Boite looks, so it must
+name your SDK. Without either, Boite looks in Android Studio's own folder,
+then around an `adb` on your PATH.
 
 ### Watch and drive a device
 
@@ -33,10 +35,10 @@ then Android Studio's own folder. Set one of them if your SDK is elsewhere.
    device you want. A platform that is missing says why.
 4. On Android, tap or drag on the screen. The bar under it has Back, Home,
    Recent apps, Rotate, Power button, Enter and a delete key. Rotate works on
-   emulators only.
+   an emulator, and on a phone with the live device stream.
 
-On a computer, click the screen, then type. Escape is Back, and the wheel
-scrolls. A phone uses the text field under the screen instead.
+On a computer, click the screen, then type. Escape is Back, and with the live
+device stream the wheel scrolls. A phone uses the text field under the screen instead.
 
 iOS Simulators are view only in the panel: the agent drives them itself.
 
@@ -49,7 +51,8 @@ Without it, the panel shows screenshots, a few per second, and only printable
 ASCII text reaches an Android device. With it on, an Android emulator or phone
 plays as live video, a drag is a real drag, any text can be typed, and copy
 and paste work both ways. It has no sound. Text beyond ASCII goes through the
-device's clipboard and replaces what it held.
+device's clipboard and replaces what it held. A browser that cannot decode
+H.264 video, or a stream that stops, falls back to screenshots and says so.
 
 ## Windows of your desktop
 
@@ -64,7 +67,8 @@ The first capture of an app in a project asks you in the chat:
 - Always for this project adds the app to the project's allowed apps.
 - Refuse, or no answer within 10 minutes, refuses it.
 
-Every capture leaves a small picture of it in the conversation. On a phone you
+Every screenshot or clip leaves a small picture of it in the conversation. A
+live view in the Window panel posts nothing to the chat. On a phone you
 get a notification for the request.
 
 Settings, Machines and updates has two lists:
@@ -82,7 +86,7 @@ have not allowed stay hidden from the agent.
 | --- | --- |
 | Windows | Yes, even a window covered by others |
 | Linux | On an X11 session only. Refused under Wayland and with no display |
-| macOS | Not available yet |
+| macOS | Not available |
 
 ## A virtual desktop for the agent
 

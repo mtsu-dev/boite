@@ -24,9 +24,11 @@ come from your instructions to the agent.
 4. The agent can ask the same members for another round. They review the
    whole work again from scratch.
 
-Unless you or your instructions name others, the members are one model each from Claude Code, Codex and
-Antigravity, at the Xhigh reasoning level. A model without that level runs
-at its strongest level below it.
+Unless you or your instructions name others, the members are one model each
+from Claude Code, Codex and Antigravity, at the Xhigh reasoning level. A model
+without that level runs at its strongest level below it, or at its default
+when it has no levels. A level named for one member must exist on its model,
+or the council does not start.
 
 A council needs no Git, no pull request and no code: it works on a plan, an
 idea or a design choice as well as on a diff. A member reads the request and
@@ -41,8 +43,8 @@ score, and the table of rounds under them.
 - Write to every member, or type `@` to address one AI. A member reads your
   message at the start of the next round, so it never changes a review under
   way.
-- Close this round ends the round now: whoever has not answered has no score in
-  it.
+- Close this round ends the round now: a member still writing keeps what it
+  wrote so far as its answer, and one that wrote nothing is absent from it.
 - Stop the council ends it. A round under way then sends nothing back.
 
 ## The scores
@@ -51,7 +53,7 @@ score, and the table of rounds under them.
 | --- | --- |
 | `7/10` | The score the member wrote |
 | `none` | The member said a score means nothing for this request |
-| `no score` | The member gave no score line, or did not answer in time |
+| `no score` | The member gave no score line, or wrote nothing in time |
 
 Boite never makes a score up and runs no summary of its own. What a member
 writes is an answer to read: it approves nothing in your place.
@@ -78,7 +80,8 @@ plan mode.
 - The request and each update hold up to 12,000 characters.
 - A member that is not installed or cannot run refuses the whole council.
   Boite never swaps in another model.
-- A member past the time is absent from that round and asked again in the next.
+- A member past the time keeps what it wrote so far as its answer. One that
+  wrote nothing is absent from that round and asked again in the next.
 - Only a top-level conversation starts a council: not a subagent, a team chat,
   an archived conversation or one whose subagents are paused.
 - Stopping the conversation's subagents or archiving it stops a round under

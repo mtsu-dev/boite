@@ -22,10 +22,8 @@ switch off or close the app, the status goes away.
 The switch belongs to the computer the desktop app runs on: only the desktop
 app sets the status, on that computer, and another machine of your group
 keeps its own. A phone lists the card under General when it is paired as the
-owner, and its switch changes that computer's choice.
-
-If you had the Discord rich presence experiment on in a Nightly, the switch
-is on after the update.
+owner, and its switch changes that computer's choice. Show project names is
+kept by the app you set it in: turn it on in the desktop app itself.
 
 It works with the Discord app and its Canary and PTB builds, and with
 Vesktop, Legcord, Equibop, WebCord and other clients that show a Discord

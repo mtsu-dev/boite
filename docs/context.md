@@ -40,10 +40,9 @@ too short to summarize, or was just summarized, a line says so and nothing chang
 
 ### Automatic compaction
 
-Settings, Advanced, Automatic compaction sets when Boite compacts for you.
+Settings, System, Automatic compaction sets when Boite compacts for you.
 It starts on, with Before the prompt cache expires only. Turned off, each
-agent keeps its own behaviour. A choice you saved, off included, stays as you
-left it.
+agent keeps its own behaviour.
 
 | Setting | What it does |
 | --- | --- |
@@ -61,13 +60,14 @@ left it.
 - Claude summary instructions replaces the summary prompt of Claude.
   `/compact` followed by your own instructions wins over it.
 - Automatic compactions wait while a goal or a loop is active.
-- On a phone connected as the owner, Automatic compaction is a row in the
-  machine's settings.
+- On a phone connected as the owner, Automatic compaction is a card under
+  Settings, System.
 
 Background compaction is available in Nightly and Dev builds and is off by
 default. Turn it on for a machine in Settings, Experiments. Customize it for
-each conversation type under Settings, System, Automatic compaction. Every
-automatic compaction then runs on a copy of the session:
+each conversation type under Settings, System, Automatic compaction. An
+automatic compaction then runs on a copy of the session when one can start,
+and otherwise compacts the conversation as usual. With a copy,
 no compaction shows in the conversation, which stays free and takes the
 summary once it is ready, behind a small divider. With a token limit, the copy
 also starts once the conversation reaches 85% of it, while you keep working. It works with Claude and Codex; OpenCode 2 uses its
@@ -113,7 +113,8 @@ and go out in order once it is back.
 
 Both work with every agent and keep running when you switch conversations or
 close the app. The bar above the box can pause, resume or remove them. After a
-restart of Boite, press resume to continue.
+restart of Boite, press resume to continue. Archiving the conversation pauses
+them.
 
 In a Claude conversation, a job Claude schedules for itself keeps it running
 after the turn until the job is over or removed. Stop or archiving the
@@ -135,7 +136,8 @@ while the agent keeps working, even while it waits for input.
 Edit a message you sent to replace it and everything after it. Boite also
 restores the files the removed turns changed, unless something else edited
 them since or another agent still works in the folder. File backups cover the
-newest 50 turns of a conversation.
+newest 50 turns of a conversation, and are deleted once it has been archived
+or marked Done for more than seven days.
 
 A Git operation that moved HEAD during the removed turns, such as a pull, a
 merge, a rebase or a checkout, is not undone. The files it changed stay as it

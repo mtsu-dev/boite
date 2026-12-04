@@ -37,9 +37,12 @@ better: a workflow is a tool it may reach for, not an obligation.
 | Run on another model or level | A Codex reviewer at high effort |
 | Work in its own Git worktree | A fix on a branch of its own |
 | Run on another machine of your group | A step in that machine's copy of the project |
+| Run on the host of a [shared project](contacts.md#share-a-project) | A step in the host's checkout |
 
 A step without a model runs on the conversation's agent, account, model and
-reasoning level. The agent can add steps to a run that is still going, after
+reasoning level. A step on a shared project's host uses the host's model,
+permissions and checkout, and the limit on executions running at once does not
+apply to it. The agent can add steps to a run that is still going, after
 it read the first results.
 
 ## Read the graph
@@ -72,8 +75,9 @@ its output, with Open conversation. Back to the graph returns to the run.
 - Stop asks first, then stops the running steps. The rest never starts and
   finished steps keep their results.
 - A failed step blocks steps that depend on it. Independent steps and other
-  items keep running. Retry starts a fresh conversation for the failed step
-  with the previous error and keeps the earlier conversation's history.
+  items keep running. Retry starts a fresh conversation for a failed or
+  stopped step with the previous error and keeps the earlier conversation's
+  history.
 - Stopping or archiving the conversation stops its runs too.
 - An update or a restart from the app hands the run over: the next start of
   Boite runs the cut steps again. After a crash, or when Boite stayed stopped

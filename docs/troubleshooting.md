@@ -26,7 +26,7 @@ on the desktop and on a phone connected as the owner.
   Level, Source, Thread, text and Period. New records appear while it is open.
   Load older goes further back.
 
-Memory and processes and Task manager have their own pages in Settings, Advanced
+Settings, Memory and processes holds Resource limits and Task manager
 ([task manager](task-manager.md)).
 
 The files themselves are in the `logs` folder of Boite's data folder, on the
@@ -40,8 +40,8 @@ report ([updates](updates.md)).
 ## Export a report
 
 1. In Settings, Diagnostics, press Export anonymized logs.
-2. The file holds the last 24 hours: environment, grouped problems, threads
-   and the timeline.
+2. The file holds the last 24 hours, up to 20,000 log records: environment,
+   grouped problems, threads and the timeline.
 
 The desktop app saves the full report in Downloads, including reports larger
 than 5 MiB. If it prompts you to update Boite on the machine that produced the
@@ -60,12 +60,12 @@ across exports of one machine.
 2. Fill the Title and What happened: what you did, what you expected and what
    you saw.
 3. Leave Include anonymized logs on, or turn it off.
-4. Read the Preview: it is the exact text of the issue.
-5. Press Create the issue.
-
-When the GitHub CLI is signed in on the machine that runs Boite, the issue is
-created on the Boite repository and its link shows. Otherwise the issue opens
-in your browser, and the page names the export file to drag into it.
+4. Press Preview and read the text of the issue.
+5. When the GitHub CLI is signed in on the machine that runs Boite, press
+   Create the issue: the issue is created on the Boite repository and its
+   link shows. Otherwise press Open on GitHub: a prefilled issue opens in your
+   browser, with a shorter text than the preview, and the page names the
+   export file to drag into it.
 
 Agents can read anonymized logs is on by default. An agent can then check
 whether Boite itself failed and draft an issue about it. It reads the
@@ -74,11 +74,10 @@ ones it started. Turn the switch off on the same page to stop it.
 
 ## Common problems on macOS
 
-- Boite refuses to open the first time: the build is signed ad hoc. Allow it
-  in System Settings, Privacy & Security, or run once
+- Boite refuses to open the first time: that build is signed ad hoc, not
+  with a Developer ID ([install](install.md#install-on-macos)). Allow it in
+  System Settings, Privacy & Security, or run once
   `xattr -cr /Applications/Boite.app`.
-- A desktop notification shows as coming from Script Editor, and a click on
-  it does not open the conversation: Boite shows it through AppleScript.
 
 ## Common problems on Linux
 

@@ -57,8 +57,10 @@ the old image: an older version may not read newer data. Do not update with
 - On a private network or VPN, set `BOITE_BIND` in `.env` to the host's
   private address, and change the host of the printed link to that address.
 - For HTTPS, put a reverse proxy in front that forwards WebSockets and keeps
-  the `Host` and `Origin` headers, and set `BOITE_PUBLIC_URL` to its exact
-  `https://` address. Never expose plain HTTP to the internet.
+  the `Host` and `Origin` headers, and add `BOITE_PUBLIC_URL`, set to its exact
+  `https://` address, under `environment:` of the service in `compose.yaml`.
+  A value in `.env` alone does not reach the server. Never expose plain HTTP
+  to the internet.
 
 ## Without Docker
 
@@ -85,7 +87,8 @@ WantedBy=default.target
 ```
 
 `BOITE_MACHINE_NAME` is the name your devices see, else the host name. Data
-lives in `~/.local/share/boite2`. On the server, run these with the path of
+lives in `~/.local/share/boite2`, or `$XDG_DATA_HOME/boite2` when
+`XDG_DATA_HOME` is set; `--data-dir` or `BOITE_DATA_DIR` picks another folder. On the server, run these with the path of
 the install folder, here `~/.local/lib/boite/`:
 
 - `~/.local/lib/boite/boite-core pair --owner` prints a link for a desktop
@@ -98,7 +101,10 @@ the install folder, here `~/.local/lib/boite/`:
 
 Such a server, and the Android one below, update from Settings, Machines and
 updates with owner access: Update installs, Cancel stops a download, and a
-failed update restores the previous version and its data. On the server:
+failed update restores the previous version and its data. The systemd server
+updates only when it runs from the folder laid out above, which its account
+can write, under a user service named `boite.service` (or the name in
+`BOITE_SERVER_SERVICE`) with `Restart=on-failure` or `no`. On the server:
 `boite server check`, `boite server update`, `boite server cancel`.
 
 ## On an Android phone
@@ -120,7 +126,8 @@ Follow the app's Keep it running section: many phones stop background apps.
 
 ## What changes when Boite runs elsewhere
 
-- Paths are the server's: type a project's path, there is no folder picker.
+- Paths are the server's: the project picker lists the server's folders, or
+  you type a path. Your computer's own folder dialog is not offered.
 - Agents sign in on the server. Use the device-code sign-ins of
   [accounts](accounts.md), since a server has no browser.
 - The CPU cap, focus guard and audio mute work on Windows only.

@@ -944,11 +944,32 @@ only answers it needs no second review. mtsu-patrol skips a push of at most
 150 changed lines after such a review (a setting in its panel) and says so in
 its summary.
 
-Follow the [PR rules](../../AGENTS.md#follow-through-on-pull-requests): inspect CI
-and review findings together, verify and group fixes before pushing, and report
-unresolved bugs or unavailable reviews. Acknowledgements need no reply or repeat
-review request unless they contain a new finding. A regression test must catch
-a failure existing coverage cannot detect.
+### Following a pull request
+
+- A ready PR gets an mtsu-patrol review; a draft gets CI only. Without write
+  access, follow [working from a fork](../../CONTRIBUTING.md#working-from-a-fork).
+- Read every finding and the failures of every applicable job before changing
+  code. Verify each finding against the current head, fix the valid ones and
+  explain the rejected ones. Group related fixes into one verified push.
+- Track CI and reviews together; do not wait for one before reading the other.
+  A paused, quota-limited or delayed review is a status to report.
+- Reply in each thread with the fix commit and evidence, then resolve it. A
+  bot's acknowledgement is not a finding and needs no reply; mention a bot only
+  when a question needs its answer, and never request another review of a head
+  it is already reviewing.
+- Diagnose a failed job before retrying it; with the head unchanged, rerun only
+  the failed jobs. A merge-queue failure removes the PR
+  ([pull request runs](#pull-request-runs)): fix it like any failure, then
+  merge again.
+- Merge the base only when a conflict or a dependency requires it.
+- Done means required checks pass, the automatic review of the current head
+  has finished (or the head only answers a review with no critical or major
+  finding), and actionable findings are addressed. Otherwise report the head,
+  failing checks, unresolved finding links and the next action.
+- Commands, captures and reports cite the branch under review.
+- A regression test must catch a failure existing coverage cannot; extend an
+  existing scenario when it exercises the same behavior, and keep meaningful
+  assertions when making the suite faster.
 
 ## Security and labels
 
