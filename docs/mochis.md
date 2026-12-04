@@ -118,6 +118,39 @@ stays readable.
 - When a routine without a check ends in "Checked" three times in a row, its
   next run tells the mochi so, with the command that adds a check. The count
   starts over when the mochi has something to say or the routine gets a check.
+- A routine can run apart. When it is due, after its check if it has one, a
+  separate helper with a fresh start prepares it instead of the mochi's
+  conversation. The helper reads the mochi's instructions and memory, the note
+  the routine's last run left and what the check printed, then looks without
+  acting: it cannot ask you anything, start or steer a thread, or change the
+  mochi's memory, routines or settings. Boite enforces those limits and refuses
+  permissions it would ask for; with full access, what it runs and writes on
+  your computer is held back only by its instructions, as in the conversation.
+  - Nothing new: nothing appears in the conversation.
+  - Something new: the mochi hears it once, with a priority in words (today,
+    this week, keep), and decides whether to tell you. The same news is not
+    passed on again while nothing changed.
+  - A run that fails is told to the mochi once. After three failures in a row
+    for the same reason, the mochi is asked whether to suspend the routine.
+  - News that waited for the routine goes to the helper. What needs the mochi
+    (a thread that failed, asks you something, waits on a permission or stays
+    silent) reaches it with the helper's report, even when nothing else was
+    found. When the run fails, that news waits for the next one.
+- Running apart suits a routine that watches or searches. A reminder, or a
+  routine whose point is to tell you something, stays in the conversation. The
+  routine's editor does not offer the choice yet: ask the mochi. The morning
+  brief of a new mochi runs apart, and the mochi writes you the brief the
+  helper drafted. Routines that existed before are unchanged.
+- Each run apart leaves a dated note in the mochi's brain folder, under
+  `runs/`, one folder per routine: what it did, what it found, what it checked
+  and did not, and where the next run picks up. The next run reads the last
+  one. Notes older than 14 days go, a routine keeps at most 30, and its last
+  one always stays.
+- Runs apart count in the mochi's daily budget. None runs while the mochi is
+  paused, over its budget or on a provider that is turned off. Stop on the
+  mochi's conversation, Pause or Pause every mochi also ends a run in progress;
+  that does not count as a failure, and the news it held waits for the next
+  run.
 - After downtime, at most one missed occurrence of a routine runs.
 - With "Resume threads after a usage limit" on (Settings, AI accounts,
   Limits), a routine or event that failed on a spent limit runs again once

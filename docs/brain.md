@@ -113,7 +113,8 @@ Hooks still run in a mode that skips approvals. They are off in a Neutral
 
 ## Going further
 
-- [Mochis](mochis.md): each mochi has a brain folder of its own.
+- [Mochis](mochis.md): each mochi has a brain folder of its own, where its
+  routines run apart leave a note per run under `runs/`.
 - [Plugins](plugins.md): Boite's own extensions.
 - [Accounts](accounts.md): separate accounts and what they share.
 - [Subagents](subagents.md): context modes that leave the brain out.
