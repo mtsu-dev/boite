@@ -462,7 +462,7 @@
     // A long conversation whose prompt cache expired asks first (`lib/cold-resume.ts`), checked at once so a warm send empties the box before any await.
     const resumed = !asked && !editedThread && inputStore.openThread?.id === inputKey && !prompt.trimStart().startsWith('/') ? inputStore.openThread : null;
     const cold = resumed && coldAsks(inputStore, resumed, sendChoice) ? await coldSend(inputStore, resumed, {
-      here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === prompt && state.attachments === images,
+      here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === prompt && state.attachments === images && !state.editing,
       queue: afterCompaction => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, afterCompaction, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) && (emptyBox(state), resetHistory(state), recall = null, true) }) : null;
     if (cold === 'send') return void submit(nextDraft, true); // After the question: the queue, the box and the connection are read again, as a fresh send.
     if (cold !== null) { requestAnimationFrame(grow); return; }

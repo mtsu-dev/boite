@@ -372,7 +372,7 @@ export function composerMethods(ctx: FakeContext, methods: () => FakeMethods): P
       if (thread && (newMessage || params.sendNow)) assertFakeMachineWritable(thread);
       const record = state.write(params.section, params.id, value, privateMode ? ctx : undefined, ctx);
       if (thread && newMessage) cancelFakeMachineMoveForInput(ctx, thread);
-      if (params.section === 'inputs' && params.sendNow && value?.input.queued.length) state.sendNow(params.id);
+      if (params.section === 'inputs' && params.sendNow && value?.input.queued.length && (params.sendNowFor === undefined || params.sendNowFor === value.input.queued[0]!.id)) state.sendNow(params.id);
       state.schedule(ctx);
       return { accepted: true, record };
     },

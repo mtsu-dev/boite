@@ -353,6 +353,22 @@ test.for([['Send as is', 'confirm-alt'], ['Compact, then send', 'confirm-ok']])(
   expect(compactions()).toBe(before);
 });
 
+test('an edit another device opened while the dialog was open never turns the send into a rewind', async ({ app: _app }) => {
+  coldThread();
+  const before = store.openThread!.messages.length;
+  const earlier = store.openThread!.messages.find(message => message.role === 'user')!;
+  await write('Same words as the old one');
+  await waitFor(() => dialog() !== null);
+  // The synced box: same text and pictures, now editing an older message.
+  store.composerStates['t-trace']!.editing = earlier.id;
+  query<HTMLButtonElement>('[data-testid=confirm-alt]').click();
+  await waitFor(() => dialog() === null);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(store.openThread!.messages.length).toBe(before);
+  expect(input().value).toBe('Same words as the old one');
+  store.composerStates['t-trace']!.editing = null;
+});
+
 test('a question the agent asked while the dialog was open is not answered with the message', async ({ app: _app }) => {
   coldThread();
   await write('Meant as a new message');

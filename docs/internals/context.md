@@ -446,8 +446,10 @@ the compacting state. Claude and Codex end a compaction as any other turn,
 in error when the agent reports a failed result or turn; neither was tried
 on a live failed compaction. A Send now whose click crossed the hold lifts
 `COMPACTION_FAILED` and sends the message as is: the put names the message
-the click was for (`sendNowFor`), and the core and the fake lift the hold
-only when that message is still the head.
+the click was for (`sendNowFor`), and the core and the fake arm Send now
+and lift the hold only when that message is still the head. An edit another
+device opens on the box during the question stops the send, leaving the text
+in the box: it never becomes a rewind.
 
 The question re-reads the open thread after `threads.capabilities` and after
 the answer: a thread no longer at rest (`threadActive`) or cold, a queue no

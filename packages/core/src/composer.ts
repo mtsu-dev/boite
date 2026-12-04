@@ -238,7 +238,8 @@ export class Composer {
     if (params.section === 'inputs') {
       // An emptied queue keeps the turn's boundary: the app's typing can reach the core after it, ahead of the prompt it queued before it.
       if (!record.value?.input.queued.length) this.#forced.delete(params.id);
-      else if (params.sendNow) this.#forced.set(params.id, record.value.input.queued[0]!.id);
+      // Send now arms only for the message it was clicked for, when the put names it: never a replacement at the head.
+      else if (params.sendNow && (params.sendNowFor === undefined || params.sendNowFor === record.value.input.queued[0]!.id)) this.#forced.set(params.id, record.value.input.queued[0]!.id);
     }
     this.#schedule([{ section: params.section, id: params.id }]);
     return { accepted: true, record };

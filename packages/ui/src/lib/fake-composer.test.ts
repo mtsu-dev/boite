@@ -291,7 +291,7 @@ test.each([false, true])('as the core, a prompt queued behind a compaction that 
       effort: thread.effort, permissionMode: thread.permissionMode, speed: thread.speed ?? null };
     const queued = value('');
     queued.input.queued.push({ id: 'after-compact', text: 'Meant for the summary', attachments: [], choice, afterCompaction: failed.id });
-    await client.call('composer.put', { section: 'inputs', id: 't-trace', expectedRevision: 0, value: queued, ...(sendNow ? { sendNow } : {}) });
+    await client.call('composer.put', { section: 'inputs', id: 't-trace', expectedRevision: 0, value: queued, ...(sendNow ? { sendNow, sendNowFor: 'after-compact' } : {}) });
     const sent = async () => (await client.call('threads.get', { threadId: 't-trace' })).messages.some(message => message.parts.some(part => part.type === 'text' && part.text === 'Meant for the summary'));
     if (sendNow) {
       await vi.waitFor(async () => expect(await sent()).toBe(true));
