@@ -1738,11 +1738,16 @@ routines, desk and status only), `agents.brain.get`, `agents.memory.note`,
 the projects of another machine through that machine's `groupBots`
 permission. A paired device reads
 `agents.snapshot`, `agents.open`, `agents.runtime.get`, `agents.brain.get`,
-`agents.notebooks.list` and `agents.notebook.get`
+`agents.notebooks.list` and `agents.notebook.get`, `agents.open.list` and
+`agents.tidy.notes`
 (`packages/contracts/src/access.ts`), sends it outside events
 (`agents.event`) and talks to the mochi through its thread like any other;
-configuration, account grants and entrusting stay owner-only. A plugin granted
-`agents.read` reads the same brain and notebooks as a device does.
+configuration, account grants and entrusting stay owner-only. No plugin reads
+its notebooks: `agents.read` opens `agents.brain.get`, while
+`agents.notebooks.list` and `agents.notebook.get` are in `PLUGIN_CLOSED` and
+no permission opens `agents.notebook.note` or `agents.memory.recall`. Its open
+list and tidy notes are closed the same way (`agents.open.list`,
+`agents.tidy.notes`).
 
 ## Verification
 
