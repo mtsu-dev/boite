@@ -89,4 +89,25 @@ describe('desktop smoke evidence', () => {
     expect(tree.text.split('\n')[0]).toBe(header);
     expect(tree.rows[3]!.command).toEndWith('--socket /tmp/k.sock');
   });
+
+  test('times a launch that ends, and stops one still running at its deadline instead of waiting for it', async () => {
+    const { timedLaunch } = await import('./desktop-smoke-evidence.ts');
+    expect(await timedLaunch([process.execPath, '-e', 'process.exit(3)'], 30)).toMatch(/^exited with 3 after \d+ ms$/);
+    const at = performance.now();
+    expect(await timedLaunch([process.execPath, '-e', 'setTimeout(() => {}, 60_000)'], 1)).toBe('still running after 1 s, stopped');
+    expect(performance.now() - at).toBeLessThan(10_000);
+  });
+
+  test('keeps the header and the busiest rows by CPU, each cut', async () => {
+    const { busiest } = await import('./desktop-smoke-evidence.ts');
+    const ps = [
+      '  PID  PPID STAT  %CPU %MEM     ELAPSED COMMAND',
+      '  101     1 Ss     0.0  0.1       10:00 /usr/libexec/idle',
+      '  102     1 Rs    97.5  2.0       00:40 /usr/libexec/oahd-helper ' + 'x'.repeat(300),
+      '  103     1 S     12.0  0.5       01:00 /usr/sbin/mds',
+    ].join('\n');
+    const lines = busiest(ps, 2).split('\n');
+    expect(lines.map(line => line.trim().split(/\s+/)[0])).toEqual(['PID', '102', '103']);
+    expect(lines[1]!.length).toBe(200);
+  });
 });
