@@ -4,15 +4,16 @@
  * The file is served by a local server; every core has its own data directory.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  ANNOUNCEMENT_LIMITS, announcementApplies, checkAnnouncements, compareAnnouncementVersions, RpcErrorCode,
+  ANNOUNCEMENT_LIMITS, announcementApplies, announcementUrl, checkAnnouncements, compareAnnouncementVersions, RpcErrorCode,
   type Announcement, type AnnouncementsState,
 } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { AnnouncementsService } from '../src/announcements/service.ts';
+import { ServerConnection } from '../src/server/connection.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 
 const cleanups: (() => unknown)[] = [];
@@ -93,6 +94,9 @@ test('the validator drops a bad item alone and names its field and the value exp
   expect(checkAnnouncements('{').fatal).toBe(true);
   // A field this build does not know never reaches a client.
   expect(checkAnnouncements({ version: 1, items: [{ ...item('extra'), html: '<b>x</b>' }] }).items[0]).not.toHaveProperty('html');
+  // The actual string also has to work with the system opener's https:// scope.
+  expect(announcementUrl('https:example.com')).toBe(false);
+  expect(announcementUrl(' https://example.com')).toBe(false);
 });
 
 test('an item applies to a build by channel, version bounds and expiry', () => {
@@ -111,8 +115,20 @@ test('an item applies to a build by channel, version bounds and expiry', () => {
   // A nightly of 2.2.0 comes before 2.2.0 itself.
   expect(announcementApplies(item('max', { maxVersion: '2.1.9' }), nightly)).toBe(false);
   expect(compareAnnouncementVersions('2.2.0-nightly.1', '2.2.0')).toBe(-1);
+  expect(compareAnnouncementVersions('2.2.0-nightly.9007199254740993', '2.2.0-nightly.9007199254740992')).toBe(1);
+  expect(compareAnnouncementVersions('2.2.0-nightly.01', '2.2.0')).toBeNull();
+  expect(compareAnnouncementVersions('2.2.0-nightly..1', '2.2.0')).toBeNull();
   expect(announcementApplies(item('old', { expires: '2026-12-04T11:59:59Z' }), release)).toBe(false);
   expect(announcementApplies(item('soon', { expires: '2026-12-05' }), release)).toBe(true);
+});
+
+test('normalized calendar days are refused instead of moving a publication or expiration date', () => {
+  const checked = checkAnnouncements({ version: 1, items: [
+    item('valid', { at: '2028-02-29T01:00:00+02:00' }),
+    item('overflow', { at: '2026-02-29' }),
+    item('overflow-expiry', { expires: '2028-04-31T12:00:00Z' }),
+  ] });
+  expect(checked.items.map(entry => entry.id)).toEqual(['valid']);
 });
 
 test('nothing is fetched until a client asks; the list is this build\'s, newest first, and the read marks survive a restart', async () => {
@@ -225,4 +241,67 @@ test('an admin policy that turns update checks off stops the fetch, and the list
   await waitFor(() => changes.some(next => next.items.length === 1));
   expect(changes.at(-1)!.blocked).toBeNull();
   expect(file.requests).toBe(1);
+});
+
+test('a policy reload cancels an active fetch and keeps its result out of the cache', async () => {
+  const dir = dataDir();
+  const policyFile = join(dir, 'policy.json');
+  const harness = await core({ policyFile });
+  const pending = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<AbortSignal>();
+  const fetchFile = Object.assign((_url: unknown, init?: RequestInit) => {
+    started.resolve(init!.signal!);
+    return pending.promise;
+  }, { preconnect: fetch.preconnect });
+  const service = new AnnouncementsService(harness.core, { fetch: fetchFile });
+  cleanups.push(() => service.close());
+  const refreshing = service.refresh();
+  const signal = await started.promise;
+  writeFileSync(policyFile, JSON.stringify({ updates: { server: 'off' } }));
+  harness.core.policy.reload();
+  pending.resolve(Response.json({ version: 1, items: [item('late')] }));
+  await refreshing;
+  expect(signal.aborted).toBe(true);
+  expect(service.state()).toMatchObject({ items: [], fetchedAt: null, error: null, blocked: { policy: 'updates.server' } });
+  expect(existsSync(join(dir, 'announcements.json'))).toBe(false);
+});
+
+test('a failed cache write leaves the news and read marks available in memory', async () => {
+  const harness = await core();
+  const file = serveFile({ version: 1, items: [item('news')] });
+  const service = new AnnouncementsService(harness.core, { url: file.url });
+  cleanups.push(() => service.close());
+  mkdirSync(join(harness.dataDir, `announcements.json.${process.pid}.partial`));
+  await service.refresh();
+  expect(service.markRead(['news']).items).toMatchObject([{ id: 'news', read: true }]);
+});
+
+test('a connection that closes before the lazy list is answered cannot start periodic fetches', async () => {
+  const harness = await core();
+  const file = serveFile({ version: 1, items: [item('news')] });
+  const service = new AnnouncementsService(harness.core, { url: file.url });
+  cleanups.push(() => service.close());
+  const connection = new ServerConnection(harness.core);
+  connection.close(1001, 'socket left while loading');
+  service.list(connection);
+  await Bun.sleep(100);
+  expect(file.requests).toBe(0);
+});
+
+test('a connected app loses an expired cached announcement even when the policy blocks refreshes', async () => {
+  const dir = dataDir();
+  const policyFile = join(dir, 'policy.json');
+  writeFileSync(policyFile, JSON.stringify({ updates: { app: 'off' } }));
+  const harness = await core({ dataDir: dir, policyFile });
+  const client = await harness.connect();
+  const now = Date.now();
+  const expired = Promise.withResolvers<AnnouncementsState>();
+  client.on('announcements.changed', state => expired.resolve(state));
+  writeFileSync(join(dir, 'announcements.json'), JSON.stringify({
+    items: [item('expiring', { expires: new Date(now + 500).toISOString() })],
+    read: [], fetchedAt: now, attemptedAt: now, error: null,
+  }));
+  expect((await client.call('announcements.list', {})).items.map(entry => entry.id)).toEqual(['expiring']);
+  const state = await Promise.race([expired.promise, Bun.sleep(2000).then(() => null)]);
+  expect(state).toMatchObject({ items: [], blocked: { policy: 'updates.app' } });
 });

@@ -43,10 +43,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: announce
-  cancel-in-progress: false
-
 jobs:
   announce:
     name: Announce
@@ -74,18 +70,7 @@ jobs:
           path: feed
           sparse-checkout: announcements.json
           sparse-checkout-cone-mode: false
-      - name: Switch to the announcements branch, created with an empty list when absent
-        working-directory: feed
-        run: |
-          if git ls-remote --exit-code --heads origin announcements >/dev/null; then
-            git fetch --depth=1 origin announcements
-            git switch --create announcements FETCH_HEAD
-          else
-            git switch --orphan announcements
-            printf '{\n  "version": 1,\n  "items": []\n}\n' > announcements.json
-          fi
-      - name: Append and validate
-        id: add
+      - name: Publish one announcement
         working-directory: feed
         env:
           ID: ${{ inputs.id }}
@@ -97,19 +82,33 @@ jobs:
           URL: ${{ inputs.url }}
           EXPIRES: ${{ inputs.expires }}
         run: |
-          channels="$CHANNELS"
-          if [ "$channels" = both ]; then channels=; fi
-          id=$(bun ../tools/scripts/ci/announce.ts add announcements.json --id "$ID" --title "$TITLE" --body "$BODY" \
-            --title-fr "$TITLE_FR" --body-fr "$BODY_FR" --channels "$channels" --url "$URL" --expires "$EXPIRES")
-          bun ../tools/scripts/ci/announce.ts check announcements.json
-          echo "id=$id" >> "$GITHUB_OUTPUT"
-      - name: Push
-        working-directory: feed
-        env:
-          ID: ${{ steps.add.outputs.id }}
-        run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add announcements.json
-          git commit --message "Announce $ID"
-          git push origin announcements
+          ref=refs/heads/announcements
+          channels="$CHANNELS"
+          if [ "$channels" = both ]; then channels=; fi
+          id="$ID"
+          for attempt in 1 2 3 4 5; do
+            base=$(git ls-remote --refs origin "$ref")
+            if [ -n "$base" ]; then
+              git fetch --depth=1 origin "$ref"
+              git switch --detach FETCH_HEAD
+              base="$(git rev-parse HEAD)"$'\t'"$ref"
+            else
+              git switch --orphan "announce-$attempt"
+              printf '{\n  "version": 1,\n  "items": []\n}\n' > announcements.json
+            fi
+            id=$(bun ../tools/scripts/ci/announce.ts add announcements.json --id "$id" --title "$TITLE" --body "$BODY" \
+              --title-fr "$TITLE_FR" --body-fr "$BODY_FR" --channels "$channels" --url "$URL" --expires "$EXPIRES")
+            bun ../tools/scripts/ci/announce.ts check announcements.json
+            git add announcements.json
+            git commit --message "Announce $id"
+            if git push origin "HEAD:$ref"; then exit 0; fi
+
+            # A simultaneous runner may have advanced the branch. Append again on its new head.
+            latest=$(git ls-remote --refs origin "$ref")
+            if [ "$latest" = "$(git rev-parse HEAD)"$'\t'"$ref" ]; then exit 0; fi
+            if [ "$latest" = "$base" ]; then exit 1; fi
+          done
+          echo 'The announcements branch kept changing. Re-run the workflow to publish this announcement.' >&2
+          exit 1

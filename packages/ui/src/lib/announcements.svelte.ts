@@ -30,7 +30,7 @@ export class AnnouncementsFeed {
   state = $state.raw<AnnouncementsState | null>(null);
   #client: Client | null = null;
   #off: (() => void) | null = null;
-  /** Bumped by every follow, so an answer of a client left behind is dropped. */
+  /** Invalidates pending replies after changing connection or receiving newer state. */
   #generation = 0;
 
   /**
@@ -39,15 +39,19 @@ export class AnnouncementsFeed {
    * no list, only the local item.
    */
   follow(client: Client | null, ready: boolean): void {
+    const generation = ++this.#generation;
     if (client !== this.#client) {
       this.#off?.();
       this.#off = null;
       this.#client = client;
       this.state = null;
-      if (client) this.#off = client.on('announcements.changed', next => { if (this.#client === client) this.state = next; });
+      if (client) this.#off = client.on('announcements.changed', next => {
+        if (this.#client !== client) return;
+        this.#generation += 1;
+        this.state = next;
+      });
     }
     if (!client || !ready) return;
-    const generation = ++this.#generation;
     client.call('announcements.list', {}).then(
       next => { if (generation === this.#generation) this.state = next; },
       () => { /* An older core: no list. */ },
@@ -83,9 +87,10 @@ export class AnnouncementsFeed {
     const ids = unread.filter(item => item.id !== MOVED_ID).map(item => item.id);
     if (ids.length === 0 || !this.#client) return;
     const client = this.#client;
+    const generation = this.#generation;
     try {
       const next = await client.call('announcements.markRead', { ids });
-      if (this.#client === client) this.state = next;
+      if (generation === this.#generation) this.state = next;
     } catch { /* The dot stays; the next open tries again. */ }
   }
 }

@@ -102,7 +102,7 @@ export interface AnnouncementsCheck {
 const ID = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
 const LANGUAGE = /^[a-z]{2}(?:-[A-Z]{2})?$/;
-const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 /** Control characters other than a line break or a tab, which no text needs. */
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/;
 const TITLE_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
@@ -117,17 +117,31 @@ const shown = (value: unknown): string => {
 
 /** Whether a string is an ISO date (`2026-12-04` or a full timestamp) of a real day. */
 export function isAnnouncementDate(value: unknown): value is string {
-  return typeof value === 'string' && ISO_DATE.test(value) && Number.isFinite(Date.parse(value));
+  if (typeof value !== 'string' || !ISO_DATE.test(value) || !Number.isFinite(Date.parse(value))) return false;
+  const day = value.slice(0, 10);
+  const date = new Date(day);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day;
+}
+
+function announcementVersion(value: string): RegExpExecArray | null {
+  const match = SEMVER.exec(value);
+  if (match?.[4]?.split('.').some(part => /^0\d+$/.test(part))) return null;
+  return match;
+}
+
+/** Semver has no upper bound for numeric components. */
+function compareDigits(a: string, b: string): number {
+  return Math.sign(a.length - b.length) || (a === b ? 0 : a < b ? -1 : 1);
 }
 
 /** Semver precedence of two versions, or null when either is not semver. */
 export function compareAnnouncementVersions(a: string, b: string): number | null {
-  const left = SEMVER.exec(a);
-  const right = SEMVER.exec(b);
+  const left = announcementVersion(a);
+  const right = announcementVersion(b);
   if (!left || !right) return null;
   for (let index = 1; index <= 3; index += 1) {
-    const difference = Number(left[index]) - Number(right[index]);
-    if (difference !== 0) return Math.sign(difference);
+    const difference = compareDigits(left[index]!, right[index]!);
+    if (difference !== 0) return difference;
   }
   const [pa, pb] = [left[4], right[4]];
   if (pa === undefined || pb === undefined) return pa === pb ? 0 : pa === undefined ? 1 : -1;
@@ -137,7 +151,7 @@ export function compareAnnouncementVersions(a: string, b: string): number | null
     if (x === undefined) return -1;
     if (y === undefined) return 1;
     const [nx, ny] = [/^\d+$/.test(x), /^\d+$/.test(y)];
-    if (nx && ny && Number(x) !== Number(y)) return Math.sign(Number(x) - Number(y));
+    if (nx && ny && x !== y) return compareDigits(x, y);
     if (nx !== ny) return nx ? -1 : 1;
     if (!nx && x !== y) return x < y ? -1 : 1;
   }
@@ -162,7 +176,7 @@ function itemProblems(raw: unknown, at: string): string[] {
     }
   }
   for (const field of ['minVersion', 'maxVersion'] as const) {
-    if (item[field] !== undefined && (typeof item[field] !== 'string' || !SEMVER.test(item[field]))) bad(field, 'a semver version such as "2.1.0"');
+    if (item[field] !== undefined && (typeof item[field] !== 'string' || announcementVersion(item[field]) === null)) bad(field, 'a semver version such as "2.1.0"');
   }
   if (typeof item.minVersion === 'string' && typeof item.maxVersion === 'string' && (compareAnnouncementVersions(item.minVersion, item.maxVersion) ?? 0) > 0) {
     bad('maxVersion', `a version at or after minVersion ${item.minVersion}`);
@@ -193,7 +207,8 @@ function itemProblems(raw: unknown, at: string): string[] {
 
 /** An https address within the length bound, or false. */
 export function announcementUrl(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > ANNOUNCEMENT_LIMITS.url) return false;
+  if (typeof value !== 'string' || value.length > ANNOUNCEMENT_LIMITS.url
+      || !/^https:\/\/[^/\\]/.test(value) || /[\s\\]/.test(value) || TITLE_CONTROL.test(value)) return false;
   try { return new URL(value).protocol === 'https:'; } catch { return false; }
 }
 

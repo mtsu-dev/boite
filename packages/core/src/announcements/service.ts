@@ -44,7 +44,10 @@ export interface AnnouncementsOptions {
 /** Reads a response's body up to `limit` bytes, failing as soon as it passes it, whatever the headers claimed. */
 export async function readCapped(response: Response, limit: number): Promise<string> {
   const declared = Number(response.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > limit) throw new Error(`the file is ${declared} bytes; expected at most ${limit}`);
+  if (Number.isFinite(declared) && declared > limit) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error(`the file is ${declared} bytes; expected at most ${limit}`);
+  }
   if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -54,7 +57,7 @@ export async function readCapped(response: Response, limit: number): Promise<str
     if (done) break;
     size += value.byteLength;
     if (size > limit) {
-      await reader.cancel().catch(() => {});
+      void reader.cancel().catch(() => {});
       throw new Error(`the file is over ${limit} bytes; expected at most ${limit}`);
     }
     chunks.push(value);
@@ -79,6 +82,7 @@ export class AnnouncementsService {
   readonly #clients = new Map<string, () => void>();
   #timer: ReturnType<typeof setTimeout> | null = null;
   #fetching: Promise<void> | null = null;
+  #request: AbortController | null = null;
   #closed = false;
   readonly #offPolicy: () => void;
 
@@ -94,6 +98,7 @@ export class AnnouncementsService {
     this.#cache = this.#load();
     // A policy that forbids the fetch says so at once; one that allows it again fetches for the clients still here.
     this.#offPolicy = core.policy.onChange(() => {
+      if (this.#blockedBy() !== null) this.#request?.abort();
       this.#emit();
       this.#schedule();
     });
@@ -130,7 +135,7 @@ export class AnnouncementsService {
       writeFileSync(partial, JSON.stringify(this.#cache), { mode: 0o600 });
       renameSync(partial, this.#file);
     } catch (error) {
-      rmSync(partial, { force: true });
+      try { rmSync(partial, { force: true }); } catch { /* The original save failure is reported below. */ }
       this.#core.log('warn', `announcements: could not save ${this.#file}: ${messageOf(error)}`);
     }
   }
@@ -154,18 +159,24 @@ export class AnnouncementsService {
 
   /** The list now; the first call of a connection keeps the fetch going while it stays. */
   list(connection: Connection): AnnouncementsState {
-    if (!this.#clients.has(connection.id)) {
+    if (!this.#closed && !this.#core.draining && !this.#clients.has(connection.id)) {
+      // A socket that closed during the first lazy import invokes onClose immediately.
+      this.#clients.set(connection.id, () => {});
       const release = connection.onClose?.(() => {
         this.#clients.delete(connection.id);
-        if (this.#clients.size === 0) this.#stopTimer();
+        if (this.#clients.size === 0) {
+          this.#stopTimer();
+          if (this.#core.draining) this.#request?.abort();
+        }
       });
-      this.#clients.set(connection.id, release ?? (() => {}));
+      if (release && this.#clients.has(connection.id)) this.#clients.set(connection.id, release);
     }
     this.#schedule();
     return this.state();
   }
 
   markRead(ids: readonly string[]): AnnouncementsState {
+    if (this.#closed || this.#core.draining) return this.state();
     const known = new Set(this.#cache.items.map(item => item.id));
     const read = new Set(this.#cache.read);
     const added = ids.filter(id => known.has(id) && !read.has(id));
@@ -182,41 +193,69 @@ export class AnnouncementsService {
     this.#timer = null;
   }
 
-  /** Fetches now when one is due, else sets the timer for the next one; nothing while no client is here or the policy forbids it. */
+  /** While clients are here, wake for the next allowed fetch or a cached item's expiry. */
   #schedule(): void {
     this.#stopTimer();
-    if (this.#closed || this.#clients.size === 0 || this.#blockedBy() !== null || this.#fetching) return;
-    const due = (this.#cache.attemptedAt ?? -Infinity) + this.#everyMs - this.#now();
-    if (due <= 0) { void this.refresh(); return; }
-    this.#timer = setTimeout(() => { this.#timer = null; this.#schedule(); }, Math.min(due, 2 ** 31 - 1));
+    if (this.#closed || this.#core.draining || this.#clients.size === 0) return;
+    const now = this.#now();
+    const build = { ...this.#build, now };
+    let expiry = Infinity;
+    for (const item of this.#cache.items) {
+      if (item.expires && announcementApplies(item, build)) expiry = Math.min(expiry, Date.parse(item.expires));
+    }
+    let fetchAt = Infinity;
+    if (this.#blockedBy() === null && !this.#fetching) {
+      fetchAt = (this.#cache.attemptedAt ?? -Infinity) + this.#everyMs;
+      if (fetchAt <= now) {
+        void this.refresh();
+        fetchAt = Infinity;
+      }
+    }
+    const wakeAt = Math.min(expiry, fetchAt);
+    if (!Number.isFinite(wakeAt)) return;
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      if (this.#now() >= expiry) this.#emit();
+      this.#schedule();
+    }, Math.min(wakeAt - now, 2 ** 31 - 1));
     (this.#timer as { unref?: () => void }).unref?.();
   }
 
   /** One fetch; a failure keeps the cached list and says why. Resolves once the state is saved and sent. */
   refresh(): Promise<void> {
     if (this.#fetching) return this.#fetching;
-    if (this.#blockedBy() !== null) return Promise.resolve();
-    this.#fetching = this.#fetchOnce().finally(() => {
+    if (this.#closed || this.#core.draining || this.#blockedBy() !== null) return Promise.resolve();
+    const request = new AbortController();
+    this.#request = request;
+    this.#fetching = this.#fetchOnce(request.signal).finally(() => {
+      this.#request = null;
       this.#fetching = null;
       this.#schedule();
     });
     return this.#fetching;
   }
 
-  async #fetchOnce(): Promise<void> {
+  async #fetchOnce(cancel: AbortSignal): Promise<void> {
     const attemptedAt = this.#now();
     let outcome: Pick<Cache, 'error'> & Partial<Pick<Cache, 'items' | 'fetchedAt'>>;
     try {
-      const response = await this.#fetch(this.#url, { signal: AbortSignal.timeout(this.#timeoutMs), headers: { accept: 'application/json' } });
+      const signal = AbortSignal.any([cancel, AbortSignal.timeout(this.#timeoutMs)]);
+      const response = await this.#fetch(this.#url, { signal, headers: { accept: 'application/json' } });
+      if (cancel.aborted) {
+        void response.body?.cancel().catch(() => {});
+        return;
+      }
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
         throw new Error(`HTTP ${response.status}`);
       }
       const checked = checkAnnouncements(await readCapped(response, ANNOUNCEMENT_LIMITS.fileBytes), this.#url);
+      if (cancel.aborted) return;
       if (checked.fatal) throw new Error(checked.problems[0]!);
       for (const problem of checked.problems) this.#core.log('warn', `announcements: ${problem}; the item is left out`);
       outcome = { items: checked.items, fetchedAt: attemptedAt, error: null };
     } catch (error) {
+      if (cancel.aborted || this.#core.draining) return;
       const reason = error instanceof DOMException && error.name === 'TimeoutError' ? `no answer in ${Math.round(this.#timeoutMs / 1000)} s` : messageOf(error);
       outcome = { error: `Could not fetch ${this.#url}: ${reason}` };
       this.#core.log('warn', `announcements: ${outcome.error}`);
@@ -234,6 +273,7 @@ export class AnnouncementsService {
   close(): void {
     this.#closed = true;
     this.#stopTimer();
+    this.#request?.abort();
     this.#offPolicy();
     for (const release of this.#clients.values()) release();
     this.#clients.clear();
