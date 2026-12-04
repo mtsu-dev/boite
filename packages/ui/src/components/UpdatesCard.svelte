@@ -3,6 +3,7 @@
   import { ArrowRight, CircleArrowDown, ExternalLink, RefreshCw, RotateCw } from '@lucide/svelte';
   import { androidApp, appUpdater, showAppUpdateUi, type AppUpdater, type UpdateChannel } from '../lib/app-update.svelte';
   import { appUpdateInstall } from '../lib/app-update-install.svelte';
+  import { confirm } from '../lib/confirm.svelte';
   import { updateEverything, type PartState } from '../lib/update-everything.svelte';
   import { listedName, workspace } from '../lib/workspace.svelte';
   import { bytes, time } from '../lib/format';
@@ -110,9 +111,22 @@
     else void updateEverything.run();
   }
 
-  function choose(channel: UpdateChannel): void {
-    if (!app) return;
-    void updater.switchChannel(channel);
+  /**
+   * Release asks nothing. Nightly asks first, in the app's own dialog, and
+   * only a confirmation changes anything: it records the consent the shell
+   * requires of every Nightly check, then switches.
+   */
+  async function choose(channel: UpdateChannel): Promise<void> {
+    if (!app || channel === app.channel) return;
+    if (channel === 'nightly' && !await confirm.ask({
+      title: strings.appUpdate.nightlyConfirmTitle,
+      body: strings.appUpdate.nightlyConfirmBody,
+      confirmLabel: strings.appUpdate.nightlyConfirm,
+      cancelLabel: strings.appUpdate.nightlyStay,
+      // A warning: Enter keeps Release.
+      danger: true
+    })) return;
+    await updater.switchChannel(channel, channel === 'nightly');
   }
 </script>
 
@@ -126,10 +140,10 @@
     {#if supported}
       <div class="segmented channel" role="group" aria-label={strings.appUpdate.channel}>
         <button type="button" class:on={app!.channel === 'nightly'} aria-pressed={app!.channel === 'nightly'} data-testid="app-update-nightly"
-          disabled={app!.phase === 'waiting' || app!.phase === 'installing'} onclick={() => choose('nightly')}><span class="ui-label">{strings.appUpdate.nightlyShort}</span></button>
+          disabled={app!.phase === 'waiting' || app!.phase === 'installing'} onclick={() => void choose('nightly')}><span class="ui-label">{strings.appUpdate.nightlyShort}</span></button>
         <button type="button" class:on={app!.channel === 'stable'} aria-pressed={app!.channel === 'stable'} data-testid="app-update-stable"
           disabled={app!.phase === 'waiting' || app!.phase === 'installing'}
-          onclick={() => choose('stable')}><span class="ui-label">{strings.appUpdate.releaseShort}</span></button>
+          onclick={() => void choose('stable')}><span class="ui-label">{strings.appUpdate.releaseShort}</span></button>
       </div>
     {/if}
   </div>

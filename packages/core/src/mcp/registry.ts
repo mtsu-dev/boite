@@ -1,20 +1,25 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MCP_PRESETS, McpInputError, mcpEnvKey, mcpHttpOriginChanged, mcpSecretPatch, normalizeMcpServer, type McpServer, type McpServerInput, type ProjectId } from '@boite/contracts';
+import { MCP_PRESETS, McpInputError, mcpEnvKey, mcpHttpOriginChanged, mcpSecretPatch, mcpServerReaches, mcpWithAgentChoice, normalizeMcpServer, type McpConnector, type McpServer, type McpServerInput, type ProjectId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams } from '../errors.ts';
 import { currentOs } from '../paths.ts';
 import type { StdioServer } from './lazy.ts';
-import { probeMcp } from './probe.ts';
+import { McpOAuth, type McpSignIn } from './oauth.ts';
+import { mcpToolsOf, probeMcp } from './probe.ts';
 
-export interface HttpServer { url: string; headers: Record<string, string>; hasSecretHeaders: boolean }
+/** `oauth`: the server signs in, and the proxy asks it for the token of each request. */
+export interface HttpServer { url: string; headers: Record<string, string>; hasSecretHeaders: boolean; oauth?: McpSignIn }
 export type ManagedServer = { id: string; redact: (text: string) => string } & (StdioServer | HttpServer);
 
 type Credentials = { env: Record<string, string>; headers: Record<string, string> };
 type StoredSecrets = Record<string, Credentials>;
 const SERVERS_KEY = 'mcp:servers';
 const PENDING_KEY = 'mcp:secrets-pending';
+/** `mcp-tools:<id>`: names and read-only flags of the tools the server listed at its last successful test. */
+const TOOLS_KEY = 'mcp-tools:';
+const MANIFEST_KEY = 'mcp-manifest:managed:';
 const emptyCredentials: Credentials = { env: {}, headers: {} };
 const encoder = new TextEncoder();
 const os = currentOs();
@@ -44,10 +49,23 @@ function applyPatch(values: Record<string, string>, patch: Record<string, string
 
 export class McpRegistry {
   readonly #revisions = new Map<string, number>();
+  /** Bumped by a mochi's own switch: its threads' session keys change while other threads keep theirs. */
+  readonly #agentRevisions = new Map<string, number>();
   readonly #probes = new Set<AbortController>();
   #revision = 0;
+  /** The OAuth sign-ins of the servers that have `oauth`. */
+  readonly oauth: McpOAuth;
 
-  constructor(readonly core: Core) {}
+  constructor(readonly core: Core) {
+    this.oauth = new McpOAuth(core, {
+      get: id => this.get(id),
+      find: id => this.#servers().find(server => server.id === id),
+      changed: (id, ended) => {
+        if (ended) this.core.lazyMcp.revoke(id, false);
+        this.core.bus.emit('mcp.changed', {});
+      },
+    });
+  }
 
   #servers(): McpServer[] { return (this.core.journal.getSetting(SERVERS_KEY) as McpServer[] | undefined) ?? []; }
 
@@ -86,6 +104,8 @@ export class McpRegistry {
     this.#write(current !== undefined
       ? servers.map(server => server.id === next.id ? next : server)
       : [...servers, next], next.id, previous, updated);
+    // Tokens are for one URL: another one, or no sign-in at all, revokes them.
+    if (current?.oauth !== undefined && (next.oauth === undefined || next.url !== current.url)) this.oauth.forget(next.id);
     return next;
   }
 
@@ -94,8 +114,60 @@ export class McpRegistry {
     const current = this.get(id);
     if (current.enabled === enabled) return current;
     const next = { ...current, enabled };
-    this.#write(this.#servers().map(server => server.id === id ? next : server), id);
+    this.#write(this.#servers().map(server => server.id === id ? next : server), id, undefined, undefined, true);
     return next;
+  }
+
+  /** Every installed server as one mochi of this machine gets it. */
+  connectors(agentId: unknown): { connectors: McpConnector[] } {
+    const agent = this.#agent(agentId);
+    return { connectors: this.#servers().map(server => this.#connector(server, agent)) };
+  }
+
+  /**
+   * One mochi's own switch for one server. Nothing else changes: other threads
+   * keep their sessions, and the server keeps its cached lists. Turning it off
+   * ends it at once in the warm sessions of the mochi's thread and subagents;
+   * either way the mochi's next message starts a session with the new set.
+   */
+  toggleAgent(id: unknown, agentId: unknown, enabled: unknown): McpConnector {
+    if (typeof enabled !== 'boolean') throw invalidParams('enabled must be a boolean', { field: 'enabled', expected: 'a boolean' });
+    const current = this.get(id);
+    const agent = this.#agent(agentId);
+    const records = this.core.workforce.records;
+    const next = mcpWithAgentChoice(current, agent, enabled, other => records.find('profile', other) !== null);
+    if (JSON.stringify(next) === JSON.stringify(current)) return this.#connector(current, agent);
+    this.core.journal.setSetting(SERVERS_KEY, this.#servers().map(server => server.id === current.id ? next : server));
+    this.#agentRevisions.set(agent, ++this.#revision);
+    if (!enabled) this.core.lazyMcp.revoke(current.id, true, threadId => this.core.workforce.resident.ownerOf(threadId) === agent);
+    this.core.bus.emit('mcp.changed', {});
+    return this.#connector(next, agent);
+  }
+
+  #agent(agentId: unknown): string {
+    if (typeof agentId !== 'string' || this.core.workforce.records.find('profile', agentId) === null) {
+      throw invalidParams('agentId must name a mochi of this machine', { field: 'agentId', expected: 'the id of a mochi on this machine' });
+    }
+    return agentId;
+  }
+
+  /** What its projectless thread gets: the mochi's choice, else the scope, unless the switch or the policy turns the server off. */
+  #connector(server: McpServer, agentId: string): McpConnector {
+    const on = this.core.policy.values.mcp !== false && mcpServerReaches(server, null, agentId);
+    return { server, on, tools: this.#tools(server.id) };
+  }
+
+  /** The last test's tool list, else the one a conversation cached when it started the server; null when neither exists. */
+  #tools(id: string): McpConnector['tools'] {
+    const journal = this.core.journal;
+    const tested = journal.getSetting(TOOLS_KEY + id);
+    if (Array.isArray(tested)) {
+      return tested.flatMap(item => isRecord(item) && typeof item.name === 'string' ? [{ name: item.name, readOnly: item.readOnly === true }] : []);
+    }
+    const manifest = journal.getSetting(MANIFEST_KEY + id);
+    const lists = isRecord(manifest) && isRecord(manifest.lists) ? manifest.lists : {};
+    const listed = isRecord(lists['tools/list']) ? lists['tools/list'].tools : undefined;
+    return Array.isArray(listed) ? mcpToolsOf(listed).map(({ name, readOnly }) => ({ name, readOnly: readOnly === true })) : null;
   }
 
   remove(id: string): { removed: true } {
@@ -111,16 +183,19 @@ export class McpRegistry {
     const updated = previous ? { ...previous } : undefined;
     if (updated) delete updated[id];
     this.#write(this.#servers().filter(server => server.id !== id), id, previous, updated);
+    this.oauth.forget(id);
     return { removed: true };
   }
 
   close(): void {
     for (const probe of this.#probes) probe.abort();
+    this.oauth.close();
   }
 
   revokeManaged(): void {
     const reason = this.core.policy.refusal('mcp');
     for (const probe of this.#probes) probe.abort(reason);
+    this.oauth.close();
     for (const server of this.#servers()) {
       this.#revisions.set(server.id, ++this.#revision);
       this.core.lazyMcp.revoke(server.id, false);
@@ -130,24 +205,43 @@ export class McpRegistry {
   async test(id: unknown, caller?: AbortSignal) {
     if (this.core.policy.values.mcp === false) throw this.core.policy.refusal('mcp');
     const definition = this.get(id);
+    const revision = this.#revisions.get(definition.id);
     const controller = new AbortController();
     this.#probes.add(controller);
-    try { return await probeMcp(this.core, definition, controller.signal, caller); }
+    try {
+      const result = await probeMcp(this.core, definition, controller.signal, caller);
+      // A test that outlived an edit, a switch or a removal describes settings that are gone.
+      if (result.ok && this.#revisions.get(definition.id) === revision && this.#servers().some(server => server.id === definition.id)) this.#noteTools(definition.id, result.tools);
+      return result;
+    }
     finally { this.#probes.delete(controller); }
   }
 
-  #matching(projectId: ProjectId | null): McpServer[] {
+  /** Keeps what a successful test listed for the mochis' settings, and tells open clients when it changed. */
+  #noteTools(id: string, tools: { name: string; readOnly?: boolean }[]): void {
+    const summary = tools.map(tool => ({ name: tool.name, readOnly: tool.readOnly === true }));
+    const key = TOOLS_KEY + id;
+    if (JSON.stringify(this.core.journal.getSetting(key)) === JSON.stringify(summary)) return;
+    this.core.journal.setSetting(key, summary);
+    this.core.bus.emit('mcp.changed', {});
+  }
+
+  /** `agentId`: the mochi the thread works for (its own thread or a subagent's), whose choices come before the scope. A server that signs in comes once connected. */
+  #matching(projectId: ProjectId | null, agentId: string | null): McpServer[] {
     if (this.core.policy.values.mcp === false) return [];
-    return this.#servers().filter(server => server.enabled && (server.scope === 'global' || (projectId !== null && server.projectIds.includes(projectId))));
+    return this.#servers().filter(server => mcpServerReaches(server, projectId, agentId) && (server.oauth === undefined || this.oauth.connected(server)));
   }
 
-  revision(projectId: ProjectId | null): string | null {
-    const servers = this.#matching(projectId);
-    return servers.length === 0 ? null : JSON.stringify(servers.map(server => [server.id, this.#revisions.get(server.id) ?? 0]));
+  revision(projectId: ProjectId | null, agentId: string | null = null): string | null {
+    const servers = this.#matching(projectId, agentId);
+    if (servers.length === 0) return null;
+    const pairs = servers.map(server => [server.id, this.#revisions.get(server.id) ?? 0]);
+    const own = agentId === null ? undefined : this.#agentRevisions.get(agentId);
+    return JSON.stringify(own === undefined ? pairs : { servers: pairs, mochi: own });
   }
 
-  resolve(projectId: ProjectId | null): Map<string, ManagedServer> {
-    const servers = this.#matching(projectId);
+  resolve(projectId: ProjectId | null, agentId: string | null = null): Map<string, ManagedServer> {
+    const servers = this.#matching(projectId, agentId);
     if (servers.length === 0) return new Map();
     const stored = this.#readSecrets();
     return new Map(servers.map(server => [`boite-managed-${server.id}`, this.runtime(server, stored)]));
@@ -175,12 +269,20 @@ export class McpRegistry {
       }
     }
     const needles = [...parts].sort((a, b) => b.length - a.length);
-    const redact = (text: string): string => {
+    const fromSaved = (text: string): string => {
       for (const needle of needles) text = text.replaceAll(needle, '[redacted]');
       return text;
     };
+    const signsIn = server.transport === 'http' && server.oauth !== undefined;
+    const redact = signsIn ? (text: string) => this.oauth.redact(server.id, fromSaved(text)) : fromSaved;
     const base = { id: server.id, redact };
-    if (server.transport === 'http') return { ...base, url: server.url!, headers: { ...server.headers, ...secretHeaders }, hasSecretHeaders: Object.keys(secretHeaders).length > 0 };
+    if (server.transport === 'http') {
+      return {
+        ...base, url: server.url!, headers: { ...server.headers, ...secretHeaders },
+        hasSecretHeaders: Object.keys(secretHeaders).length > 0 || signsIn,
+        ...(signsIn ? { oauth: this.oauth.signIn(server.id) } : {}),
+      };
+    }
     return { ...base, command: server.command!, args: server.args!, env: { ...server.env, ...secretEnv } };
   }
 
@@ -188,7 +290,8 @@ export class McpRegistry {
     return Object.hasOwn(stored, id) ? stored[id]! : emptyCredentials;
   }
 
-  #write(servers: McpServer[], id: string, previous?: StoredSecrets, updated?: StoredSecrets): void {
+  /** `keepTools`: only the switch moved, so the tools a test listed still describe the server. */
+  #write(servers: McpServer[], id: string, previous?: StoredSecrets, updated?: StoredSecrets, keepTools = false): void {
     const changesSecrets = updated !== undefined && JSON.stringify(previous) !== JSON.stringify(updated);
     const journal = this.core.journal;
     const pending = this.#secretPath(true);
@@ -199,7 +302,8 @@ export class McpRegistry {
     try {
       journal.db.transaction(() => {
         journal.setSetting(SERVERS_KEY, servers);
-        journal.deleteSetting(`mcp-manifest:managed:${id}`);
+        journal.deleteSetting(MANIFEST_KEY + id);
+        if (!keepTools) journal.deleteSetting(TOOLS_KEY + id);
         if (changesSecrets) journal.setSetting(PENDING_KEY, true);
       })();
     } catch (error) {

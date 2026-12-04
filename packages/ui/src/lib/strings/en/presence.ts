@@ -1,7 +1,11 @@
 export const strings = {
 
-  /** The rich presence a chat app shows of this desktop app (`lib/presence/`), and its settings under the experiment's switch. */
+  /** The rich presence a chat app shows of this desktop app (`lib/presence/`), and its card in Settings, General. */
   presence: {
+    title: 'Discord rich presence',
+    hint: 'Shows Playing Boite in your Discord profile, with what your agents are doing: how many agents and sub agents work, the tokens burned today and how long they have been working. Works with Discord, Vesktop, Legcord and the other clients that read rich presence, and with any app that reads the same socket, such as the bridges to Fluxer. Desktop app only',
+    show: 'Show in Discord',
+    effect: 'Your Discord profile shows what your agents are doing while the desktop app is open',
     showProjects: 'Show project names',
     showProjectsHint: 'Your friends see which project the agents work on. Off: only how many agents and sub agents work',
     preview: 'What your friends see',

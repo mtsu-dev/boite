@@ -9,7 +9,7 @@ function gitCore(exited: Promise<number>): { core: Core; events: string[] } {
   const record = (_level: string, _message: string, context: { event?: string } = {}) => { if (context.event) events.push(context.event); };
   const logs = { record, info: (m: string, c?: { event?: string }) => record('info', m, c), warn: (m: string, c?: { event?: string }) => record('warn', m, c), debug: (m: string, c?: { event?: string }) => record('debug', m, c), error: (m: string, c?: { event?: string }) => record('error', m, c) };
   const empty = () => new ReadableStream({ start: controller => controller.close() });
-  const procs = { spawn: () => ({ proc: { stdout: empty(), stderr: empty(), kill: () => undefined }, exited }) };
+  const procs = { spawn: () => ({ proc: { stdout: empty(), stderr: empty(), kill: () => undefined }, exited, stop: () => Promise.resolve() }) };
   return { core: { logs, procs } as unknown as Core, events };
 }
 

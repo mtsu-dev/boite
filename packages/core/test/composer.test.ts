@@ -243,6 +243,43 @@ test('steering waits for a tool boundary, locks only the captured item and prese
   a.close();
 });
 
+test('a prompt queued before a tool boundary goes at that boundary when its put reaches the core after it', async () => {
+  h = await startTestCore();
+  const owner = await h.connect();
+  const { threadId } = await echoThread(h, owner);
+  const inputs: string[] = [];
+  const driver = scripted(async text => { inputs.push(text); return true; });
+  await owner.call('turns.start', { threadId, prompt: 'working' });
+  await waitFor(() => h.core.threads.runner.handles.has(threadId));
+  const message = driver.context().emit.startMessage('assistant');
+  const tool = async (index: number): Promise<string> => {
+    const boundary = owner.next('turn.toolCompleted', event => event.threadId === threadId);
+    driver.context().emit.part(message, index, { type: 'tool', toolId: `read-${index}`, name: 'Read', input: {}, output: 'ok', status: 'done' });
+    return (await boundary).boundary;
+  };
+  const queue = async (id: string, text: string, afterBoundary?: string): Promise<void> => {
+    const current = h.core.composer.storage.get('inputs', threadId);
+    const queued = [{ id, text, attachments: [], ...(afterBoundary ? { afterBoundary } : {}) }];
+    expect((await owner.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: current.revision, value: { input: { ...value('').input, queued } } })).accepted).toBe(true);
+  };
+  await tool(0);
+  // The app sent its typing, then its queue, before this boundary; both reach the core after it.
+  await owner.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0, value: value('Check the parser first') });
+  await queue('late-put', 'Check the parser first');
+  await waitFor(() => inputs.length === 1);
+  await waitFor(() => h.core.composer.storage.get('inputs', threadId).value?.input.queued.length === 0);
+  // An app that had seen the boundary queued this prompt after it: it waits for the next one.
+  const seen = await tool(1);
+  await queue('after-seen', 'Then run the tests', seen);
+  await Bun.sleep(30);
+  expect(inputs).toEqual(['Check the parser first']);
+  await tool(2);
+  await waitFor(() => inputs.length === 2);
+  expect(inputs).toEqual(['Check the parser first', 'Then run the tests']);
+  expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
+  driver.finish();
+});
+
 test.each(['preparing', 'native'] as const)('Send now during %s startup stops the old turn before starting the message', async phase => {
   h = await startTestCore();
   const owner = await h.connect();

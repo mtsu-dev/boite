@@ -102,6 +102,7 @@ export const fr: Translation = {
       compactionByType: "Compaction par type d'agent",
       autoResumeLimitedThreads: 'Reprendre les fils après une limite d\'usage',
       deviceStream: "Flux en direct de l'appareil",
+      discordPresence: 'Statut Discord',
       cacheKeepalive: 'Garder le cache du prompt au chaud',
       autoGoals: 'Objectifs automatiques',
       backgroundCompaction: 'Compaction en arrière-plan',

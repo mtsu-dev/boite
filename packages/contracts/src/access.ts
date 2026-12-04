@@ -54,6 +54,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'agents.runtime.get', 'agents.brain.get', // Read the same identity settings and memory shown on its host.
   'agents.checkpoints', // The brain's checkpoints of routines run apart, read as agents.brain.get reads its memory.
   'agents.notebooks.list', 'agents.notebook.get', // The rest of that memory: its notebooks, read as MEMORY.md is.
+  'agents.open.list', 'agents.tidy.notes', // Its open list and the notes of its nightly tidies, files and notes of the same memory, read only.
   // A bot's imported picture, drawn on its rows: bounded image bytes the owner stored, named by their hash; no path.
   'agents.picture.get',
   'agents.event', // A paired script wakes a bot with an outside event, quoted as data; pair one device per service to revoke it alone.
@@ -356,6 +357,12 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agents.notebook.get', 'one of its own notebooks, a file of its own brain it could open anyway'],
   ['agents.notebook.note', 'a dated line in one of its own notebooks, created at need, under the same caps as MEMORY.md plus a count of notebooks'],
   ['agents.memory.recall', 'bounded excerpts of what it already reads: its own notebooks and older notes, its own thread before its current session, and the final answers of the threads on its own desk'],
+  ['agents.open.list', 'its own open list, a file of its own brain its context block already carries'],
+  ['agents.open.add', 'one line in its own open list, under its caps; a thread it starts proposes, the mochi writes'],
+  ['agents.open.update', 'one line of its own open list, rewritten in place'],
+  ['agents.open.close', 'one line of its own open list moved to its own older notes'],
+  ['agents.tidy.notes', 'the notes of its own nightly tidies'],
+  ['agents.tidy.undo', 'its own brain files put back as they were before one of its tidies, refused when one changed since'],
   ['agents.session.new', 'a fresh provider session for its own thread, applied when its turn ends; memory, routines, desk and history stay, a mochi at most once in 30 minutes'],
   ['agents.routine.save', 'its own routines, the clock its wakes run on; the owner pauses it or caps its daily spend'],
   ['agents.routine.remove', 'removing one of its own routines'],

@@ -1,6 +1,7 @@
 import { agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './fake-client/builtin-bots';
 import { FakeNotebooks, notedMemory } from './fake-client/notebooks';
+import { FakeOpenItems } from './fake-client/open-items';
 import type {
   AgentAccountGrant, AgentBuiltin, AgentSchedule, AgentBrain, AgentBrainRoot, AgentEntrustment, AgentProfile, AgentQueuedMove, AgentRecord, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentSession, AgentStatus, AgentWatch, AgentsRpcMethods, AgentsSnapshot, RpcParams, RpcResult, Thread, Turn
 } from '@boite/contracts';
@@ -120,7 +121,9 @@ export class FakeAgents {
   private watches: AgentWatch[] = [];
   private configs = new Map<string, AgentRuntimeConfig>();
   private brains = new Map<string, AgentBrain>();
-  private notebooks = new FakeNotebooks(agentId => `${this.getBrain(agentId).path}/notebooks`, message => this.refuse(message), threadId => this.ownerOf(threadId));
+  /** Each mochi's open list, in its brain, and the tidy's notes (fake-client/open-items.ts). */
+  private openItems = new FakeOpenItems(agentId => this.getBrain(agentId).path, message => this.refuse(message), threadId => this.ownerOf(threadId), agentId => { const c = this.runtime(agentId); return c.autoMemory !== false && c.nightlyTidy !== false; });
+  private notebooks = new FakeNotebooks(agentId => `${this.getBrain(agentId).path}/notebooks`, message => this.refuse(message), threadId => this.ownerOf(threadId), agentId => this.openItems.archived(agentId));
   private grants: AgentAccountGrant[] = [];
   private entrusted: AgentEntrustment[] = [];
   private limits: AgentsSnapshot['limits'] = { paused: false };
@@ -157,8 +160,8 @@ export class FakeAgents {
   private runtime(id: string): AgentRuntimeConfig {
     const agent = this.profile(id), saved = this.configs.get(id);
     // As on the core, the profile owns the default route: a profile save is what the runtime reads next.
-    if (saved) return structuredClone({ ...saved, eventWakes: saved.eventWakes === true, addProjects: saved.addProjects === true, defaultRoute: agent.selection });
-    return structuredClone({ defaultRoute: agent.selection, allowedRoutes: [{ ...agent.selection, model: agent.selection.model ?? 'default', id: 'default', name: 'Default' }], subagents: { enabled: true, paused: false, profiles: [], anyModel: true }, autoMemory: true, eventWakes: false, addProjects: false, dailyBudgetUsd: null });
+    if (saved) return structuredClone({ ...saved, nightlyTidy: saved.nightlyTidy !== false, eventWakes: saved.eventWakes === true, addProjects: saved.addProjects === true, defaultRoute: agent.selection });
+    return structuredClone({ defaultRoute: agent.selection, allowedRoutes: [{ ...agent.selection, model: agent.selection.model ?? 'default', id: 'default', name: 'Default' }], subagents: { enabled: true, paused: false, profiles: [], anyModel: true }, autoMemory: true, nightlyTidy: true, eventWakes: false, addProjects: false, dailyBudgetUsd: null });
   }
   private threadOf(agentId: string): string | null { return [...this.sessions.values()].find(s => s.agentId === agentId)?.threadId ?? null; }
 
@@ -405,6 +408,7 @@ export class FakeAgents {
     'agents.brain.root': p => this.moveBrains(p),
     'agents.memory.note': p => this.note(p),
     ...this.notebooks.handlers,
+    ...this.openItems.handlers,
     'agents.routine.save': p => this.saveRoutine(p),
     'agents.routine.remove': p => this.removeRoutine(p),
     'agents.routine.run': p => this.runRoutine(p),
@@ -681,7 +685,7 @@ export class FakeAgents {
     // The core reads a bot's problem from its route: a new account or provider is a new start.
     if (p.config.defaultRoute.accountId !== agent.selection.accountId || p.config.defaultRoute.providerId !== agent.selection.providerId) this.problems.delete(agent.id);
     const saved = this.saveProfile({ id: agent.id, expectedRevision: p.expectedRevision, value: { ...agent, selection: p.config.defaultRoute } }, false);
-    this.configs.set(agent.id, structuredClone({ ...p.config, eventWakes: p.config.eventWakes ?? previous.eventWakes ?? false, addProjects: p.config.addProjects ?? previous.addProjects ?? false, allowedRoutes: p.config.allowedRoutes.map(route => ({ ...route, name: route.name.trim() })) }));
+    this.configs.set(agent.id, structuredClone({ ...p.config, eventWakes: p.config.eventWakes ?? previous.eventWakes ?? false, addProjects: p.config.addProjects ?? previous.addProjects ?? false, nightlyTidy: p.config.nightlyTidy ?? previous.nightlyTidy ?? true, allowedRoutes: p.config.allowedRoutes.map(route => ({ ...route, name: route.name.trim() })) }));
     return saved;
   }
   private setAccounts(p: RpcParams<'agents.accounts.set'>): RpcResult<'agents.accounts.set'> {

@@ -1,21 +1,20 @@
 /*
- * Keeps the rich presence of this computer true while the experiment is on:
+ * Keeps the rich presence of this computer true while its switch is on (the
+ * `discordPresence` setting of the core this desktop app started):
  * the words come from every machine's work (`activity.ts`), and the core this
  * desktop app started shows them in the chat apps listening here
  * (`presence.set`, docs/internals/presence.md). Off, or the app gone, the
  * presence is cleared.
  */
-import { markFeature, type PresenceActivity, type PresenceStatus, type ThreadSummary } from '@boite/contracts';
+import { type PresenceActivity, type PresenceStatus, type ThreadSummary } from '@boite/contracts';
 import { experimentOn } from '../experiments.svelte';
-import { desktopShell } from '../shell-platform';
+import { presenceCore, presenceOn } from '../presence-switch';
 import type { Store } from '../store.svelte';
 import { dayEdges, totalTokens } from '../usage';
 import { agentsWorkingIn, subagentsWorkingIn, threadsWorkingIn } from '../work-counts';
 import { followAgentDirectories } from '../agent-directory.svelte';
 import { workspace } from '../workspace.svelte';
 import { presenceActivity, type PresenceWork } from './activity';
-
-markFeature('boite-feature:discord-presence');
 
 /** This device's choice to name the projects: off by default, since a profile is seen by everyone on the friend list. */
 export const SHOW_PROJECTS_KEY = 'boite.presence.projects';
@@ -102,8 +101,12 @@ class PresencePublisher {
 
   /** The core this desktop app started, once connected: the chat apps' sockets are on its machine. */
   get local(): Store | null {
-    if (!desktopShell()) return null;
-    return workspace.machinesOr(workspace.active).find(machine => machine.store.localCore && machine.store.connection === 'ready')?.store ?? null;
+    return presenceCore();
+  }
+
+  /** Whether the presence shows: this desktop app's own core is connected and its switch is on. */
+  get on(): boolean {
+    return presenceOn(this.local);
   }
 
   /** The activity now, for the chat apps and the Settings preview alike. */
@@ -132,12 +135,12 @@ class PresencePublisher {
     if (this.#stop !== null) return;
     this.#stop = $effect.root(() => {
       // The mochis at work count as agents: their machines' agents snapshot stays loaded while the presence shows.
-      followAgentDirectories(() => workspace.machinesOr(workspace.active).map(machine => machine.store), () => experimentOn('discord-presence') && experimentOn('resident-agents') && !!this.local);
+      followAgentDirectories(() => workspace.machinesOr(workspace.active).map(machine => machine.store), () => this.on && experimentOn('resident-agents'));
       // Who the presence went to, and as what: a change of thread that changes no word sends nothing.
       let shown: { store: Store; generation: number; text: string } | null = null;
       $effect(() => {
         const store = this.local;
-        const activity = experimentOn('discord-presence') && store ? this.activity() : null;
+        const activity = store && presenceOn(store) ? this.activity() : null;
         const target = store && activity ? { store, generation: store.clientGeneration, text: JSON.stringify(activity) } : null;
         if (shown && target && shown.store === target.store && shown.generation === target.generation && shown.text === target.text) return;
         // Off now, or another core: the one that showed it clears it. A client that reconnected has a new socket, whose close already cleared it.
@@ -151,7 +154,7 @@ class PresencePublisher {
       // The day's tokens: read again when a conversation starts or ends or a machine connects, since a turn's usage lands as it ends, and every minute.
       let worked = '';
       $effect(() => {
-        if (!experimentOn('discord-presence') || !this.local) { worked = ''; return; }
+        if (!this.on) { worked = ''; return; }
         // A machine that connects counts too.
         const now = workspace.machinesOr(workspace.active).map(machine => [machine.store.connection, ...storeWork(machine.store).map(each => `${each.at}:${each.child}`)].join(',')).join(';');
         if (now === worked) return;
@@ -161,14 +164,14 @@ class PresencePublisher {
         this.#settle = setTimeout(() => { this.#settle = null; void this.refreshTokens(); }, TOKENS_SETTLE_MS);
       });
       $effect(() => {
-        if (!experimentOn('discord-presence') || !this.local) return;
+        if (!this.on) return;
         const every = setInterval(() => void this.refreshTokens(), TOKENS_EVERY_MS);
         return () => clearInterval(every);
       });
       // The chat apps that come and go while it shows.
       $effect(() => {
         const client = this.local?.client;
-        if (!client || !experimentOn('discord-presence')) return;
+        if (!client || !this.on) return;
         return client.on('presence.status', (status) => { this.status = status; });
       });
     });

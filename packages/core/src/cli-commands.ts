@@ -102,6 +102,10 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
                                  --domain <name> [--about <text>]: to a notebook)
   mochi recall <words>           dated excerpts of notebooks, older notes, earlier
                                  conversations and desk answers (--limit <n>)
+  mochi open [--waiting]         its open list: what it follows or waits for
+  mochi open add|update|close    add <text> [--waits user|other], update <id>
+                                 [text], close <id> [how]; --blocked, --see
+  mochi tidy [undo [<id>]]       its nightly tidy's notes, or undo one
   mochi routines|triggers        list routines or event triggers
   mochi schedule <json>          name, prompt, schedule; optional id (an edit keeps what it leaves out), enabled, check (a command: wake only when it prints something new) and apart (true: a pass apart prepares it, you hear only what it found)
   mochi checkpoints [routine]    what the passes of routines run apart left: the

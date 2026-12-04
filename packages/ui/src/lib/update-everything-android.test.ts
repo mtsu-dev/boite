@@ -11,6 +11,8 @@ const APK = 'https://github.com/mtsu-dev/boite/releases/download/v2.0.0-nightly.
 vi.mock('./app-update.svelte', async (importOriginal) => {
   const real = await importOriginal<typeof import('./app-update.svelte')>();
   const { androidBackend } = await import('./app-update-android');
+  // This owner confirmed Nightly before: the app stays on it.
+  window.localStorage.setItem('boite.app-update-nightly-consent', JSON.stringify({ at: '2026-11-01T08:00:00.000Z', version: '2.0.0-nightly.20261101.1' }));
   const releases = [{
     tag_name: 'v2.0.0-nightly.20261116.1', draft: false, published_at: '2026-11-16T03:00:00Z', body: null,
     assets: [{ name: 'boite-mobile_2.0.0-nightly.20261116.1_android.apk', browser_download_url: APK, size: 8_000_000 }]

@@ -217,6 +217,58 @@ separate `build:shell:dev` build still uses `com.boite.two.dev` and `boite2-dev`
 nightlies using that development identifier remain separate; their data is not
 silently moved.
 
+## Consent to Nightly
+
+Nightly is followed only on the owner's confirmation. Two files sit in the
+shell's data directory, beside `update-channel.json`, whose format (`"stable"`
+or `"nightly"`) is unchanged so older builds still read it
+(`apps/shell/src-tauri/src/updater/consent.rs`):
+
+| File | Content | Written | Removed |
+| --- | --- | --- | --- |
+| `nightly-consent.json` | `{ "at": <ISO date>, "version": <build> }` | by the first Nightly check that carries the consent | by a Release check, once the preference says Release |
+| `moved-to-release.json` | `{ "at": <ISO date>, "from": <build>, "seen": false }` | once, by the move below; `seen` turns true | never |
+
+**The rule.** When `AppUpdater::new` starts and the channel in force would be
+Nightly (the stored preference, or no readable preference on a nightly build)
+while no valid consent file exists, the channel becomes Release, the
+preference is rewritten and the marker is created with `create_new`, so a later
+start never replaces it. The rule names no version: every nightly that carries
+it applies it at its first start, so an owner who updates a month later moves
+too. A consent keeps Nightly, so the move never fires for an owner who
+confirmed. It runs only where the updater is supported: Boite Dev, debug
+builds, hidden test shells and packages the updater cannot replace keep their
+preference.
+
+**The command.** `app_update_check` takes `consent: Option<bool>`. A check of
+Nightly without a consent file and without `consent: true` is refused with
+`Nightly needs your consent: choose Nightly in Settings, Machines and updates
+and confirm Switch to Nightly (<dir>/nightly-consent.json is missing)`, before
+anything changes, so a UI bug or an older webview cannot skip the dialog. With
+`consent: true` the shell records the file, then saves the preference and
+checks. The card's Nightly button opens the app's confirmation dialog
+(`UpdatesCard.svelte`, `confirm.ask`) and only its confirmation calls
+`switchChannel('nightly', true)`; Release asks nothing.
+
+**The notice.** The snapshot carries `movedToRelease: { at, from, seen } | null`.
+`app_update_moved_seen` sets `seen` and answers the snapshot; the marker stays
+for a later list of messages. In the UI, `appUpdater.movedNotice` is the move
+while unseen and `appUpdater.markMovedSeen()` the command, both usable from any
+component. The rail's update card (`UpdatesNotice.svelte`) shows the notice at
+its top and opens by itself once per window, as for a release. Closing the card,
+pressing Got it, or starting an update or restart marks the notice seen. With
+the Release found in the `blocked` phase
+the notice adds the blocked text and that the move ends with the next Release.
+
+**Android.** The Android app keeps its channel in local storage
+(`app-update-android.ts`), so it applies the same rule with the keys
+`boite.app-update-nightly-consent` and `boite.app-update-moved-to-release`.
+
+**Fixtures.** With `?fake=1&appUpdate=<phase>`, `appUpdateMoved=1` adds an
+unseen move and `appUpdateConsent=1` a recorded consent; without it, a check of
+Nightly from Release is refused unless it carries the consent, as in the shell.
+`appUpdate` also accepts `current` and `blocked`.
+
 ## Download and restart
 
 The first automatic check starts eight seconds after the desktop UI mounts,
@@ -358,7 +410,8 @@ ETag, a retry can continue from the downloaded byte offset. The shell verifies t
 package before publishing the verified cache and keeps the verified bytes for
 installation retries. After a restart it checks the release again and
 reverifies the cached package against its version and signature. The channel
-preference persists in `update-channel.json`.
+preference persists in `update-channel.json`, the consent to Nightly and the
+move to Release beside it ([consent to Nightly](#consent-to-nightly)).
 
 ## Scope
 

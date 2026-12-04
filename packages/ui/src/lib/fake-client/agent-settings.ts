@@ -161,6 +161,7 @@ function write(ctx: FakeContext, agent: AgentProfile, key: AgentSettingAsk['key'
     case 'autoMemory': return ctx.agents.writeSetting(agent.id, { config: { ...config, autoMemory: value as boolean } });
     case 'eventWakes': return ctx.agents.writeSetting(agent.id, { config: { ...config, eventWakes: value as boolean } });
     case 'addProjects': return ctx.agents.writeSetting(agent.id, { config: { ...config, addProjects: value as boolean } });
+    case 'nightlyTidy': return ctx.agents.writeSetting(agent.id, { config: { ...config, nightlyTidy: value as boolean } });
     case 'subagents': return ctx.agents.writeSetting(agent.id, { config: { ...config, subagents: { ...config.subagents, enabled: value as boolean } } });
     case 'dailyBudget': return ctx.agents.writeSetting(agent.id, { config: { ...config, dailyBudgetUsd: value as number | null } });
     case 'notify': return ctx.agents.writeSetting(agent.id, { profile: { notify: value as AgentProfile['notify'] } });

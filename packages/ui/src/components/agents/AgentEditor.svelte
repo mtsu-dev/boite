@@ -23,6 +23,7 @@
   import { avatarLit } from '../../lib/avatar-lit';
   import RobotPicker from './RobotPicker.svelte';
   import AgentMachine from './AgentMachine.svelte';
+  import AgentConnectors from './AgentConnectors.svelte';
   import AgentWhenItWrites from './AgentWhenItWrites.svelte';
 
   /**
@@ -361,6 +362,7 @@
       {/if}
     {/if}
   </section>
+  {#if embedded && profile}<AgentConnectors {view} agent={stored() ?? profile} />{/if}
 
   {#if creating}
     <section class="card" data-testid="agent-runtime">

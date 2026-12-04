@@ -39,19 +39,27 @@ export const MCP_PRESETS: McpPreset[] = [
   {
     id: 'linear', name: 'Linear', description: 'Read and manage issues and projects in Linear.',
     docsUrl: 'https://linear.app/docs/mcp',
-    transport: 'http', url: 'https://mcp.linear.app/mcp',
-    fields: [{ target: 'header', key: 'Authorization', label: 'Bearer token', required: true, prefix: 'Bearer ' }],
+    transport: 'http', url: 'https://mcp.linear.app/mcp', oauth: {}, fields: [],
   },
   {
     id: 'notion', name: 'Notion', description: 'Search and update pages in a Notion workspace.',
     docsUrl: 'https://developers.notion.com/docs/mcp',
-    transport: 'http', url: 'https://mcp.notion.com/mcp',
-    fields: [{ target: 'header', key: 'Authorization', label: 'MCP token (Business or Enterprise)', required: true, prefix: 'Bearer ' }],
+    transport: 'http', url: 'https://mcp.notion.com/mcp', oauth: {}, fields: [],
   },
   {
     id: 'sentry', name: 'Sentry', description: 'Investigate errors and find related Sentry events.',
     docsUrl: 'https://docs.sentry.io/product/sentry-mcp/',
-    transport: 'http', url: 'https://mcp.sentry.dev/mcp',
-    fields: [{ target: 'header', key: 'Authorization', label: 'Sentry access token', required: true, prefix: 'Sentry-Bearer ' }],
+    transport: 'http', url: 'https://mcp.sentry.dev/mcp', oauth: {}, fields: [],
+  },
+  // Stripe and Supabase: official remote servers whose metadata announce PKCE S256 and open registration (checked 2026-12-03).
+  {
+    id: 'stripe', name: 'Stripe', description: 'Look up payments, customers and subscriptions in Stripe.',
+    docsUrl: 'https://docs.stripe.com/mcp',
+    transport: 'http', url: 'https://mcp.stripe.com', oauth: {}, fields: [],
+  },
+  {
+    id: 'supabase', name: 'Supabase', description: 'Manage Supabase projects, databases and edge functions.',
+    docsUrl: 'https://supabase.com/docs/guides/getting-started/mcp',
+    transport: 'http', url: 'https://mcp.supabase.com/mcp', oauth: {}, fields: [],
   },
 ];

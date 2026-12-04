@@ -279,9 +279,13 @@ export class LazyMcp {
     return { id, entries, authorization: `Bearer ${this.#core.agents.tokenFor(threadId)}` };
   }
 
-  /** Configuration changes revoke only the affected server from every warm session. */
-  revoke(serverId: string, endRemote = true): void {
+  /**
+   * Configuration changes revoke only the affected server from every warm
+   * session; `only` narrows that to the sessions of the threads it accepts.
+   */
+  revoke(serverId: string, endRemote = true, only?: (threadId: ThreadId) => boolean): void {
     for (const registration of this.#registrations.values()) {
+      if (only !== undefined && !only(registration.threadId)) continue;
       for (const [name, server] of registration.managed) {
         if (server.id !== serverId) continue;
         registration.managed.delete(name);
