@@ -10,7 +10,6 @@ import { diskView, overlap, restoredView, restoreFiles, sharedBlob, snapshot, ty
 import { DISK_VIEW } from '../src/file-view.ts';
 import { BLOB_BYTE_LIMIT, decodeBlob, decodeManifest } from '../src/threads/checkpoint-store.ts';
 import { git } from '../src/git/read.ts';
-import * as gitReads from '../src/git/read.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
 
