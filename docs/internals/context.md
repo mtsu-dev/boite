@@ -129,7 +129,7 @@ The existing Stop action cancels the maintenance turn. Paired devices may call i
 | Codex | `thread/compact/start`, completed by normal turn notifications |
 | Muse | `session/compact`; a `noop` ends the turn with a `nothing_to_compact` notice carrying the host's reason |
 | pi | `compact` RPC, completed by its response, whose `estimatedTokensAfter` is pi's own estimate of what is left; Stop closes the process because prompt abort does not cancel this RPC; its refusals `Nothing to compact (session too small)` and `Already compacted` end the turn with a `nothing_to_compact` notice, not an error |
-| ACP | `/compact` only when the session advertised that command |
+| ACP | `/compact` when the session advertised that command, else a compaction by summary (below) |
 | echo | `[compact]`, a deterministic test operation; the divider it draws says `manual`, while `[compact]` inside a prompt draws an `auto` one |
 
 Claude summary instructions are optional in Settings, Advanced, Compaction.
@@ -148,9 +148,44 @@ for each setting; no test checks that the guidance reaches Claude's summary
 request.
 
 The control is disabled while a turn runs, before a native session exists, or
-when the driver cannot compact. ACP must advertise the command. Compaction can make a provider
+when the driver cannot compact. An ACP thread waits until its session listed
+its commands, which a core restart forgets. Compaction can make a provider
 call and incur usage. No driver invents a post-compaction token count: without
 one the meter is pending ([After a compaction](#after-a-compaction)).
+### Compaction by summary
+
+An ACP agent that lists its commands without `compact`, such as Antigravity
+(agy 1.5 lists `/plan`, `/logout` and `/usage`), has no compaction Boite can
+call and no setting for its own threshold, so its session grows past any limit
+(a 267K reading under a 200K setting, 2026-12-04). Boite compacts it itself
+(`threads/summary-compact.ts`), on the same compact turn, manual or automatic:
+
+1. The agent gets `SUMMARY_PROMPT`, five sections and no tool calls, followed
+   by the user's `compactionSummary` instructions.
+2. Its answer never shows. Text is kept; thinking and tool cards are dropped;
+   an error, notice, hook or permission card still reaches the thread. The
+   progress reads compacting, as for a native compaction.
+3. Settled done on the same session, the turn gets the divider a native
+   compaction draws (`trigger`, `preTokens` from the last reading,
+   `postTokens: null`). The summary, the text after the last tool call,
+   masked like any message, rides on that divider as its `summary` field,
+   which no client draws. In the same transaction the thread drops its
+   session: new generation, pending meter, queued turns follow the new
+   session. Once that write commits, the warm process is released; a write
+   that was rolled back, and the turn then stopped, releases nothing.
+4. The next turn starts a fresh session whose prompt holds the newest summary
+   in `<conversation-summary>`, at most 32,000 characters, then the messages
+   after its divider as bounded excerpts
+   ([context transfer](model-switching.md#context-transfer)). The summary
+   takes the opening's place: what it holds past 12,000 characters comes out
+   of the recent exchanges' room.
+
+An answer with no text ends the turn in error (`NO_SUMMARY`) and keeps the
+session. Since the summary lives on its divider, a fork copies it, and a
+rewind that removes the newest divider leaves the one before it in force. A
+later new conversation drops them all. `acp-summary-compact.test.ts` and
+`continuation.test.ts` cover it.
+
 The protocol operations follow the [Codex app-server
 documentation](https://learn.chatgpt.com/docs/app-server#trigger-thread-compaction)
 and [pi RPC
@@ -213,7 +248,7 @@ not substitute a per-model threshold.
 | Claude | Measures the native output and compaction reserves locally, opens with a calibrated window and verifies the exact threshold before sending the prompt. An unsupported or clamped window keeps native policy and the between-turn fallback. |
 | Codex | Sends the owner's count as `model_auto_compact_token_limit` on thread start and resume; Codex performs compaction in its own loop. |
 | OpenCode 2 | Sends `compaction.buffer`, the model's window less the limit, in `OPENCODE_CONFIG_CONTENT`, so OpenCode compacts in its own loop at the limit. The window comes from the model list a process reads (the smaller of `limit.input` and `limit.context`), so the first process on a model keeps OpenCode's ceiling, the window less the larger of 15% and 16 000 tokens; the driver remembers the window per account, folder and model the agent actually runs, since a project's configuration may set its own limits (a thread on OpenCode's default model looks up what it last resolved to in its current folder, else what that folder last resolved to) and replaces an idle process whose buffer no longer matches before the next turn. A released, archived or deleted thread drops its own resolution, and the account's last live conversation leaving a folder drops that folder's resolution and windows (one resuming there starts on OpenCode's ceiling and gets its buffer at the next idle turn); a reloaded agent or a changed account drops that account's windows and resolutions; a live process notes again what it runs. No limit, or one at or above the window, sends no buffer. |
-| Muse, other ACP | Keep their native in-turn policy; Boite checks its limit between turns because these protocols expose no exact token-limit setter. |
+| Muse, other ACP | Keep their native in-turn policy; Boite checks its limit between turns because these protocols expose no exact token-limit setter. An ACP agent without `compact` is compacted [by summary](#compaction-by-summary). |
 | pi | Keeps its native in-turn policy and Boite checks its limit between turns, since RPC exposes no exact token-limit setter. With background compaction on, Boite's extension also holds the limit at each `turn_end` inside the run (below). |
 | echo | Checks between turns only. |
 
