@@ -454,7 +454,10 @@ pub(crate) fn start<R: Runtime>(app: AppHandle<R>) {
                 let guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let wait = watch.sleep_interval(*guard);
                 if wait > PING_EVERY {
-                    let (_, waited) = wake.wait_timeout_while(guard, wait, |quiet| *quiet);
+                    let (guard, waited) = wake
+                        .wait_timeout_while(guard, wait, |quiet| *quiet)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    drop(guard);
                     (wait, !waited.timed_out())
                 } else {
                     drop(guard);
