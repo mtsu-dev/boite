@@ -79,6 +79,8 @@ export function teamInstructions(core: Core, threadId: string, request: string |
   if (thread.parentThreadId && (core.workforce.memory.owns(threadId) || core.activity.ownsTracker(threadId))) return '';
   if (thread.parentThreadId && core.activity.ownsReviewer(threadId)) return '\nYou are a Boite goal reviewer. Your final answer and its VERDICT line go to the goal automatically; do not message the parent, start subagents or edit project files.\n';
   if (thread.parentThreadId && core.council.owns(threadId)) return '\nYou sit on a Boite council, read-only. Each prompt is one full review, alone: you never read the other members. Your final answer is collected automatically. Do not message the parent, start subagents, run commands that change anything or edit files.\n';
+  // A routine's pass run apart: its prompt says the rest, and its token reaches reads only (`agents/apart.ts`).
+  if (thread.parentThreadId && core.workforce.apart.owns(threadId)) return '\nYou run a mochi\'s routine apart, for Boite: you look and do not act. Your final answer is collected automatically. Do not message the parent or start subagents.\n';
   const link = core.delegation.remote.parentOf(threadId);
   if (link || thread.parentThreadId) {
     if (!link && !config.enabled) return '';

@@ -184,7 +184,8 @@ export function authenticateToken(core: Core, token: string): Identity | null {
   // A key the group issued opens nothing once the address it was issued for is given up, whoever presents it.
   if (session !== null) return core.group.honours(session.id) ? { principal: principalOf(session.role), sessionId: session.id, threadId: null } : null;
   const threadId = core.agents.authenticate(token);
-  if (threadId !== null) return { principal: 'agent', sessionId: null, threadId };
+  // A routine's pass run apart looks and does not act (`APART_METHODS`).
+  if (threadId !== null) return { principal: 'agent', sessionId: null, threadId, ...(core.workforce?.apart.owns(threadId) ? { apart: true } : {}) };
   const grant = core.plugins.tokens.authenticate(token);
   return grant === null ? null : { principal: 'plugin', sessionId: null, threadId: null, pluginId: grant.pluginId, permissions: grant.permissions };
 }

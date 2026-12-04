@@ -588,6 +588,7 @@ boite mochi recall [--limit <n>] <words>
 boite mochi routines
 boite mochi triggers
 boite mochi schedule <json>
+boite mochi checkpoints [routine]
 boite mochi unschedule <routine-id>
 boite mochi watch|unwatch <thread-id>
 boite mochi new-session [--note <text>]
@@ -1156,8 +1157,8 @@ earlier conversations and the final answers of its desk threads, 20 unless
 `--limit <n>`, and says that finding nothing proves nothing
 ([Recall](mochis.md#recall)). `mochi
 routines` lists its routines, `mochi schedule <json>` saves one (`name`,
-`prompt`, `schedule`, with `id` to edit one, keeping what the edit leaves out, and `enabled`), `mochi unschedule
-<routine-id>` removes one. `mochi watch|unwatch <thread-id>` puts a thread of
+`prompt`, `schedule`, with `id` to edit one, keeping what the edit leaves out, `enabled`, `check` and `apart`), `mochi unschedule
+<routine-id>` removes one. `mochi checkpoints` lists the last checkpoint each routine run apart left, `mochi checkpoints <routine>` (its id or name) the last five of one with their text (`agents.checkpoints`). `mochi watch|unwatch <thread-id>` puts a thread of
 its projects on its desk or takes one off; a watched thread wakes the mochi at
 once, one it only wrote to waits for its routines. `mochi new-session [--note
 <text>]` starts a new conversation in the same thread, at once when the
