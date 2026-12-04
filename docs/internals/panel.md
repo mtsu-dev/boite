@@ -78,6 +78,9 @@ A merged-PR archive from an older core preserves unsent composer input and
 unsaved file drafts for restoration. On reconnect, this machine's `threads.list` prunes
 layouts for threads it no longer lists, except the open thread and layouts with
 unsaved file drafts. A machine that has not connected keeps its own layouts.
+Only a whole list prunes: a list that left a thread's row to a newer read of
+that thread, such as one opening while the page loads, waits for that read
+to land the row before it judges the layouts.
 [Merged PR conversations](machines.md#merged-pr-conversations) documents
 what happens after a merge now.
 
