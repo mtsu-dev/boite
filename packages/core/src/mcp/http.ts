@@ -3,26 +3,61 @@ import type { HttpServer, ManagedServer } from './registry.ts';
 import { STDOUT_LINE_MAX } from '../drivers/lines.ts';
 
 type ManagedHttp = ManagedServer & HttpServer;
-const PROTOCOL_HEADERS = ['mcp-protocol-version', 'last-event-id'] as const;
+/**
+ * The client's protocol headers. `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*`
+ * are the 2026-07-28 transport's: a server of that version refuses a request
+ * without them.
+ */
+const PROTOCOL_HEADERS = ['mcp-protocol-version', 'last-event-id', 'mcp-method', 'mcp-name'] as const;
+const PARAM_HEADER = 'mcp-param-';
 const IDLE_MS = 300_000;
 const SESSION_ID = 'mcp-session-id';
 const PROTOCOL_VERSION = 'mcp-protocol-version';
 
-/** Only the registered server's configured headers can reach its upstream. */
-export function mcpFetch(server: HttpServer, method: string, headers: Headers, signal: AbortSignal, body?: string): Promise<Response> {
+/** A server that signs in has no token to send: the owner connects it again in Boite. */
+export class McpSignInNeeded extends Error {
+  constructor() { super('This MCP server needs its owner to sign in again in Boite (Settings, MCP Servers)'); }
+}
+
+/**
+ * Only the registered server's configured headers can reach its upstream. A
+ * server that signs in gets its token here, renewed once when refused.
+ */
+export async function mcpFetch(server: HttpServer, method: string, headers: Headers, signal: AbortSignal, body?: string): Promise<Response> {
   if (server.hasSecretHeaders && !mcpHttpAllowsSecretHeaders(server.url)) {
-    return Promise.reject(new Error('The MCP URL must use HTTPS or loopback HTTP when sending secret headers'));
+    throw new Error('The MCP URL must use HTTPS or loopback HTTP when sending secret headers');
   }
   const outgoing = new Headers(server.headers);
   for (const key of PROTOCOL_HEADERS) {
     const val = headers.get(key);
     if (val !== null) outgoing.set(key, val);
   }
+  for (const [key, val] of headers) if (key.startsWith(PARAM_HEADER)) outgoing.set(key, val);
   const session = headers.get(SESSION_ID);
   if (session !== null) outgoing.set(SESSION_ID, session);
   outgoing.set('accept', method === 'GET' ? 'text/event-stream' : 'application/json, text/event-stream');
   if (body !== undefined) outgoing.set('content-type', 'application/json');
-  return fetch(server.url, { method, headers: outgoing, signal, body, redirect: 'error' });
+  const send = () => fetch(server.url, { method, headers: outgoing, signal, body, redirect: 'error' });
+  const signIn = server.oauth;
+  if (signIn === undefined) return send();
+  let token = await signIn.token();
+  if (token === null) throw new McpSignInNeeded();
+  outgoing.set('authorization', `Bearer ${token}`);
+  let response = await send();
+  if (response.status === 401) {
+    await response.body?.cancel().catch(() => undefined);
+    token = await signIn.rejected(token);
+    if (token === null) throw new McpSignInNeeded();
+    outgoing.set('authorization', `Bearer ${token}`);
+    response = await send();
+    if (response.status === 401) {
+      await response.body?.cancel().catch(() => undefined);
+      signIn.failed();
+      throw new McpSignInNeeded();
+    }
+  }
+  if (response.status === 403) signIn.forbidden(response.headers.get('www-authenticate'));
+  return response;
 }
 
 const MCP_PROTOCOL_KEYS = new Set([
@@ -34,7 +69,7 @@ const MCP_PROTOCOL_KEYS = new Set([
   'content', 'structuredContent', 'isError', 'type', 'text', 'blob', 'resource',
   'properties', 'items', 'additionalProperties', 'enum', 'default', '$schema',
   'version', 'listChanged', 'subscribe', 'logging', 'completions', 'experimental',
-  'ok', 'latencyMs', 'serverName',
+  'ok', 'latencyMs', 'serverName', 'readOnly', 'readOnlyHint',
 ]);
 
 export function redactMcp<T>(value: T, redact: (text: string) => string): T {
@@ -218,6 +253,10 @@ export class HttpMcpProxy {
         if (session === undefined) observe = message => { opened.protocol = initializedProtocol(message) ?? opened.protocol; };
       }
       if (!response.ok) {
+        // A 2026-07-28 server answers a missing header or an unknown version with a JSON-RPC error the client reads to fall back.
+        if (method === 'POST' && (response.headers.get('content-type') ?? '').includes('application/json')) {
+          return new Response(redactWire(await readMcpBody(response), this.server.redact), { status: response.status, headers: { 'content-type': 'application/json' } });
+        }
         await response.body?.cancel().catch(() => undefined);
         return upstreamError(response.status);
       }
@@ -242,7 +281,9 @@ export class HttpMcpProxy {
       }
       await response.body.cancel();
       return new Response('The upstream MCP server returned an unsupported content type', { status: 502 });
-    } catch {
+    } catch (error) {
+      // Not a 401: the agent's client would start a sign-in of its own against the core.
+      if (error instanceof McpSignInNeeded) return new Response(error.message, { status: 503 });
       if (idle?.signal.aborted) return new Response('The upstream MCP server timed out', { status: 504 });
       return new Response('Could not reach the upstream MCP server', { status: 502 });
     } finally { if (!streaming) idle?.stop(); }

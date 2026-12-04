@@ -145,7 +145,7 @@ test('every endless animation pauses with the window at rest', () => {
  * refresh of the monitor, and sixteen rows out of phase leave none idle.
  */
 const WORKING_LOOPS = [
-  'components/AppRail.svelte', 'components/BrowserNav.svelte', 'components/BrowserSurface.svelte',
+  'components/BrowserNav.svelte', 'components/BrowserSurface.svelte',
   'components/ProjectThreadCounters.svelte', 'components/RecentGroup.svelte',
   'components/Sidebar.svelte', 'components/StatusMark.svelte', 'components/TerminalDrawer.svelte',
   'components/TerminalView.svelte', 'components/ThinkingPart.svelte', 'components/ThreadActivity.svelte',

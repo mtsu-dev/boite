@@ -19,8 +19,8 @@ export function stopThreadWork(core: Core, threadId: ThreadId): { stopped: boole
   const wakeCancelled = core.wakes.cancel(threadId, 'the thread was stopped');
   const recoveryCancelled = threads.backgroundLosses.hold(threadId);
   core.coordination.pause(threadId);
-  // Runs first: once they are stopped, a team with no child has nothing left to pause.
-  const childrenStopped = core.workflows.stopRoot(threadId, 'Stopped with its thread') + core.delegation.stop(threadId);
+  // Runs first: once they are stopped, a team with no child has nothing left to pause. A mochi's routine passes run apart stop with its thread too.
+  const childrenStopped = core.workflows.stopRoot(threadId, 'Stopped with its thread') + core.delegation.stop(threadId) + (core.workforce?.apart.haltUnder(threadId) ?? 0);
   const handoffCancelled = subagent ? threads.handoff.forget(threadId) : forgotten;
   const planned = handoffCancelled || resumeCancelled || wakeCancelled || recoveryCancelled;
   const stopped = core.scheduler.stop(threadId) || stopUnscheduled(core, threadId);

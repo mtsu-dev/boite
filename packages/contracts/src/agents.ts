@@ -2,6 +2,8 @@ import type { DelegationConfig, DelegationProfile, PermissionMode, RequestId } f
 import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettingRequestParams, AgentSettingsReading, AgentSettingsReadParams } from './agent-setting-requests';
 import type { AgentRights } from './agent-rights.ts';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
+import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
+import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
 
 /**
  * A persistent agent is a thread with an identity. Its conversation is its own
@@ -24,6 +26,13 @@ export interface AgentRuntimeConfig {
    * turn never waits for it. On unless the owner turns it off.
    */
   autoMemory?: boolean;
+  /**
+   * Once a night, around 3 a.m. local time, a pass outside the conversation
+   * tidies MEMORY.md, the open list and the notebooks from the day's
+   * exchanges (`agents/tidy.ts`), silently. Runs only while `autoMemory` is
+   * on too. On unless the owner turns it off.
+   */
+  nightlyTidy?: boolean;
   /**
    * Every project and desk fact wakes this bot. Default false: then only facts
    * about threads it started, was entrusted or watches (`boite mochi watch`), and
@@ -118,6 +127,32 @@ export interface AgentRoutine extends AgentRecord {
    * mochi's own routines.
    */
   builtin?: 'morning';
+  /**
+   * The routine runs apart (`agents/apart.ts`): when it comes due, after its
+   * check, a pass with a fresh context prepares it below the mochi's thread
+   * and the mochi's conversation hears only what the pass found, once, as an
+   * event. A pass that finds nothing leaves nothing there. Each pass writes a
+   * checkpoint the next one reads (`AgentCheckpoint`). A morning brief Boite
+   * creates runs apart; missing or false: the routine wakes the conversation.
+   */
+  apart?: boolean;
+}
+
+/**
+ * What one pass of a routine run apart left in the mochi's brain, under
+ * `runs/<routine-id>/`: its summary, findings, what it checked and what it
+ * could not, where the next pass resumes. `text` is missing from a listing of
+ * every routine, which names the last checkpoint of each.
+ */
+export interface AgentCheckpoint {
+  routineId: string;
+  /** The routine's name, or null once it was removed. */
+  routineName: string | null;
+  path: string;
+  at: number;
+  /** A failed pass writes none: the next one resumes from the last that ended well. */
+  outcome: 'quiet' | 'finding';
+  text?: string;
 }
 
 /** The local time a new mochi's morning brief runs at. */
@@ -384,6 +419,13 @@ export interface AgentStatus {
    * the first pass.
    */
   memory?: { threadId: string; status: 'running' | 'done' | 'unchanged' | 'error'; summary: string | null; at: number } | null;
+  /**
+   * The passes of its routines run apart that are at work now
+   * (`AgentRoutine.apart`): `threadId` is the core's own child conversation,
+   * which clients leave out of subagent lists and notification gates as they
+   * do a memory pass. Missing when none runs.
+   */
+  passes?: { threadId: string; routineId: string; startedAt: number }[];
   /** The move waiting for its turn to end (`agents.move.queue`); null or missing when none waits. */
   leaving?: AgentQueuedMove | null;
 }
@@ -522,6 +564,53 @@ export interface AgentsRpcMethods {
    */
   'agents.memory.note': { params: { threadId?: string; agentId?: string; text: string; replace?: string; section?: string }; result: AgentBrain };
   /**
+   * The notebooks of the agent's brain (`notebooks/<name>.md`), one domain
+   * each, which no turn reads by itself. From its own thread or the owner.
+   */
+  'agents.notebooks.list': { params: { threadId?: string; agentId?: string }; result: { folder: string; notebooks: AgentNotebook[] } };
+  /** One notebook whole, refused when the brain has none of that name. */
+  'agents.notebook.get': { params: { threadId?: string; agentId?: string; name: string }; result: AgentNotebookText };
+  /**
+   * `boite mochi remember --domain <name>`: a dated line in that notebook,
+   * created at need, placed as `agents.memory.note` places one in MEMORY.md.
+   * `about` (what it covers) becomes its first heading.
+   */
+  'agents.notebook.note': { params: { threadId?: string; agentId?: string; name: string; text: string; replace?: string; section?: string; about?: string }; result: AgentNotebookText & { created: boolean } };
+  /**
+   * `boite mochi recall <words>`: excerpts of the agent's notebooks, its older
+   * notes, its earlier conversations (before its last compaction or new
+   * conversation) and the final answers of the threads on its desk, best
+   * first, at most `limit` of them (`AGENT_RECALL_DEFAULT` when absent, 1 to
+   * `AGENT_RECALL_MAX`), `more` counting the rest. Reads only.
+   */
+  'agents.memory.recall': { params: { threadId?: string; agentId?: string; query: string; limit?: number }; result: { query: string; hits: AgentRecallHit[]; more: number } };
+  /**
+   * The mochi's open list (`OPEN.md`, `agent-open.ts`): what it follows, in
+   * progress or waiting. `waiting`: the items that wait for the user alone.
+   * From its own thread, a paired device or the owner.
+   */
+  'agents.open.list': { params: { threadId?: string; agentId?: string; waiting?: boolean }; result: AgentOpenList };
+  /**
+   * `boite mochi open add`: one item, with a new id, starting OPEN.md when
+   * there is none. `waits` says who it waits for; left out, it is in
+   * progress. Only the mochi (its own thread) and the owner write the list.
+   */
+  'agents.open.add': { params: { threadId?: string; agentId?: string; text: string; waits?: 'user' | 'other'; blockedBy?: string; see?: string }; result: { item: AgentOpenItem; path: string; count: number } };
+  /** `boite mochi open update <id>`: what it gives replaces; `waits: null` puts it back in progress, `null` clears `blockedBy` or `see`. */
+  'agents.open.update': { params: { threadId?: string; agentId?: string; id: string; text?: string; waits?: 'user' | 'other' | null; blockedBy?: string | null; see?: string | null }; result: { item: AgentOpenItem; path: string } };
+  /** `boite mochi open close <id>`: the item leaves the list for `memories-archive.md`, dated, where `agents.memory.recall` finds it. */
+  'agents.open.close': { params: { threadId?: string; agentId?: string; id: string; reason?: string }; result: { item: AgentOpenItem; archive: string; count: number } };
+  /** The notes of the mochi's last nightly tidies, newest first, and whether the tidy is on. From its own thread, a paired device or the owner. */
+  'agents.tidy.notes': { params: { threadId?: string; agentId?: string }; result: { enabled: boolean; running: boolean; notes: AgentTidyNote[] } };
+  /** Starts the nightly tidy now, whatever the hour, unless the mochi works or a memory pass runs. The owner's. */
+  'agents.tidy.run': { params: { agentId: string }; result: { threadId: string } };
+  /**
+   * Puts back the brain files one tidy rewrote (the newest, or the one of
+   * `at`). Refused when one changed since, unless `force`: the files as they
+   * stand then go beside the backup first, so nothing is lost.
+   */
+  'agents.tidy.undo': { params: { threadId?: string; agentId?: string; at?: number; force?: boolean }; result: { at: number; restored: string[] } };
+  /**
    * Starts a new conversation on the mochi's thread: its next turn opens a
    * fresh provider session that carries none of the earlier messages, while
    * memory, routines, desk, settings and the visible history stay. A marker
@@ -533,8 +622,18 @@ export interface AgentsRpcMethods {
   'agents.session.new': { params: { threadId?: string; agentId?: string; note?: string }; result: { agentId: string; threadId: string; when: 'done' | 'turn-end' } };
   'agents.routine.save': { params: AgentSave<AgentRoutine> & { threadId?: string }; result: AgentRoutine };
   'agents.routine.remove': { params: { routineId: string; threadId?: string }; result: { removed: true } };
-  /** Runs a routine now, as a turn on the agent's thread. Refused while that thread has a turn in flight. */
+  /**
+   * Runs a routine now, as a turn on the agent's thread. Refused while that thread has a turn in flight.
+   * A routine run apart starts its pass instead, whatever the agent's thread is doing; `turnId` is the pass's turn.
+   */
   'agents.routine.run': { params: { routineId: string; requestId: string }; result: { turnId: string } };
+  /**
+   * The checkpoints the passes of the agent's routines run apart left, newest
+   * first: with `routineId`, the last few of that routine with their text;
+   * without, the last one of each routine, without text. From its own thread
+   * (`boite mochi checkpoints`), the owner or a paired device.
+   */
+  'agents.checkpoints': { params: { threadId?: string; agentId?: string; routineId?: string }; result: AgentCheckpoint[] };
   'agents.trigger.save': { params: { id?: string; expectedRevision?: number; value: AgentTriggerConfig }; result: { trigger: AgentTrigger; secret?: string } };
   'agents.trigger.remove': { params: { triggerId: string }; result: { removed: true } };
   'agents.trigger.test': { params: { triggerId: string; requestId: string }; result: { outcome: NonNullable<AgentTrigger['lastOutcome']>; turnId: string | null } };

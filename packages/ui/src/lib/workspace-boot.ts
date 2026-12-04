@@ -6,7 +6,7 @@ import { typedName } from './machine-names';
 import {
   clearStoredEndpoint, linkedCore, openOnMainMachine, readEnvironments,
   readStoredEndpoint, readMainMachine, servesThisPage, storeEndpoint,
-  upsertEnvironment, fromTauri, recordedShellEndpoint, opens, type Endpoint, type StoredEnvironment
+  upsertEnvironment, unmarkShellCore, fromTauri, recordedShellEndpoint, opens, type Endpoint, type StoredEnvironment
 } from './endpoint';
 import { strings } from './strings';
 import { holdsBack } from './group-links.svelte';
@@ -116,6 +116,18 @@ export function primaryMachine(workspace: Workspace, selected: Endpoint | null, 
   machine.label = workspace.ownName(machine, saved) ?? machine.label;
   workspace.restoreProfile(machine);
   return machine;
+}
+
+/**
+ * The shell's own core is this computer, never a machine the group brought, though an earlier Machines page saved it as
+ * one. Kept, the mark would make it vouch for nothing (`GroupLinks`), and a member whose key died would get no ticket
+ * again: it goes, here and where it was saved. Its keys stay.
+ */
+function shedGroupMarks(machine: Machine): void {
+  delete machine.coreId;
+  delete machine.groupId;
+  delete machine.epoch;
+  unmarkShellCore(machine.id);
 }
 
 async function connectShellLocal(workspace: Workspace, lifecycle: BootLifecycle): Promise<void> {
@@ -280,7 +292,9 @@ export async function bootWorkspace(workspace: Workspace, thread: string | null,
   // Read after the boot: a pairing link it opened on has just made this machine one paired by hand.
   // The key its boot attached, a pairing made by hand there included: not what another window stored meanwhile.
   const opened = store.attached;
-  workspace.machines = [primaryMachine(workspace, opened?.url === store.endpointUrl ? opened : selected, readEnvironments(), saved)];
+  const opening = primaryMachine(workspace, opened?.url === store.endpointUrl ? opened : selected, readEnvironments(), saved);
+  if (store.localCore) shedGroupMarks(opening);
+  workspace.machines = [opening];
   // Ends the wait at once when the machine answered, or when no other could be shown.
   lifecycle.standIn();
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).get('fake') === '1') {

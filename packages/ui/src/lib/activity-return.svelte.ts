@@ -43,7 +43,7 @@ export interface PhoneScreens {
 
 /**
  * Watches the thread an action opened, from a component that lives as long as
- * its frame: the desktop's (AppRail.svelte), or the phone's list
+ * its frame: the desktop's (App.svelte), or the phone's list
  * (MobileNavigation.svelte) with its screens. Each follows only the actions
  * pressed in it, since a browser mounts both.
  */

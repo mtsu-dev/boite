@@ -32,7 +32,15 @@ installed Bun runtime. It checks the bundled UI over HTTP, authenticated RPC,
 discovery of a CLI in `~/.local/bin`, and an echo turn running `boite where`.
 The project and filename contain spaces, apostrophes and accented characters.
 The smoke also edits that file, checks the CLI's process trace, and runs a
-pseudo-terminal in the project's directory.
+pseudo-terminal in the project's directory. It prints when each step of the
+terminal came. A terminal that does not exit within its 15 s gets the evidence
+printed before it is closed (`scripts/ci/desktop-smoke-evidence.ts`): what it
+printed, the processes of the app and of the keeper with their state and
+terminal, that terminal's settings, a stack sample of each on macOS, and the
+end of every log. To tell a machine that stalls every launch from a stall of
+the keeper's shell alone, it also lists the busiest processes of the machine
+and times a native `/bin/sh` the smoke starts itself during the stall, plus an
+Intel one under Rosetta on macOS, where Rosetta's log follows.
 On Linux it leaves `BOITE_DATA_DIR` unset and puts `XDG_DATA_HOME` in an
 absolute directory with spaces and accents, checking the shell and core agree.
 An idle child also survives several memory-guard samples under the default

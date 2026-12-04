@@ -26,7 +26,7 @@ test('MCP settings follow fake-core changes, render test tools and keep saved cr
   store.showSettings('mcp');
   flushSync();
   await waitFor(() => !!document.querySelector('[data-testid=mcp-catalog]'));
-  expect(document.querySelectorAll('[data-testid=mcp-catalog] .preset')).toHaveLength(9);
+  expect(document.querySelectorAll('[data-testid=mcp-catalog] .preset')).toHaveLength(11);
   click('[aria-label="Add GitHub"]');
   await waitFor(() => !!document.querySelector(form));
   const secret = document.querySelector<HTMLInputElement>(form + ' input[type=password]')!;
@@ -53,13 +53,13 @@ test('MCP settings follow fake-core changes, render test tools and keep saved cr
   await waitFor(() => !document.querySelector(form));
   expect((await client.call('mcp.list', {})).servers[0]).toMatchObject({ enabled: false, secretHeaderKeys: ['Authorization'] });
   // Pasting an already-prefixed Bearer token does not double-prefix it.
-  click('[aria-label="Add Linear"]');
-  await waitFor(() => !!document.querySelector(form));
-  const linearSecret = document.querySelector<HTMLInputElement>(form + ' input[type=password]')!;
-  linearSecret.value = 'Bearer already-prefixed-token';
-  linearSecret.dispatchEvent(new Event('input', { bubbles: true }));
+  click('[aria-label="Add GitHub"]');
+  await waitFor(() => text(form).includes('GitHub 2'));
+  const prefixedSecret = document.querySelector<HTMLInputElement>(form + ' input[type=password]')!;
+  prefixedSecret.value = 'Bearer already-prefixed-token';
+  prefixedSecret.dispatchEvent(new Event('input', { bubbles: true }));
   click(form + ' button[type=submit]');
-  await waitFor(() => text(installed).includes('Linear'));
+  await waitFor(() => text(installed).includes('GitHub 2'));
   expect(savedHeaders.at(-1)).toEqual({ Authorization: 'Bearer already-prefixed-token' });
   // Editing an installed HTTP server still prefixes a bare token with its scheme.
   [...document.querySelectorAll<HTMLButtonElement>(installed + ' .server-actions button')]
@@ -71,27 +71,8 @@ test('MCP settings follow fake-core changes, render test tools and keep saved cr
   click(form + ' button[type=submit]');
   await waitFor(() => !document.querySelector(form));
   expect(savedHeaders.at(-1)).toEqual({ Authorization: 'Bearer ghp_rotated_raw_token' });
-  // Sentry uses the Sentry-Bearer scheme on both add and edit.
-  click('[aria-label="Add Sentry"]');
-  await waitFor(() => !!document.querySelector(form));
-  const sentrySecret = document.querySelector<HTMLInputElement>(form + ' input[type=password]')!;
-  expect(sentrySecret.placeholder).toContain('Sentry-Bearer');
-  sentrySecret.value = 'sntryu_raw_token';
-  sentrySecret.dispatchEvent(new Event('input', { bubbles: true }));
-  click(form + ' button[type=submit]');
-  await waitFor(() => text(installed).includes('Sentry'));
-  expect(savedHeaders.at(-1)).toEqual({ Authorization: 'Sentry-Bearer sntryu_raw_token' });
-  const sentryEdit = [...document.querySelectorAll<HTMLElement>(installed + ' .server')]
-    .find(row => row.textContent?.includes('Sentry'))!
-    .querySelectorAll<HTMLButtonElement>('.server-actions button')[1]!;
-  sentryEdit.click();
-  await waitFor(() => text(form).includes('Edit Sentry'));
-  const sentryEditSecret = document.querySelector<HTMLInputElement>(form + ' input[type=password]')!;
-  sentryEditSecret.value = 'sntryu_rotated_token';
-  sentryEditSecret.dispatchEvent(new Event('input', { bubbles: true }));
-  click(form + ' button[type=submit]');
-  await waitFor(() => !document.querySelector(form));
-  expect(savedHeaders.at(-1)).toEqual({ Authorization: 'Sentry-Bearer sntryu_rotated_token' });
+  await client.call('mcp.remove', { id: 'github-2' });
+  await waitFor(() => !text(installed).includes('GitHub 2'));
   // A transient page-level error clears after the next successful action.
   failNextToggle = true;
   click(installed + ' [role=switch]');
@@ -103,9 +84,6 @@ test('MCP settings follow fake-core changes, render test tools and keep saved cr
   await waitFor(() => !!document.querySelector('[data-testid=confirm-dialog]'));
   click('[data-testid=confirm-ok]');
   await waitFor(() => !text(installed).includes('GitHub'));
-  await client.call('mcp.remove', { id: 'linear' });
-  await client.call('mcp.remove', { id: 'sentry' });
-  await waitFor(() => !text(installed).includes('Sentry'));
   expect((await client.call('mcp.list', {})).servers).toEqual([]);
 });
 
@@ -204,4 +182,78 @@ test('adding the same catalog preset a second time chooses a unique default name
   click(form + ' button[type=submit]');
   await waitFor(() => !document.querySelector(form));
   expect((await store.client!.call('mcp.list', {})).servers.map(server => server.id)).toEqual(['fetch', 'fetch-2']);
+});
+
+test('a server that signs in connects from its row: its page opens, a pasted address finishes, a lost sign-in asks to reconnect, and a custom edit can drop it', async ({ app: _app }) => {
+  const client = store.client!;
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+  const signIn = '[data-testid=mcp-sign-in]';
+  const state = () => document.querySelector<HTMLElement>(signIn)?.dataset.state;
+  const type = (selector: string, value: string): void => {
+    const input = document.querySelector<HTMLInputElement>(selector)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  try {
+    store.showSettings('mcp');
+    flushSync();
+    await waitFor(() => !!document.querySelector('[data-testid=mcp-catalog]'));
+    click('[aria-label="Add Sentry"]');
+    await waitFor(() => !!document.querySelector(form));
+    // Nothing to paste: the form says what comes after saving.
+    expect(document.querySelector(form + ' input[type=password]')).toBeNull();
+    expect(text('[data-testid=mcp-oauth-after-save]')).toContain('select Connect');
+    click(form + ' button[type=submit]');
+    await waitFor(() => state() === 'disconnected');
+    expect((await client.call('mcp.list', {})).servers[0]).toMatchObject({ id: 'sentry', oauth: {}, secretHeaderKeys: [] });
+    expect(text(signIn)).toContain('Not connected');
+    expect(text(signIn)).toContain('the mochi never sees your password');
+
+    click('[aria-label="Connect Sentry"]');
+    await waitFor(() => state() === 'pending');
+    const page = document.querySelector<HTMLAnchorElement>('[data-testid=mcp-sign-in-open]')!.href;
+    expect(opened).toHaveBeenCalledWith(page, '_blank', 'noopener,noreferrer');
+    // Signed in on another device, the browser ends on that device's localhost: its address, pasted, finishes.
+    type('[data-testid=mcp-sign-in-paste]', 'http://127.0.0.1:53682/callback?code=fixture&state=another');
+    click('[data-testid=mcp-sign-in-finish]');
+    await waitFor(() => !!document.querySelector('[data-testid=mcp-sign-in-error]'));
+    expect(state()).toBe('pending');
+    type('[data-testid=mcp-sign-in-paste]', `http://127.0.0.1:53682/callback?code=fixture&state=${new URL(page).searchParams.get('state')}`);
+    click('[data-testid=mcp-sign-in-finish]');
+    await waitFor(() => state() === 'connected');
+    expect(text(signIn)).toContain('Connected');
+    expect(document.querySelector('[data-testid=mcp-sign-in-error]')).toBeNull();
+
+    // Disconnect signs out; Cancel stops a sign-in in progress.
+    click('[aria-label="Disconnect Sentry"]');
+    await waitFor(() => state() === 'disconnected');
+    click('[aria-label="Connect Sentry"]');
+    await waitFor(() => state() === 'pending');
+    click('[data-testid=mcp-sign-in-cancel]');
+    await waitFor(() => state() === 'disconnected');
+
+    // A refresh the server refused: the row asks to reconnect.
+    const call = client.call.bind(client);
+    const lost = vi.spyOn(client, 'call').mockImplementation(((method: string, params: { id: string }) => method === 'mcp.oauth.status'
+      ? Promise.resolve({ id: params.id, state: 'reconnect' })
+      : call(method as never, params as never)) as typeof client.call);
+    await call('mcp.toggle', { id: 'sentry', enabled: false });
+    await waitFor(() => state() === 'reconnect');
+    expect(text(signIn)).toContain('Reconnect to use this server again');
+    expect(document.querySelector('[aria-label="Reconnect Sentry"]')).not.toBeNull();
+    lost.mockRestore();
+
+    // The hand-pasted token stays the way without a sign-in.
+    [...document.querySelectorAll<HTMLButtonElement>(installed + ' .server-actions button')].find(button => button.textContent?.includes('Edit'))!.click();
+    await waitFor(() => !!document.querySelector('[data-testid=mcp-oauth-switch]'));
+    expect(document.querySelector<HTMLInputElement>('[data-testid=mcp-oauth-switch]')!.checked).toBe(true);
+    click('[data-testid=mcp-oauth-switch]');
+    click('[data-testid=mcp-oauth-switch]');
+    click('[data-testid=mcp-oauth-switch]');
+    click(form + ' button[type=submit]');
+    await waitFor(() => !document.querySelector(form));
+    expect((await client.call('mcp.list', {})).servers[0]!.oauth).toBeUndefined();
+    await waitFor(() => !document.querySelector(signIn));
+  } finally { opened.mockRestore(); }
 });

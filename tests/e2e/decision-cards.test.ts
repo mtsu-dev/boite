@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { openBot, railAdd } from './lib/bots.ts';
+import { mochiAdd, openBot } from './lib/bots.ts';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { startUi } from './lib/ui.ts';
 
@@ -22,7 +22,7 @@ beforeAll(async () => {
   port = await freePort();
   server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&agents=1` });
-  await page.waitFor(`document.querySelector('[data-testid="rail-add"], [data-testid="nav-agents"], [data-testid="mobile-agents"]')`);
+  await page.waitFor(`document.querySelector('[data-testid="sidebar-mochis-add"], [data-testid="mobile-agents"]')`);
 }, 60000);
 afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 
@@ -110,7 +110,7 @@ const lists = `(() => {
 test('a new mochi starts from the proposed lists, Never set apart; one made before them shows none and Start from the proposed lists', async () => {
   await page.navigate(`http://127.0.0.1:${port}/?fake=1&agents=1`);
   await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
-  await railAdd(page, 'bot');
+  await mochiAdd(page, 'bot');
   await page.waitFor(`${lists} !== null`);
   await page.evaluate(`document.querySelector('[data-testid="agent-rights"]').scrollIntoView({ block: 'center' })`);
   expect(await page.evaluate(lists)).toEqual({ never: true, fits: true, lines: [4, 6, 3], propose: false });

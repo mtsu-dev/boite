@@ -34,11 +34,11 @@ export class ResidentAgents {
     const agent = this.#records.get('profile',agentId);
     // Configurations saved by older cores also hold `compactAfterTurns` and `maxRunMinutes`: nothing reads them.
     const saved = this.#core.journal.getSetting(`agents:runtime:${agentId}`) as (AgentRuntimeConfig & Record<string, unknown>) | undefined;
-    if (saved) return { defaultRoute: agent.selection, allowedRoutes: saved.allowedRoutes, subagents: saved.subagents, autoMemory: saved.autoMemory !== false, eventWakes: saved.eventWakes === true, addProjects: saved.addProjects === true, dailyBudgetUsd: saved.dailyBudgetUsd ?? null };
+    if (saved) return { defaultRoute: agent.selection, allowedRoutes: saved.allowedRoutes, subagents: saved.subagents, autoMemory: saved.autoMemory !== false, nightlyTidy: saved.nightlyTidy !== false, eventWakes: saved.eventWakes === true, addProjects: saved.addProjects === true, dailyBudgetUsd: saved.dailyBudgetUsd ?? null };
     const model = agent.selection.model ?? agentProvider(this.#core, agent).models.find(m => m.default)?.id ?? agentProvider(this.#core, agent).models[0]?.id;
     if (!model) throw refused('default model: choose a model for this mochi');
     // Subagents are on by default: an agent splits its work the way a thread does, on any granted model.
-    return { defaultRoute:{...agent.selection,model}, allowedRoutes:[{...agent.selection,model,id:'default',name:'Default'}], subagents:{enabled:true,paused:false,profiles:[],anyModel:true}, autoMemory:true, eventWakes:false, addProjects:false, dailyBudgetUsd:null };
+    return { defaultRoute:{...agent.selection,model}, allowedRoutes:[{...agent.selection,model,id:'default',name:'Default'}], subagents:{enabled:true,paused:false,profiles:[],anyModel:true}, autoMemory:true, nightlyTidy:true, eventWakes:false, addProjects:false, dailyBudgetUsd:null };
   }
   grants(): AgentAccountGrant[] { return (this.#core.journal.getSetting('agents:account-grants') as AgentAccountGrant[] | undefined) ?? []; }
   accountAllowed(agentId: string, accountId: string): boolean { const grant=this.grants().find(g=>g.accountId===accountId); return !grant || grant.agentIds===null || grant.agentIds.includes(agentId); }
@@ -74,11 +74,12 @@ export class ResidentAgents {
     const subagents=this.#core.delegation.validateConfig(v.subagents,previous.subagents);
     for(const p of subagents.profiles)this.route(agent.id,{...p,permissionMode:selection.permissionMode},previous.subagents.profiles.find(r=>r.id===p.id));
     if(v.autoMemory!==undefined&&typeof v.autoMemory!=='boolean')throw refused('autoMemory: expected true or false');
+    if(v.nightlyTidy!==undefined&&typeof v.nightlyTidy!=='boolean')throw refused('nightlyTidy: expected true or false');
     if(v.eventWakes!==undefined&&typeof v.eventWakes!=='boolean')throw refused('eventWakes: expected true or false');
     if(v.addProjects!==undefined&&typeof v.addProjects!=='boolean')throw refused('addProjects: expected true or false');
     const budget=v.dailyBudgetUsd??null;
     if(budget!==null&&(typeof budget!=='number'||!Number.isFinite(budget)||budget<AGENT_DAILY_BUDGET.min||budget>AGENT_DAILY_BUDGET.max))throw refused(`dailyBudgetUsd: expected dollars a day from ${AGENT_DAILY_BUDGET.min} to ${AGENT_DAILY_BUDGET.max}, or null for no cap`,{field:'dailyBudgetUsd'});
-    const config:AgentRuntimeConfig={defaultRoute:selection,allowedRoutes:routes,subagents,autoMemory:v.autoMemory!==false,eventWakes:v.eventWakes??previous.eventWakes??false,addProjects:v.addProjects??previous.addProjects??false,dailyBudgetUsd:budget===null?null:Math.round(budget*100)/100};
+    const config:AgentRuntimeConfig={defaultRoute:selection,allowedRoutes:routes,subagents,autoMemory:v.autoMemory!==false,nightlyTidy:v.nightlyTidy??previous.nightlyTidy??true,eventWakes:v.eventWakes??previous.eventWakes??false,addProjects:v.addProjects??previous.addProjects??false,dailyBudgetUsd:budget===null?null:Math.round(budget*100)/100};
     // Effects of the thread's new route, such as a usage limit resume, wait for this outer commit.
     const saved=this.#core.bus.afterCommit(()=>this.#records.transaction(()=>{
       // saveProfile validates the permission mode. Persist policy first in the same transaction.
@@ -196,7 +197,7 @@ export class ResidentAgents {
       if(path!==fallback&&(inside(data,path)||inside(path,data)))throw refused(`path: ${path} holds the core's own data; choose a folder of its own`);
       root=path===fallback?{path:join(this.#core.dataDir,'agent-workspaces'),custom:false}:{path,custom:true};
     }
-    if(this.#records.list('session').some(s=>['running','queued','waiting'].includes(this.#core.journal.getThread(s.threadId)?.status??'idle'))||this.#core.workforce.memory.busy())throw refused('agents are at work; move their brains once they finish');
+    if(this.#records.list('session').some(s=>['running','queued','waiting'].includes(this.#core.journal.getThread(s.threadId)?.status??'idle'))||this.#core.workforce.memory.busy()||this.#core.workforce.apart.busy())throw refused('agents are at work; move their brains once they finish');
     const current=this.brainRoot();
     if(current.path===root.path&&current.custom===root.custom)return root;
     // A new root names its folders afresh, and nothing is written until every destination checked out.

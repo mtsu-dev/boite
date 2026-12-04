@@ -13,7 +13,8 @@ import { inbox } from '../../lib/inbox.svelte';
 import { workspace } from '../../lib/workspace.svelte';
 import HomePage from './HomePage.svelte';
 import SidebarContacts from './SidebarContacts.svelte';
-import AppRail from '../AppRail.svelte';
+import SidebarFoot from '../SidebarFoot.svelte';
+import ContactRequestNotice from './ContactRequestNotice.svelte';
 
 let components: ReturnType<typeof mount>[] = [];
 let opened: Store | undefined;
@@ -54,7 +55,13 @@ async function draw(contact: string | null = null): Promise<Store> {
 const one = <T extends HTMLElement>(testid: string) => document.querySelector<T>(`[data-testid="${testid}"]`);
 const contacts = async (store: Store) => store.client!.call('contacts.get', {});
 
-test('a contact request stays visible in the rail in Settings and opens the machine that received it', async () => {
+/** What a desktop draws around its list: the contact notice (App.svelte) and the list foot with Activity's count. */
+function desktop(store: Store) {
+  components.push(mount(ContactRequestNotice, { target: document.body, props: { store } }));
+  components.push(mount(SidebarFoot, { target: document.body, props: { store } }));
+}
+
+test('a contact request stays visible in Settings and opens the machine that received it', async () => {
   const remote = await connect();
   const local = new Store();
   local.machineId = 'local';
@@ -62,7 +69,7 @@ test('a contact request stays visible in the rail in Settings and opens the mach
   local.page = 'settings';
   workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
   workspace.active = local;
-  components.push(mount(AppRail, { target: document.body, props: { store: local } }));
+  desktop(local);
   await vi.waitFor(() => { flushSync(); expect(one('contact-request-notice')).not.toBeNull(); });
   expect(one('contact-request-notice')!.textContent).toContain('Chris');
   expect(one('contact-request-notice')!.textContent).toContain('Workstation');
@@ -85,12 +92,12 @@ test('two asks waiting read the machine, a spaced dot and their count on the toa
     const pending = state.requests.find(request => request.status === 'pending' && request.direction === 'in')!;
     return { ...state, requests: [...state.requests, { ...pending, id: 'creq-second', createdAt: pending.createdAt + 1 }] };
   }) as typeof client.call);
-  components.push(mount(AppRail, { target: document.body, props: { store } }));
+  desktop(store);
   await vi.waitFor(() => { flushSync(); expect(one('contact-request-notice')?.querySelector('[data-testid=contact-request-meta]')?.textContent).toMatch(/ · 2$/); });
   expect(one('contact-request-notice')!.querySelector('[data-testid=contact-request-meta]')!.textContent).toMatch(/^\S.* · 2$/);
 });
 
-test('a dismissed request still counts on the rail\'s Activity, which refreshes after a reconnect without an update', async () => {
+test('a dismissed request still counts on the list foot\'s Activity, which refreshes after a reconnect without an update', async () => {
   const store = await connect();
   store.page = 'settings';
   const client = store.client!;
@@ -102,7 +109,7 @@ test('a dismissed request still counts on the rail\'s Activity, which refreshes 
     const state = value as Awaited<ReturnType<typeof contacts>>;
     return { ...state, requests: state.requests.filter(request => request.status !== 'pending') };
   }) as typeof client.call);
-  components.push(mount(AppRail, { target: document.body, props: { store } }));
+  desktop(store);
   const waiting = () => Number(one('rail-activity-waiting')?.textContent ?? 0);
   await vi.waitFor(() => { flushSync(); expect(one('contact-request-notice')).not.toBeNull(); });
   const before = waiting();
@@ -140,7 +147,7 @@ test('a message from a contact outside a shared project pops up to be read: Deli
       return (await client.call('contacts.get', {})).mail!.at(-1)!;
     };
     const status = async (id: string) => (await client.call('collaboration.get', { threadId: 't-trace' })).messages.find(letter => letter.id === id)?.status;
-    components.push(mount(AppRail, { target: document.body, props: { store } }));
+    desktop(store);
 
     const first = await answered('Which tool schedules your posts?');
     expect(one('contact-request-notice')!.textContent).toContain(fill(strings.contacts.mail.writes, { contact: 'Sam', thread: 'Finish the trace tab' }));
@@ -186,8 +193,8 @@ test('a thread request the Operator settles waits on it, not on the owner: no no
       await vi.waitFor(async () => expect((await contacts(store)).requests.some(entry => entry.id === asked.id)).toBe(true));
       return asked.id;
     };
-    // Chris's request, with no bot behind it, is the owner's: the notice shows and the rail's Activity counts it, then both go once it is answered.
-    components.push(mount(AppRail, { target: document.body, props: { store } }));
+    // Chris's request, with no bot behind it, is the owner's: the notice shows and the list foot's Activity counts it, then both go once it is answered.
+    desktop(store);
     await vi.waitFor(() => { flushSync(); expect(one('contact-request-notice')).not.toBeNull(); });
     expect(inbox.contacts).toBe(1);
     await client.call('contacts.decide', { id: 'creq-pending', accept: false, reason: 'Not now' });

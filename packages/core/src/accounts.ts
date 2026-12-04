@@ -63,8 +63,8 @@ interface LoginRun {
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
-/** A loopback callback a phone or a remote client pasted back into Boite. */
-function loopbackCallback(text: string): URL | null {
+/** A loopback callback a phone or a remote client pasted back into Boite. Also an MCP server's sign-in (mcp/oauth.ts). */
+export function loopbackCallback(text: string): URL | null {
   let parsed: URL;
   try {
     parsed = new URL(text.trim());

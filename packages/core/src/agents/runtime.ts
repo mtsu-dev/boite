@@ -69,6 +69,12 @@ export interface AgentFact {
   paced?: string;
   /** The text it carries when it waits for the next routine instead (`DEFERRED_ANSWER`). */
   brief?: string;
+  /**
+   * It calls for the agent's action: a failed turn, a question, a permission,
+   * a silent thread, failing checks. A routine's pass run apart that carried it
+   * passes it on to the agent with its report (`apart.ts`), never keeps it.
+   */
+  needs?: boolean;
 }
 
 /**
@@ -78,7 +84,7 @@ export interface AgentFact {
  * One saved by an older core has none: its `at` stands for it.
  * `from`: the wake that failed with it and gave it back; a resume of that wake carries it instead.
  */
-interface HeldFact { key: string; text: string; at: number; notBefore: number; written?: number; threadIds?: string[]; deferred?: boolean; urgent?: true; paced?: string; tries?: number; from?: { thread: string; turn: string } }
+export interface HeldFact { key: string; text: string; at: number; notBefore: number; written?: number; threadIds?: string[]; deferred?: boolean; urgent?: true; needs?: true; paced?: string; tries?: number; from?: { thread: string; turn: string } }
 interface HeldEvent { key: string; label: string; prompt: string; at: number }
 /** What waits for the agent's thread to be free, kept across restarts. */
 interface Pending { facts: HeldFact[]; events: HeldEvent[] }
@@ -344,6 +350,61 @@ export class AgentRuntime {
     return this.#begin(thread, wake);
   }
 
+  /**
+   * Why a routine's pass run apart may not start for the agent now
+   * (`apart.ts`), or null: what holds a routine on its thread holds the pass,
+   * a pause, an archive, a provider turned off or a spent budget, except a
+   * thread at work, since the pass runs beside it.
+   */
+  passHeld(agent: AgentProfile, label: string): WakeHeld | null {
+    if (this.#closed || this.#core.stopping) return 'paused';
+    if (this.#store.moves.moving(agent.id)) return 'busy';
+    const paused = this.#refusal(agent);
+    if (paused !== null) return paused;
+    let thread: ThreadSummary;
+    try { thread = this.#core.threads.require(this.#store.open(agent.id).threadId); }
+    catch (error) { this.#core.log('warn', `agent ${agent.id}: no thread for ${label}: ${messageOf(error)}`); return 'failed'; }
+    if (this.#providerOff(thread)) return 'off';
+    // A team the owner paused would refuse the pass's turn (`Delegation.canRun`): the occurrence skips rather than fails.
+    const team = this.#core.delegation.config(thread.id);
+    if (team.enabled && team.paused) return 'paused';
+    return this.#overBudget(agent, thread, label) ? 'budget' : null;
+  }
+
+  /**
+   * The facts waiting for the agent's next routine (event wakes off) that it
+   * may still hear, taken out of its queue for a routine's pass run apart. The
+   * pass gives them back with `restore` unless it ends well.
+   */
+  takeDeferred(agentId: string): HeldFact[] {
+    const agent = this.#store.records.find('profile', agentId);
+    const pending = this.pending.get(agentId);
+    if (!agent || !pending) return [];
+    const taken = pending.facts.filter(f => f.deferred && this.factThreads(f).every(id => this.#store.projects.mayHear(agent, id)));
+    if (taken.length === 0) return [];
+    const keys = new Set(taken.map(f => f.key));
+    this.#save(agentId, { ...this.#held(agentId), facts: this.#held(agentId).facts.filter(f => !keys.has(f.key)) });
+    return taken;
+  }
+
+  /**
+   * What a pass reads of the facts it took: the latest of each thread under
+   * `EVENT_PROMPT_MAX`, as a routine reads them, one line each without the
+   * header that tells the mochi to act, since the pass does not.
+   */
+  deferredPrompt(facts: readonly HeldFact[]): string {
+    const selected = this.#routineFacts(facts);
+    return routinePrompt(selected.facts, selected.others).slice(EVENT_HEADER.length);
+  }
+
+  /** Facts a pass took and did not settle, back ahead of those that came since, unless a newer one of the same key or thread took their place. */
+  restore(agentId: string, facts: readonly HeldFact[]): void {
+    if (this.#closed || facts.length === 0 || !this.#store.records.find('profile', agentId)) return;
+    const pending = this.#held(agentId);
+    const back = facts.filter(fact => !pending.facts.some(f => f.key === fact.key || (fact.paced && f.paced === fact.paced)));
+    if (back.length) this.#save(agentId, { ...pending, facts: [...back, ...pending.facts] });
+  }
+
   /** An event that waits for the thread to be free, replacing one held under the same key. */
   queue(agentId: string, key: string, event: Omit<AgentWake, 'kind' | 'requestId'>): void {
     const pending = this.#held(agentId);
@@ -384,7 +445,7 @@ export class AgentRuntime {
       notBefore: previous ? (fact.paced ? Math.min(previous.notBefore, due) : previous.notBefore) : due,
       written: this.#written = Math.max(now, this.#written + 1),
       ...(!wakes ? { deferred: true } : {}), ...(fact.urgent ? { urgent: true as const } : {}), ...(fact.threadIds ? { threadIds: [...fact.threadIds] } : {}),
-      ...(fact.paced ? { paced: fact.paced } : {}),
+      ...(fact.paced ? { paced: fact.paced } : {}), ...(fact.needs ? { needs: true as const } : {}),
     };
     let facts = previous ? pending.facts.map(f => f.key === previous.key ? held : f) : [...pending.facts, held];
     // Deferred facts remain protected through re-enable and restart; only automatic arrivals compete for their cap.
@@ -548,6 +609,7 @@ export class AgentRuntime {
     this.#store.routines.tick();
     this.#store.triggers.tick();
     this.#store.memory.tick();
+    this.#store.apart.tick();
     this.#store.projects.tick();
     this.#store.moves.sweep();
     if (this.#waiting.size) this.#retryHeld();

@@ -1,5 +1,8 @@
 import { formatLocale } from './i18n.svelte';
-import type { AgentWatch, Message, MessagePart, Thread } from '@boite/contracts';
+import type { AgentStatus, AgentWatch, Message, MessagePart, Thread } from '@boite/contracts';
+import { count } from './format';
+import { fill, strings } from './strings';
+import { formatMetric } from './usage';
 
 /**
  * What the desk (the right panel's `desk` surface of a persistent agent's
@@ -101,4 +104,19 @@ function plain(line: string): string {
 export function calendarDay(at: number, now = Date.now()): string {
   const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
   return new Intl.DateTimeFormat(formatLocale(), sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' }).format(at);
+}
+
+/**
+ * A mochi's day in a sentence or two, for its panel's Activity tab: the wakes
+ * it took alone, the quiet ones among them, and what they cost, against its
+ * daily budget when it has one. Empty before its status says anything.
+ */
+export function dayLine(today: AgentStatus['today'] | null, budget: number | null): string {
+  if (!today) return '';
+  const d = strings.agents.today;
+  const some = (words: { one: string; many: string }, n: number) => n === 1 ? words.one : fill(words.many, { count: count(n) });
+  const wakes = today.wakes ? `${some(d.wakes, today.wakes)}${today.quiet ? `, ${some(d.quiet, today.quiet)}` : ''}.` : d.none;
+  const cost = today.costUsd > 0 || budget !== null
+    ? ` ${budget !== null ? fill(d.costOf, { cost: formatMetric('cost', today.costUsd), budget: formatMetric('cost', budget) }) : fill(d.cost, { cost: formatMetric('cost', today.costUsd) })}.` : '';
+  return wakes + cost;
 }

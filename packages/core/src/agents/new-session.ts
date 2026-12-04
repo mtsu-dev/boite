@@ -34,6 +34,29 @@ export const HANDOFF_PREFIX = 'agents:handoff:';
 export const MOCHI_NEW_SESSION_GAP_MS = 30 * 60_000;
 /** The marker's text: what any client that does not draw `newConversation` shows. */
 export const NEW_CONVERSATION_TEXT = 'New conversation: the next turn starts a fresh session without the messages above. Memory, routines and desk are kept.';
+/** The compactions since a mochi's conversation began after which its context block suggests a new one (`longConversationFact`). */
+export const LONG_CONVERSATION_COMPACTIONS = 3;
+
+/**
+ * The line the context block ends with once the mochi's conversation was
+ * compacted `LONG_CONVERSATION_COMPACTIONS` times or more since it began (its
+ * last new conversation, or the thread's start): tidy the memory, then ask for
+ * a new one at a clean stopping point. The mochi decides, and the 30-minute
+ * gap still holds. The block goes whole after every compaction, so the line
+ * comes once a compaction, never on the warm turns between. The counts are
+ * the ones the context popup keeps (`journal/thread-stats.ts`).
+ */
+export function longConversationFact(core: Core, threadId: string | undefined): string {
+  if (threadId === undefined || core.journal.isClosed()) return '';
+  const { compactions } = core.journal.threadStats(threadId);
+  if (compactions < LONG_CONVERSATION_COMPACTIONS) return '';
+  const start = core.journal.getSetting(`${HISTORY_START_PREFIX}${threadId}`) as HistoryStart | undefined;
+  const count = start === undefined ? compactions : core.journal.db.query<{ count: number }, [string, number]>(`SELECT COALESCE(SUM(c.count), 0) AS count FROM message_compactions c
+    JOIN messages m ON m.id = c.message_id WHERE c.thread_id = ? AND c.count > 0 AND m.created_at >= ?`).get(threadId, start.at)?.count ?? 0;
+  if (count < LONG_CONVERSATION_COMPACTIONS) return '';
+  const since = start === undefined ? 'since this thread began' : `since your last new conversation (${new Date(start.at).toISOString().slice(0, 10)})`;
+  return `Boite: this conversation was compacted ${count} times ${since}, and each compaction loses detail. Put what matters in MEMORY.md and your notebooks now; then, at a clean stopping point, ask for a fresh one with \`boite mochi new-session --note <note>\`, the note giving the user's unfinished requests, what they allowed and its scope, operations in progress and blockers. You decide when.`;
+}
 
 type By = NewConversationNotice['by'];
 interface Waiting { by: By; note: string | null; at: number }
