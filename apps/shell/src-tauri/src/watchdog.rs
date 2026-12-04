@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -25,10 +25,15 @@ use crate::shell_log::{self, seconds, Level};
 const SLOW_COMMAND: Duration = Duration::from_millis(250);
 /// And this long, a `warn`: the window stopped painting for that time.
 const STALLED_COMMAND: Duration = Duration::from_secs(2);
-/// How often the watchdog posts its no-op to the main thread.
+/// How often the watchdog posts its no-op to the main thread while visible.
 const PING_EVERY: Duration = Duration::from_secs(1);
+/// How often the watchdog checks while the main window is hidden in the tray
+/// or minimized: fewer idle wakeups while still catching a blocked thread.
+const HIDDEN_PING_EVERY: Duration = Duration::from_secs(10);
 /// How long the main thread may leave a ping unanswered before it counts as blocked.
 const BLOCKED_AFTER: Duration = Duration::from_secs(5);
+/// Extra delay beyond the scheduled sleep before treating a gap as an OS suspend.
+const SUSPEND_MARGIN: Duration = Duration::from_secs(2);
 /// When an open episode writes its first `still-blocked` lines, from its start;
 /// after the last one, every [`STILL_BLOCKED_EVERY`].
 const STILL_BLOCKED_AT: [Duration; 3] = [Duration::from_secs(30), Duration::from_secs(120), Duration::from_secs(600)];
@@ -252,6 +257,18 @@ impl Watch {
         self.posted = Some((self.seq, now));
         Some(self.seq)
     }
+
+    /// How long the watchdog sleeps before its next check: slower while the
+    /// window is hidden in the tray or minimized, back to `PING_EVERY` once an
+    /// episode is open or the window is visible.
+    fn sleep_interval(&self, quiet: bool) -> Duration {
+        if quiet && self.episode.is_none() { HIDDEN_PING_EVERY } else { PING_EVERY }
+    }
+}
+
+/// Time slept past the scheduled tick due to an OS suspend, if any.
+fn suspend_slept(gap: Duration, scheduled: Duration) -> Option<Duration> {
+    (gap > scheduled + SUSPEND_MARGIN).then(|| gap - scheduled)
 }
 
 /// The child windows of other processes under one process's window: on
@@ -395,6 +412,23 @@ fn still_blocked(blocked: Duration, blame: &Blame) {
     shell_log::flush(Duration::from_millis(500));
 }
 
+static QUIET: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+
+fn quiet_state() -> &'static (Mutex<bool>, Condvar) {
+    QUIET.get_or_init(|| (Mutex::new(false), Condvar::new()))
+}
+
+/// Switches the watchdog between its active cadence and a slower one while the
+/// main window is hidden in the tray or minimized. Turning quiet off wakes the
+/// watchdog thread immediately so active hang checks resume without delay.
+pub(crate) fn set_quiet(quiet: bool) {
+    let (lock, wake) = quiet_state();
+    let mut guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *guard == quiet { return; }
+    *guard = quiet;
+    if !quiet { wake.notify_all(); }
+}
+
 /// Starts the watchdog thread. On Windows it also asks whether Windows
 /// considers the main window hung; elsewhere that answer is absent.
 pub(crate) fn start<R: Runtime>(app: AppHandle<R>) {
@@ -403,10 +437,23 @@ pub(crate) fn start<R: Runtime>(app: AppHandle<R>) {
         let mut watch = Watch::new();
         let mut last_tick = Instant::now();
         loop {
-            std::thread::sleep(PING_EVERY);
+            let scheduled = {
+                let (lock, wake) = quiet_state();
+                let guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let wait = watch.sleep_interval(*guard);
+                if wait > PING_EVERY {
+                    let _ = wake.wait_timeout_while(guard, wait, |quiet| *quiet);
+                } else {
+                    drop(guard);
+                    std::thread::sleep(wait);
+                }
+                wait
+            };
             let now = Instant::now();
             let gap = now.saturating_duration_since(last_tick);
-            if gap > PING_EVERY * 3 { watch.rebase(now, gap - PING_EVERY); }
+            if let Some(slept) = suspend_slept(gap, scheduled) {
+                watch.rebase(now, slept);
+            }
             last_tick = now;
             let seq = ANSWERED_SEQ.load(Ordering::Acquire);
             let at = start + Duration::from_millis(ANSWERED_AT.load(Ordering::Acquire));
@@ -566,5 +613,21 @@ mod tests {
         assert_eq!(blame(since_start()).command, None);
         saw(Seen::ScaleChanged);
         assert_eq!(blame(since_start()).event.map(|(name, _)| name), Some("window.scale-changed"));
+    }
+
+    #[test]
+    fn quiet_windows_slow_the_watchdog_until_an_episode_opens_and_keep_suspend_detection() {
+        let mut watch = Watch::new();
+        let t0 = Instant::now();
+        assert_eq!(watch.sleep_interval(false), PING_EVERY);
+        assert_eq!(watch.sleep_interval(true), HIDDEN_PING_EVERY);
+        // An open blocked episode returns immediately to the 1 s cadence even while quiet.
+        assert_eq!(watch.next_ping(t0), Some(1));
+        assert!(matches!(watch.tick(t0 + BLOCKED_AFTER, (0, None), idle), Verdict::Blocked(..)));
+        assert_eq!(watch.sleep_interval(true), PING_EVERY);
+        assert_eq!(suspend_slept(Duration::from_secs(3), PING_EVERY), None);
+        assert_eq!(suspend_slept(Duration::from_secs(4), PING_EVERY), Some(Duration::from_secs(3)));
+        assert_eq!(suspend_slept(Duration::from_secs(12), HIDDEN_PING_EVERY), None);
+        assert_eq!(suspend_slept(Duration::from_secs(25), HIDDEN_PING_EVERY), Some(Duration::from_secs(15)));
     }
 }

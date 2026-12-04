@@ -111,7 +111,16 @@ struct LaunchBinary {
     /// running core can be adopted without a command.
     command: Result<CoreCommand, String>,
     /// The installed split bundle, even when a reinstall keeps the same version.
-    bundle_hash: Option<String>,
+    /// Computed lazily so a fresh start with no running core skips hashing it.
+    bundle_hash: OnceLock<Option<String>>,
+}
+
+impl LaunchBinary {
+    fn bundle_hash(&self) -> Option<&str> {
+        self.bundle_hash
+            .get_or_init(|| self.command.as_ref().ok().and_then(CoreCommand::bundle_hash))
+            .as_deref()
+    }
 }
 
 impl Launch {
@@ -131,9 +140,8 @@ impl Launch {
         self.binary.get_or_init(|| {
             let started = Instant::now();
             let command = core_command(self.channel, &self.directory);
-            let bundle_hash = command.as_ref().ok().and_then(CoreCommand::bundle_hash);
             crate::phase("core-command", started);
-            LaunchBinary { command, bundle_hash }
+            LaunchBinary { command, bundle_hash: OnceLock::new() }
         })
     }
 

@@ -108,3 +108,22 @@ test('a stalled machine cannot hold the close request until the RPC timeout', as
   await closing;
   expect(quit).toHaveBeenCalledOnce();
 });
+
+test('idle quit never reveals a hidden window; confirmation reveals it and repeated quit brings it forward again', async () => {
+  const quit = vi.fn(async () => {});
+  const reveal = vi.fn(async () => {});
+  await shellQuit(() => [machine(['idle'])], quit, reveal)();
+  expect(reveal).not.toHaveBeenCalled();
+  expect(quit).toHaveBeenCalledTimes(1);
+
+  const busy = shellQuit(() => [machine(['running'])], quit, reveal);
+  const first = busy();
+  await vi.waitFor(() => expect(confirm.current).not.toBeNull());
+  expect(reveal).toHaveBeenCalledTimes(1);
+  // A second Quit click while the confirmation is open brings the window back without a second dialog.
+  expect(busy()).toBe(first);
+  expect(reveal).toHaveBeenCalledTimes(2);
+  confirm.answer(false);
+  await first;
+  expect(quit).toHaveBeenCalledTimes(1);
+});

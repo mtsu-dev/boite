@@ -51,7 +51,6 @@ pub(crate) fn request_quit<R: Runtime>(app: &AppHandle<R>) {
         quit(app);
         return;
     }
-    show_main(app);
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(3));

@@ -55,6 +55,9 @@ pub(crate) fn memory_level<R: tauri::Runtime>(_webview: &tauri::Webview<R>, _low
 /// WebKit has no call to put a hidden page to sleep.
 pub(crate) fn suspend<R: tauri::Runtime>(_webview: &tauri::Webview<R>) {}
 
+/// Main-webview settings specific to WebView2 on Windows.
+pub(crate) fn tune_main_webview<R: tauri::Runtime>(_webview: &tauri::Webview<R>) {}
+
 pub(crate) fn foreground(window: &tauri::Window) -> bool {
     window.is_focused().unwrap_or(false)
 }

@@ -289,10 +289,12 @@ pub fn run() {
             // the core used to wait behind it for no reason (bench/startup.ts).
             start_core(&handle);
             phase("core-dispatch", setup);
-            match tauri::webview_version() {
-                Ok(version) => shell_log::info("startup", "shell.webview", format!("web view runtime {version}"), json!({ "webviewVersion": version })),
-                Err(error) => shell_log::warn("startup", "shell.webview", format!("the web view runtime version is unknown: {error}"), json!({})),
-            }
+            let _ = std::thread::Builder::new().name("shell-webview-version".into()).spawn(|| {
+                match tauri::webview_version() {
+                    Ok(version) => shell_log::info("startup", "shell.webview", format!("web view runtime {version}"), json!({ "webviewVersion": version })),
+                    Err(error) => shell_log::warn("startup", "shell.webview", format!("the web view runtime version is unknown: {error}"), json!({})),
+                }
+            });
             #[cfg(target_os = "macos")]
             window::install_macos_menu(&handle, channel)?;
             let building = std::time::Instant::now();
@@ -316,6 +318,7 @@ pub fn run() {
             if in_tray {
                 if autostart::starts_in_tray(in_background, handle.tray_by_id("boite").is_some(), hidden()) {
                     // Nothing on screen: the page does not paint until the tray shows it.
+                    watchdog::set_quiet(true);
                     browser::park_all(&handle);
                     window::main_memory(&handle, true);
                 } else { show_main(&handle); }
@@ -345,6 +348,7 @@ pub fn run() {
                     if now_minimized != minimized.swap(now_minimized, Ordering::Relaxed) {
                         #[cfg(windows)]
                         window::sync_main_memory(&closing, &resized, now_minimized);
+                        watchdog::set_quiet(now_minimized || !resized.is_visible().unwrap_or(false));
                         watchdog::saw(Seen::Minimized);
                         shell_log::info("window", if now_minimized { "shell.window.minimized" } else { "shell.window.restored" },
                             if now_minimized { "the window was minimized".to_string() } else { format!("the window was restored at {}x{}", size.width, size.height) },
@@ -354,9 +358,13 @@ pub fn run() {
                     else if resized.is_visible().unwrap_or(false) { browser::unpark_all(&closing); }
                 }
                 WindowEvent::Focused(focused) => {
-                    #[cfg(windows)]
                     if *focused {
-                        window::sync_main_memory(&closing, &resized, resized.is_minimized().unwrap_or(false));
+                        let is_minimized = resized.is_minimized().unwrap_or(false);
+                        #[cfg(windows)]
+                        window::sync_main_memory(&closing, &resized, is_minimized);
+                        if !is_minimized && resized.is_visible().unwrap_or(true) {
+                            watchdog::set_quiet(false);
+                        }
                     }
                     watchdog::saw(if *focused { Seen::Focused } else { Seen::Blurred });
                     shell_log::debug("window", "shell.window.focus", if *focused { "the window gained focus" } else { "the window lost focus" },
