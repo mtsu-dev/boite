@@ -8,7 +8,7 @@ import { turnResult } from './results.ts';
 
 /** Load and the derived live fields arrive in thread.updated without changing team history. */
 export function teamState(thread: ThreadSummary): string {
-  const { load, progress, runningSince, requestSince, backgroundWork, backgroundWait, pendingMove, moveNote, pendingAnswers, openQuestions, subagentQuestions, remoteSubagents, retry, recovery, pullRequestWatches, wake, ...stored } = thread;
+  const { load, progress, runningSince, requestSince, backgroundWork, backgroundWait, pendingMove, machineMove, moveNote, pendingAnswers, openQuestions, subagentQuestions, remoteSubagents, retry, recovery, pullRequestWatches, wake, ...stored } = thread;
   // A field null on one row and absent on another (a stored row beside a summary) says the same.
   return JSON.stringify(Object.fromEntries(Object.entries(stored).filter(([, value]) => value != null).sort(([left], [right]) => left.localeCompare(right))));
 }

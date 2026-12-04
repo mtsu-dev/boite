@@ -101,6 +101,7 @@ export class ThreadTitles {
   autoRefine(threadId: ThreadId): void {
     // A first title still waiting for its turn refines once it lands, as one that is running does.
     if (this.#abort.signal.aborted || this.#core.journal.isClosed() || this.#retitling.has(threadId) || this.#waiting.has(threadId)) return;
+    if (this.#threads.machineMoves.blocked(threadId)) return;
     const thread = this.#core.journal.getThread(threadId);
     if (thread === null || thread.archived || thread.titleSource === 'user' || !thread.titleState?.needsRefinement || thread.status !== 'idle') return;
     const turns = this.#core.journal.listTurns(threadId).filter((turn) => !turn.execution?.operation);
@@ -232,6 +233,7 @@ export class ThreadTitles {
   /** A title revision also protects renaming to the same text or away and back while a call runs. */
   #current(expected: ThreadSummary, automatic: boolean): ThreadSummary | null {
     if (this.#abort.signal.aborted || this.#core.journal.isClosed()) return null;
+    if (this.#threads.machineMoves.blocked(expected.id)) return null;
     const current = this.#core.journal.getThread(expected.id);
     if (current === null || (automatic && current.archived)) return null;
     if (current.title !== expected.title || current.titleSource !== expected.titleSource ||

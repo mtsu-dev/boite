@@ -2,7 +2,7 @@ import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync,
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BRANCH_NAME_MAX, type Project, type ThreadId, type WorktreeStorage } from '@boite/contracts';
 import { CheckoutReservations, keyOf } from './checkouts.ts';
-import { removeCleanCheckout, restoreInterruptedCheckout, withVacantCheckout } from './checkout-removal.ts';
+import { removeCleanCheckout, restoreInterruptedCheckout, withVacantCheckout, type CheckoutPreparation } from './checkout-removal.ts';
 import type { Core } from './core.ts';
 import { folderGone, messageOf, refused } from './errors.ts';
 import { newId } from './ids.ts';
@@ -402,7 +402,8 @@ export class Worktrees {
    * clean up must not replace it. What it could not remove goes to the log with
    * the path, so the user can finish the job himself.
    */
-  async remove(threadId: ThreadId, project: Project, placed: PlacedWorktree, timeoutMs?: number, retiringThreadId?: ThreadId): Promise<boolean> {
+  async remove(threadId: ThreadId, project: Project, placed: PlacedWorktree, timeoutMs?: number, retiringThreadId?: ThreadId,
+    undoPreparation?: CheckoutPreparation['undo']): Promise<boolean> {
     const deadline = timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
     const remaining = () => {
       if (deadline === undefined) return undefined;
@@ -439,7 +440,7 @@ export class Worktrees {
           return keep('the branch is registered at a different checkout or commit');
         }
         const removed = await withVacantCheckout(this.#core, project, placed.path, async () => {
-          if (existsSync(location)) {
+          if (!undoPreparation && existsSync(location)) {
             const status = await this.#status(threadId, location, remaining(), project.path);
             if (status.stdout) return { code: 1, stderr: 'the checkout has uncommitted files, including ignored files' };
           }
@@ -448,7 +449,7 @@ export class Worktrees {
             const unlocked = await git(['worktree', 'unlock', location]);
             if (unlocked.code !== 0) return unlocked;
           }
-          return removeCleanCheckout(this.#core, location, git);
+          return removeCleanCheckout(this.#core, location, git, undoPreparation ? { branch: ref, head, undo: undoPreparation } : undefined);
         }, [location], retiringThreadId);
         if (removed.code !== 0) return keep(removed.stderr.trim() || `git worktree remove exited ${removed.code}`);
       }
@@ -625,7 +626,7 @@ export class Worktrees {
     return withRegistration(cwd, (remaining) => this.git(threadId, cwd, args, remaining), { timeoutMs, assertActive, what: () => `git ${args.join(' ')}` });
   }
 
-  private async git(threadId: ThreadId, cwd: string, args: string[], timeoutMs?: number, input?: string, indexFile?: string, env?: NodeJS.ProcessEnv): Promise<{ code: number; stderr: string; stdout: string }> {
+  async git(threadId: ThreadId, cwd: string, args: string[], timeoutMs?: number, input?: string, indexFile?: string, env?: NodeJS.ProcessEnv): Promise<{ code: number; stderr: string; stdout: string }> {
     if (this.#core.sharedCompute?.journal.worker(threadId)) args = [...await sharedGitConfig(this.#core, threadId, cwd), ...args];
     this.#core.sharedCompute?.assertGit(threadId);
     let spawned;

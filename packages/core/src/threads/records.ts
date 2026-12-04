@@ -85,6 +85,7 @@ export function withLoad(core: Core, thread: ThreadSummary, options?: { delegati
     ...(wait?.state === 'interrupted' ? { interruptionReadAt: thread.interruptionReadAt ?? null } : {}),
     // An archived row, put away or done, has no move to apply.
     pendingMove: thread.archived ? null : core.threads?.moves?.pendingOf(thread.id) ?? null,
+    machineMove: core.threads?.machineMoves?.state(thread.id) ?? null,
     moveNote: thread.agentSessionId ? null : pendingMoveNote(core, thread.id),
     pendingAnswers: putAway ? [] : [...(core.threads?.deferred?.deferredAnswers.get(thread.id) ?? [])],
     openQuestions: putAway ? 0 : core.threads?.cards?.openAsyncCount(thread.id) ?? 0,

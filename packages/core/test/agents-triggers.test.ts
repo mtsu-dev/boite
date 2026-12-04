@@ -301,9 +301,14 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   const source = { kind: 'file' as const, projectId: project.id, patterns: ['src/**/*.{ts,tsx}', 'node_modules', 'package.json'], debounceMs: 100 };
   expect(await thrown(save(agent.id, { ...source, patterns: ['../private'] }))).toThrow('relative path');
   expect(await thrown(save(agent.id, { ...source, projectId: 'ungranted' }))).toThrow('granted');
-  const { trigger } = await save(agent.id, source);
+  const { trigger } = await saveWatching(folder, agent.id, source);
   const edit = (path: string) => writeFileSync(join(folder, path), '');
-  await Bun.sleep(50);
+  // The OS can deliver root and child directory notifications in different batches.
+  edit('package.json');
+  await waitFor(() => driver.prompts.get(threadId)?.length === 2 && settled(h, threadId));
+  expect(driver.prompts.get(threadId)!.at(-1)).toContain('package.json');
+
+  oldEnough(trigger);
   edit('src/code.ts');
   edit('src/other.ts');
   edit('src/other.js');
@@ -311,10 +316,9 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   edit('src/node_modules/nested/also-skip.ts');
   mkdirSync(join(folder, 'src/new/tree'), { recursive: true });
   edit('src/new/tree/new-view.tsx');
-  edit('package.json');
-  await waitFor(() => driver.prompts.get(threadId)?.length === 2 && settled(h, threadId));
+  await waitFor(() => driver.prompts.get(threadId)?.length === 3 && settled(h, threadId));
   const prompt = driver.prompts.get(threadId)!.at(-1)!;
-  for (const path of ['src/code.ts', 'src/other.ts', 'src/new/tree/new-view.tsx', 'package.json']) expect(prompt).toContain(path);
+  for (const path of ['src/code.ts', 'src/other.ts', 'src/new/tree/new-view.tsx']) expect(prompt).toContain(path);
   expect(prompt).not.toContain('other.js');
   expect(prompt).not.toContain('skip.ts');
 
@@ -326,7 +330,7 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   await Bun.sleep(150);
   expect(read(trigger).lastFiredAt).toBe(edited.trigger.lastFiredAt);
   edit('unwatched/new.ts');
-  await waitFor(() => driver.prompts.get(threadId)?.length === 3 && settled(h, threadId));
+  await waitFor(() => driver.prompts.get(threadId)?.length === 4 && settled(h, threadId));
 
   oldEnough(trigger);
   edit('unwatched/skip.ts');
@@ -344,7 +348,7 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   edit('src/after-close.ts');
   await Bun.sleep(150);
   expect(read(survivor).lastFiredAt).toBeNull();
-  expect(turnsOf(h, threadId)).toHaveLength(3);
+  expect(turnsOf(h, threadId)).toHaveLength(4);
 });
 
 test('a file trigger reports an unavailable project and resumes watching when its folder returns', async () => {
