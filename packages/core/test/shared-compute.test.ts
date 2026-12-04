@@ -133,7 +133,8 @@ test.each(['done', 'failed'] as const)('late cancellation preserves %s local and
   const jobs = [];
   for (const host of [a, b]) {
     const job = await a.client.call('sharedCompute.start', {...scope, requestId: `history-${host.coreId}`, host: host.ref, profileId: 'conversation', task: 'Complete the fixture', baseCommit});
-    await waitFor(() => host.h.core.sharedCompute.journal.get(job.id, 'host')?.job.status === status);
+    // A whole job: its checkout, its turn and the Git provenance after it, about 40 Git processes for a done one.
+    expect((await waitForComputeJob(host.h, job.id, [status])).status).toBe(status);
     jobs.push(await a.client.call('sharedCompute.get', {...scope, jobId: job.id}));
   }
   expect(held.length).toBeGreaterThan(0);
