@@ -420,7 +420,7 @@
   }
 
   async function submit(nextDraft = false) {
-    if (stopped || imageWarning !== null || coldBusy()) return;
+    if (stopped || imageWarning !== null || coldBusy(store, key)) return;
     if (attachments.some(unresolvedAssetId)) { store.error = strings.errors.draftAttachment; return; }
     if (loadingFiles) { if (sendable) sendWhenLoaded = { store, key, state: stateForInput(), shape: sendShape(text, attachments), nextDraft, to: sendTarget(choice, thread ? null : store.draft) }; return; }
     if (reply) {
@@ -461,8 +461,7 @@
     const resumed = !editedThread && inputStore.openThread?.id === inputKey && !prompt.trimStart().startsWith('/') ? inputStore.openThread : null;
     const cold = resumed && coldAsks(inputStore, resumed, sendChoice) ? await coldSend(inputStore, resumed, {
       here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === prompt && state.attachments === images,
-      take: () => { emptyBox(state); resetHistory(state); recall = null; }, give: () => returnPrompt(state, prompt, images, references),
-      queue: () => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) }) : 'send';
+      queue: () => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) && (emptyBox(state), resetHistory(state), recall = null, true) }) : 'send';
     if (cold !== 'send') { requestAnimationFrame(grow); return; }
     state.sending = true;
     const finishImageSend = trackImageSend(state, prompt, images);

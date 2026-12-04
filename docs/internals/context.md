@@ -394,9 +394,11 @@ thread that cannot compact is not asked either: no `sessionId`, or
 without a `compact` command among others) or failing.
 
 The check that something is cold (`coldAsks`) runs before any await, so a
-warm send empties the box at once. Once the core answered and again after the
-question, a send stops, leaving the text where it is, when the owner left the
-thread or the machine or changed the box meanwhile. In the dialog a held Enter
+warm send empties the box at once. Once the core answered, after the question
+and after the compaction started, a send stops, leaving the text where it is,
+when the owner left the thread or the machine, changed the box, or the
+thread's agent, account or model changed (its `selectionVersion`, from another
+device too). In the dialog a held Enter
 answers nothing, and Enter on the checkbox toggles it as Space does.
 
 The question is the shared confirm dialog: Compact, then send; Send as is;
@@ -405,14 +407,17 @@ read through `confirm.decide`, never kept on Cancel). The kept answer is
 `chatPrefs.coldResume` (`ask`, `compact`, `send`) in `localStorage`, beside the
 other per-device conversation switches, so a paired phone keeps its own and
 needs no settings write. Settings, General, In the conversation (a phone's
-Conversations page) sets it back. Compact, then send takes the prompt out of
-the box, calls `threads.compact` and, once the core started it, puts the
-prompt in the composer queue with the chips' choice. Until then `coldBusy`
-holds the composer's other sends, so nothing overtakes it. The core refuses to
-steer into a compaction (`threads/user-steering.ts`), so the queue sends the
-prompt as the next turn when the compaction ends, on the real core and the
-fake alike. A refused compaction puts the text back in the box, or at the head
-of a held queue when something was typed there meanwhile.
+Conversations page) sets it back. Compact, then send calls `threads.compact`
+with the prompt still in the box, where a reload keeps it as a draft, and once
+the core started it, moves the prompt into the composer queue with the chips'
+choice and empties the box. Until then `coldBusy` holds that thread's other
+sends on that machine, so nothing overtakes or repeats it; other threads and
+machines send freely. The core refuses to steer into a compaction
+(`threads/user-steering.ts`), so the queue sends the prompt as the next turn
+when the compaction ends, on the real core and the fake alike. A refused
+compaction leaves the text in the box. Text changed while the compaction
+starts stays in the box unsent: the compaction runs, the new words wait for
+their own Enter.
 
 Measured on 2026-12-04 over one owner's journal, user messages from
 2026-11-17 (when `cache-expiry` became the default) to 2026-12-04. A message

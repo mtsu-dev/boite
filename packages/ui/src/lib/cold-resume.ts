@@ -100,12 +100,12 @@ export function coldAsks(store: Store, thread: Thread, choice: Choice, now = Dat
   return chatPrefs.coldResume !== 'send' && coldPrefix(thread, now) !== null && keepsModel(store, thread, choice);
 }
 
-/** One cold send at a time, from the first await until its prompt is queued or back in the box. */
-let asking = false;
+/** Threads with a cold send between its first await and its queue, per machine: their composer takes no other send meanwhile. */
+const asking = new WeakMap<Store, Set<string>>();
 
-/** A send is between its question and its queue: the composer takes no other until it lands. */
-export function coldBusy(): boolean {
-  return asking;
+/** A send to this machine's thread is between its question and its queue: the composer takes no other until it lands. */
+export function coldBusy(store: Store, threadId: string): boolean {
+  return asking.get(store)?.has(threadId) ?? false;
 }
 
 /** The composer's side of a cold send: where it stands and what it does to the box and queue. */
@@ -114,33 +114,29 @@ export interface ColdPrompt {
   here(): boolean;
   /** The box still holds the prompt, its text and attachments. */
   unchanged(): boolean;
-  /** Empties the box: what is typed during the compaction stays the owner's. */
-  take(): void;
-  /** Puts the prompt back in the box, or at the head of a held queue if the box was written in. */
-  give(): void;
-  /** Queues the prompt; the queue sends it once the compaction's turn ends. */
+  /** Queues the prompt and empties the box; the queue sends it once the compaction's turn ends. */
   queue(): boolean;
 }
 
 /**
  * What the composer does with a prompt for `thread` that `coldAsks` let
  * through: `send` it now; `stop`, cancelled, the owner left the thread or the
- * machine or changed the box meanwhile, or the compaction was refused (the
- * text stays, or comes back, in the box); or `compact`, the compaction started
- * and the prompt is queued. The prompt leaves the box before `threads.compact`
- * and joins the queue before any other send of this composer.
+ * machine, changed the box or the thread's selection changed meanwhile, or the
+ * compaction was refused; or `compact`, the compaction started and the prompt
+ * is queued. The prompt stays in the box, where a reload keeps it as a draft,
+ * until the compaction started; it is queued only if the box still holds it.
  */
 export async function coldSend(store: Store, thread: Thread, prompt: ColdPrompt): Promise<'send' | 'stop' | 'compact'> {
-  if (asking) return 'stop';
-  asking = true;
+  const held = asking.get(store) ?? new Set<string>();
+  if (held.has(thread.id)) return 'stop';
+  asking.set(store, held.add(thread.id));
   try {
-    const still = () => prompt.here() && prompt.unchanged();
+    const version = thread.selectionVersion ?? 0;
+    const same = () => (store.openThread?.selectionVersion ?? 0) === version;
+    const still = () => prompt.here() && prompt.unchanged() && same();
     const answer = await coldResume(store, thread, still);
     if (answer === 'cancel' || !still()) return 'stop';
     if (answer === 'send') return 'send';
-    prompt.take();
-    if (await store.compact() && prompt.here() && prompt.queue()) return 'compact';
-    prompt.give();
-    return 'stop';
-  } finally { asking = false; }
+    return await store.compact() && still() && prompt.queue() ? 'compact' : 'stop';
+  } finally { held.delete(thread.id); }
 }

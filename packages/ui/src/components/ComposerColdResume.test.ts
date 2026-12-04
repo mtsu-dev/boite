@@ -230,6 +230,18 @@ test('typing on or leaving the thread while the core answers sends nothing and k
   await waitFor(() => store.openThread?.id === 't-trace');
   expect(store.openThread!.messages.length).toBe(sent);
   expect(input().value).toBe('Meant for the trace tab');
+
+  // Another device changes the thread's agent, account or model meanwhile: the question no longer fits.
+  gate = new Promise<void>((resolve) => { release = resolve; });
+  coldThread();
+  await write('Under the old model');
+  await waitFor(() => capabilities.mock.calls.length === 3);
+  store.openThread!.selectionVersion = (store.openThread!.selectionVersion ?? 0) + 1;
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(dialog()).toBeNull();
+  expect(store.openThread!.messages.length).toBe(sent);
+  expect(input().value).toBe('Under the old model');
 });
 
 /** Holds every call of `method` on `client` until the returned release is called. */
@@ -245,23 +257,59 @@ function hold(client: NonNullable<typeof store.client>, method: string) {
   return { calls, release: () => release() };
 }
 
-test('while the compaction is asked for, the prompt is out of the box and nothing overtakes it or comes twice', async ({ app: _app }) => {
-  const compact = hold(store.client!, 'threads.compact');
+test('while the compaction is asked for, the prompt stays in the box, comes once after it, and an edit is never sent', async ({ app: _app }) => {
+  let compact = hold(store.client!, 'threads.compact');
   coldThread();
   await write('Resume the trace tab');
   await waitFor(() => dialog() !== null);
   query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
   await waitFor(() => compact.calls.mock.calls.length === 1);
-  // Out of the box at once: what is typed now is the next prompt, and a second Enter waits.
-  expect(input().value).toBe('');
-  await write('And then the panel');
+  // Still in the box, where a reload keeps it, and a second Enter waits for the first.
+  expect(input().value).toBe('Resume the trace tab');
+  input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await new Promise((resolve) => setTimeout(resolve, 10));
-  expect(input().value).toBe('And then the panel');
+  expect(dialog()).toBeNull();
+  expect(userTexts()).not.toContain('Resume the trace tab');
   compact.release();
   await waitFor(() => userTexts().includes('Resume the trace tab') && !store.busy);
   expect(userTexts().filter(text => text === 'Resume the trace tab')).toHaveLength(1);
-  expect(userTexts()).not.toContain('And then the panel');
-  expect(input().value).toBe('And then the panel');
+  expect(input().value).toBe('');
+
+  // Rewritten while the core starts the compaction: the compaction runs, the new words stay unsent.
+  vi.restoreAllMocks();
+  compact = hold(store.client!, 'threads.compact');
+  coldThread();
+  const before = compactions();
+  await write('Resume the panel');
+  await waitFor(() => dialog() !== null);
+  query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+  await waitFor(() => compact.calls.mock.calls.length === 1);
+  await write('Resume the panel, then the logs');
+  compact.release();
+  await waitFor(() => compactions() === before + 1 && !store.busy);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(userTexts()).not.toContain('Resume the panel');
+  expect(userTexts()).not.toContain('Resume the panel, then the logs');
+  expect(input().value).toBe('Resume the panel, then the logs');
+});
+
+test('a refused compaction sends nothing and leaves the message in the box', async ({ app: _app }) => {
+  const client = store.client!;
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'threads.compact') throw new Error('The agent cannot compact now');
+    return call(method, params);
+  });
+  coldThread();
+  const sent = store.openThread!.messages.length;
+  await write('Keep me');
+  await waitFor(() => dialog() !== null);
+  query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+  await waitFor(() => dialog() === null);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(store.openThread!.messages.length).toBe(sent);
+  expect(store.composerStates['t-trace']!.queued).toHaveLength(0);
+  expect(input().value).toBe('Keep me');
 });
 
 test('leaving for another machine while the core answers or the question is open sends nothing on either', async ({ machines: _machines }) => {
@@ -275,7 +323,11 @@ test('leaving for another machine while the core answers or the question is open
   await write('Only for this machine');
   await waitFor(() => capabilities.calls.mock.calls.length === 1);
   await workspace.select(builder, builder.threads[0]!.id);
-  await waitFor(() => workspace.active === builder);
+  await waitFor(() => workspace.active === builder && builder.openThread !== null);
+  // Builder's composer is not held by the send waiting on this machine.
+  builder.openThread!.context = { tokens: 1_000, window: 200_000, at: Date.now() };
+  await write('Built on Builder');
+  await waitFor(() => builder.openThread!.messages.some(message => message.parts.some(part => part.type === 'text' && part.text === 'Built on Builder')));
   capabilities.release();
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(dialog()).toBeNull();
