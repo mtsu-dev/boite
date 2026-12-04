@@ -42,6 +42,20 @@ test('the fake SDK publishes complete state snapshots while a write is in progre
   }
 });
 
+test('the fake SDK reads only the complete lines of a log a tool is still appending to', () => {
+  const sdk = fakeSdk();
+  const log = join(sdk.root, 'control.log');
+  try {
+    // An append creates the file before it writes the line.
+    fs.writeFileSync(log, '');
+    expect(sdk.controls()).toEqual([]);
+    fs.writeFileSync(log, '{"type":"rotate"}\n{"type":"key","act');
+    expect(sdk.controls()).toEqual([{ type: 'rotate' }]);
+  } finally {
+    fs.rmSync(sdk.root, { recursive: true, force: true });
+  }
+});
+
 describe('the scrcpy wire format', () => {
   test('text splits at 300 UTF-8 bytes without cutting a character; touch, scroll and clipboard carry their fields', () => {
     const pieces = textMessages('é'.repeat(200));
