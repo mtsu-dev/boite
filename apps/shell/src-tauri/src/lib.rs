@@ -222,6 +222,7 @@ pub fn run() {
         autostart::launch_at_login,
         updater::app_update_status,
         updater::app_update_check,
+        updater::app_update_moved_seen,
         updater::app_update_download,
         updater::app_update_install,
         updater::app_update_install_quietly,

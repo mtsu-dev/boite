@@ -1057,9 +1057,11 @@ Rust updater unit tests use a local HTTP fixture and a signed inert payload;
 they launch no installer. Windows test executables include the Common Controls
 v6 manifest needed by the native dialog dependency.
 `tests/e2e/app-updates.test.ts` checks update states and phone restrictions.
-Development queries `?fake=1&appUpdate=available`, `ready`, `downloading` or
-`error`, with `appUpdateChannel` and `appUpdateCurrentChannel`, preview those
-states. `tests/e2e/update-everything.test.ts` opens the foot's update card with
+Development queries `?fake=1&appUpdate=available`, `ready`, `downloading`,
+`error`, `current` or `blocked`, with `appUpdateChannel` and
+`appUpdateCurrentChannel`, preview those states; `appUpdateMoved=1` adds the
+unseen move to Release and `appUpdateConsent=1` a recorded consent to Nightly
+([consent to Nightly](updates.md#consent-to-nightly)). `tests/e2e/update-everything.test.ts` opens the foot's update card with
 `updates=1&machines=1&appUpdate=available&serverUpdate=available`, checks that
 nothing downloads before the click, Remind me later, Update the app alone, the
 one request per machine, rows landing one at a time, and the card ending on
