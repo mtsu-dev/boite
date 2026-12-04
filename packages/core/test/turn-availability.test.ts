@@ -350,6 +350,39 @@ test('a thread stopped by a usage limit resumes once at the reset, never for a w
   } finally { await h.stop(); }
 });
 
+// Before, the reset was compared with the end of the failed turn's settlement: one that passed while its file
+// checkpoint ran counted as a window already reset when the limit was reported, and the thread never resumed.
+test('a usage limit whose reset passes while the failed turn settles still resumes the thread', async () => {
+  const h = await startTestCore();
+  let resetsAt = 0;
+  const restoreEcho = setDriver('echo', { protocol: 'echo', startTurn() {
+    if (resetsAt !== 0) return { stop() {}, done: Promise.resolve({ status: 'done' as const, sessionId: 'native', usage: null }) };
+    resetsAt = Date.now() + 200;
+    return { stop() {}, done: Promise.resolve({ status: 'error' as const, sessionId: 'native', usage: null, error: 'usage limit', refusal: { kind: 'usage-limit' as const, resetsAt } }) };
+  } });
+  // The failed turn's file checkpoint ends only once its reset passed.
+  const checkpoints = h.core.threads.codeCheckpoints;
+  const end = checkpoints.end.bind(checkpoints);
+  const held = spyOn(checkpoints, 'end').mockImplementationOnce((turnId, signal) => (async () => {
+    await end(turnId, signal);
+    while (Date.now() <= resetsAt) await Bun.sleep(resetsAt + 1 - Date.now());
+  })());
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const limited = await client.call('turns.start', { threadId, prompt: 'Outline the report' });
+    await waitFor(() => h.core.journal.listTurns(threadId).length === 2, 5_000);
+    const resumed = h.core.journal.listTurns(threadId)[1]!;
+    await waitFor(() => h.core.journal.getTurn(resumed.id)?.status === 'done');
+    expect({ settledAfterReset: h.core.journal.getTurn(limited.id)!.finishedAt! > resetsAt, operation: resumed.execution?.operation, receipt: h.core.journal.turnRequest(threadId, `limit-resume_${limited.id}`)?.turn_id })
+      .toEqual({ settledAfterReset: true, operation: 'resume', receipt: resumed.id });
+  } finally {
+    held.mockRestore();
+    restoreEcho();
+    await h.stop();
+  }
+}, 15_000);
+
 test('a cache ping neither cancels a planned usage limit resume nor stands for the turn it resumes', async () => {
   const h = await startTestCore({ settings: { autoResumeLimitedThreads: true } });
   try {
