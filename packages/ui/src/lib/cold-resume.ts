@@ -33,8 +33,8 @@ type Cold = Pick<ThreadSummary, 'context' | 'promptCache' | 'model' | 'accountId
  * The tokens a send would make the provider read uncached, when there are
  * enough of them to ask, or null. A timed cache (`promptCache`) is cold past
  * its lifetime and any best-effort extension; one left by another model or
- * account belongs to the switch warnings. An agent with no timer that reported
- * cache use counts an hour from its last reading, as those warnings do; one
+ * account is not counted (`switched`). An agent with no timer that reported
+ * cache use counts an hour from its last reading, as the switch warnings do; one
  * that reports none reads every request whole, so a pause changes nothing.
  */
 export function coldPrefix(thread: Cold, now = Date.now()): number | null {
@@ -52,13 +52,12 @@ export function coldPrefix(thread: Cold, now = Date.now()): number | null {
 export type ColdResumeAnswer = 'send' | 'compact' | 'cancel';
 
 /**
- * Whether `thread` can compact now: a native session, an ACP agent's `compact`
- * command, and the core's own answer. An older core or a failed read sends as is.
+ * Whether `thread` can compact now, as the core answers it (`threads.capabilities`,
+ * which knows each agent's way to compact); without a session there is nothing
+ * to ask it. A failed read sends as is.
  */
 async function canCompact(store: Store, thread: Thread): Promise<boolean> {
   if (!thread.sessionId) return false;
-  if (store.providers.find(provider => provider.id === thread.providerId)?.protocol === 'acp'
-    && !thread.commands.some(command => command.name === 'compact')) return false;
   try { return (await store.threadCapabilities(thread.id))?.compaction.available ?? false; }
   catch { return false; }
 }
@@ -67,12 +66,15 @@ async function canCompact(store: Store, thread: Thread): Promise<boolean> {
  * What a send to `thread` does about an expired cache: `send` when nothing is
  * cold, the thread cannot compact or this device keeps `send`; `compact` when
  * it keeps that; otherwise the question, whose answer it keeps when asked to.
+ * `still` says whether the send still stands once the core answered: if not,
+ * nothing is asked and the answer is `cancel`.
  */
-export async function coldResume(store: Store, thread: Thread, now = Date.now()): Promise<ColdResumeAnswer> {
+export async function coldResume(store: Store, thread: Thread, still: () => boolean = () => true, now = Date.now()): Promise<ColdResumeAnswer> {
   const kept = chatPrefs.coldResume;
   if (kept === 'send') return 'send';
   const tokens = coldPrefix(thread, now);
   if (tokens === null || !await canCompact(store, thread)) return 'send';
+  if (!still()) return 'cancel';
   if (kept === 'compact') return 'compact';
   const { choice, remember } = await confirm.decide({
     title: fill(strings.composer.coldTitle, { tokens: formatTokens(tokens) }),
@@ -88,22 +90,34 @@ export async function coldResume(store: Store, thread: Thread, now = Date.now())
   return answer;
 }
 
+/**
+ * Whether a send to `thread` with `choice` may meet the question, answered
+ * without waiting so a warm send empties the box at once: something is cold,
+ * this device does not keep `send`, and the send keeps the agent, account and
+ * model (a compaction would run on the old selection).
+ */
+export function coldAsks(store: Store, thread: Thread, choice: Choice, now = Date.now()): boolean {
+  return chatPrefs.coldResume !== 'send' && coldPrefix(thread, now) !== null && keepsModel(store, thread, choice);
+}
+
 /** A second Enter while the question is open waits for its answer. */
 let asking = false;
 
 /**
- * What the composer does with a prompt for `thread` sent with `choice`:
- * `send` it now, `stop` (cancelled, already asking, or the compaction was
- * refused: the text stays in the box), or `compact`, the compaction started
- * and the prompt joins the queue, which sends it once that turn ends. A send
- * that changes the agent, account or model meets the switch warnings instead.
+ * What the composer does with a prompt for `thread` that `coldAsks` let
+ * through: `send` it now, `stop` (cancelled, already asking, the compaction
+ * refused, or the owner left the thread or changed the box meanwhile: the text
+ * stays where it is), or `compact`, the compaction started and the prompt joins
+ * the queue, which sends it once that turn ends. `unchanged` says whether the
+ * box still holds the prompt: what was typed during the wait is never taken.
  */
-export async function coldSend(store: Store, thread: Thread, choice: Choice): Promise<'send' | 'stop' | 'compact'> {
-  if (!keepsModel(store, thread, choice)) return 'send';
+export async function coldSend(store: Store, thread: Thread, unchanged: () => boolean): Promise<'send' | 'stop' | 'compact'> {
   if (asking) return 'stop';
   asking = true;
+  const still = () => store.openThread?.id === thread.id && unchanged();
   let answer: ColdResumeAnswer;
-  try { answer = await coldResume(store, thread); } finally { asking = false; }
-  if (answer !== 'compact') return answer === 'send' ? 'send' : 'stop';
-  return store.openThread?.id === thread.id && await store.compact() ? 'compact' : 'stop';
+  try { answer = await coldResume(store, thread, still); } finally { asking = false; }
+  if (answer === 'cancel' || !still()) return 'stop';
+  if (answer === 'send') return 'send';
+  return await store.compact() && store.openThread?.id === thread.id ? 'compact' : 'stop';
 }

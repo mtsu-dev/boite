@@ -1,4 +1,4 @@
-import { afterEach, expect } from 'vitest';
+import { afterEach, expect, vi } from 'vitest';
 import { test as fixtureTest } from '../test/fake-client';
 import { mount, unmount } from 'svelte';
 import App from '../App.svelte';
@@ -38,6 +38,7 @@ const test = fixtureTest.extend<{ app: void }>({
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   if (running) unmount(running, { outro: false });
   running = null;
   // A question a failed test left open would stand over the next one.
@@ -165,4 +166,62 @@ test('cancel keeps the message in the box, and a warm cache, a short thread or n
   await waitFor(() => userTexts().includes('No session') && !store.busy);
   expect(dialog()).toBeNull();
   expect(compactions()).toBe(before);
+});
+
+test('the dialog takes no held Enter and Enter on the checkbox only ticks it', async ({ app: _app }) => {
+  coldThread();
+  await write('Read me first');
+  await waitFor(() => dialog() !== null);
+  // The Enter that sent the message, still held: the focused button must not answer unread.
+  const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+  query('[data-testid=confirm-ok]').dispatchEvent(held);
+  expect(held.defaultPrevented).toBe(true);
+  const box = query<HTMLInputElement>('[data-testid=confirm-remember]');
+  box.focus();
+  box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(dialog()).not.toBeNull();
+  expect(userTexts()).not.toContain('Read me first');
+  query<HTMLButtonElement>('[data-testid=confirm-cancel]').click();
+  await waitFor(() => dialog() === null);
+});
+
+test('typing on or leaving the thread while the core answers sends nothing and keeps every word', async ({ app: _app }) => {
+  const client = store.client!;
+  const call = client.call.bind(client);
+  let release!: () => void;
+  let gate = new Promise<void>((resolve) => { release = resolve; });
+  const capabilities = vi.fn();
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'threads.capabilities') { capabilities(); await gate; }
+    return call(method, params);
+  });
+  coldThread();
+  await write('First half');
+  await waitFor(() => capabilities.mock.calls.length === 1);
+  const field = input();
+  field.value = 'First half and the rest';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(dialog()).toBeNull();
+  expect(input().value).toBe('First half and the rest');
+  expect(userTexts()).not.toContain('First half');
+  expect(userTexts()).not.toContain('First half and the rest');
+
+  gate = new Promise<void>((resolve) => { release = resolve; });
+  coldThread();
+  const sent = store.openThread!.messages.length;
+  await write('Meant for the trace tab');
+  await waitFor(() => capabilities.mock.calls.length === 2);
+  const other = store.threads.find(thread => thread.id !== 't-trace' && thread.status === 'idle')!;
+  await store.open(other.id);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(dialog()).toBeNull();
+  expect(store.openThread!.messages.some(message => message.parts.some(part => part.type === 'text' && part.text === 'Meant for the trace tab'))).toBe(false);
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace');
+  expect(store.openThread!.messages.length).toBe(sent);
+  expect(input().value).toBe('Meant for the trace tab');
 });

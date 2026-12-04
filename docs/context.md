@@ -88,8 +88,9 @@ at the full price. Before sending, Boite asks:
 Tick Remember my choice on this device to stop the question. Settings,
 General, In the conversation, Resuming a long conversation changes or takes
 back that choice; on a phone the same row sits in the Conversations page.
-Boite does not ask for an agent that cannot compact, after a change of model
-or account (the switch has its own question), or for a command.
+Boite does not ask for an agent that cannot compact, for a command, or when
+the message goes to another model or account: the summary would come from the
+old one.
 
 ### When compaction cannot help
 

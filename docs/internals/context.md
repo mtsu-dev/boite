@@ -384,11 +384,20 @@ tokens when all of these hold:
   old, the bound the switch warnings use. An agent that reports no cache reads
   every request whole, so a pause changes nothing for it.
 
-A command, an edit, a send that changes the agent, account or model
-(`keepsModel` in `lib/composer-choice.ts`), a queued send and an offline send
-are not asked. Neither is a thread that cannot compact: no `sessionId`, an ACP
-agent without a `compact` command, or `threads.capabilities` answering
-`compaction.available: false` or failing.
+A command, an edit, a queued send and an offline send are not asked. Neither
+is a send that changes the agent, account or model (`keepsModel` in
+`lib/composer-choice.ts`): the compaction would run on the old selection. The
+switch warnings (`lib/switch-warning.ts`) cover such a change only within an
+hour of the last reading, so a switch on a cold thread is asked nothing. A
+thread that cannot compact is not asked either: no `sessionId`, or
+`threads.capabilities` answering `compaction.available: false` (an ACP agent
+without a `compact` command among others) or failing.
+
+The check that something is cold (`coldAsks`) runs before any await, so a
+warm send empties the box at once. After the question, a send stops, leaving
+the text where it is, when the owner left the thread or changed the box
+meanwhile; a held Enter answers nothing in the dialog, and Enter on the
+checkbox only toggles it.
 
 The question is the shared confirm dialog: Compact, then send; Send as is;
 Cancel, with a Remember my choice on this device checkbox (`ConfirmRequest.remember`,

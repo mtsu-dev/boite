@@ -24,8 +24,8 @@ export function queuedChoice(store: Store, thread: Thread | null, choice: Choice
 
 /**
  * Whether the chips send with the thread's own agent, account and model. A send
- * that changes one of them meets the switch warnings, not the cold resume
- * question (`lib/cold-resume.ts`).
+ * that changes one of them is not asked the cold resume question
+ * (`lib/cold-resume.ts`): its compaction would run on the old selection.
  */
 export function keepsModel(store: Store, thread: Thread, choice: Choice): boolean {
   const shown = store.composerChoice(threadChoice(thread));

@@ -46,7 +46,7 @@
   import { permissionRedirect } from '../lib/permission-redirect.svelte';
   import { ComposerSide } from '../lib/composer-side.svelte';
   import { chipChoice, queuedChoice } from '../lib/composer-choice';
-  import { coldSend } from '../lib/cold-resume';
+  import { coldAsks, coldSend } from '../lib/cold-resume';
   import { folderTrouble } from '../lib/folder-recovery.svelte';
 
   /**
@@ -456,16 +456,15 @@
       requestAnimationFrame(grow);
       return;
     }
-    // A long conversation whose prompt cache expired asks first (`lib/cold-resume.ts`); a command or an edit is not asked.
+    // A long conversation whose prompt cache expired asks first (`lib/cold-resume.ts`), checked at once so a warm send empties the box before any await.
     const resumed = !editedThread && inputStore.openThread?.id === inputKey && !prompt.trimStart().startsWith('/') ? inputStore.openThread : null;
-    const cold = resumed ? await coldSend(inputStore, resumed, sendChoice) : 'send';
+    const cold = resumed && coldAsks(inputStore, resumed, sendChoice) ? await coldSend(inputStore, resumed, () => state.text === prompt && state.attachments === images) : 'send';
     if (cold === 'stop') return;
     if (cold === 'compact') {
       state.paused = false;
       const kept = queuedChoice(inputStore, inputStore.openThread?.id === inputKey ? inputStore.openThread : null, $state.snapshot(sendChoice));
       if (!inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, choice: kept, ...(references.length ? { previewReferences: references } : {}) })) return;
-      emptyBox(state); resetHistory(state); recall = null; requestAnimationFrame(grow);
-      if (nextDraft && resumed!.projectId !== null) { inputStore.startDraft(resumed!.projectId, { fresh: true }); inputStore.draftChoice = { ...sendChoice }; }
+      if (state.text === prompt) { emptyBox(state); resetHistory(state); } recall = null; requestAnimationFrame(grow);
       return;
     }
     state.sending = true;
