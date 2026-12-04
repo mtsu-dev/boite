@@ -8,15 +8,38 @@ import { changeOpenItems, parseOpenItems, type AgentOpenChange, type AgentOpenSt
 
 const ID_LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789';
 const today = (): string => new Date().toISOString().slice(0, 10);
+type OpenMethod = 'agents.open.list' | 'agents.open.add' | 'agents.open.update' | 'agents.open.close' | 'agents.tidy.notes' | 'agents.tidy.run' | 'agents.tidy.undo';
 
 export class FakeOpenItems {
   readonly #files = new Map<string, string>();
   readonly #archives = new Map<string, string[]>();
   readonly #folder: (agentId: string) => string;
   readonly #refuse: (message: string) => never;
-  constructor(folder: (agentId: string) => string, refuse: (message: string) => never) {
+  readonly #ownerOf: (threadId: string) => string | null;
+  /** Whether the mochi's settings let it tidy: `autoMemory` and `nightlyTidy` both on. */
+  readonly #tidies: (agentId: string) => boolean;
+  constructor(folder: (agentId: string) => string, refuse: (message: string) => never, ownerOf: (threadId: string) => string | null, tidies: (agentId: string) => boolean) {
     this.#folder = folder;
     this.#refuse = refuse;
+    this.#ownerOf = ownerOf;
+    this.#tidies = tidies;
+  }
+
+  /** FakeAgents' handlers for these methods, each for the mochi the call names. The fake runs no tidy: no note, nothing to undo. */
+  readonly handlers: { [M in OpenMethod]: (params: RpcParams<M>) => RpcResult<M> } = {
+    'agents.open.list': p => this.list(this.#mochiOf(p), p.waiting === true),
+    'agents.open.add': p => this.add(this.#mochiOf(p), p),
+    'agents.open.update': p => this.update(this.#mochiOf(p), p),
+    'agents.open.close': p => this.close(this.#mochiOf(p), p),
+    'agents.tidy.notes': p => ({ enabled: this.#tidies(this.#mochiOf(p)), running: false, notes: [] }),
+    'agents.tidy.run': () => this.#refuse('the in-memory client runs no nightly tidy'),
+    'agents.tidy.undo': () => this.#refuse('no tidy to undo: boite mochi tidy lists them'),
+  };
+
+  /** The mochi a call names: the owner's agentId, or the one whose thread calls. */
+  #mochiOf(p: { threadId?: string; agentId?: string }): string {
+    const agentId = p.threadId !== undefined ? this.#ownerOf(p.threadId) : p.agentId ?? null;
+    return agentId ?? this.#refuse('agentId: expected an agent, or the thread of one');
   }
 
   #path(agentId: string): string { return `${this.#folder(agentId)}/OPEN.md`; }

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_PICTURE_MAX_BYTES, AGENT_PROJECTS_MAX, type AgentCreated, type AgentProfile, type AgentProjectAdded, type MessagePart, type ModelInfo } from '@boite/contracts';
+import { AGENT_PICTURE_MAX_BYTES, AGENT_PROJECTS_MAX, agentMorningRoutine, type AgentCreated, type AgentProfile, type AgentProjectAdded, type MessagePart, type ModelInfo } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import { connect } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
@@ -14,7 +14,7 @@ const cores: TestCore[] = [];
 const restores: (() => void)[] = [];
 afterEach(async () => { for (const h of cores.splice(0)) await h.stop(); for (const restore of restores.splice(0)) restore(); });
 
-test('the native mochi eventWakes boolean card reads, validates, applies and reverses without pausing the mochi', async () => {
+test('the native mochi boolean cards eventWakes and nightlyTidy read, validate, apply and reverse without pausing the mochi', async () => {
   const { h, owner, agent, worker, run, profile, cards } = await setup();
   await owner.call('turns.start', { threadId: worker, prompt: 'Configure the mochi.' });
   await waitFor(() => settled(h, worker));
@@ -27,6 +27,17 @@ test('the native mochi eventWakes boolean card reads, validates, applies and rev
     await owner.call('agents.settings.apply', { threadId: worker, questionId: card.id });
     expect(h.core.workforce.resident.config(agent.id).eventWakes).toBe(enabled);
     expect(profile().status).toBe('active');
+  }
+  // The nightly tidy, on by default, turns off on its own: the memory pass after each task stays on.
+  await owner.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: profile().revision, config: { ...h.core.workforce.resident.config(agent.id), autoMemory: true } });
+  expect((await run(['settings', 'bot', '--bot', 'Ada'], worker)).out).toContain('nightlyTidy true');
+  for (const enabled of [false, true]) {
+    expect((await run(['settings', 'bot', 'request', 'nightlyTidy', String(enabled), '--bot', 'Ada', '--why', 'The user tidies by hand.'], worker)).code).toBe(0);
+    const card = cards(worker).find(q => q.agentSetting?.key === 'nightlyTidy')!;
+    expect(card.agentSetting?.previous).toBe(!enabled);
+    await owner.call('agents.settings.apply', { threadId: worker, questionId: card.id });
+    expect(h.core.workforce.resident.config(agent.id)).toMatchObject({ nightlyTidy: enabled, autoMemory: true });
+    expect(h.core.workforce.memory.tidy.enabled(agent.id)).toBe(enabled);
   }
 });
 
@@ -492,4 +503,39 @@ test('a discussion creates the mochi the user asked for, without a card, and rea
 
   // The owner may call it too.
   expect((await owner.call('agents.create', { threadId: worker, name: 'Scout' }) as AgentCreated).agent.name).toBe('Scout');
+});
+
+test('notify, watch and morningBrief cards are checked when drawn and applied to the profile and to the brief\'s routine; a change from the settings settles one', async () => {
+  const { h, owner, agent, self, run, profile, cards } = await setup();
+  await owner.call('turns.start', { threadId: self, prompt: 'You write too much.' });
+  await waitFor(() => settled(h, self));
+  // `makeAgent` leaves the mochi without its brief, as one made before it.
+  const listed = (await run(['settings', 'bot'], self)).out;
+  for (const line of ['notify "when-needed"', 'watch null', 'morningBrief null']) expect(listed).toContain(line);
+  for (const [key, value] of [['notify', 'hourly'], ['watch', '3'], ['morningBrief', '25:00']] as const) {
+    expect((await run(['settings', 'bot', 'request', key, value, '--why', 'Try.'], self)).code).not.toBe(0);
+  }
+  const apply = async (key: string, value: string, why: string) => {
+    expect((await run(['settings', 'bot', 'request', key, value, '--why', why], self)).code).toBe(0);
+    const card = cards(self).find(q => q.agentSetting?.key === key)!;
+    await owner.call('agents.settings.apply', { threadId: self, questionId: card.id });
+    await waitFor(() => settled(h, self));
+    return card.agentSetting!;
+  };
+  expect(await apply('notify', 'morning-only', 'The user said: only in the morning.')).toMatchObject({ previous: 'when-needed', value: 'morning-only' });
+  expect(profile().notify).toBe('morning-only');
+  expect(await apply('watch', '30', 'CI flips within the half hour.')).toMatchObject({ previous: null, value: 30 });
+  expect(profile().watchMinutes).toBe(30);
+  const brief = () => agentMorningRoutine(h.core.workforce.records.list('routine'), agent.id);
+  expect(await apply('morningBrief', '7:45', 'The user starts at eight.')).toMatchObject({ previous: null, value: '07:45' });
+  const made = brief()!;
+  expect(made).toMatchObject({ builtin: 'morning', enabled: true, schedule: { kind: 'daily', time: '07:45' } });
+  expect(await apply('morningBrief', 'off', 'The user reads none of them.')).toMatchObject({ previous: '07:45', value: null });
+  expect(brief()).toMatchObject({ id: made.id, enabled: false });
+  // The owner turns it back on from its settings: the open card asking for that time settles.
+  expect((await run(['settings', 'bot', 'request', 'morningBrief', '08:00', '--why', 'Back to work.'], self)).code).toBe(0);
+  const open = cards(self).find(q => q.agentSetting?.key === 'morningBrief')!;
+  h.core.workforce.routines.morning(agent.id, '08:00');
+  await waitFor(() => !cards(self).some(q => q.id === open.id));
+  expect(brief()).toMatchObject({ id: made.id, enabled: true, schedule: { kind: 'daily', time: '08:00' } });
 });

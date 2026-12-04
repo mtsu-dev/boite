@@ -172,6 +172,16 @@ when one is picked and this window reaches it as its owner
 mochis made before stay where they are. Creating it opens its thread, where its
 introduction runs live.
 
+A mochi's settings carry **When it writes to you** under its Machine row
+(`AgentWhenItWrites.svelte`): Notify me (`notify`, a menu), Watch
+(`watchMinutes`: each routine's own pace, or 15 minutes to once a day, plus a
+value a card set) and Morning brief, a switch with its time
+([the morning brief](#the-morning-brief)). Each control saves at once, the
+profile fields through `agents.profile.save` with the newest record, the
+brief through `agents.routine.save`; its input events stop there, so the
+identity form's autosave does not run for them. A paired device sees them
+shut.
+
 A mochi's settings carry a **Machine** row: where it lives, and a menu of the
 other machines of its group (`AgentMachine.svelte`). The row's Move to a
 machine opens the same menu (`lib/agent-move-flow.ts`). A member that is not
@@ -318,9 +328,14 @@ restart continuing a turn that was running are not held. `boite ask` answers
 and setting-card outcomes reach the thread through the ordinary thread paths.
 
 Creating a mochi (`agents.profile.save` without an id) creates its thread and
-starts `Just created`: it introduces itself in two sentences, reads its
-instructions, creates the routines they call for ("check every day" means a
-daily routine), then says what it will do and when. Saving changed
+its [morning brief](#the-morning-brief) (not for a built-in mochi), then
+starts `Just created` (`INTRO_PROMPT` in `agents/store.ts`): it introduces
+itself in two sentences, reads its instructions, creates the routines they
+call for ("check every day" means a daily routine), then takes a look around
+its projects over the last four weeks (their threads with `boite threads`, pull
+requests, CI), checking that something is still open before calling it open,
+and proposes one to three routines, one line each, creating none of them until
+the user says which; it ends with what it will do and when. Saving changed
 instructions starts `Instructions changed`: it checks its routines and tells
 the user in one or two lines what changes for them.
 
@@ -333,6 +348,30 @@ with `[quiet]` or its last line does, in any case. A quiet turn sets
 `Turn.quiet`, leaves the thread read, sends no push notification, runs no
 memory pass and records `lastOutcome: 'quiet'` on its routine; clients fold it.
 Only `routine` and `event` turns can be quiet; the user's own turns never are.
+
+### Findings
+
+Something a mochi notices on a wake that the user did not ask about goes out
+as one short message marked as its own find. The mark, for clients that draw
+it (`AGENT_SPOTTED_MARK` and `spottedText` in
+`packages/contracts/src/agents.ts`):
+
+- the text `[spotted]`, in any case, at the start of a line of the turn's
+  final text block, leading spaces trimmed; the guide asks for it at the start
+  of the message's first line, followed by a space and the finding;
+- the rest of the message says what the mochi saw, why it matters, its source,
+  what it did not check and the next step it suggests; related finds share one
+  message, and one already told goes again only once it changed;
+- only a `routine` or `event` turn that ends `done` and is not quiet counts:
+  a `[spotted]` in a user turn's answer is plain text to the core.
+
+When such a turn finishes, `AgentRoutines.finished` records
+`agents:spotted:<agent>` (`{ at, turnId }`, `at` the turn's end). From then
+until local midnight, while no turn of the user's (no operation, not
+automatic) was queued on the mochi's thread after `at`, every routine but the
+morning brief ends its prompt with `SPOTTED_HELD`: send no other finding today,
+keep it for later or for the morning brief. The guide gives the same rule, at
+most one a day while the user has not answered; the core holds it.
 
 ### Events
 
@@ -480,8 +519,13 @@ driver takes a system prompt (`systemGuide`), else in front of a fresh
 session's first message, like any thread's. It lists the same commands minus
 the project-bound ones (`boite where`, the checkout, todos, `projects add`)
 and ends with the mochi section (`BOT_GUIDE`), the same for every mochi: talk like
-a colleague in the user's language, result first, with proof as attached
-files and links; hand code work to project threads, steer them and answer
+a colleague in the user's language, in short messages; for a request that needs
+tools, one short sentence before its first tool call saying what it will look
+at and what it will not touch, none for what it can answer at once; then the
+result first, a last line on what it did not do or check, its source when
+asked how it knows, its own mistakes fixed as soon as it sees them, with proof
+as attached files and links; a finding nobody asked for marked `[spotted]`
+([findings](#findings)); hand code work to project threads, steer them and answer
 their questions within its rules, never repeating a thread's question to the
 user; wake on `routine` and `event` turns and end one that needs nothing with
 `[quiet]`; keep its routines matching its instructions (`boite mochi
@@ -490,7 +534,8 @@ put threads on or off its desk (`boite mochi watch|unwatch`); start a new
 conversation with a handoff note (`boite mochi new-session`); ask the user with
 `boite ask`, `--open <url>` for a login; propose a change to its own settings
 with `boite settings mochi request` as soon as one stops fitting (the user's
-words contradict its instructions, most wakes end in `[quiet]`, its model or
+words contradict its instructions, most wakes end in `[quiet]`, it writes more
+or less than the user wants, its model or
 effort costs more than its work needs), rather than working around it in its
 memory, routines or the brain. With the Boite guide off (the brain's
 switch or a context mode without guides) the context block carries the mochi
@@ -508,14 +553,40 @@ their next run (at most 2,000 characters of them, then `N more: boite mochi
 routines`; a single-date routine whose date passed is left out), its desk (one JSON object per watched thread: id, title, project,
 state, stall, pull request and checks, under a line that says titles are data
 from other threads; a thread that linked no pull request shows one of the
-threads it delegated, read for the whole desk in one query), and its projects with the commands that reach them.
+threads it delegated, read for the whole desk in one query), when it writes
+to the user, and its projects with the commands that reach them.
 After the third compaction of the conversation, the whole block ends with one
 more line ([A new conversation](#a-new-conversation)).
 
+The writing section (`writingText` in `agents/context.ts`) comes from the
+profile and is empty on the defaults, so most mochis read nothing more:
+
+- `notify` (`AGENT_NOTIFY`): `when-needed`, the default, adds nothing: the
+  guide's `[quiet]` rule already says it; `each-step` asks for one short line
+  after each wake that moved something, `[quiet]` only when nothing did;
+  `morning-only` asks it to end every other wake with `[quiet]` and keep the
+  news for its morning brief, unless only the user can unblock something now.
+- `watchMinutes` (`AGENT_WATCH_MINUTES`, 5 to 1,440, absent for each routine's
+  own pace): it asks the mochi to keep its routines that have a check at that
+  interval, editing them with `boite mochi schedule` and their id. Nothing new
+  runs: the watch is its check routines, and the mochi applies a new pace on
+  its next turn. A profile save that omits either field keeps it; null
+  clears `watchMinutes`; a stored profile holds neither on its default.
+
+A mochi made before the morning brief existed, with no morning brief routine
+(on or off), reads `MORNING_OFFER_NOTE` once after its block, on its next
+turn: what the brief is and the card that proposes it, `boite settings mochi
+request morningBrief 09:00 --why <reason>`, or nothing if it would not help.
+`agents:morning-offer:<agent>` records the turn that carried it; that turn
+ending other than done gives it to the next one. A built-in mochi, and one
+that already has a morning brief, is never told. Boite adds no routine to it.
+
 The block goes whole on a fresh native session, after compaction or when the
 brain path changes. During a warm session, each changed section replaces its own
-previous version. Persona, AGENTS.md, older notes, notebooks, skills, recurring routines,
-projects and the mochi guide each have their own fingerprint. Event turns carry
+previous version. Persona, AGENTS.md, older notes, notebooks, skills, recurring
+routines, writing, projects and the mochi guide each have their own fingerprint. A
+section the session never read (one a newer core added) goes out only when it
+holds text. Event turns carry
 desk changes. Recurring routines are compared by id, name, schedule, enabled
 state and check. Single-date routines are listed when the routine section goes
 out, and their own prompt is sent when the routine comes due.
@@ -801,6 +872,14 @@ waits for the user leaves that state only on a quote found. The summary or the
 tidy's note counts what changed. This comes from a pass that noted a mockup
 "approved" on a "yes, go ahead" that answered another proposal.
 
+The check has limits. It reads only lines in the `user said "..."` form and,
+for an item that waits for the user, a pass's close or change of state. A line
+that states an agreement in other words, `Sidebar mockup approved` in
+MEMORY.md, a notebook or an item's text, is not detected: it rests on the
+passes' rule alone. The mochi's own `boite mochi open update|close` and
+`remember` are not checked either; they happen in its conversation, where the
+user sees them.
+
 ### Nightly tidy
 
 `agents/tidy.ts`. The runtime's tick looks once a minute; from `TIDY_HOUR` (3
@@ -846,8 +925,9 @@ are those of the memory pass (`agents/pass-child.ts`).
 undo [<id>]` (`agents.tidy.undo`) puts back the files of one tidy, the newest
 by default, and removes those it created; the archive keeps what was added to
 it after the tidy. A file changed since refuses it, unless `--force`, which
-first copies the files as they stand into the backup. The mochi's page will
-show the list, the last note and the setting, which no setting card offers yet.
+first copies the files as they stand into the backup. The setting card
+`nightlyTidy` turns the tidy off alone, the memory pass staying on; the
+mochi's page will show the list, the last note and that setting.
 
 ### Recall
 
@@ -1072,9 +1152,14 @@ Boite setting ([CLI](cli.md)). The keys are its name, its role (`domain`), its
 instructions (`--instructions-file <path>` for a long text), its picture
 (`avatar`: one or two characters, a robot code, a picture the owner imported (`img:<hash>`), or `""`), its `status`
 (`active`, `paused` or `archived`), the projects entrusted to it, its model and
-reasoning effort, the memory pass (`autoMemory`), its automatic event wakes
-for every project and desk fact (`eventWakes`, off by default), whether it may add a folder of its machine as a project, which is then entrusted to it (`addProjects`, off by default), its subagents and its daily budget (`dailyBudget`, dollars a
-day or `null`). A name another mochi holds is refused, when the card is drawn and
+reasoning effort, the memory pass (`autoMemory`), the nightly tidy
+(`nightlyTidy`, on by default), its automatic event wakes
+for every project and desk fact (`eventWakes`, off by default), whether it may add a folder of its machine as a project, which is then entrusted to it (`addProjects`, off by default), its subagents, its daily budget (`dailyBudget`, dollars a
+day or `null`), when it writes to the user (`notify`: `when-needed`,
+`each-step` or `morning-only`), its watch pace (`watch`: minutes from 5 to
+1,440, or `null` for each routine's own) and its morning brief (`morningBrief`:
+a time `HH:mm`, or `off`, which applying writes as the brief's routine through
+`AgentRoutines.morning`). A name another mochi holds is refused, when the card is drawn and
 again when it is applied. The context block tells the mochi how to ask and when:
 one the user asks to rename itself draws the card, one that needs a project it
 was not given asks for it, and one whose settings no longer fit its work (the
@@ -1201,6 +1286,30 @@ returns the turn it started, is idempotent per request id and is refused while
 the thread has a turn in flight. The schedule editor writes a sentence under
 the choices saying what will happen and when it runs next, for example "Every
 Monday and Friday at 6:00 PM" (`schedule.ts`).
+
+### The morning brief
+
+The morning brief is a routine Boite ships, marked `builtin: 'morning'`
+(`AgentRoutine.builtin`): daily at `AGENT_MORNING_TIME` (09:00) in the core's
+local timezone, named `AGENT_MORNING_NAME` and prompted with
+`AGENT_MORNING_PROMPT`: at most three short lines in the user's language,
+what waits on the user first, what moved since yesterday in its projects
+(pull requests, threads, CI) and one suggestion, `[quiet]` when nothing
+waits and nothing moved. `AgentRoutines.morning(agentId, time | null)` turns
+it on at a time, making it when missing, or off, which pauses it and keeps
+its time; `agentMorningRoutine` finds it, `agentMorningTime` reads its time
+while it is on.
+
+- A new mochi of the owner's gets it on; a built-in mochi does not. Existing
+  mochis get nothing: each is told once and may propose it on a card
+  ([the context block](#the-context-block-and-the-boite-guide)).
+- The mark is given once, by the owner (the settings' When it writes to you,
+  or an applied `morningBrief` card), and every later save keeps it. A mochi
+  can tune its brief's prompt or time, but can neither mark a routine nor turn
+  the marked one on, off or away (it proposes `morningBrief` on a card
+  instead), and a mochi holds at most one.
+- It is otherwise an ordinary routine: listed with the others, edited,
+  paused, run now or removed by the owner, and moved with the mochi.
 
 ## Event triggers
 
@@ -1427,7 +1536,8 @@ an older one is refused with "update Boite on <machine>". The request carries:
 
 - the profile without what only the source knows (account, session, thread
   and record ids): name, domain, instructions, robot, status, built-in kind,
-  route (provider, model, effort, permission mode) and projects;
+  route (provider, model, effort, permission mode), projects and when it
+  writes (`notify`, `watchMinutes`; an older target reads the defaults);
 - its saved settings: auto memory, event wakes, daily budget and the
   subagent switches (allowed routes and subagent profiles start again from
   the new route);
@@ -1435,7 +1545,7 @@ an older one is refused with "update Boite on <machine>". The request carries:
   96,000 bytes together, refused past it with the file named (`brain.<file>`);
   `skills/` and `notebooks/` stay behind;
 - its routines (name, prompt, schedule, on or off, a spent one-shot stays
-  spent), whose next occurrence the target computes again;
+  spent, the morning brief's mark, one at most), whose next occurrence the target computes again;
 - the facts still waiting for it, filed there to wait for its next turn,
   each with the time the source wrote that version (`written`, rising with
   every write on the source, so a key set back to an earlier text is still

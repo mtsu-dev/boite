@@ -10,7 +10,7 @@
  * contracts/agent-setting-requests.ts, where the in-memory client reads them.
  */
 import {
-  agentModelRoute, agentSettingAnswerText, agentSettingProposal, agentSettingValue, AGENT_PROJECTS_MAX, AGENT_SETTING_KEYS, AGENT_STATUSES, builtinSettingRefusal, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
+  agentModelRoute, agentMorningRoutine, agentMorningTime, agentSettingAnswerText, agentSettingProposal, agentSettingValue, AGENT_PROJECTS_MAX, AGENT_SETTING_KEYS, AGENT_STATUSES, builtinSettingRefusal, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
   type AgentProfile, type AgentSettingApplyParams, type AgentSettingAsk, type AgentSettingContext, type AgentSettingReading,
   type AccountId, type AgentSettingChoice, type AgentSettingRequestParams, type AgentSettingsReading, type AgentSettingsReadParams,
   type ProviderId, type QuestionAnswer, type RequestId,
@@ -88,7 +88,13 @@ export class AgentSettingCards {
       }),
       effort: effort => checked(() => checkEffort(provider, accountId, agent.selection.model, effort)),
       picture: avatar => this.#store.pictures.has(avatar),
+      morning: this.#morning(agent.id),
     };
+  }
+
+  /** The time of the agent's morning brief, null while it has none or it is off. */
+  #morning(agentId: string): string | null {
+    return agentMorningTime(agentMorningRoutine(this.#store.records.list('routine'), agentId));
   }
 
   /**
@@ -156,7 +162,7 @@ export class AgentSettingCards {
     const ctx = this.#context(agent);
     const model = modelsFor(agentProvider(this.#core, agent), agent.selection.accountId).find(m => m.id === agent.selection.model);
     const settings = AGENT_SETTING_KEYS.map((key): AgentSettingReading => {
-      const value = agentSettingValue(agent, ctx.config, key);
+      const value = agentSettingValue(agent, ctx.config, key, ctx.morning);
       if (key === 'status') return { key, value, choices: AGENT_STATUSES.map(status => ({ id: status, label: status })) };
       if (key === 'projects') return { key, value, choices: [...ctx.projects] };
       if (key === 'model') return { key, value, choices: this.#modelChoices(agent, ctx) };
@@ -279,10 +285,15 @@ export class AgentSettingCards {
       }
       case 'effort': return save({ ...agent, selection: { ...agent.selection, effort: value as string | null } });
       case 'autoMemory': return configure({ ...ctx.config, autoMemory: value as boolean });
+      case 'nightlyTidy': return configure({ ...ctx.config, nightlyTidy: value as boolean });
       case 'eventWakes': return configure({ ...ctx.config, eventWakes: value as boolean });
       case 'addProjects': return configure({ ...ctx.config, addProjects: value as boolean });
       case 'subagents': return configure({ ...ctx.config, subagents: { ...ctx.config.subagents, enabled: value as boolean } });
       case 'dailyBudget': return configure({ ...ctx.config, dailyBudgetUsd: value as number | null });
+      case 'notify': return save({ ...agent, notify: value as AgentProfile['notify'] });
+      case 'watch': return save({ ...agent, watchMinutes: value as number | null });
+      // The morning brief is a routine: the profile stays as it was.
+      case 'morningBrief': this.#store.routines.morning(agent.id, value as string | null); return this.#store.records.get('profile', agent.id);
     }
   }
 
@@ -293,7 +304,7 @@ export class AgentSettingCards {
       if (ask === undefined || (agentId !== undefined && ask.agentId !== agentId)) return null;
       let profile: AgentProfile | null = null;
       try { profile = this.#store.records.get('profile', ask.agentId); } catch { /* Removed: the card closes. */ }
-      return settledAgentSetting(ask, profile, profile && profile.status !== 'archived' ? this.#store.resident.config(profile.id) : null);
+      return settledAgentSetting(ask, profile, profile && profile.status !== 'archived' ? this.#store.resident.config(profile.id) : null, profile ? this.#morning(profile.id) : null);
     }, "a change to the agent's settings");
   }
 

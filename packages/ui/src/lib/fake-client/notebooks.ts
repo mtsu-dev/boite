@@ -1,26 +1,57 @@
 /**
- * A mochi's notebooks and `boite mochi recall`, as the core answers them
- * (`agents/notebooks.ts`, `agents/recall.ts`): the same names, caps and
+ * A mochi's notebooks, `boite mochi recall` and a line `remember` adds to
+ * MEMORY.md, as the core answers them (`agents/notebooks.ts`,
+ * `agents/recall.ts`, `agents/memory.ts`): the same names, caps and
  * placement. The fake keeps its notebooks in memory and recalls from them
  * alone: it has no earlier conversation or desk answer to search.
  */
 import {
-  AGENT_NOTE_MAX, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOKS_MAX, AGENT_RECALL_DEFAULT, AGENT_RECALL_MAX, gradeMessage, memoryHeading, messageSearchTerms, notebookName, placeMemoryNote,
+  AGENT_MEMORY_MAX, AGENT_NOTE_MAX, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOKS_MAX, AGENT_RECALL_DEFAULT, AGENT_RECALL_MAX, gradeMessage, memoryHeading, messageSearchTerms, notebookName, placeMemoryNote,
   type AgentNotebook, type AgentNotebookText, type AgentRecallHit, type RpcParams, type RpcResult,
 } from '@boite/contracts';
 
 interface Page { text: string; updatedAt: number }
+type NotebookMethod = 'agents.notebooks.list' | 'agents.notebook.get' | 'agents.notebook.note' | 'agents.memory.recall';
+
+/** MEMORY.md with `remember`'s dated line at the end, under a heading or in place of one line (`placeMemoryNote`); refused past the cap. */
+export function notedMemory(memory: string, p: Pick<RpcParams<'agents.memory.note'>, 'text' | 'replace' | 'section'>, refuse: (message: string) => never): string {
+  const line = `- ${new Date().toISOString().slice(0, 10)}: ${p.text.trim()}`;
+  let next = memory ? `${memory.trimEnd()}\n${line}` : line;
+  if (p.replace !== undefined || p.section !== undefined) {
+    const placed = placeMemoryNote(memory, line, { ...(p.replace === undefined ? {} : { replace: p.replace }), ...(p.section === undefined ? {} : { section: p.section }) });
+    if ('refused' in placed) refuse(`${placed.field}: ${placed.refused}`);
+    next = placed.memory;
+  }
+  if (next.length > AGENT_MEMORY_MAX) refuse(`text: MEMORY.md holds ${memory.length} of ${AGENT_MEMORY_MAX} characters: note this in the notebook of its subject instead (boite mochi remember --domain <name> <fact>), or move the detail of one domain into its notebook`);
+  return next;
+}
 
 export class FakeNotebooks {
   readonly #books = new Map<string, Map<string, Page>>();
   readonly #folder: (agentId: string) => string;
   readonly #refuse: (message: string) => never;
+  readonly #ownerOf: (threadId: string) => string | null;
   /** The lines of the mochi's archive: its closed open items (fake-client/open-items.ts). */
   readonly #archive: (agentId: string) => readonly string[];
-  constructor(folder: (agentId: string) => string, refuse: (message: string) => never, archive: (agentId: string) => readonly string[] = () => []) {
+  constructor(folder: (agentId: string) => string, refuse: (message: string) => never, ownerOf: (threadId: string) => string | null, archive: (agentId: string) => readonly string[] = () => []) {
     this.#folder = folder;
     this.#refuse = refuse;
+    this.#ownerOf = ownerOf;
     this.#archive = archive;
+  }
+
+  /** FakeAgents' handlers for these methods, each for the mochi the call names. */
+  readonly handlers: { [M in NotebookMethod]: (params: RpcParams<M>) => RpcResult<M> } = {
+    'agents.notebooks.list': p => this.list(this.#mochiOf(p)),
+    'agents.notebook.get': p => this.get(this.#mochiOf(p), p),
+    'agents.notebook.note': p => this.note(this.#mochiOf(p), p),
+    'agents.memory.recall': p => this.recall(this.#mochiOf(p), p),
+  };
+
+  /** The mochi a call names: the owner's agentId, or the one whose thread calls. */
+  #mochiOf(p: { threadId?: string; agentId?: string }): string {
+    const agentId = p.threadId !== undefined ? this.#ownerOf(p.threadId) : p.agentId ?? null;
+    return agentId ?? this.#refuse('agentId: expected an agent, or the thread of one');
   }
 
   #book(agentId: string): Map<string, Page> {

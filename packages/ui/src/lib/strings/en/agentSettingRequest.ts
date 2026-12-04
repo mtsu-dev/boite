@@ -39,8 +39,12 @@ export const strings = {
       eventWakes: 'Wake automatically for project and desk events',
       addProjects: 'Add projects',
       autoMemory: 'Update memory after each task',
+      nightlyTidy: 'Tidy memory at night',
       subagents: 'Subagents',
       dailyBudget: 'Daily budget for its own wakes',
+      notify: 'Notify me',
+      watch: 'Watch pace',
+      morningBrief: 'Morning brief',
     },
   }
 } as const;

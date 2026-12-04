@@ -109,15 +109,16 @@ test('a routine run is a routine turn on the agent\'s thread, and a quiet answer
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId })).status).toBe('idle'));
   const routine = await client.call('agents.routine.save', { value: { agentId: agent.id, name: 'Night check', prompt: 'Check the builds.\n\n[quiet] builds green', schedule: { kind: 'daily', time: '20:00', timezone: 'UTC' }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
   const { turnId } = await client.call('agents.routine.run', { routineId: routine.id, requestId: 'run-night-check-1' });
-  await vi.waitFor(async () => expect((await client.call('agents.snapshot', {})).routines[0]!.lastOutcome).toBe('quiet'));
+  await vi.waitFor(async () => expect((await client.call('agents.snapshot', {})).routines.find(r => r.id === routine.id)!.lastOutcome).toBe('quiet'));
   const thread = await client.call('threads.get', { threadId });
   const turn = thread.turns.find(t => t.id === turnId)!;
   expect(turn.execution?.operation).toBe('routine');
   expect(promptOf(thread.messages, turnId)).toMatchObject({ displayText: 'Routine · Night check' });
   expect(thread.unread).toBe(false);
-  expect((await client.call('agents.snapshot', {})).routines[0]!.lastTurnId).toBe(turnId);
+  expect((await client.call('agents.snapshot', {})).routines.find(r => r.id === routine.id)!.lastTurnId).toBe(turnId);
   await client.call('agents.routine.remove', { routineId: routine.id });
-  expect((await client.call('agents.snapshot', {})).routines).toEqual([]);
+  // Only its morning brief is left.
+  expect((await client.call('agents.snapshot', {})).routines.map(r => r.builtin)).toEqual(['morning']);
 });
 
 test('a routine whose final text block opens with [quiet] is quiet in the fake as in the core, whatever follows the marker', async ({ ready }) => {
@@ -128,8 +129,8 @@ test('a routine whose final text block opens with [quiet] is quiet in the fake a
   const routine = await client.call('agents.routine.save', { value: { agentId: agent.id, name: 'Inbox', prompt: '[quiet] inbox empty\nNothing needs attention.', schedule: { kind: 'daily', time: '20:00', timezone: 'UTC' }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
   const { turnId } = await client.call('agents.routine.run', { routineId: routine.id, requestId: 'run-inbox-1' });
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId })).turns.find(t => t.id === turnId)?.status).toBe('done'));
-  await vi.waitFor(async () => expect((await client.call('agents.snapshot', {})).routines[0]!.lastTurnId).toBe(turnId));
-  expect((await client.call('agents.snapshot', {})).routines[0]!.lastOutcome).toBe('quiet');
+  await vi.waitFor(async () => expect((await client.call('agents.snapshot', {})).routines.find(r => r.id === routine.id)!.lastTurnId).toBe(turnId));
+  expect((await client.call('agents.snapshot', {})).routines.find(r => r.id === routine.id)!.lastOutcome).toBe('quiet');
   const thread = await client.call('threads.get', { threadId });
   expect(thread.turns.find(t => t.id === turnId)?.quiet).toBe(true);
   expect(thread.unread).toBe(false);
@@ -287,10 +288,11 @@ test('the fake core holds an agent to 50 routines, an 80-character name and a 4,
   const once = await client.call('agents.routine.save', { value: { ...news, name: 'Once', schedule: { kind: 'once', at: Date.now() + 3_600_000 } } });
   await client.call('agents.routine.run', { routineId: once.id, requestId: 'spent-for-cap' });
   await vi.waitFor(async () => expect((await client.call('agents.snapshot', {})).routines.find(r => r.id === once.id)?.lastOutcome).toBe('done'));
-  for (let i = 0; i < 49; i++) await routine(`Check ${i}`);
+  // Its morning brief is one of the 50.
+  for (let i = 0; i < 48; i++) await routine(`Check ${i}`);
   await expect(routine('One more')).rejects.toThrow('the most an agent may hold is 50');
   // An edit of one it holds is no new routine.
-  const first = (await client.call('agents.snapshot', {})).routines.find(r => r.agentId === agent.id)!;
+  const first = (await client.call('agents.snapshot', {})).routines.find(r => r.agentId === agent.id && !r.builtin)!;
   await expect(client.call('agents.routine.save', { id: first.id, expectedRevision: first.revision, value: { ...first, name: 'Renamed' } })).resolves.toMatchObject({ name: 'Renamed' });
   const spent = (await client.call('agents.snapshot', {})).routines.find(r => r.id === once.id)!;
   const kept = await client.call('agents.routine.save', { id: spent.id, expectedRevision: spent.revision, value: { ...spent, name: 'Still done' } });
@@ -319,6 +321,8 @@ test('a new conversation drops the mochi\'s session once its turn ends, marks th
   const { threadId } = await client.call('agents.open', { agentId: agent.id });
   const routine = await client.call('agents.routine.save', { value: { agentId: agent.id, name: 'Daily', prompt: 'Review the notes', schedule: { kind: 'interval', everyMinutes: 60 }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId })).status).toBe('idle'));
+  const routines = (await client.call('agents.snapshot', {})).routines;
+  expect(routines.map(r => r.id)).toContain(routine.id);
   const generation = (await client.call('threads.get', { threadId })).sessionGeneration ?? 0;
   const markers = (messages: Message[]) => messages.flatMap(m => m.parts.flatMap(p => p.type === 'text' && p.newConversation ? [p.newConversation] : []));
   await expect(client.call('agents.session.new', { agentId: agent.id, note: 'x'.repeat(4001) })).rejects.toMatchObject({ message: 'note: expected 0 to 4000 characters' });
@@ -330,7 +334,7 @@ test('a new conversation drops the mochi\'s session once its turn ends, marks th
   await vi.waitFor(async () => expect(markers((await client.call('threads.get', { threadId })).messages)).toEqual([{ by: 'mochi', note: 'Next: the changelog.' }]));
   const after = await client.call('threads.get', { threadId });
   expect(after).toMatchObject({ sessionId: null, sessionGeneration: generation + 1 });
-  expect((await client.call('agents.snapshot', {})).routines).toEqual([routine]);
+  expect((await client.call('agents.snapshot', {})).routines).toEqual(routines);
 
   // The mochi may not ask again so soon; the user may, and an idle thread goes at once.
   await expect(client.call('agents.session.new', { threadId })).rejects.toMatchObject({ data: { reason: 'too-soon' } });

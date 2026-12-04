@@ -39,8 +39,12 @@ export const fr: Translation = {
       eventWakes: 'Réveils automatiques pour les événements des projets et du bureau',
       addProjects: 'Ajouter des projets',
       autoMemory: 'Mettre à jour la mémoire après chaque tâche',
+      nightlyTidy: 'Ranger la mémoire chaque nuit',
       subagents: 'Sous-agents',
       dailyBudget: 'Budget quotidien de ses réveils',
+      notify: 'Me prévenir',
+      watch: 'Rythme de veille',
+      morningBrief: 'Point du matin',
     },
   }
 };
