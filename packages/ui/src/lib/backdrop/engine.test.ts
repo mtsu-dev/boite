@@ -166,3 +166,52 @@ test('a backdrop mounted while already at rest draws one still frame to become r
 
   running!.stop();
 });
+
+test('a backdrop whose WebGL context restores or resizes while hidden redraws once when returning visible at rest', async () => {
+  const { gl, drawArrays } = fakeGl();
+  const { canvas } = makeCanvas(gl);
+  let hidden = false;
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  const pending = new Map<number, FrameRequestCallback>();
+  let nextId = 1;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    const id = nextId++;
+    pending.set(id, cb);
+    return id;
+  });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => { pending.delete(id); });
+
+  const running = startBackdrop(canvas, 'tunnel', {});
+  expect(running).not.toBeNull();
+  const [firstId, firstCb] = [...pending.entries()][0]!;
+  pending.delete(firstId);
+  firstCb(16);
+  expect(drawArrays).toHaveBeenCalledTimes(1);
+
+  // Hide and enter rest; a context restore while hidden must wait until visible, then draw once.
+  hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  document.documentElement.setAttribute('data-at-rest', '');
+  await Promise.resolve();
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  canvas.dispatchEvent(new Event('webglcontextrestored'));
+  expect(drawArrays).toHaveBeenCalledTimes(1);
+  expect(pending.size).toBe(0);
+
+  hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(drawArrays).toHaveBeenCalledTimes(2);
+  expect(pending.size).toBe(0);
+
+  // A settle/resize while hidden marks the framebuffer dirty again and redraws once on return.
+  hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  running!.settle();
+  expect(drawArrays).toHaveBeenCalledTimes(2);
+  hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(drawArrays).toHaveBeenCalledTimes(3);
+  expect(pending.size).toBe(0);
+
+  running!.stop();
+});

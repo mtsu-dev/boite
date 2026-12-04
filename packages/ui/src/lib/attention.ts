@@ -158,7 +158,7 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
         if (sub.current) sub.active(usedAt);
       }
     }, () => {
-      if (stopped) return;
+      if (stopped || req !== askGen) return;
       // An older shell without the command: the page's own signals stand.
       source = null;
       native = null;
@@ -211,6 +211,7 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
   ask();
 
   const destroy = () => {
+    if (stopped) return;
     stopped = true;
     clearTimeout(settle);
     stopPoll();
@@ -231,7 +232,10 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
     add(sub) {
       subscribers.add(sub);
       checkOne(sub);
+      let removed = false;
       return () => {
+        if (removed) return;
+        removed = true;
         clearTimeout(sub.timer);
         sub.timer = undefined;
         subscribers.delete(sub);
@@ -267,11 +271,11 @@ export function watchAttention(
     const existing = sourceHubs.get(presence);
     if (existing) hub = existing;
     else {
-      hub = createHub(presence, () => { sourceHubs.delete(presence); });
+      hub = createHub(presence, () => { if (sourceHubs.get(presence) === hub) sourceHubs.delete(presence); });
       sourceHubs.set(presence, hub);
     }
   } else {
-    hub = pageHub ?? (pageHub = createHub(null, () => { pageHub = null; }));
+    hub = pageHub ?? (pageHub = createHub(null, () => { if (pageHub === hub) pageHub = null; }));
   }
   return hub.add({ idleMs, report, active, current: null, timer: undefined });
 }

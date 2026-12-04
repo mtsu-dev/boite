@@ -256,7 +256,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
   let heart: WebGLUniformLocation | null = null;
   let cell: WebGLUniformLocation | null = null;
   let data: WebGLUniformLocation | null = null;
-  let width = 0, height = 0, density = 1, family = '', lettered = 0, raf = 0, last = 0, stopped = false, announced = false;
+  let width = 0, height = 0, density = 1, family = '', lettered = 0, raf = 0, last = 0, stopped = false, announced = false, dirty = true;
   let boxLeft = 0, boxTop = 0, boxWidth = 0, boxHeight = 0;
   /** Whether the canvas is on screen: false under a cover the app names (a phone's list, its settings). */
   let seen = !options.covered;
@@ -355,11 +355,13 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     for (let i = 0; i < GLYPHS.length; i++) pen.fillText(GLYPHS[i]!, (i + 0.5) * cellWidth(), cellHeight() * 0.52);
     context.bindTexture(context.TEXTURE_2D, atlas);
     context.texImage2D(context.TEXTURE_2D, 0, context.RGBA, context.RGBA, context.UNSIGNED_BYTE, sheet);
+    dirty = true;
     if (staticVisible()) draw();
   }
 
   /** Reads the theme again: its text colour, its accent, its code face. */
   function restyle(): void {
+    dirty = true;
     const style = getComputedStyle(canvas);
     if (probeContext) {
       const text = colorOf(probeContext, style, '--color-foreground') ?? [255, 255, 255];
@@ -388,6 +390,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     density = sharp();
     canvas.width = Math.max(8, Math.round(width * density));
     canvas.height = Math.max(8, Math.round(height * density));
+    dirty = true;
     frame.width = width;
     frame.height = height;
     frame.focal = batch.focal = scene.focal(width, height);
@@ -402,6 +405,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
    * the radii are the box's half sizes and a margin, over that 0.55.
    */
   function settle(): void {
+    dirty = true;
     syncBox();
     const box = options.calm?.() ?? null;
     if (box && box.width > 0 && box.height > 0) {
@@ -446,6 +450,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     context.uniform4fv(data, frame.data);
     context.clear(context.COLOR_BUFFER_BIT);
     send(batch);
+    dirty = false;
     stats.frames++;
     stats.heart = [core.x, core.y];
     stats.milliseconds = performance.now() - began;
@@ -470,8 +475,8 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
 
   /**
    * Runs the loop, or draws one still frame for a device that asked for reduced
-   * motion or when the window starts at rest. Nothing runs while hidden, at
-   * rest or under a cover: the scene resumes where it was when active again.
+   * motion or when the window is at rest with a stale framebuffer. Nothing runs
+   * while hidden, at rest or under a cover: the scene resumes where it was when active again.
    */
   function pace(): void {
     cancelAnimationFrame(raf);
@@ -480,7 +485,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     if (stopped || !seen || document.hidden || context.isContextLost()) return;
     if (still.matches) { draw(); return; }
     if (atRest()) {
-      if (!announced) draw();
+      if (dirty) draw();
       return;
     }
     raf = requestAnimationFrame(tick);
@@ -495,11 +500,11 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
   };
   const rest = () => { wantX = 0; wantY = 0; };
   const repaint = () => { restyle(); if (staticVisible()) draw(); };
-  const lost = (event: Event) => { event.preventDefault(); cancelAnimationFrame(raf); raf = 0; program = buffer = vertexArray = atlas = null; };
+  const lost = (event: Event) => { event.preventDefault(); dirty = true; cancelAnimationFrame(raf); raf = 0; program = buffer = vertexArray = atlas = null; };
   const restored = () => {
     if (build()) {
+      dirty = true;
       restyle();
-      if (atRest() && !still.matches && !document.hidden) draw();
       pace();
     } else release();
   };

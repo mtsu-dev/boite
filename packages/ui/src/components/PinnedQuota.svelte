@@ -88,17 +88,28 @@
     if (!client || !connected) return;
     const off = client.on('quotas.updated', value => current.accept(value));
     untrack(() => refresh());
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const start = () => {
-      if (timer !== null || document.visibilityState !== 'visible') return;
-      timer = setInterval(() => {
-        if (document.visibilityState === 'visible' && store.visible) untrack(() => refresh());
-      }, 60_000);
+    const POLL_MS = 60_000;
+    let nextAt = Date.now() + POLL_MS;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stop = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+    const arm = () => {
+      stop();
+      if (document.visibilityState !== 'visible') return;
+      if (nextAt <= Date.now()) {
+        nextAt = Date.now() + POLL_MS;
+        if (store.visible) untrack(() => refresh());
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        if (document.visibilityState !== 'visible') return;
+        nextAt = Date.now() + POLL_MS;
+        if (store.visible) untrack(() => refresh());
+        arm();
+      }, Math.max(0, nextAt - Date.now()));
     };
-    const stop = () => { if (timer !== null) { clearInterval(timer); timer = null; } };
-    const onVisibility = () => { if (document.visibilityState === 'visible') start(); else stop(); };
+    const onVisibility = () => { if (document.visibilityState === 'visible') arm(); else stop(); };
     document.addEventListener('visibilitychange', onVisibility);
-    start();
+    arm();
     return () => { off(); stop(); document.removeEventListener('visibilitychange', onVisibility); };
   });
 </script>
