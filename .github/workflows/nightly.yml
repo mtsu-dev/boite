@@ -33,7 +33,9 @@ jobs:
   # nightly requires it instead of running it again. A main run cancelled while
   # pending hands the verdict to the push that replaced it, so every job below
   # builds and publishes the commit this one answers with, not github.sha.
-  ci:
+  # One job, not two: each hosted job waits for its own runner, 1 min 30 s for
+  # the version alone on a busy afternoon (run 47316804399).
+  prepare:
     name: CI passed
     # Enabled by default; false is the emergency stop for both entry points.
     # Only main publishes; a dry run may build any branch.
@@ -46,6 +48,11 @@ jobs:
       actions: write
     outputs:
       sha: ${{ steps.ci.outputs.sha }}
+      changed: ${{ steps.revision.outputs.changed }}
+      reserved: ${{ steps.revision.outputs.reserved }}
+      tag: ${{ steps.revision.outputs.tag }}
+      version: ${{ steps.revision.outputs.version }}
+      platforms: ${{ steps.revision.outputs.platforms }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -60,42 +67,32 @@ jobs:
           COMMIT_CI_DRY_RUN: ${{ inputs.dry-run && '1' || '' }}
           COMMIT_CI_FOLLOW: '1'
         run: bun scripts/ci/commit-ci.ts
-
-  revision:
-    name: Version
-    needs: ci
-    runs-on: ubuntu-24.04
-    outputs:
-      changed: ${{ steps.revision.outputs.changed }}
-      reserved: ${{ steps.revision.outputs.reserved }}
-      tag: ${{ steps.revision.outputs.tag }}
-      version: ${{ steps.revision.outputs.version }}
-      platforms: ${{ steps.revision.outputs.platforms }}
-    steps:
+      # The planner of the commit that passed, which may be older than github.sha.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ needs.ci.outputs.sha }}
+          ref: ${{ steps.ci.outputs.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - id: revision
+      - name: Version
+        id: revision
         env:
           GH_TOKEN: ${{ github.token }}
           NIGHTLY_DRY_RUN: ${{ inputs.dry-run && '1' || '' }}
-          NIGHTLY_SHA: ${{ needs.ci.outputs.sha }}
+          NIGHTLY_SHA: ${{ steps.ci.outputs.sha }}
         run: |
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > released.json
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" > tags.json
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" > "$RUNNER_TEMP/tags.json"
           # An older commit's planner reads only GITHUB_SHA: hand it the commit whose CI passed.
-          GITHUB_SHA="$NIGHTLY_SHA" bun scripts/ci/nightly.ts released.json tags.json
+          GITHUB_SHA="$NIGHTLY_SHA" bun scripts/ci/nightly.ts "$RUNNER_TEMP/released.json" "$RUNNER_TEMP/tags.json"
 
   # Built once per platform and tested as installed; the Rust tests already
   # passed in the commit's CI.
   desktop:
     name: Desktop
-    needs: [ci, revision]
-    if: needs.revision.outputs.changed == 'true'
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
     uses: ./.github/workflows/desktop.yml
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ !inputs.dry-run && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
@@ -106,105 +103,102 @@ jobs:
       APPLE_API_KEY_ID: ${{ !inputs.dry-run && secrets.APPLE_API_KEY_ID || '' }}
       APPLE_API_PRIVATE_KEY: ${{ !inputs.dry-run && secrets.APPLE_API_PRIVATE_KEY || '' }}
     with:
-      ref: ${{ needs.ci.outputs.sha }}
-      platforms: ${{ needs.revision.outputs.platforms }}
+      ref: ${{ needs.prepare.outputs.sha }}
+      platforms: ${{ needs.prepare.outputs.platforms }}
       channel: nightly
-      version: ${{ needs.revision.outputs.version }}
+      version: ${{ needs.prepare.outputs.version }}
       sign-updates: ${{ !inputs.dry-run }}
       rust-tests: false
       native-e2e: true
     permissions:
       contents: read
 
-  # The tag is taken once the checks pass: the release tags ruleset keeps a tag
-  # from being deleted, so one taken before them outlived every failed build.
-  reserve:
-    name: Reserve tag
-    needs: [revision, ci, desktop, image, android-server, mobile]
-    if: ${{ !inputs.dry-run }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Reserve version for this commit
-        # A step, not the job, is skipped: a skipped job would skip every job after it.
-        if: needs.revision.outputs.reserved != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.revision.outputs.tag }}
-          NIGHTLY_SHA: ${{ needs.ci.outputs.sha }}
-        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$NIGHTLY_SHA"
-
   # Boite Server, signed with the key of the native app, or the previous release's APK taken
   # back when apps/android-server outside termux/ and the key are unchanged
   # (docs/internals/android-server.md). Its version is its own too.
   android-server:
     name: Android server
-    needs: [ci, revision]
-    if: needs.revision.outputs.changed == 'true'
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
     uses: ./.github/workflows/android-server.yml
     secrets:
       ANDROID_KEYSTORE: ${{ !inputs.dry-run && secrets.ANDROID_KEYSTORE || '' }}
       ANDROID_KEYSTORE_PASSWORD: ${{ !inputs.dry-run && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
     with:
-      ref: ${{ needs.ci.outputs.sha }}
+      ref: ${{ needs.prepare.outputs.sha }}
       release: ${{ !inputs.dry-run }}
 
   # The native Android app: a new APK each night, since the UI is inside it.
   # Its own updater offers it (docs/internals/android-native.md#updates).
   mobile:
     name: Android app
-    needs: [ci, revision]
-    if: needs.revision.outputs.changed == 'true'
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
     uses: ./.github/workflows/mobile.yml
     secrets:
       ANDROID_KEYSTORE: ${{ !inputs.dry-run && secrets.ANDROID_KEYSTORE || '' }}
       ANDROID_KEYSTORE_PASSWORD: ${{ !inputs.dry-run && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
     with:
-      ref: ${{ needs.ci.outputs.sha }}
+      ref: ${{ needs.prepare.outputs.sha }}
       release: ${{ !inputs.dry-run }}
-      version: ${{ needs.revision.outputs.version }}
+      version: ${{ needs.prepare.outputs.version }}
 
   image:
     name: Server image
-    needs: [ci, revision]
-    if: needs.revision.outputs.changed == 'true'
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
     uses: ./.github/workflows/server.yml
     permissions:
       contents: read
       packages: write
     with:
-      ref: ${{ needs.ci.outputs.sha }}
+      ref: ${{ needs.prepare.outputs.sha }}
       publish: ${{ !inputs.dry-run }}
       defer-manifest: true
       channel: dev
-      version: ${{ needs.revision.outputs.version }}
+      version: ${{ needs.prepare.outputs.version }}
 
-  publish-image:
-    name: Publish image
-    needs: [ci, revision, reserve, image]
-    uses: ./.github/workflows/server-manifest.yml
-    permissions:
-      contents: read
-      packages: write
-    with:
-      # The SHA tag is a compatibility alias shared with stable publication;
-      # channel/version changes can replace it. Pin the version tag or digest.
-      tags: |
-        nightly
-        ${{ needs.revision.outputs.tag }}
-        sha-${{ needs.ci.outputs.sha }}
-
-  release:
+  # Reservation, the image tags, the prerelease and the desktop feed, in that
+  # order, in one job: as four jobs each waited for a runner, 6 to 13 minutes
+  # in all for about a minute of work (runs 47330066401, 47336868246).
+  # The tag is taken once the checks pass: the release tags ruleset keeps a tag
+  # from being deleted, so one taken before them outlived every failed build.
+  publish:
     name: Publish release
-    needs: [revision, ci, desktop, publish-image, android-server, mobile]
+    needs: [prepare, desktop, image, android-server, mobile]
+    if: ${{ !inputs.dry-run }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
+      packages: write
     steps:
+      - name: Reserve version for this commit
+        # A reserved tag from an earlier failed publication is kept.
+        if: needs.prepare.outputs.reserved != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          NIGHTLY_SHA: ${{ needs.prepare.outputs.sha }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$NIGHTLY_SHA"
+      # The manifest action and the feed script of github.sha, which may be
+      # newer than the commit published and the only one sure to have them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ needs.ci.outputs.sha }}
+          persist-credentials: false
+      - run: cp scripts/ci/desktop-feed.ts "$RUNNER_TEMP/desktop-feed.ts"
+      # The SHA tag is a compatibility alias shared with stable publication;
+      # channel/version changes can replace it. Pin the version tag or digest.
+      - uses: ./.github/actions/server-manifest
+        with:
+          token: ${{ github.token }}
+          tags: |
+            nightly
+            ${{ needs.prepare.outputs.tag }}
+            sha-${{ needs.prepare.outputs.sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -232,9 +226,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.revision.outputs.tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_ANNOUNCEMENT: ${{ inputs.announcement }}
-          NIGHTLY_SHA: ${{ needs.ci.outputs.sha }}
+          NIGHTLY_SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > released.json
           bun scripts/ci/changelog.ts released.json artifacts/release-notes.md artifacts android-server mobile
@@ -263,22 +257,8 @@ jobs:
           else
             gh release create "$RELEASE_TAG" "${installers[@]}" "${apks[@]}" ./*.sig latest.json SHA256SUMS.txt --target "$NIGHTLY_SHA" --title "boite (de nuit) $RELEASE_TAG" --prerelease --latest=false --notes-file release-notes.md
           fi
-
-  desktop-feed:
-    name: Publish nightly desktop feed
-    needs: [revision, release]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - env:
+      - name: Publish nightly desktop feed
+        env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.revision.outputs.tag }}
-        run: bun scripts/ci/desktop-feed.ts nightly "$RELEASE_TAG"
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: bun "$RUNNER_TEMP/desktop-feed.ts" nightly "$RELEASE_TAG"
