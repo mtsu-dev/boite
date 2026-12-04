@@ -229,12 +229,13 @@ test('cached resume keeps active turns without messages and matches the 12 MiB t
   const bpVerify = await client.call('threads.get', { threadId: bigPrefix.threadId, after: bpStep2.messagesSync!.from, sync: bpStep2.messagesSync });
   expect(bpVerify.messagesUnchanged).toBeUndefined();
 
-  // `fullText` changes the projection under `compactToolParts` and must not collide in the resume cache.
+  // `fullText` belongs only to `messages.list`; `threads.get` ignores it identically on uncached and cached paths.
   const ft = await echoThread(harness, client, 'FullText');
   journal.putTurn({ id: 'ft-1', threadId: ft.threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 2, usage: null, error: null });
   journal.putMessage({ id: 'ft-m1', threadId: ft.threadId, turnId: 'ft-1', role: 'assistant', state: 'complete', createdAt: 2, parts: [{ type: 'text', text: 'z'.repeat(2 * 1024 * 1024) }] });
   const ftTrunc = await client.call('threads.get', { threadId: ft.threadId, compactToolParts: true, sync: true });
-  const ftFull = await client.call('threads.get', { threadId: ft.threadId, compactToolParts: true, fullText: true, after: ftTrunc.messagesSync!.from, sync: ftTrunc.messagesSync } as never);
-  expect(ftFull.messagesUnchanged).toBeUndefined();
-  expect(ftFull.messages[0]?.parts[0]).toEqual({ type: 'text', text: 'z'.repeat(2 * 1024 * 1024) });
+  const ftUncached = await client.call('threads.get', { threadId: ft.threadId, compactToolParts: true, fullText: true } as never);
+  expect(ftUncached.messages[0]?.parts[0]).toEqual(ftTrunc.messages[0]?.parts[0]);
+  const ftResume = await client.call('threads.get', { threadId: ft.threadId, compactToolParts: true, fullText: true, after: ftTrunc.messagesSync!.from, sync: ftTrunc.messagesSync } as never);
+  expect(ftResume.messagesUnchanged).toBe(true);
 });

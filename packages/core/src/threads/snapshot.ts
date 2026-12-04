@@ -10,10 +10,10 @@ import { pageTransport } from './transport';
 import { contactHistoryHold } from '../contacts/letter-scopes';
 
 type PageTransport = ReturnType<typeof pageTransport>;
-type Options = Pick<RpcParams<'threads.get'>, 'limit' | 'maxBytes' | 'compactTools' | 'compactFiles' | 'compactImages' | 'compactToolParts' | 'omitThinking' | 'omitTools' | 'around' | 'sync' | 'open'> & { fullText?: boolean };
+type Options = Pick<RpcParams<'threads.get'>, 'limit' | 'maxBytes' | 'compactTools' | 'compactFiles' | 'compactImages' | 'compactToolParts' | 'omitThinking' | 'omitTools' | 'around' | 'sync' | 'open'>;
 
 const optionsKey = (options: Options) =>
-  `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${!!options.fullText}:${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}`;
+  `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}`;
 
 // A deferred part hashes its stored digest, so a hidden change still invalidates a proof.
 // Only message parts carry preview digests, so rewrite only affected parts and keep JSON.stringify on its fast path.
@@ -122,7 +122,11 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   const from = after === undefined ? null : core.journal.messageRowid(thread.id, after);
   // Budgets apply to what the client receives, so compacted parts never block
   // a page. The proof covers the stored rows, deferred content included.
-  const transport = pageTransport(options, options.compactImages ? core.media.lookup(thread.id) : undefined);
+  const transport = pageTransport({
+    compactTools: options.compactTools, compactFiles: options.compactFiles,
+    compactImages: options.compactImages, compactToolParts: options.compactToolParts,
+    omitThinking: options.omitThinking, omitTools: options.omitTools,
+  }, options.compactImages ? core.media.lookup(thread.id) : undefined);
   const prefix = known?.prefix;
   const precedingPage = from === null || !prefix ? undefined : prefix.count === 0 ? { messages: [], sent: [] } :
     core.journal.listMessagePage(thread.id, { ...transport, beforeRowid: from, limit: prefix.count });

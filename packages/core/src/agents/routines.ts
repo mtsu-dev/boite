@@ -327,7 +327,8 @@ export class AgentRoutines {
   #sweepAt=0;
   nextTickAt(now=Date.now()):number|null {
     if(this.#checking.size>0||this.#found.size>0||!this.#next||this.#next.writes!==this.#r.writes)return now+500;
-    return this.#next.at===null?this.#sweepAt:Math.min(this.#sweepAt,this.#next.at);
+    // Cap long sleeps only when a routine is scheduled so NTP jumps or sleep/resume still fire due routines promptly.
+    return this.#next.at===null?this.#sweepAt:Math.min(this.#sweepAt,this.#next.at,now+15_000);
   }
   tick(now=Date.now()):void {
     if(this.#core.stopping)return;
