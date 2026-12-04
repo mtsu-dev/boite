@@ -1,5 +1,6 @@
-import { agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, placeMemoryNote, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
+import { agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './fake-client/builtin-bots';
+import { FakeNotebooks, notedMemory } from './fake-client/notebooks';
 import type {
   AgentAccountGrant, AgentBuiltin, AgentSchedule, AgentBrain, AgentBrainRoot, AgentEntrustment, AgentProfile, AgentQueuedMove, AgentRecord, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentSession, AgentStatus, AgentWatch, AgentsRpcMethods, AgentsSnapshot, RpcParams, RpcResult, Thread, Turn
 } from '@boite/contracts';
@@ -119,6 +120,7 @@ export class FakeAgents {
   private watches: AgentWatch[] = [];
   private configs = new Map<string, AgentRuntimeConfig>();
   private brains = new Map<string, AgentBrain>();
+  private notebooks = new FakeNotebooks(agentId => `${this.getBrain(agentId).path}/notebooks`, message => this.refuse(message), threadId => this.ownerOf(threadId));
   private grants: AgentAccountGrant[] = [];
   private entrusted: AgentEntrustment[] = [];
   private limits: AgentsSnapshot['limits'] = { paused: false };
@@ -402,6 +404,7 @@ export class FakeAgents {
     'agents.brain.save': p => this.saveBrain(p),
     'agents.brain.root': p => this.moveBrains(p),
     'agents.memory.note': p => this.note(p),
+    ...this.notebooks.handlers,
     'agents.routine.save': p => this.saveRoutine(p),
     'agents.routine.remove': p => this.removeRoutine(p),
     'agents.routine.run': p => this.runRoutine(p),
@@ -728,21 +731,13 @@ export class FakeAgents {
     this.brains.set(p.agentId, saved);
     return structuredClone(saved);
   }
-  /** `boite mochi remember`: a dated line at the end of MEMORY.md, or under a heading or in place of one line (`placeMemoryNote`). */
+  /** `boite mochi remember`: a dated line in MEMORY.md (`notedMemory`). */
   private note(p: RpcParams<'agents.memory.note'>): RpcResult<'agents.memory.note'> {
     const agentId = p.agentId ?? (p.threadId ? this.ownerOf(p.threadId) : null);
     if (!agentId) this.refuse('agentId: expected an agent, or the thread of one');
     if (!p.text.trim()) this.refuse('text: expected nonempty text');
     const brain = this.getBrain(agentId);
-    const line = `- ${new Date().toISOString().slice(0, 10)}: ${p.text.trim()}`;
-    let memory = brain.memory ? `${brain.memory.trimEnd()}\n${line}` : line;
-    if (p.replace !== undefined || p.section !== undefined) {
-      const placed = placeMemoryNote(brain.memory, line, { ...(p.replace === undefined ? {} : { replace: p.replace }), ...(p.section === undefined ? {} : { section: p.section }) });
-      if ('refused' in placed) this.refuse(`${placed.field}: ${placed.refused}`);
-      memory = placed.memory;
-    }
-    const saved = { ...brain, memory, revision: String(Number(brain.revision) + 1) };
-    if (saved.memory.length > AGENT_MEMORY_MAX) this.refuse(`text: MEMORY.md holds ${brain.memory.length} of ${AGENT_MEMORY_MAX} characters; rewrite it shorter before adding to it`);
+    const saved = { ...brain, memory: notedMemory(brain.memory, p, message => this.refuse(message)), revision: String(Number(brain.revision) + 1) };
     this.brains.set(agentId, saved);
     this.bump();
     return structuredClone(saved);

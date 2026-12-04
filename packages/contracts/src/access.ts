@@ -53,6 +53,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'agents.open',
   'agents.runtime.get', 'agents.brain.get', // Read the same identity settings and memory shown on its host.
   'agents.checkpoints', // The brain's checkpoints of routines run apart, read as agents.brain.get reads its memory.
+  'agents.notebooks.list', 'agents.notebook.get', // The rest of that memory: its notebooks, read as MEMORY.md is.
   // A bot's imported picture, drawn on its rows: bounded image bytes the owner stored, named by their hash; no path.
   'agents.picture.get',
   'agents.event', // A paired script wakes a bot with an outside event, quoted as data; pair one device per service to revoke it alone.
@@ -351,6 +352,10 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agents.brain.get', 'its own AGENTS.md and MEMORY.md, which its context block already carries'],
   ['agents.checkpoints', 'the checkpoints its own routines run apart wrote in its brain, which its shell reads anyway'],
   ['agents.memory.note', 'a dated line in its own MEMORY.md, at the end, under a heading or in place of one line, refused past the size every turn reads'],
+  ['agents.notebooks.list', 'the names, subjects and sizes of its own notebooks, files of its own brain'],
+  ['agents.notebook.get', 'one of its own notebooks, a file of its own brain it could open anyway'],
+  ['agents.notebook.note', 'a dated line in one of its own notebooks, created at need, under the same caps as MEMORY.md plus a count of notebooks'],
+  ['agents.memory.recall', 'bounded excerpts of what it already reads: its own notebooks and older notes, its own thread before its current session, and the final answers of the threads on its own desk'],
   ['agents.session.new', 'a fresh provider session for its own thread, applied when its turn ends; memory, routines, desk and history stay, a mochi at most once in 30 minutes'],
   ['agents.routine.save', 'its own routines, the clock its wakes run on; the owner pauses it or caps its daily spend'],
   ['agents.routine.remove', 'removing one of its own routines'],

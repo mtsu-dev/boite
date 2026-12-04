@@ -1,6 +1,7 @@
 import type { DelegationConfig, DelegationProfile, PermissionMode, RequestId } from './index';
 import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettingRequestParams, AgentSettingsReading, AgentSettingsReadParams } from './agent-setting-requests';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
+import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
 
 /**
  * A persistent agent is a thread with an identity. Its conversation is its own
@@ -544,6 +545,27 @@ export interface AgentsRpcMethods {
    * (`placeMemoryNote`).
    */
   'agents.memory.note': { params: { threadId?: string; agentId?: string; text: string; replace?: string; section?: string }; result: AgentBrain };
+  /**
+   * The notebooks of the agent's brain (`notebooks/<name>.md`), one domain
+   * each, which no turn reads by itself. From its own thread or the owner.
+   */
+  'agents.notebooks.list': { params: { threadId?: string; agentId?: string }; result: { folder: string; notebooks: AgentNotebook[] } };
+  /** One notebook whole, refused when the brain has none of that name. */
+  'agents.notebook.get': { params: { threadId?: string; agentId?: string; name: string }; result: AgentNotebookText };
+  /**
+   * `boite mochi remember --domain <name>`: a dated line in that notebook,
+   * created at need, placed as `agents.memory.note` places one in MEMORY.md.
+   * `about` (what it covers) becomes its first heading.
+   */
+  'agents.notebook.note': { params: { threadId?: string; agentId?: string; name: string; text: string; replace?: string; section?: string; about?: string }; result: AgentNotebookText & { created: boolean } };
+  /**
+   * `boite mochi recall <words>`: excerpts of the agent's notebooks, its older
+   * notes, its earlier conversations (before its last compaction or new
+   * conversation) and the final answers of the threads on its desk, best
+   * first, at most `limit` of them (`AGENT_RECALL_DEFAULT` when absent, 1 to
+   * `AGENT_RECALL_MAX`), `more` counting the rest. Reads only.
+   */
+  'agents.memory.recall': { params: { threadId?: string; agentId?: string; query: string; limit?: number }; result: { query: string; hits: AgentRecallHit[]; more: number } };
   /**
    * Starts a new conversation on the mochi's thread: its next turn opens a
    * fresh provider session that carries none of the earlier messages, while
