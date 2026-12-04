@@ -171,7 +171,7 @@ test('a projects folder that cannot be read is one warning of the pass, and the 
 
 /** A core of its own on `dataDir`, as `main` runs one, for a test that stops and starts it again. */
 function coreOn(dataDir: string): Core {
-  const core = new Core({ dataDir, token: newToken() });
+  const core = new Core({ dataDir, token: newToken(), version: '2.0.0-beta.1' });
   core.settings.set({ asyncQuestions: false, shortAnswers: false });
   return core;
 }
