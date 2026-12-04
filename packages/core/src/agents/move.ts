@@ -31,12 +31,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  AGENT_BUILTINS, AGENT_DAILY_BUDGET, AGENT_PICTURE_MAX_BYTES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX,
-  type AgentBuiltin, type AgentMoveResult, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSchedule, type AgentSelection, type AgentSession,
-  type CoordinationPeer, type MoveNotice, type RpcParams, type ThreadSummary,
   AGENT_BUILTINS, AGENT_DAILY_BUDGET, AGENT_NOTIFY, AGENT_WATCH_MINUTES, AGENT_PICTURE_MAX_BYTES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX,
   type AgentBuiltin, type AgentMoveResult, type AgentNotify, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSchedule, type AgentSelection, type AgentSession,
-  type CoordinationPeer, type Message, type MoveNotice, type RpcParams, type ThreadSummary, type Turn,
+  type CoordinationPeer, type MoveNotice, type RpcParams, type ThreadSummary,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams, refused, RpcFailure } from '../errors.ts';
