@@ -22,7 +22,39 @@ const UNPACK_CHUNK_BYTES = 64 * 1024;
 const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
 const VERSION = /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/;
 
-export interface ServerOffer { version: string; publishedAt: string; url: string; signature: string }
+export interface ServerOffer {
+  version: string; publishedAt: string; url: string; signature: string;
+  /**
+   * The journal schema the build reads, from its latest.json (`journalSchema`);
+   * absent where another installer checks it, the Android controller.
+   */
+  journalSchema?: number;
+}
+
+/**
+ * The one release published before `journal_schema` whose schema is known:
+ * v0.1.0 writes 50. Nightlies before the field wrote 49 or 50, and nothing in
+ * their manifest tells which. The desktop reads the same (updater.rs).
+ */
+const BEFORE_FIELD = { version: '0.1.0', schema: 50 };
+
+/** The schema a release's latest.json says its core reads; 0 when it does not say, which no data passes. */
+export function journalSchema(manifest: { version?: unknown; journal_schema?: unknown }): number {
+  if (typeof manifest.journal_schema === 'number' && Number.isSafeInteger(manifest.journal_schema) && manifest.journal_schema >= 0) return manifest.journal_schema;
+  return manifest.version === BEFORE_FIELD.version ? BEFORE_FIELD.schema : 0;
+}
+
+/**
+ * Whether `next` is offered to `current` on `channel`, as the desktop's
+ * `offer_version`: within the build's own channel only a newer version, from
+ * the other one the newest build of the channel chosen whatever its number,
+ * Release 2.0.0 to a 2.1.0 nightly included.
+ */
+export function offerVersion(current: string, next: string, channel: 'stable' | 'nightly'): boolean {
+  const nightly = (version: string) => version.includes('-nightly.');
+  if (nightly(next) !== (channel === 'nightly')) return false;
+  return nightly(current) === (channel === 'nightly') ? Bun.semver.order(next, current) > 0 : next !== current;
+}
 
 async function json(url: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), headers: { accept: 'application/json' } });
@@ -32,19 +64,19 @@ async function json(url: string, signal: AbortSignal): Promise<unknown> {
   return JSON.parse(text);
 }
 
-/** The immutable release tag, with the same stable/nightly split as the desktop. */
-export async function findServerOffer(current: string, arch: string, signal: AbortSignal): Promise<ServerOffer | null> {
+/** The newest immutable release tag of `channel`, with the same stable/nightly split as the desktop. */
+export async function findServerOffer(current: string, channel: 'stable' | 'nightly', arch: string, signal: AbortSignal): Promise<ServerOffer | null> {
   const releases = await json(API, signal);
   if (!Array.isArray(releases)) throw new Error('Update release list must be an array');
-  const nightly = current.includes('-nightly.');
+  const nightly = channel === 'nightly';
   const candidates = releases.filter(release => release && !release.draft && typeof release.tag_name === 'string'
     && release.tag_name.startsWith('v') && VERSION.test(release.tag_name.slice(1)) && release.tag_name.includes('-nightly.') === nightly);
   candidates.sort((a, b) => Bun.semver.order(b.tag_name.slice(1), a.tag_name.slice(1)));
   const release = candidates[0];
-  if (!release || Bun.semver.order(release.tag_name.slice(1), current) <= 0) return null;
+  if (!release || !offerVersion(current, release.tag_name.slice(1), channel)) return null;
   const version: string = release.tag_name.slice(1);
   const manifest = await json(`${REPOSITORY}/releases/download/v${version}/latest.json`, signal) as {
-    version?: unknown; platforms?: Record<string, { url?: unknown; signature?: unknown }>;
+    version?: unknown; journal_schema?: unknown; platforms?: Record<string, { url?: unknown; signature?: unknown }>;
   };
   if (manifest.version !== version) throw new Error('Update manifest version does not match its release');
   const target = arch === 'x64' ? 'linux-x86_64-server' : arch === 'arm64' ? 'linux-aarch64-server' : '';
@@ -55,7 +87,7 @@ export async function findServerOffer(current: string, arch: string, signal: Abo
   if (!url || typeof payload.signature !== 'string' || payload.signature.length > 8192) {
     throw new Error(`Update payload must be the signed ${file} of this release`);
   }
-  return { version, publishedAt: release.published_at, url, signature: payload.signature };
+  return { version, publishedAt: release.published_at, url, signature: payload.signature, journalSchema: journalSchema(manifest) };
 }
 
 export function verifyPayload(bytes: Uint8Array, signature: string, publicKey = UPDATE_PUBLIC_KEY): void {

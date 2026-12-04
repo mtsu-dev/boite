@@ -105,10 +105,25 @@ export interface CoreInfo {
 /** The server on one machine, independently of the desktop application's updater. */
 export interface ServerUpdateStatus {
   mode: 'systemd' | 'android' | 'docker' | 'manual';
-  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'waiting' | 'installing' | 'error';
+  /**
+   * `blocked`: `version` is the newest build of the channel, and it reads an
+   * older journal schema than this server's data holds, so nothing installs
+   * until a build of that channel reads it (docs/internals/server.md#update-channel).
+   */
+  phase: 'idle' | 'checking' | 'current' | 'available' | 'blocked' | 'downloading' | 'waiting' | 'installing' | 'error';
   currentVersion: string;
   version: string | null;
+  /** The channel the server follows: on a managed systemd server, the one stored in its data directory. */
   channel: 'stable' | 'nightly';
+  /** True where `core.updateChannel` sets the channel: a managed systemd server. Absent from a core before it. */
+  choosesChannel?: boolean;
+  /**
+   * The server followed Nightly without the owner's consent and moved to
+   * Release at a start (`from`, the nightly build it ran then), once; it
+   * installs that Release by itself. Null when it never moved; absent from a
+   * core before the move.
+   */
+  movedToRelease?: { at: string; from: string } | null;
   publishedAt: string | null;
   checkedAt: Timestamp | null;
   received: number;
@@ -156,6 +171,15 @@ export interface CoreRpcMethods {
   /** Confirm the version shown to the owner so a stale dialog cannot install another release. */
   'core.updateInstall': { params: { version: string }; result: ServerUpdateStatus };
   'core.updateCancel': { params: Record<string, never>; result: ServerUpdateStatus };
+  /**
+   * Owner only. The channel this machine's managed server follows, stored in
+   * its data directory; it checks that channel at once and answers after the
+   * check. Nightly needs `consent: true`, given once the owner confirmed the
+   * Switch to Nightly dialog; Release asks nothing and drops the consent.
+   * Refused on a Docker, Android or hand-made server, which keep their own
+   * channel, and while an update downloads, waits or installs.
+   */
+  'core.updateChannel': { params: { channel: 'stable' | 'nightly'; consent?: boolean }; result: ServerUpdateStatus };
   /**
    * Owner only. One click's worth of updates on this machine: every agent in
    * `agents` starts its update the way `providers.update` does, and Boite's

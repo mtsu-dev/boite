@@ -10,6 +10,10 @@ import { applyServerUpdate, clearStaleUpdates, recoverServerUpdate, UNSAVED_DATA
 import { linuxServerUpdates, unitWord } from '../src/platform/linux-server-update.ts';
 import { openDataDir, restoreSnapshot, type FileLock, type RestoreMoves } from '../src/server-update/restore.ts';
 import type { ServerUpdatePlan, ServerUpdatePlatform } from '../src/server-update/types.ts';
+import type { ServerOffer } from '../src/server-update/release.ts';
+import { SCHEMA_VERSION } from '../src/journal/schema.ts';
+import { connect } from '../src/client.ts';
+import { RpcErrorCode } from '@boite/contracts';
 import { echoThread, holdAccountTurns, startTestCore, waitFor } from './harness.ts';
 import { lockDataDir } from '../src/data-lock.ts';
 import { thrown } from './settle.ts';
@@ -50,7 +54,7 @@ test('an offer is taken from the release under the old or the new owner, never a
     const fetcher = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: string | URL | Request) => String(input).startsWith('https://api.github.com/')
       ? Response.json([{ tag_name: 'v2.0.0', draft: false, published_at: '2026-10-19T00:00:00Z' }])
       : Response.json({ version: '2.0.0', platforms: { 'linux-x86_64-server': { url, signature: 'c2ln' } } }), { preconnect: fetch.preconnect }));
-    return findServerOffer('1.0.0', 'x64', new AbortController().signal).finally(() => fetcher.mockRestore());
+    return findServerOffer('1.0.0', 'stable', 'x64', new AbortController().signal).finally(() => fetcher.mockRestore());
   };
   for (const owner of ['mtsu-dev', 'beboite']) {
     const url = `https://github.com/${owner}/boite/releases/download/v2.0.0/boite-server_2.0.0_x64.zip`;
@@ -252,6 +256,179 @@ test('a worker failure stays on the card and in the log while the check offers t
     expect(err).toContain('release manifest unreachable');
     expect(prepared).toBe(1);
     expect(await thrown(client.call('core.updateInstall', { version: '2.0.0-beta.3' }))).toThrow('must match');
+  } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
+/** A managed server's installation that stages at once, with the offers of each channel the test sets. */
+function channelServer(root: string, offers: Partial<Record<'stable' | 'nightly', ServerOffer | null>>) {
+  const asked: string[] = [];
+  const state = { stops: 0, launched: 0 };
+  const platform: ServerUpdatePlatform = {
+    inspect: async () => ({ directory: join(root, 'install'), executable: join(root, 'install', 'boite-core'), service: 'test.service' }),
+    launch: async (_run, _executable, plan) => { state.launched++; writeFileSync(join(dirname(plan), 'ready'), ''); },
+    control: async () => undefined, mainPid: async () => process.pid, lock: () => () => undefined,
+  };
+  const options = { platform, pollMs: 5, firstCheckMs: 0, prepare: async () => 'a'.repeat(64),
+    findOffer: async (_current: string, channel: 'stable' | 'nightly') => { asked.push(channel); return offers[channel] ?? null; } };
+  return { asked, state, options, start: (dataDir: string, version: string) => startTestCore({ dataDir, version, agentDefaults: 'boot', onShutdown: () => { state.stops++; }, serverUpdates: options }) };
+}
+const offerOf = (version: string, journalSchema = SCHEMA_VERSION): ServerOffer => ({ version, publishedAt: '2026-12-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed', journalSchema });
+
+test('a managed nightly server without consent moves to Release once at start, keeps that channel in its data and installs the Release by itself', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'boite-server-moved-'));
+  const dataDir = join(root, 'data');
+  mkdirSync(dataDir);
+  const nightly = '2.1.0-nightly.20261201.1';
+  const server = channelServer(root, { stable: offerOf('2.0.0'), nightly: offerOf('2.1.0-nightly.20261202.1') });
+  let h = await server.start(dataDir, nightly);
+  try {
+    h.core.serverUpdates.start();
+    // No owner click: the first check finds the Release, lower than the nightly, and it installs through the idle gate.
+    await waitFor(() => h.core.serverUpdates.snapshot().phase === 'installing');
+    expect(server.asked).toEqual(['stable']);
+    expect(h.core.serverUpdates.snapshot()).toMatchObject({ mode: 'systemd', channel: 'stable', choosesChannel: true, version: '2.0.0', movedToRelease: { from: nightly } });
+    expect(JSON.parse(readFileSync(join(dataDir, 'server-update-channel.json'), 'utf8'))).toEqual({ channel: 'stable' });
+    const marker = readFileSync(join(dataDir, 'server-moved-to-release.json'), 'utf8');
+    expect(JSON.parse(marker)).toMatchObject({ from: nightly });
+    await waitFor(() => server.state.stops === 1);
+    await h.stop();
+
+    // The update rolled back, say: the nightly starts again on Release, never rewrites the marker, and installs it again.
+    server.asked.length = 0;
+    h = await server.start(dataDir, nightly);
+    h.core.serverUpdates.start();
+    await waitFor(() => h.core.serverUpdates.snapshot().phase === 'installing');
+    expect(server.asked).toEqual(['stable']);
+    expect(readFileSync(join(dataDir, 'server-moved-to-release.json'), 'utf8')).toBe(marker);
+    await waitFor(() => server.state.stops === 2);
+    await h.stop();
+
+    // The owner confirms Nightly: that server is never moved again, and nothing installs by itself.
+    h = await server.start(dataDir, nightly);
+    const client = await h.connect();
+    expect(await client.call('core.updateChannel', { channel: 'nightly', consent: true })).toMatchObject({ channel: 'nightly', phase: 'available', version: '2.1.0-nightly.20261202.1' });
+    await h.stop();
+    server.asked.length = 0;
+    h = await server.start(dataDir, nightly);
+    h.core.serverUpdates.start();
+    await waitFor(() => server.asked.length === 1 && h.core.serverUpdates.snapshot().phase === 'available');
+    await Bun.sleep(50);
+    expect(server.asked).toEqual(['nightly']);
+    expect(h.core.serverUpdates.snapshot()).toMatchObject({ channel: 'nightly', phase: 'available', movedToRelease: { from: nightly } });
+    expect(JSON.parse(readFileSync(join(dataDir, 'server-update-channel.json'), 'utf8'))).toMatchObject({ channel: 'nightly', consent: { version: nightly } });
+    expect(readFileSync(join(dataDir, 'server-moved-to-release.json'), 'utf8')).toBe(marker);
+    expect(server.state.stops).toBe(2);
+  } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the owner sets a managed server\'s channel: Nightly only with consent, Release drops it, each change checks at once, other servers refuse', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'boite-server-channel-'));
+  const dataDir = join(root, 'data');
+  mkdirSync(dataDir);
+  const server = channelServer(root, { nightly: offerOf('2.1.0-nightly.20261202.1') });
+  const h = await server.start(dataDir, '2.0.0');
+  try {
+    const client = await h.connect();
+    // The build's channel until the owner chooses, with no file written.
+    expect(await client.call('core.updateStatus', {})).toMatchObject({ channel: 'stable', choosesChannel: true, movedToRelease: null });
+    expect(existsSync(join(dataDir, 'server-update-channel.json'))).toBe(false);
+    for (const params of [{ channel: 'nightly' }, { channel: 'nightly', consent: false }] as const) {
+      expect(await client.call('core.updateChannel', params).catch(error => error)).toMatchObject({
+        rpc: { code: RpcErrorCode.InvalidParams, message: expect.stringContaining('core.updateChannel.consent: expected true'), data: { field: 'consent' } } });
+    }
+    expect(await h.core.serverUpdates.setChannel('nightly').catch(error => error)).toMatchObject({ data: { field: 'consent' } });
+    expect(server.asked).toEqual([]);
+    expect(existsSync(join(dataDir, 'server-update-channel.json'))).toBe(false);
+
+    // A paired device cannot change it.
+    const { grant } = await client.call('pairing.grant', {});
+    const device = await connect(h.url, h.core.sessions.exchange(grant, { name: 'phone', version: 'test' }).token);
+    try {
+      expect(await device.call('core.updateChannel', { channel: 'stable' }).catch(error => error)).toMatchObject({ rpc: { code: RpcErrorCode.Refused } });
+    } finally { device.close(); }
+
+    const nightly = await client.call('core.updateChannel', { channel: 'nightly', consent: true });
+    expect(nightly).toMatchObject({ channel: 'nightly', phase: 'available', version: '2.1.0-nightly.20261202.1' });
+    expect(server.asked).toEqual(['nightly']);
+    expect(JSON.parse(readFileSync(join(dataDir, 'server-update-channel.json'), 'utf8'))).toMatchObject({ channel: 'nightly', consent: { version: '2.0.0' } });
+    // Release asks nothing, drops the consent and offers nothing older than the build.
+    expect(await client.call('core.updateChannel', { channel: 'stable' })).toMatchObject({ channel: 'stable', phase: 'current', version: null });
+    expect(server.asked).toEqual(['nightly', 'stable']);
+    expect(JSON.parse(readFileSync(join(dataDir, 'server-update-channel.json'), 'utf8'))).toEqual({ channel: 'stable' });
+
+    // The owner's terminal: Nightly needs --yes, as the app needs its dialog.
+    writeFileSync(join(dataDir, 'core.json'), JSON.stringify({ port: h.server.port, host: '127.0.0.1', token: h.token }));
+    let out = ''; let err = '';
+    const cli = (args: string[]) => runCli(['server', 'channel', ...args, '--data-dir', dataDir], { cwd: root, env: {}, out: text => { out += text; }, err: text => { err += text; } });
+    expect(await cli(['nightly'])).not.toBe(0);
+    expect(err).toContain('--yes');
+    expect(server.asked).toEqual(['nightly', 'stable']);
+    out = '';
+    expect(await cli(['nightly', '--yes'])).toBe(0);
+    expect(out).toContain('channel: nightly');
+    out = '';
+    expect(await cli([])).toBe(0);
+    expect(out).toContain('channel: nightly');
+  } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
+
+  // Docker, hand-made and Android servers keep their own channel and say why.
+  for (const [options, reason] of [
+    [{ platform: { ...channelServer(root, {}).options.platform, inspect: async () => null } }, 'systemd user service'],
+    [{ androidPlatform: { inspect: async () => ({ root, executable: join(root, 'boite-core'), controller: join(root, 'controller'), channel: 'stable' as const }), check: async () => null, launch: async () => undefined } }, 'Boite Server app'],
+  ] as const) {
+    const other = await startTestCore({ version: '2.0.0', agentDefaults: 'boot', serverUpdates: options });
+    try {
+      const client = await other.connect();
+      expect(await client.call('core.updateChannel', { channel: 'stable' }).catch(error => error)).toMatchObject({ rpc: { code: RpcErrorCode.Refused, message: expect.stringContaining(reason) } });
+      expect((await client.call('core.updateStatus', {})).choosesChannel).toBe(false);
+      expect(existsSync(join(other.dataDir, 'server-update-channel.json'))).toBe(false);
+    } finally { await other.stop(); }
+  }
+});
+
+test('a server offers the newest build of its chosen channel whatever its number, and never one that reads less than its data holds', async () => {
+  const listed = [{ tag_name: 'v2.0.0', draft: false, published_at: '2026-12-01T00:00:00Z' }, { tag_name: 'v2.1.0-nightly.20261202.1', draft: false, published_at: '2026-12-02T00:00:00Z' },
+    { tag_name: 'v2.1.0-nightly.20261201.1', draft: false, published_at: '2026-12-01T00:00:00Z' }, { tag_name: 'v0.1.0', draft: false, published_at: '2026-09-01T00:00:00Z' }];
+  const schemas: Record<string, unknown> = { '2.0.0': SCHEMA_VERSION, '2.1.0-nightly.20261202.1': SCHEMA_VERSION + 1 };
+  const offered = (current: string, channel: 'stable' | 'nightly', releases = listed) => {
+    const fetcher = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('https://api.github.com/')) return Response.json(releases);
+      const version = /\/v([^/]+)\/latest\.json$/.exec(url)![1]!;
+      return Response.json({ version, ...(schemas[version] === undefined ? {} : { journal_schema: schemas[version] }), platforms: { 'linux-x86_64-server': {
+        url: `https://github.com/mtsu-dev/boite/releases/download/v${version}/boite-server_${version}_x64.zip`, signature: 'c2ln' } } });
+    }, { preconnect: fetch.preconnect }));
+    return findServerOffer(current, channel, 'x64', new AbortController().signal).finally(() => fetcher.mockRestore());
+  };
+  const nightly = '2.1.0-nightly.20261201.1';
+  expect(await offered(nightly, 'stable')).toMatchObject({ version: '2.0.0', journalSchema: SCHEMA_VERSION });
+  expect(await offered(nightly, 'nightly')).toMatchObject({ version: '2.1.0-nightly.20261202.1', journalSchema: SCHEMA_VERSION + 1 });
+  expect(await offered('2.0.0', 'stable')).toBeNull();
+  expect(await offered('2.0.0', 'nightly')).toMatchObject({ version: '2.1.0-nightly.20261202.1' });
+  expect(await offered('2.1.0-nightly.20261202.1', 'nightly')).toBeNull();
+  // A manifest that does not say reads 0, which no data passes; v0.1.0 is known to read 50.
+  delete schemas['2.0.0'];
+  expect((await offered(nightly, 'stable'))?.journalSchema).toBe(0);
+  expect((await offered('0.0.9', 'stable', listed.filter(release => release.tag_name === 'v0.1.0')))?.journalSchema).toBe(50);
+
+  // In the core: the Release that reads an older schema is shown with why, and nothing installs it.
+  const root = mkdtempSync(join(tmpdir(), 'boite-server-blocked-'));
+  const offers: Partial<Record<'stable' | 'nightly', ServerOffer | null>> = { stable: offerOf('2.0.0', SCHEMA_VERSION - 1) };
+  const server = channelServer(root, offers);
+  const h = await server.start(join(root, 'data'), nightly);
+  try {
+    h.core.serverUpdates.start();
+    await waitFor(() => h.core.serverUpdates.snapshot().phase === 'blocked');
+    expect(h.core.serverUpdates.snapshot()).toMatchObject({ channel: 'stable', version: '2.0.0', error: null, movedToRelease: { from: nightly } });
+    const client = await h.connect();
+    expect(await client.call('core.updateInstall', { version: '2.0.0' }).catch(error => error)).toMatchObject({ rpc: { code: RpcErrorCode.Refused, message: expect.stringContaining(`journal schema ${SCHEMA_VERSION - 1}`) } });
+    await h.core.logs.flush();
+    expect(await h.core.logs.select(record => record.event === 'server-update.blocked-schema', 1)).toHaveLength(1);
+    expect(server.state.launched).toBe(0);
+    // The next Release that reads it is offered.
+    offers.stable = offerOf('2.0.1');
+    await h.core.serverUpdates.status(true);
+    expect(h.core.serverUpdates.snapshot()).toMatchObject({ phase: 'available', version: '2.0.1' });
   } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
 });
 
