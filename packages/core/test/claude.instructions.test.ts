@@ -18,9 +18,10 @@ function git(cwd: string, ...args: string[]): void {
 function project(): string {
   const root = realpathSync(harness.dataDir);
   const path = join(root, 'instructed');
-  mkdirSync(join(path, '.claude', 'rules'), { recursive: true });
+  mkdirSync(join(path, '.claude', 'rules', 'a', 'b', 'c', 'd', 'e'), { recursive: true });
   writeFileSync(join(path, 'AGENTS.md'), 'project rules\n');
   writeFileSync(join(path, '.claude', 'rules', 'ui.md'), 'ui rules\n');
+  writeFileSync(join(path, '.claude', 'rules', 'a', 'b', 'c', 'd', 'e', 'deep.md'), 'deep rules\n');
   writeFileSync(join(path, '.gitignore'), 'CLAUDE.local.md\n.boite/\n');
   git(path, 'init', '-q');
   git(path, 'add', '.');
@@ -44,7 +45,7 @@ describe('claude instruction files', () => {
     await waitFor(() => calls.length === 1);
     // The untracked note exists only at the project root: Claude still reads it from there.
     expect(calls[0]!.options.settings).toMatchObject({
-      claudeMdExcludes: [join(path, 'AGENTS.md'), join(path, '.claude', 'rules', 'ui.md')],
+      claudeMdExcludes: [join(path, 'AGENTS.md'), join(path, '.claude', 'rules', 'a', 'b', 'c', 'd', 'e', 'deep.md'), join(path, '.claude', 'rules', 'ui.md')],
     });
   });
 
@@ -55,7 +56,7 @@ describe('claude instruction files', () => {
     // What BoiteOS does: the thread's git reads a common dir of its own, so the
     // CLI no longer sees `<project>/.git` and loads both copies.
     writeFileSync(join(path, '.git', 'worktrees', 'wt-sandboxed', 'commondir'), `${join(harness.dataDir, 'private-git')}\n`);
-    const expected = [join(path, 'AGENTS.md'), join(path, '.claude', 'rules', 'ui.md')];
+    const expected = [join(path, 'AGENTS.md'), join(path, '.claude', 'rules', 'a', 'b', 'c', 'd', 'e', 'deep.md'), join(path, '.claude', 'rules', 'ui.md')];
     expect(duplicateInstructions(worktree)).toEqual(expected);
     mkdirSync(join(worktree, 'src'));
     expect(duplicateInstructions(join(worktree, 'src'))).toEqual(expected);

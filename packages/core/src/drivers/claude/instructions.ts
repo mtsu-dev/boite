@@ -62,15 +62,15 @@ function mainCheckoutOf(worktree: string): string | null {
 /** Every `.md` under the main checkout's `.claude/rules`, relative to it. */
 function rulesOf(main: string): string[] {
   const found: string[] = [];
-  const walk = (dir: string, depth: number) => {
-    if (depth > 4) return;
-    for (const entry of readdirSync(join(main, dir), { withFileTypes: true })) {
+  // Links are not followed (`isDirectory` of a dirent), so the walk cannot loop.
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(join(main, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (found.length >= MAX_RULES) return;
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path, depth + 1);
+      if (entry.isDirectory()) walk(path);
       else if (entry.isFile() && entry.name.endsWith('.md')) found.push(path);
     }
   };
-  if (statSync(join(main, RULES), { throwIfNoEntry: false })?.isDirectory()) walk(RULES, 0);
+  if (statSync(join(main, RULES), { throwIfNoEntry: false })?.isDirectory()) walk(RULES);
   return found;
 }
