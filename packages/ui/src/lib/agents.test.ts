@@ -159,6 +159,22 @@ test('while an agent works, the Agents page reads one snapshot a change with the
     for (const run of changed) run();
     await vi.advanceTimersByTimeAsync(2000);
     expect(calls).toEqual([{ desk: null }]);
+    // The sidebar's open Mochis category lists every mochi's desk: the directory reads them all at once and at each
+    // change, the Agents page too, so the snapshot it hands the directory keeps them; once folded, none again.
+    calls.length = 0;
+    const stopReading = directory.readDesks();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual([{}]);
+    for (const run of changed) run();
+    await vi.advanceTimersByTimeAsync(2000);
+    await view.refresh();
+    expect(calls).toEqual([{}, {}, {}]);
+    stopReading();
+    stopReading();
+    calls.length = 0;
+    for (const run of changed) run();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls).toEqual([{ desk: null }]);
     release();
   } finally { view.close(); vi.useRealTimers(); }
 });

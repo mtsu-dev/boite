@@ -1,13 +1,16 @@
 <script lang="ts">
-  import { MessageSquare, Plus } from '@lucide/svelte';
-  import type { AgentProfile } from '@boite/contracts';
+  import { untrack } from 'svelte';
+  import { Bot as BotIcon, MessageSquare, Plus } from '@lucide/svelte';
+  import type { AgentProfile, AgentWatch } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { count } from '../lib/format';
+  import { dateTime } from '../lib/schedule';
+  import { minuteClock } from '../lib/clock.svelte';
   import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import { agentDirectory } from '../lib/agent-directory.svelte';
-  import { AgentsView, agentRows, liveActivity, resetBuiltin, waitingOn, type AgentMood, type AgentRowData } from '../lib/agents.svelte';
+  import { AgentsView, agentRows, liveActivity, resetBuiltin, waitingOn } from '../lib/agents.svelte';
   import { agentMenuItems, pickAgentAction } from '../lib/agent-menu';
   import { moveBot, moveItems } from '../lib/agent-move-flow';
   import type { AgentPane } from '../lib/store/layout.svelte';
@@ -16,28 +19,25 @@
   import { teamsParts } from '../lib/teams-entry';
   import { separator, type MenuItem } from '../lib/menu';
   import { contextMenu } from '../lib/context-menu.svelte';
-  import { longPress } from '../lib/long-press';
   import { railBotState, type RailBotState } from '../lib/app-rail';
-  import { avatarLit } from '../lib/avatar-lit';
   import { QuotaReorder } from '../lib/quota-reorder.svelte';
   import { railOrder } from '../lib/rail-order.svelte';
-  import { mochiLine, moveInGroup, restingLabel, splitMochis } from '../lib/sidebar-mochis';
-  import AgentAvatar from './agents/AgentAvatar.svelte';
-  import BuiltinBadge from './agents/BuiltinBadge.svelte';
-  import Elapsed from './Elapsed.svelte';
+  import { projectThreadView } from '../lib/project-threads.svelte';
+  import { asksCount, deskInHand, DESK_UNDER_MOCHI, mochiGroup, mochiLine, moveInGroup, orderMochis, restingLabel, type MochiEntry } from '../lib/sidebar-mochis';
+  import FoldHeader from './FoldHeader.svelte';
+  import FoldMore from './FoldMore.svelte';
   import ForYou from './ForYou.svelte';
+  import MochiCard from './MochiCard.svelte';
 
   /**
-   * The head of the desktop's sidebar, above the threads: "For you" (ForYou.svelte),
-   * then the mochis and teams of every machine. One with something in hand (a turn,
-   * a queued one, a question for you, a failure) has a row: its robot in its state
-   * ring, its name and a live line, the step and how long it has run or what it
-   * asks, in the waiting colour. The others fold into small faces, then "N at rest";
-   * hovering one names it and a click opens it. Teams lead, then the bots, pinned
-   * first then oldest, until the user drags one (lib/rail-order.svelte.ts): rows up
-   * and down, faces left and right, or the arrow keys, Home and End on a focused one.
-   * A right click or a long press gives the menu the mochi lists share
-   * (``agentMenuItems``), a team's its chat's. The "+" makes a mochi or a team.
+   * The head of the desktop's sidebar, above the project cards: "For you" (ForYou.svelte), then the Mochis category,
+   * a fold like Inactive or No threads whose open state the list's layout keeps. Its header counts the mochis and
+   * teams of every machine and, folded or open, says how many need the user. Inside, a card each (MochiCard.svelte):
+   * the ones that need the user first, then the ones at work, then the rest, each group in the order the user dragged
+   * (lib/rail-order.svelte.ts), the arrow keys, Home and End moving a focused card within its group. Under a card, the
+   * threads its mochi still handles (MochiDeskRows.svelte), which its project's card lists as well. Past four cards at
+   * rest without threads, the others fold under "N more at rest". A right click or a long press gives the menu the
+   * mochi lists share (``agentMenuItems``), a team's its chat's. The "+" makes a mochi or a team.
    */
   let { store }: { store: Store } = $props();
 
@@ -48,9 +48,12 @@
   const botsOn = $derived(experimentOn('resident-agents'));
   const teamsOn = $derived(botsOn && experimentOn('teams'));
   const watchedTeams = watchTeams(() => teamsOn ? machines : []);
+  const uid = $props.id();
+  const open = $derived(projectThreadView.foldOpen('mochis'));
+  /** The cards at rest past the fourth, shown for the session. */
+  let restingOpen = $state(false);
 
-  type Bot = { machine: Machine; row: AgentRowData };
-  type Entry = { key: string; state: RailBotState } & ({ kind: 'team'; team: TeamRow } | { kind: 'bot'; bot: Bot });
+  type Bot = Extract<MochiEntry, { kind: 'bot' }>['bot'];
 
   /** Pinned bots first, then in the order they were made: a mochi keeps its place as it talks. */
   const bots = $derived(botsOn ? machines
@@ -60,15 +63,30 @@
   const reorder = new QuotaReorder({
     order: () => railOrder.current,
     onreorder: () => async (order: string[]) => { railOrder.save(order); return true; },
-    item: '.mochi-entry', attribute: 'railId', grip: '.mochi-entry',
-    scroller: (root) => root.closest<HTMLElement>('.scroll'),
-    axis: (item) => item.classList.contains('face') ? 'x' : 'y'
+    item: '.mochi-entry', attribute: 'railId', grip: '.mochi-head',
+    scroller: (root) => root.closest<HTMLElement>('.scroll')
   });
-  const entries = $derived(reorder.sort<Entry>([
+  const entries = $derived(reorder.sort<MochiEntry>([
     ...teams.map(team => ({ key: `${team.machine.id}:team:${team.team.id}`, kind: 'team' as const, team, state: teamState(team) })),
     ...bots.map(bot => ({ key: `${bot.machine.id}:bot:${bot.row.profile.id}`, kind: 'bot' as const, bot, state: botState(bot) }))
   ], entry => entry.key));
-  const split = $derived(splitMochis(entries, entry => entry.state));
+
+  /** The threads each mochi still handles, from its machine's desks (read while the category is open). */
+  const desks = $derived(new Map(entries.map(entry => [entry.key, deskOf(entry)])));
+  function deskOf(entry: MochiEntry): AgentWatch[] {
+    if (!DESK_UNDER_MOCHI || entry.kind !== 'bot') return [];
+    return deskInHand(agentDirectory(entry.bot.machine.store).snapshot?.watches ?? [], entry.bot.row.profile.id);
+  }
+  // Every machine's snapshot carries every desk while the open category lists them, none otherwise.
+  $effect(() => {
+    if (!DESK_UNDER_MOCHI || !botsOn || !open) return;
+    const releases = untrack(() => machines.map(machine => agentDirectory(machine.store).readDesks()));
+    return () => releases.forEach(release => release());
+  });
+
+  /** A card with threads, or whose conversation is on screen, never folds away. */
+  const order = $derived(orderMochis(entries, entry => entry.state, entry => !desks.get(entry.key)?.length && !selectedOf(entry)));
+  const asks = $derived(asksCount(entries.map(entry => entry.state)));
 
   /** The bot whose conversation the Mochis page shows, on the window's machine. */
   const openBot = $derived.by(() => {
@@ -90,53 +108,41 @@
   function teamState({ machine, team, chat }: TeamRow): RailBotState {
     return railBotState({ status: team.paused ? 'paused' : 'active' }, null, chat ?? null, waitingOn(machine.store, team.threadId) !== null);
   }
-  function lineOf(entry: Entry) {
+  function lineOf(entry: MochiEntry) {
     if (entry.kind === 'team') {
       const { machine, team, chat } = entry.team;
       return mochiLine(entry.state, { asking: waitingOn(machine.store, team.threadId), since: chat?.status === 'running' ? chat.runningSince ?? null : null });
     }
     const { machine, row } = entry.bot;
     const thread = threadOf(machine, row.status?.threadId);
+    const wake = row.profile.status === 'active' ? row.status?.nextWake : null;
     return mochiLine(entry.state, {
       step: liveActivity(row.status, thread)?.text,
       asking: waitingOn(machine.store, row.status?.threadId),
       problem: row.status?.problem,
-      since: thread?.status === 'running' ? thread.runningSince ?? thread.progress?.since ?? null : null
+      since: thread?.status === 'running' ? thread.runningSince ?? thread.progress?.since ?? null : null,
+      wake: wake ? fill(strings.agents.nextWake, { name: wake.label, when: dateTime(wake.at, minuteClock.now) }) : null
     });
   }
-  function selectedOf(entry: Entry): boolean {
+  function selectedOf(entry: MochiEntry): boolean {
     return entry.kind === 'bot'
       ? entry.bot.machine.store === store && openBot === entry.bot.row.profile.id
       : entry.team.machine.store === store && openTeam === entry.team.team.id;
   }
-  function nameOf(entry: Entry): string {
+  function nameOf(entry: MochiEntry): string {
     return entry.kind === 'bot' ? entry.bot.row.profile.name : entry.team.team.name;
   }
-  const unreadOf = (entry: Entry) => entry.kind === 'bot' ? entry.bot.row.status?.unread ?? 0 : entry.team.chat?.unread ? 1 : 0;
-  function moodOf(entry: Entry, unread: boolean): AgentMood {
-    if (entry.state === 'working') return 'working';
-    if (entry.state === 'queued') return 'queued';
-    if (entry.state === 'waiting') return 'waiting';
-    if (entry.state === 'failed') return 'error';
-    if (entry.state === 'paused') return 'asleep';
-    return unread ? 'unread' : 'idle';
+  function machineOf(entry: MochiEntry): Machine {
+    return entry.kind === 'bot' ? entry.bot.machine : entry.team.machine;
   }
-  /**
-   * What an entry says of itself: its name, a row's live line or a face's pause, its replies not read yet, then its
-   * machine once there are several. Read out joined by commas; a face's name card shows them too.
-   */
-  function partsOf(entry: Entry, unread: number, line: string | null = null): string[] {
-    const machine = entry.kind === 'bot' ? entry.bot.machine : entry.team.machine;
+  const unreadOf = (entry: MochiEntry) => selectedOf(entry) ? 0 : entry.kind === 'bot' ? entry.bot.row.status?.unread ?? 0 : entry.team.chat?.unread ? 1 : 0;
+  /** What a card says of itself, read out joined by commas: its name, its line, its replies not read yet, then its machine once there are several. */
+  function partsOf(entry: MochiEntry, unread: number, line: string): string[] {
     const unreadWords = !unread ? null : entry.kind === 'team' ? strings.app.rail.unread : unread === 1 ? strings.app.rail.unreadOne : fill(strings.app.rail.unreadMany, { count: String(unread) });
-    return [nameOf(entry), line ?? (entry.state === 'paused' ? strings.app.rail.state.paused : null), unreadWords, several ? machineName(machine) : null].filter((part): part is string => !!part);
-  }
-  /** The members as pictures: the bot's own when its machine's bots are read, else the robot its id picks. */
-  function pictures({ machine, team }: TeamRow) {
-    const profiles = agentDirectory(machine.store).snapshot?.profiles ?? [];
-    return team.members.map(member => profiles.find(profile => profile.id === member.botId) ?? { id: member.botId, name: member.name, avatar: '' });
+    return [nameOf(entry), line, unreadWords, several ? machineName(machineOf(entry)) : null].filter((part): part is string => !!part);
   }
 
-  function open(entry: Entry) {
+  function openEntry(entry: MochiEntry) {
     if (entry.kind === 'bot') workspace.showAgents(entry.bot.machine.store, entry.bot.row.profile.id);
     else openTeamChat(entry.team);
   }
@@ -146,18 +152,18 @@
     showTeam(machine.store, team, edit);
   }
 
-  /** The keyboard moves an entry within the group it is drawn in, so the eye sees every move. */
-  function keys(event: KeyboardEvent, entry: Entry, group: Entry[], across: boolean) {
+  /** The keyboard moves a card within the group it is drawn in, so the eye sees every move. */
+  function keys(event: KeyboardEvent, entry: MochiEntry) {
     if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
       event.preventDefault();
       event.currentTarget?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
       return;
     }
-    const to = event.key === (across ? 'ArrowLeft' : 'ArrowUp') ? 'back' : event.key === (across ? 'ArrowRight' : 'ArrowDown') ? 'ahead'
-      : event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null;
+    const to = event.key === 'ArrowUp' ? 'back' : event.key === 'ArrowDown' ? 'ahead' : event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null;
     if (!to || reorder.saving) return;
-    const shown = entries.map(item => item.key);
-    const next = moveInGroup(shown, group.map(item => item.key), entry.key, to);
+    const drawn = [...order.shown, ...(restingOpen ? order.folded : [])];
+    const group = drawn.filter(item => mochiGroup(item.state) === mochiGroup(entry.state)).map(item => item.key);
+    const next = moveInGroup(entries.map(item => item.key), group, entry.key, to);
     if (!next) return;
     event.preventDefault();
     event.stopPropagation();
@@ -166,7 +172,7 @@
     queueMicrotask(() => target.focus());
   }
 
-  function menu(event: MouseEvent, entry: Entry) {
+  function menu(event: MouseEvent, entry: MochiEntry) {
     if (reorder.dragging !== null) { event.preventDefault(); return; }
     if (entry.kind === 'team') { teamMenu(event, entry.team); return; }
     const { machine, row } = entry.bot;
@@ -262,163 +268,61 @@
   }
 </script>
 
-{#snippet picture(entry: Entry, size: number, selected: boolean, unread: boolean, ring: boolean)}
-  {#if entry.kind === 'bot'}
-    {@const profile = entry.bot.row.profile}
-    <AgentAvatar kind="profile" id={profile.id} name={profile.name} avatar={profile.avatar} {size} {ring} mood={moodOf(entry, unread)}
-      lit={entry.state === 'working' || avatarLit({ open: selected, attention: entry.state === 'waiting', failed: entry.state === 'failed', unread })} />
-  {:else}
-    <AgentAvatar kind="team" id={entry.team.team.id} name={entry.team.team.name} members={pictures(entry.team)} {size} squircle lit={avatarLit({ open: selected, unread })} />
-  {/if}
+{#snippet card(entry: MochiEntry)}
+  {@const unread = unreadOf(entry)}
+  {@const line = lineOf(entry)}
+  <MochiCard {entry} selected={selectedOf(entry)} {unread} {line} label={partsOf(entry, unread, line.text).join(', ')}
+    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : undefined} desk={desks.get(entry.key) ?? []}
+    dragging={reorder.dragging === entry.key} onopen={() => openEntry(entry)} onmenu={(event) => menu(event, entry)}
+    onkeydown={(event) => keys(event, entry)} onpointerdown={(event) => reorder.start(event, entry.key)} />
 {/snippet}
 
 <div class="sidebar-mochis" data-testid="sidebar-mochis">
   <ForYou {store} />
   {#if botsOn}
-    <section class="mochis" class:reordering={reorder.dragging !== null} aria-label={labels.heading} use:reorder.track>
-      <div class="head">
-        <h2 class="section-label">{labels.heading}</h2>
+    <section class="category" class:reordering={reorder.dragging !== null} aria-label={labels.heading} data-testid="sidebar-mochis-category">
+      <div class="category-head">
+        <FoldHeader label={labels.heading} count={entries.length} {open} controls={uid} testid="sidebar-mochis-toggle" hint={labels.hint}
+          onclick={() => projectThreadView.toggleFold('mochis')}>
+          {#snippet icon()}<span class="glyph"><BotIcon size={14} aria-hidden="true" /></span>{/snippet}
+          {#snippet badge()}{#if asks > 0}{@const asksLabel = asks === 1 ? labels.yourTurnOne : fill(labels.yourTurnMany, { count: String(asks) })}<span class="asks" data-testid="sidebar-mochis-asks" data-count={asks} title={asksLabel} aria-label={asksLabel} role="img"><span class="dot" aria-hidden="true"></span><span class="ui-label word" aria-hidden="true">{labels.yourTurn}</span><span class="ui-label number" aria-hidden="true">{count(asks)}</span></span>{/if}{/snippet}
+        </FoldHeader>
         <button type="button" class="ghost icon small add" title={labels.add} aria-label={labels.add} aria-haspopup="menu"
           aria-expanded={contextMenu.current !== null && contextMenu.anchor === addButton} bind:this={addButton}
           data-testid="sidebar-mochis-add" onclick={(event) => addMenu(event.currentTarget)}><Plus size={15} strokeWidth={1.75} /></button>
       </div>
-      {#if split.rows.length}
-        <ul class="rows">
-          {#each split.rows as entry (entry.key)}
-            {@const selected = selectedOf(entry)}
-            {@const line = lineOf(entry)}
-            {@const unread = selected ? 0 : unreadOf(entry)}
-            <li class="mochi-entry" class:dragging={reorder.dragging === entry.key} data-rail-id={entry.key}>
-              <button type="button" class="row" class:selected aria-current={selected ? 'page' : undefined} aria-haspopup="menu"
-                aria-label={partsOf(entry, unread, line?.text).join(', ')}
-                aria-keyshortcuts="ArrowUp ArrowDown Home End Shift+F10 ContextMenu" title={several ? `${nameOf(entry)} · ${machineName(entry.kind === 'bot' ? entry.bot.machine : entry.team.machine)}` : undefined}
-                data-testid="sidebar-mochi" data-kind={entry.kind} data-state={entry.state}
-                data-agent-id={entry.kind === 'bot' ? entry.bot.row.profile.id : undefined} data-team-id={entry.kind === 'team' ? entry.team.team.id : undefined}
-                data-machine-id={entry.kind === 'bot' ? entry.bot.machine.id : entry.team.machine.id}
-                data-preload-view={entry.kind === 'bot' ? 'agents' : 'team'} data-preload-thread={(entry.kind === 'bot' ? entry.bot.row.status?.threadId : entry.team.team.threadId) ?? undefined}
-                use:longPress onpointerdown={(event) => reorder.start(event, entry.key)} onkeydown={(event) => keys(event, entry, split.rows, false)}
-                onclick={() => open(entry)} oncontextmenu={(event) => menu(event, entry)}>
-                {@render picture(entry, 28, selected, unread > 0, true)}
-                <span class="who">
-                  <span class="name-line"><span class="name">{nameOf(entry)}</span>{#if entry.kind === 'bot' && entry.bot.row.profile.builtin}<BuiltinBadge />{/if}</span>
-                  {#if line}<span class="live" data-tone={line.tone} data-testid="sidebar-mochi-live"><span class="live-text">{line.text}</span>{#if line.since !== null}<span class="live-time">· <Elapsed startedAt={line.since} finishedAt={null} active /></span>{/if}</span>{/if}
-                </span>
-                {#if unread}<span class="unread" data-testid="sidebar-mochi-unread" aria-hidden="true">{entry.kind === 'team' ? '' : unread > 99 ? '99+' : count(unread)}</span>{/if}
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      {#if split.resting.length}
-        <div class="rest">
-          <ul class="faces" aria-label={restingLabel(split.resting.length)}>
-            {#each split.resting as entry (entry.key)}
-              {@const selected = selectedOf(entry)}
-              {@const unread = selected ? 0 : unreadOf(entry)}
-              {@const parts = partsOf(entry, unread)}
-              <li class="mochi-entry face" class:dragging={reorder.dragging === entry.key} data-rail-id={entry.key}>
-                <button type="button" class="face-button" class:selected aria-current={selected ? 'page' : undefined} aria-label={parts.join(', ')} title={parts.join(' · ')} aria-haspopup="menu"
-                  aria-keyshortcuts="ArrowLeft ArrowRight Home End Shift+F10 ContextMenu"
-                  data-testid="sidebar-mochi" data-kind={entry.kind} data-state={entry.state}
-                  data-agent-id={entry.kind === 'bot' ? entry.bot.row.profile.id : undefined} data-team-id={entry.kind === 'team' ? entry.team.team.id : undefined}
-                  data-machine-id={entry.kind === 'bot' ? entry.bot.machine.id : entry.team.machine.id}
-                  data-preload-view={entry.kind === 'bot' ? 'agents' : 'team'} data-preload-thread={(entry.kind === 'bot' ? entry.bot.row.status?.threadId : entry.team.team.threadId) ?? undefined}
-                  use:longPress onpointerdown={(event) => reorder.start(event, entry.key)} onkeydown={(event) => keys(event, entry, split.resting, true)}
-                  onclick={() => open(entry)} oncontextmenu={(event) => menu(event, entry)}>
-                  {@render picture(entry, 22, selected, unread > 0, false)}
-                  {#if unread}<span class="mark" aria-hidden="true" data-testid="sidebar-mochi-unread"></span>{/if}
-                </button>
-              </li>
-            {/each}
+      <div id={uid} class="disclosure-fold" class:open inert={!open}><div class="cards">
+        {#if entries.length}
+          <ul class="list" use:reorder.track>
+            {#each order.shown as entry (entry.key)}{@render card(entry)}{/each}
+            {#if restingOpen}{#each order.folded as entry (entry.key)}{@render card(entry)}{/each}{/if}
           </ul>
-          <span class="rest-count" data-testid="sidebar-mochis-resting">{restingLabel(split.resting.length)}</span>
-        </div>
-      {/if}
+          {#if order.folded.length}
+            <FoldMore count={order.folded.length} open={restingOpen} label={restingLabel(order.folded.length)} testid="sidebar-mochis-resting" ontoggle={() => { restingOpen = !restingOpen; }} />
+          {/if}
+        {/if}
+      </div></div>
     </section>
   {/if}
 </div>
 
 <style>
   /* The list snaps to its rows (RailFrame.svelte, Sidebar.svelte): the head is one too, or a list brought back to its top snaps down to the first project and hides it. */
-  .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 8px; scroll-snap-align: start; }
-  .mochis { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 4px 2px 8px; }
-  .head .section-label { margin: 0; }
-  .add { color: var(--color-subtle); }
+  .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 0; scroll-snap-align: start; }
+  /* Above the project cards, set apart from them as the working projects are (ProjectCardsSection.svelte). */
+  .category { margin-bottom: 10px; border-bottom: 1px solid var(--color-border); }
+  .category-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+  .category-head :global(.fold-header) { flex: 1; width: auto; min-width: 0; }
+  .glyph { display: inline-flex; flex: none; color: var(--color-muted-foreground); }
+  .add { flex: none; color: var(--color-subtle); }
   .add:hover, .add[aria-expanded='true'] { color: var(--color-foreground); }
-  ul { margin: 0; padding: 0; list-style: none; }
-  .rows { display: flex; flex-direction: column; gap: 2px; }
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 9px;
-    width: 100%;
-    height: auto;
-    min-height: 40px;
-    padding: 5px 8px;
-    border: 0;
-    border-radius: var(--radius-md);
-    background: none;
-    box-shadow: none;
-    text-align: left;
-    color: var(--color-foreground);
-  }
-  .row:hover { background: var(--color-hover); }
-  .row.selected { background: var(--color-active); }
-  .row :global(.agent-avatar) { flex: none; }
-  .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .name-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
-  .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 600; line-height: 1.3; }
-  .live { display: flex; gap: 4px; min-width: 0; font-size: var(--text-xs); line-height: 1.35; color: var(--color-muted-foreground); }
-  .live-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* A flex line: the elapsed time is a block label (controls.css), and would drop below the dot. */
-  .live-time { flex: none; display: flex; align-items: baseline; gap: 4px; white-space: nowrap; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
-  /* What it asks, in the waiting colour; a failure in the danger one. */
-  .live[data-tone='waiting'] { color: var(--color-live); }
-  .live[data-tone='failed'] { color: var(--color-danger); }
-  .unread {
-    flex: none;
-    min-width: 8px;
-    height: 16px;
-    padding: 0 5px;
-    border-radius: var(--radius-full);
-    background: var(--color-foreground);
-    color: var(--color-background);
-    font-size: var(--text-xs);
-    font-weight: 600;
-    line-height: 16px;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-  }
-  .unread:empty { min-width: 0; width: 8px; height: 8px; padding: 0; }
-  .rest { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; }
-  .faces { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-  .face-button {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-md);
-    background: none;
-    box-shadow: none;
-  }
-  .face-button:hover { background: var(--color-hover); }
-  .face-button.selected { background: var(--color-active); }
-  .mark {
-    position: absolute;
-    top: 2px;
-    right: 2px;
-    width: 7px;
-    height: 7px;
-    border-radius: var(--radius-full);
-    background: var(--color-foreground);
-    box-shadow: 0 0 0 2px var(--color-surface-2, var(--color-background));
-  }
-  .rest-count { flex: none; font-size: var(--text-xs); color: var(--color-subtle); white-space: nowrap; }
-  .mochi-entry.dragging { opacity: 0.55; }
+  /* What needs the user, as a project card's count (ProjectThreadCounters.svelte): the rows' amber dot, the word in
+     the header's grey, the number in amber. It stays while the category is folded. */
+  .asks { display: inline-flex; flex: none; align-items: center; gap: 4px; font-size: var(--text-xs); }
+  .asks .dot { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-live); }
+  .asks .number { color: var(--color-live); font-weight: var(--weight-title); font-variant-numeric: tabular-nums; }
+  /* Clipped for the fold without being a scroll box. */
+  .cards { padding-top: 2px; overflow: clip; }
+  .list { margin: 0; padding: 0; list-style: none; }
   .reordering { cursor: grabbing; }
 </style>

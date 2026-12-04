@@ -5,17 +5,24 @@ works on its own, wakes on a schedule or when something happens in its
 projects, and tells you what matters. Teams put a few mochis and you in one
 chat.
 
-On the desktop, the mochis and teams of every machine sit at the head of the
-sidebar, under Mochis, above the threads. One at work, waiting on you or failed
-has a line: its picture, its name and what it does right now with how long it
-has run, what it asks you in amber, or why it failed. The others fold into a
-row of small faces followed by "3 at rest"; point at a face to read its name,
-and click it to open the mochi. A circle runs around the picture while the
-mochi works; a mochi with unread answers shows how many, and a team shows a
-dot. Teams come first; drag a line up or down, or a face left or right, to put
-mochis and teams in your own order, which this device keeps. With the keyboard,
-the arrow keys, Home and End move the one in focus. A phone shows a Mochis tab
-in its bottom bar.
+On the desktop, the mochis and teams of every machine sit in the Mochis
+category at the head of the sidebar, under For you and above your projects. It
+folds like Inactive or No threads, and stays the way you left it. Its header
+counts the mochis and, folded or not, shows "Your turn 2" in amber while some
+wait on you. Inside, each mochi has a card like a project's: its picture, its
+name and a line with what it does right now and how long it has run, what it
+asks you in amber, why it failed, or its next wake. A chip says Your turn,
+Failed, Working or Queued. The ones that need you come first, then the ones at
+work, then the rest. Under a mochi are the threads it started, was handed or
+follows and has not finished, each with its project's name; they stay in their
+project's card too. A mochi at rest without threads shows only its line; past
+four of them, the others wait under "3 more at rest", which opens them in
+place. A circle runs around the picture while the mochi works; a mochi with
+unread answers shows how many, and a team shows a dot. Click a card to open
+its conversation. Drag a card up or down to put mochis and teams in your own
+order within their group, which this device keeps; with the keyboard, the
+arrow keys, Home and End move the one in focus. A phone shows a Mochis tab in
+its bottom bar.
 
 For you, above the mochis, counts what waits on you across every mochi and
 every machine: questions, permissions and changes to approve. Click it for the
@@ -295,7 +302,11 @@ and opens on the note.
 
 - In its settings, Projects lists the projects it looks after. It follows
   their threads, starts new ones, steers them, answers their questions and
-  tells you what matters.
+  tells you what matters. Type in Filter projects to find one by name or
+  folder; the count beside it says how many are checked. Each machine shows
+  how many of its projects are checked, with Select all and None, which only
+  change the projects the filter shows. A project without a name, such as one
+  at the root of a disk, shows its folder.
 - To hand one thread over, open its menu and pick Entrust to a mochi. The mochi
   takes the work where it stands and carries it to a verified result. Take it
   back ends it.

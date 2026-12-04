@@ -219,12 +219,21 @@ export const strings = {
     draftQueueFailed: 'Not started: {reason}',
     /** Its menu takes the queued prompt back into the draft, which then waits to be sent again. */
     cancelQueuedDraft: 'Cancel the start',
-    /** The head of the desktop's list (SidebarMochis.svelte): what waits on you, then the mochis and teams. */
+    /** The head of the desktop's list (SidebarMochis.svelte): what waits on you, then the Mochis category, a card per mochi and team. */
     mochis: {
       heading: 'Mochis',
+      /** The category's tooltip: what it gathers and in which order. */
+      hint: 'Your mochis and teams: the ones that need you first, then the ones at work. Each lists the threads it still handles.',
       add: 'New mochi or team',
-      /** The mochis and teams with nothing in hand, folded into small faces before this count. */
-      resting: '{count} at rest',
+      /** The fold under the cards shown: the mochis and teams at rest past the fourth. */
+      moreResting: '{count} more at rest',
+      /** A card's chip, and the category's beside its count, folded or not: a mochi waits on the user. */
+      yourTurn: 'Your turn',
+      /** The category chip's tooltip and spoken name. */
+      yourTurnOne: '1 mochi needs you',
+      yourTurnMany: '{count} mochis need you',
+      /** The spoken name of the threads listed under a card. */
+      desk: 'Threads {name} handles',
       forYou: 'For you',
       forYouWaiting: 'For you, {count} waiting',
       forYouEmpty: 'Nothing waits on you',

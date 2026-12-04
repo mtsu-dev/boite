@@ -45,26 +45,43 @@ thread is archived too and read-only; unarchiving the mochi restores it.
 
 ## The page
 
-On a desktop, every mochi and team of every machine sits at the head of the
-thread list (`SidebarMochis.svelte`, mounted by `Sidebar.svelte`), under For
-you and above the threads; the list stays drawn for them before any project
-(`mochisListed`, `lib/sidebar-mochis.ts`). How each stands comes from
+On a desktop, every mochi and team of every machine sits in the Mochis
+category at the head of the thread list (`SidebarMochis.svelte`, mounted by
+`Sidebar.svelte`), under For you and above the project cards; the list stays
+drawn for them before any project (`mochisListed`, `lib/sidebar-mochis.ts`).
+The category is a fold like the project sections (`FoldHeader`, fold
+`mochis` of `projectThreadView`, open by default and kept in the startup
+list's layout; a layout saved before it existed restores it open). Its header
+counts the cards and carries, folded or open, a "Your turn N" chip for the
+cards that wait on the user or failed (`asksCount`). How each stands comes from
 `railBotState` (`lib/app-rail.ts`, which the phone's mochi list reads too); a
-team stands as its chat. One that works, queues, waits on the user or failed
-keeps a row: its robot in its state ring, its name and a live line
-(`mochiLine`): the step (`liveActivity`) and a timer from the turn's start,
-the question in `--color-live`, the failure in `--color-danger`. One idle or
-paused folds into a 22 px face, the faces in a row followed by "N at rest"
-(`splitMochis`, `restingLabel`); a face's tooltip and label give its name,
-unread answers and machine. Teams lead, then pinned mochis, then mochis by
-creation; a row dragged up or down, or a face left or right, 6 px reorders
-mochis and teams together (`QuotaReorder`, its `axis` option per entry), and
-the arrow keys, Home and End move the focused one within the group it is
-drawn in (`moveInGroup`). The order stays on the device under
-`boite.rail.order` (`lib/rail-order.svelte.ts`), keyed `machineId:bot:id` or
-`machineId:team:id`. The section head's `+` makes a mochi, a team or opens
-the mochi engine; a right click or a long press opens the row menu below, a
-team's its chat's (`teamMenuItems`, loaded with the Teams chunk).
+team stands as its chat. Each card (`MochiCard.svelte`) has a project card's
+surface: its robot in its state ring, its name, a line (`mochiLine`) with the
+step (`liveActivity`) and a timer from the turn's start, the question in
+`--color-live`, the failure in `--color-danger`, or at rest Paused, its next
+wake or Idle, and a chip for waiting, failed, working or queued. Cards sort
+waiting or failed first, then working or queued, then the rest
+(`orderMochis`), each group in the saved order. Under a mochi's card,
+`MochiDeskRows.svelte` lists the desk threads it started, was handed or follows
+and still handles (`deskInHand`, the `handling` part of `splitDesk`), as
+classic `ThreadCard` rows with the project's name on their place line; a
+thread of another machine of the group lists once this client reaches it.
+Those threads stay in their project cards too; `DESK_UNDER_MOCHI` is the one
+switch that removes the double listing. While the category is open and lists
+desks, each machine's `AgentDirectory` reads every desk (`readDesks`,
+`allDesks`): its snapshot and the Agents page's ask `agents.snapshot` without
+`desk`, otherwise `{ desk: null }` or the open agent's. A card at rest without
+desk threads and not on screen past the fourth (`RESTING_SHOWN`) folds under
+"N more at rest" (`FoldMore`, `restingLabel`), open for the session. Teams lead
+among equals, then pinned mochis, then mochis by creation; a card dragged up or
+down 6 px reorders mochis and teams together (`QuotaReorder`), and the arrow
+keys, Home and End move the focused one within the group it is drawn in
+(`moveInGroup`). The order stays on the device under `boite.rail.order`
+(`lib/rail-order.svelte.ts`), keyed `machineId:bot:id` or `machineId:team:id`;
+a drag across groups only changes that saved order. The header's `+` makes a
+mochi, a team or opens the mochi engine; a right click or a long press on a
+card opens the row menu below, a team's its chat's (`teamMenuItems`, loaded
+with the Teams chunk).
 
 For you (`ForYou.svelte`) counts what waits on the user across every machine
 (`forYou`, `lib/for-you.ts`): each machine's `pendingQuestions` and
@@ -1081,10 +1098,19 @@ settings, or a card the mochi asks with `boite settings mochi request projects
 +<machine>/<project>`); the profile keeps it as `<core-id>/<project-id>` and
 `boite settings mochi projects` lists those projects as `<machine>/<name>`.
 
-The Projects field in the mochi's settings groups its choices by machine.
-Other members of its host's group appear alongside local projects. A machine
-that is offline or has not enabled mochis shows the reason; existing selections
-can still be removed while new selections are disabled.
+The Projects field in the mochi's settings groups its choices by machine
+(`AgentProjectPicker.svelte`, `lib/agent-project-picker.ts`). Other members of
+its host's group appear alongside local projects. A machine that is offline or
+has not enabled mochis shows the reason; existing selections can still be
+removed while new selections are disabled. A filter over every machine matches
+a project's label and path, case and accents aside; a machine it empties leaves
+the list unless it shows a reason. The total checked heads the list, and each
+machine shows `checked / total` with Select all and None, which change only
+the boxes the filter shows and that may change (`checkShown`, `clearShown`).
+Typing in the filter never starts the form's autosave. A box reads the
+project's name, else the last segment of its path, else the path
+(`projectLabel`): a core names a project after its folder's `basename`, empty
+for a disk root such as `/`.
 
 **That machine decides.** Its own `groupBots` setting, **Mochis from the other
 machines** on the Machines page, off by default, is the permission that

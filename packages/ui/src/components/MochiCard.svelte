@@ -1,0 +1,150 @@
+<script lang="ts">
+  import type { AgentWatch } from '@boite/contracts';
+  import { agentDirectory } from '../lib/agent-directory.svelte';
+  import type { AgentMood } from '../lib/agents.svelte';
+  import { avatarLit } from '../lib/avatar-lit';
+  import { count } from '../lib/format';
+  import { longPress } from '../lib/long-press';
+  import type { MochiEntry, MochiLine } from '../lib/sidebar-mochis';
+  import { strings } from '../lib/strings';
+  import type { TeamRow } from '../lib/teams.svelte';
+  import AgentAvatar from './agents/AgentAvatar.svelte';
+  import BuiltinBadge from './agents/BuiltinBadge.svelte';
+  import Elapsed from './Elapsed.svelte';
+  import FailMark from './FailMark.svelte';
+  import MochiDeskRows from './MochiDeskRows.svelte';
+
+  /**
+   * One card of the sidebar's Mochis category (SidebarMochis.svelte), in the shape of a project card: its head is the
+   * mochi's portrait in its state ring, its name, the line its state gives (lib/sidebar-mochis.ts `mochiLine`) and a
+   * chip while it needs the user, failed, works or queues. The head opens its conversation; a right click or a long
+   * press gives the menu the parent draws. Under it, the threads the mochi still handles (MochiDeskRows.svelte); a card
+   * without any is its head alone.
+   */
+  let { entry, selected, unread, line, label, title, desk, dragging, onopen, onmenu, onkeydown, onpointerdown }: {
+    entry: MochiEntry;
+    /** Its conversation is the one on screen. */
+    selected: boolean;
+    unread: number;
+    line: MochiLine;
+    /** The head's spoken name: name, line, unread replies, machine. */
+    label: string;
+    title?: string;
+    desk: AgentWatch[];
+    dragging: boolean;
+    onopen: () => void;
+    onmenu: (event: MouseEvent) => void;
+    onkeydown: (event: KeyboardEvent) => void;
+    onpointerdown: (event: PointerEvent) => void;
+  } = $props();
+
+  const name = $derived(entry.kind === 'bot' ? entry.bot.row.profile.name : entry.team.team.name);
+  const machine = $derived(entry.kind === 'bot' ? entry.bot.machine : entry.team.machine);
+  const chip = $derived(entry.state === 'waiting' ? strings.sidebar.mochis.yourTurn
+    : entry.state === 'failed' ? strings.sidebar.state.error
+    : entry.state === 'working' ? strings.sidebar.state.working
+    : entry.state === 'queued' ? strings.sidebar.state.queued : null);
+
+  function mood(): AgentMood {
+    if (entry.state === 'working') return 'working';
+    if (entry.state === 'queued') return 'queued';
+    if (entry.state === 'waiting') return 'waiting';
+    if (entry.state === 'failed') return 'error';
+    if (entry.state === 'paused') return 'asleep';
+    return unread ? 'unread' : 'idle';
+  }
+  /** The members as pictures: the bot's own when its machine's bots are read, else the robot its id picks. */
+  function pictures({ machine, team }: TeamRow) {
+    const profiles = agentDirectory(machine.store).snapshot?.profiles ?? [];
+    return team.members.map(member => profiles.find(profile => profile.id === member.botId) ?? { id: member.botId, name: member.name, avatar: '' });
+  }
+</script>
+
+<li class="mochi-entry card" class:dragging class:selected data-rail-id={entry.key} data-testid="sidebar-mochi-card">
+  <button type="button" class="ghost mochi-head" aria-current={selected ? 'page' : undefined} aria-haspopup="menu" aria-label={label} {title}
+    aria-keyshortcuts="ArrowUp ArrowDown Home End Shift+F10 ContextMenu"
+    data-testid="sidebar-mochi" data-kind={entry.kind} data-state={entry.state}
+    data-agent-id={entry.kind === 'bot' ? entry.bot.row.profile.id : undefined} data-team-id={entry.kind === 'team' ? entry.team.team.id : undefined}
+    data-machine-id={machine.id}
+    data-preload-view={entry.kind === 'bot' ? 'agents' : 'team'} data-preload-thread={(entry.kind === 'bot' ? entry.bot.row.status?.threadId : entry.team.team.threadId) ?? undefined}
+    use:longPress {onpointerdown} {onkeydown} onclick={onopen} oncontextmenu={onmenu}>
+    {#if entry.kind === 'bot'}
+      {@const profile = entry.bot.row.profile}
+      <AgentAvatar kind="profile" id={profile.id} name={profile.name} avatar={profile.avatar} size={26} ring mood={mood()}
+        lit={entry.state === 'working' || avatarLit({ open: selected, attention: entry.state === 'waiting', failed: entry.state === 'failed', unread: unread > 0 })} />
+    {:else}
+      <AgentAvatar kind="team" id={entry.team.team.id} name={entry.team.team.name} members={pictures(entry.team)} size={26} squircle lit={avatarLit({ open: selected, unread: unread > 0 })} />
+    {/if}
+    <span class="who">
+      <span class="name-line"><span class="name">{name}</span>{#if entry.kind === 'bot' && entry.bot.row.profile.builtin}<BuiltinBadge />{/if}</span>
+      <span class="live" data-tone={line.tone} data-testid="sidebar-mochi-live"><span class="live-text">{line.text}</span>{#if line.since !== null}<span class="live-time">· <Elapsed startedAt={line.since} finishedAt={null} active /></span>{/if}</span>
+    </span>
+    {#if unread}<span class="unread" data-testid="sidebar-mochi-unread" aria-hidden="true">{entry.kind === 'team' ? '' : unread > 99 ? '99+' : count(unread)}</span>{/if}
+    {#if chip}
+      <span class="chip ui-label" data-state={entry.state} data-testid="sidebar-mochi-chip" aria-hidden="true">
+        {#if entry.state === 'waiting'}<span class="dot"></span>{:else if entry.state === 'failed'}<FailMark />{:else if entry.state === 'working'}<span class="work-ring"></span>{/if}{chip}
+      </span>
+    {/if}
+  </button>
+  {#if entry.kind === 'bot' && desk.length}<MochiDeskRows machine={entry.bot.machine} watches={desk} {name} />{/if}
+</li>
+
+<style>
+  /* A project card's surface (Sidebar.svelte `.project`): no edge of its own, the panel is the one frame. */
+  .card { margin-bottom: 6px; padding: 4px; border-radius: var(--radius-lg); background: var(--color-surface); }
+  .card.dragging { opacity: 0.55; }
+  .mochi-head {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 9px;
+    width: 100%;
+    height: auto;
+    min-height: 42px;
+    padding: 4px 6px;
+    border-radius: var(--radius-md);
+    text-align: left;
+    color: var(--color-foreground);
+  }
+  .mochi-head:hover:not(:disabled) { background: var(--color-hover); }
+  .selected .mochi-head { background: var(--color-active); }
+  .mochi-head:active:not(:disabled) { transform: none; }
+  .mochi-head:focus-visible { outline-offset: -2px; }
+  .mochi-head :global(.agent-avatar) { flex: none; }
+  .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .name-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: var(--weight-title); line-height: 1.3; }
+  .live { display: flex; gap: 4px; min-width: 0; font-size: var(--text-xs); line-height: 1.35; color: var(--color-muted-foreground); }
+  .live-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A flex line: the elapsed time is a block label (controls.css), and would drop below the dot. */
+  .live-time { flex: none; display: flex; align-items: baseline; gap: 4px; white-space: nowrap; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
+  /* What it asks, in the waiting colour; a failure in the danger one. At rest the line steps back. */
+  .live[data-tone='waiting'] { color: var(--color-live); }
+  .live[data-tone='failed'] { color: var(--color-danger); }
+  .live[data-tone='rest'] { color: var(--color-subtle); }
+  .unread {
+    flex: none;
+    min-width: 8px;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: var(--radius-full);
+    background: var(--color-foreground);
+    color: var(--color-background);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .unread:empty { min-width: 0; width: 8px; height: 8px; padding: 0; }
+  /* The card's tag, as a project card's count (ProjectThreadCounters.svelte): the rows' mark, then the word. */
+  .chip { display: inline-flex; flex: none; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--color-muted-foreground); white-space: nowrap; }
+  .chip[data-state='waiting'] { color: var(--color-live); }
+  .chip[data-state='failed'] { color: var(--color-danger); }
+  .dot { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-live); }
+  .work-ring { box-sizing: border-box; width: 10px; height: 10px; border: 1.5px solid var(--color-accent); border-top-color: transparent; border-radius: var(--radius-full); animation: spin 0.9s steps(54) infinite var(--loops); }
+  @media (prefers-reduced-motion: reduce) { .work-ring { animation: none; } }
+  :global(html[data-motion='reduced']) .work-ring { animation: none; }
+  /* A narrow list keeps the name: the chip keeps its mark alone. */
+  @container sidebar (max-width: 235.98px) { .chip { font-size: 0; gap: 0; } }
+</style>

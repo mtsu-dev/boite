@@ -111,6 +111,43 @@ test('an agent is entrusted projects of its machine from its main options, the d
   expect(call).toHaveBeenCalledWith('agents.profile.save', expect.objectContaining({ value: expect.objectContaining({ projectIds: ['p-game'] }) }));
 });
 
+test('a filter narrows the projects, Select all and None act only on the boxes it shows, and a project at a disk root reads its path', async () => {
+  const projects = [
+    { id: 'p-game', name: 'Game', path: '/home/u/game', kind: 'project' }, { id: 'p-site', name: 'Site', path: '/srv/site', kind: 'project' },
+    { id: 'p-root', name: '', path: '/', kind: 'project' }, { id: 'p-book', name: 'Gamebook', path: '/home/u/gamebook', kind: 'project' },
+  ];
+  const { call, view } = viewOf(profile, { accounts: [], providerOf: () => undefined, projects });
+  mounted = mount(AgentEditor, { target: document.body, props: { view, record: { ...profile, projectIds: ['p-site'] }, embedded: true, ondone() {}, oncancel() {} } });
+  await settle();
+  const field = document.querySelector('[data-testid="agent-projects"]')!;
+  const names = () => Array.from(field.querySelectorAll('.agent-chip-check')).map(c => c.textContent?.trim());
+  const saved = () => (call.mock.lastCall![1] as { value: AgentProfile }).value.projectIds;
+  const filter = field.querySelector<HTMLInputElement>('[data-testid="agent-projects-filter"]')!;
+  const type = async (text: string) => { filter.value = text; filter.dispatchEvent(new Event('input', { bubbles: true })); await settle(); };
+  // The core names a project after its folder: at the disk's root it has none, and the box reads the path.
+  expect(names()).toEqual(['Game', 'Site', '/', 'Gamebook']);
+  expect(field.querySelector('[data-testid="agent-projects-checked"]')!.textContent).toBe('1 project checked');
+  expect(field.querySelector('[data-testid="agent-project-count-local"]')!.textContent).toBe('1 / 4');
+
+  await type('GAME');
+  expect(names()).toEqual(['Game', 'Gamebook']);
+  field.querySelector<HTMLButtonElement>('[data-testid="agent-project-all-local"]')!.click();
+  await settle();
+  // Site, checked and out of the filter's sight, stays; the root project, hidden, stays unchecked.
+  expect(saved()).toEqual(['p-site', 'p-game', 'p-book']);
+  expect(field.querySelector('[data-testid="agent-projects-checked"]')!.textContent).toBe('3 projects checked');
+  expect(field.querySelector('[data-testid="agent-project-count-local"]')!.textContent).toBe('3 / 4');
+  expect(field.querySelector<HTMLButtonElement>('[data-testid="agent-project-all-local"]')!.disabled).toBe(true);
+  field.querySelector<HTMLButtonElement>('[data-testid="agent-project-none-local"]')!.click();
+  await settle();
+  expect(saved()).toEqual(['p-site']);
+
+  // A filter that hides every project of a machine hides the machine and says nothing matches.
+  await type('nothing like it');
+  expect(field.querySelector('[data-testid="agent-project-machine-local"]')).toBeNull();
+  expect(field.querySelector('[data-testid="agent-projects-none"]')!.textContent).toBe(strings.agents.projectsNoMatch);
+});
+
 test('projects of other group machines can be selected independently and revoked while unavailable', async () => {
   const opened: { store: Store; client: FakeClient }[] = [];
   for (const id of ['host', 'remote', 'unrelated']) {

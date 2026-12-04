@@ -240,8 +240,9 @@ const VIEWS = new WeakMap<Store, AgentsView>();
 /**
  * One snapshot of a machine's agents per Store, kept between visits. It
  * carries one desk at most: the open agent's (`showDesk`), none otherwise,
- * since every desk of every agent is most of a full snapshot's bytes. On
- * screen it also feeds the machine's directory, which then fetches nothing.
+ * since every desk of every agent is most of a full snapshot's bytes; every
+ * desk while the sidebar's Mochis category lists them (`AgentDirectory.allDesks`).
+ * On screen it also feeds the machine's directory, which then fetches nothing.
  */
 export class AgentsView {
   snapshot = $state.raw<AgentsSnapshot | null>(null);
@@ -326,7 +327,7 @@ export class AgentsView {
       while (this.dirty && !this.disposed) {
         this.dirty = false;
         const client = this.client;
-        const snapshot = await client?.call('agents.snapshot', { desk: this.desk });
+        const snapshot = await client?.call('agents.snapshot', agentDirectory(this.store).allDesks ? {} : { desk: this.desk });
         if (snapshot && !this.disposed && client === this.store.client) {
           this.snapshot = snapshot; this.loadError = ''; noteUpkeep(this.store, snapshot);
           agentDirectory(this.store).adopt(snapshot, client);
