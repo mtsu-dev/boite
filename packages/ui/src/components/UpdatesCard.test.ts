@@ -76,7 +76,7 @@ test('nothing folded: the version, the release found, the channel, one check and
   expect(one<HTMLButtonElement>('updates-run-all')!.disabled).toBe(false);
   one<HTMLButtonElement>('updates-check-all')!.click();
   // The owner asked: the shell checks even right after another check (#991).
-  await vi.waitFor(() => expect(native.check).toHaveBeenCalledWith('nightly', true));
+  await vi.waitFor(() => expect(native.check).toHaveBeenCalledWith('nightly', true, false));
 });
 
 test('Release on a nightly fetches the release at once, then one click restarts; one that cannot read the data says so', async () => {
@@ -92,23 +92,67 @@ test('Release on a nightly fetches the release at once, then one click restarts;
   await vi.waitFor(() => expect(native.download).toHaveBeenCalledOnce());
   await updater.settled();
   flushSync();
-  expect(native.check).toHaveBeenCalledWith('stable', true);
+  expect(native.check).toHaveBeenCalledWith('stable', true, false);
+  expect(confirm.current).toBeNull();
   expect(one('app-update-stable')!.getAttribute('aria-pressed')).toBe('true');
   expect(one('updates-found')!.textContent).toBe('0.1.0');
   expect(one('updates-run-all')!.textContent).toContain(strings.updateAll.restart);
 
   one<HTMLButtonElement>('app-update-nightly')!.click();
-  await vi.waitFor(() => expect(native.check).toHaveBeenLastCalledWith('nightly', true));
+  await vi.waitFor(() => expect(confirm.current?.title).toBe(strings.appUpdate.nightlyConfirmTitle));
+  confirm.answer(true);
+  await vi.waitFor(() => expect(native.check).toHaveBeenLastCalledWith('nightly', true, true));
   await updater.settled();
   stable = 'blocked';
   one<HTMLButtonElement>('app-update-stable')!.click();
-  await vi.waitFor(() => expect(native.check).toHaveBeenLastCalledWith('stable', true));
+  await vi.waitFor(() => expect(native.check).toHaveBeenLastCalledWith('stable', true, false));
   await updater.settled();
   publish(offer('blocked'));
   expect(one('app-update-status')!.textContent).toContain(fill(strings.appUpdate.blocked, { version: '0.1.0' }));
   expect(one('updates-found')).toBeNull();
   expect(one<HTMLButtonElement>('updates-run-all')?.disabled ?? true).toBe(true);
   expect(native.download).toHaveBeenCalledOnce();
+});
+
+test('Nightly asks first: cancelling changes nothing, confirming records the consent with the switch', async () => {
+  const release = (phase: UpdateSnapshot['phase']): UpdateSnapshot => ({ ...nightly(phase), channel: 'stable' });
+  const { updater, native } = await app(release('current'), {
+    check: vi.fn(async (channel, _force, consent) => {
+      if (channel === 'nightly' && !consent) throw new Error('Nightly needs your consent');
+      return channel === 'nightly' ? nightly('current') : release('current');
+    })
+  });
+  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  flushSync();
+  expect(one('app-update-stable')!.getAttribute('aria-pressed')).toBe('true');
+
+  one<HTMLButtonElement>('app-update-nightly')!.click();
+  await vi.waitFor(() => expect(confirm.current).not.toBeNull());
+  expect(confirm.current).toMatchObject({
+    title: strings.appUpdate.nightlyConfirmTitle, body: strings.appUpdate.nightlyConfirmBody,
+    confirmLabel: strings.appUpdate.nightlyConfirm, cancelLabel: strings.appUpdate.nightlyStay
+  });
+  // The dialog is open: nothing has been asked of the shell yet.
+  expect(native.check).not.toHaveBeenCalled();
+  confirm.answer(false);
+  await updater.settled();
+  flushSync();
+  expect(native.check).not.toHaveBeenCalled();
+  expect(updater.snapshot.channel).toBe('stable');
+  expect(one('app-update-stable')!.getAttribute('aria-pressed')).toBe('true');
+
+  one<HTMLButtonElement>('app-update-nightly')!.click();
+  await vi.waitFor(() => expect(confirm.current).not.toBeNull());
+  confirm.answer(true);
+  await vi.waitFor(() => expect(native.check).toHaveBeenCalledWith('nightly', true, true));
+  await updater.settled();
+  flushSync();
+  expect(one('app-update-nightly')!.getAttribute('aria-pressed')).toBe('true');
+
+  // Release asks nothing.
+  one<HTMLButtonElement>('app-update-stable')!.click();
+  await vi.waitFor(() => expect(native.check).toHaveBeenLastCalledWith('stable', true, false));
+  expect(confirm.current).toBeNull();
 });
 
 test('a downloaded release restarts on a confirmed click, and waiting offers a cancel that locks the channel', async () => {
