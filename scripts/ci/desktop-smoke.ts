@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import { startupSeconds, waitForCoreEndpoint } from './desktop-smoke-endpoint.ts';
-import { startupEvidence } from './desktop-smoke-evidence.ts';
+import { startupEvidence, terminalEvidence } from './desktop-smoke-evidence.ts';
 
 const executable = resolve(process.argv[2] ?? '');
 if (!process.argv[2] || !existsSync(executable)) throw new Error('Expected an installed shell executable');
@@ -102,17 +102,34 @@ try {
   }
   let terminalOutput = '';
   const terminalId = `terminal:${thread.id}`;
-  const unwatch = client.on('terminal.output', event => { if (event.id === terminalId) terminalOutput += event.data; });
+  // When each step of the terminal check came, printed whether it passes or not:
+  // a failure shows where it stopped, a pass how much of the wait it used.
+  const terminalSince = performance.now();
+  const terminalSteps: string[] = [];
+  const terminalStep = (what: string) => terminalSteps.push(`${what} at ${((performance.now() - terminalSince) / 1000).toFixed(2)} s`);
+  const unwatch = client.on('terminal.output', event => {
+    if (event.id !== terminalId) return;
+    if (terminalOutput.length === 0) terminalStep('first output');
+    terminalOutput += event.data;
+  });
   try {
     const terminal = await client.call('terminals.open', { threadId: thread.id, cols: 160, rows: 30 });
+    terminalStep(`opened with ${terminal.output.length} characters printed`);
     if (terminal.cwd !== projectDirectory) throw new Error('The installed terminal opened in the wrong directory');
     const exited = client.next('terminal.exited', event => event.id === terminal.id, 15_000);
     await client.call('terminals.write', { id: terminal.id, data: process.platform === 'win32'
       ? 'echo boite-terminal-ok & cd & exit\r' : "printf 'boite-terminal-ok\\n'; pwd; exit\n" });
-    await exited;
+    terminalStep('command written');
+    await exited.catch((error: unknown) => {
+      // Before the close below ends the shell: what still runs, in which state, is the evidence.
+      console.error(terminalEvidence({ appPid: child.pid, dataDir: data, steps: terminalSteps, opened: terminal.output, output: terminalOutput }));
+      throw error;
+    });
+    terminalStep('exited');
     if (!terminalOutput.includes('boite-terminal-ok') || !terminalOutput.includes(projectDirectory)) {
       throw new Error(`The installed terminal did not execute in the project: ${terminalOutput}`);
     }
+    console.log(`Installed terminal: ${terminalSteps.join(', ')} (wait 15 s)`);
   } finally {
     unwatch();
     await client.call('terminals.close', { id: terminalId });
