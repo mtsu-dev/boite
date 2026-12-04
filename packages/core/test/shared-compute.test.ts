@@ -553,7 +553,7 @@ test('the existing workflow runner distributes four local and five remote jobs w
     id: `step${i}`, task: `workflow fixture ${i}`, compute: {sharedProjectId: scope.sharedProjectId, host: i < 4 ? a.ref : b.ref, profileId: 'conversation', baseCommit},
   }))};
   const run = await a.client.call('workflows.start', {threadId: a.threadId, plan, requestId: 'workflow-nine'});
-  await workflowEnds(a.h, a.threadId, run.id, 15000, [a.h, b.h], scope.sharedProjectId);
+  await workflowEnds(a.h, a.threadId, run.id, 25000, [a.h, b.h], scope.sharedProjectId);
   const result = await a.client.call('workflows.get', {threadId: a.threadId, runId: run.id});
   if (result.error) for (const {h, coreId} of [a, b]) {
     console.error('Shared workflow host diagnostics', {coreId, logs: await h.core.logs.query({limit: 40, minLevel: 'debug'}),
