@@ -502,7 +502,11 @@ message shows above the composer as a user bubble with a dashed outline. Arrow U
 an empty composer takes the newest pending message out of the queue for editing;
 clicking a pending message does the same. When the core reports a completed
 tool boundary, the queue tries the driver's native steering operation, even
-when another conversation is open. A driver that declines it retains input
+when another conversation is open. A message goes at the first boundary after
+it was queued: the app records with it the last boundary it had seen, and the
+core keeps the running turn's last boundary even while nothing is queued, so a
+message queued before a tool finished still goes at that boundary when the app's
+update reaches the core after it. A driver that declines it retains input
 for the next turn. Enter again in the emptied composer (not where the primary
 pointer is coarse), or Send now under the bubbles, stops the active turn and
 submits the queued messages as a new turn, even on drivers without steering.
