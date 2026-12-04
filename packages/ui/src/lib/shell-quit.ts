@@ -44,7 +44,7 @@ export function closingStores(machines: Machine[]): Store[] {
   return machines.filter(isThisPC).map((machine) => machine.store);
 }
 
-export function desktopQuit(stores: () => Store[], closed: () => void): () => Promise<void> {
+export function desktopQuit(stores: () => Store[], closed: () => void): (options?: { reveal?: boolean }) => Promise<void> {
   return shellQuit(stores, async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('quit_shell');
@@ -78,9 +78,10 @@ export function shellQuit(
   stores: () => Store[],
   quit: () => Promise<void>,
   reveal?: () => Promise<void>,
-): () => Promise<void> {
+): (options?: { reveal?: boolean }) => Promise<void> {
   let pending: Promise<void> | null = null;
   let asking = false;
+  let shouldReveal = false;
   async function request() {
     const owners = [...new Set(stores())];
     const snapshots = await Promise.all(owners.map(quitState));
@@ -88,18 +89,20 @@ export function shellQuit(
     const unknown = snapshots.some(s => s.unknown);
     if (count || unknown) {
       asking = true;
-      await reveal?.().catch(() => {});
+      if (shouldReveal) void reveal?.().catch(() => {});
       const words = strings.titlebar;
       const body = [count ? count === 1 ? words.quitWorkingOne : fill(words.quitWorkingMany, { count: formatCount(count) }) : '', unknown ? words.quitUnknownBody : '', words.quitResidentBody].filter(Boolean).join('\n\n');
       if (!await confirm.ask({ title: words.quitTitle, body, confirmLabel: words.quitConfirm, cancelLabel: words.quitCancel, danger: true })) return;
     }
     await quit();
   }
-  return () => {
+  return (options) => {
+    const want = options?.reveal ?? true;
+    if (want) shouldReveal = true;
     if (pending) {
-      if (asking) void reveal?.().catch(() => {});
+      if (asking && want) void reveal?.().catch(() => {});
       return pending;
     }
-    return pending = request().finally(() => { pending = null; asking = false; });
+    return pending = request().finally(() => { pending = null; asking = false; shouldReveal = false; });
   };
 }

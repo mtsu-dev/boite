@@ -148,20 +148,16 @@ pub(crate) fn suspend<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
     }
 }
 
-/// Turns off browser conveniences the main app UI never uses (status bar,
-/// form autofill, password autosave, swipe back/forward). Browser surfaces
-/// keep WebView2's defaults since they open ordinary websites.
+/// Turns off per-webview browser conveniences the main app UI never uses
+/// (status bar and swipe back/forward). Profile-wide settings like autofill are
+/// left untouched so browser surfaces keep their own behavior.
 pub(crate) fn tune_main_webview<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Settings4, ICoreWebView2Settings6};
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings6;
     use windows::core::Interface;
     let queued = webview.with_webview(move |platform| {
         let tuned = (|| -> windows::core::Result<()> { unsafe {
             let settings = platform.controller().CoreWebView2()?.Settings()?;
             let _ = settings.SetIsStatusBarEnabled(false);
-            if let Ok(autofill) = settings.cast::<ICoreWebView2Settings4>() {
-                let _ = autofill.SetIsGeneralAutofillEnabled(false);
-                let _ = autofill.SetIsPasswordAutosaveEnabled(false);
-            }
             if let Ok(swipe) = settings.cast::<ICoreWebView2Settings6>() {
                 let _ = swipe.SetIsSwipeNavigationEnabled(false);
             }

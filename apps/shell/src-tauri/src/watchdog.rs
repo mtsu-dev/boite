@@ -264,6 +264,18 @@ impl Watch {
     fn sleep_interval(&self, quiet: bool) -> Duration {
         if quiet && self.episode.is_none() { HIDDEN_PING_EVERY } else { PING_EVERY }
     }
+
+    /// Reconciles the clock after sleeping: an OS suspend rebases both in-flight
+    /// pings and open episodes, while an early wakeup from quiet mode resets an
+    /// unanswered pre-quiet ping so a suspend shorter than `HIDDEN_PING_EVERY`
+    /// cannot look like a hang without discarding any open episode.
+    fn after_sleep(&mut self, now: Instant, gap: Duration, scheduled: Duration, woken_early: bool) {
+        if let Some(slept) = suspend_slept(gap, scheduled) {
+            self.rebase(now, slept);
+        } else if woken_early {
+            self.rebase(now, Duration::ZERO);
+        }
+    }
 }
 
 /// Time slept past the scheduled tick due to an OS suspend, if any.
@@ -437,23 +449,22 @@ pub(crate) fn start<R: Runtime>(app: AppHandle<R>) {
         let mut watch = Watch::new();
         let mut last_tick = Instant::now();
         loop {
-            let scheduled = {
+            let (scheduled, woken_early) = {
                 let (lock, wake) = quiet_state();
                 let guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let wait = watch.sleep_interval(*guard);
                 if wait > PING_EVERY {
-                    let _ = wake.wait_timeout_while(guard, wait, |quiet| *quiet);
+                    let (_, waited) = wake.wait_timeout_while(guard, wait, |quiet| *quiet);
+                    (wait, !waited.timed_out())
                 } else {
                     drop(guard);
                     std::thread::sleep(wait);
+                    (wait, false)
                 }
-                wait
             };
             let now = Instant::now();
             let gap = now.saturating_duration_since(last_tick);
-            if let Some(slept) = suspend_slept(gap, scheduled) {
-                watch.rebase(now, slept);
-            }
+            watch.after_sleep(now, gap, scheduled, woken_early);
             last_tick = now;
             let seq = ANSWERED_SEQ.load(Ordering::Acquire);
             let at = start + Duration::from_millis(ANSWERED_AT.load(Ordering::Acquire));
@@ -473,9 +484,18 @@ pub(crate) fn start<R: Runtime>(app: AppHandle<R>) {
                 }
             }
             if let Some(seq) = watch.next_ping(now) {
+                let main = app.clone();
                 let posted = app.run_on_main_thread(move || {
                     ANSWERED_AT.store(start.elapsed().as_millis() as u64, Ordering::Release);
                     ANSWERED_SEQ.store(seq, Ordering::Release);
+                    // Catches native Dock miniaturization on macOS where Tao omits Resized.
+                    if let Some(window) = crate::window::main_window(&main) {
+                        if window.is_minimized().unwrap_or(false) {
+                            set_quiet(true);
+                        } else if window.is_visible().unwrap_or(false) {
+                            set_quiet(false);
+                        }
+                    }
                 });
                 // The event loop is gone: the app is exiting.
                 if posted.is_err() { break; }
@@ -621,10 +641,23 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(watch.sleep_interval(false), PING_EVERY);
         assert_eq!(watch.sleep_interval(true), HIDDEN_PING_EVERY);
-        // An open blocked episode returns immediately to the 1 s cadence even while quiet.
+        // An early wakeup after a 7 s OS suspend (< HIDDEN_PING_EVERY) rebases the
+        // pre-quiet ping instead of firing a false blocked verdict, while a real hang
+        // after waking is still reported once BLOCKED_AFTER elapses.
         assert_eq!(watch.next_ping(t0), Some(1));
-        assert!(matches!(watch.tick(t0 + BLOCKED_AFTER, (0, None), idle), Verdict::Blocked(..)));
+        let t_wake = t0 + Duration::from_secs(7);
+        watch.after_sleep(t_wake, Duration::from_secs(7), HIDDEN_PING_EVERY, true);
+        assert!(matches!(watch.tick(t_wake, (0, None), idle), Verdict::Nothing));
+        assert!(matches!(watch.tick(t_wake + BLOCKED_AFTER, (0, None), idle), Verdict::Blocked(d, _) if d == BLOCKED_AFTER));
+        // An open blocked episode returns immediately to the 1 s cadence even while quiet,
+        // and early wakeup does not erase its start.
         assert_eq!(watch.sleep_interval(true), PING_EVERY);
+        let t_after = t_wake + BLOCKED_AFTER + Duration::from_secs(1);
+        watch.after_sleep(t_after, Duration::from_secs(1), PING_EVERY, true);
+        assert!(matches!(
+            watch.tick(t_after, (1, Some(t_after)), idle),
+            Verdict::Recovered(d, _) if d == BLOCKED_AFTER + Duration::from_secs(1)
+        ));
         assert_eq!(suspend_slept(Duration::from_secs(3), PING_EVERY), None);
         assert_eq!(suspend_slept(Duration::from_secs(4), PING_EVERY), Some(Duration::from_secs(3)));
         assert_eq!(suspend_slept(Duration::from_secs(12), HIDDEN_PING_EVERY), None);

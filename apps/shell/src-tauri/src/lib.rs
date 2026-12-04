@@ -290,7 +290,11 @@ pub fn run() {
             start_core(&handle);
             phase("core-dispatch", setup);
             let _ = std::thread::Builder::new().name("shell-webview-version".into()).spawn(|| {
-                match tauri::webview_version() {
+                #[cfg(target_os = "macos")]
+                let version = objc2::rc::autoreleasepool(|_| tauri::webview_version());
+                #[cfg(not(target_os = "macos"))]
+                let version = tauri::webview_version();
+                match version {
                     Ok(version) => shell_log::info("startup", "shell.webview", format!("web view runtime {version}"), json!({ "webviewVersion": version })),
                     Err(error) => shell_log::warn("startup", "shell.webview", format!("the web view runtime version is unknown: {error}"), json!({})),
                 }

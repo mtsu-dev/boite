@@ -331,7 +331,7 @@
   const quitHint = new Closing();
   let quitting = $state(false);
   const requestQuit = desktopQuit(() => closingStores(workspace.machines), () => { quitting = true; });
-  onMount(() => { if (inShell) return installQuitGuard(requestQuit, error => { store.error = String(error); }); });
+  onMount(() => { if (inShell) return installQuitGuard(() => requestQuit({ reveal: true }), error => { store.error = String(error); }); });
   // The `zoom-wheel` chord, unbound by default, zooms the interface as `Ctrl+=` does (`lib/zoom.ts`), and
   // follows the Keyboard page and the file as the keys do; a browser tab keeps its own wheel.
   $effect(() => {
@@ -339,7 +339,7 @@
     return untrack(() => watchZoomWheel(chord, error => { store.error = errorText(error); }));
   });
   const quitHold = inShell
-    ? confirmedQuitHold(requestQuit, {
+    ? confirmedQuitHold(() => requestQuit({ reveal: false }), {
         onHolding: (holding) => {
           if (holding) quitHint.show();
           else quitHint.hide();

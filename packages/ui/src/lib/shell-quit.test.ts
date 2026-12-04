@@ -116,14 +116,26 @@ test('idle quit never reveals a hidden window; confirmation reveals it and repea
   expect(reveal).not.toHaveBeenCalled();
   expect(quit).toHaveBeenCalledTimes(1);
 
-  const busy = shellQuit(() => [machine(['running'])], quit, reveal);
-  const first = busy();
+  // Even if the first reveal IPC stalls, the confirmation dialog still opens immediately.
+  const stalledReveal = vi.fn(() => new Promise<void>(() => {}));
+  const busy = shellQuit(() => [machine(['running'])], quit, stalledReveal);
+  const first = busy({ reveal: true });
   await vi.waitFor(() => expect(confirm.current).not.toBeNull());
-  expect(reveal).toHaveBeenCalledTimes(1);
+  expect(stalledReveal).toHaveBeenCalledTimes(1);
   // A second Quit click while the confirmation is open brings the window back without a second dialog.
-  expect(busy()).toBe(first);
-  expect(reveal).toHaveBeenCalledTimes(2);
+  expect(busy({ reveal: true })).toBe(first);
+  expect(stalledReveal).toHaveBeenCalledTimes(2);
   confirm.answer(false);
   await first;
   expect(quit).toHaveBeenCalledTimes(1);
+
+  // Keyboard Ctrl+Q does not steal focus when reveal is false, unless a tray quit joins while asking.
+  const quiet = shellQuit(() => [machine(['running'])], quit, reveal);
+  const keyboard = quiet({ reveal: false });
+  await vi.waitFor(() => expect(confirm.current).not.toBeNull());
+  expect(reveal).not.toHaveBeenCalled();
+  expect(quiet({ reveal: true })).toBe(keyboard);
+  expect(reveal).toHaveBeenCalledTimes(1);
+  confirm.answer(false);
+  await keyboard;
 });
