@@ -86,9 +86,6 @@ export interface MoveHooks {
   forgetThread(threadId: string): void;
 }
 
-interface MovedRoutine { name: string; prompt: string; schedule: AgentSchedule; enabled: boolean; spent: boolean; check?: string }
-/** One carried message: its excerpt, its role, the turn it belonged to (counted within the move) and when it was written. */
-interface MovedMessage { role: Message['role']; text: string; turn: number; at: number }
 interface MovedRoutine { name: string; prompt: string; schedule: AgentSchedule; enabled: boolean; spent: boolean; check?: string; builtin?: 'morning' }
 interface MovedSettings { autoMemory: boolean; eventWakes: boolean; addProjects: boolean; dailyBudgetUsd: number | null; subagents: { enabled: boolean; paused: boolean; anyModel: boolean } }
 /** One waiting fact: `written` orders the versions of a key on the source. */
