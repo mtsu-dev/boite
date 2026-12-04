@@ -136,6 +136,28 @@ describe.each(['delegation.get', 'collaboration.get'] as const)('%s refreshes', 
       expect(method === 'delegation.get' ? store.delegationLoading : store.coordinationLoading).toBe(false);
     } finally { gate.spy.mockRestore(); fixture.close(); }
   });
+
+  // A reload in E2E (coordination-live-ui.test.ts): the row of the thread the page had just reopened was clicked
+  // while its read was out, and the messages panel stayed on its loading state with no letter.
+  test('the same conversation opened again during a read is read again, not left loading', async () => {
+    const fixture = await team();
+    const { store, client } = fixture;
+    const gate = hold(client, method);
+    const refresh = () => method === 'delegation.get' ? store.loadDelegation() : store.loadCoordination(undefined, false);
+    const loading = () => method === 'delegation.get' ? store.delegationLoading : store.coordinationLoading;
+    try {
+      const old = refresh();
+      await store.open('t-team-running');
+      await gate.releases.shift()!();
+      await old;
+      await vi.waitFor(() => expect(gate.count()).toBe(2));
+      expect(loading()).toBe(true);
+      await gate.releases.shift()!();
+      await vi.waitFor(() => expect(loading()).toBe(false));
+      expect(method === 'delegation.get' ? store.delegation : store.coordination).toEqual(await gate.snapshots[1]);
+      expect(gate.count()).toBe(2);
+    } finally { gate.spy.mockRestore(); fixture.close(); }
+  });
 });
 
 test('a directory request joining an event read waits for the directory too', async () => {

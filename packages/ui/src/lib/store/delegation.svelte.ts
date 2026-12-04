@@ -96,7 +96,8 @@ export class Delegation {
 
   constructor(private readonly ctx: StoreContext) {}
 
-  async loadCoordination(threadId = this.ctx.store.openThread?.id, withDirectory = true): Promise<void> {
+  /** `join`: a read already in flight for the thread as it is open now will do. */
+  async loadCoordination(threadId = this.ctx.store.openThread?.id, withDirectory = true, { join = false }: { join?: boolean } = {}): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;
     // A machine that dropped is not asked. The read stays untracked: an effect
@@ -105,7 +106,8 @@ export class Delegation {
     if (!client || !threadId || untrack(() => s.connection) !== 'ready') return;
     const epoch = this.coordinationEpoch;
     const generation = this.ctx.threads.openGeneration;
-    const current = () => this.ctx.client === client && s.openThread?.id === threadId && this.coordinationEpoch === epoch && this.ctx.threads.openGeneration === generation;
+    const sameThread = () => this.ctx.client === client && s.openThread?.id === threadId && this.coordinationEpoch === epoch;
+    const current = () => sameThread() && this.ctx.threads.openGeneration === generation;
     await this.coordinationRefresh.request(client, threadId, `${epoch}:${generation}`, withDirectory, current, async (directory) => {
       if (this.coordination?.self.threadId !== threadId) { this.coordination = null; this.coordinationDirectory = null; }
       this.coordinationLoading = true;
@@ -122,8 +124,11 @@ export class Delegation {
         if (current()) this.coordinationError = errorText(error);
       } finally {
         if (current()) this.coordinationLoading = false;
+        // The thread opened again while this read was out (a click on its row, a quiet revalidation): the answer is
+        // dropped as stale, and the views ask only when the open thread changes. The newer opening reads it instead.
+        else if (sameThread()) void this.loadCoordination(threadId, directory, { join: true });
       }
-    });
+    }, join);
   }
 
   async configureCoordination(config: CoordinationConfig): Promise<void> {
@@ -159,7 +164,8 @@ export class Delegation {
     if (!client || !threadId || untrack(() => s.connection) !== 'ready') return;
     const epoch = this.delegationEpoch;
     const generation = this.ctx.threads.openGeneration;
-    const current = () => this.ctx.client === client && s.openThread?.id === threadId && this.delegationEpoch === epoch && this.ctx.threads.openGeneration === generation;
+    const sameThread = () => this.ctx.client === client && s.openThread?.id === threadId && this.delegationEpoch === epoch;
+    const current = () => sameThread() && this.ctx.threads.openGeneration === generation;
     await this.delegationRefresh.request(client, threadId, `${epoch}:${generation}`, false, current, async (_directory, latest) => {
       this.delegationLoading = true;
       this.delegationError = null;
@@ -191,6 +197,8 @@ export class Delegation {
       } finally {
         if (this.teamRead === pending) this.teamRead = null;
         if (current()) this.delegationLoading = false;
+        // Opened again during the read, the same thread reads again: see `loadCoordination`.
+        else if (sameThread()) void this.loadDelegation(threadId, { join: true });
       }
     }, join);
   }
