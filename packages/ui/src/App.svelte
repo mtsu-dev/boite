@@ -49,6 +49,7 @@
   import { contactsShown, contactsViews } from './lib/contacts-views.svelte';
   import { whipEntry } from './lib/whip-entry.svelte';
   import { presenceEntry } from './lib/presence-entry.svelte';
+  import { presenceWanted } from './lib/presence-switch';
   import { sendTrayLabels } from './lib/tray-labels';
   import { rightPanel } from './lib/right-panel.svelte';
   import type { Page } from './lib/store.svelte';
@@ -226,10 +227,11 @@
   });
   // With the first open thread, so the corner is there before a stop lands in it; a stop elsewhere asks for it too.
   $effect(() => { if (store.openThread || store.memoryStop) need('MemoryCorner'); });
-  // The Whip's control, then its rope, and the rich presence of this computer, the first time their switches are on (lib/whip-entry.svelte.ts, lib/presence-entry.svelte.ts).
+  // The Whip's control, then its rope, and the rich presence of this computer, the first time their switches are on (lib/whip-entry.svelte.ts, lib/presence-switch.ts).
+  // The presence's switch is the setting of the core this app started; a device that had the experiment on carries it there first.
   $effect(() => {
     if (store.booted && featureOn('whip')) whipEntry.need(error => { store.error = String(error); });
-    if (store.booted && inShell) presenceEntry.need();
+    if (store.booted && inShell && presenceWanted()) presenceEntry.need();
   });
   // Browser profiles live on this computer, whichever machine is in view: they
   // are kept by the core this shell started (lib/browser-profiles.svelte.ts).

@@ -10,8 +10,8 @@ const RELEASE = '2.0.0';
 const NIGHTLY = '2.0.1-nightly.20261113.1';
 const DEV = '2.0.0-beta.1';
 /** The experiments finished and removed from the list since, as an older app still reports them. */
-const GRADUATED = ['whip', 'debates'] as unknown as ExperimentId[];
-const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'discord-presence'];
+const GRADUATED = ['whip', 'debates', 'discord-presence'] as unknown as ExperimentId[];
+const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream'];
 /** The finished features: on in every build, with no switch. */
 const FINISHED = EXPERIMENT_IDS.filter(id => EXPERIMENT_STAGES[id] === 'release');
 const report = (experiments: ExperimentId[]): ClientPreferences => ({ app: 'app-desktop-0001', language: 'en', experiments, labels: {} });
@@ -153,6 +153,12 @@ test('a Release refuses cards for finished and Nightly experiments, and still of
 
   expect(await owner.call('settings.request', { threadId, reason: 'Try the mochis', key: 'experiment.resident-agents', value: true }).catch((error: Error) => error.message)).toContain('no longer an experiment');
   expect(await owner.call('settings.request', { threadId, reason: 'Try the whip', key: 'experiment.whip', value: true }).then(() => 'accepted', (error: Error) => error.message)).not.toBe('accepted');
+  // The rich presence left the experiments for a setting of this machine, in a Release too, off by
+  // default: a card that still names its experiment asks about that setting, on its card in General.
+  expect(read.settings.find(setting => setting.key === 'discordPresence')).toMatchObject({ value: false, page: 'general', section: 'discord-presence', sensitive: false });
+  const presence = await owner.call('settings.request', { threadId, reason: 'Show my agents in Discord', key: 'experiment.discord-presence', value: true });
+  expect(presence.setting).toMatchObject({ kind: 'change', key: 'discordPresence', value: true, previous: false, page: 'general', section: 'discord-presence' });
+  expect(await owner.call('settings.request', { threadId, reason: 'Again', key: 'discordPresence', value: true }).catch((error: Error) => error.message)).toContain('a card asking about discordPresence is already open');
   owner.close();
 });
 
@@ -167,7 +173,7 @@ test('a Nightly core keeps the experiment an app chose beside the finished featu
   expect(await owner.call('client.preferences', report([]))).toEqual({ ok: true, desktop: withFinished(FINISHED), desktopChosen: withFinished([]) });
   const read = await owner.call('agent.settings', { threadId });
   expect(read.settings.filter(setting => setting.key.startsWith('experiment.')).map(setting => [setting.key, setting.value])).toEqual([
-    ['experiment.draft-backdrop', false], ['experiment.teams', false], ['experiment.session-import', false], ['experiment.discord-presence', false],
+    ['experiment.draft-backdrop', false], ['experiment.teams', false], ['experiment.session-import', false],
   ]);
   const { setting } = await owner.call('settings.request', { threadId, reason: 'Try the background', key: 'experiment.draft-backdrop', value: true });
   expect(setting).toMatchObject({ kind: 'change', key: 'experiment.draft-backdrop', value: true, previous: false });

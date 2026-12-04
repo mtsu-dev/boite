@@ -243,6 +243,14 @@ export interface Settings {
    */
   deviceStream?: boolean;
   /**
+   * The desktop app of this computer shows "Playing Boite" in the chat apps
+   * listening here, Discord and the clients that read its socket
+   * (docs/internals/presence.md). This machine's own: the chat apps are on the
+   * computer that runs the core, so it is not followed from the group's
+   * settings home. Missing reads as off.
+   */
+  discordPresence?: boolean;
+  /**
    * Apps `boite window` never captures, beside `WINDOW_CAPTURE_EXCLUDED`:
    * executable names (`Signal.exe`) or full paths, matched without case
    * (docs/internals/windows.md). Missing reads as none.

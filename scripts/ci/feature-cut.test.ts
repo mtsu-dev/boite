@@ -59,7 +59,7 @@ test('finished features left the registry, their lazy entries load with no flag,
   const root = join(import.meta.dir, '..', '..');
   const read = (path: string) => readFileSync(join(root, path), 'utf8');
   // Every build holds these finished features.
-  for (const id of ['whip', 'debates']) {
+  for (const id of ['whip', 'debates', 'discord-presence']) {
     expect(EXPERIMENT_IDS as readonly string[], id).not.toContain(id);
     expect((FEATURE_CUTS as Record<string, unknown>)[id], id).toBeUndefined();
   }
@@ -68,6 +68,8 @@ test('finished features left the registry, their lazy entries load with no flag,
     'packages/ui/src/lib/council-entry.ts',
     'packages/core/src/council-entry.ts',
     'packages/core/src/delegate-cli.ts',
+    'packages/ui/src/lib/presence-entry.svelte.ts',
+    'packages/core/src/presence-entry.ts',
   ];
   for (const entry of entries) expect(read(entry), entry).not.toContain('__BOITE_HAS_');
   const deferred = read('packages/ui/src/lib/deferred-parts.ts');
@@ -86,7 +88,6 @@ test('every feature declared cut has one lazy entry that writes its flag in full
     'auto-goal': { ui: 'packages/ui/src/lib/auto-goal-entry.ts', core: 'packages/core/src/auto-goal-entry.ts' },
     contacts: { ui: 'packages/ui/src/lib/contacts-entry.ts' },
     teams: { ui: 'packages/ui/src/lib/teams-entry.ts', core: 'packages/core/src/teams-entry.ts' },
-    'discord-presence': { ui: 'packages/ui/src/lib/presence-entry.svelte.ts', core: 'packages/core/src/presence-entry.ts' },
   };
   expect(Object.keys(entries).sort()).toEqual(Object.keys(FEATURE_CUTS).sort());
   for (const [id, cut] of Object.entries(FEATURE_CUTS) as [ExperimentId, { ui: boolean; core: boolean }][]) {

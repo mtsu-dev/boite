@@ -32,6 +32,8 @@ function graduated(key: string): { title: string; switched: boolean } | null {
   if (id === 'preview-comments') return { title: strings.features.previewComments.title, switched: true };
   if (id === 'edge-scrollbars') return { title: strings.features.edgeScrollbars.title, switched: true };
   if (id === 'whip') return { title: strings.features.whip.title, switched: true };
+  // Its switch is the `discordPresence` setting, in Settings > General.
+  if (id === 'discord-presence') return { title: strings.presence.title, switched: true };
   if (id === 'press-preload') return { title: strings.settingRequest.loadOnPress, switched: false };
   // Finished since: on in every build, with no switch (`EXPERIMENT_STAGES`).
   if (id === 'resident-agents') return { title: strings.agents.heading, switched: false };
@@ -71,6 +73,7 @@ export function settingLabel(key: RequestableKey): string {
 
 /** What the setting does, as the Settings page explains it; null where the card's name says enough. */
 export function settingHint(key: RequestableKey): string | null {
+  if (key === 'discordPresence') return strings.presence.hint;
   const experiment = experimentOf(key) ?? experimentOfSetting(key);
   return experiment === null ? null : experimentCopy()[experiment]?.hint ?? null;
 }
@@ -120,6 +123,7 @@ export function settingHelp(key: RequestableKey): string | null {
     cacheKeepalive: [effects.cacheKeepalive, s.cacheKeepaliveHint],
     groupThreads: [strings.machines.groupThreadsHint],
     groupBots: [strings.machines.groupBotsHint],
+    discordPresence: [strings.presence.effect, strings.presence.hint],
     agentBotCreation: [`${alone.bots}: ${alone.botsEffect}`],
     coordinationReach: COORDINATION_REACH.map(step => `${alone.steps[step]}: ${alone.effects[step]}`),
   };
@@ -210,6 +214,7 @@ export function settingsSectionLabel(section: string, providers: readonly Provid
     worktrees: settings.worktrees.heading,
     app: settings.app,
     privacy: strings.telemetry.heading,
+    'discord-presence': strings.presence.title,
     theme: settings.display,
     reading: settings.reading,
     workspace: settings.workspace,

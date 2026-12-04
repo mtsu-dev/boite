@@ -3,10 +3,8 @@
  * machine this app follows. Pure, so the Settings preview and the chat app
  * read the same lines.
  */
-import { markFeature, PRESENCE_TEXT, type PresenceActivity } from '@boite/contracts';
+import { PRESENCE_TEXT, type PresenceActivity } from '@boite/contracts';
 import { fill } from '../strings';
-
-markFeature('boite-feature:discord-presence');
 
 /** One conversation as the presence counts it. */
 export interface PresenceWork {
