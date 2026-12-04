@@ -463,7 +463,7 @@ http on loopback or a Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48),
 since the first frame carries the token.
 
 The commands that drive other threads (`threads`, `thread show|send|stop|
-archive|unarchive|remove|rename|deleted|restore`, `thread move <project> <id>`, `questions`,
+archive|unarchive|remove|rename|deleted|restore|recover`, `thread move <project> <id>`, `questions`,
 `answer`, `permissions`, `allow`, `deny`, `projects archive|unarchive|remove`)
 and `thread new` need no `--thread` from a terminal. There they use the owner
 methods. `thread send` adds the owner's prompt to the conversation's outbox,
@@ -541,6 +541,8 @@ boite thread deleted             list conversations the owner can restore
 boite thread restore <id>       restore a conversation from that list
 boite thread rename <id> <title>
 boite thread move <project> <id> move another thread
+boite thread recover <id> check|worktree|folder <project>
+                                 a thread whose folder is gone: look again, a fresh worktree, or a project's folder
 boite questions [<id>]           pending questions
 boite answer <id> <question-id> <option|text ...> [--text <note>] [--skip]
 boite permissions [<id>]         pending tool permissions
@@ -721,6 +723,13 @@ line and the thread open. A sub-thread, a mochi's thread and an archived one are
 refused; a core restart drops a waiting request. Boite asks for it once a
 thread's pull requests are merged or closed
 ([merged pull requests](development.md#merged-pull-requests)).
+
+`thread recover` takes a thread whose line shows `folder-gone=<path>` out of
+waiting with the same actions as its card
+([a thread whose folder is gone](development.md#a-thread-whose-folder-is-gone)):
+`check` prints `folder still gone: <path>` while it is missing, and the other
+two print the new `cwd`. A mochi's `folder` names one of its own projects; the
+thread's timeline says which mochi moved it.
 
 `thread move` accepts a project ID, unique name or absolute registered folder.
 Ambiguous names are refused with matching IDs. It moves only the authenticated

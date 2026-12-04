@@ -1,5 +1,6 @@
 import { archiveState } from '../merged-pr-archive-state.ts';
 import { worktreeRemovalOf } from '../worktree-cleanup-state.ts';
+import { folderGoneOf } from './folder-gone-state.ts';
 import { backgroundWait, projectToolDiffs, pullRequestWatchWaits, threadActive, workingChildren } from '@boite/contracts';
 import type { BackgroundTask, BackgroundWait, MessageId, MessagePart, MoveNotice, PluginActor, RpcParams, ThreadId, ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -72,6 +73,7 @@ export function withLoad(core: Core, thread: ThreadSummary, options?: { delegati
     archiveReason,
     createdBy: (core.journal.getSetting(`${CREATED_BY_PREFIX}${thread.id}`) as PluginActor | undefined) ?? undefined,
     worktreeRemoved: thread.branch === null ? undefined : worktreeRemovalOf(core.journal, thread) ?? undefined,
+    folderGone: folderGoneOf(core.journal, thread),
     load: core.procs.loadOf(thread.id),
     runningSince: busy ? core.journal.runningSince(thread.id) : null,
     // A watch still waiting on checks carries the request on, like a monitor.

@@ -1,9 +1,12 @@
 import { existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { RpcErrorCode, type Project, type ThreadId, type ThreadSummary } from '@boite/contracts';
+import { join } from 'node:path';
+import { RpcErrorCode, type Project, type ThreadCwdGoneData, type ThreadId, type ThreadSummary, type TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf, RpcFailure } from '../errors.ts';
 import { worktreeRemovalOf } from '../worktree-cleanup-state.ts';
+import { clearFolderGone, recordFolderGone } from './folder-gone-state.ts';
+import { withLoad } from './records.ts';
 
 /**
  * A thread whose folder is gone: its worktree was removed under it, or the
@@ -13,9 +16,8 @@ import { worktreeRemovalOf } from '../worktree-cleanup-state.ts';
  */
 export class ThreadCwdGone extends RpcFailure {
   constructor(threadId: ThreadId, cwd: string) {
-    super(RpcErrorCode.Refused, `the folder ${cwd} this thread works in does not exist any more: its worktree was removed or the folder moved`, {
-      threadId, cwd, field: 'cwd', expected: 'an existing folder',
-    });
+    const data: ThreadCwdGoneData = { threadId, cwd, reason: 'cwd-gone', field: 'cwd', expected: 'an existing folder' };
+    super(RpcErrorCode.Refused, `the folder ${cwd} this thread works in does not exist any more: its worktree was removed or the folder moved`, data);
   }
 }
 
@@ -29,11 +31,49 @@ export async function requireThreadCwd(threadId: ThreadId, cwd: string): Promise
   if (!(await folderPresent(cwd))) throw new ThreadCwdGone(threadId, cwd);
 }
 
-/** Verify the execution folder before a user turn, restoring a worktree whose branch survived. */
+/**
+ * Verify the execution folder before a user turn, restoring a worktree whose
+ * branch survived. Still gone, the thread waits for a recovery
+ * (`folderGone`) and the send is refused; found, a stale wait ends.
+ */
 export async function ensureThreadCwd(core: Core, thread: ThreadSummary): Promise<void> {
-  if (await folderPresent(thread.cwd)) return;
-  await restoreThreadCwd(core, thread);
-  await requireThreadCwd(thread.id, thread.cwd);
+  if (await folderPresent(thread.cwd)) {
+    folderBack(core, thread.id);
+    return;
+  }
+  try {
+    await restoreThreadCwd(core, thread);
+    await requireThreadCwd(thread.id, thread.cwd);
+  } catch (error) {
+    if (error instanceof ThreadCwdGone) await markFolderGone(core, thread.id, null);
+    throw error;
+  }
+  folderBack(core, thread.id);
+}
+
+/**
+ * The thread waits for a recovery of its folder, which every client shows in
+ * place of its composer. `turnId` names the turn the folder failed, which a
+ * recovery that finds the folder back resumes.
+ */
+export async function markFolderGone(core: Core, threadId: ThreadId, turnId: TurnId | null): Promise<void> {
+  const thread = core.journal.getThread(threadId);
+  if (thread === null || thread.archived || core.journal.isClosed()) return;
+  const project = thread.projectId === null ? null : core.journal.getProject(thread.projectId);
+  const worktree = project !== null && project.kind !== 'drafts' && await folderPresent(project.path)
+    && await stat(join(project.path, '.git')).then(() => true, () => false);
+  // A recovery may have moved the thread while the disk was read.
+  const now = core.journal.getThread(threadId);
+  if (now === null || now.cwd !== thread.cwd || now.archived || core.journal.isClosed()) return;
+  recordFolderGone(core.journal, now, worktree, turnId);
+  core.bus.emit('thread.updated', withLoad(core, now));
+}
+
+/** A folder found again ends the thread's wait for a recovery. */
+export function folderBack(core: Core, threadId: ThreadId): void {
+  if (!clearFolderGone(core.journal, threadId)) return;
+  const thread = core.journal.getThread(threadId);
+  if (thread !== null) core.bus.emit('thread.updated', withLoad(core, thread));
 }
 
 /**

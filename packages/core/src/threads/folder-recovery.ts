@@ -1,0 +1,139 @@
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Project, ProjectId, RpcParams, ThreadFolderAction, ThreadSummary } from '@boite/contracts';
+import type { Core } from '../core.ts';
+import { messageOf, refused } from '../errors.ts';
+import { worktreeRemovalKey } from '../worktree-cleanup-state.ts';
+import type { PlacedWorktree } from '../worktree.ts';
+import { ensureThreadCwd, folderPresent, ThreadCwdGone } from './cwd.ts';
+import { clearFolderGone, folderGoneKey, folderGoneOf } from './folder-gone-state.ts';
+import { draftFolderName, makeDraftFolder } from './inputs.ts';
+import { withLoad } from './records.ts';
+
+const ACTIONS: readonly ThreadFolderAction[] = ['check', 'folder', 'worktree'];
+
+/**
+ * `threads.recoverFolder`: the ways out of a missing folder, each answering
+ * the row. Everything a refusal can come from is checked before anything is
+ * made on disk; a worktree made here is removed again when writing the row
+ * fails.
+ */
+export async function recoverFolder(core: Core, params: RpcParams<'threads.recoverFolder'>): Promise<ThreadSummary> {
+  const { threadId, action } = params;
+  if (!ACTIONS.includes(action)) {
+    throw refused(`threads.recoverFolder.action must be one of ${ACTIONS.join(', ')}`, { threadId, field: 'action', expected: ACTIONS.join(', ') });
+  }
+  const thread = core.threads.require(threadId);
+  requireMovable(core, thread);
+  if (action === 'check') return check(core, thread);
+  if (await folderPresent(thread.cwd)) {
+    throw refused(`the folder ${thread.cwd} of thread ${threadId} is there: there is nothing to recover`, { threadId, field: 'threadId', expected: 'a thread whose folder is gone' });
+  }
+  if (thread.agentSessionId || thread.projectId === null) {
+    throw refused('a mochi\'s own thread keeps its folder: put that folder back and check again', { threadId, field: 'threadId', expected: 'a conversation thread' });
+  }
+  return action === 'folder' ? intoFolder(core, thread, params.projectId) : intoWorktree(core, thread);
+}
+
+function requireMovable(core: Core, thread: ThreadSummary): void {
+  const threadId = thread.id;
+  if (thread.archived) throw refused('an archived thread runs nothing: restore it first', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
+  if (thread.parentThreadId) {
+    throw refused('a sub-thread works where its parent does; recover the parent thread instead', { threadId, parentThreadId: thread.parentThreadId, field: 'threadId', expected: 'a thread that is not a sub-thread' });
+  }
+  if (core.threads.isBusy(threadId)) {
+    throw refused('this thread has a turn running or queued; stop it first', { threadId, reason: 'turn-in-flight', field: 'threadId', expected: 'an idle thread' });
+  }
+}
+
+/**
+ * The folder looked at again, after the silent restore a turn tries. Back,
+ * the turn it failed resumes when it is still the thread's last; gone, the
+ * row keeps its `folderGone`.
+ */
+async function check(core: Core, thread: ThreadSummary): Promise<ThreadSummary> {
+  const failed = folderGoneOf(core.journal, thread)?.turnId ?? null;
+  try {
+    await ensureThreadCwd(core, thread);
+  } catch (error) {
+    if (error instanceof ThreadCwdGone) return withLoad(core, core.threads.require(thread.id));
+    throw error;
+  }
+  const back = core.threads.require(thread.id);
+  if (failed !== null && core.threads.resumes.recoveryOf(back)?.turnId === failed) {
+    // The folder is back either way; a resume refused (an account gone) leaves its Resume card.
+    try { core.threads.resumes.resume({ threadId: thread.id, turnId: failed }); }
+    catch (error) { core.log('warn', `thread ${thread.id}: its folder is back but the turn it failed did not resume: ${messageOf(error)}`, { threadId: thread.id }); }
+  }
+  return withLoad(core, core.threads.require(thread.id));
+}
+
+/** An existing project's folder: its own project's puts it back there, another's moves it there. */
+async function intoFolder(core: Core, thread: ThreadSummary, projectId: ProjectId | undefined): Promise<ThreadSummary> {
+  if (typeof projectId !== 'string' || projectId.length === 0) {
+    throw refused('choosing another folder names the project to work in', { threadId: thread.id, field: 'projectId', expected: 'a project whose folder exists' });
+  }
+  const target = core.projects.require(projectId);
+  await requireProjectFolder(thread, target);
+  if (target.id !== thread.projectId) {
+    const moved = await core.threads.move(thread.id, target.id, true);
+    recovered(core, thread);
+    return moved;
+  }
+  const cwd = target.kind === 'drafts' ? makeDraftFolder(target.path, draftFolderName(thread.title, new Date())) : target.path;
+  return relocate(core, thread, target, cwd, null, false);
+}
+
+/** A new worktree of its project: its branch again, from here or the remote, else the remote's default as it is now. */
+async function intoWorktree(core: Core, thread: ThreadSummary): Promise<ThreadSummary> {
+  const project = core.projects.require(thread.projectId);
+  await requireProjectFolder(thread, project);
+  if (project.kind === 'drafts' || !(await stat(join(project.path, '.git')).then(() => true, () => false))) {
+    throw refused(`${project.path} is not a git repository: a worktree needs one; choose another folder instead`, { threadId: thread.id, projectId: project.id, field: 'projectId', expected: 'a project in a git repository' });
+  }
+  const placed = await freshWorktree(core, thread, project);
+  try {
+    return relocate(core, thread, project, placed.path, placed.branch, placed.namingPending ?? false);
+  } catch (error) {
+    await core.worktrees.remove(thread.id, project, placed);
+    throw error;
+  }
+}
+
+async function freshWorktree(core: Core, thread: ThreadSummary, project: Project): Promise<PlacedWorktree> {
+  const branch = thread.branch;
+  if (branch === null) return core.worktrees.add(thread.id, project);
+  // In the folder it had, as the silent restore does: the caller found it gone.
+  if (await core.worktrees.recover(thread.id, project, branch, thread.cwd)) return { branch, path: thread.cwd };
+  return await core.worktrees.fromRemote(thread.id, project, branch, thread.cwd) ?? core.worktrees.add(thread.id, project);
+}
+
+async function requireProjectFolder(thread: ThreadSummary, project: Project): Promise<void> {
+  if (await folderPresent(project.path)) return;
+  throw refused(`the folder ${project.path} of project ${project.name} does not exist`, {
+    threadId: thread.id, projectId: project.id, path: project.path, field: 'projectId', expected: 'a project whose folder exists',
+  });
+}
+
+/**
+ * The row in its new folder. The records that kept the thread waiting go
+ * first, since a worktree made again in the same place keeps the same `cwd`
+ * and every client must hear the row without them; they come back when the
+ * row cannot be written.
+ */
+function relocate(core: Core, thread: ThreadSummary, project: Project, cwd: string, branch: string | null, namingPending: boolean): ThreadSummary {
+  const kept = [folderGoneKey(thread.id), worktreeRemovalKey(thread.id)].map(key => [key, core.journal.getSetting(key)] as const);
+  recovered(core, thread);
+  try {
+    return withLoad(core, core.threads.moves.relocate(thread.id, project, cwd, branch, namingPending));
+  } catch (error) {
+    for (const [key, value] of kept) if (value !== undefined) core.journal.setSetting(key, value);
+    throw error;
+  }
+}
+
+/** The cleanup's notice and the missing folder's record go once the thread works elsewhere. */
+function recovered(core: Core, thread: ThreadSummary): void {
+  clearFolderGone(core.journal, thread.id);
+  core.journal.deleteSetting(worktreeRemovalKey(thread.id));
+}

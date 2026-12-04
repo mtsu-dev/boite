@@ -198,6 +198,17 @@ export class ThreadMove {
     }
   }
 
+  /**
+   * `threads.recoverFolder`: the thread, whose folder is gone, works in `cwd`
+   * of `target` from now on, its own project included, written as the user's
+   * move: its agent starts afresh there unless its session follows folders,
+   * and its next message says where it is. Background work left in the gone
+   * folder stops. The caller checked the thread may move and made `cwd`.
+   */
+  relocate(threadId: ThreadId, target: Project, cwd: string, branch: string | null, branchNamingPending: boolean): ThreadSummary {
+    return this.#write(this.threads.require(threadId), target, cwd, branch, true, 'user', branchNamingPending);
+  }
+
   /** A waiting move goes with an archived or removed thread. */
   forget(threadId: ThreadId): void {
     this.#waiting.delete(threadId);

@@ -55,6 +55,7 @@ import type { SubscriptionProxyRpcEvents, SubscriptionProxyRpcMethods } from './
 import type { TerminalsRpcEvents, TerminalsRpcMethods } from './terminals';
 import type { SharedProjectsRpcEvents, SharedProjectsRpcMethods } from './shared-projects';
 import type { ThreadsRpcEvents, ThreadsRpcMethods } from './threads';
+import type { ThreadFolderRpcMethods } from './thread-folder';
 import type { PromptSuggestionsRpcEvents } from './prompt-suggestions';
 import type { TodosRpcEvents, TodosRpcMethods } from './todos';
 import type { TraceRpcEvents, TraceRpcMethods } from './trace';
@@ -75,6 +76,7 @@ export * from './mcp-input';
 export * from './plugin-source';
 export * from './projects';
 export * from './threads';
+export * from './thread-folder';
 export * from './rewind';
 export * from './owner-thread';
 export * from './agent-tasks';
@@ -162,6 +164,7 @@ export interface RpcMethods extends
   McpRpcMethods,
   ProjectsRpcMethods,
   ThreadsRpcMethods,
+  ThreadFolderRpcMethods,
   UsageRpcMethods,
   TurnsRpcMethods,
   MessagesRpcMethods,

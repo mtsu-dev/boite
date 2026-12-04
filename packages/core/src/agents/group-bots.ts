@@ -449,6 +449,7 @@ export class GroupBots {
   async act(params: RpcParams<'resident.act'>): Promise<{ thread: ProjectThreadRow }> {
     const { peer, result } = await this.#ask(params.threadId, params.machine!, 'resident.act', 'bot.act', {
       target: params.target, action: params.action, ...(params.title === undefined ? {} : { title: params.title }), ...(params.project === undefined ? {} : { project: params.project }),
+      ...(params.recovery === undefined ? {} : { recovery: params.recovery }),
     });
     const row = rowOf((result as { thread?: unknown } | null)?.thread);
     if (row === null) throw unavailable(`${peer.name} sent no thread`, { field: 'machine' });
@@ -607,6 +608,7 @@ function rowOf(value: unknown): ProjectThreadRow | null {
     ...(raw.done === true ? { done: true as const } : {}), branch: capped(raw.branch, 300), questions: count(raw.questions), permissions: count(raw.permissions),
     pullRequest: url !== null && typeof pull?.number === 'number' && (state === 'OPEN' || state === 'CLOSED' || state === 'MERGED') ? { number: pull.number, url, state } : null,
     updatedAt: raw.updatedAt, lastCompletedAt: typeof raw.lastCompletedAt === 'number' ? raw.lastCompletedAt : null,
+    ...(typeof raw.folderGone === 'string' ? { folderGone: raw.folderGone.slice(0, 4_096) } : {}),
   };
 }
 

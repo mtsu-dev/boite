@@ -172,8 +172,19 @@ keeps its name. The header shows the branch.
 - When a worktree's folder is deleted by hand or by a script while its branch
   stays, the next message to its conversation, yours or one Boite sends,
   checks the branch out there again with all its commits. Changes that were never committed are gone with
-  the folder. When the branch is gone too, the conversation says which folder
-  is missing.
+  the folder. When that cannot work (the branch is gone, the project folder
+  was moved or deleted, or Remove settled worktrees took the folder), the
+  conversation stops sending and shows a card in place of the message box:
+  - Check again looks for the folder once more and, when it is back, resumes
+    the message that failed.
+  - Choose another folder continues in a project you pick, with the
+    conversation's history.
+  - Continue in a fresh worktree makes a new worktree of the project, on the
+    conversation's branch when it still exists on this computer or on the
+    remote, else from the project's default branch as it is now.
+
+  The card is the same on the phone. An agent or a mochi gets the same choices
+  with `boite thread recover`.
 - Remove settled worktrees, in Manage project, retires a worktree an hour
   after all its conversations are done or archived, only when its last commit
   is on another branch or in a merged pull request. It keeps worktrees with

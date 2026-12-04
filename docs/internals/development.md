@@ -250,6 +250,38 @@ never made again from HEAD: `turns.start` then refuses the missing folder, and
 an automatic turn fails with that sentence instead of the agent's own error
 (Claude Code blames its native binary) and plans no resume.
 
+### A thread whose folder is gone
+
+When the silent restore above cannot bring the folder back, the thread waits
+for a choice instead of failing every turn. `turns.start` refuses with
+`reason: 'cwd-gone'` in the error data (`ThreadCwdGoneData`), the composer
+holds the queued message with that refusal, and an automatic turn fails once
+without a retry. Both record the folder in the journal setting
+`folder-gone:<threadId>` (`threads/folder-gone-state.ts`): the path, the first
+failure's date, the failed turn, the branch and whether a worktree can be made.
+Every row carries it as `ThreadSummary.folderGone` while the thread still names
+that folder and is not archived, and `thread.updated` goes out when it appears
+or clears. A send that finds the folder again clears it.
+
+`threads.recoverFolder` (`threads/folder-recovery.ts`) offers three actions,
+each refused by field before anything is made on disk:
+
+- `check` runs the silent restore again. When the folder is back and the turn
+  the record names is still the thread's resumable turn, it resumes it.
+- `folder` with `projectId`: that project's folder exists. Its own project puts
+  the thread back in the project folder (a new draft folder in the drafts);
+  another project is an ordinary move.
+- `worktree` needs the project folder in a git repository. The thread's branch
+  is checked out again from here, then from the remote (`Worktrees.fromRemote`
+  fetches it and sets its upstream), else a new worktree starts from the
+  remote's default branch.
+
+The folder and worktree actions go through `ThreadMove.relocate`, which writes
+the move note and resets the session as a move does, and clear the
+`folder-gone` and `worktree-removed` records. A sub-thread, an archived or busy
+thread and a mochi's own thread are refused. Mochis reach the same actions with
+`resident.act` and `action: 'recover'`, and the CLI with `boite thread recover`.
+
 ### Settled worktree cleanup
 
 The core removes a worktree it created once its work is settled
@@ -318,8 +350,9 @@ a reason is looked at again an hour later, or as soon as its HEAD moves.
 Each thread that stood there gets `worktreeRemoved` on its summary: the path,
 branch, whether the branch went, the reason (`pr-merged` or `clean`) and the
 pull request. The done notice and, after Move to Recent, the composer show it:
-the thread can be read but a turn is refused because the folder is gone. The
-field disappears once the thread moves to another folder.
+the thread can be read but a turn is refused because the folder is gone, and
+the thread offers the recovery above. The field disappears once the thread
+moves to another folder.
 
 Owners turn this off per project through `projects.setAutoRemoveWorktrees`
 (owner only), shown as Remove settled worktrees beside Ask to finish

@@ -12,7 +12,7 @@ import { STOP_DEADLINE, TurnAttempts, type TurnAttemptState } from './turn-attem
 import { stderrTail } from '../drivers/stderr-tail.ts';
 import { turnSwitch } from './switch-notice.ts';
 import { writeTurnError } from './turn-error.ts';
-import { folderPresent, restoreThreadCwd, ThreadCwdGone } from './cwd.ts';
+import { folderPresent, markFolderGone, restoreThreadCwd, ThreadCwdGone } from './cwd.ts';
 import { abortable } from '../abortable.ts';
 import { remoteWorkflow } from '../delegation/remote-wire.ts';
 import { stageComposerResult } from '../delegation/composer-results.ts';
@@ -212,6 +212,9 @@ export class TurnRunner {
     if (result.status === 'error' && !result.refusal && !(await folderPresent(state.thread.cwd))) {
       const gone = new ThreadCwdGone(threadId, state.thread.cwd);
       result = { ...result, error: gone.message, diagnosticError: `${gone.message}; the agent said: ${result.diagnosticError ?? result.error ?? 'nothing'}`, cwdGone: true };
+      // The thread waits for someone to choose where it goes on: each later turn would fail the same way.
+      try { await markFolderGone(this.#core, threadId, turnId); }
+      catch (error) { reportSettlementError(this.#core, threadId, turnId, 'missing folder', error); }
     }
     if (!this.#core.journal.isClosed()) {
       // A failure no driver wrote (route check, worktree, checkpoint, preparation) still says why, else the turn only reads "failed". A gone folder has its own notice.
