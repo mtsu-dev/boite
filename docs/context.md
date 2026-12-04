@@ -81,7 +81,8 @@ at the full price. Before sending, Boite asks:
 
 - Compact, then send: the conversation is summarized first, and your message
   goes as soon as the summary is ready. This turn costs a little more, every
-  later one less.
+  later one less. If the summary fails, your message waits in the queue above
+  the box: send it from there, or compact again.
 - Send as is: the message goes now, with the whole conversation.
 - Cancel: the message stays in the box.
 

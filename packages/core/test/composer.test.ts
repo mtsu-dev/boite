@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { RpcErrorCode, type ComposerCursor, type ComposerRecord, type ComposerValue } from '@boite/contracts';
+import { COMPACTION_FAILED, RpcErrorCode, type ComposerCursor, type ComposerRecord, type ComposerValue } from '@boite/contracts';
 import { echoThread, holdAccountTurns, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -915,4 +915,35 @@ test('a private draft transfer identifies its privacy before thread.created and 
   expect(tombstone).toMatchObject({ privateMode: true, value: null });
   expect(leaks).toEqual([]);
   expect(h.core.journal.db.query('SELECT count(*) AS n FROM composer_records').get()).toEqual({ n: 0 });
+});
+
+test.each([['succeeds goes after it', 'done'], ['fails is held', 'error']] as const)('a prompt queued behind a compaction that %s', async (_case, outcome) => {
+  h = await startTestCore();
+  const a = await h.connect();
+  const { threadId } = await echoThread(h, a);
+  let compacting!: (status: 'done' | 'error') => void;
+  const prompts: string[] = [];
+  restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    prompts.push(ctx.prompt);
+    if (ctx.prompt !== '[compact]') return { stop() {}, done: Promise.resolve({ status: 'done', sessionId: 'echo-1', usage: null }) };
+    return { stop() {}, done: new Promise<TurnResult>(resolve => { compacting = status => resolve({ status, sessionId: 'echo-1', usage: null, ...(status === 'error' ? { error: 'compact failed' } : {}) }); }) };
+  } });
+  await a.call('turns.start', { threadId, prompt: 'first' });
+  await waitFor(() => h.core.threads.get(threadId).status === 'idle' && !!h.core.threads.get(threadId).sessionId);
+  const compaction = await a.call('threads.compact', { threadId });
+  const thread = h.core.threads.get(threadId);
+  const choice = { providerId: thread.providerId, accountId: thread.accountId, model: thread.model, effort: thread.effort, permissionMode: thread.permissionMode, speed: thread.speed ?? null };
+  await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0, value: { input: { ...value('').input, queued: [{ id: 'after-compact', text: 'meant for the summary', attachments: [], choice, afterCompaction: compaction.id }] } } });
+  await Bun.sleep(30);
+  expect(prompts).toEqual(['first', '[compact]']);
+  compacting(outcome);
+  if (outcome === 'done') {
+    await waitFor(() => prompts.includes('meant for the summary'));
+    return;
+  }
+  await waitFor(() => h.core.composer.storage.get('inputs', threadId).value?.input.paused === true);
+  const held = h.core.composer.storage.get('inputs', threadId).value!.input;
+  expect(held.queued[0]?.request?.failed).toBe(COMPACTION_FAILED);
+  await Bun.sleep(30);
+  expect(prompts).toEqual(['first', '[compact]']);
 });

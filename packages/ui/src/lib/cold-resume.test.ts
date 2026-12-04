@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { PromptCache } from '@boite/contracts';
+import type { PromptCache, Thread } from '@boite/contracts';
 import { COLD_RESUME_TOKENS, coldPrefix } from './cold-resume';
 import { CACHE_LIFETIME_MS } from './switch-warning';
+import { keepsModel } from './composer-choice';
+import type { Choice, Store } from './store.svelte';
 
 const now = 1_800_000_000_000;
 const cache = (age: number, more: Partial<PromptCache> = {}): PromptCache =>
@@ -40,5 +42,25 @@ describe('coldPrefix', () => {
     // An agent that reports no cache reads every request whole: a pause changes nothing for it.
     expect(coldPrefix(thread(150_000, null, { cached: 0, at: now - 2 * CACHE_LIFETIME_MS }), now)).toBeNull();
     expect(coldPrefix(thread(150_000, null, { at: now - 2 * CACHE_LIFETIME_MS }), now)).toBeNull();
+  });
+});
+
+describe('keepsModel', () => {
+  // A thread stored on the `default` alias, which the agent resolves to `agent-pick`, while the configured default the chips show is `preset`.
+  const store = (configured: string) => ({
+    composerChoice: (choice: Choice) => choice.model === 'default' ? { ...choice, model: configured } : choice,
+    resolvedChoice: (choice: Choice) => choice.model === 'default' ? { ...choice, model: 'agent-pick' } : choice,
+  }) as unknown as Store;
+  const stored = { providerId: 'claude', accountId: 'a', permissionMode: 'default', model: 'default', effort: null, speed: null } as unknown as Thread;
+  const chips = (model: string): Choice => ({ providerId: 'claude', accountId: 'a', permissionMode: 'default', model, effort: null, speed: null }) as Choice;
+
+  it('is false when a send would first move the thread to another model than the one it runs', () => {
+    expect(keepsModel(store('preset'), stored, chips('preset'))).toBe(false);
+  });
+
+  it('is true when the chips show what the thread already runs, or for a mochi, which a send never moves', () => {
+    expect(keepsModel(store('agent-pick'), stored, chips('agent-pick'))).toBe(true);
+    expect(keepsModel(store('preset'), { ...stored, agentSessionId: 'mochi' } as Thread, chips('preset'))).toBe(true);
+    expect(keepsModel(store('agent-pick'), stored, chips('other'))).toBe(false);
   });
 });

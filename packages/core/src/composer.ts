@@ -1,5 +1,5 @@
 import type { ComposerChoice, ComposerQueuedPrompt, ComposerRecord, ComposerValue, RpcEvents, RpcParams, ThreadSummary, Turn } from '@boite/contracts';
-import { composerInputThreadId, isComposerKey, privateTerminalComposerId } from '@boite/contracts';
+import { COMPACTION_FAILED, composerInputThreadId, isComposerKey, privateTerminalComposerId } from '@boite/contracts';
 import type { Core } from './core.ts';
 import type { Connection } from './router.ts';
 import { promptOrigin } from './client-preferences.ts';
@@ -282,6 +282,12 @@ export class Composer {
       const item = value.input.queued[0]!;
       const delivery = this.storage.delivery(item.id);
       if (delivery?.status === 'delivered') { this.#complete(section, recordId, item.id); continue; }
+      // A prompt sent after a compaction (the cold resume question) waits for it and is held when it failed: it was meant for the summary.
+      if (section === 'inputs' && item.afterCompaction && !item.request) {
+        const compaction = this.#core.journal.getTurn(item.afterCompaction);
+        if (compaction?.status === 'queued' || compaction?.status === 'running') return;
+        if (compaction?.status === 'error') { this.#hold(section, recordId, item.id, COMPACTION_FAILED); return; }
+      }
       // An app that sent this prompt itself and died before the answer queues it
       // again under the same request id: the receipt says whether it arrived.
       // None means it never did, and its start goes once, as the receipt dedups

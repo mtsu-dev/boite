@@ -30,12 +30,17 @@ export interface ComposerAttachment {
   assetId: string;
 }
 
+/** Why a prompt queued behind a failed compaction (`ComposerQueuedPrompt.afterCompaction`) is held. */
+export const COMPACTION_FAILED = 'The compaction before this message failed; send it as is or compact again.';
+
 export interface ComposerQueuedPrompt {
   id: string;
   text: string;
   attachments: ComposerAttachment[];
   previewReferences?: PreviewReference[];
   afterBoundary?: string;
+  /** The compaction turn this prompt follows: it goes once that turn is done, and is held if the compaction fails. */
+  afterCompaction?: string;
   choice?: ComposerChoice;
   /** The enqueueing app's experiments, retained across reconnect and restart. */
   experiments?: ExperimentId[];

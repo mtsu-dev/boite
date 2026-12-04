@@ -104,6 +104,9 @@ test('compacting first runs the compaction, then sends the message as the next t
   // Nothing left while the question is open.
   expect(userTexts()).not.toContain('Pick the trace tab up again');
   query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+  // The Enter that answered, still held: its repeats reach the emptied box and must not Send now over the compaction.
+  await waitFor(() => input().value === '');
+  for (let i = 0; i < 3; i++) input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
   await waitFor(() => compactions() === before + 1);
   await waitFor(() => userTexts().includes('Pick the trace tab up again') && !store.busy);
   const messages = store.openThread!.messages;
@@ -231,11 +234,26 @@ test('typing on or leaving the thread while the core answers sends nothing and k
   expect(store.openThread!.messages.length).toBe(sent);
   expect(input().value).toBe('Meant for the trace tab');
 
+  // Away and back to the same thread before the core answered: the send was left, it does not resume.
+  gate = new Promise<void>((resolve) => { release = resolve; });
+  coldThread();
+  await write('Meant for the trace tab');
+  await waitFor(() => capabilities.mock.calls.length === 3);
+  await store.open(other.id);
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace');
+  coldThread();
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(dialog()).toBeNull();
+  expect(store.openThread!.messages.length).toBe(sent);
+  expect(input().value).toBe('Meant for the trace tab');
+
   // Another device changes the thread's agent, account or model meanwhile: the question no longer fits.
   gate = new Promise<void>((resolve) => { release = resolve; });
   coldThread();
   await write('Under the old model');
-  await waitFor(() => capabilities.mock.calls.length === 3);
+  await waitFor(() => capabilities.mock.calls.length === 4);
   store.openThread!.selectionVersion = (store.openThread!.selectionVersion ?? 0) + 1;
   release();
   await new Promise((resolve) => setTimeout(resolve, 20));

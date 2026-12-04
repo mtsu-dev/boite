@@ -114,29 +114,32 @@ export interface ColdPrompt {
   here(): boolean;
   /** The box still holds the prompt, its text and attachments. */
   unchanged(): boolean;
-  /** Queues the prompt and empties the box; the queue sends it once the compaction's turn ends. */
-  queue(): boolean;
+  /** Queues the prompt behind the compaction turn `compaction` and empties the box; it goes once that turn is done. */
+  queue(compaction: string): boolean;
 }
 
 /**
  * What the composer does with a prompt for `thread` that `coldAsks` let
  * through: `send` it now; `stop`, cancelled, the owner left the thread or the
- * machine, changed the box or the thread's selection changed meanwhile, or the
- * compaction was refused; or `compact`, the compaction started and the prompt
- * is queued. The prompt stays in the box, where a reload keeps it as a draft,
- * until the compaction started; it is queued only if the box still holds it.
+ * machine (a trip away and back included), changed the box or the thread's
+ * selection changed meanwhile, or the compaction was refused; or `compact`,
+ * the compaction started and the prompt is queued behind it. The prompt stays
+ * in the box, where a reload keeps it as a draft, until the compaction
+ * started; it is queued only if the box still holds it, and the queue holds
+ * it if the compaction fails.
  */
 export async function coldSend(store: Store, thread: Thread, prompt: ColdPrompt): Promise<'send' | 'stop' | 'compact'> {
   const held = asking.get(store) ?? new Set<string>();
   if (held.has(thread.id)) return 'stop';
   asking.set(store, held.add(thread.id));
   try {
-    const version = thread.selectionVersion ?? 0;
-    const same = () => (store.openThread?.selectionVersion ?? 0) === version;
+    const version = thread.selectionVersion ?? 0, navigation = store.navigationGeneration;
+    const same = () => (store.openThread?.selectionVersion ?? 0) === version && store.navigationGeneration === navigation;
     const still = () => prompt.here() && prompt.unchanged() && same();
     const answer = await coldResume(store, thread, still);
     if (answer === 'cancel' || !still()) return 'stop';
     if (answer === 'send') return 'send';
-    return await store.compact() && still() && prompt.queue() ? 'compact' : 'stop';
+    const compaction = await store.compact();
+    return compaction !== null && still() && prompt.queue(compaction) ? 'compact' : 'stop';
   } finally { held.delete(thread.id); }
 }

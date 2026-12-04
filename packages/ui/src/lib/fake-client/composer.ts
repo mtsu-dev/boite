@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
-  answerAttachmentError, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, composerActivity, composerBatch, composerBytes, composerInputThreadId,
+  answerAttachmentError, ATTACHMENTS_PER_TURN, COMPACTION_FAILED, ATTACHMENTS_TOTAL_MAX_BYTES, composerActivity, composerBatch, composerBytes, composerInputThreadId,
   attachmentError, composerPage, composerRevision, COMPOSER_RECORD_MAX_BYTES, decodedBytes, isComposerActivity, isComposerKey, previewReferencesError, privateTerminalComposerId, providerSupportsSteering, RpcErrorCode,
   type Attachment, type ComposerChoice, type ComposerCursor, type ComposerQueuedPrompt, type ComposerRecord, type ComposerValue, type RpcEventName, type RpcEvents,
 } from '@boite/contracts';
@@ -131,6 +131,16 @@ export class FakeComposerState {
     const threadId = composerInputThreadId(row.id);
     const thread = ctx.threads.get(threadId);
     if (!thread || thread.archived || ['queued', 'waiting'].includes(thread.status)) return;
+    // As the core's pump: a prompt sent after a compaction waits for it, and is held when it failed.
+    const compaction = head.afterCompaction && !head.request ? thread.turns.find(turn => turn.id === head.afterCompaction) : undefined;
+    if (compaction?.status === 'queued' || compaction?.status === 'running') return;
+    if (compaction?.status === 'error') {
+      const held = copy(value);
+      held.input.paused = true;
+      held.input.queued[0]!.request = { id: head.id, choice: head.choice ?? null, queuedAt: Date.now(), failed: COMPACTION_FAILED };
+      this.write(row.section, row.id, held);
+      return;
+    }
     if ([...ctx.pendingPermissions.values()].some(item => item.request.threadId === threadId) || [...ctx.pendingQuestions.values()].some(item => item.request.threadId === threadId && !item.request.async)) return;
     const running = thread.status === 'running';
     const forced = this.forced.get(row.id) === head.id;

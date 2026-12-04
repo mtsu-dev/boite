@@ -461,7 +461,7 @@
     const resumed = !editedThread && inputStore.openThread?.id === inputKey && !prompt.trimStart().startsWith('/') ? inputStore.openThread : null;
     const cold = resumed && coldAsks(inputStore, resumed, sendChoice) ? await coldSend(inputStore, resumed, {
       here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === prompt && state.attachments === images,
-      queue: () => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) && (emptyBox(state), resetHistory(state), recall = null, true) }) : 'send';
+      queue: afterCompaction => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, afterCompaction, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) && (emptyBox(state), resetHistory(state), recall = null, true) }) : 'send';
     if (cold !== 'send') { requestAnimationFrame(grow); return; }
     state.sending = true;
     const finishImageSend = trackImageSend(state, prompt, images);
@@ -741,6 +741,8 @@
     if (boxEmpty && docked && !event.shiftKey && pickOption(store, docked, event.key)) { event.preventDefault(); return; }
     if (event.key === 'Enter' && !event.shiftKey && !touchScreen()) {
       event.preventDefault();
+      // A held Enter sends once: its repeats would reach Send now on the queue it just filled.
+      if (event.repeat) return;
       if (boxEmpty && sendNow && !reply) sendQueuedNow();
       // A question the box does not answer goes with its picks.
       else if (boxEmpty && docked && docked.id !== reply?.id && repliesOf(store).picks[docked.id]?.length) void sendAnswer(store, docked);

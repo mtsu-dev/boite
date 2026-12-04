@@ -439,7 +439,7 @@ export class ComposerSync {
   #queueShape(entry: QueuedPrompt, privateMode = false): ComposerQueuedPrompt {
     return { id: entry.id ?? '', text: entry.text, attachments: entry.attachments.map(file => this.#fileShape(file, privateMode)),
       ...(entry.previewReferences?.length ? { previewReferences: references(entry.previewReferences) } : {}),
-      ...(entry.afterBoundary ? { afterBoundary: entry.afterBoundary } : {}),
+      ...(entry.afterBoundary ? { afterBoundary: entry.afterBoundary } : {}), ...(entry.afterCompaction ? { afterCompaction: entry.afterCompaction } : {}),
       ...(entry.choice ? { choice: { ...$state.snapshot(entry.choice) } } : {}),
       ...(entry.experiments ? { experiments: [...entry.experiments] } : {}),
       ...(entry.sentFrom !== undefined ? { sentFrom: entry.sentFrom && { ...entry.sentFrom } } : {}),
@@ -487,7 +487,7 @@ export class ComposerSync {
     };
     const queued: QueuedPrompt[] = value.input.queued.map(entry => ({ id: entry.id, text: entry.text, attachments: entry.attachments.map(file),
       ...(entry.previewReferences?.length ? { previewReferences: entry.previewReferences } : {}),
-      ...(entry.afterBoundary ? { afterBoundary: entry.afterBoundary } : {}),
+      ...(entry.afterBoundary ? { afterBoundary: entry.afterBoundary } : {}), ...(entry.afterCompaction ? { afterCompaction: entry.afterCompaction } : {}),
       ...(entry.choice ? { choice: entry.choice as Choice } : {}),
       ...(entry.experiments ? { experiments: [...entry.experiments] } : {}),
       ...(entry.sentFrom !== undefined ? { sentFrom: entry.sentFrom && { ...entry.sentFrom } } : {}),

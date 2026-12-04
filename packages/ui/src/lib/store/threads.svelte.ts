@@ -166,12 +166,12 @@ export class Threads {
   /** A move waits on the children at work; one that only asks, its turn over, does not hold it. */
   moveBlocked(threadId: ThreadId): boolean { return (this.#workingChildren.get(threadId)?.count ?? 0) > 0; }
 
-  /** Compacts the open thread; true once the core started it, false when it refused (the store shows why). */
-  async compact(): Promise<boolean> {
+  /** Compacts the open thread; the compaction turn's id once the core started it, null when it refused (the store shows why). */
+  async compact(): Promise<string | null> {
     const thread = this.openThread;
-    if (!thread) return false;
-    let started = false;
-    await this.ctx.command('threads.compact', { threadId: thread.id, expectedSelectionVersion: thread.selectionVersion ?? 0 }, () => { started = true; });
+    if (!thread) return null;
+    let started: string | null = null;
+    await this.ctx.command('threads.compact', { threadId: thread.id, expectedSelectionVersion: thread.selectionVersion ?? 0 }, turn => { started = turn.id; });
     return started;
   }
 

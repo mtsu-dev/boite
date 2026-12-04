@@ -28,6 +28,9 @@ export function queuedChoice(store: Store, thread: Thread | null, choice: Choice
  * (`lib/cold-resume.ts`): its compaction would run on the old selection.
  */
 export function keepsModel(store: Store, thread: Thread, choice: Choice): boolean {
-  const shown = store.composerChoice(threadChoice(thread));
-  return (['providerId', 'accountId', 'model'] as const).every(field => (shown[field] ?? null) === (choice[field] ?? null));
+  const own = threadChoice(thread), shown = store.composerChoice(own);
+  if (!(['providerId', 'accountId', 'model'] as const).every(field => (shown[field] ?? null) === (choice[field] ?? null))) return false;
+  // A send first moves the thread to the model its chips show when that differs from the one it runs now
+  // (a stored `default` alias against another configured default, `deliverySelection`); a mochi never moves.
+  return !!thread.agentSessionId || shown.model === store.resolvedChoice(own).model;
 }

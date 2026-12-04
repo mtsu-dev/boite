@@ -386,7 +386,10 @@ tokens when all of these hold:
 
 A command, an edit, a queued send and an offline send are not asked. Neither
 is a send that changes the agent, account or model (`keepsModel` in
-`lib/composer-choice.ts`): the compaction would run on the old selection. The
+`lib/composer-choice.ts`): the compaction would run on the old selection. That
+includes a thread stored on an alias such as `default` that resolves to
+another model than the configured default its chips show, since a send first
+moves it there, as `deliverySelection` does. The
 switch warnings (`lib/switch-warning.ts`) cover such a change only within an
 hour of the last reading, so a switch on a cold thread is asked nothing. A
 thread that cannot compact is not asked either: no `sessionId`, or
@@ -396,10 +399,13 @@ without a `compact` command among others) or failing.
 The check that something is cold (`coldAsks`) runs before any await, so a
 warm send empties the box at once. Once the core answered, after the question
 and after the compaction started, a send stops, leaving the text where it is,
-when the owner left the thread or the machine, changed the box, or the
-thread's agent, account or model changed (its `selectionVersion`, from another
-device too). In the dialog a held Enter
-answers nothing, and Enter on the checkbox toggles it as Space does.
+when the owner left the thread or the machine (a trip away and back included,
+by `navigationGeneration`), changed the box, or the thread's agent, account or
+model changed (its `selectionVersion`, from another device too). In the
+dialog a held Enter answers nothing, and Enter on the checkbox toggles it as
+Space does; in the composer a held Enter sends once, so its repeats never
+reach Send now on the queue the answer just filled. The dialog's buttons wrap
+to a second row when three long labels do not fit (French on a 320 px phone).
 
 The question is the shared confirm dialog: Compact, then send; Send as is;
 Cancel, with a Remember my choice on this device checkbox (`ConfirmRequest.remember`,
@@ -410,12 +416,17 @@ needs no settings write. Settings, General, In the conversation (a phone's
 Conversations page) sets it back. Compact, then send calls `threads.compact`
 with the prompt still in the box, where a reload keeps it as a draft, and once
 the core started it, moves the prompt into the composer queue with the chips'
-choice and empties the box. Until then `coldBusy` holds that thread's other
+choice and `afterCompaction`, the compaction turn's id, and empties the box.
+Until then `coldBusy` holds that thread's other
 sends on that machine, so nothing overtakes or repeats it; other threads and
 machines send freely. The core refuses to steer into a compaction
 (`threads/user-steering.ts`), so the queue sends the prompt as the next turn
-when the compaction ends, on the real core and the fake alike. A refused
-compaction leaves the text in the box. Text changed while the compaction
+when the compaction ends, on the real core and the fake alike. The queue
+waits while that turn is queued or running and holds the prompt with
+`COMPACTION_FAILED` when it ended in error: the message was meant for the
+summary, so the owner chooses, from the held queue, to send it as is. A
+stopped compaction (Stop, or Send now on the queue) does not hold it: the
+queue then behaves as after any stopped turn. A refused compaction leaves the text in the box. Text changed while the compaction
 starts stays in the box unsent: the compaction runs, the new words wait for
 their own Enter.
 

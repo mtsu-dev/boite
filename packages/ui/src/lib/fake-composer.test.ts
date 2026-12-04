@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { RpcErrorCode, type ComposerChoice, type ComposerRecord, type ComposerValue } from '@boite/contracts';
+import { COMPACTION_FAILED, RpcErrorCode, type ComposerChoice, type ComposerRecord, type ComposerValue } from '@boite/contracts';
 import { FakeClient } from './fake-client';
 
 const clients: FakeClient[] = [];
@@ -277,4 +277,26 @@ test('a live mode update does not hide an effort change and return in the fake',
   await client.call('composer.put', { section: 'inputs', id: thread.id, expectedRevision: saved.revision, value: saved.value, sendNow: true });
   expect(await queuedIds(client, thread.id)).toEqual(['mode-after-effort-return']);
   expect(await userTexts(client, thread.id)).not.toContain('Wait for the new selection');
+});
+
+test('as the core, a prompt queued behind a compaction that failed is held, not sent', async () => {
+  // `?retry=usage-unknown` leaves t-trace's last turn failed: it stands in for the compaction.
+  window.history.replaceState(null, '', '/?retry=usage-unknown');
+  try {
+    const client = await ready();
+    const thread = await client.call('threads.get', { threadId: 't-trace' });
+    const failed = thread.turns.at(-1)!;
+    expect(failed.status).toBe('error');
+    const choice: ComposerChoice = { providerId: thread.providerId, accountId: thread.accountId, model: thread.model,
+      effort: thread.effort, permissionMode: thread.permissionMode, speed: thread.speed ?? null };
+    const queued = value('');
+    queued.input.queued.push({ id: 'after-compact', text: 'Meant for the summary', attachments: [], choice, afterCompaction: failed.id });
+    await client.call('composer.put', { section: 'inputs', id: 't-trace', expectedRevision: 0, value: queued });
+    await vi.waitFor(async () => {
+      const input = (await client.call('composer.list', {})).find(row => row.id === 't-trace')!.value!.input;
+      expect(input.paused).toBe(true);
+      expect(input.queued[0]?.request?.failed).toBe(COMPACTION_FAILED);
+    });
+    expect((await client.call('threads.get', { threadId: 't-trace' })).messages.some(message => message.parts.some(part => part.type === 'text' && part.text === 'Meant for the summary'))).toBe(false);
+  } finally { window.history.replaceState(null, '', '/'); }
 });

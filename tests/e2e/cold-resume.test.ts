@@ -69,6 +69,34 @@ test('a send to a long thread whose cache expired asks first on desktop and phon
   }
 }, 60_000);
 
+test('in French on a 320 px phone, every answer stays whole inside the card', async () => {
+  await page.evaluate(`localStorage.setItem('boite.locale', 'fr')`);
+  try {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
+    await page.reload();
+    await page.waitFor(`document.querySelector('[data-thread-id]')`);
+    await coldThread();
+    await page.type('[data-testid=composer-input]', 'Reprends le panneau');
+    await page.click('[data-testid=composer-send]');
+    await page.waitFor(`document.querySelector('[data-testid=confirm-dialog]')`);
+    expect(await page.text('[data-testid=confirm-ok]')).toBe('Compacter, puis envoyer');
+    expect(await page.evaluate(`(() => {
+      const card = document.querySelector('[data-testid=confirm-dialog]').getBoundingClientRect();
+      return [...document.querySelectorAll('[data-testid=confirm-dialog] .actions button')].map(button => {
+        const box = button.getBoundingClientRect(), label = button.querySelector('.ui-label');
+        return box.left >= card.left && box.right <= card.right && box.right <= innerWidth && label.scrollWidth <= label.clientWidth + 1;
+      });
+    })()`)).toEqual([true, true, true]);
+    await capture('cold-resume-phone-fr');
+    await page.click('[data-testid=confirm-cancel]');
+    await page.waitFor(`!document.querySelector('[data-testid=confirm-dialog]')`);
+  } finally {
+    await page.evaluate(`localStorage.removeItem('boite.locale')`);
+    await page.reload();
+    await page.waitFor(`document.querySelector('[data-thread-id]')`);
+  }
+}, 60_000);
+
 test('the remembered answer shows and changes in the conversation settings on desktop and phone', async () => {
   for (const phone of [false, true]) {
     await viewport(phone);

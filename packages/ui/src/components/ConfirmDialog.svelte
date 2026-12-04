@@ -177,8 +177,10 @@
   }
   .remember input { margin: 0; accent-color: var(--color-accent); }
 
+  /* Three long labels (a French phone) take two rows rather than leaving the card. */
   .actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-2);
     margin-top: var(--space-4);
