@@ -71,4 +71,22 @@ describe('desktop smoke evidence', () => {
       '  401   400   400 R     98.0       00:30 /tmp/Boite.app/Contents/MacOS/boite-core',
     ]);
   });
+
+  test('keeps the app group, the keeper of the data directory and everything below them, even listed before its parent', async () => {
+    const { processTree } = await import('./desktop-smoke-evidence.ts');
+    const header = '  PID  PPID  PGID TPGID STAT  %CPU     ELAPSED TTY      COMMAND';
+    const ps = [
+      header,
+      '  400     1   400     0 S      0.0       00:31 ??       /tmp/Boite.app/Contents/MacOS/boite-shell',
+      '  401   400   400     0 S      0.5       00:30 ??       /tmp/Boite.app/Contents/MacOS/boite-core',
+      '  390   410   390   390 Ss+    0.0       00:02 ttys003  /bin/sh',
+      '  410     1   410     0 Ss     0.1       00:20 ??       /tmp/Boite.app/Contents/MacOS/boite-core --keeper --data-dir /tmp/boite-installed-a/data --socket /tmp/k.sock',
+      '  420     1   420     0 Ss     0.0       00:20 ??       /tmp/Boite.app/Contents/MacOS/boite-core --keeper --data-dir /tmp/boite-installed-b/data --socket /tmp/other.sock',
+      '  421   420   421   421 Ss+    0.0       00:02 ttys004  /bin/sh',
+    ].join('\n');
+    const tree = processTree(ps, row => row.pgid === 400 || row.command.includes('/tmp/boite-installed-a/data'));
+    expect(tree.rows.map(row => [row.pid, row.tty])).toEqual([[400, '??'], [401, '??'], [390, 'ttys003'], [410, '??']]);
+    expect(tree.text.split('\n')[0]).toBe(header);
+    expect(tree.rows[3]!.command).toEndWith('--socket /tmp/k.sock');
+  });
 });

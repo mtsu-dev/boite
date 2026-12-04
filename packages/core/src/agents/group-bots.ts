@@ -394,15 +394,15 @@ export class GroupBots {
       const head = `Turn ${String(event.status)} in ${about}.${pr}\n`;
       // As on its own machine: a failure waits the batch delay, a finished turn the thread's pace (`wake-pace.ts`).
       const paced = event.status === 'error' ? undefined : { paced: `${peer.coreId}/${row.id}`, brief: `${head}${typeof event.answer === 'string' ? `Its final answer: ${quoted(cutAnswer(event.answer, ref))}` : 'No text answer.'}` };
-      this.#store.projects.notify(agent, key, `${head}${answer}`, paced && event.mochi !== true ? 'paced' : NOTICE_BATCH_MS, threadIds, paced);
+      this.#store.projects.notify(agent, key, `${head}${answer}`, paced && event.mochi !== true ? 'paced' : NOTICE_BATCH_MS, threadIds, paced, event.status === 'error');
     } else if (event.kind === 'ask' && event.question) {
       const question = event.question;
       const options = Array.isArray(question.options) && question.options.length ? `\nOptions, by id: ${JSON.stringify(Object.fromEntries(question.options.map(option => [option.id, option.label])))}` : '';
       this.#store.projects.notify(agent, key, `The ${about} asks the user, ask ${question.id} (still pending when you read this only if boite thread show ${ref} lists it).\nQuestion: ${quoted(cut(String(question.text)))}${options}`,
-        follows ? NOTICE_BATCH_MS : QUESTION_GRACE_MS, threadIds);
+        follows ? NOTICE_BATCH_MS : QUESTION_GRACE_MS, threadIds, undefined, true);
     } else if (event.kind === 'permission' && event.permission) {
       const permission = event.permission;
-      this.#store.projects.notify(agent, key, `The ${about} waits on the user's permission for the tool ${quoted(String(permission.tool))}${permission.description ? `, described as ${quoted(String(permission.description))}` : ''}. Only the user can allow it, on ${peer.name}.`, QUESTION_GRACE_MS, threadIds);
+      this.#store.projects.notify(agent, key, `The ${about} waits on the user's permission for the tool ${quoted(String(permission.tool))}${permission.description ? `, described as ${quoted(String(permission.description))}` : ''}. Only the user can allow it, on ${peer.name}.`, QUESTION_GRACE_MS, threadIds, undefined, true);
     }
   }
 

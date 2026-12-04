@@ -125,6 +125,9 @@ export class TurnRunner {
     const permissions = this.#attempts.open(state);
 
     let result: TurnResult;
+    // When the agent answered, before the settlement: a usage limit's reset is compared with it (`LimitResumes`),
+    // not with the end of the settlement, which a file checkpoint can hold past a reset still ahead then.
+    let answeredAt: number | undefined;
     let started = false;
     /** A quota resume stopped before its launch: still queued, never settled as a run. */
     let unlaunched = false;
@@ -165,6 +168,7 @@ export class TurnRunner {
       assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
       const driver = getDriver(provider.protocol);
       result = await this.#attempts.run(queued, state, { provider, account, driver }, permissions);
+      answeredAt = Date.now();
       if (state.running.execution?.operation === 'coordination' && result.status === 'done') this.#core.coordination.submitted(threadId, turnId);
     } catch (error) {
       unlaunched = quota !== null && !started && state.stop.signal.aborted;
@@ -233,7 +237,7 @@ export class TurnRunner {
     const remoteParent = this.#core.delegation.remote.parentOf(threadId);
     const child = !!thread.parentThreadId || (remoteParent !== undefined && !remoteWorkflow(remoteParent));
     const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit'
-      ? await this.threads.limitResumes.prepareChild(thread, finished, result.refusal, state.stop.signal) : undefined;
+      ? await this.threads.limitResumes.prepareChild(thread, finished, { ...result.refusal, reportedAt: answeredAt }, state.stop.signal) : undefined;
     // A quota resume refused before its agent, or before a later attempt: its parent's result commits with the failure, for the results recovery to send.
     const stageResult = child && quota && (!started || state.quota?.refused) && result.status === 'error' ? () => stageComposerResult(this.#core, finished) : undefined;
     const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageResult, backgroundLossSent: state.backgroundLossSent };
@@ -258,7 +262,7 @@ export class TurnRunner {
       } catch (error) { reportSettlementError(this.#core, threadId, turnId, 'card cleanup', error); }
     }
     const queuedInputInterrupted = result.queuedInputInterrupted === true;
-    const limit = result.status === 'error' && !queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit' ? result.refusal : null;
+    const limit = result.status === 'error' && !queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit' ? { ...result.refusal, reportedAt: answeredAt } : null;
     this.#core.bus.emit('turn.finished', finished);
     if (result.status === 'error') {
       this.#core.log('error', `turn ${turnId} failed: ${result.diagnosticError ?? result.error ?? 'unknown error'}`, { source: thread.providerId, event: 'turn.failed', threadId, turnId });

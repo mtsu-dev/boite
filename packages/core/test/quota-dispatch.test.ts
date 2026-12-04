@@ -17,7 +17,8 @@ afterEach(async () => { for (const h of cores.splice(0)) await h.stop(); for (co
 /** An echo driver that records every prompt; a prompt with HOLD-ON waits until released, and with `holdSecond` a quota resume as the second prompt too. */
 function answering(holdSecond = false) {
   const prompts = new Map<string, string[]>();
-  const held = new Map<string, (result?: TurnResult) => void>();
+  // A result given as a function is read once the answer is written, when the agent reports it.
+  const held = new Map<string, (result?: TurnResult | (() => TurnResult)) => void>();
   restores.push(setDriver('echo', { protocol: 'echo', startTurn(ctx: TurnContext) {
     prompts.set(ctx.thread.id, [...(prompts.get(ctx.thread.id) ?? []), ctx.prompt]);
     const answer = () => {
@@ -29,7 +30,7 @@ function answering(holdSecond = false) {
     const count = prompts.get(ctx.thread.id)!.length;
     if (!(ctx.prompt.includes('HOLD-ON') && count === 1) && !(holdSecond && ctx.turn.execution?.quotaResume && count === 2)) { answer(); return { done: Promise.resolve(done), stop() {} }; }
     const finished = Promise.withResolvers<TurnResult>();
-    held.set(ctx.thread.id, result => { held.delete(ctx.thread.id); answer(); finished.resolve(result ?? done); });
+    held.set(ctx.thread.id, result => { held.delete(ctx.thread.id); answer(); finished.resolve(typeof result === 'function' ? result() : result ?? done); });
     return { done: finished.promise, stop() { held.delete(ctx.thread.id); finished.resolve({ status: 'stopped', sessionId: null, usage: null }); } };
   } }));
   return { prompts, held };
@@ -481,8 +482,10 @@ test('a quota resume builds its driver environment from the account it rechecked
  * A child on `pc` of a parent on `desk` failed on a usage limit whose reset
  * its provider reported, on a selection with no quota reader; its resume is
  * held in the queue as the reset admits it. Resolves once it is admitted.
+ * `settlesAfterReset`: the failed turn's file checkpoint ends only once that
+ * reset passed.
  */
-async function resetResume() {
+async function resetResume(settlesAfterReset = false) {
   const { held, prompts } = answering();
   const desk = await startTestCore();
   const pc = await startTestCore({ onShutdown: () => undefined });
@@ -510,11 +513,25 @@ async function resetResume() {
   const { marginMs } = LIMIT_RESUME;
   LIMIT_RESUME.marginMs = 0;
   restores.push(() => { LIMIT_RESUME.marginMs = marginMs; });
-  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 300 } });
+  // 300 ms from the agent's report, read once its answer is written: under load that write alone outlasted it.
+  let resetsAt = Number.POSITIVE_INFINITY;
+  if (settlesAfterReset) {
+    const checkpoints = pc.core.threads.codeCheckpoints;
+    const end = checkpoints.end.bind(checkpoints);
+    const holding = spyOn(checkpoints, 'end').mockImplementation((turnId, signal) => turnId !== failed.id ? end(turnId, signal) : (async () => {
+      await end(turnId, signal);
+      while (Date.now() <= resetsAt) await Bun.sleep(resetsAt + 1 - Date.now());
+    })());
+    restores.push(() => holding.mockRestore());
+  }
+  held.get(id)!(() => {
+    resetsAt = Date.now() + 300;
+    return { status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } };
+  });
   const receipt = (on: TestCore = pc) => on.core.journal.turnRequest(id, `limit-resume_${failed.id}`)?.turn_id ?? null;
   await waitFor(() => receipt() !== null, 5_000);
   const dispatched = () => (prompts.get(id) ?? []).length - 1;
-  return { desk, pc, pcOwner, threadId, id, admitted: receipt()!, receipt, release, dispatched };
+  return { desk, pc, pcOwner, threadId, id, failed: failed.id, resetsAt, admitted: receipt()!, receipt, release, dispatched };
 }
 
 // Before, a reset-time resume on the selection that hit the limit, held in the queue or carried by a restart, lost the proof of its admission:
@@ -531,6 +548,16 @@ test.each(['a queue wait', 'a restart'] as const)('a reset-time quota resume on 
   await waitFor(() => settled(on, s.admitted), 5_000);
   expect({ dispatched: s.dispatched(), status: on.core.journal.getTurn(s.admitted)?.status, receipt: s.receipt(on), restarted: on.core.journal.turnRequest(s.id, `restart_${s.admitted}`) })
     .toEqual({ dispatched: 1, status: 'done', receipt: s.admitted, restarted: null });
+}, 20_000);
+
+// Before, the reset was compared with the end of the failed turn's settlement: one that passed while its file checkpoint ran
+// counted as a window already reset when the limit was reported, and the child never resumed. Under load, the settlement alone did.
+test('a remote child whose reset passes while its failed turn settles still resumes', async () => {
+  const s = await resetResume(true);
+  expect(s.pc.core.journal.getTurn(s.failed)!.finishedAt!).toBeGreaterThan(s.resetsAt);
+  s.release();
+  await waitFor(() => settled(s.pc, s.admitted), 5_000);
+  expect({ dispatched: s.dispatched(), status: s.pc.core.journal.getTurn(s.admitted)?.status }).toEqual({ dispatched: 1, status: 'done' });
 }, 20_000);
 
 // The reset basis keeps the room, not the rest: a Stop the parent filed while it waited still holds it back.
