@@ -36,7 +36,7 @@ export const strings = {
     betweenRounds: 'Round {round} is done. The thread that started the council decides what comes next.',
     closed: 'Council closed. Its reviews went back to the thread.',
     closeRound: 'Close this round',
-    closeRoundHint: 'Close this round now: a member keeps what it already wrote, and one with no answer has no score',
+    closeRoundHint: 'Close this round now: a reply still being written is dropped, and a member with no finished reply has no score',
     stop: 'Stop the council',
     placeholder: 'Write to the salon · @ to address one AI',
     send: 'Send',

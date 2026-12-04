@@ -54,7 +54,8 @@ bun run e2e
 Desktop and phone (no right-click-only action); every affected protocol
 (Claude, ACP, Codex, Muse, pi, echo; limits in
 [providers](docs/internals/providers.md)); the real core and the fake client;
-reverse actions (create/archive, install/uninstall, subscribe/unsubscribe);
+reverse actions (create/archive, install/uninstall, subscribe/unsubscribe,
+warm session/core shutdown);
 Windows and Linux (exact process events exist only on Windows).
 
 Run the relevant checks before claiming success. Visual changes need captures
@@ -74,6 +75,9 @@ failure existing coverage cannot catch.
   updates its page in the same pull request.
 - [Technical reference](docs/internals/README.md): one page per subject,
   indexed there. Verify source paths before describing behavior.
+
+Edit tracked docs in this worktree, never through an absolute path that can
+change another checkout.
 
 ## Pull requests
 

@@ -19,6 +19,8 @@ General, What agents may do alone, under Other conversations an agent reaches:
 | This machine | The conversations of every project on this machine |
 | All my machines | The conversations of every project, here and on the machines you trust |
 
+- An install that already had conversations before this setting existed
+  starts on All my machines, and Boite never changes that choice by itself.
 - The setting belongs to one machine and only its owner changes it. An agent
   that needs more asks with a card you approve or refuse.
 - It never cuts a conversation from the subagents it started, a workflow from

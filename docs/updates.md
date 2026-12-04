@@ -100,8 +100,11 @@ for that machine and find the Agent updates card:
   it again brings back the skipped one.
 - Automatic updates makes that machine update its agents by itself. It is off
   by default.
-- An agent that no longer starts after its update gets the version it had
-  before back, and the broken version is skipped.
+- An agent installed with npm that no longer starts after its update is
+  reinstalled at the version it had before, and the broken version is
+  skipped. If that reinstall fails too, the agent shows the error. An agent
+  updated by its own tool, like Grok, gets no rollback: a failed update shows
+  its error.
 - An agent whose newest version Boite cannot read shows Checks by itself and
   Run its updater.
 

@@ -24,6 +24,8 @@ app sets the status, on that computer, and another machine of your group
 keeps its own. A phone lists the card under General when it is paired as the
 owner, and its switch changes that computer's choice. Show project names is
 kept by the app you set it in: turn it on in the desktop app itself.
+A computer that had the Discord rich presence experiment on keeps the status
+on.
 
 It works with the Discord app and its Canary and PTB builds, and with
 Vesktop, Legcord, Equibop, WebCord and other clients that show a Discord

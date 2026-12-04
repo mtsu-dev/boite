@@ -41,8 +41,8 @@ better: a workflow is a tool it may reach for, not an obligation.
 
 A step without a model runs on the conversation's agent, account, model and
 reasoning level. A step on a shared project's host uses the host's model,
-permissions and checkout, and the limit on executions running at once does not
-apply to it. The agent can add steps to a run that is still going, after
+permissions and checkout. It counts toward the run's limit on steps running at
+once, and the host applies its own limit too. The agent can add steps to a run that is still going, after
 it read the first results.
 
 ## Read the graph

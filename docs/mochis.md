@@ -42,7 +42,8 @@ model, and the line "This mochi runs with full access to this machine". Approve
 creates it; Decline creates nothing, and the agent is told either way. To let
 agents create mochis without that card, turn on Create mochis without asking in
 Settings, General, What agents may do alone. A mochi created this way has full
-access to this machine.
+access to this machine. An install that already had conversations before this
+setting existed starts with it on.
 
 You talk to a mochi in its conversation like in any thread. A request it
 needs tools for gets one sentence first, saying what it will look at and what
