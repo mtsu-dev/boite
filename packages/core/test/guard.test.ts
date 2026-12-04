@@ -8,7 +8,7 @@ import { AudioEndpoint, NO_ENDPOINT, NO_ENDPOINT_RETRY_MS } from '../src/platfor
 import type { AudioSessions } from '../src/platform/windows/audio-sessions.ts';
 import { MUTE_BATCH_MS, MuteLogic } from '../src/platform/windows/mute-logic.ts';
 import { jobsWorkerRunning, setJobsIdleGrace } from '../src/platform/windows/jobs.ts';
-import type { ThreadId, Turn } from '@boite/contracts';
+import type { ProcessRecord, ThreadId, Turn } from '@boite/contracts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 
@@ -697,16 +697,19 @@ describeWindows('the focus guard Worker', () => {
       const script = "Bun.spawn([process.execPath, '-e', 'setTimeout(() => {}, 400)'], { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true }).exited.then(() => {})";
       const run = async (): Promise<{ most: number; guarded: boolean; drained: boolean }> => {
         const seen = { most: 0, guarded: false, drained: false };
-        const watch = setInterval(() => {
+        // Read as each of this thread's processes starts and exits, not on a timer: an event loop stalled
+        // while the grandchild lives handles its start and its exit back to back, with no tick between them.
+        const watch = harness.core.bus.onCommitted((name, payload) => {
+          if ((name !== 'process.started' && name !== 'process.exited') || (payload as ProcessRecord).threadId !== threadId) return;
           seen.most = Math.max(seen.most, procs.liveCount(threadId));
           seen.guarded ||= procs.guardStatus().running;
           seen.drained ||= jobsWorkerRunning();
-        }, 5);
+        });
         const child = procs.spawnPiped(threadId, process.execPath, ['-e', script]);
         child.proc.stdin.end();
         await child.exited;
         await waitFor(() => procs.liveCount(threadId) === 0, 10000);
-        clearInterval(watch);
+        watch();
         return seen;
       };
 

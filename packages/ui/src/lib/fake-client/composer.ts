@@ -68,8 +68,8 @@ export class FakeComposerState {
     if (bytes > COMPOSER_RECORD_MAX_BYTES) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `composer.value: expected at most ${COMPOSER_RECORD_MAX_BYTES} serialized UTF-8 bytes` });
     if (owner) this.owners.set(key, owner);
     this.records.set(key, record);
-    // As the core, a boundary or a Send now lasts only while the queue holds something.
-    if (section === 'inputs' && !value?.input.queued.length) { this.boundaries.delete(id); this.forced.delete(id); }
+    // As the core, a Send now lasts only while the queue holds something; the turn's boundary outlives an emptied queue.
+    if (section === 'inputs' && !value?.input.queued.length) this.forced.delete(id);
     const revision = previous && composerRevision(record, previous, () => bytes);
     for (const client of this.clients) if (client !== writer && this.visible(key, client)) {
       if (revision && client.core.features?.composerPages) client.emit('composer.revision', copy(revision));
@@ -81,12 +81,16 @@ export class FakeComposerState {
   observe<E extends RpcEventName>(ctx: FakeContext, event: E, payload: RpcEvents[E]): void {
     if (event === 'composer.updated') return;
     if (event === 'turn.toolCompleted') {
+      // As the core, kept with no queue: a prompt queued before it can be put after it.
       const boundary = { ...payload as RpcEvents['turn.toolCompleted'], fresh: true };
-      if (this.records.get(keyOf('inputs', boundary.threadId))?.value?.input.queued.length) {
-        this.boundaries.set(boundary.threadId, boundary);
-        this.schedule(ctx);
-        queueMicrotask(() => { boundary.fresh = false; });
-      }
+      this.boundaries.set(boundary.threadId, boundary);
+      // The delivery this schedules reads `fresh` before the microtask below clears it.
+      this.schedule(ctx);
+      queueMicrotask(() => { boundary.fresh = false; });
+    }
+    if (event === 'turn.finished') {
+      const { threadId } = payload as RpcEvents['turn.finished'];
+      if (!this.records.get(keyOf('inputs', threadId))?.value?.input.queued.length) this.boundaries.delete(threadId);
     }
     if (event === 'thread.removed') {
       const { threadId, undoable } = payload as RpcEvents['thread.removed'];
@@ -190,6 +194,8 @@ export class FakeComposerState {
       const current = copy(latest);
       current.input.queued = current.input.queued.filter(item => !consumed.has(item.id));
       this.write('inputs', row.id, current, owner);
+      // As the core's pump: a delivery that empties the queue uses up the boundary.
+      if (!current.input.queued.length) this.boundaries.delete(row.id);
     } catch (error) {
       const current = this.records.get(key)?.value;
       if (current) {

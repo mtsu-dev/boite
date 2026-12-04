@@ -2150,6 +2150,41 @@ describe('Store', () => {
     }
   });
 
+  // coordination-live-ui.test.ts: after a reload, the list landed while the page was opening the thread it had shown,
+  // whose row that open held, and the thread came back with its panel gone.
+  test('a reload keeps the layout of a thread whose row an open still holds', async ({ ready }) => {
+    // Whole lists, as a page that has just loaded reads.
+    const { store, client } = await ready({ delayMs: 0, missing: ['threads.listChanges'] });
+    const shown = store.threads.find((t) => t.status === 'idle' && !t.parentThreadId)!;
+    store.machineId = 'http://a.test';
+    const key = store.threadKey(shown.id);
+    rightPanel.for(key).open('trace');
+    // The list has not landed yet, so no row is held for the thread.
+    store.threads = store.threads.filter((t) => t.id !== shown.id);
+    const call = client.call.bind(client);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const listed = vi.fn();
+    const spy = vi.spyOn(client, 'call').mockImplementation((async (method: RpcMethodName, params: never) => {
+      if (method === 'threads.list') { const answer = await call(method, params); listed(); return answer; }
+      if ((params as { threadId?: string } | undefined)?.threadId === shown.id) await held;
+      return call(method, params);
+    }) as typeof client.call);
+    try {
+      const reload = store.reload();
+      const opening = store.open(shown.id);
+      await waitFor(() => (listed.mock.calls.length > 0 ? true : undefined));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      release();
+      await Promise.all([reload, opening]);
+      expect(store.openThread?.id).toBe(shown.id);
+      expect(rightPanel.threads[key]?.isOpen).toBe(true);
+    } finally {
+      spy.mockRestore();
+      rightPanel.forget(key);
+    }
+  });
+
   test('an answer sent while the socket is down says so and can be sent again', async ({ store, client }) => {
     await store.open('t-scheduler');
     client.drop();

@@ -45,15 +45,18 @@ export class Composer {
     this.#unsubscribe = core.bus.onCommitted((name, payload) => {
       if (name === 'turn.toolCompleted') {
         const boundary: ToolBoundary = { ...payload as RpcEvents['turn.toolCompleted'] };
-        if (!this.storage.queued.has(recordKey('inputs', boundary.threadId))) return;
         const handle = core.threads.runner.handles.get(boundary.threadId);
         const outputRevision = handle?.outputRevision;
         if (handle && outputRevision !== undefined) boundary.cancel = { handle, outputRevision };
+        // Kept with no queue here yet: a prompt queued before this boundary can reach the core after it,
+        // and goes at this boundary, not the next one. Its `afterBoundary` names the last one its app saw.
         this.#boundaries.set(boundary.threadId, boundary);
         this.#schedule([{ section: 'inputs', id: boundary.threadId }]);
       } else if (['turn.finished', 'thread.updated', 'permission.resolved', 'question.answered'].includes(name)) {
         const thread = payload as { threadId?: string; id?: string };
         const id = thread.threadId ?? thread.id!;
+        // A boundary no queue took ends with its turn; a queue's own pump drops it when it starts the next turn.
+        if (name === 'turn.finished' && !this.storage.queued.has(recordKey('inputs', id))) this.#boundaries.delete(id);
         this.#schedule([{ section: 'inputs', id }, { section: 'inputs', id: privateTerminalComposerId(id) }]);
       } else if (name === 'project.updated') this.#schedule(this.storage.queued.values());
       else if (name === 'thread.removed' && !(payload as { undoable?: boolean }).undoable) {
@@ -229,7 +232,8 @@ export class Composer {
       return saved;
     });
     if (params.section === 'inputs') {
-      if (!record.value?.input.queued.length) { this.#boundaries.delete(params.id); this.#forced.delete(params.id); }
+      // An emptied queue keeps the turn's boundary: the app's typing can reach the core after it, ahead of the prompt it queued before it.
+      if (!record.value?.input.queued.length) this.#forced.delete(params.id);
       else if (params.sendNow) this.#forced.set(params.id, record.value.input.queued[0]!.id);
     }
     this.#schedule([{ section: params.section, id: params.id }]);
