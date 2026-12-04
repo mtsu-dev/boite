@@ -338,8 +338,8 @@ On the desktop, right click the mochi at the head of the sidebar and pick Move
 to a machine, or use the Machine row of its settings.
 Its memory, notes, routines and the end of its conversation go along; the old
 conversation stays archived where it was. A mochi at work moves once its turn
-and the threads it started are done. Its `skills/` and `notebooks/` folders,
-and its choice of connectors, stay behind.
+and the threads it started are done. Its `skills/` and `notebooks/` folders
+and its choice of connectors stay behind.
 
 ## Teams
 
