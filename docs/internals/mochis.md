@@ -898,7 +898,7 @@ parts of Boite use. A closed item leaves for `memories-archive.md` as
 its first date, so `boite mochi recall` finds it. The list holds
 `AGENT_OPEN_ITEMS_MAX` (40) items and `AGENT_OPEN_MAX` (8,000) characters, an
 item's text 300; a change that grows it past either is refused with the oldest
-items and how to close or merge them, and a close or an update in place never is.
+items and how to close or merge them, and a close or an update in place is never refused.
 
 Nothing migrates: the list starts with the first item or the first nightly
 tidy. Once it exists, it rides in the memory section of the context block,
