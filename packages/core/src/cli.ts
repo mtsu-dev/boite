@@ -17,7 +17,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { AGENT_ENV } from '../../contracts/src/agent-door.ts';
 import { AGENT_SETTING_KEYS } from '../../contracts/src/agent-setting-requests.ts';
 import { SETTINGS_PAGES } from '../../contracts/src/setting-requests.ts';
-import type { AgentTask, AgentTaskChange, GitChange, PanelSurface, RpcParams, SettingsReading, Todo } from '@boite/contracts';
+import type { AgentTask, AgentTaskChange, GitChange, PanelSurface, RpcParams, ServerUpdateStatus, SettingsReading, Todo } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import { CORE_VERSION } from './version.ts';
 import { resolveDataDir } from './paths.ts';
@@ -241,6 +241,12 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     issue: async () => (await families()).issueCommand(rest, client, threadId, agentCaller, io.cwd, print),
     transcripts: async () => (await families()).transcriptsCommand(rest, client, threadId, agentCaller, print),
     server: async () => {
+      // What the row shows: why a build waits, and how a move off Nightly ends.
+      const serverLines = (state: ServerUpdateStatus): string[] => [`server: ${state.currentVersion}`, `channel: ${state.channel}`, `update: ${state.phase}`,
+        ...(state.version ? [`version: ${state.version}`] : []),
+        ...(state.phase === 'blocked' && state.blocked ? [`blocked: ${state.version} reads journal schema ${state.blocked.schema}, older than this server's data (${state.blocked.data}); it waits for a build of the ${state.channel} channel that reads it`] : []),
+        ...(state.pendingMove ? [`moving to release: from ${state.pendingMove.from}, ${state.pendingMove.install === 'auto' ? 'installs by itself' : state.pendingMove.install === 'held' ? 'install it with boite server update' : 'waits for a release that keeps the channel'}`] : []),
+        ...(state.error ? [`error: ${state.error}`] : [])];
       const action = rest[0] ?? 'check';
       if (!['check', 'update', 'cancel', 'channel'].includes(action)) throw new Usage('server expects check, update, cancel or channel');
       if (action === 'channel') {
@@ -252,8 +258,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
         }
         const state = chosen === undefined ? await client.call('core.updateStatus', {})
           : await client.call('core.updateChannel', chosen === 'nightly' ? { channel: chosen, consent: true } : { channel: chosen });
-        print([`server: ${state.currentVersion}`, `channel: ${state.channel}`, `update: ${state.phase}`, ...(state.version ? [`version: ${state.version}`] : []),
-          ...(state.movedToRelease ? [`moved to release: ${state.movedToRelease.at} from ${state.movedToRelease.from}`] : []), ...(state.error ? [`error: ${state.error}`] : [])], state);
+        print([...serverLines(state), ...(state.movedToRelease ? [`moved to release: ${state.movedToRelease.at} from ${state.movedToRelease.from}`] : [])], state);
         return;
       }
       let state = action === 'cancel' ? await client.call('core.updateCancel', {}) : await client.call('core.updateStatus', { refresh: true });
@@ -268,7 +273,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
           if (failure) io.err(`the last attempt failed: ${failure}\n`);
         }
       }
-      print([`server: ${state.currentVersion}`, `channel: ${state.channel}`, `update: ${state.phase}`, ...(state.version ? [`version: ${state.version}`] : []), ...(state.error ? [`error: ${state.error}`] : [])], state);
+      print(serverLines(state), state);
     },
     bot: async () => {
       if (rest[0] === 'event') {

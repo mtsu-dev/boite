@@ -140,12 +140,16 @@
     const state = store.serverUpdater.snapshot;
     return !store.localCore && store.owner && store.connection === 'ready' && state?.choosesChannel === true ? state : null;
   }
-  /** A week after the move, or until the Release replaced the nightly build, the row says it moved by itself. */
-  const MOVED_SHOWN_MS = 7 * 24 * 60 * 60 * 1000;
-  function movedFrom(state: ServerUpdateStatus): string | null {
-    const moved = state.movedToRelease;
-    if (!moved || state.channel !== 'stable') return null;
-    return state.currentVersion.includes('-nightly.') || Date.now() - Date.parse(moved.at) < MOVED_SHOWN_MS ? moved.from : null;
+  /**
+   * The row says the server moved by itself while that move is under way, and
+   * how it ends; the marker of a past move is history and says nothing here.
+   */
+  function moveNote(state: ServerUpdateStatus): string | null {
+    const move = state.pendingMove;
+    if (!move) return null;
+    const end = state.phase === 'blocked' ? strings.appUpdate.movedBlocked
+      : move.install === 'auto' ? strings.serverUpdate.movedInstalls : move.install === 'waits' ? strings.serverUpdate.movedWaits : null;
+    return [fill(strings.serverUpdate.moved, { version: move.from }), end].filter(Boolean).join(' ');
   }
 
   /** The form already on the page takes it; a second one is drawn only when none is. */
@@ -234,7 +238,7 @@
         {@const bots = coreId !== undefined && owner.group?.botsHome === coreId}
         {@const manual = byHand(machine)}
         {@const channel = gone ? null : serverChannel(machine)}
-        {@const moved = channel && movedFrom(channel)}
+        {@const moved = channel && moveNote(channel)}
         {@const shared = groupThreadsShown(machine, owner, coreId)}
         {@const options = optionsOf(machine, shared && !gone)}
         <li data-core-id={coreId} class="machine-card" class:away={gone} class:lost={away(machine) === 'lost'} data-testid="machine-card" data-group-member={coreId && owner.group?.cores.some(core => core.coreId === coreId) ? "true" : undefined} data-machine-id={machine.id} data-away={away(machine) ?? undefined}>
@@ -299,8 +303,7 @@
               <ChannelChoice channel={channel.channel} testid="machine-server-channel"
                 disabled={machine.store.serverUpdater.busy || ['downloading', 'waiting', 'installing'].includes(channel.phase)}
                 onchoose={(next, consent) => machine.store.serverUpdater.setChannel(next, consent)} />
-              <!-- The move says how it ends: with the Release installing by itself, or with the first Release that reads the data. -->
-              {#if moved}<p class="note" data-testid="machine-server-moved">{fill(strings.serverUpdate.moved, { version: moved })}{#if channel.phase === 'blocked'}{' '}{strings.appUpdate.movedBlocked}{:else if channel.currentVersion.includes('-nightly.')}{' '}{strings.serverUpdate.movedInstalls}{/if}</p>
+              {#if moved}<p class="note" data-testid="machine-server-moved">{moved}</p>
               {:else if channel.phase === 'blocked' && channel.version}<p class="note" data-testid="machine-server-blocked">{fill(strings.appUpdate.blocked, { version: channel.version })}</p>{/if}
             </div>
           {/if}

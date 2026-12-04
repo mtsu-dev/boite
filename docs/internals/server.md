@@ -360,8 +360,8 @@ the data directory beside `server-update-result.json`:
 
 | File | Content | Written | Removed |
 | --- | --- | --- | --- |
-| `server-update-channel.json` | `{ "channel": "stable" \| "nightly", "consent"?: { "at", "version" } }` | by a change of channel, and by the move below; whole, through a temporary name | never; Release drops `consent` |
-| `server-moved-to-release.json` | `{ "at": <ISO date>, "from": <build> }` | once, by the move, with `wx` | never |
+| `server-update-channel.json` | `{ "channel": "stable" \| "nightly", "consent"?: { "at", "version" }, "moving"?: { "at", "from" } }` | by a change of channel, and by the move below; whole, through a temporary name | never; Release drops `consent`, any choice drops `moving` |
+| `server-moved-to-release.json` | `{ "at": <ISO date>, "from": <build> }` | once, by the move: written aside, then linked to its name, so it never replaces a valid one | never |
 
 Without a readable file the build's channel is in force, as before. The
 status's `channel` is the channel in force, so a moved nightly build says
@@ -370,12 +370,17 @@ status's `channel` is the channel in force, so a moved nightly build says
 **The rule.** It is the desktop's
 ([consent to Nightly](updates.md#consent-to-nightly)). Each start of a managed
 server settles the channel before any check: when the channel in force is
-Nightly and the file holds no consent, it becomes Release, the file is
-rewritten and the marker is created. The marker is never rewritten: a second
-move only logs `server-update.moved`. A consent keeps Nightly, so an owner who
-confirms Nightly after the move is never moved again. A file that cannot be
-written leaves Release in force for that run, logs a warning, and the next start
-tries again. The status carries the marker as `movedToRelease: { at, from }`.
+Nightly and the file holds no consent, it becomes Release, and the same write
+stores the move under way as `moving`. The marker follows. A start cut short
+between the two, or a marker that could not be written (a warning in
+the logs), is finished by the next start from `moving`. The marker is history
+and never rewritten: a second move only logs `server-update.moved`. A consent
+keeps Nightly, so an owner who confirms Nightly after the move is never moved
+again. A channel file that cannot be written leaves Release in force for that
+run, logs a warning, and the next start tries again. The status carries the
+marker as `movedToRelease: { at, from }` and the move under way as
+`pendingMove: { at, from, install }`; the row shows its notice only while
+`pendingMove` is set.
 
 **The change.** `core.updateChannel` takes `{ channel: "stable" | "nightly",
 consent?: boolean }`, for an owner only, and is not offered to paired devices
@@ -383,11 +388,15 @@ or agents. Nightly without `consent: true` is refused as invalid params naming
 `consent`, by the shared rule in `packages/contracts/src/rpc-params.ts` that
 the router and the fake client both run, before anything changes. Nightly
 records the consent with the date and the running build, or keeps the one
-already there. Release drops it. A change is refused while an update downloads,
-waits or installs; otherwise the server checks the new channel at once and
-answers with that status. `updates.server: "off"` refuses it like the other
-update actions. In Settings, Machines and updates, a managed server's row
-offers the same Release and Nightly buttons as the app's card
+already there. Release drops it. Either choice drops `moving`: the owner chose,
+so nothing installs by itself afterwards, whatever the marker says. A change is
+refused while an update downloads, waits or installs. It waits for every check
+under way, one a client starts meanwhile included, then saves and checks the
+new channel at once, and answers with that status. A lookup that ends after
+the channel changed is dropped, and an install is refused unless its offer was
+found on the channel in force. `updates.server: "off"` refuses the change like
+the other update actions. In Settings, Machines and updates, a managed server's
+row offers the same Release and Nightly buttons as the app's card
 (`ChannelChoice.svelte`), with the same confirmation dialog before Nightly.
 `boite server channel nightly` asks for `--yes` as that confirmation.
 
@@ -395,19 +404,28 @@ offers the same Release and Nightly buttons as the app's card
 build's, the check offers the newest build of that channel even when its
 version is lower, as the desktop's `offer_version` does: a nightly server on
 Release is offered the newest Release. A build of the same channel is offered
-only when newer. The offer then passes the same journal test as the desktop:
-`latest.json`'s `journal_schema` (`0.1.0` without the field counts as 50, any
-other build without it as 0) must be at least this core's `SCHEMA_VERSION`.
-A lower one answers with the `blocked` phase, its version, and
-`server-update.blocked-schema` in the logs; nothing installs it, an explicit
-Update included, and the next check looks again. The row says why.
+only when newer. The lookup reads the GitHub release listing page by page, up
+to ten pages of 100, until one holds a build of the channel, so a run of
+nightlies never hides the newest Release. The offer then passes the same
+journal test as the desktop: `latest.json`'s `journal_schema` (`0.1.0` without
+the field counts as 50, any other build without it as 0) must be at least
+this core's `SCHEMA_VERSION`. A lower one answers with the `blocked` phase, its
+version, `blocked: { schema, data }` and `server-update.blocked-schema` in the
+logs; nothing installs it, an explicit Update included, and the next check
+looks again. The row and `boite server` say why.
 
 **The install after a move.** A moved server still running its nightly build
 installs the Release by itself, at start and at every scheduled check, through
 the same admission, idle gate and turn handoff as the owner's Update
-(`server-update.moved-install`). `updates.server: "check"` holds that install
-for the owner; `"off"` stops the check itself. Once the Release runs, nothing
-installs by itself again.
+(`server-update.moved-install`), only when that Release's `latest.json` says
+`server_channel: true`. `scripts/ci/updater-manifest.ts` writes the field beside
+`journal_schema` for every release built with this code: its core reads the
+stored channel back and offers the choice. v2.0.0 does not say it, and its core
+would drop the choice, so a server that finds it stays on its nightly build;
+`pendingMove.install` is `waits` and the row says it waits for the next
+Release. `updates.server: "check"` holds the install for the owner (`held`);
+`"off"` stops the check itself. Once a release build runs, the start drops
+`moving` and nothing installs by itself again.
 
 ## Building without Docker
 

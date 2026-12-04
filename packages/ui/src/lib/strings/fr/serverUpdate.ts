@@ -23,6 +23,7 @@ export const fr: Translation = {
     legacy: 'Une première mise à jour manuelle est nécessaire pour activer ce bouton.',
     guide: 'Guide de mise à jour',
     moved: 'Passé en Release depuis {version} : Nightly demande votre confirmation.',
-    movedInstalls: 'La Release s’installe toute seule.'
+    movedInstalls: 'La Release s’installe toute seule.',
+    movedWaits: 'Il garde cette version et attend la prochaine Release.'
   }
 };

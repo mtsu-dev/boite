@@ -14,6 +14,8 @@ const REPOSITORY = 'https://github.com/mtsu-dev/boite';
  */
 const OWNERS = [REPOSITORY, 'https://github.com/beboite/boite'];
 const API = 'https://api.github.com/repos/mtsu-dev/boite/releases?per_page=100';
+/** Pages of the listing read before giving up, as the desktop's fallback: a run of nightlies can push a Release off page one. */
+const PAGES = 10;
 const MAX_ARCHIVE_BYTES = 160 * 1024 * 1024;
 const MAX_UNPACKED_BYTES = 400 * 1024 * 1024;
 /** Compressed bytes inflated per step: each step holds the event loop for a few milliseconds. */
@@ -29,6 +31,12 @@ export interface ServerOffer {
    * absent where another installer checks it, the Android controller.
    */
   journalSchema?: number;
+  /**
+   * Its latest.json says `server_channel: true`: the core it installs reads
+   * the stored channel and offers its choice, so a moved server may install
+   * it by itself. v2.0.0 does not say it.
+   */
+  keepsChannel?: boolean;
 }
 
 /**
@@ -66,17 +74,22 @@ async function json(url: string, signal: AbortSignal): Promise<unknown> {
 
 /** The newest immutable release tag of `channel`, with the same stable/nightly split as the desktop. */
 export async function findServerOffer(current: string, channel: 'stable' | 'nightly', arch: string, signal: AbortSignal): Promise<ServerOffer | null> {
-  const releases = await json(API, signal);
-  if (!Array.isArray(releases)) throw new Error('Update release list must be an array');
   const nightly = channel === 'nightly';
-  const candidates = releases.filter(release => release && !release.draft && typeof release.tag_name === 'string'
-    && release.tag_name.startsWith('v') && VERSION.test(release.tag_name.slice(1)) && release.tag_name.includes('-nightly.') === nightly);
-  candidates.sort((a, b) => Bun.semver.order(b.tag_name.slice(1), a.tag_name.slice(1)));
-  const release = candidates[0];
+  let release: { tag_name: string; published_at: string } | undefined;
+  // The listing is newest first: the first page holding a build of the channel holds its newest.
+  for (let page = 1; page <= PAGES && !release; page++) {
+    const releases = await json(`${API}&page=${page}`, signal);
+    if (!Array.isArray(releases)) throw new Error('Update release list must be an array');
+    const candidates = releases.filter(release => release && !release.draft && typeof release.tag_name === 'string'
+      && release.tag_name.startsWith('v') && VERSION.test(release.tag_name.slice(1)) && release.tag_name.includes('-nightly.') === nightly);
+    candidates.sort((a, b) => Bun.semver.order(b.tag_name.slice(1), a.tag_name.slice(1)));
+    release = candidates[0];
+    if (releases.length < 100) break;
+  }
   if (!release || !offerVersion(current, release.tag_name.slice(1), channel)) return null;
   const version: string = release.tag_name.slice(1);
   const manifest = await json(`${REPOSITORY}/releases/download/v${version}/latest.json`, signal) as {
-    version?: unknown; journal_schema?: unknown; platforms?: Record<string, { url?: unknown; signature?: unknown }>;
+    version?: unknown; journal_schema?: unknown; server_channel?: unknown; platforms?: Record<string, { url?: unknown; signature?: unknown }>;
   };
   if (manifest.version !== version) throw new Error('Update manifest version does not match its release');
   const target = arch === 'x64' ? 'linux-x86_64-server' : arch === 'arm64' ? 'linux-aarch64-server' : '';
@@ -87,7 +100,7 @@ export async function findServerOffer(current: string, channel: 'stable' | 'nigh
   if (!url || typeof payload.signature !== 'string' || payload.signature.length > 8192) {
     throw new Error(`Update payload must be the signed ${file} of this release`);
   }
-  return { version, publishedAt: release.published_at, url, signature: payload.signature, journalSchema: journalSchema(manifest) };
+  return { version, publishedAt: release.published_at, url, signature: payload.signature, journalSchema: journalSchema(manifest), keepsChannel: manifest.server_channel === true };
 }
 
 export function verifyPayload(bytes: Uint8Array, signature: string, publicKey = UPDATE_PUBLIC_KEY): void {

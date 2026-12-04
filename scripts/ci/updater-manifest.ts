@@ -62,7 +62,9 @@ export function updaterManifest(version: string, repository: string, payloads: P
   }
   const missing = TARGETS.map(([target]) => target).filter((target) => !platforms[target]);
   if (missing.length) throw new Error(`missing signed payloads for ${missing.join(', ')}`);
-  return { version, notes, pub_date: date, journal_schema, windows_data_lock: true, platforms };
+  // server_channel: the server core reads its stored channel (docs/internals/server.md#update-channel), so a
+  // server moved off Nightly may install this release by itself without losing the choice.
+  return { version, notes, pub_date: date, journal_schema, windows_data_lock: true, server_channel: true, platforms };
 }
 
 /** Every file a release publishes, refusing anything the pipeline did not expect. */

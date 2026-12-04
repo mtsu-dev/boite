@@ -21,6 +21,7 @@ export const strings = {
     legacy: 'Update it once manually to enable this button.',
     guide: 'Update guide',
     moved: 'Moved to Release from {version}: Nightly needs your confirmation.',
-    movedInstalls: 'The Release installs by itself.'
+    movedInstalls: 'The Release installs by itself.',
+    movedWaits: 'It stays on this build and waits for the next Release.'
   }
 } as const;

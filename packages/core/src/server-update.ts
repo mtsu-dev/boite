@@ -8,7 +8,7 @@ import { SCHEMA_VERSION } from './journal/schema.ts';
 import { processPlatform } from './platform/index.ts';
 import type { AndroidServerInstallation, AndroidServerUpdatePlatform, ServerInstallation, ServerUpdatePlatform, ServerUpdatePlan } from './server-update/types.ts';
 import type { ServerOffer } from './server-update/release.ts';
-import { buildChannel, readMoved, saveChannel, settleChannel, type ServerChannel } from './server-update/channel.ts';
+import { buildChannel, saveChannel, settleChannel, type Moved, type ServerChannel } from './server-update/channel.ts';
 
 export interface ServerUpdateOptions {
   platform?: ServerUpdatePlatform;
@@ -44,13 +44,17 @@ export class ServerUpdates {
   #failed: { version: string | null; error: string } | null = null;
   /** The newest build of the channel when it cannot read this server's data: nothing installs it. */
   #blocked: { version: string; schema: number } | null = null;
+  /** The channel `#offer` was found on: an offer is published and installed only on the channel in force. */
+  #offerChannel: ServerChannel | null = null;
+  /** The move under way, as settled at start; any choice of channel ends it. */
+  #moving: Moved | null = null;
 
   constructor(core: Core, options: ServerUpdateOptions = {}) {
     this.#core = core;
     this.#options = options;
     this.#state = { mode: existsSync('/.dockerenv') ? 'docker' : 'manual', phase: 'idle', currentVersion: core.version,
       version: null, channel: buildChannel(core.version), publishedAt: null,
-      checkedAt: null, received: 0, total: null, error: null, choosesChannel: false, movedToRelease: null };
+      checkedAt: null, received: 0, total: null, error: null, choosesChannel: false, movedToRelease: null, pendingMove: null, blocked: null };
     try {
       this.#resultText = readFileSync(join(core.dataDir, 'server-update-result.json'), 'utf8');
       this.#takeResult(JSON.parse(this.#resultText));
@@ -74,6 +78,8 @@ export class ServerUpdates {
   #move(patch: Partial<ServerUpdateStatus>): ServerUpdateStatus {
     const was = this.#state.phase;
     this.#state = { ...this.#state, ...patch };
+    if (this.#state.phase !== 'blocked') this.#state.blocked = null;
+    this.#state.pendingMove = this.#pendingMove();
     // Each phase once, not each download tick; checking and current are the routine poll.
     if (this.#state.phase !== was && !['checking', 'current'].includes(this.#state.phase)) {
       // The version comes from the network and the error can hold a command's stderr: one line each, so neither forges a record.
@@ -85,6 +91,14 @@ export class ServerUpdates {
     this.#core.bus.emit('core.updateChanged', this.snapshot());
     return this.snapshot();
   }
+  /** What the move under way waits for, from the offer in hand: see `ServerUpdateStatus.pendingMove`. */
+  #pendingMove(): ServerUpdateStatus['pendingMove'] {
+    const moving = this.#moving;
+    if (!moving || !this.#installation || this.#state.channel !== 'stable' || buildChannel(this.#core.version) !== 'nightly') return null;
+    const ready = this.#state.phase === 'available' && this.#offer?.keepsChannel === true && this.#offerChannel === 'stable';
+    return { ...moving, install: !ready ? 'waits' : this.#core.policy.update('server') === 'check' ? 'held' : 'auto' };
+  }
+
   async #run(command: string, args: string[]): Promise<string> {
     const child = this.#core.procs.spawn('system:server-update', command, args, { agentRoot: false });
     const [out, error, code] = await Promise.all([new Response(child.proc.stdout).text(), new Response(child.proc.stderr).text(), child.exited]);
@@ -118,6 +132,7 @@ export class ServerUpdates {
         this.#core.logs.record(settled.failed ? 'warn' : 'info', settled.message,
           { source: 'updates', event: 'server-update.moved', data: { from: this.#core.version, channel: settled.channel } });
       }
+      this.#moving = settled.moving;
       this.#move({ mode: 'systemd', channel: settled.channel, choosesChannel: true, movedToRelease: settled.moved });
     })().finally(() => { this.#inspection = null; });
     return this.#inspection;
@@ -153,17 +168,26 @@ export class ServerUpdates {
         const channel = this.#state.channel;
         const offer = android ? managed && { version: managed.version, publishedAt: '', url: '', signature: '' } : await find!(this.#core.version, channel, process.arch, signal);
         if (this.#closed) return this.snapshot();
+        // The channel changed while the lookup ran: its answer is for the previous one, and the next check asks again.
+        if (!android && this.#state.channel !== channel) {
+          this.#offer = null;
+          this.#offerChannel = null;
+          return this.#move({ phase: 'idle', error: null, version: null, publishedAt: null, received: 0, total: null });
+        }
         // A core refuses a journal newer than it knows and exits: a build that reads less than this data holds is
         // never installed. Going back from Nightly waits for a Release that reads what Nightly wrote.
         if (offer?.journalSchema !== undefined && offer.journalSchema < SCHEMA_VERSION) {
           this.#offer = null;
+          this.#offerChannel = null;
           this.#blocked = { version: offer.version, schema: offer.journalSchema };
           this.#core.logs.record('info', `Server update ${offer.version} on the ${channel} channel reads journal schema ${offer.journalSchema}, and this server's data holds ${SCHEMA_VERSION}: nothing installs until a build of that channel reads it`,
             { source: 'updates', event: 'server-update.blocked-schema', data: { version: offer.version, channel, schema: offer.journalSchema, data: SCHEMA_VERSION } });
-          return this.#move({ phase: 'blocked', error: null, version: offer.version, publishedAt: offer.publishedAt || null, checkedAt: Date.now(), received: 0, total: null });
+          return this.#move({ phase: 'blocked', error: null, version: offer.version, publishedAt: offer.publishedAt || null, checkedAt: Date.now(), received: 0, total: null,
+            blocked: { schema: offer.journalSchema, data: SCHEMA_VERSION } });
         }
         this.#blocked = null;
         this.#offer = offer;
+        this.#offerChannel = android ? null : channel;
         // The version a worker just failed to install is offered again: the card keeps its reason, and Update retries it.
         const failed = offer && this.#failed?.version === offer.version ? this.#failed.error : null;
         return this.#move({ phase: failed ? 'error' : offer ? 'available' : 'current', error: failed, version: offer?.version ?? null,
@@ -172,6 +196,7 @@ export class ServerUpdates {
         if (this.#closed) return this.snapshot();
         // A failed check confirms no release: the previous offer goes, so nothing installs it and an error with a version always means a confirmed one.
         this.#offer = null;
+        this.#offerChannel = null;
         this.#blocked = null;
         return this.#move({ phase: 'error', error: messageOf(error), version: null, publishedAt: null, checkedAt: Date.now() });
       } finally { this.#check = null; this.#abort = null; }
@@ -184,7 +209,8 @@ export class ServerUpdates {
     if (this.#blocked && this.#blocked.version === version) {
       throw refused(`${version} reads journal schema ${this.#blocked.schema}, older than this server's data (${SCHEMA_VERSION}): it waits for a build of the ${this.#state.channel} channel that reads it`);
     }
-    if ((!this.#installation && !this.#androidInstallation) || !this.#offer || version !== this.#offer.version) throw refused('core.updateInstall.version must match the available server update');
+    if ((!this.#installation && !this.#androidInstallation) || !this.#offer || version !== this.#offer.version
+      || (this.#installation && this.#offerChannel !== this.#state.channel)) throw refused('core.updateInstall.version must match the available server update');
     if (['downloading', 'waiting', 'installing'].includes(this.#state.phase)) return this.snapshot();
     if (this.#state.phase !== 'available' && this.#state.phase !== 'error') throw refused('Check for a server update before installing it');
     const abort = new AbortController();
@@ -320,11 +346,18 @@ export class ServerUpdates {
         ? 'A Docker server follows its image tag: pull the nightly or latest image to change its channel'
         : 'Only a standalone Linux server run by a systemd user service keeps a channel; this one follows its installed build (docs/internals/server.md)');
     }
-    if (['downloading', 'waiting', 'installing'].includes(this.#state.phase)) throw refused(`An update to ${this.#state.version ?? 'a new version'} is under way: cancel it before changing the channel`);
-    // A check of the previous channel finishes first, so its answer never lands on the new one.
-    await this.#check?.catch(() => undefined);
+    const busy = () => {
+      if (['downloading', 'waiting', 'installing'].includes(this.#state.phase)) throw refused(`An update to ${this.#state.version ?? 'a new version'} is under way: cancel it before changing the channel`);
+    };
+    busy();
+    // Every check of the previous channel finishes first, one a client started while this waited included, so no
+    // answer for it lands on the new one. Nothing awaits between the last wait and the save below.
+    while (this.#check) await this.#check.catch(() => undefined);
+    busy();
     saveChannel(this.#core.dataDir, channel, this.#core.version);
+    this.#moving = null;
     this.#offer = null;
+    this.#offerChannel = null;
     this.#blocked = null;
     this.#move({ channel, phase: 'idle', version: null, publishedAt: null, error: null, received: 0, total: null });
     this.#core.logs.record('info', `Server update channel set to ${channel}`, { source: 'updates', event: 'server-update.channel', data: { channel } });
@@ -334,12 +367,13 @@ export class ServerUpdates {
   /**
    * A server the rule moved still runs its nightly build: it installs the
    * Release itself, through the same admission, idle gate and turn handoff
-   * as the owner's click. Policy `check` holds that install for the owner.
+   * as the owner's click, once that Release keeps the channel (its core reads
+   * this choice back; v2.0.0 would drop it). Policy `check` holds that install
+   * for the owner. The flag stored with the channel decides, not the marker:
+   * an owner who chose a channel since is never updated without a click.
    */
   #installMoved(state: ServerUpdateStatus): void {
-    if (!this.#installation || state.phase !== 'available' || !state.version || state.channel !== 'stable'
-      || buildChannel(this.#core.version) !== 'nightly' || readMoved(this.#core.dataDir) === null) return;
-    if (this.#core.policy.update('server') === 'check') return;
+    if (state.pendingMove?.install !== 'auto' || !state.version) return;
     this.#core.logs.record('info', `Installing ${state.version}: this server moved to Release from ${this.#core.version}`, { source: 'updates', event: 'server-update.moved-install', data: { version: state.version } });
     this.install(state.version);
   }

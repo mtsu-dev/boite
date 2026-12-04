@@ -118,12 +118,23 @@ export interface ServerUpdateStatus {
   /** True where `core.updateChannel` sets the channel: a managed systemd server. Absent from a core before it. */
   choosesChannel?: boolean;
   /**
-   * The server followed Nightly without the owner's consent and moved to
-   * Release at a start (`from`, the nightly build it ran then), once; it
-   * installs that Release by itself. Null when it never moved; absent from a
-   * core before the move.
+   * History: the server followed Nightly without the owner's consent and
+   * moved to Release at a start (`from`, the nightly build it ran then). The
+   * marker is written once and kept, a later choice of channel included. Null
+   * when it never moved; absent from a core before the move.
    */
   movedToRelease?: { at: string; from: string } | null;
+  /**
+   * The move under way, stored with the channel: the server still runs the
+   * nightly build it moved from. `install` is `auto` when the Release offered
+   * keeps the channel (its latest.json says `server_channel`) and installs by
+   * itself, `held` when policy `updates.server: "check"` leaves it to the
+   * owner, `waits` until such a Release is offered. Any choice of channel
+   * clears it. Null otherwise; absent from a core before it.
+   */
+  pendingMove?: { at: string; from: string; install: 'auto' | 'held' | 'waits' } | null;
+  /** In the `blocked` phase: the journal schema `version` reads and the one this server's data holds. */
+  blocked?: { schema: number; data: number } | null;
   publishedAt: string | null;
   checkedAt: Timestamp | null;
   received: number;

@@ -27,6 +27,8 @@ test('manifest binds every platform payload to the exact immutable release tag',
   // The shell offers no release that reads less of the journal than its own data.
   expect(result.journal_schema).toBe(SCHEMA_VERSION);
   expect(result.windows_data_lock).toBe(true);
+  // A server moved off Nightly installs only a release whose core keeps its channel (packages/core/src/server-update.ts).
+  expect(result.server_channel).toBe(true);
   expect(() => journalSchema('export const SCHEMA_VERSION = next;')).toThrow('SCHEMA_VERSION');
 });
 

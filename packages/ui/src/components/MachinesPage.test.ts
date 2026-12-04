@@ -215,17 +215,27 @@ test('a managed server\'s row chooses its channel as the app\'s card does: Relea
   expect(confirm.current).toBeNull();
   expect(changes().map(([, params]) => params)).toEqual([{ channel: 'nightly', consent: true }, { channel: 'stable' }]);
 
-  // The row says the server moved by itself and how the move ends, or why a Release it found waits.
+  // The row says the server moved by itself while the move is under way, and how it ends: the Release installs by
+  // itself, waits for one that keeps the channel (v2.0.0 does not), or for one that reads the data.
   const state = target.store.serverUpdater.snapshot!;
   const from = '2.1.0-nightly.20261201.1';
-  const moved = { ...state, currentVersion: from, phase: 'available' as const, version: '2.0.0', movedToRelease: { at: new Date().toISOString(), from } };
+  const at = new Date().toISOString();
+  const moved = { ...state, currentVersion: from, phase: 'available' as const, version: '2.0.0', movedToRelease: { at, from }, pendingMove: { at, from, install: 'auto' as const } };
   const said = (id: string) => document.querySelector(`${row} [data-testid="${id}"]`)?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+  const note = (end: string) => `${fill(strings.serverUpdate.moved, { version: from })} ${end}`;
   target.store.serverUpdater.apply(moved);
   flushSync();
-  expect(said('machine-server-moved')).toBe(`${fill(strings.serverUpdate.moved, { version: from })} ${strings.serverUpdate.movedInstalls}`);
-  target.store.serverUpdater.apply({ ...moved, phase: 'blocked' });
+  expect(said('machine-server-moved')).toBe(note(strings.serverUpdate.movedInstalls));
+  target.store.serverUpdater.apply({ ...moved, pendingMove: { at, from, install: 'waits' } });
   flushSync();
-  expect(said('machine-server-moved')).toBe(`${fill(strings.serverUpdate.moved, { version: from })} ${strings.appUpdate.movedBlocked}`);
+  expect(said('machine-server-moved')).toBe(note(strings.serverUpdate.movedWaits));
+  target.store.serverUpdater.apply({ ...moved, phase: 'blocked', pendingMove: { at, from, install: 'waits' } });
+  flushSync();
+  expect(said('machine-server-moved')).toBe(note(strings.appUpdate.movedBlocked));
+  // A past move is history: an owner who chose a channel since sees no notice, even on a nightly build an hour later.
+  target.store.serverUpdater.apply({ ...moved, pendingMove: null });
+  flushSync();
+  expect(said('machine-server-moved')).toBeNull();
   target.store.serverUpdater.apply({ ...state, phase: 'blocked', version: '2.0.0' });
   flushSync();
   expect([said('machine-server-moved'), said('machine-server-blocked')]).toEqual([null, fill(strings.appUpdate.blocked, { version: '2.0.0' })]);
