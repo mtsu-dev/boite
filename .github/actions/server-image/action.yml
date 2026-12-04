@@ -20,8 +20,8 @@ runs:
     # Only main writes caches, including when it runs a nightly, and only the
     # Dockerfile's `cache` stage: the layers that hang on lockfiles and pinned
     # images. Exporting every layer (mode=max on the image) wrote about 450 MB
-    # of source-dependent blobs per architecture and commit, half of the
-    # repository's 10 GB, and evicted the Rust caches (docs/internals/ci.md#build-cost).
+    # of source-dependent blobs per architecture and commit, which filled the
+    # repository's 10 GB and evicted the Rust caches (docs/internals/ci.md#build-cost).
     # The image build below reuses these layers from the same builder.
     - name: Cache dependency layers
       if: github.ref == 'refs/heads/main'

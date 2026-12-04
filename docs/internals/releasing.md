@@ -309,7 +309,9 @@ small `latest.json` index with the release tag. The workflow requires a
 published release with a manifest and leaves the index at the newer version
 when an earlier release job finishes later.
 
-Docker publication reuses the tested image digests. Version tags identify the
+Docker publication reuses the tested image digests. Their builds read the
+dependency layers main cached and write no cache themselves
+([build cost](ci.md#build-cost)). Version tags identify the
 release; the shared `sha-<full commit>` alias can change between stable and
 nightly builds of the same source. Use a version tag or digest to pin a build.
 Stable `latest` promotion runs separately under a repository-wide concurrency
