@@ -17,7 +17,8 @@ afterEach(async () => { for (const h of cores.splice(0)) await h.stop(); for (co
 /** An echo driver that records every prompt; a prompt with HOLD-ON waits until released, and with `holdSecond` a quota resume as the second prompt too. */
 function answering(holdSecond = false) {
   const prompts = new Map<string, string[]>();
-  const held = new Map<string, (result?: TurnResult) => void>();
+  // A result given as a function is read once the answer is written, when the agent reports it.
+  const held = new Map<string, (result?: TurnResult | (() => TurnResult)) => void>();
   restores.push(setDriver('echo', { protocol: 'echo', startTurn(ctx: TurnContext) {
     prompts.set(ctx.thread.id, [...(prompts.get(ctx.thread.id) ?? []), ctx.prompt]);
     const answer = () => {
@@ -29,7 +30,7 @@ function answering(holdSecond = false) {
     const count = prompts.get(ctx.thread.id)!.length;
     if (!(ctx.prompt.includes('HOLD-ON') && count === 1) && !(holdSecond && ctx.turn.execution?.quotaResume && count === 2)) { answer(); return { done: Promise.resolve(done), stop() {} }; }
     const finished = Promise.withResolvers<TurnResult>();
-    held.set(ctx.thread.id, result => { held.delete(ctx.thread.id); answer(); finished.resolve(result ?? done); });
+    held.set(ctx.thread.id, result => { held.delete(ctx.thread.id); answer(); finished.resolve(typeof result === 'function' ? result() : result ?? done); });
     return { done: finished.promise, stop() { held.delete(ctx.thread.id); finished.resolve({ status: 'stopped', sessionId: null, usage: null }); } };
   } }));
   return { prompts, held };
@@ -512,7 +513,8 @@ async function resetResume(settlesAfterReset = false) {
   const { marginMs } = LIMIT_RESUME;
   LIMIT_RESUME.marginMs = 0;
   restores.push(() => { LIMIT_RESUME.marginMs = marginMs; });
-  const resetsAt = Date.now() + 300;
+  // 300 ms from the agent's report, read once its answer is written: under load that write alone outlasted it.
+  let resetsAt = Number.POSITIVE_INFINITY;
   if (settlesAfterReset) {
     const checkpoints = pc.core.threads.codeCheckpoints;
     const end = checkpoints.end.bind(checkpoints);
@@ -522,7 +524,10 @@ async function resetResume(settlesAfterReset = false) {
     })());
     restores.push(() => holding.mockRestore());
   }
-  held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } });
+  held.get(id)!(() => {
+    resetsAt = Date.now() + 300;
+    return { status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } };
+  });
   const receipt = (on: TestCore = pc) => on.core.journal.turnRequest(id, `limit-resume_${failed.id}`)?.turn_id ?? null;
   await waitFor(() => receipt() !== null, 5_000);
   const dispatched = () => (prompts.get(id) ?? []).length - 1;
