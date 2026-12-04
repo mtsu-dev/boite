@@ -98,9 +98,11 @@ export function planOpen(open: OpenItems, brainPath: string, ops: readonly OpenO
   const ordered = [...ops].sort((a, b) => rank[a.change.kind] - rank[b.change.kind]);
   const taken: string[] = [];
   for (const { raw, change } of ordered) {
+    const current = change.kind === 'add' ? undefined : parseOpenItems(file).find(item => item.id === change.id);
+    if (change.kind !== 'add' && !current) { plan.skipped.push(`${raw} (no such item)`); continue; }
     let next: AgentOpenChange = change;
     if (change.kind === 'add' || change.kind === 'update') {
-      const checked = checkUserWords(change.text ?? '', '', said);
+      const checked = checkUserWords(change.text ?? '', current?.text ?? '', said);
       plan.demoted.push(...checked.demoted);
       plan.dropped.push(...checked.dropped);
       if (change.text !== undefined && !checked.text.trim()) { plan.skipped.push(`${raw} (its text quotes the user with words not found)`); continue; }
@@ -116,12 +118,10 @@ export function planOpen(open: OpenItems, brainPath: string, ops: readonly OpenO
       const id = open.newId(brainPath, taken);
       taken.push(id);
       next = { ...next, id };
-    } else {
-      const current = parseOpenItems(file).find(item => item.id === next.id);
-      if (!current) { plan.skipped.push(`${raw} (no such item)`); continue; }
+    } else if (current?.state === 'waits user') {
       const leaves = next.kind === 'close' || (next.kind === 'update' && next.state !== undefined && next.state !== 'waits user');
       const words = next.kind === 'close' ? next.reason ?? '' : next.kind === 'update' ? next.text ?? '' : '';
-      if (current.state === 'waits user' && leaves && !quotesUser(words, said)) {
+      if (leaves && !quotesUser(words, said)) {
         plan.skipped.push(`${raw} (it waits for the user, and no words of theirs found in the conversation settle it)`);
         continue;
       }

@@ -1,6 +1,10 @@
 import { expect, vi } from 'vitest';
-import { flushSync } from 'svelte';
-import { store } from '../lib/store.svelte';
+import { flushSync, mount, unmount } from 'svelte';
+import { RpcErrorCode } from '@boite/contracts';
+import McpConnect from '../components/McpConnect.svelte';
+import { RpcFailure } from '../lib/client';
+import { FakeClient } from '../lib/fake-client';
+import { Store, store } from '../lib/store.svelte';
 import { mountOnFake, test, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
@@ -235,11 +239,16 @@ test('a server that signs in connects from its row: its page opens, a pasted add
 
     // A refresh the server refused: the row asks to reconnect.
     const call = client.call.bind(client);
+    let recover = false;
     const lost = vi.spyOn(client, 'call').mockImplementation(((method: string, params: { id: string }) => method === 'mcp.oauth.status'
-      ? Promise.resolve({ id: params.id, state: 'reconnect' })
+      ? recover ? Promise.resolve({ id: params.id, state: 'reconnect' }) : Promise.reject(new Error('transient status failure'))
       : call(method as never, params as never)) as typeof client.call);
     await call('mcp.toggle', { id: 'sentry', enabled: false });
+    await waitFor(() => text('[data-testid=mcp-sign-in-error]').includes('transient status failure'));
+    recover = true;
+    await call('mcp.toggle', { id: 'sentry', enabled: true });
     await waitFor(() => state() === 'reconnect');
+    expect(document.querySelector('[data-testid=mcp-sign-in-error]')).toBeNull();
     expect(text(signIn)).toContain('Reconnect to use this server again');
     expect(document.querySelector('[aria-label="Reconnect Sentry"]')).not.toBeNull();
     lost.mockRestore();
@@ -256,4 +265,32 @@ test('a server that signs in connects from its row: its page opens, a pasted add
     expect((await client.call('mcp.list', {})).servers[0]!.oauth).toBeUndefined();
     await waitFor(() => !document.querySelector(signIn));
   } finally { opened.mockRestore(); }
+});
+
+test('OAuth controls return when the owner switches from an older core', async () => {
+  const oldClient = new FakeClient({ delayMs: 0 });
+  const newClient = new FakeClient({ delayMs: 0 });
+  const previous = oldClient.call.bind(oldClient);
+  const oldStatus = vi.spyOn(oldClient, 'call').mockImplementation((method, params) => method === 'mcp.oauth.status'
+    ? Promise.reject(new RpcFailure({ code: RpcErrorCode.MethodNotFound, message: 'Unknown OAuth status method' }))
+    : previous(method, params));
+  const settings = new Store();
+  await newClient.connect();
+  const server = await newClient.call('mcp.save', { name: 'Notes', transport: 'http', url: 'https://mcp.example.test', enabled: true, scope: 'global', projectIds: [], oauth: {} });
+  settings.attach(oldClient);
+  await settings.connect();
+  const view = mount(McpConnect, { target: document.body, props: { store: settings, server } });
+  const selector = '[data-testid=mcp-sign-in-connect]';
+  try {
+    await waitFor(() => oldStatus.mock.calls.some(([method]) => method === 'mcp.oauth.status'));
+    expect(document.querySelector(selector)).toBeNull();
+    settings.attach(newClient);
+    await settings.connect();
+    await waitFor(() => !!document.querySelector(selector));
+  } finally {
+    await unmount(view);
+    settings.detach();
+    oldClient.close();
+    newClient.close();
+  }
 });
