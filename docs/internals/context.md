@@ -444,15 +444,19 @@ compaction turn (`operation: 'compact'`) that update fails the turn
 `session.compaction.failed`. In an ordinary turn the same update only clears
 the compacting state. Claude and Codex end a compaction as any other turn,
 in error when the agent reports a failed result or turn; neither was tried
-on a live failed compaction. A Send now on the held message (the click
-crossed the hold) lifts `COMPACTION_FAILED` and sends it as is.
+on a live failed compaction. A Send now whose click crossed the hold lifts
+`COMPACTION_FAILED` and sends the message as is: the put names the message
+the click was for (`sendNowFor`), and the core and the fake lift the hold
+only when that message is still the head.
 
 The question re-reads the open thread after `threads.capabilities` and after
-the answer: a thread no longer at rest (`threadActive`) or no longer cold
-sends as is. A thread resting in error after a failed turn is at rest and is
-asked. After the question, the send runs the composer's path again from the
-start, so a message queued meanwhile, the connection or a busy thread put it
-in the queue behind what is there. Text changed while the compaction
+the answer: a thread no longer at rest (`threadActive`) or cold, a queue no
+longer empty, or a machine no longer connected takes the ordinary path, with
+nothing compacted in front. A thread resting in error after a failed turn is
+at rest and is asked. That path runs the composer's send again from the
+start, so a message queued meanwhile goes first, and a question the agent
+asked meanwhile leaves the text in the box rather than taking it as its
+answer. Text changed while the compaction
 starts stays in the box unsent: the compaction runs, the new words wait for
 their own Enter.
 

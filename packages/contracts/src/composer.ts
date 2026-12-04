@@ -137,8 +137,12 @@ export interface ComposerRpcMethods {
     params: { threadId: string; prompt: string; clientRequestId: string };
     result: { requestId: string; status: 'queued' | 'held' | 'sent'; turnId?: string; reason?: string };
   };
-  /** sendNow interrupts the active turn before delivering queued input as a new turn. Pending cards still hold delivery. */
-  'composer.put': { params: Pick<ComposerRecord, 'section' | 'id' | 'value'> & { expectedRevision: number; sendNow?: true }; result: { accepted: boolean; record: ComposerRecord } };
+  /**
+   * sendNow interrupts the active turn before delivering queued input as a new turn. Pending cards still hold delivery.
+   * `sendNowFor` names the queued message the click was for: only that one, still at the head, has a hold behind a
+   * failed compaction (`COMPACTION_FAILED`) lifted.
+   */
+  'composer.put': { params: Pick<ComposerRecord, 'section' | 'id' | 'value'> & { expectedRevision: number; sendNow?: true; sendNowFor?: string }; result: { accepted: boolean; record: ComposerRecord } };
   'composer.asset.put': { params: { attachment: Attachment; incognito?: true }; result: { assetId: string } };
   'composer.asset.get': { params: { assetId: string }; result: Attachment };
 }

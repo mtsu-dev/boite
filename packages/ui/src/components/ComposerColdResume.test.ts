@@ -336,18 +336,36 @@ test('a thread resting in error after a failed turn still asks', async ({ app: _
   expect(input().value).toBe('Try again after the limit');
 });
 
-test('Send as is never overtakes a message queued while the question was open', async ({ app: _app }) => {
+test.for([['Send as is', 'confirm-alt'], ['Compact, then send', 'confirm-ok']])('%s never overtakes a message queued while the question was open', async ([, button], { app: _app }) => {
   coldThread();
+  const before = compactions();
   await write('After the queued one');
   await waitFor(() => dialog() !== null);
   // Another device queued a message on the paused queue meanwhile.
   store.composerStates['t-trace']!.paused = true;
   store.queuePrompt('t-trace', { text: 'Queued meanwhile', attachments: [] });
-  query<HTMLButtonElement>('[data-testid=confirm-alt]').click();
+  query<HTMLButtonElement>(`[data-testid=${button}]`).click();
   await waitFor(() => userTexts().some(text => text.includes('After the queued one')) && !store.busy);
   const all = userTexts().join('\n');
   expect(all.indexOf('Queued meanwhile')).toBeGreaterThan(-1);
   expect(all.indexOf('Queued meanwhile')).toBeLessThan(all.indexOf('After the queued one'));
+  // The queue goes first: no compaction is started in front of it.
+  expect(compactions()).toBe(before);
+});
+
+test('a question the agent asked while the dialog was open is not answered with the message', async ({ app: _app }) => {
+  coldThread();
+  await write('Meant as a new message');
+  await waitFor(() => dialog() !== null);
+  const answered = vi.spyOn(store, 'answerQuestion');
+  store.pendingQuestions = [{ id: 'q-cold', threadId: 't-trace', text: 'Which tab?', options: [], allowText: true, createdAt: Date.now() } as never];
+  query<HTMLButtonElement>('[data-testid=confirm-alt]').click();
+  await waitFor(() => dialog() === null);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(answered).not.toHaveBeenCalled();
+  expect(userTexts()).not.toContain('Meant as a new message');
+  expect(input().value).toBe('Meant as a new message');
+  store.pendingQuestions = [];
 });
 
 test('a refused compaction sends nothing and leaves the message in the box', async ({ app: _app }) => {
@@ -425,8 +443,12 @@ test('Send now on the message waiting for the compaction stops the compaction an
   query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
   await waitFor(() => input().value === '' && store.composerStates['t-trace']!.queued.length === 1);
   const compaction = store.openThread!.turns.findLast(turn => turn.execution?.operation === 'compact')!;
+  const waiting = store.composerStates['t-trace']!.queued[0]!.id;
+  const calls = vi.spyOn(store.client!, 'call');
   // A fresh press of Enter in the empty box, not a repeat: Send now.
   input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await waitFor(() => userTexts().includes('Do not wait for the summary') && !store.busy);
   expect(store.openThread!.turns.find(turn => turn.id === compaction.id)?.status).toBe('stopped');
+  // The put names the message the click was for, so a hold that crossed it is lifted on that one only.
+  expect(calls.mock.calls.some(([method, params]) => method === 'composer.put' && (params as { sendNowFor?: string }).sendNowFor === waiting)).toBe(true);
 });

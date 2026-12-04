@@ -967,7 +967,13 @@ test.each([['succeeds goes after it', 'done'], ['fails is held', 'error'], ['Sen
   await Bun.sleep(30);
   expect(prompts).toEqual(['first', '[compact]', 'also this']);
   // A Send now that crossed the hold reaches the core with the held record merged in: it still sends the message as is.
+  // Only for the message the click was for: one meant for another message lifts nothing.
+  const other = h.core.composer.storage.get('inputs', threadId);
+  await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: other.revision, value: other.value!, sendNow: true, sendNowFor: 'gone-message' });
+  await Bun.sleep(30);
+  expect(prompts).not.toContain('meant for the summary');
+  expect(h.core.composer.storage.get('inputs', threadId).value?.input.queued[0]?.request?.failed).toBe(COMPACTION_FAILED);
   const record = h.core.composer.storage.get('inputs', threadId);
-  await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: record.revision, value: record.value!, sendNow: true });
+  await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: record.revision, value: record.value!, sendNow: true, sendNowFor: record.value!.input.queued[0]!.id });
   await waitFor(() => prompts.includes('meant for the summary'));
 });

@@ -189,6 +189,7 @@ export class Composer {
 
   #put(params: RpcParams<'composer.put'>, connection: Connection, parseValue: (value: unknown) => ComposerValue | null, returnsRecord = true): { accepted: boolean; record: ComposerRecord } {
     if (!params || !['inputs', 'drafts'].includes(params.section) || typeof params.id !== 'string' || !params.id || !Number.isSafeInteger(params.expectedRevision) || params.expectedRevision < 0) throw invalidParams('composer.put: expected section inputs/drafts, non-empty id and non-negative expectedRevision');
+    if (params.sendNowFor !== undefined && (typeof params.sendNowFor !== 'string' || !params.sendNowFor)) throw invalidParams('composer.put.sendNowFor: expected the id of a queued message');
     if (params.section === 'inputs' && composerInputThreadId(params.id) !== params.id) throw notFound('composer.id: expected an existing thread');
     // Soft-deleted rows remain undoable. Missing rows cannot adopt an offline
     // client's old input again, regardless of its remembered CAS revision.
@@ -224,9 +225,9 @@ export class Composer {
         }
       }
     }
-    // Send now that crossed a hold behind a failed compaction sends the message as is, the user's choice for it.
+    // Send now that crossed a hold behind a failed compaction sends that message as is, the user's choice for it, and no other.
     const forcedHead = params.section === 'inputs' && params.sendNow ? value?.input.queued[0] : undefined;
-    if (value && forcedHead?.request?.failed === COMPACTION_FAILED) { const { failed: _failed, ...request } = forcedHead.request; forcedHead.request = request; value.input.paused = false; }
+    if (value && forcedHead?.request?.failed === COMPACTION_FAILED && forcedHead.id === params.sendNowFor) { const { failed: _failed, ...request } = forcedHead.request; forcedHead.request = request; value.input.paused = false; }
     const newMessage = params.section === 'inputs' && value?.input.queued.some(item => !current.value?.input.queued.some(previous => previous.id === item.id));
     if (newMessage || (params.section === 'inputs' && params.sendNow)) this.#core.threads.machineMoves.assertWritable(params.id);
     const record = this.#atomic(() => {

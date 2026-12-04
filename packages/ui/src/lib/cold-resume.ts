@@ -64,13 +64,15 @@ async function canCompact(store: Store, thread: Thread): Promise<boolean> {
 
 /**
  * The open thread is still at rest (idle, or in error after a failed turn)
- * and cold. Another device may have compacted it or sent to it while the core
- * answered or the question stood: then there is nothing left to compact
- * first, and the message goes as is.
+ * and cold, its queue empty and the machine connected. Another device may have
+ * compacted it, sent to it or queued on it while the core answered or the
+ * question stood: then the send takes the composer's ordinary path, behind
+ * what is queued, with nothing compacted in front.
  */
 function stillCold(store: Store, thread: Thread): boolean {
   const open = store.openThread;
-  return open?.id === thread.id && !threadActive(open.status) && coldPrefix(open) !== null;
+  return open?.id === thread.id && !threadActive(open.status) && coldPrefix(open) !== null
+    && store.connection === 'ready' && !store.busy && !store.composerStates[thread.id]?.queued.length;
 }
 
 /**

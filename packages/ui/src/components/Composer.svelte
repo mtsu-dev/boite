@@ -424,6 +424,7 @@
     if (attachments.some(unresolvedAssetId)) { store.error = strings.errors.draftAttachment; return; }
     if (loadingFiles) { if (sendable) sendWhenLoaded = { store, key, state: stateForInput(), shape: sendShape(text, attachments), nextDraft, to: sendTarget(choice, thread ? null : store.draft) }; return; }
     if (reply) {
+      if (asked) return; // A question asked during the cold resume one: the message was not meant as its answer, so it stays in the box.
       const answeredKey = key;
       if (canSend && await sendAnswer(store, reply)) {
         const answered = store.composerStates[answeredKey];
