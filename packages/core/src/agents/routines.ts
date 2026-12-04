@@ -241,7 +241,7 @@ export class AgentRoutines {
   }
 
   /** How a pass of a routine run apart ended (`apart.ts`): its outcome, and the run of `[quiet]` passes. */
-  ended(routineId:string,outcome:'done'|'quiet'|'error'):void {
+  ended(routineId:string,outcome:'done'|'quiet'|'error'|'stopped'):void {
     const routine=this.#r.find('routine',routineId);
     if(!routine)return;
     const quietRun=outcome==='quiet'?(routine.quietRun??0)+1:outcome==='done'?0:routine.quietRun??0;

@@ -202,7 +202,8 @@ test('a failed pass is told once per cause, and the mochi is asked once whether 
     await waitFor(() => passes(threadId).length === n && driver.held.length === 1);
     // Past its limit the pass is stopped and counted as failed.
     h.core.workforce.apart.tick(Date.now() + APART_PASS_MAX_MS + 1);
-    await waitFor(() => passes(threadId).every(t => t.archived) && read(saved.id).lastOutcome === 'error');
+    // Until its stop lands, the pass's turn still runs and the next occurrence would skip, as one pass runs per routine.
+    await waitFor(() => passes(threadId).every(t => t.archived) && read(saved.id).lastOutcome === 'error' && h.core.journal.getTurn(read(saved.id).lastTurnId!)?.status === 'stopped');
     driver.held.splice(0);
   }
   expect(failures()).toHaveLength(2);
@@ -234,6 +235,43 @@ test('one pass runs per routine, beside a busy mochi; a paused mochi gets none',
   await waitFor(() => read(saved.id).lastOutcome === 'skipped');
   expect(passes(threadId)).toHaveLength(1);
   expect(settled(h, threadId)).toBe(true);
+});
+
+test('the owner\'s Stop on the mochi\'s thread, its pause or the pause of every mochi ends the pass at work, gives its events back and counts no failure', async () => {
+  const driver = script(() => ({ text: QUIET, hold: true }));
+  const { agent, threadId } = await makeAgent(h, client);
+  const saved = await routine(agent.id);
+  const runtime = h.core.agentRuntime;
+  runtime.fact(agent.id, { key: 'news:docs', text: 'Thread "Docs" finished its turn: "Published the guide."', urgent: false, threadIds: [] });
+  const facts = factsTo(agent.id);
+  const status = (value: 'active' | 'paused') => {
+    const { id: _id, revision, createdAt: _created, updatedAt: _updated, ...profile } = h.core.workforce.records.get('profile', agent.id);
+    return client.call('agents.profile.save', { id: agent.id, expectedRevision: revision, value: { ...profile, status: value } });
+  };
+  const stops: [() => Promise<unknown>, () => Promise<unknown>][] = [
+    [() => client.call('turns.stop', { threadId }), async () => {}],
+    [() => status('paused'), () => status('active')],
+    [() => client.call('agents.limits.set', { paused: true }), () => client.call('agents.limits.set', { paused: false })],
+  ];
+  for (const [n, [stop, undo]] of stops.entries()) {
+    due(saved.id);
+    await waitFor(() => passes(threadId).length === n + 1 && driver.held.length === 1);
+    expect(runtime.facts(agent.id).map(f => f.key)).toEqual([]);
+    await stop();
+    await waitFor(() => passes(threadId).every(t => t.archived) && read(saved.id).lastOutcome === 'stopped');
+    driver.held.splice(0);
+    expect(runtime.facts(agent.id).map(f => f.key)).toEqual(['news:docs']);
+    await undo();
+  }
+  expect(facts).toEqual([]);
+  expect(h.core.journal.getSetting(`agents:apart:${saved.id}`)).toBeUndefined();
+  // A Stop that ended only a pass leaves the team as it was; a team the owner paused holds the next pass, which skips without failing.
+  expect(h.core.delegation.config(threadId).paused).toBe(false);
+  await client.call('delegation.configure', { threadId, config: { ...h.core.delegation.config(threadId), enabled: true, paused: true } });
+  due(saved.id);
+  await waitFor(() => read(saved.id).lastOutcome === 'skipped');
+  expect(passes(threadId)).toHaveLength(stops.length);
+  expect(facts).toEqual([]);
 });
 
 test('a pass looks and does not act: its token reads as the mochi and is refused asking, steering and writing', async () => {

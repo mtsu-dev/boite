@@ -198,6 +198,8 @@ export class AgentStore {
     const next = { paused: boolean(value.paused, 'paused') };
     this.core.journal.append({ type: 'agents.limits', threadId: null, version: 1, payload: next }, () => this.core.journal.setSetting('agents:limits', next));
     this.#held = Object.freeze({ ...next });
+    // Every mochi paused: their routines' passes at work stop too (`ApartRuns.halt`).
+    if (next.paused) this.apart.halt();
     this.changed();
     return next;
   }
@@ -376,7 +378,7 @@ export class AgentStore {
     }
     // What runs in memory waits for the write: inside a transaction (`ContactBotHome.commit`), a failed commit leaves it as it was.
     if (saved.status === 'archived') this.core.bus.whenCommitted(() => this.core.agentRuntime.forget(saved.id));
-    if (previous.status !== saved.status) this.core.bus.whenCommitted(() => this.resident.enforce());
+    if (previous.status !== saved.status) this.core.bus.whenCommitted(() => { this.resident.enforce(); if (saved.status === 'paused') this.apart.halt(saved.id); });
     if (previous.status !== saved.status || JSON.stringify(previous.projectIds ?? []) !== JSON.stringify(saved.projectIds ?? [])) {
       this.core.bus.whenCommitted(() => this.triggers.syncWatches(saved.id));
     }

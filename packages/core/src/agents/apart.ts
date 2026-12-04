@@ -61,6 +61,8 @@ const SWEEP_MS = 3_600_000;
 export type Priority = 'today' | 'this week' | 'keep';
 interface Run { agentId: string; routineId: string; name: string; startedAt: number; facts: HeldFact[]; checkpoint: string | null }
 interface RoutineState { failures: number; cause: string | null; asked?: true; finding?: string }
+/** How a pass ended: stopped by the owner, failed, or answered. */
+type Outcome = { stopped: true } | { failed: string } | { answer: PassAnswer; turnId: string };
 
 /** What the core reads of a pass's answer. `finding` is null when it ended in `[quiet]`. */
 export interface PassAnswer { summary: string; checked: string; notChecked: string; finding: string | null; priority: Priority; quiet: string | null }
@@ -285,6 +287,8 @@ export class ApartRuns {
   }
 
   #finished(turn: Turn, run: Run): void {
+    // Stopped while the core runs: the owner's Stop, a pause (`halt`), an archive or a withdrawn route, never the pass's fault. Past its limit, `tick` forgot it first.
+    if (turn.status === 'stopped' && !this.#core.stopping) { this.#end(turn.threadId, run, { stopped: true }); return; }
     if (turn.status !== 'done') {
       this.#end(turn.threadId, run, { failed: turn.error ?? (turn.status === 'stopped' ? 'The pass was stopped.' : 'The pass failed.') });
       return;
@@ -294,7 +298,7 @@ export class ApartRuns {
     this.#end(turn.threadId, run, { answer: parsePassAnswer(answer), turnId: turn.id });
   }
 
-  #end(threadId: string, run: Run, outcome: { failed: string } | { answer: PassAnswer; turnId: string }): void {
+  #end(threadId: string, run: Run, outcome: Outcome): void {
     this.#runs.delete(threadId);
     this.#remember(threadId);
     this.#core.journal.deleteSetting(`${RUN}${threadId}`);
@@ -304,10 +308,17 @@ export class ApartRuns {
   }
 
   /** What a pass that ended leaves: its facts spent or given back, its checkpoint, what the mochi hears, the routine's outcome. */
-  #settle(run: Run, outcome: { failed: string } | { answer: PassAnswer; turnId: string }): void {
+  #settle(run: Run, outcome: Outcome): void {
     const runtime = this.#core.agentRuntime;
     const agent = this.#store.records.find('profile', run.agentId);
     if (!agent || agent.status === 'archived') return;
+    if ('stopped' in outcome) {
+      // The owner's doing: its events wait for the next pass, and neither a failure nor a fact follows.
+      runtime.restore(run.agentId, run.facts);
+      this.#store.routines.ended(run.routineId, 'stopped');
+      this.#core.log('info', `routine pass of ${run.routineId} for agent ${run.agentId} was stopped`);
+      return;
+    }
     if ('failed' in outcome) {
       runtime.restore(run.agentId, run.facts);
       this.#failed(run.agentId, run.routineId, run.name, outcome.failed);
@@ -380,6 +391,21 @@ export class ApartRuns {
       text: `Your routine ${quoted(name)} (${routineId}) failed apart ${failures} times in a row for the same cause: ${quoted(cause.slice(0, 600))}. Decide whether it should be suspended: `
         + (morning ? 'the morning brief is the user\'s, ask them with boite settings mochi request morningBrief off --why <reason>' : `turn it off with boite mochi schedule '{"id":${JSON.stringify(routineId)},"enabled":false}'`)
         + ', fix what fails, or tell the user. Boite does not ask again until it succeeds.' });
+  }
+
+  /** Stops passes at work as the owner's stop (`#finished`): the agent's, on its pause, or every one when every mochi pauses. */
+  halt(agentId?: string): number {
+    let stopped = 0;
+    for (const [threadId, run] of [...this.#runs]) {
+      if (agentId !== undefined && run.agentId !== agentId) continue;
+      try { if (this.#core.threads.stopTurn(threadId)) stopped++; } catch (error) { this.#core.log('warn', `routine pass ${threadId}: ${messageOf(error)}`); }
+    }
+    return stopped;
+  }
+  /** Stop on a mochi's thread (`stopThreadWork`): its passes stop with it. A pass is no delegated child row, so `Delegation.stop` never reaches it. */
+  haltUnder(threadId: string): number {
+    const agent = this.#store.agentOfThread(threadId);
+    return agent && this.#runs.size ? this.halt(agent.id) : 0;
   }
 
   #state(routineId: string): RoutineState {

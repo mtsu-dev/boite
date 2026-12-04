@@ -123,7 +123,9 @@ stays readable.
   conversation. The helper reads the mochi's instructions and memory, the note
   the routine's last run left and what the check printed, then looks without
   acting: it cannot ask you anything, start or steer a thread, or change the
-  mochi's memory, routines or settings.
+  mochi's memory, routines or settings. Boite enforces those limits and refuses
+  permissions it would ask for; with full access, what it runs and writes on
+  your computer is held back only by its instructions, as in the conversation.
   - Nothing new: nothing appears in the conversation.
   - Something new: the mochi hears it once, with a priority in words (today,
     this week, keep), and decides whether to tell you. The same news is not
@@ -145,7 +147,10 @@ stays readable.
   one. Notes older than 14 days go, a routine keeps at most 30, and its last
   one always stays.
 - Runs apart count in the mochi's daily budget. None runs while the mochi is
-  paused, over its budget or on a provider that is turned off.
+  paused, over its budget or on a provider that is turned off. Stop on the
+  mochi's conversation, Pause or Pause every mochi also ends a run in progress;
+  that does not count as a failure, and the news it held waits for the next
+  run.
 - After downtime, at most one missed occurrence of a routine runs.
 - With "Resume threads after a usage limit" on (Settings, AI accounts,
   Limits), a routine or event that failed on a spent limit runs again once

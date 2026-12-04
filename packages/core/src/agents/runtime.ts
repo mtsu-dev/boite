@@ -365,6 +365,9 @@ export class AgentRuntime {
     try { thread = this.#core.threads.require(this.#store.open(agent.id).threadId); }
     catch (error) { this.#core.log('warn', `agent ${agent.id}: no thread for ${label}: ${messageOf(error)}`); return 'failed'; }
     if (this.#providerOff(thread)) return 'off';
+    // A team the owner paused would refuse the pass's turn (`Delegation.canRun`): the occurrence skips rather than fails.
+    const team = this.#core.delegation.config(thread.id);
+    if (team.enabled && team.paused) return 'paused';
     return this.#overBudget(agent, thread, label) ? 'budget' : null;
   }
 

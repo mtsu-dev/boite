@@ -1164,7 +1164,7 @@ step. An answer without the sections is read whole as its report
   the morning brief, the fact asks the mochi to write the drafted brief to the
   user. A finding equal to the last one sent (case and spacing aside) is not
   sent again; a quiet pass forgets it, so the same news later counts again.
-- A failure (an error, no answer, a stop, past `APART_PASS_MAX_MS` (20
+- A failure (an error, no answer, past `APART_PASS_MAX_MS` (20
   minutes), a restart, a pass that could not start): one fact per distinct
   cause (ids and numbers aside); `lastOutcome: 'error'`. After
   `APART_FAILURES_ASK` (3) failures in a row for one cause, one more fact asks
@@ -1172,6 +1172,20 @@ step. An answer without the sections is read whole as its report
   the user with a `morningBrief` card; it is not asked again until a pass ends
   well. A check that fails on a routine run apart starts no pass and tells the
   mochi in one fact per occurrence.
+- Stopped by the owner: Stop on the mochi's thread (`turns.stop`, through
+  `stopThreadWork` and `ApartRuns.haltUnder`, since a pass is no delegated
+  child row and `Delegation.stop` never reaches it), pausing the mochi or
+  every mochi (`ApartRuns.halt`), withdrawing its route or archiving it. Any
+  turn of a pass that ends `stopped` while the core runs counts as this: its
+  events go back to the queue, no checkpoint is written, no fact is sent, the
+  failure count stays and the routine reads `lastOutcome: 'stopped'`. A pass
+  past its limit is forgotten before its stop, so that stop stays a failure.
+
+A pass does not start while the mochi or every mochi is paused, its provider
+is off, its budget is spent, or its team is enabled and paused
+(`AgentRuntime.passHeld`): the occurrence reads `skipped`. Unlike a wake, it
+starts beside a busy thread and after Stop on the mochi's thread, since
+routines are the owner's schedule.
 
 The checkpoint is written by the core, never by the pass: it extracts the
 summary, the finding (and whether it was sent), the facts passed on, what was
@@ -1188,14 +1202,21 @@ in the folder are left alone. `boite mochi checkpoints [routine]`
 (`agents.checkpoints`) lists the last of each routine, or the last five of one
 with their text.
 
-A pass looks and does not act. Its token marks the connection (`Caller.apart`,
-set at hello) and reaches `APART_METHODS` only: the mochi's snapshot, brain,
-checkpoints and project threads, read as the mochi's (`ApartRuns.reader`), and
-its own files, plan and browser. `boite ask`, `boite thread new|send`,
-`boite mochi remember|schedule` and settings requests are refused with a
-reason that says to put it in the report. A permission its driver asks is
-denied without a card and a question resolves unanswered, since nobody watches
-the pass.
+A pass looks and does not act, within what the core holds. Its token marks the
+connection (`Caller.apart`, set at hello) and reaches `APART_METHODS` only: the
+mochi's snapshot, brain, checkpoints and project threads, read as the mochi's
+(`ApartRuns.reader`), and its own files, plan and browser. `boite ask`,
+`boite thread new|send`, `boite mochi remember|schedule` and settings requests
+are refused with a reason that says to put it in the report. A permission its
+driver asks is denied without a card and a question resolves unanswered, since
+nobody watches the pass.
+
+The core guarantees those two: Boite's RPC and the permission requests. The
+pass runs in the mochi's permission mode, and under a mode that asks nothing
+(full access) its shell and file writes go through no permission request; only
+its prompt holds them, as the mochi's own turn is held. `browser.command`
+drives a page and can click in it. A pass that must not touch anything needs a
+mochi whose permission mode asks.
 
 Passes count in the mochi's budget and its usage: they are children of its
 thread. Clients leave them out of the mochi's subagents and notification gates
