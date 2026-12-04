@@ -7,6 +7,7 @@ import type { SessionContext } from '../types.ts';
 import { sessionMcp } from '../mcp.ts';
 import type { ToolGate } from './permissions.ts';
 import { liveSetup } from './config.ts';
+import { duplicateInstructions } from './instructions.ts';
 import { cliEnv, ONE_SHOT_TITLE, THINKING_DISPLAY_FLAG } from './query.ts';
 import { stepHooks, type StepHost } from './step.ts';
 
@@ -37,6 +38,7 @@ export function cliOptions(ctx: SessionContext, host: OptionsHost, lazyMcp: Reco
   // and what the session records as applied can never say different things.
   const setup = liveSetup(ctx.thread, !!ctx.protectedExecution);
   const mode = ctx.thread.contextMode ?? null;
+  const duplicates = duplicateInstructions(ctx.thread.cwd);
   return {
     resume: ctx.sessionId ?? undefined,
     // The thread already has a name (a blank one gets the fixed one), and the core asks for a better one itself
@@ -81,6 +83,8 @@ export function cliOptions(ctx: SessionContext, host: OptionsHost, lazyMcp: Reco
       // per-folder store the preset would otherwise tell the agent to write.
       autoMemoryEnabled: false,
       ...(setup.disableHooks ? { disableAllHooks: true } : {}),
+      // A worktree inside its project would also get the project's own copy of its instructions.
+      ...(duplicates.length > 0 ? { claudeMdExcludes: duplicates } : {}),
     },
     includePartialMessages: true,
     // The CLI's own guess at the owner's next message, after each turn but the first
