@@ -721,6 +721,8 @@ export class Store {
   trustContactHistory(...args: Parameters<Threads['trustContactHistory']>) { return this.#ctx.threads.trustContactHistory(...args); }
   move(...args: Parameters<Threads['move']>) { return this.#ctx.threads.move(...args); }
   cancelMove(...args: Parameters<Threads['cancelMove']>) { return this.#ctx.threads.cancelMove(...args); }
+  moveToMachine(...args: Parameters<Threads['moveToMachine']>) { return this.#ctx.threads.moveToMachine(...args); }
+  cancelMachineMove(...args: Parameters<Threads['cancelMachineMove']>) { return this.#ctx.threads.cancelMachineMove(...args); }
   archive(...args: Parameters<Threads['archive']>) { return this.#ctx.threads.archive(...args); }
   removeThread(...args: Parameters<Threads['removeThread']>) { return this.#ctx.threads.removeThread(...args); }
   restoreDeletedThread(...args: Parameters<Threads['restoreDeletedThread']>) { return this.#ctx.threads.restoreDeletedThread(...args); }
@@ -728,9 +730,7 @@ export class Store {
   closeImports(...args: Parameters<Imports['closeImports']>) { return this.#ctx.imports.closeImports(...args); }
   importSession(...args: Parameters<Imports['importSession']>) { return this.#ctx.imports.importSession(...args); }
 
-  // -------------------------------------------------------------------------
   // The composer and the send path: store/composer.svelte.ts
-  // -------------------------------------------------------------------------
 
   get composerStates() { return this.#ctx.composer.composerStates; }
   get draftEntries() { return this.#ctx.drafts.entries; }

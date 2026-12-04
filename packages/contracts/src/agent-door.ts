@@ -162,6 +162,8 @@ export interface AgentDoorRpcMethods {
    * ends drops a waiting move.
    */
   'agent.move': { params: { threadId: ThreadId; project: string }; result: AgentMove };
+  /** Ask the owner to pick a destination in the group. The agent cannot accept. */
+  'agent.proposeMachineMove': { params: { threadId: ThreadId; reason: string }; result: { ok: true } };
   /**
    * The agent puts its own conversation in Done, as the user's Mark done
    * would: what Boite asks once every pull request of the thread is merged or

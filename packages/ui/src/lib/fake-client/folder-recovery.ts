@@ -9,12 +9,17 @@ import { folderGone } from './project-archive';
 import { resumeTurn } from './recovery';
 import { fakeWorktree, refusal, T0, toSummary } from './shared';
 import { familyOf, fakeMoveNote, moveNow, startAfresh } from './thread-move';
+import { assertFakeMachineWritable } from './thread-machine-move';
 import { fakeCwdPresent, fakeFolderGone, markFolderGone, registerFakeWorktree } from './worktrees';
 import type { FakeContext, FakeMethods } from './context';
 
 /** The refusals every action shares, by field. */
 function recoverable(ctx: FakeContext, thread: Thread): void {
   const threadId = thread.id;
+  assertFakeMachineWritable(thread);
+  if (thread.machineMove?.status === 'waiting') {
+    throw refusal('Cancel the move to another machine before recovering this folder', { threadId });
+  }
   if (thread.archived) throw refusal('cannot recover the folder of an archived thread', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
   if (thread.parentThreadId) throw refusal('a sub-thread works where its parent does; recover the parent thread instead', { threadId, parentThreadId: thread.parentThreadId, field: 'threadId', expected: 'a thread that is not a sub-thread' });
   if (threadActive(thread.status) || ctx.inFlight.has(threadId)) {

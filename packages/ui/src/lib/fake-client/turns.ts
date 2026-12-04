@@ -11,6 +11,7 @@ import { askPermission, askQuestion, askAsync, requestSetting } from './requests
 import { backgroundShell, streamToolInput, runTool, documentTool, spawnProcess, toolBurst } from './turn-tools';
 import { delegationConfig, pumpDelegation } from './delegation';
 import { applyWaitingMove } from './thread-move';
+import { applyFakeMachineMove, assertFakeMachineWritable, cancelFakeMachineMoveForInput } from './thread-machine-move';
 import { applyWaitingDone } from './agent-done';
 import { applyWaitingNewSession } from './new-session';
 import { sweepMergedPrFixtures } from './merged-pr-archive';
@@ -31,6 +32,7 @@ export async function stopTurn(ctx: FakeContext, threadId: ThreadId): Promise<bo
     ctx.emit('scheduler.updated', structuredClone(ctx.scheduler));
     ctx.emit('turn.finished', structuredClone(held));
     ctx.touch(thread);
+    applyFakeMachineMove(ctx, thread);
     stopped = true;
   }
   if (running) running.cancelled = true;
@@ -54,8 +56,10 @@ export function startTurn(ctx: FakeContext, threadId: ThreadId, prompt: string, 
   // The real transport serializes Svelte proxies before they reach the core.
   previewReferences = JSON.parse(JSON.stringify(previewReferences)) as PreviewReference[];
   const thread = ctx.thread(threadId);
+  assertFakeMachineWritable(thread);
   const refusal = refuseTurn(ctx, thread, queuedTurn);
   if (refusal) throw refusal;
+  if (!automatic && !operation) cancelFakeMachineMoveForInput(ctx, thread);
   // The agent names what it takes on its first turn, the way the echo driver
   // does: the list is the agent's, so it only exists once one has run.
   if (thread.commands.length === 0) {
@@ -464,6 +468,7 @@ function finishTurn(ctx: FakeContext, thread: Thread, turn: Turn, message: Messa
   pushScheduler(ctx, turn, 'finished');
   if (!record.cancelled && prompt.includes('[notices]')) exitNotice(ctx, thread, turn);
   // A move the agent asked for during the turn happens now, as the core's turn runner does.
+  applyFakeMachineMove(ctx, thread);
   applyWaitingMove(ctx, thread.id);
   // Then the Done its agent asked for, as the core's turn runner calls `agentDone.applyWaiting`.
   applyWaitingDone(ctx, thread.id);

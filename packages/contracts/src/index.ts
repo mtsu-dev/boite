@@ -79,6 +79,7 @@ export * from './projects';
 export * from './threads';
 export * from './thread-folder';
 export * from './rewind';
+export * from './thread-moves';
 export * from './owner-thread';
 export * from './agent-tasks';
 export * from './prompt-suggestions';
