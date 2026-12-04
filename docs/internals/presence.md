@@ -1,10 +1,14 @@
 # Discord rich presence
 
-The `discord-presence` experiment, tagged `nightly`, shows "Playing Boite"
-in the profile of the chat apps open on the computer that runs the desktop
-app. The app builds the words, always in English, and the core sends them over
-Discord's local IPC protocol to every chat app listening there. User guide:
-[experiments](../experiments.md#discord-rich-presence).
+The Discord rich presence shows "Playing Boite" in the profile of the chat
+apps open on the computer that runs the desktop app, in every build, while
+that computer's `discordPresence` setting is on. The app builds the words,
+always in English, and the core sends them over Discord's local IPC protocol
+to every chat app listening there. User guide: [Discord rich
+presence](../discord.md).
+
+It was the `discord-presence` experiment, tagged `nightly`, until 2026-12-03
+([experiments](experiments.md#tagging-and-promoting-a-feature)).
 
 ## Pieces
 
@@ -13,15 +17,45 @@ Discord's local IPC protocol to every chat app listening there. User guide:
 | Contract | `packages/contracts/src/presence.ts` | `presence.set`, the `presence.status` event, the application id, the heading and logo of each build kind (`PRESENCE_BRANDS`), the link and Discord's limits |
 | Protocol | `packages/core/src/presence/ipc.ts` | Frames, the socket list, one connection per chat app |
 | Service | `packages/core/src/presence/service.ts` | One activity, every socket, pacing, rescans, clearing |
-| RPC | `packages/core/src/presence/rpc.ts` | Registers `presence.set`, refuses it in a build without the experiment and from any connection but this machine's owner |
+| RPC | `packages/core/src/presence/rpc.ts` | Registers `presence.set`, refuses it from any connection but this machine's desktop app |
 | Words | `packages/ui/src/lib/presence/activity.ts` | Active threads and the day's tokens to `details`, `state`, `startedAt` and `button` |
 | Publisher | `packages/ui/src/lib/presence/publisher.svelte.ts` | Reads the day's tokens, sends the words to the local core when they change, clears them when the switch goes off |
+| Switch | `packages/contracts/src/settings.ts` | `discordPresence`, a machine setting the owner writes, off when missing |
+| Card | `packages/ui/src/components/presence/PresenceCard.svelte` | Its card in Settings > General: the switch, and the block below once it is on |
 | Settings | `packages/ui/src/components/presence/PresenceSettings.svelte` | The project-name switch, a preview card and the list of chat apps that show it |
+| Switch reader | `packages/ui/src/lib/presence-switch.ts` | Whether the presence shows (`presenceOn`, `presenceCore`, `presenceWanted`) and the move of the old experiment choice (`carryPresenceExperiment`) |
 
 The core enters through `packages/core/src/presence-entry.ts` and the UI
-through `packages/ui/src/lib/presence-entry.svelte.ts`. Each one writes
-`__BOITE_HAS_DISCORD_PRESENCE__` in full, so a Release bundle holds none of
-these modules ([out of the build](experiments.md#out-of-the-build)).
+through `packages/ui/src/lib/presence-entry.svelte.ts`. Both load the
+modules lazily with no build flag: every build, a Release included, holds
+them.
+
+## The switch
+
+`discordPresence` belongs to the machine whose chat apps show the status: the
+core stores it in its settings, a missing value reads as off (`MISSING` in
+`setting-requests.ts`), and the settings home does not carry it to other
+machines (`SYNCED_SETTINGS` leaves it out). Its card sits in Settings >
+General, below the settings app card, for the owner only (`OWNER_CARDS`):
+the desktop nav lists it, Settings search finds it by its title, "Show in
+Discord" and "Show project names", and a phone shows it at the foot of the
+General index (`phoneCards`). A route to the old Experiments section lands
+there (`MOVED`). Below the switch, once it is on, the card loads the
+presence's own chunk and shows the block of `PresenceSettings.svelte`.
+
+An agent may ask to change it (`REQUESTABLE_SETTINGS`, page `general`,
+section `discord-presence`, not sensitive). A card that still names
+`experiment.discord-presence` asks about `discordPresence`
+(`formerExperimentSetting`), and a card saved before the change shows the
+hint of a finished experiment under the title "Discord rich presence"
+(`graduated()` in `lib/setting-requests.ts`).
+
+The desktop app reads the setting of the core it started. Whoever had the
+experiment on keeps it on: while that core's `discordPresence` was never
+saved and this device's `boite.experiments` still holds `discord-presence`,
+the app saves `discordPresence: true` there once (`carryPresenceExperiment`).
+A saved value, on or off, is left alone, and a browser or a phone moves
+nothing.
 
 ## The protocol
 
@@ -111,8 +145,8 @@ loopback (`ctx.connection.remote !== false`): the chat apps' sockets are on
 the machine that runs the core, so a phone or a group member could only set
 someone else's presence. An activity is also refused from a loopback
 connection whose hello did not name the client `shell`: a browser tab on the
-same machine never replaces the desktop app's presence. A build without the experiment refuses an activity
-with `experimentRefusal` and still accepts a clear.
+same machine never replaces the desktop app's presence. Every build accepts
+it, a Release included; the app decides from the setting whether to send one.
 
 ## The words
 
@@ -168,8 +202,8 @@ Project names are off by default, per device (`localStorage`
 
 The publisher runs in the desktop shell only. It talks to the store whose
 core this shell started (`localCore`, connection `ready`) and calls
-`presence.set` only when the JSON of the activity changes. Turning the switch
-off, or that core going away, sends `null` to the core that showed it. A
+`presence.set` only when the JSON of the activity changes, and only while
+that core's `discordPresence` is on. Turning the switch off, or that core going away, sends `null` to the core that showed it. A
 reconnect has a new socket: the old one's close already cleared it, and the
 next pass sets it again.
 
@@ -185,13 +219,20 @@ lists it ([network](network.md)).
 - `packages/core/test/presence.test.ts`: fake chat apps on Unix sockets;
   broadcast to two, pacing, clear when the owner leaves, a late app, a `Close`
   frame, an app that refuses the activity, a clear from another socket, the
-  socket list and the RPC refusals, a local browser tab included.
+  socket list and the RPC refusals, a local browser tab included, and a
+  Release core that shows it under the Release brand.
 - `packages/ui/src/lib/presence/activity.test.ts`: the words.
 - `packages/ui/src/lib/presence/publisher.test.ts`: the day's tokens.
 - `tests/contract/presence.ts`: the same refusals and clear on the real core
   and the in-memory client.
-- `packages/ui/src/components/ExperimentsPage.test.ts`: the preview under the
-  switch, with a Nightly's heading and icon.
+- `packages/ui/src/components/presence/PresenceCard.test.ts`: the card in
+  General, off by default, its preview once on; its nav, search and phone
+  routes; the old experiment choice carried to the setting, and nothing
+  carried over a saved choice, without the old choice or outside the desktop
+  app.
+- `packages/core/test/feature-stages.test.ts` and
+  `packages/ui/src/components/SettingRequestCard.test.ts`: the setting an
+  agent reads, a card naming the old experiment, and an old card's title.
 
 Not covered by an automated test: Windows named pipes, which Bun's
 `node:net` reaches by path, and a real Discord client.

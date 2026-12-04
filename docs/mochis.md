@@ -244,6 +244,26 @@ notebooks, its older notes, its earlier conversations and the final answers of
 the threads on its desk. A notebook you copy into that folder, another mochi's
 `MEMORY.md` for example, is read like the others.
 
+What the mochi follows or waits for, a promise it made, an answer it waits
+from you, a review it waits on, goes in its open list, `OPEN.md` in the brain
+folder: one line per item with a short id, its state and its dates. The mochi
+adds, updates and closes items itself; a closed item moves to its older notes,
+dated, where it can still find it. The list starts with the first item, or with
+the first nightly tidy, which moves the follow-ups out of `MEMORY.md`.
+
+At night, around 3 a.m., after a day you spoke with it and while it is not
+working, a mochi tidies its memory on its own, outside its conversation and
+without a message: it merges repeated lines, drops what the day made stale,
+moves the detail of a subject into its notebook, closes in its open list what
+the day settled and marks the items that have not moved in two weeks, so it
+asks you whether they still hold. A line it drops goes to the older notes, and
+each tidy keeps the files as they were for a week, so the last one can be
+undone. The mochi notes that you agreed to something only with your own words,
+the day you said them and what they answered; a "yes" it cannot tie to one
+proposal is noted as still waiting for your answer. To stop the tidy alone, ask
+the mochi: it proposes a Tidy memory at night card that you apply. Turning off
+Update memory after each answer stops it too.
+
 The model, effort and permission chips under its message box change its
 settings, as its settings page does, and its next answer uses them. On a
 paired device they only show its settings.
@@ -283,6 +303,17 @@ and opens on the note.
 - A mochi can propose a change to its own settings on a card. Nothing changes
   until you apply it.
 
+## Connectors
+
+Connectors, in its settings, lists the [MCP servers](mcp.md) installed on its
+machine: what each one reads, what it writes, and a switch for this mochi
+alone. A change applies from its next message, to the mochi and its
+subagents. Until you change it, a mochi gets the servers set to All projects.
+**All connectors** opens Settings > MCP Servers, where you add servers. A
+server turned off there is off for every mochi. A server that signs in, such
+as Notion or Linear, shows **Connect**: you sign in on a separate page, and the
+mochi never sees your password.
+
 ## Cost and control
 
 | Setting | What it does |
@@ -308,7 +339,7 @@ to a machine, or use the Machine row of its settings.
 Its memory, notes, routines and the end of its conversation go along; the old
 conversation stays archived where it was. A mochi at work moves once its turn
 and the threads it started are done. Its `skills/` and `notebooks/` folders
-stay behind.
+and its choice of connectors stay behind.
 
 ## Teams
 

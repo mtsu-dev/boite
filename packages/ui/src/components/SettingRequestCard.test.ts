@@ -6,6 +6,7 @@ import { Store } from '../lib/store.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
 import SettingRequestCard from './SettingRequestCard.svelte';
 import { workspace, type Machine } from '../lib/workspace.svelte';
+import { strings } from '../lib/strings';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => {
@@ -192,10 +193,14 @@ test('the app tells its core its language, and only an experiment with a switch 
     await vi.waitFor(async () => expect((await client.call('agent.settings', { threadId: 't-trace' })).app).toEqual({ language: 'en', device: null, client: null }));
     const read = await client.call('agent.settings', { threadId: 't-trace' });
     // A finished feature is not a setting any more: it has no reading and no card, an old switch left in storage too.
-    expect(read.settings.filter((reading) => reading.key.startsWith('experiment.')).map((reading) => [reading.key, reading.value])).toEqual([['experiment.draft-backdrop', false], ['experiment.teams', false], ['experiment.session-import', false], ['experiment.discord-presence', false]]);
+    expect(read.settings.filter((reading) => reading.key.startsWith('experiment.')).map((reading) => [reading.key, reading.value])).toEqual([['experiment.draft-backdrop', false], ['experiment.teams', false], ['experiment.session-import', false]]);
     await expect(client.call('settings.request', { threadId: 't-trace', reason: 'x', key: 'experiment.resident-agents', value: true })).rejects.toThrow('no longer an experiment');
     // An id that left the registry is no setting at all.
     await expect(client.call('settings.request', { threadId: 't-trace', reason: 'x', key: 'experiment.whip', value: true })).rejects.toThrow('is not a setting an agent may ask about');
+    // The rich presence became a setting of the machine, on its card in General: its old key asks about it.
+    expect(read.settings.find((reading) => reading.key === 'discordPresence')).toMatchObject({ value: false, page: 'general', section: 'discord-presence' });
+    const presence = await client.call('settings.request', { threadId: 't-trace', reason: 'x', key: 'experiment.discord-presence', value: true });
+    expect(presence.setting).toMatchObject({ kind: 'change', key: 'discordPresence', value: true, previous: false, page: 'general', section: 'discord-presence' });
   } finally {
     localStorage.removeItem('boite.experiments');
     store.detach();
@@ -224,6 +229,33 @@ test('a card about a graduated experiment can only be refused: it writes no core
     expect(document.body.textContent).toContain('Open chat links in their apps');
     expect(document.body.textContent).not.toContain('experiment.open-chat-links');
     expect(query<HTMLInputElement>('[data-testid=setting-switch]').disabled).toBe(true);
+    expect(document.querySelector('[data-testid=setting-apply]')).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+  } finally {
+    store.detach();
+    client.close();
+  }
+});
+
+test('a card saved about the rich presence experiment says it has its own switch now, under its name', async () => {
+  const { client, store } = await setup();
+  const save = vi.spyOn(store, 'saveSettings');
+  try {
+    mounted = mount(SettingRequestCard, {
+      target: document.body,
+      props: {
+        store,
+        text: 'Show your agents in Discord',
+        setting: { kind: 'change', key: 'experiment.discord-presence' as RequestableKey, value: true, previous: false, page: 'experiments', section: 'discord-presence', sensitive: false, app: 'app-12345678' },
+        answer: null,
+        pending: true,
+        respond: async () => undefined
+      }
+    });
+    flushSync();
+    expect(query('[data-testid=setting-retired-hint]').textContent).toBe(strings.settingRequest.retired);
+    expect(document.body.textContent).toContain(strings.presence.title);
+    expect(document.body.textContent).not.toContain('experiment.discord-presence');
     expect(document.querySelector('[data-testid=setting-apply]')).toBeNull();
     expect(save).not.toHaveBeenCalled();
   } finally {

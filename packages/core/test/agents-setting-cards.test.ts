@@ -14,7 +14,7 @@ const cores: TestCore[] = [];
 const restores: (() => void)[] = [];
 afterEach(async () => { for (const h of cores.splice(0)) await h.stop(); for (const restore of restores.splice(0)) restore(); });
 
-test('the native mochi eventWakes boolean card reads, validates, applies and reverses without pausing the mochi', async () => {
+test('the native mochi boolean cards eventWakes and nightlyTidy read, validate, apply and reverse without pausing the mochi', async () => {
   const { h, owner, agent, worker, run, profile, cards } = await setup();
   await owner.call('turns.start', { threadId: worker, prompt: 'Configure the mochi.' });
   await waitFor(() => settled(h, worker));
@@ -27,6 +27,17 @@ test('the native mochi eventWakes boolean card reads, validates, applies and rev
     await owner.call('agents.settings.apply', { threadId: worker, questionId: card.id });
     expect(h.core.workforce.resident.config(agent.id).eventWakes).toBe(enabled);
     expect(profile().status).toBe('active');
+  }
+  // The nightly tidy, on by default, turns off on its own: the memory pass after each task stays on.
+  await owner.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: profile().revision, config: { ...h.core.workforce.resident.config(agent.id), autoMemory: true } });
+  expect((await run(['settings', 'bot', '--bot', 'Ada'], worker)).out).toContain('nightlyTidy true');
+  for (const enabled of [false, true]) {
+    expect((await run(['settings', 'bot', 'request', 'nightlyTidy', String(enabled), '--bot', 'Ada', '--why', 'The user tidies by hand.'], worker)).code).toBe(0);
+    const card = cards(worker).find(q => q.agentSetting?.key === 'nightlyTidy')!;
+    expect(card.agentSetting?.previous).toBe(!enabled);
+    await owner.call('agents.settings.apply', { threadId: worker, questionId: card.id });
+    expect(h.core.workforce.resident.config(agent.id)).toMatchObject({ nightlyTidy: enabled, autoMemory: true });
+    expect(h.core.workforce.memory.tidy.enabled(agent.id)).toBe(enabled);
   }
 });
 

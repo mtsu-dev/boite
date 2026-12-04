@@ -70,6 +70,30 @@ async function done(s: Awaited<ReturnType<typeof side>>, scope: { threadId: stri
   expect(current.error).toBeNull(); expect(current.status).toBe('done');
   return current;
 }
+/**
+ * Waits for a workflow to end. Still out after `ms`, it prints what the run and each core's jobs were doing before
+ * the timeout throws: a run still moving, stuck, or failed on a step. As JSON, since the console cuts nested objects
+ * at depth two.
+ */
+async function workflowEnds(source: TestCore, threadId: string, runId: string, ms: number, cores: TestCore[], sharedProjectId: string): Promise<void> {
+  try {
+    await waitFor(() => !['running', 'paused'].includes(source.core.workflows.get(threadId, runId).status), ms);
+  } catch (error) {
+    try {
+      const now = Date.now(), run = source.core.workflows.get(threadId, runId);
+      console.error('Shared workflow timeout', JSON.stringify({
+        status: run.status, error: run.error, msSinceUpdate: now - run.updatedAt,
+        steps: run.nodes.map(node => ({id: node.id, status: node.status, instances: node.instances.map(instance => `${instance.status}${instance.error ? `: ${instance.error}` : ''}`)})),
+        cores: await Promise.all(cores.map(async h => ({
+          coreId: h.core.coordination.card().coreId.slice(0, 8),
+          jobs: h.core.sharedCompute.journal.all(sharedProjectId).map(record => `${record.role} ${record.job.requestId} ${record.job.status} revision ${record.job.revision} ${now - record.job.updatedAt} ms ago`),
+          logs: (await h.core.logs.query({limit: 40, minLevel: 'debug'})).map(entry => `${entry.level} ${entry.message}`),
+        }))),
+      }, null, 1));
+    } catch (diagnosticError) { console.error('Shared workflow diagnostics failed', diagnosticError); }
+    throw error;
+  }
+}
 // A completed turn can still be verifying Git provenance after the checkout
 // settles. Advance the wall clock while publication is held, without slowing CI.
 test.each(['local', 'remote'] as const)('completion waits for verified %s provenance rather than a helper clock cutoff', async route => {
@@ -530,21 +554,7 @@ test('the existing workflow runner distributes four local and five remote jobs w
     id: `step${i}`, task: `workflow fixture ${i}`, compute: {sharedProjectId: scope.sharedProjectId, host: i < 4 ? a.ref : b.ref, profileId: 'conversation', baseCommit},
   }))};
   const run = await a.client.call('workflows.start', {threadId: a.threadId, plan, requestId: 'workflow-nine'});
-  try {
-    await waitFor(() => ['done', 'failed'].includes(a.h.core.workflows.get(a.threadId, run.id).status), 15000);
-  } catch (error) {
-    try {
-      console.error('Shared fanout timeout', {
-        run: a.h.core.workflows.get(a.threadId, run.id),
-        hosts: await Promise.all([a, b].map(async side => ({
-          coreId: side.coreId,
-          records: side.h.core.sharedCompute.journal.all(scope.sharedProjectId),
-          logs: await side.h.core.logs.query({ limit: 40, minLevel: 'debug' }),
-        }))),
-      });
-    } catch (diagnosticError) { console.error('Shared fanout diagnostics failed', diagnosticError); }
-    throw error;
-  }
+  await workflowEnds(a.h, a.threadId, run.id, 15000, [a.h, b.h], scope.sharedProjectId);
   const result = await a.client.call('workflows.get', {threadId: a.threadId, runId: run.id});
   if (result.error) for (const {h, coreId} of [a, b]) {
     console.error('Shared workflow host diagnostics', {coreId, logs: await h.core.logs.query({limit: 40, minLevel: 'debug'}),
@@ -598,7 +608,8 @@ test('workflow stop cancels the captured remote execution; a paused restart reat
   const client = await restarted.connect();
   expect(restarted.core.workflows.get(a.threadId, next.id).status).toBe('paused');
   await client.call('workflows.control', {threadId: a.threadId, runId: next.id, action: 'resume'});
-  await waitFor(() => restarted.core.workflows.get(a.threadId, next.id).status === 'done', 10000);
+  await workflowEnds(restarted, a.threadId, next.id, 10000, [restarted, b.h], scope.sharedProjectId);
+  expect(restarted.core.workflows.get(a.threadId, next.id).status).toBe('done');
   expect(restarted.core.workflows.get(a.threadId, next.id).nodes[0]!.instances[0]!.compute!.jobId).toBe(identity.jobId);
   expect(b.h.core.journal.listChildThreads()).toHaveLength(2);
 }, 30000);

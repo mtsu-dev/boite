@@ -3,6 +3,8 @@ import type { Core } from './core.ts';
 import { requireAgent } from './threads/agentless.ts';
 import { registerPersistentAgents } from './agents/store.ts';
 import { registerNotebookMethods } from './agents/notebooks.ts';
+import { registerOpenMethods } from './agents/open-items.ts';
+import { registerTidyMethods } from './agents/tidy.ts';
 import { approveAgent, createAgent } from './agents/create.ts';
 import { registerAccountMethods } from './accounts.ts';
 import { registerHookMethods } from './hooks.ts';
@@ -73,6 +75,8 @@ export function registerModules(core: Core): void {
   core.router.register('core.desktopUpdateStatus', () => core.desktopUpdates.snapshot());
   registerPersistentAgents(core);
   registerNotebookMethods(core);
+  registerOpenMethods(core);
+  registerTidyMethods(core);
   core.router.register('brain.status', () => core.brain.status());
   // A plugin's slash commands join the brain's manual skills; the brain keeps a name both use.
   core.router.register('brain.commands', () => mergeCommands(core.brain.commands(), pluginSlashCommands(core.plugins.installedPlugins())));

@@ -5,11 +5,9 @@
  * Discord takes `discord-ipc-0` and a bridge to Fluxer or another app the next
  * free number, and a game that connects to the first socket only reaches one.
  */
-import { markFeature, PRESENCE_BRANDS, PRESENCE_LINK, type BuildKind, type PresenceActivity, type PresenceStatus } from '@boite/contracts';
+import { PRESENCE_BRANDS, PRESENCE_LINK, type BuildKind, type PresenceActivity, type PresenceStatus } from '@boite/contracts';
 import { existsSync } from 'node:fs';
 import { IpcConnection, socketCandidates, socketLabel, type DiscordActivity } from './ipc.ts';
-
-markFeature('boite-feature:discord-presence');
 
 /** Discord takes five updates in twenty seconds: one every four keeps under it. */
 export const PRESENCE_PACE_MS = 4_000;

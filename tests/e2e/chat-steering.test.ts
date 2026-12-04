@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage } from './lib/cdp.ts';
@@ -7,6 +8,7 @@ import { ensureProductionUi } from './lib/prod-ui.ts';
 
 const input = '[data-testid=composer-input]';
 const send = '[data-testid=composer-send]';
+const gate = join(import.meta.dir, 'fixtures', 'wait-for-file.ts');
 
 test('desktop and paired phone steer automatic follow-ups and interrupt a long tool with Send now', async () => {
   ensureProductionUi();
@@ -38,12 +40,17 @@ test('desktop and paired phone steer automatic follow-ups and interrupt a long t
       await page.click(`[data-thread-id="${thread.id}"]`);
       await page.waitFor('document.querySelector("[data-testid=thread-header][data-status]")');
       if (mobile) await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-      const turn = await client.call('turns.start', { threadId: thread.id, prompt: 'Read the files [sleep:1800][tool] Keep working [tool:60000] Finish' });
+      const release = join(core.dataDir, `steering-${mobile ? 'phone' : 'desktop'}.release`);
+      // The first tool waits for the prompt below to be queued: however slow the page, it is queued before that tool's boundary.
+      const turn = await client.call('turns.start', { threadId: thread.id, prompt: `Read the files [spawn:bun ${gate} ${release}][tool] Keep working [tool:60000] Finish` });
       await page.waitFor('document.querySelector("[data-testid=thread-header]")?.dataset.status === "running"');
       await page.type(input, 'Check the parser first');
+      // Send waits while the thread's first page is on its way: a click before then does nothing.
+      await page.waitFor(`document.querySelector(${JSON.stringify(send)})?.disabled === false`);
       await page.click(send);
       await page.waitFor('document.querySelector("[data-testid=composer-queued]")');
       await page.screenshot(join(import.meta.dir, '.artifacts', `steering-${mobile ? 'phone' : 'desktop'}-queued.png`));
+      writeFileSync(release, '');
       await page.waitFor('!document.querySelector("[data-testid=composer-queued]") && Array.from(document.querySelectorAll("[data-testid=message]")).some(el => el.textContent.includes("Check the parser first"))');
       let updated = await client.call('threads.get', { threadId: thread.id });
       expect(updated.status).toBe('running');

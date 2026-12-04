@@ -275,6 +275,11 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   field.value = 'delete done threads';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Delete done threads after')));
+  // The Discord rich presence is found in General by its switch's words, no longer under Experiments.
+  field.value = 'show in discord';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Show in Discord') && result.textContent.includes('General')));
+  expect([...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Experiments'))).toBe(false);
   // A machine experiment is found by its title on the Experiments page, like an app one.
   field.value = 'background compaction';
   field.dispatchEvent(new Event('input', { bubbles: true }));

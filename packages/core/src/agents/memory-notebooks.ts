@@ -32,7 +32,8 @@ export interface PassShelf {
   listed: AgentNotebook[];
 }
 export interface NotebookBlock { name: string; text: string }
-export interface NotebookWrite { name: string; text: string; created: boolean; added: number }
+/** `before`: the notebook's text when the pass checked it, null for a new one. */
+export interface NotebookWrite { name: string; text: string; created: boolean; added: number; before: string | null }
 
 /** Whether `after` characters of a file that held `before` lose most of it. */
 export function lostMost(before: number, after: number): boolean {
@@ -47,9 +48,8 @@ function mentioned(name: string, exchange: string): boolean {
   });
 }
 
-/** What a pass of the brain at `brainPath` reads of its notebooks for this exchange. */
-export function passShelf(notebooks: AgentNotebooks, agentId: string, brainPath: string, exchange: string): PassShelf {
-  const touched = notebooks.takeTouched(agentId);
+/** What a pass of the brain at `brainPath` reads of its notebooks for this exchange; the nightly tidy gives `touched` itself and leaves the next pass its own. */
+export function passShelf(notebooks: AgentNotebooks, agentId: string, brainPath: string, exchange: string, touched: ReadonlySet<string> = notebooks.takeTouched(agentId)): PassShelf {
   const all = notebooks.list(brainPath);
   const folded = foldSearch(exchange);
   const concerned = [...all.filter(n => touched.has(n.name)), ...all.filter(n => !touched.has(n.name) && mentioned(n.name, folded))];
@@ -147,7 +147,7 @@ export function planNotebooks(notebooks: AgentNotebooks, brainPath: string, bloc
     }
     if (next.length > AGENT_NOTEBOOK_MAX) throw new Error(`${file} would hold ${next.length} of ${AGENT_NOTEBOOK_MAX} characters`);
     if (next === existing) continue;
-    writes.push({ name, text: next, created: existing === null, added: next.length - (existing?.length ?? 0) });
+    writes.push({ name, text: next, created: existing === null, added: next.length - (existing?.length ?? 0), before: existing });
   }
   return writes;
 }

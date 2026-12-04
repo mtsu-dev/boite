@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { buildKindOf, markFeature, PRESENCE_BRANDS, type BuildKind } from '@boite/contracts';
+  import { buildKindOf, PRESENCE_BRANDS, type BuildKind } from '@boite/contracts';
   import { onDestroy } from 'svelte';
   import { experimentsBuild, subscribeExperiments } from '../../lib/experiments';
   import { presence } from '../../lib/presence/publisher.svelte';
@@ -7,10 +7,8 @@
   import { fill, strings } from '../../lib/strings';
   import InfoTip from '../InfoTip.svelte';
 
-  markFeature('boite-feature:discord-presence');
-
   /**
-   * Under the experiment's switch: the choice to name the projects, the card a
+   * Under the switch of Settings, General: the choice to name the projects, the card a
    * friend sees on the profile, drawn from the same words the chat apps get,
    * and which chat apps show it now.
    */
