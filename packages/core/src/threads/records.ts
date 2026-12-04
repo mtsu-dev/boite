@@ -103,7 +103,8 @@ export function activeChildren(core: Core, threadId: ThreadId): number {
     .all(threadId) as { id: string; status: string }[];
   return rows.filter(row => {
     // A persistent agent's memory pass is Boite's own housekeeping: the answer it follows is already the news.
-    if (core.workforce?.memory.owns(row.id)) return false;
+    // A routine's pass run apart is the mochi's routine, not work its conversation waits on.
+    if (core.workforce?.memory.owns(row.id) || core.workforce?.apart.owns(row.id)) return false;
     if (row.status === 'queued' || row.status === 'running' || row.status === 'waiting') return true;
     return waitsOnBackground(core, row.id);
   }).length;

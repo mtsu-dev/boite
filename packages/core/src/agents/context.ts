@@ -174,6 +174,7 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
     { name: 'Older notes', text: archived ? `Older notes you may read when they matter: ${archive}` : '' },
     { name: 'Skills', text: skills.length ? `Your skills (read the file before using one):\n${skills.map(s => `- ${s.name}: ${s.path}`).join('\n')}` : `Your skills go in ${join(brain.path, 'skills')}, one folder with a SKILL.md each.` },
     { name: 'Routines', text: routineSection(routineLines), fingerprint: JSON.stringify(routinesHashed) },
+    { name: 'Writing to the user', text: writingText(agent) },
     { name: 'Projects', text: projects },
     { name: 'Mochi guide', text: guided ? '' : BOT_GUIDE },
   ];
@@ -192,9 +193,29 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
 function routineBlock(routines: readonly AgentRoutine[]): { routineLines: string[]; routinesHashed: unknown[] } {
   const coming = routines.filter(r => !spentAgentRoutine(r));
   return {
-    routineLines: coming.map(r => `- ${JSON.stringify(r.name)} (${r.id}): ${scheduleText(r.schedule)}${r.enabled ? r.nextAt !== null ? `, next ${new Date(r.nextAt).toISOString()}` : ', done' : ', off'}${r.check ? `, wakes you only when its check prints something new: ${JSON.stringify(r.check)}` : ''}`),
-    routinesHashed: coming.filter(r => r.schedule.kind !== 'once').map(r => [r.id, r.name, r.schedule, r.enabled, r.check ?? null]),
+    routineLines: coming.map(r => `- ${JSON.stringify(r.name)} (${r.id}): ${scheduleText(r.schedule)}${r.enabled ? r.nextAt !== null ? `, next ${new Date(r.nextAt).toISOString()}` : ', done' : ', off'}${r.check ? `, wakes you only when its check prints something new: ${JSON.stringify(r.check)}` : ''}${r.apart ? ', runs apart' : ''}`),
+    routinesHashed: coming.filter(r => r.schedule.kind !== 'once').map(r => [r.id, r.name, r.schedule, r.enabled, r.check ?? null, ...(r.apart ? [true] : [])]),
   };
+}
+
+/** A watch pace in words: `every 30 min`, `every 2 h`, `once a day`. */
+function paceText(minutes: number): string {
+  if (minutes === 1440) return 'once a day';
+  return minutes % 60 === 0 ? `every ${minutes / 60} h` : `every ${minutes} min`;
+}
+
+/**
+ * When the mochi writes to the user and how often it watches, from its
+ * profile (`notify`, `watchMinutes`). Empty on the defaults: the guide already
+ * says to end a wake that needs nothing with `[quiet]`, so a mochi that kept
+ * them reads nothing more.
+ */
+export function writingText(agent: Pick<AgentProfile, 'notify' | 'watchMinutes'>): string {
+  const lines: string[] = [];
+  if (agent.notify === 'each-step') lines.push('The user wants news at each step: after a wake that moved something, one short line on what moved; [quiet] only when nothing did.');
+  if (agent.notify === 'morning-only') lines.push('The user wants news only in your morning brief: end every other wake with [quiet] and keep what you would say for it, unless only the user can unblock something now.');
+  if (agent.watchMinutes) lines.push(`Watch ${paceText(agent.watchMinutes)}: keep your routines that have a check at {"kind":"interval","everyMinutes":${agent.watchMinutes}} (\`boite mochi schedule\` with their id).`);
+  return lines.join('\n');
 }
 
 /** The desk lines of the block: the first 30 watches, their threads and pull requests read in one pass each. */
@@ -269,7 +290,8 @@ export function agentContextIf(core: Core, agent: AgentProfile, last: ContextSna
   const { brainPath, fingerprints, hash, memory } = inputs;
   const snapshot = { brainPath, fingerprints, hash, memory };
   if (last === null || last.brainPath !== brainPath) return { ...snapshot, text: render(core, agent, inputs), kind: 'block' };
-  const changed = inputs.sections.filter(({ name }) => last.fingerprints[name] !== fingerprints[name]);
+  // A section the session never read is news only when it says something: one added by a newer core starts empty.
+  const changed = inputs.sections.filter(({ name, text }) => last.fingerprints[name] === undefined ? text !== '' : last.fingerprints[name] !== fingerprints[name]);
   if (!changed.length && last.memory === memory) return null;
   const updates = changed.map(({ name, text }) => `${name}:\n${text || (name === 'Mochi guide' ? 'The Boite guide now supplies these instructions.' : '(none)')}`);
   if (last.memory !== memory) {

@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { expect, test } from 'bun:test';
 import { VIEW_BLEED } from '../../packages/contracts/src/index.ts';
 import { connect } from '../../packages/core/src/client.ts';
@@ -184,6 +185,121 @@ test('a view the answer places is drawn between the paragraphs around it, on des
       await page.settleAnimations();
       await Bun.sleep(400);
       await page.screenshot(join(SHOTS, `inline-view-placed-${mobile ? 'phone' : 'desktop'}.png`));
+      expect(page.errors()).toEqual([]);
+      await page.close(); page = undefined;
+    }
+  } finally { await page?.close(); client.close(); await core.stop(); }
+}, 120_000);
+
+/** A real PNG `width` by `height`: a dusk sky over a dark ridge, so a capture shows a picture, not noise. */
+function landscape(width: number, height: number): Buffer {
+  const table = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (data: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of data) c = table[(c ^ byte) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, 'ascii');
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const ridge = height * (0.62 + 0.08 * Math.sin(x / width * 7) + 0.04 * Math.sin(x / width * 23));
+      const sky = y / height;
+      const sun = Math.max(0, 1 - Math.hypot(x - width * 0.7, y - height * 0.42) / (height * 0.12));
+      const at = y * (width * 3 + 1) + 1 + x * 3;
+      const ground = y > ridge;
+      raw[at] = ground ? 28 : Math.min(255, 60 + 170 * sky + 200 * sun);
+      raw[at + 1] = ground ? 24 : Math.min(255, 40 + 90 * sky + 170 * sun);
+      raw[at + 2] = ground ? 40 : Math.min(255, 120 - 40 * sky + 80 * sun);
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+test('a file the answer places is drawn under the paragraph it illustrates with its caption, on desktop and paired phone', async () => {
+  ensureProductionUi();
+  const core = await startCore();
+  const client = await connect(core.url, core.token);
+  let page: BrowserPage | undefined;
+  try {
+    await client.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
+    const project = await client.call('projects.add', { path: core.dataDir, name: 'Trail photos' });
+    const account = (await client.call('accounts.list', {})).find(account => account.providerId === 'echo')!;
+    mkdirSync(join(core.dataDir, 'captures'), { recursive: true });
+    writeFileSync(join(core.dataDir, 'captures', 'ridge.png'), landscape(960, 540));
+    writeFileSync(join(core.dataDir, 'captures', 'export.log'), 'exported 1 picture\n');
+    const answer = [
+      'The export now keeps the colours of the evening shots.',
+      '[permission]Here is the ridge at dusk after the fix: the sky keeps its orange and the ground stays dark instead of turning grey.',
+      '![The ridge at dusk, exported after the fix](captures/ridge.png)',
+      'The same settings apply to every picture of the trail, so the rest of the album needs no second pass.',
+    ].join('\n\n');
+    for (const mobile of [false, true]) {
+      const thread = await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, permissionMode: 'default', title: 'Evening export colours' });
+      page = await BrowserPage.launch({ url: mobile ? await mintPairing(core) : pairingUrlOf(core), windowSize: { width: 1280, height: 900 }, args: [mobile ? PHONE_POINTER : DESKTOP_POINTER] });
+      if (mobile) await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await page.waitFor('document.querySelector("[data-testid=status-connection]")?.dataset.state === "ready"');
+      if (mobile) await mobileAction(page, 'mobile-conversations');
+      await page.click(mobile ? `[data-testid="mobile-thread-${thread.id}"]` : `[data-thread-id="${thread.id}"]`);
+      await client.call('turns.start', { threadId: thread.id, prompt: answer });
+      await page.waitFor('document.querySelector("[data-testid=permission-card]")');
+      // Attached before the final text, the way an agent runs `boite attach` and then writes the line that places it.
+      const picture = await client.call('artifacts.publish', { threadId: thread.id, path: join(core.dataDir, 'captures', 'ridge.png') });
+      expect(picture.parts[0]).toMatchObject({ type: 'file', source: 'captures/ridge.png' });
+      await client.call('artifacts.publish', { threadId: thread.id, path: join(core.dataDir, 'captures', 'export.log') });
+      const [permission] = await client.call('permissions.list', { threadId: thread.id });
+      await client.call('permissions.answer', { requestId: permission!.id, decision: 'allow' });
+      await page.waitFor('document.querySelector("[data-testid=placed-file] img") && Array.from(document.querySelectorAll("[data-testid=message]")).some(node => node.textContent.includes("second pass"))');
+      // Once the turn ends, the log it never names moves under the answer.
+      await page.waitFor(`(() => {
+        const answer = document.querySelector('[data-testid=placed-file]').closest('[data-testid=message]');
+        const log = Array.from(document.querySelectorAll('[data-testid=chat-file]')).find(card => card.textContent.includes('export.log'));
+        return !!log && !!(answer.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING);
+      })()`);
+
+      // The picture sits between the paragraph it illustrates and the next one; the log it never names follows the answer.
+      const layout = await page.evaluate<{ order: string[]; caption: string; link: boolean; after: boolean }>(`(() => {
+        const placed = document.querySelector('[data-testid=placed-file]');
+        const answer = placed.closest('[data-testid=message]');
+        const flow = placed.closest('.flow');
+        const log = Array.from(document.querySelectorAll('[data-testid=chat-file]')).find(card => card.textContent.includes('export.log'));
+        return {
+          order: Array.from(flow.children).map(node => node.dataset.testid === 'placed-file' ? 'picture' : node.textContent.includes('second pass') ? 'after' : node.textContent.includes('ridge at dusk after') ? 'before' : 'other'),
+          caption: placed.querySelector('[data-testid=placed-file-caption]')?.textContent ?? '',
+          link: Array.from(answer.querySelectorAll('[data-testid=text-run]')).some(run => run.textContent.includes('ridge.png')),
+          after: !!(answer.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING),
+        };
+      })()`);
+      expect(layout.order).toEqual(['before', 'picture', 'after']);
+      expect(layout.caption).toBe('The ridge at dusk, exported after the fix');
+      expect(layout.link).toBe(false);
+      expect(layout.after).toBe(true);
+      expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
+      await page.evaluate('document.querySelector("[data-testid=placed-file]").scrollIntoView({ block: "center" })');
+      await page.settleAnimations();
+      await Bun.sleep(400);
+      await page.screenshot(join(SHOTS, `placed-file-${mobile ? 'phone' : 'desktop'}.png`));
       expect(page.errors()).toEqual([]);
       await page.close(); page = undefined;
     }

@@ -1,6 +1,6 @@
 import { untrack } from 'svelte';
 import { APP_LANGUAGES, ATTACHMENTS_TOTAL_MAX_BYTES, EXPERIMENT_IDS, previewReferencesError, type Attachment, type PreviewReference, type SentFrom } from '@boite/contracts';
-import type { Choice, Draft } from '../store.svelte';
+import type { Choice, Draft, Store } from '../store.svelte';
 import type { Composer, OutboxRequest } from './composer.svelte';
 import { DRAFT_STASH_KEY } from '../prefs';
 import type { StoreContext } from './context';
@@ -17,6 +17,8 @@ import { attachedBytes } from '../attachments';
 import { sameValue } from '../plain-data';
 
 export type Input = Composer['composerStates'][string];
+/** What a composer box holds of its own: the words, files and preview references typed into it. */
+export type Box = Pick<Input, 'text' | 'attachments' | 'previewReferences'>;
 /**
  * `parked` orders the drafts a project resumes: the most recently set aside
  * wins. It is a time from `created`, so the order survives a reload.
@@ -293,11 +295,21 @@ export class Drafts {
    * Opens a draft in a project, setting the open one aside. `draftId` names a
    * saved draft; `fresh` asks for an empty one, keeping an empty open draft
    * already in that project; otherwise the project's most recently parked
-   * draft comes back, else an empty one.
+   * draft comes back, else an empty one. `box` opens a new draft holding the
+   * words and files another machine's draft carried here (`handOver`).
    */
-  resume(projectId: string | null, options: { fresh?: boolean; draftId?: string } = {}): void {
+  resume(projectId: string | null, options: { fresh?: boolean; draftId?: string; box?: Box } = {}): void {
     const s = this.ctx.store;
     const open = s.draft;
+    if (options.box) {
+      this.park();
+      s.draft = newDraft(projectId, s.projects.some(p => p.id === projectId && p.kind !== 'drafts' && p.repository === true && p.worktreeDefault === true));
+      this.ctx.composer.composerStates.draft = { ...empty(), ...options.box };
+      s.draftChoice = null;
+      this.#opened = created();
+      this.#follow(draftKey(s.draft), options.box.attachments);
+      return;
+    }
     if (options.fresh && open && !options.draftId && open.projectId === projectId && vacant(this.ctx.composer.composerStates.draft)) return;
     // The open draft's own row leaves it as it is; a copy, so the composer takes the keyboard as for any draft opened.
     if (open && options.draftId !== undefined && draftKey(open) === options.draftId) { s.draft = { ...open }; return; }
@@ -331,12 +343,16 @@ export class Drafts {
    * Words that met another device's newer ones in the same box: they become a
    * new draft of the project, so neither is lost.
    */
-  keepAside(projectId: string | null, box: Pick<Input, 'text' | 'attachments' | 'previewReferences'>): void {
+  keepAside(projectId: string | null, box: Box): void {
     const draft = newDraft(projectId, false);
     const id = draftKey(draft);
     this.saved[id] = { draft, choice: null, input: { ...empty(), ...box }, parked: created() };
-    // A file still being read in the box it left lands here too, where its `[Image N]` went.
-    for (const placeholder of box.attachments.filter(isLoading)) followRead(placeholder, ready => {
+    this.#follow(id, box.attachments);
+  }
+
+  /** A file still being read in the box it left lands in this draft too, where its `[Image N]` went. */
+  #follow(id: string, files: Attachment[]): void {
+    for (const placeholder of files.filter(isLoading)) followRead(placeholder, ready => {
       const input = this.liveSource('drafts', id)?.input;
       if (!input) return;
       const at = settleIn(input, placeholder, ready);
@@ -672,6 +688,24 @@ export class Drafts {
       } finally { this.#writingAssets.clear(); this.#pruneAssets(); }
     }
   }
+}
+
+/**
+ * The open draft's words and files, taken out of its machine so they can
+ * follow the draft to a project on another one; that draft empties. Null when
+ * there is nothing to carry or it cannot leave: a private draft, one being
+ * sent, one holding prompts queued for its machine, one with a file whose
+ * bytes are still on its core, or one another device is changing.
+ */
+export function handOver(store: Store): Box | null {
+  const open = store.draft;
+  const input = store.composerStates.draft;
+  if (!open || open.incognito || !input || !hasContent(input) || input.sending || input.queued.length
+    || input.attachments.some(file => unresolvedAssetId(file) !== undefined)) return null;
+  const box = { text: input.text, attachments: [...input.attachments], previewReferences: [...(input.previewReferences ?? [])] };
+  const id = draftKey(open);
+  store.discardDraft(id);
+  return store.draft && draftKey(store.draft) !== id ? box : null;
 }
 
 /**

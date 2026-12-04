@@ -50,7 +50,7 @@
    * with what the whole answer decided for it (`TextSlice`); `reveal` brings
    * up the row of this message that draws character `offset` of part `part`
    * and the element `anchor` in it, for a link to a heading of another slice.
-   * `views` are the pages its turn published, for its answer to place.
+   * `views` are the pages and files its turn published, for its answer to place.
    * `changes` is its turn's change count, drawn on the line of the run that
    * holds part `at`.
    */

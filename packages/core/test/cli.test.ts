@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENT_ENV, EXPERIMENT_STAGES, privateTerminalComposerId, RpcErrorCode, type ExperimentId, type FeatureStage } from '@boite/contracts';
-import { runCli, splitLine } from '../src/cli.ts';
+import { placeLine, runCli, splitLine } from '../src/cli.ts';
 import { parse } from '../src/cli-args.ts';
 import { continuationInput } from '../src/continuation.ts';
 import * as cwdCheck from '../src/threads/cwd.ts';
@@ -304,7 +304,7 @@ test('a mochi reads its memory, notes facts, keeps its routines and its desk fro
   const elsewhere = await client.call('projects.add', { path: join(harness.dataDir, 'elsewhere'), name: 'Elsewhere' });
   const outside = await client.call('threads.create', { projectId: elsewhere.id, providerId: 'echo', accountId: harness.core.threads.require(worker).accountId, title: 'Outside' });
   expect((await boite(['bot', 'watch', outside.id])).err).toContain('is not in a project entrusted to Ada');
-  expect((await boite(['bot', 'inbox'])).err).toContain('mochi expects memory, remember, routines, triggers, schedule, unschedule, watch, unwatch or new-session');
+  expect((await boite(['bot', 'inbox'])).err).toContain('mochi expects memory, remember, routines, checkpoints, triggers, schedule, unschedule, watch, unwatch or new-session');
   // An ordinary thread is no agent's.
   threadId = worker;
   expect((await boite(['bot', 'routines'])).err).toContain("no mochi's thread");
@@ -375,7 +375,7 @@ describe('usage', () => {
     expect(help.err).toContain('projects recoveries');
     expect(help.err).toContain('proof <message-id> <output-line> <unchecked> [capture]');
     expect(help.err).toContain('mochi new-session');
-    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(18_947);
+    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(19_288);
     expect(help.out).toBe('');
     // Help names bots and threads; the old spellings still run but are not shown.
     for (const shown of ['threads find <words>', 'threads send <thread> <text>', 'mochi remember <fact>', 'settings mochi request', 'threads [list] [--project <p>] [--archived]']) expect(help.err).toContain(shown);
@@ -1188,4 +1188,15 @@ test('a thread that is not a mochi shows a thread it reaches, by its id or its f
     expect(shown.out).toContain(`${other}  "VM worker"`);
     expect(shown.out).toContain('last answer: Staging is back up.');
   }
+});
+
+test('the line that places a published file keeps its path readable back', () => {
+  expect(placeLine('', 'captures/menu.png')).toBe('![](captures/menu.png)');
+  expect(placeLine('A [beta]\nbuild', 'two words (1).png')).toBe('![A beta build](<two words (1).png>)');
+  // `%`, `<` and `>` would read as another file or end the brackets: the UI decodes them.
+  expect(placeLine('', 'report%20copy.png')).toBe('![](report%2520copy.png)');
+  expect(placeLine('', 'a <b>.png')).toBe('![](<a %3Cb%3E.png>)');
+  // A root name with `:` would read as a URL, an edge space would be trimmed.
+  expect(placeLine('', 'logs:today.txt')).toBe('![](logs%3Atoday.txt)');
+  expect(placeLine('', ' lead.png')).toBe('![](%20lead.png)');
 });

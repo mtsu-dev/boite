@@ -340,8 +340,10 @@ test('the parent learns dynamic workflows and coordination within a compact prom
   // Then 621 for the Council line, the boite-council skill and the `boite goal track` line, on in every build once the
   // Council and automatic goals stopped being experiments (5471 measured on Linux 2026-11-19).
   // Then 96 for the line that has a conversation put itself in Done once its last PR merged, which saves Boite's question a turn (5567 measured on Linux 2026-11-21).
+  // Then 83 for the `![caption](file)` line that places an attached file under the paragraph it illustrates, which an agent
+  // that never hears of it leaves at the end of the turn (5617 measured on Linux 2026-12-03).
   expect(prompt).toContain(OWN_DONE);
-  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5568 : 5534);
+  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5618 : 5584);
   runs.get(threadId)!.finish();
   await waitFor(() => h.core.threads.require(threadId).status === 'idle');
   await owner.call('turns.start', { threadId, prompt: 'Continue' });

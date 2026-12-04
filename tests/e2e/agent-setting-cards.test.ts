@@ -77,6 +77,61 @@ test('a thread asks to entrust a project to an agent; Apply entrusts it and the 
   await page.waitFor(`document.querySelector('[data-testid="agent-project-p-boite"]')?.checked === true`);
 }, 60000);
 
+test('a card entrusting many projects scrolls its list and keeps Apply on screen', async () => {
+  await page.navigate(`http://127.0.0.1:${port}/?fake=1`);
+  await page.waitFor(`document.querySelector('[data-testid="rail-add"], [data-testid="nav-agents"], [data-testid="mobile-agents"]')`);
+  await page.send('Emulation.setDeviceMetricsOverride', { ...DESKTOP, height: 760 });
+  // Twenty projects to entrust in one card: taller than the dock's cap above the composer.
+  await page.evaluate(`(async () => {
+    const store = window.__boiteTest.workspace.active;
+    const agent = await store.client.call('agents.profile.save', { value: { name: 'Sweeper', domain: '', instructions: '', avatar: '', status: 'active', projectIds: [],
+      selection: { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: null, permissionMode: 'default' } } });
+    const ids = [];
+    for (let i = 0; i < 20; i++) ids.push((await store.client.call('projects.add', { path: '/workspace/sweep-' + i, name: 'sweep-' + i })).id);
+    const thread = await store.client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
+    await window.__boiteTest.workspace.select(store, thread.id);
+    await store.client.call('turns.start', { threadId: thread.id, prompt: 'Sweep every project.' });
+    await store.client.settled();
+    await store.client.call('agents.settings.request', { threadId: thread.id, agent: agent.id, key: 'projects', value: ids, reason: 'A weekly sweep needs every project. This change lets me read their open tasks, prepare one summary and flag anything that needs your attention before the next review.' });
+  })()`);
+  const card = '[data-testid="activity-question"] [data-testid="agent-setting-card"][data-state="pending"][data-key="projects"]';
+  await page.waitFor(`document.querySelectorAll('${card} [data-testid="agent-setting-project"]').length === 20`);
+  // Apply stands whole inside the dock and the window, and the list scrolls to its last row.
+  const reach = `(() => {
+    const dock = document.querySelector('[data-testid="thread-decision"]').getBoundingClientRect();
+    const apply = document.querySelector('${card} [data-testid="agent-setting-apply"]').getBoundingClientRect();
+    const rows = document.querySelector('${card} [data-testid="agent-setting-rows"]');
+    const button = document.querySelector('${card} [data-testid="agent-setting-apply"]');
+    const hit = document.elementFromPoint(apply.x + apply.width / 2, apply.y + apply.height / 2);
+    return { apply: apply.height > 0 && apply.top >= dock.top && apply.bottom <= dock.bottom + 0.5 && apply.bottom <= innerHeight && button.contains(hit),
+      scrolls: !!rows && rows.scrollHeight > rows.clientHeight + 1 && ['auto', 'scroll'].includes(getComputedStyle(rows).overflowY),
+      // The list stays under its label: a capped column must not wrap into a second one.
+      stacked: !!rows && rows.getBoundingClientRect().top >= rows.previousElementSibling.getBoundingClientRect().bottom };
+  })()`;
+  await page.settleAnimations();
+  expect(await page.evaluate(reach)).toEqual({ apply: true, scrolls: true, stacked: true });
+  await capture('many-projects-desktop.png');
+  await page.send('Emulation.setDeviceMetricsOverride', PHONE);
+  await page.waitFor(`document.querySelector('${card}')?.getBoundingClientRect().width > 0`);
+  await page.settleAnimations();
+  expect(await page.evaluate(reach)).toEqual({ apply: true, scrolls: true, stacked: true });
+  await capture('many-projects-phone.png');
+  // The smallest phone: the list and the long reason give way, the pair does not.
+  await page.send('Emulation.setDeviceMetricsOverride', { ...PHONE, width: 360, height: 640 });
+  await page.settleAnimations();
+  expect(await page.evaluate(reach)).toEqual({ apply: true, scrolls: true, stacked: true });
+  await capture('many-projects-small-phone.png');
+  // A phone with its keyboard up leaves less than the card's least height: the card scrolls, its pair stays at its foot.
+  await page.send('Emulation.setDeviceMetricsOverride', { ...PHONE, height: 520 });
+  await page.settleAnimations();
+  expect(await page.evaluate(reach)).toEqual({ apply: true, scrolls: true, stacked: true });
+  await capture('many-projects-keyboard-phone.png');
+  await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
+  await page.evaluate(`document.querySelector('${card} [data-testid="agent-setting-rows"]').scrollTop = 1e6`);
+  await page.click(`${card} [data-testid="agent-setting-apply"]`);
+  await page.waitFor(`document.querySelector('[data-testid="agent-setting-card"][data-outcome="applied"]')`);
+}, 60000);
+
 test('a persistent agent\'s card stands in its conversation', async () => {
   await page.navigate(`http://127.0.0.1:${port}/?fake=1&agents=1`);
   await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);

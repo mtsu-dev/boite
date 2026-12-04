@@ -116,6 +116,24 @@ test('a line naming a page the turn published cuts the answer there, without dra
   expect(document.querySelector('[data-testid=text-part]')!.textContent).toContain('GoneThe end.');
 });
 
+test('a line naming a file the turn attached draws its card there, with the line\'s caption under it', async () => {
+  const { store } = await openTrace();
+  const message = store.openThread!.messages.at(-1)!;
+  const file = (id: string, source: string): Message => ({ id, threadId: message.threadId, turnId: message.turnId, role: 'assistant', state: 'complete', createdAt: message.createdAt, parts: [
+    { type: 'file', name: source.split('/').at(-1)!, mimeType: 'application/pdf', data: 'JVBERi0=', source },
+  ] });
+  message.state = 'complete';
+  message.parts = [{ type: 'text', text: 'The report.\n\n![The review, page 2 has the numbers](reports/review.pdf)\n\nThe log.\n\n![run.log](logs/run.log)\n\nDone.' }];
+  mounted = mount(AssistantMessage, { target: document.body, props: { store, threadId: message.threadId, message, signedOut: null, showModel: false, views: [file('m-review', 'reports/review.pdf'), file('m-log', 'logs/run.log')] } });
+  flushSync();
+  const order = Array.from(document.querySelectorAll('[data-testid=text-run], [data-testid=placed-file]')).map(node => node.getAttribute('data-testid') === 'text-run' ? 'text' : 'file');
+  expect(order).toEqual(['text', 'file', 'text', 'file', 'text']);
+  expect(document.querySelectorAll('[data-testid=placed-file] [data-testid=chat-file]')).toHaveLength(2);
+  // The caption is what the brackets say; a caption that only repeats the file's name is left out.
+  expect(Array.from(document.querySelectorAll('[data-testid=placed-file-caption]')).map(node => node.textContent)).toEqual(['The review, page 2 has the numbers']);
+  expect(Array.from(document.querySelectorAll('[data-testid=text-run]')).map(node => node.textContent?.trim())).toEqual(['The report.', 'The log.', 'Done.']);
+});
+
 test('the slices of a long answer in a turn that published a page join into one bubble at their continuous ends', async () => {
   const { store } = await openTrace();
   const message = store.openThread!.messages.at(-1)!;

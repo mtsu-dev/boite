@@ -66,7 +66,8 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (!store.imports || contextMenu.current) return;
+    // A menu over the dialog may have taken the key and closed already; either way it is not the dialog's.
+    if (!store.imports || contextMenu.current || event.defaultPrevented) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

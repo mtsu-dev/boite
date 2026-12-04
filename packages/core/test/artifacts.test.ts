@@ -58,7 +58,14 @@ test('agent CLI publishes immutable PDF bytes and subscribed clients receive the
   expect(error).toBe(''); expect(code).toBe(0);
   const sent = JSON.parse(output);
   expect(sent.role).toBe('assistant');
-  expect(sent.parts[0]).toEqual({ type: 'file', name: 'report with spaces.pdf', mimeType: 'application/pdf', data: data.toString('base64') });
+  // `source` is what a line of the answer names to draw the file there; the plain output prints that line.
+  expect(sent.parts[0]).toEqual({ type: 'file', name: 'report with spaces.pdf', mimeType: 'application/pdf', data: data.toString('base64'), source: 'report with spaces.pdf' });
+  output = '';
+  expect(await runCli(['attach', path], {
+    cwd: harness.dataDir, env: { [AGENT_ENV.threadId]: threadId, [AGENT_ENV.coreUrl]: harness.url, [AGENT_ENV.token]: harness.core.agents.tokenFor(threadId) },
+    out: text => output += text, err: text => error += text,
+  })).toBe(0);
+  expect(output).toContain('place: ![](<report with spaces.pdf>) alone on a line of your answer, right after the paragraph it explains');
   rmSync(path);
   const history = await client.call('threads.get', { threadId });
   expect(history.messages.find(m => m.id === sent.id)?.parts).toEqual(sent.parts);
@@ -139,7 +146,7 @@ test('large snapshots stay out of JSON, seek over HTTP, renew, survive restart a
   const sent = await agent.call('artifacts.publish', { threadId, path: original });
   expect(JSON.stringify(sent).length).toBeLessThan(1024);
   const part = sent.parts[0];
-  expect(part).toMatchObject({ type: 'artifact', bytes: bytes.length, name: 'long video.mp4', mimeType: 'video/mp4' });
+  expect(part).toMatchObject({ type: 'artifact', bytes: bytes.length, name: 'long video.mp4', mimeType: 'video/mp4', source: 'long video.mp4' });
   if (part?.type !== 'artifact') throw new Error('missing snapshot');
   rmSync(original);
   const params = { threadId, messageId: sent.id, artifactId: part.id };

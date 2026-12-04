@@ -196,7 +196,7 @@ export class ResidentAgents {
       if(path!==fallback&&(inside(data,path)||inside(path,data)))throw refused(`path: ${path} holds the core's own data; choose a folder of its own`);
       root=path===fallback?{path:join(this.#core.dataDir,'agent-workspaces'),custom:false}:{path,custom:true};
     }
-    if(this.#records.list('session').some(s=>['running','queued','waiting'].includes(this.#core.journal.getThread(s.threadId)?.status??'idle'))||this.#core.workforce.memory.busy())throw refused('agents are at work; move their brains once they finish');
+    if(this.#records.list('session').some(s=>['running','queued','waiting'].includes(this.#core.journal.getThread(s.threadId)?.status??'idle'))||this.#core.workforce.memory.busy()||this.#core.workforce.apart.busy())throw refused('agents are at work; move their brains once they finish');
     const current=this.brainRoot();
     if(current.path===root.path&&current.custom===root.custom)return root;
     // A new root names its folders afresh, and nothing is written until every destination checked out.

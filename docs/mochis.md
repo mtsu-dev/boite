@@ -29,6 +29,9 @@ pictures to scroll to.
    want it to ask.
 4. Press Create. Its conversation opens: it introduces itself, reads its
    instructions, sets up the routines they call for and tells you its plan.
+   It also looks at the last four weeks of its projects (threads, pull
+   requests, CI) and proposes one to three routines; it sets up none of those until you say which. A new
+   mochi starts with its morning brief on.
 
 You can also ask the agent of any conversation to set a mochi up for you. A
 card then appears in that conversation with the mochi's name, role, projects and
@@ -39,7 +42,11 @@ Settings, General, What agents may do alone. A mochi created this way has full
 access to this machine. An install that already held conversations before this
 setting existed starts with it on, as it worked before.
 
-You talk to a mochi in its conversation like in any thread. On the desktop,
+You talk to a mochi in its conversation like in any thread. A request it
+needs tools for gets one sentence first, saying what it will look at and what
+it will not touch; then the result, and a last line on what it did
+not do or check. A quick question gets its answer straight away. Ask it how it
+knows and it gives its source. On the desktop,
 clicking its picture in the app rail opens it, with the mochi's column in place
 of the thread list. The column stays when the mochi's Desk opens beside the
 conversation. The head of that column shows what it does right now,
@@ -51,6 +58,26 @@ stays readable.
 
 ## Routines and wakes
 
+- A new mochi writes you a morning brief at 9:00, your time: three lines at
+  most, what waits for you, what moved since yesterday in its projects (pull
+  requests, threads, CI) and one suggestion. With nothing to say it sends
+  nothing. It is listed with its routines as Morning brief. A mochi made
+  before the morning brief existed gets none: it may propose one to you, once,
+  on a card.
+- In the mochi's settings, When it writes to you sets:
+  - Notify me: When needed (it writes when something needs you), At each step
+    (a short line each time a wake moved something) or Only in the morning
+    brief (it keeps the rest for its brief, unless only you can unblock
+    something).
+  - Watch: how often its routines that only look for news (those with
+    "Only when there is news") check. Each routine's own pace keeps theirs;
+    another pace applies to all of them from the mochi's next turn.
+  - Morning brief: on or off, and its time.
+- A mochi that notices something on its own sends one short message starting
+  with `[spotted]`: what it saw, why it matters, where, what it did not check
+  and the next step it suggests. Related things come in one message, and it
+  does not repeat one unless it changed. It sends at most one a day while you
+  have not answered.
 - Add a routine with the `+` beside its routines in the info panel, or ask
   the mochi to plan one. A routine runs Once, Every day, Some days, Monthly,
   Yearly or Repeatedly. Run now starts one at once. A mochi holds up to 50
@@ -91,6 +118,39 @@ stays readable.
 - When a routine without a check ends in "Checked" three times in a row, its
   next run tells the mochi so, with the command that adds a check. The count
   starts over when the mochi has something to say or the routine gets a check.
+- A routine can run apart. When it is due, after its check if it has one, a
+  separate helper with a fresh start prepares it instead of the mochi's
+  conversation. The helper reads the mochi's instructions and memory, the note
+  the routine's last run left and what the check printed, then looks without
+  acting: it cannot ask you anything, start or steer a thread, or change the
+  mochi's memory, routines or settings. Boite enforces those limits and refuses
+  permissions it would ask for; with full access, what it runs and writes on
+  your computer is held back only by its instructions, as in the conversation.
+  - Nothing new: nothing appears in the conversation.
+  - Something new: the mochi hears it once, with a priority in words (today,
+    this week, keep), and decides whether to tell you. The same news is not
+    passed on again while nothing changed.
+  - A run that fails is told to the mochi once. After three failures in a row
+    for the same reason, the mochi is asked whether to suspend the routine.
+  - News that waited for the routine goes to the helper. What needs the mochi
+    (a thread that failed, asks you something, waits on a permission or stays
+    silent) reaches it with the helper's report, even when nothing else was
+    found. When the run fails, that news waits for the next one.
+- Running apart suits a routine that watches or searches. A reminder, or a
+  routine whose point is to tell you something, stays in the conversation. The
+  routine's editor does not offer the choice yet: ask the mochi. The morning
+  brief of a new mochi runs apart, and the mochi writes you the brief the
+  helper drafted. Routines that existed before are unchanged.
+- Each run apart leaves a dated note in the mochi's brain folder, under
+  `runs/`, one folder per routine: what it did, what it found, what it checked
+  and did not, and where the next run picks up. The next run reads the last
+  one. Notes older than 14 days go, a routine keeps at most 30, and its last
+  one always stays.
+- Runs apart count in the mochi's daily budget. None runs while the mochi is
+  paused, over its budget or on a provider that is turned off. Stop on the
+  mochi's conversation, Pause or Pause every mochi also ends a run in progress;
+  that does not count as a failure, and the news it held waits for the next
+  run.
 - After downtime, at most one missed occurrence of a routine runs.
 - With "Resume threads after a usage limit" on (Settings, AI accounts,
   Limits), a routine or event that failed on a spent limit runs again once

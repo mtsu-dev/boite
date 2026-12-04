@@ -7,12 +7,13 @@ import {
   type ClientName, type CoreInfo, type DeviceRevokedData, type Principal, type UngroupedData,
   type RpcEventName, type RpcMethodName, type RpcParams, type RpcResult, type StreamChannel, type ThreadId
 } from '@boite/contracts';
-import type { CallOptions, ClientState, EventHandler, FrameSocket, ObservableClient, Session, SocketLike, WsClientOptions } from './client';
+import type { CallOptions, ClientState, ConnectionOutage, EventHandler, FrameSocket, ObservableClient, Session, SocketLike, WsClientOptions } from './client';
 import { RpcFailure, closedFailure, droppedFailure, transportFailure, unansweredFailure, unreachableFailure } from './rpc-error';
 import { receiveFrame, type Pending } from './ws-client-frames';
+import { OutageCount, type FailedPhase } from './ws-client-outage';
 import {
   IDLE_PROBE_MS, PROBE_DEADLINE_MS, QUIET_CALL_MS, RACE_AFTER_HIDDEN_MS, RESUME_PROBE_MS, MESSAGE_TOO_BIG, STEADY_MS, UPLOAD_FLOOR_BYTES_PER_S,
-  browserSocket, closeQuietly, defaultBackoff, frameBytes, isLoopbackUrl, megabytes, openDeadline, pageHidden, quickRetry, rpcUrl, streamUrl
+  browserSocket, closeQuietly, defaultBackoff, frameBytes, isLoopbackUrl, megabytes, openDeadline, pageHidden, quickRetry, rpcUrl, streamUrl, frameSocket
 } from './ws-client-utils';
 
 /**
@@ -92,6 +93,9 @@ export class WsClient implements ObservableClient {
   #readyAt = 0;
   /** Ready sockets lost in a row, each within `STEADY_MS` of its hello. */
   #flaps = 0;
+  /** The attempts failed since the last ready socket, and those the last `ready` ended. */
+  #failures = new OutageCount();
+  #outage: ConnectionOutage | null = null;
 
   constructor(options: WsClientOptions) {
     this.#options = {
@@ -145,6 +149,8 @@ export class WsClient implements ObservableClient {
   get recovered(): boolean {
     return this.#recovered;
   }
+
+  get outage(): ConnectionOutage | null { return this.#outage; }
 
   get principal(): Principal | null {
     return this.#principal;
@@ -418,24 +424,7 @@ export class WsClient implements ObservableClient {
 
   /** A socket of its own beside the RPC one, to the same core: frames never wait behind an answer, nor an answer behind frames. */
   frames(path: string): FrameSocket {
-    const socket = new WebSocket(streamUrl(this.#options.url, path));
-    socket.binaryType = 'arraybuffer';
-    let closed = false;
-    const pending: string[] = [];
-    const frames: FrameSocket = {
-      onmessage: null,
-      onclose: null,
-      send: (text) => {
-        if (closed) return;
-        if (socket.readyState === WebSocket.OPEN) socket.send(text);
-        else if (socket.readyState === WebSocket.CONNECTING) pending.push(text);
-      },
-      close: () => { closed = true; pending.length = 0; socket.close(); },
-    };
-    socket.onopen = () => { if (!closed) for (const text of pending.splice(0)) socket.send(text); };
-    socket.onmessage = (event) => { if (!closed) frames.onmessage?.(event.data as string | ArrayBuffer); };
-    socket.onclose = (event) => { pending.length = 0; if (!closed) { closed = true; frames.onclose?.(event.code); } };
-    return frames;
+    return frameSocket(streamUrl(this.#options.url, path));
   }
 
   /**
@@ -454,9 +443,16 @@ export class WsClient implements ObservableClient {
 
     // A candidate opens on a network the page just came back to: the first deadline, as `resume()` gives.
     const deadline = this.#options.openDeadline(candidate === null ? this.#attempt : 0);
+    const began = Date.now();
     return new Promise<CoreInfo>((resolve, reject) => {
-      let settled = false, held = false;
+      let settled = false, held = false, opened = false, answered = false, noted = false;
+      /** This attempt failed: counted once, by how far it got, unless the client's socket is ready beside it. */
+      const note = (phase: FailedPhase): void => {
+        if (!noted && !answered && this.#state !== 'ready') this.#failures.note(phase, Date.now() - began);
+        noted = true;
+      };
       const timeout = setTimeout(() => {
+        note(opened ? 'afterOpen' : 'timedOut');
         fail(`connection did not answer within ${deadline / 1000} seconds`, true);
         socket.close();
       }, deadline);
@@ -481,6 +477,7 @@ export class WsClient implements ObservableClient {
       };
       socket.onerror = () => fail('socket error', true);
       socket.onclose = (event) => {
+        note(opened ? 'afterOpen' : 'beforeOpen');
         if (aside()) { dropAside('connection closed'); return; }
         const wasReady = this.#state === 'ready';
         const incompatible = event?.code === RpcCloseCode.ProtocolMismatch;
@@ -501,6 +498,7 @@ export class WsClient implements ObservableClient {
         this.#scheduleRetry(wasReady ? 'lost' : null);
       };
       socket.onopen = () => {
+        opened = true;
         // The device key loads beside the socket: the hello waits for it, once.
         const signer = this.#signer;
         if (signer !== null && signer.key === null) {
@@ -583,6 +581,8 @@ export class WsClient implements ObservableClient {
             // A `resume()` starts from 0: the retry it made does not count as coming back alone.
             this.#recovered = this.#attempt > 0;
             this.#attempt = 0;
+            answered = true;
+            this.#outage = this.#failures.take();
             this.#core = result.core;
             this.#lastFrameAt = Date.now();
             this.#readyAt = this.#lastFrameAt;

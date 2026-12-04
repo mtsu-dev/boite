@@ -5,7 +5,7 @@ import { work } from '../work-prefs.svelte';
 import type { Draft } from '../store.svelte';
 import type { StoreContext } from './context';
 import { retainRows } from './snapshot-reads';
-import { created, draftKey } from './drafts.svelte';
+import { created, draftKey, type Box } from './drafts.svelte';
 import { secureId } from '../secure-id';
 import { desktopShell } from '../shell-platform';
 
@@ -525,10 +525,11 @@ export class Projects {
   /**
    * A chat in a project, composer focused. Nothing reaches the core until the
    * first send. `draftId` reopens that saved draft, in its own project;
-   * `fresh` opens an empty one beside the project's other drafts; neither
-   * resumes the project's most recently parked draft.
+   * `fresh` opens an empty one beside the project's other drafts; `box`, one
+   * holding what another machine's draft carried; none resumes the project's
+   * most recently parked draft.
    */
-  startDraft(projectId?: ProjectId | null, options: { refresh?: boolean; fresh?: boolean; draftId?: string } = {}): void {
+  startDraft(projectId?: ProjectId | null, options: { refresh?: boolean; fresh?: boolean; draftId?: string; box?: Box } = {}): void {
     const s = this.ctx.store;
     const { threads, workbench } = this.ctx;
     // Named, a project; null, the drafts; unnamed, the project on screen, in
@@ -548,7 +549,7 @@ export class Projects {
     s.trace = [];
     workbench.tracedThreadId = null;
     this.ctx.requests.keepRequestsOf(null);
-    this.ctx.drafts.resume(target, { fresh, ...(draftId === undefined ? {} : { draftId }) });
+    this.ctx.drafts.resume(target, { fresh, ...(draftId === undefined ? {} : { draftId }), ...(options.box ? { box: options.box } : {}) });
     this.ctx.drafts.persist();
     if (target !== null) this.unfold(target);
     if (target !== null) this.rememberProject(target);
