@@ -655,6 +655,7 @@ test(
     await page.click(testid('settings-tab-advanced'));
     await page.waitFor(`document.querySelector('${testid('settings-endpoint')}')`);
     expect(await page.evaluate<string>(textOf('settings-endpoint'))).toBe(`127.0.0.1:${core.port}`);
+    // The version the core announces, the suite's build here; core.test.ts checks the stamped one.
     expect(await page.evaluate<string>(textOf('settings-version'))).toBe(SUITE_VERSION);
     await page.click(testid('settings-tab-machines'));
     // The updates card heads the page with the version of the core it runs; the machine's row repeats a version

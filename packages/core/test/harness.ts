@@ -122,6 +122,8 @@ export async function startTestCore(options: TestCoreOptions = {}): Promise<Test
     host: '127.0.0.1',
     port: options.port ?? 0,
     ...(options.helloTimeoutMs === undefined ? {} : { helloTimeoutMs: options.helloTimeoutMs }),
+    // Read now, not when `server.ts` loaded: an end-to-end test names the UI it built first (`tests/e2e/lib/prod-ui.ts`).
+    ...(process.env.BOITE_UI_DIR ? { uiDir: process.env.BOITE_UI_DIR } : {}),
   });
 
   const clients: CoreClient[] = [];

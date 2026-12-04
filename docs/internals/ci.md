@@ -735,8 +735,10 @@ The `Build UI` job builds both UIs once on Linux: the production UI
 (`bun tests/e2e/lib/warm.ts --build-only`, artifact `ui-e2e-fake`). The shards
 and stress download them instead of building about 31 s each on Windows. Both
 are the suite's build, a Dev one whatever the tree is stamped
-(`tests/e2e/lib/suite-build.ts`), so no package ships them: the desktop and
-server builds build the UI again from the stamped version.
+(`tests/e2e/lib/suite-build.ts`), and both live under `tests/e2e/.artifacts`:
+`packages/ui/dist`, which the server packagers and `tauri bundle` take as it
+is, keeps the stamped build. No release job downloads them; the desktop,
+server and Docker builds build the UI again from the stamped version.
 On `6004522f` (2026-10-17), the Linux UI of `app.yml` run 39065496375 and a
 Windows build of the same commit had the same 459 files and, chunk hashes aside,
 the same JavaScript, HTML and manifest. The only differences: lightningcss

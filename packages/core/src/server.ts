@@ -3,7 +3,7 @@ import type { Channel, RpcEventName, RpcEvents, ThreadId } from '@boite/contract
 import { AGENT_TRIGGER_WEBHOOK_ROUTE, FILE_ROUTE, RPC_MAX_FRAME_BYTES, RPC_PATH, RpcCloseCode, VIEW_ROUTE, SUBSCRIBED_EVENTS, agentHearsEvent } from '@boite/contracts';
 import { timingSafeEqual } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { dirname, join, normalize, resolve, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { eventThreadId, type BroadcastOptions, type EventPayload } from './bus.ts';
 import { mayReceiveEvent } from './access.ts';
 import type { Core } from './core.ts';
@@ -28,6 +28,7 @@ import { FrameQueue } from './server/frame-queue.ts';
 import { requiresThreadSubscription } from './server/event-scope.ts';
 import { NetworkWatch, ownerPresent } from './network-watch.ts';
 import { extraNetwork } from './server/extra-listeners.ts';
+import { staticFile } from './server/static-ui.ts';
 import { Refusals } from './server/refusals.ts';
 import { ticketedFile, viewPage } from './server/tickets.ts';
 export { ServerConnection } from './server/connection.ts';
@@ -89,6 +90,8 @@ export interface ServerOptions {
    * `--lan` chose the address; a test core never opens a port outside loopback.
    */
   tailnet?: boolean;
+  /** The UI build to serve, `UI_DIST` unless a test harness names the one it built. */
+  uiDir?: string;
 }
 
 export interface RunningServer {
@@ -222,15 +225,6 @@ const NO_FOREIGN_FRAMES = {
   'content-security-policy': "frame-ancestors 'self'",
   'x-frame-options': 'SAMEORIGIN',
 } as const;
-
-function staticFile(pathname: string): string | null {
-  if (!existsSync(UI_DIST)) return null;
-  const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const full = normalize(join(UI_DIST, relative));
-  const root = resolve(UI_DIST);
-  if (!resolve(full).startsWith(root + sep) && resolve(full) !== root) return null;
-  return existsSync(full) ? full : null;
-}
 
 const ENCODINGS: readonly { token: string; suffix: string }[] = [
   { token: 'br', suffix: '.br' },
@@ -423,6 +417,7 @@ export function startServer(options: ServerOptions): RunningServer {
   const core = options.core;
   const host = options.host ?? '127.0.0.1';
   const helloTimeoutMs = options.helloTimeoutMs ?? envTimeout() ?? DEFAULT_HELLO_TIMEOUT_MS;
+  const uiDir = options.uiDir ?? UI_DIST;
   const connections = new Set<ServerConnection>();
   const helloTimers = new Map<ServerConnection, ReturnType<typeof setTimeout>>();
   // Owner windows hear when this machine's addresses change, and the group's own addresses and tailnet listener follow at once.
@@ -623,7 +618,7 @@ export function startServer(options: ServerOptions): RunningServer {
         return new Response('expected a websocket upgrade', { status: 400 });
       }
 
-      const file = staticFile(url.pathname);
+      const file = staticFile(uiDir, url.pathname);
       if (file !== null) return staticResponse(file, url.pathname, request.headers.get('accept-encoding'), request.headers);
       if (url.pathname === '/') {
         return new Response(PLACEHOLDER_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', ...NO_FOREIGN_FRAMES } });
