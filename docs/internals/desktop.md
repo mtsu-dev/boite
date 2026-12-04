@@ -50,7 +50,10 @@ boite desktop stop
   agent-desktop's own guide. Its output and exit code come back unchanged;
   `--json` wraps them. The guides and `--help` pages name their commands
   `boite desktop <command>`, the form that reaches this desktop; an app's own
-  text in a snapshot stays as the app wrote it.
+  text in a snapshot stays as the app wrote it. `--stdin` (`type`,
+  `set-value`) passes the text piped to `boite desktop` on to agent-desktop,
+  which keeps it off the command line and out of its output. `mcp`, a stdio
+  server, and `sandbox`, a machine of its own, are refused everywhere.
 
 On Linux, agent-desktop's `--headed` sends real keys and clicks through the X
 server instead of accessibility actions. It is safe there, since nobody else
@@ -233,6 +236,8 @@ running apps and the processes under them:
   `--window-id`.
 - A ref from a snapshot is accepted right after the command, as
   `snapshot --root` and as `wait --element`: snapshots only reach those apps.
+- `wait --surface`, `--menu` and `--menu-closed` need `--app`: agent-desktop
+  ignores `--window-id` there and watches the front app.
 - A command with no target, which would read the user's front app, is
   refused.
 - `list-apps` and `list-windows` show only those apps.

@@ -13,7 +13,7 @@ import type { CliIo } from './cli.ts';
 import { Usage } from './cli-args.ts';
 import { DESKTOP_MARK, withDesktopEnv } from './desktop/env.ts';
 import { desktopExecCommand } from './desktop/launcher.ts';
-import { descendants, flagValue, parsePs, macosTargetProblem, ownedListing, sharedSessionRefusal, type ListedWindow } from './desktop/scope.ts';
+import { descendants, flagValue, flagWords, parsePs, macosTargetProblem, ownedListing, sharedSessionRefusal, type ListedWindow } from './desktop/scope.ts';
 
 export const DESKTOP_HELP = `boite desktop <command> [args]
   status                         this conversation's desktop, its apps, and what
@@ -124,12 +124,15 @@ function done(rest: string[]): void {
 
 async function agentDesktop(binary: string, args: string[], io: CliIo, env: Record<string, string> | null, session: VirtualDesktopSession | null = null): Promise<DesktopCliResult> {
   const command = [binary, ...args];
+  // `--stdin` keeps a text out of the command line and agent-desktop's output: hand it the caller's pipe.
+  const piped = env !== null && flagWords(args).includes('--stdin');
+  if (piped && !io.stdin) throw new Error(`${args[0]} --stdin reads piped text, which this caller does not provide`);
   const child = Bun.spawn({
     cmd: session?.kind === 'windows' ? desktopExecCommand(`WinSta0\\${session.display}`, command) : command,
     cwd: io.cwd,
     env: env ? withDesktopEnv(io.env, env) : io.env,
     windowsHide: true,
-    stdin: 'ignore',
+    stdin: piped ? new TextEncoder().encode(await io.stdin!()) : 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
   });

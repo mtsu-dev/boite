@@ -32,6 +32,15 @@ const REFUSED: Record<string, string> = {
   batch: 'runs commands Boite cannot check one by one; run them one at a time',
 };
 
+/** Commands no desktop runs, Linux included: they are not one command on this conversation's desktop. */
+const NEVER: Record<string, string> = {
+  mcp: 'is a stdio server that waits for a client; run one boite desktop command at a time',
+  sandbox: 'starts a machine of its own, outside this conversation\'s desktop',
+};
+
+/** `wait` flags that find their app by --app alone: agent-desktop ignores --window-id there and watches the front app. */
+const WAIT_BY_APP = ['--surface', '--menu', '--menu-closed'];
+
 /** Flags that read or show more than an app's window: a display, an HTML capture, the session's events. */
 const SCREEN_FLAGS: Record<string, string> = {
   '--screen': 'captures a whole display, the user\'s windows included; use --window-id',
@@ -51,13 +60,13 @@ const UNTARGETED = new Set(['status', 'permissions', 'version', 'skills', 'sessi
 const REF_COMMANDS = new Set(['click', 'right-click', 'set-value', 'clear', 'select', 'toggle', 'check', 'uncheck', 'expand', 'collapse', 'scroll', 'scroll-to', 'get', 'is']);
 
 /** `wait` flags that read the front app or the session's windows, whatever --element says. */
-const WAIT_ON_APP = ['--window', '--text', '--menu', '--menu-closed'];
+const WAIT_ON_APP = ['--window', '--text', ...WAIT_BY_APP];
 
 /** A ref from a snapshot, `@s8f3k2p9:e1`: snapshots only reach the conversation's apps, so their refs do too. */
 const REF = /^@[A-Za-z0-9]+:e\d+$/;
 
 /** The words before `--`: after it come texts, never flags. */
-function flagWords(args: string[]): string[] {
+export function flagWords(args: string[]): string[] {
   const end = args.indexOf('--');
   return end === -1 ? args : args.slice(0, end);
 }
@@ -80,8 +89,10 @@ function hasFlag(words: string[], name: string): boolean {
 /** The flags that name what a command reaches, checked against the conversation's apps. */
 const SCOPE_FLAGS = ['--window-id', '--app', '--surface', '--root', '--element'];
 
-/** Why `args` may not run on a desktop of kind `kind`, or null. Linux takes everything. */
+/** Why `args` may not run on a desktop of kind `kind`, or null. Linux takes every desktop command. */
 export function sharedSessionRefusal(kind: VirtualDesktopKind, args: string[]): string | null {
+  const never = NEVER[args[0] ?? ''];
+  if (never) return `${args[0]} is refused: it ${never}`;
   if (kind === 'x11') return null;
   const where = kind === 'windows' ? 'a hidden Windows desktop' : 'macOS, among the user\'s own apps';
   const [command = ''] = args;
@@ -130,6 +141,8 @@ export function macosTargetProblem(args: string[], windows: ListedWindow[], owne
   // close-app names its app as its first word.
   const app = command === 'close-app' ? words.find(word => !word.startsWith('-')) ?? null : flagValue(args, '--app');
   if (app !== null) return appProblem(app, windows, owned);
+  const byApp = command === 'wait' ? WAIT_BY_APP.find(flag => hasFlag(words, flag)) : undefined;
+  if (byApp) return `wait ${byApp} needs --app naming an app this conversation started: it ignores --window-id and watches the user's front app`;
   if (windowId !== null) return null;
   // A ref right after the command comes from a snapshot, which only reached the conversation's apps.
   if (REF_COMMANDS.has(command) && REF.test(words[0] ?? '')) return null;

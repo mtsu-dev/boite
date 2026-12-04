@@ -21,6 +21,11 @@ import { thrown } from './settle.ts';
 
 test('where the session is shared, only semantic input reaches the apps', () => {
   expect(sharedSessionRefusal('x11', ['press', 'ctrl+c'])).toBeNull();
+  // Not a command on this desktop anywhere: a stdio server, and a VM of its own.
+  for (const kind of ['x11', 'windows', 'macos'] as const) {
+    expect(sharedSessionRefusal(kind, ['mcp'])).toContain('mcp is refused: it is a stdio server');
+    expect(sharedSessionRefusal(kind, ['sandbox', 'start'])).toContain('sandbox is refused: it starts a machine of its own');
+  }
   for (const args of [['snapshot', '--window-id', 'w-1', '-i'], ['click', '@s1:e1'], ['set-value', '@s1:e1', '--', '--headed'], ['snapshot', '--surface=menu', '--app', 'x'], ['wait', '500']]) {
     expect(sharedSessionRefusal('windows', args)).toBeNull();
   }
@@ -86,6 +91,11 @@ test('on macOS a command reaches only the apps the conversation started', () => 
   expect(macosTargetProblem(['snapshot', '--root', '@s8f3k2p9:e1', '-i', '--compact'], windows, owned)).toBeNull();
   expect(macosTargetProblem(['snapshot', '--root', 'e1', '-i'], windows, owned)).toContain('needs --app or --window-id');
   expect(macosTargetProblem(['wait', '--element', '@s8f3k2p9:e1', '--app', 'Safari'], windows, owned)).toContain('start it with boite desktop run');
+  // wait --surface and --menu watch the front app whatever --window-id says: only --app aims them.
+  expect(macosTargetProblem(['wait', '--surface', 'menu', '--window-id', 'w-1'], windows, owned)).toContain('wait --surface needs --app');
+  expect(macosTargetProblem(['wait', '--menu', '--window-id', 'w-1'], windows, owned)).toContain('wait --menu needs --app');
+  expect(macosTargetProblem(['wait', '--element', '@s8f3k2p9:e1', '--surface=sheet'], windows, owned)).toContain('wait --surface needs --app');
+  expect(macosTargetProblem(['wait', '--surface', 'sheet', '--app', 'Preview'], windows, owned)).toBeNull();
   // close-app names its app as its first word.
   expect(macosTargetProblem(['close-app', 'Preview'], windows, owned)).toBeNull();
   expect(macosTargetProblem(['close-app', 'TextEdit'], windows, owned)).toContain('the user runs TextEdit too');

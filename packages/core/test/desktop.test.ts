@@ -104,6 +104,27 @@ test.skipIf(!posix)('a desktop the policy turned off takes no more commands, and
   }
 });
 
+test.skipIf(!posix)('--stdin hands agent-desktop the caller\'s piped text, kept off its command line', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-desktop-stdin-'));
+  try {
+    writeFileSync(join(dir, 'agent-desktop'), '#!/bin/sh\nprintf "%s|" "$@"\ncat\n');
+    chmodSync(join(dir, 'agent-desktop'), 0o755);
+    const session = { kind: 'x11', display: ':9', width: 1280, height: 800, apps: [], env: { DISPLAY: ':9' } };
+    const client = {
+      call: async (method: string) => method === 'desktop.status' ? { session, support: { available: true } } : { path: join(dir, 'agent-desktop') },
+    } as unknown as Parameters<typeof desktopCommand>[2];
+    const io = { cwd: dir, env: { PATH: '/usr/bin:/bin' }, out: () => {}, err: () => {} };
+    const piped = await desktopCommand(['set-value', '@s1:e1', '--stdin'], { ...io, stdin: async () => 'hunter2 --headed\n' }, client, 'thr');
+    expect(piped.output?.stdout).toBe('set-value|@s1:e1|--stdin|hunter2 --headed\n');
+    // A word after -- is text, not the flag: nothing is read.
+    const text = await desktopCommand(['set-value', '@s1:e1', '--', '--stdin'], { ...io, stdin: async () => { throw new Error('read'); } }, client, 'thr');
+    expect(text.output?.stdout).toBe('set-value|@s1:e1|--|--stdin|');
+    expect(await thrown(desktopCommand(['type', '@s1:e1', '--stdin'], io, client, 'thr'))).toThrow('type --stdin reads piped text, which this caller does not provide');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /** A desktop whose four programs are fakes the test holds: Xvfb's readiness and openbox's stop wait on gates. */
 function fakeStack() {
   const gate = () => { let open!: () => void; const opened = new Promise<void>(resolve => { open = resolve; }); return { opened, open }; };
