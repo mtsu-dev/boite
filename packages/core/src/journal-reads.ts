@@ -1,20 +1,21 @@
 import type { Database } from 'bun:sqlite';
 import type { RpcParams, ThreadMessageMatch } from '@boite/contracts';
+import { scanRecall, type RecallRow, type RecallScan } from './agents/recall-scan.ts';
 import { searchChat, type ChatHit, type ChatSearch } from './chat-search.ts';
 import { unavailable } from './errors.ts';
 import { searchThreadMessages } from './journal/message-search.ts';
 import { workerEntry } from './worker-entry.ts';
 
-export type JournalSearch = { kind: 'chat'; search: ChatSearch } | { kind: 'messages'; params: RpcParams<'threads.search'> };
+export type JournalSearch = { kind: 'chat'; search: ChatSearch } | { kind: 'messages'; params: RpcParams<'threads.search'> } | { kind: 'recall'; scan: RecallScan };
 export type JournalSearchRequest = JournalSearch & { path: string };
 export type ChatSearchReply = { hits: ChatHit[] } | { error: string };
-export type JournalSearchReply = ChatSearchReply | { hits: ThreadMessageMatch[] };
+export type JournalSearchReply = ChatSearchReply | { hits: ThreadMessageMatch[] } | { hits: RecallRow[] };
 
 /** A search waits and runs for this long at most, under the two minutes a caller waits for its answer. */
 const TIMEOUT_MS = 110_000;
 
 /** The searches run one at a time: ten agents searching at once cost one thread, not ten. */
-const last = { chat: Promise.resolve<unknown>(undefined), messages: Promise.resolve<unknown>(undefined) };
+const last = { chat: Promise.resolve<unknown>(undefined), messages: Promise.resolve<unknown>(undefined), recall: Promise.resolve<unknown>(undefined) };
 
 export function assertSearchActive(signal?: AbortSignal): void {
   if (signal?.aborted) throw unavailable('Conversation search cancelled');
@@ -52,7 +53,12 @@ export function searchJournalMessages(db: Database, params: RpcParams<'threads.s
   return readSearch(db, { kind: 'messages', params }, () => searchThreadMessages(db, params.query, params), 8_000, signal);
 }
 
-async function readSearch<T extends ChatHit | ThreadMessageMatch>(db: Database, request: JournalSearch, inMemory: () => T[], timeoutMs: number, signal: AbortSignal | undefined): Promise<T[]> {
+/** `boite mochi recall`'s scan of the journal (`agents/recall-scan.ts`). */
+export function searchJournalRecall(db: Database, scan: RecallScan, signal?: AbortSignal): Promise<RecallRow[]> {
+  return readSearch(db, { kind: 'recall', scan }, () => scanRecall(db, scan), 20_000, signal);
+}
+
+async function readSearch<T extends ChatHit | ThreadMessageMatch | RecallRow>(db: Database, request: JournalSearch, inMemory: () => T[], timeoutMs: number, signal: AbortSignal | undefined): Promise<T[]> {
   assertSearchActive(signal);
   const path = db.filename;
   if (!path || path === ':memory:') return Promise.resolve().then(() => {

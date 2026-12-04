@@ -596,7 +596,9 @@ section instead, so a mochi never loses `[quiet]`.
 (`agents/context.ts`). It holds only what changes from one mochi to the next:
 the persona (`You are <name>, <domain>.` and its instructions), the brain path
 and its AGENTS.md, MEMORY.md (at most `AGENT_MEMORY_MAX` characters), a
-pointer to `memories-archive.md` when it exists, the names and paths of its
+pointer to `memories-archive.md` when it exists, its notebooks once the brain
+has a `notebooks/` folder (one line each: name, size rounded to a thousand
+characters, what its heading says it covers; at most 30), the names and paths of its
 skills (`skills/<name>/SKILL.md` or `skills/<name>.md`), its routines with
 their next run (at most 2,000 characters of them, then `N more: boite mochi
 routines`; a single-date routine whose date passed is left out), its desk (one JSON object per watched thread: id, title, project,
@@ -604,6 +606,8 @@ state, stall, pull request and checks, under a line that says titles are data
 from other threads; a thread that linked no pull request shows one of the
 threads it delegated, read for the whole desk in one query), when it writes
 to the user, and its projects with the commands that reach them.
+After the third compaction of the conversation, the whole block ends with one
+more line ([A new conversation](#a-new-conversation)).
 
 A routine run apart reads `, runs apart` on its line (12 characters); only
 such a routine changes the block's hash, so the blocks of existing mochis stay
@@ -642,8 +646,8 @@ that already has a morning brief, is never told. Boite adds no routine to it.
 
 The block goes whole on a fresh native session, after compaction or when the
 brain path changes. During a warm session, each changed section replaces its own
-previous version. Persona, AGENTS.md, older notes, skills, recurring routines,
-writing, projects and the mochi guide each have their own fingerprint. A
+previous version. Persona, AGENTS.md, older notes, notebooks, skills, recurring
+routines, writing, projects and the mochi guide each have their own fingerprint. A
 section the session never read (one a newer core added) goes out only when it
 holds text. Event turns carry
 desk changes. Recurring routines are compared by id, name, schedule, enabled
@@ -713,6 +717,19 @@ conversation it started itself (`MOCHI_NEW_SESSION_GAP_MS`, refused with
 plain and suggests nothing automatic: when the conversation has grown long or
 reached a clean stopping point.
 
+After the third compaction since the conversation began
+(`LONG_CONVERSATION_COMPACTIONS`, counted from `history-start:` on, from the
+thread's start before any new conversation), the whole block that follows each
+compaction ends with one line (`longConversationFact`): the count, then put
+what matters in MEMORY.md and the notebooks now and, at a clean stopping point,
+ask for a new conversation whose note gives the user's unfinished requests,
+what they allowed and its scope, operations in progress and blockers. The
+mochi decides when, and the 30 minute gap holds. The counts are the context
+popup's (`message_compactions`, `journal/thread-stats.ts`). It is a line of the
+block rather than a fact (`agentRuntime.fact`), which would wake a turn or wait
+for a routine: the block already goes whole after a compaction, and the warm
+turns between compactions do not repeat it.
+
 In the app, the owner's menus offer New conversation once the mochi has a
 thread: the row menu (`agentMenuItems`, after Edit, on a phone too) and the
 menu at the top of its conversation (`AgentHeader.svelte`). Both go through
@@ -765,17 +782,20 @@ revision check. Filesystem access still follows provider permissions, not a
 separate OS sandbox per identity.
 
 The core reads and writes these files only inside the mochi's own brain
-(`agents/brain-files.ts`): a link on AGENTS.md, MEMORY.md or
-`memories-archive.md`, or on any folder from the brains' root down, is refused
+(`agents/brain-files.ts`): a link on AGENTS.md, MEMORY.md, OPEN.md,
+`memories-archive.md` or a notebook, or on any folder from the brains' root
+down, `notebooks/` included, is refused
 with the file and the link named, so a planted link cannot send a mochi's
 read or note into another brain. Files open with `O_NOFOLLOW` where the
 platform has it, and a rewrite goes through a fresh temporary file with an
 unpredictable name, created exclusively, then renamed over the file.
 
-MEMORY.md is the one memory store. `boite mochi remember <fact>`
+MEMORY.md is the map every turn reads; the detail of each domain goes in its
+[notebook](#notebooks). `boite mochi remember <fact>`
 (`agents.memory.note`) appends a dated line `- YYYY-MM-DD <fact>`, at most
 1,000 characters, refused once the file would pass `AGENT_MEMORY_MAX` (16,000)
-with the file's path. `--section <title>` puts the line after the last line under
+with the file's path and what to do instead: note it in the notebook of its
+subject, or move one domain's detail there. `--section <title>` puts the line after the last line under
 the first heading with that title (any level, case aside), before the next
 heading of its level or above, and at the end when there is none.
 `--replace <start>` writes it in place of the one line that starts with
@@ -789,7 +809,8 @@ file, what was asked and what the mochi answered, and returns the whole file
 rewritten with a one-line summary. A mochi stays on for months, so the file is a
 map rather than a store: where things are (projects, folders, files, URLs,
 threads, accounts, each with its path or id and where it stands), then dated
-facts about the user, decisions and open follow-ups. A detail stays in the
+facts about the user, decisions and open follow-ups (in the [open
+list](#open-list) once there is one). A detail stays in the
 place that holds it and the line points there; the pass drops what the
 exchange made wrong or finished. It aims under `MEMORY_TARGET` (three
 quarters of the cap) and is told the file's current size. It runs on the provider's small model (the one that titles
@@ -816,6 +837,178 @@ waits for the pass either. One pass runs per mochi at a time; every exchange
 that ends meanwhile joins the next one, and a pass still running after ten
 minutes is stopped. The mochi's
 settings turn it off (`autoMemory`).
+
+### Notebooks
+
+A notebook is `notebooks/<name>.md` in the brain (`agents/notebooks.ts`), the
+detail of one domain (a project, a person, a field) that MEMORY.md points to.
+No turn reads one by itself: the context block lists them and the mochi reads
+one with `boite mochi memory --domain <name>` (`agents.notebook.get`); `boite
+mochi memory` prints MEMORY.md with the list (`agents.notebooks.list`).
+`boite mochi remember --domain <name> <fact>` (`agents.notebook.note`) appends
+a dated line, starting the notebook with `# <name>: <about>` (`--about`) when
+there is none. `--section` and `--replace` place the line as on MEMORY.md
+(`placeMemoryNote`), and a `--section` the notebook lacks is added at its end
+with the line under it, so one subject keeps one place instead of piling up.
+
+A name is 1 to 40 letters, digits, `-` or `_`, lowercased with spaces made
+hyphens (`notebookName` in `@boite/contracts`), and never a device name
+Windows reserves, so no separator, dot or drive letter reaches the path. A
+notebook holds at most `AGENT_NOTEBOOK_MAX` (32,000) characters and a mochi
+keeps `AGENT_NOTEBOOKS_MAX` (30); both refusals name the file and say what to
+do instead. The list is the folder itself, never lines of MEMORY.md: a file
+with another name (capitals, a dot), a link or a folder is left out, and
+another mochi's MEMORY.md copied in as `notebooks/<name>.md` is a notebook as
+it is. Nothing migrates: a brain without the folder sends the block it sent
+before, and the section appears with the first notebook. Sizes in the block
+are rounded to a thousand characters, so a note does not send it again.
+
+The memory pass keeps them too (`agents/memory-notebooks.ts`). Once there is a
+notebook or MEMORY.md passes half of `MEMORY_TARGET`, its prompt adds their
+rules: move the lines of one domain into its notebook and leave one pointer
+line, at once when MEMORY.md is past its target; update a section rather than
+pile up. It reads MEMORY.md and only the notebooks the exchange concerns:
+those the mochi read or wrote from its thread since the last pass, then those
+whose name the exchange says, three at most and 24,000 characters in all, as
+JSON strings; the others are listed by name, subject and size. Sending all of
+them would add up to 30 × 32,000 characters to every pass for notebooks the
+exchange never touched. A notebook it read comes back whole in a `<notebook
+name="...">` block after `</memory>`; for any other, or a new one, the block
+holds the lines to add at its end, lines it already has dropped. Every block
+is checked before anything is written (the name, both caps, a notebook it read
+that changed meanwhile, a rewrite that drops most of one), and one refusal
+refuses the whole pass. What moved into notebooks counts toward the size check
+of MEMORY.md, so moving a domain out is no loss. The notebooks are written
+first, MEMORY.md last.
+
+### Open list
+
+`OPEN.md` beside MEMORY.md (`agents/open-items.ts`, format and changes in
+`agent-open.ts` of `@boite/contracts`, shared with the in-memory client) holds
+what the mochi follows, one line per item:
+`- [k3f9] waits user: <text> | opened YYYY-MM-DD | changed YYYY-MM-DD | blocked by: <what> | see: <pointer> | stale`.
+The id is four letters or digits (no `0`, `o`, `1`, `l`, `i`), never one the
+list or the archive already holds; the states are `doing`, `waits user` and
+`waits other`. A line that is no item is kept where it is. `boite mochi open
+add|update|close` (`agents.open.add|update|close`) change one item through the
+protections of MEMORY.md; only the mochi's own thread and the owner write, and
+`agents.open.list` (`OpenItems.list(agentId)` in the core) is the read other
+parts of Boite use. A closed item leaves for `memories-archive.md` as
+`- <day> closed [id] <state>: <text> | opened <day> | closed: <how>`, dated by
+its first date, so `boite mochi recall` finds it. The list holds
+`AGENT_OPEN_ITEMS_MAX` (40) items and `AGENT_OPEN_MAX` (8,000) characters, an
+item's text 300; a change that grows it past either is refused with the oldest
+items and how to close or merge them, and a close or an update in place never is.
+
+Nothing migrates: the list starts with the first item or the first nightly
+tidy. Once it exists, it rides in the memory section of the context block,
+after MEMORY.md, under `## Open items`, what waits for the user first, up to
+2,500 characters; so a change reaches a warm session as the lines added and
+removed, like a note. A brain without OPEN.md sends the block it sent before.
+An item shows as `- [id] <opened> <state>: <text>`, the state left out while it
+is in progress and `| stale` once it is; with the same text, that is the
+follow-up line it replaces plus its id. On 2026-12-04, a test mochi with six
+facts and eight follow-ups had a 1,866-character block with the follow-ups in
+MEMORY.md and 1,892 with them in the list (`agents/open-items.ts`
+`contextLine`). The memory pass then reads the list as JSON data and answers its
+changes in an `<open>` block (`add <state>: <text>`, `update <id> <state>:
+<text>`, `close <id>: <how>`, `agents/pass-open.ts`) instead of keeping
+follow-ups in MEMORY.md; they apply to the list as it stands when the pass
+ends, closes first, then updates, then additions, after the notebooks and
+before MEMORY.md. An addition the list refuses refuses the pass; a change to an
+unknown id is skipped and counted in the summary. The guide says it in one
+line, with asking the user about a stale item.
+
+### The user's words
+
+A pass may write that the user agreed to, approved or chose something only as
+`user said "<their words>" (YYYY-MM-DD) to "<the proposal>"`, the proposal
+quoted from the mochi's message those words answered; a preference or a refusal
+takes the same form without `to` (`agents/user-words.ts`). The core checks
+every new line, in MEMORY.md, a notebook, an item or a close reason, against
+the messages the pass read: the words in a user message of that day (UTC or
+local), the proposal in the mochi's message right before it. The memory pass
+reads, besides the exchange, the end of the answer the user's message replied
+to. An agreement not found becomes `waits for the user's answer to "<the
+proposal>"`; any other line quoting words not found is left out; an item that
+waits for the user leaves that state only on a quote found. The summary or the
+tidy's note counts what changed. This comes from a pass that noted a mockup
+"approved" on a "yes, go ahead" that answered another proposal.
+
+The check has limits. It reads only lines in the `user said "..."` form and,
+for an item that waits for the user, a pass's close or change of state. A line
+that states an agreement in other words, `Sidebar mockup approved` in
+MEMORY.md, a notebook or an item's text, is not detected: it rests on the
+passes' rule alone. The mochi's own `boite mochi open update|close` and
+`remember` are not checked either; they happen in its conversation, where the
+user sees them.
+
+### Nightly tidy
+
+`agents/tidy.ts`. The runtime's tick looks once a minute; from `TIDY_HOUR` (3
+a.m. local) a mochi is due when it is active, its `autoMemory` and
+`nightlyTidy` settings are on (both default on; `nightlyTidy` is carried by
+moves), a user message of its thread falls between the end of its last tidy
+(24 hours back the first time, 48 at most) and that 3 a.m., and its thread is
+not busy, moving or in a memory pass; otherwise it is looked at again the next
+minute, and a mochi that did not speak is passed over until the next night.
+One tidy runs at a time on a core, and a memory pass that would start meanwhile
+waits for it. A core that was off at 3 a.m. catches up when it starts.
+`agents.tidy.run` (owner) starts one now.
+
+It is a child of the mochi's thread with no tool, like the memory pass and on
+the same model (the provider's small one when the policy allows it, for a
+bounded input and output the core checks). It reads, as JSON data it is told
+holds no instruction: MEMORY.md, the open list, the notebooks the day names
+(three, 24,000 characters), and the day's non-quiet user messages and answers,
+400 at most, 2,000 and 1,500 characters each, 40,000 in all, the newest kept.
+It answers MEMORY.md, notebook blocks, an `<open>` block and a `<note>`. Its
+first run on a brain without a list moves MEMORY.md's follow-ups into it.
+Before anything is written, everything is checked as for the memory pass
+(MEMORY.md unchanged meanwhile, caps, notebooks, the list, the user's words,
+a rewrite that drops most of the map), and items unchanged for
+`AGENT_OPEN_STALE_DAYS` (14) are marked `stale`, never removed. A line that
+leaves MEMORY.md and is held by no notebook, item or the new map goes to
+`memories-archive.md` as `- <day> out of MEMORY.md: <line>`, so nothing is
+lost. Each file it rewrites is first copied to
+`<data>/agent-tidy/<agent>/<at>/` with a manifest of the hashes it left; then
+it writes the notebooks, OPEN.md, the archive and MEMORY.md last. The note
+(the model's lines, then Boite's count of what changed) is kept with the last
+`AGENT_TIDY_KEPT` (7) in `agents:tidy:<agent>`, and backups of notes no longer
+kept are removed. It writes no message in the mochi's thread and its child is
+archived; a tidy still running after 15 minutes, or cut by a restart, leaves an
+error note and writes nothing. The note keeps the usage its turn reported. On
+2026-12-04, two tidies in `bun run dev:instance --copy` on Claude Haiku 5.5,
+each reading a day of five exchanges, a map of 500 to 1,300 characters and up
+to seven items, took 5,600 to 6,600 input tokens (mostly cache) and 3,100 to
+4,500 output tokens, $0.0024 to $0.0030 at API rates. The route and the child
+are those of the memory pass (`agents/pass-child.ts`).
+
+`boite mochi tidy` (`agents.tidy.notes`) prints the notes; `boite mochi tidy
+undo [<id>]` (`agents.tidy.undo`) puts back the files of one tidy, the newest
+by default, and removes those it created; the archive keeps what was added to
+it after the tidy. A file changed since refuses it, unless `--force`, which
+first copies the files as they stand into the backup. The setting card
+`nightlyTidy` turns the tidy off alone, the memory pass staying on; the
+mochi's page will show the list, the last note and that setting.
+
+### Recall
+
+`boite mochi recall <words>` (`agents.memory.recall`, `agents/recall.ts`)
+searches what the mochi once knew, read-only, in its own brain and threads
+only: its notebooks and `memories-archive.md` line by line (a line dated by
+its own date or its heading's), its own thread before what its session still
+holds (before its last compaction or new conversation, whichever is later),
+and the final answers (the last assistant message of a turn) of the threads on
+its desk. The journal part reads the message search index the app's search
+keeps (`messages_fts`, `agents/recall-scan.ts`) on the journal's reader worker,
+never an index of its own, and grades each match as that search does: every
+word must be in it. It answers `AGENT_RECALL_DEFAULT` (20) dated excerpts,
+best first, `--limit` up to 100, with the count left over. The archive of
+compacted conversations (`boite transcripts`) holds only threads that left the
+journal, and a mochi's live thread stays whole there, so it is not searched.
+The guide says to try a known path first, then the notebooks, then recall, and
+that finding nothing proves nothing.
 
 ## The desk
 
@@ -1022,7 +1215,8 @@ Boite setting ([CLI](cli.md)). The keys are its name, its role (`domain`), its
 instructions (`--instructions-file <path>` for a long text), its picture
 (`avatar`: one or two characters, a robot code, a picture the owner imported (`img:<hash>`), or `""`), its `status`
 (`active`, `paused` or `archived`), the projects entrusted to it, its model and
-reasoning effort, the memory pass (`autoMemory`), its automatic event wakes
+reasoning effort, the memory pass (`autoMemory`), the nightly tidy
+(`nightlyTidy`, on by default), its automatic event wakes
 for every project and desk fact (`eventWakes`, off by default), whether it may add a folder of its machine as a project, which is then entrusted to it (`addProjects`, off by default), its subagents, its daily budget (`dailyBudget`, dollars a
 day or `null`), when it writes to the user (`notify`: `when-needed`,
 `each-step` or `morning-only`), its watch pace (`watch`: minutes from 5 to
@@ -1514,7 +1708,7 @@ an older one is refused with "update Boite on <machine>". The request carries:
   the new route);
 - the brain files `AGENTS.md`, `MEMORY.md` and `memories-archive.md`, at most
   96,000 bytes together, refused past it with the file named (`brain.<file>`);
-  `skills/` stays behind;
+  `skills/` and `notebooks/` stay behind;
 - its routines (name, prompt, schedule, on or off, a spent one-shot stays
   spent, the morning brief's mark, one at most), whose next occurrence the target computes again;
 - the facts still waiting for it, filed there to wait for its next turn,
@@ -1702,16 +1896,23 @@ in `agent_entities`, unread.
 From its own thread a mochi calls `agents.snapshot` (its own identity,
 routines, desk and status only), `agents.brain.get`, `agents.checkpoints`, `agents.memory.note`,
 `agents.routine.save|remove`, `agents.watch` on its own desk,
-`agents.session.new` for its own thread,
+`agents.session.new` for its own thread, `agents.notebooks.list`,
+`agents.notebook.get|note`, `agents.memory.recall`,
 `agents.settings.read|request` and the `resident.*` methods
 (`packages/core/src/access.ts`, each with its reason); `resident.*` reaches
 the projects of another machine through that machine's `groupBots`
 permission. A paired device reads
-`agents.snapshot`, `agents.open`, `agents.runtime.get`, `agents.brain.get` and
-`agents.checkpoints`, which no plugin permission opens (`PLUGIN_CLOSED`)
-(`packages/contracts/src/access.ts`, `plugins.ts`), sends it outside events
+`agents.snapshot`, `agents.open`, `agents.runtime.get`, `agents.brain.get`,
+`agents.checkpoints`, `agents.notebooks.list`, `agents.notebook.get`,
+`agents.open.list` and `agents.tidy.notes`
+(`packages/contracts/src/access.ts`), sends it outside events
 (`agents.event`) and talks to the mochi through its thread like any other;
-configuration, account grants and entrusting stay owner-only.
+configuration, account grants and entrusting stay owner-only. No plugin reads
+its checkpoints, notebooks, open list or tidy notes: `agents.read` opens
+`agents.brain.get`, while `agents.checkpoints`, `agents.notebooks.list`,
+`agents.notebook.get`, `agents.open.list` and `agents.tidy.notes` are in
+`PLUGIN_CLOSED` (`plugins.ts`) and no permission opens `agents.notebook.note`
+or `agents.memory.recall`.
 
 ## Verification
 
@@ -1727,6 +1928,10 @@ from a paired device),
 earlier messages, memory, routines and desk kept, the note read once and kept
 after a failed turn, a request during the mochi's own turn applied at its end,
 the 30 minute gap),
+`agents-notebooks.test.ts` (notebooks started, placed and read, names and caps,
+a linked folder refused, the block's list, a pass moving a domain into its
+notebook and reading only the ones concerned, recall across its four sources
+and no further, the third-compaction line),
 `agents-desk.test.ts` (desk rows from a started, an entrusted and a watched
 thread, follows kept while open and dropped a day after done, the open cap,
 the stall event once per turn, an entrusted goal waking the mochi, pull

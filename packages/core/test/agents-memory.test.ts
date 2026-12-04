@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import { join } from 'node:path';
 import { AGENT_MEMORY_MAX } from '@boite/contracts';
 import { connect } from '../src/client.ts';
-import { MEMORY_TARGET, memoryPrompt, parseMemoryAnswer } from '../src/agents/memory.ts';
+import { memoryPrompt } from '../src/agents/memory.ts';
+import { MEMORY_TARGET, parseMemoryAnswer } from '../src/agents/pass-child.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
 import { agentValue, echoAccount, makeAgent, scripted, settled, turnsOf } from './agent-fixture.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
