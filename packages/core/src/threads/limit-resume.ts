@@ -479,10 +479,11 @@ export class LimitResumes {
    * (`UNPROVEN_ROUTE`): the resume reads its room before it goes.
    */
   private async resetOf(thread: ThreadSummary, turn: Turn, limit: Limit): Promise<Reset> {
-    const failedAt = turn.finishedAt ?? Date.now();
+    // When the agent reported it: the settlement that follows, a file checkpoint, can outlast a reset that was still ahead.
+    const failedAt = limit.reportedAt ?? turn.finishedAt ?? Date.now();
     const reported = limit.resetsAt;
     const launched = turn.execution?.launchRoute;
-    if (reported !== null && reported > failedAt) return { at: reported, route: launched };
+    if (reported !== null && reported > failedAt) return { at: reported, route: launched, failedAt };
     const providerId = turn.execution?.providerId ?? thread.providerId;
     const accountId = turn.execution?.accountId ?? thread.accountId;
     // The bucket of the model the turn ran: the one its agent served it, else the one a resume on Codex's own model was pinned to.
@@ -490,7 +491,7 @@ export class LimitResumes {
     const before = this.routeOf(providerId, accountId, model);
     const at = await this.spentWindowReset(providerId, accountId, model, failedAt) ?? reported;
     const same = launched === undefined || (before === launched && this.routeOf(providerId, accountId, model) === launched);
-    return { at, route: same ? launched : UNPROVEN_ROUTE };
+    return { at, route: same ? launched : UNPROVEN_ROUTE, failedAt };
   }
 
   private planFailed(threadId: string, error: unknown): void {
@@ -517,9 +518,10 @@ export class LimitResumes {
       this.resumes.log('info', threadId, `Turn ${turn.id}: ${message}`, 'skipped', null, { reason }, 'limit');
       return undefined;
     };
-    const failedAt = turn.finishedAt ?? Date.now();
+    const { failedAt } = reset;
     if (resetsAt === null) return skip('the quota reset time is unknown', 'unknown-reset');
     // A failure that reports a window already reset would resume at once and fail again: no loop.
+    // Already reset when the agent reported it (`resetOf`): one that resets while the turn settles still resumes.
     if (resetsAt <= failedAt) return skip('the reported quota window already reset', 'expired-window');
     const resumed = this.resumes.entry(threadId)?.resumedWindow;
     if (resumed !== undefined && Math.abs(resumed - resetsAt) < SAME_WINDOW_MS) return skip('the thread already resumed once for this quota window', 'same-window');
@@ -591,10 +593,19 @@ function gatewayPoolReset(provider: GatewayQuotaProvider, failedAt: number, appl
 }
 
 /** What a failed turn reports (`TurnRefusal` of kind `usage-limit`). */
-export interface Limit { resetsAt: number | null; model?: string }
+export interface Limit {
+  resetsAt: number | null;
+  model?: string;
+  /** When the agent reported the limit, before the turn settled (`TurnRunner`), else the end of that settlement. */
+  reportedAt?: number;
+}
 
-/** A limit's reset and the route it is known for (`LimitResumes.resetOf`); none for a turn from an older core. */
-interface Reset { at: number | null; route: string | undefined }
+/**
+ * A limit's reset and the route it is known for (`LimitResumes.resetOf`); none
+ * for a turn from an older core. `failedAt`: when the limit was reported, which
+ * the reset is compared with.
+ */
+interface Reset { at: number | null; route: string | undefined; failedAt: number }
 
 /** No route `routeOf` names: a reset read while the route changed matches none, so its resume reads. */
 const UNPROVEN_ROUTE = 'unproven';

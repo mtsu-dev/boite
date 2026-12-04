@@ -616,8 +616,10 @@ setting `resumes` (`threads/resume.ts`), so a restart arms it again, and long
 waits re-arm in minute steps so a wake from sleep fires on time. The row shows
 it as `retry` (`kind: 'usage-limit'`, `at`, `resetsAt`) with Do not resume.
 
-No reset timer is planned when the window already reset, when the thread
-already resumed after that window, or for a compaction or a letter.
+No reset timer is planned when the window had already reset when the agent
+reported the limit, when the thread already resumed after that window, or for
+a compaction or a letter. A window that resets while the core settles the
+failed turn, during its file checkpoint for example, still plans its resume.
 A mochi's `routine` or `event` turn does plan one: a
 daily routine would otherwise be lost until the next day, and the facts of an
 event turn are spent once it started. When the plan fires, it is dropped
