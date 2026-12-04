@@ -90,7 +90,7 @@ function systemMessage(ctx: FakeContext, thread: Thread, part: Message['parts'][
   ctx.emitToThread(thread.id, 'message.completed', { threadId: thread.id, messageId: message.id, state: 'complete' });
 }
 
-function move(ctx: FakeContext, threadId: ThreadId, projectId: string, stopBackground: boolean | undefined, phase: Phase, by: By): ThreadSummary {
+function move(ctx: FakeContext, threadId: ThreadId, projectId: string, stopBackground: boolean | undefined, phase: Phase, by: By, inFolder = false): ThreadSummary {
   if (stopBackground !== undefined && typeof stopBackground !== 'boolean') {
     throw refuse('threads.move.stopBackground must be a boolean', { threadId, field: 'stopBackground', expected: 'true, false or absent' });
   }
@@ -98,7 +98,7 @@ function move(ctx: FakeContext, threadId: ThreadId, projectId: string, stopBackg
   const target = check(ctx, thread, projectId, stopBackground, phase);
   // Whatever waited is done or overtaken: the row loses its "Moves to" line.
   forgetWaiting(ctx, thread);
-  const placed = wantsWorktree(thread, target) ? fakeWorktree(target.path, thread.title, undefined, ctx.settings.worktreeStorage, target.id) : null;
+  const placed = !inFolder && wantsWorktree(thread, target) ? fakeWorktree(target.path, thread.title, undefined, ctx.settings.worktreeStorage, target.id) : null;
   if (placed) registerFakeWorktree(ctx, target.id, placed);
   const cwd = placed?.path
     ?? (target.kind === 'drafts' ? fakeDraftFolder(target.path, thread.title, new Date(ctx.now()), new Set([...ctx.threads.values()].map((one) => one.cwd))) : target.path);
@@ -138,7 +138,7 @@ function move(ctx: FakeContext, threadId: ThreadId, projectId: string, stopBackg
 
 /** A user's move done at once, background work stopped: `threads.recoverFolder`'s `folder` to another project. */
 export function moveNow(ctx: FakeContext, threadId: ThreadId, projectId: string): ThreadSummary {
-  return move(ctx, threadId, projectId, true, 'now', 'user');
+  return move(ctx, threadId, projectId, true, 'now', 'user', true);
 }
 
 /** A project named by id, by name (any case) or by its folder, as the core resolves `agent.move.project`. */

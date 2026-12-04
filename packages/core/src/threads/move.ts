@@ -126,7 +126,8 @@ export class ThreadMove {
     return summary;
   }
 
-  async move(threadId: ThreadId, projectId: ProjectId, stopBackground: boolean | undefined, phase: Phase, by: 'user' | 'agent'): Promise<ThreadSummary> {
+  /** `inFolder`: the project's folder even when the thread had a worktree of its own (a recovery's "another folder"). */
+  async move(threadId: ThreadId, projectId: ProjectId, stopBackground: boolean | undefined, phase: Phase, by: 'user' | 'agent', inFolder = false): Promise<ThreadSummary> {
     checkStop(threadId, stopBackground);
     const thread = this.threads.require(threadId);
     const target = this.check(thread, projectId, stopBackground, phase);
@@ -134,7 +135,7 @@ export class ThreadMove {
     // A thread that had a worktree of its own gets one in the target, the way
     // `threads.create` does with `worktree: {}`; a target that is no repository
     // gives it the project folder instead.
-    const placed: PlacedWorktree | null = this.#wantsWorktree(thread, target) ? await this.#core.worktrees.add(threadId, target) : null;
+    const placed: PlacedWorktree | null = !inFolder && this.#wantsWorktree(thread, target) ? await this.#core.worktrees.add(threadId, target) : null;
     try {
       // Git took time: a turn may have started or the project changed meanwhile.
       const now = this.threads.require(threadId);

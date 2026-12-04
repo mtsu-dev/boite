@@ -72,7 +72,8 @@ export function withLoad(core: Core, thread: ThreadSummary, options?: { delegati
     ...thread,
     archiveReason,
     createdBy: (core.journal.getSetting(`${CREATED_BY_PREFIX}${thread.id}`) as PluginActor | undefined) ?? undefined,
-    worktreeRemoved: thread.branch === null ? undefined : worktreeRemovalOf(core.journal, thread) ?? undefined,
+    // Null, not absent, once the notice goes: a client patching its row keeps a field the update omits.
+    worktreeRemoved: thread.branch === null ? null : worktreeRemovalOf(core.journal, thread) ?? null,
     folderGone: folderGoneOf(core.journal, thread),
     load: core.procs.loadOf(thread.id),
     runningSince: busy ? core.journal.runningSince(thread.id) : null,

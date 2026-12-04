@@ -77,7 +77,8 @@ async function intoFolder(core: Core, thread: ThreadSummary, projectId: ProjectI
   await requireProjectFolder(thread, target);
   if (target.id !== thread.projectId) {
     const failed = folderGoneOf(core.journal, thread)?.turnId ?? null;
-    const moved = await core.threads.move(thread.id, target.id, true);
+    // Rechecks the thread after its own waits, as any move does.
+    const moved = await core.threads.moves.move(thread.id, target.id, true, 'now', 'user', true);
     recovered(core, thread, failed);
     return withLoad(core, core.threads.require(moved.id));
   }
@@ -92,21 +93,26 @@ async function intoWorktree(core: Core, thread: ThreadSummary): Promise<ThreadSu
   if (project.kind === 'drafts' || !(await stat(join(project.path, '.git')).then(() => true, () => false))) {
     throw refused(`${project.path} is not a git repository: a worktree needs one; choose another folder instead`, { threadId: thread.id, projectId: project.id, field: 'projectId', expected: 'a project in a git repository' });
   }
-  const placed = await freshWorktree(core, thread, project);
+  const { placed, made } = await freshWorktree(core, thread, project);
   try {
     return relocate(core, thread, project, placed.path, placed.branch, placed.namingPending ?? false);
   } catch (error) {
-    await core.worktrees.remove(thread.id, project, placed);
+    // A branch made here goes with its checkout. One that existed stays, checked out in the
+    // thread's own folder as the silent restore leaves it, archived or not.
+    if (made) await core.worktrees.remove(thread.id, project, placed);
+    else core.log('info', `kept ${placed.path}, the branch ${placed.branch} checked out again for thread ${thread.id}: ${messageOf(error)}`, { threadId: thread.id });
     throw error;
   }
 }
 
-async function freshWorktree(core: Core, thread: ThreadSummary, project: Project): Promise<PlacedWorktree> {
+/** The worktree, and whether its branch is new: a rollback deletes only a branch made here. */
+async function freshWorktree(core: Core, thread: ThreadSummary, project: Project): Promise<{ placed: PlacedWorktree; made: boolean }> {
   const branch = thread.branch;
-  if (branch === null) return core.worktrees.add(thread.id, project);
+  if (branch === null) return { placed: await core.worktrees.add(thread.id, project), made: true };
   // In the folder it had, as the silent restore does: the caller found it gone.
-  if (await core.worktrees.recover(thread.id, project, branch, thread.cwd)) return { branch, path: thread.cwd };
-  return await core.worktrees.fromRemote(thread.id, project, branch, thread.cwd) ?? core.worktrees.add(thread.id, project);
+  if (await core.worktrees.recover(thread.id, project, branch, thread.cwd)) return { placed: { branch, path: thread.cwd }, made: false };
+  const placed = await core.worktrees.fromRemote(thread.id, project, branch, thread.cwd) ?? await core.worktrees.add(thread.id, project);
+  return { placed, made: true };
 }
 
 async function requireProjectFolder(thread: ThreadSummary, project: Project): Promise<void> {
@@ -123,6 +129,7 @@ async function requireProjectFolder(thread: ThreadSummary, project: Project): Pr
  * row cannot be written.
  */
 function relocate(core: Core, thread: ThreadSummary, project: Project, cwd: string, branch: string | null, namingPending: boolean): ThreadSummary {
+  stillWaiting(core, thread);
   const kept = [folderGoneKey(thread.id), worktreeRemovalKey(thread.id)].map(key => [key, core.journal.getSetting(key)] as const);
   const failed = folderGoneOf(core.journal, thread)?.turnId ?? null;
   clearRecords(core, thread);
@@ -135,6 +142,18 @@ function relocate(core: Core, thread: ThreadSummary, project: Project, cwd: stri
   }
   if (failed !== null) core.threads.resumes.forgetDetail(thread.id, failed);
   return withLoad(core, core.threads.require(moved.id));
+}
+
+/**
+ * Git and the disk took time: the thread may have been archived, removed,
+ * moved or started a turn since it was checked. Throws, so nothing is written.
+ */
+function stillWaiting(core: Core, thread: ThreadSummary): void {
+  const now = core.threads.require(thread.id);
+  requireMovable(core, now);
+  if (now.cwd !== thread.cwd || now.projectId !== thread.projectId) {
+    throw refused(`thread ${thread.id} moved to ${now.cwd} while its folder was recovered`, { threadId: thread.id, cwd: now.cwd, field: 'threadId', expected: `a thread still in ${thread.cwd}` });
+  }
 }
 
 /**

@@ -12,7 +12,7 @@ import { STOP_DEADLINE, TurnAttempts, type TurnAttemptState } from './turn-attem
 import { stderrTail } from '../drivers/stderr-tail.ts';
 import { turnSwitch } from './switch-notice.ts';
 import { writeTurnError } from './turn-error.ts';
-import { folderPresent, markFolderGone, restoreThreadCwd, ThreadCwdGone } from './cwd.ts';
+import { folderBack, folderPresent, markFolderGone, restoreThreadCwd, ThreadCwdGone } from './cwd.ts';
 import { abortable } from '../abortable.ts';
 import { remoteWorkflow } from '../delegation/remote-wire.ts';
 import { stageComposerResult } from '../delegation/composer-results.ts';
@@ -159,6 +159,8 @@ export class TurnRunner {
         const restoring = restoreThreadCwd(this.#core, state.thread);
         if (restoring) { if (state.quota) state.quota.waited = true; await restoring; }
       }
+      // The folder is there: a wait for its recovery recorded by an earlier turn ends.
+      folderBack(this.#core, threadId);
       // Any conversation in a checkout under its project's .boite, perhaps made by an older core, gets the marker.
       const project = state.thread.projectId === null ? null : this.#core.journal.getProject(state.thread.projectId);
       if (project !== null) this.#core.worktrees.markReused(project, state.thread.cwd);

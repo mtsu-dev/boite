@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { RpcErrorCode, type Project, type ThreadCwdGoneData, type ThreadId, type ThreadSummary, type TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf, RpcFailure } from '../errors.ts';
-import { worktreeRemovalOf } from '../worktree-cleanup-state.ts';
+import { worktreeRemovalKey, worktreeRemovalOf } from '../worktree-cleanup-state.ts';
 import { clearFolderGone, recordFolderGone } from './folder-gone-state.ts';
 import { withLoad } from './records.ts';
 
@@ -45,10 +45,16 @@ export async function ensureThreadCwd(core: Core, thread: ThreadSummary): Promis
     await restoreThreadCwd(core, thread);
     await requireThreadCwd(thread.id, thread.cwd);
   } catch (error) {
-    if (error instanceof ThreadCwdGone) await markFolderGone(core, thread.id, null);
+    if (error instanceof ThreadCwdGone && !reopensItself(core, thread)) await markFolderGone(core, thread.id, null);
     throw error;
   }
   folderBack(core, thread.id);
+}
+
+/** A subagent's own checkout its cleanup removed: the runner makes it again before the turn, so nothing waits for a recovery. */
+function reopensItself(core: Core, thread: ThreadSummary): boolean {
+  const worktree = core.delegation?.worktrees.get(thread.id);
+  return worktree?.path === thread.cwd && worktree.state === 'removed';
 }
 
 /**
@@ -69,10 +75,15 @@ export async function markFolderGone(core: Core, threadId: ThreadId, turnId: Tur
   core.bus.emit('thread.updated', withLoad(core, now));
 }
 
-/** A folder found again ends the thread's wait for a recovery. */
+/**
+ * A folder found again ends the thread's wait for a recovery, and the
+ * cleanup's notice that it removed this folder: someone put it back.
+ */
 export function folderBack(core: Core, threadId: ThreadId): void {
-  if (!clearFolderGone(core.journal, threadId)) return;
   const thread = core.journal.getThread(threadId);
+  const removal = thread !== null && worktreeRemovalOf(core.journal, thread) !== null;
+  if (removal) core.journal.deleteSetting(worktreeRemovalKey(threadId));
+  if (!clearFolderGone(core.journal, threadId) && !removal) return;
   if (thread !== null) core.bus.emit('thread.updated', withLoad(core, thread));
 }
 

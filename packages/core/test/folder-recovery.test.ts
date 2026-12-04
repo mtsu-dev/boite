@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import type { ThreadSummary } from '@boite/contracts';
+import { DEFAULT_DELEGATION_CONFIG, type ThreadSummary } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import type { CoreClient } from '../src/client.ts';
 import { echoDriver } from '../src/drivers/echo.ts';
@@ -152,7 +152,7 @@ test('check again keeps the thread waiting while the folder is missing, then cle
 
 test('choose another folder puts the thread in its own project folder, or moves it to another project, keeping its history', async () => {
   const project = await folderProject('repo', true);
-  const other = await folderProject('elsewhere');
+  const other = await folderProject('elsewhere', true);
   const lost = await lostWorktree(project.id, project.path);
   await rejection(client.call('turns.start', { threadId: lost.id, prompt: 'first try' }));
 
@@ -168,8 +168,10 @@ test('choose another folder puts the thread in its own project folder, or moves 
   const second = await lostWorktree(project.id, project.path);
   await rejection(client.call('turns.start', { threadId: second.id, prompt: 'first try' }));
   const moved = await client.call('threads.recoverFolder', { threadId: second.id, action: 'folder', projectId: other.id });
-  expect(moved).toMatchObject({ projectId: other.id, cwd: other.path });
+  // The folder chosen, not a new worktree of the other repository.
+  expect(moved).toMatchObject({ projectId: other.id, cwd: other.path, branch: null });
   expect(moved.folderGone ?? null).toBeNull();
+  expect(git(other.path, 'worktree', 'list').split('\n')).toHaveLength(1);
 });
 
 test('a fresh worktree starts from the remote default branch as it is now when the branch went everywhere', async () => {
@@ -265,4 +267,91 @@ test('the owner recovers from a terminal with the same choices, and the thread l
   expect(moved.out).toContain(`cwd: ${other.path}`);
   expect(row(gone.id).folderGone ?? null).toBeNull();
   expect((await terminal(['threads'])).out).not.toContain('folder-gone=');
+});
+
+test('check again after the user puts a cleaned-up worktree back lets the thread run, without the cleanup notice', async () => {
+  const project = await folderProject('repo', true);
+  const kept = await thread(project.id, { branch: 'boite/put-back' });
+  git(project.path, 'worktree', 'remove', kept.cwd);
+  harness.core.journal.setSetting(worktreeRemovalKey(kept.id), { path: kept.cwd, branch: kept.branch, branchDeleted: false, reason: 'clean', removedAt: Date.now() });
+  await rejection(client.call('turns.start', { threadId: kept.id, prompt: 'hello?' }));
+
+  git(project.path, 'worktree', 'add', '-q', kept.cwd, kept.branch!);
+  const back = await client.call('threads.recoverFolder', { threadId: kept.id, action: 'check' });
+  expect(back.folderGone).toBeNull();
+  // Null on the wire, not absent: a client patching its open row would keep the old notice.
+  expect(back.worktreeRemoved).toBeNull();
+  const sent = await client.call('turns.start', { threadId: kept.id, prompt: 'back to work' });
+  await settled(sent.id);
+  expect(harness.core.journal.getTurn(sent.id)?.status).toBe('done');
+});
+
+test('a turn Boite starts once the folder is back ends the wait for a recovery', async () => {
+  const project = await folderProject('comes-back');
+  const gone = await thread(project.id);
+  await removeDir(project.path);
+  const failed = harness.core.threads.startTurn(gone.id as never, 'first wake', { kind: 'delegation' });
+  await settled(failed.id);
+  expect(row(gone.id).folderGone?.turnId).toBe(failed.id);
+
+  mkdirSync(project.path);
+  const next = harness.core.threads.startTurn(gone.id as never, 'second wake', { kind: 'delegation' });
+  await settled(next.id);
+  expect(harness.core.journal.getTurn(next.id)?.status).toBe('done');
+  expect(row(gone.id).folderGone).toBeNull();
+});
+
+test('a fresh worktree undone by a removal keeps the branch it checked out again', async () => {
+  const project = await folderProject('repo', true);
+  const kept = await thread(project.id, { branch: 'boite/kept-work' });
+  git(project.path, 'worktree', 'remove', kept.cwd);
+  harness.core.journal.setSetting(worktreeRemovalKey(kept.id), { path: kept.cwd, branch: kept.branch, branchDeleted: false, reason: 'clean', removedAt: Date.now() });
+  const recover = harness.core.worktrees.recover.bind(harness.core.worktrees);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  harness.core.worktrees.recover = async (...args) => {
+    const done = await recover(...args);
+    entered.resolve();
+    await release.promise;
+    return done;
+  };
+
+  const recovering = rejection(client.call('threads.recoverFolder', { threadId: kept.id, action: 'worktree' }));
+  await entered.promise;
+  await client.call('threads.remove', { threadId: kept.id });
+  release.resolve();
+  await recovering;
+  expect(git(project.path, 'branch', '--list', 'boite/kept-work')).toContain('boite/kept-work');
+});
+
+test('a thread archived while its fresh worktree is being made keeps its row and leaves no checkout behind', async () => {
+  const project = await folderProject('repo', true);
+  const lost = await lostWorktree(project.id, project.path);
+  await rejection(client.call('turns.start', { threadId: lost.id, prompt: 'first try' }));
+  const worktreesBefore = git(project.path, 'worktree', 'list');
+
+  const recovering = rejection(client.call('threads.recoverFolder', { threadId: lost.id, action: 'worktree' }));
+  await client.call('threads.archive', { threadId: lost.id, archived: true });
+  expect((await recovering).reason).toMatchObject({ rpc: { data: { field: 'threadId' } } });
+  expect(harness.core.threads.require(lost.id as never)).toMatchObject({ archived: true, cwd: lost.cwd });
+  expect(git(project.path, 'worktree', 'list')).toBe(worktreesBefore);
+});
+
+test('a subagent whose own checkout its cleanup removed is not marked as waiting for a recovery when the user writes to it', async () => {
+  const project = await folderProject('repo', true);
+  const parent = await thread(project.id);
+  await client.call('delegation.configure', { threadId: parent.id, config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
+  const { thread: child } = await client.call('delegation.spawn', { threadId: parent.id, task: 'Read only', worktree: true, requestId: 'child-own-worktree' });
+  await waitFor(() => harness.core.delegation.worktrees.get(child.id)?.state === 'removed', 10_000);
+  await waitFor(() => harness.core.journal.getThread(child.id)?.archived === true);
+  await client.call('threads.archive', { threadId: child.id, archived: false });
+  const updates: ThreadSummary[] = [];
+  client.on('thread.updated', summary => { if (summary.id === child.id) updates.push(summary); });
+
+  await client.call('composer.enqueue', { threadId: child.id, prompt: 'Read again', clientRequestId: 'read-again' });
+  await waitFor(() => harness.core.journal.listTurns(child.id).length === 2, 10_000);
+  await settled(harness.core.journal.lastTurn(child.id)!.id);
+  expect(harness.core.journal.lastTurn(child.id)?.status).toBe('done');
+  expect(row(child.id).folderGone).toBeNull();
+  expect(updates.some(update => update.folderGone)).toBe(false);
 });
