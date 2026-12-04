@@ -65,7 +65,7 @@ test('limits identify the owning machine in the desktop glance and desktop and p
           const css = getComputedStyle(panel);
           const left = parseFloat(panel.style.left);
           const bottom = parseFloat(panel.style.top) + panel.offsetHeight;
-          return { positiveGap: left > trigger.closest('.app-rail, .rail').getBoundingClientRect().right,
+          return { positiveGap: left > trigger.closest('.rail').getBoundingClientRect().right,
             style: [css.borderRadius, css.boxShadow, css.padding], left, width: panel.offsetWidth,
             aligned: Math.abs(bottom - trigger.getBoundingClientRect().bottom) < 1 };
         })()`);
@@ -77,15 +77,15 @@ test('limits identify the owning machine in the desktop glance and desktop and p
         return appearance;
       };
       const machinesPanel = await railPanel(machines, '[data-testid=machine-status-menu]', 'Manage machines', async () => {
-        // A late rail control moves Machines while the panel is open.
+        // A late control in the sidebar's foot pushes Machines aside while the panel is open.
         await page.settleAnimations();
-        const bottom = () => page.evaluate<number>(`document.querySelector('${machines}').getBoundingClientRect().bottom`);
-        const before = await bottom();
+        const left = () => page.evaluate<number>(`document.querySelector('${machines}').getBoundingClientRect().left`);
+        const before = await left();
         await setWhip(true);
         await page.waitFor(`document.querySelector('${whip}')`);
         // Let resize observers deliver the new layout before checking the panel.
         await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
-        expect(await bottom()).toBeLessThan(before);
+        expect(await left()).toBeLessThan(before);
       });
       const limitsPanel = await railPanel(trigger, '[data-testid=limits-glance]', 'Limits page');
       expect(machinesPanel).toEqual(limitsPanel);

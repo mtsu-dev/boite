@@ -198,6 +198,10 @@ export const fr: Translation = {
       checks: { pending: 'vérifications en cours', passing: 'vérifications OK', failing: 'vérifications en échec' },
       origin: { started: 'Lancé par lui', entrusted: 'Confié à lui', followed: 'Suivi par lui', touched: 'Il y a écrit' },
       memoryEmpty: 'Rien de noté pour l’instant.',
+      tabs: { label: '{name} : panneau', activity: 'Activité', screen: 'Son écran', card: 'Sa fiche' },
+      today: 'Aujourd’hui',
+      screenEmpty: 'Aucun écran ouvert',
+      screenEmptyHint: 'Quand il ouvre un navigateur, vous le voyez ici.',
     },
     waitingOn: 'Vous attend : {what}', nextWake: 'Prochain réveil : {name}, {when}',
     today: {

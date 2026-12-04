@@ -7,7 +7,8 @@ other projects, your machines, your devices or your other contacts.
 ## Before you start
 
 - In Nightly and Dev builds, turn on Contacts in Settings > Experiments. The
-  Contacts button appears in the desktop rail and the phone navigation. Turning
+  Contacts button appears at the foot of the sidebar on the desktop and in the
+  phone navigation. Turning
   Contacts off pauses the links and keeps your contacts and their projects.
   A Release pauses them and keeps your saved choice for the next Nightly or Dev
   build.
@@ -19,7 +20,7 @@ other projects, your machines, your devices or your other contacts.
 
 ## Link with someone
 
-1. Open Contacts (the Contacts button in the app rail, or the contacts
+1. Open Contacts (the Contacts button at the foot of the sidebar, or the contacts
    section under the projects on a phone) and press Add a contact.
 2. Under Invite someone, pick where the other person is:
 

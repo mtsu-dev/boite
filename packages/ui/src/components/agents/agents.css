@@ -1,8 +1,9 @@
 /*
- * The agents page is the chat with the agents list for its column: the list
- * stands on the app's frame in the thread list's own frame (RailFrame), the
- * card beside it holds the agent's header and its thread's ordinary chat view.
- * Forms and settings speak the settings grammar of app.css.
+ * The agents page is a mochi's conversation beside the thread list, whose head
+ * lists the mochis (SidebarMochis.svelte); below 720 px it keeps its own list
+ * of mochis in the thread list's frame (RailFrame). The card holds the agent's
+ * header and its thread's ordinary chat view. Forms and settings speak the
+ * settings grammar of app.css.
  */
 
 /* The column stands in the thread list's frame (RailFrame); on a phone it is the list of bots under the phone header. */
@@ -20,33 +21,10 @@
 .agents-rail .agents-teams-empty p { margin: 0; }
 .agents-rail .agents-teams-empty button { gap: 5px; margin-left: -8px; }
 
-/* A desktop's column: the selected bot's head, its conversation, then the threads it handles and the ones it is done with.
-   Its width cap lives in `lib/prefs.ts` (`visibleSidebarWidth`), applied through RailFrame's `--sidebar-width`. */
-.bot-head { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 6px 8px 14px; }
-.bot-head > .agent-avatar { flex: none; }
-.bot-head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.bot-head-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-md); font-weight: 650; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The status under the name: two lines at most in the narrow column, its title holds the rest; the timer sits beside the name. */
-.bot-head-live { display: flex; align-items: flex-start; min-width: 0; font-size: var(--text-xs); line-height: 1.45; color: var(--color-muted-foreground); }
-.bot-head-line { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.bot-head-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.bot-head-top > .bot-head-name { flex: 0 1 auto; }
-.bot-head-time { flex: none; font-size: var(--text-xs); color: var(--color-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.bot-head-top > .info-tip { flex: none; align-self: center; margin: -6px 0 -6px -6px; }
-.bot-head-top > .bot-head-time { margin-left: auto; }
-.bot-spin { flex: none; display: inline-flex; align-items: center; height: 1.45em; margin-right: 6px; }
-.bot-head .menu .trigger.ghost { width: 28px; height: 28px; padding: 0; color: var(--color-subtle); }
-.bot-column { flex: 1 0 auto; display: flex; flex-direction: column; padding: 0 8px 12px; }
-.bot-nav { display: flex; align-items: center; justify-content: flex-start; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: var(--radius-md); background: none; box-shadow: none; color: var(--color-muted-foreground); font-size: var(--text-sm); font-weight: 500; text-align: left; }
-.bot-nav:hover { background: var(--color-hover); color: var(--color-foreground); }
-.bot-nav.selected { background: var(--color-active); color: var(--color-foreground); }
+/* The threads a mochi handles and the ones it is done with, in its panel's Activity tab (BotWorkList.svelte). */
 .bot-work { display: flex; flex-direction: column; }
 .bot-section { margin: 0; padding: 14px 10px 6px; font-size: var(--text-xs); font-weight: 600; color: var(--color-subtle); }
 .bot-section-count { margin-left: 4px; font-weight: 500; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
-/* An empty desk: its one prompt at the column's optical middle, not a line tucked under Conversation. */
-.bot-work.idle { flex: 1; justify-content: center; align-items: center; gap: 10px; padding: 0 12px 15%; text-align: center; }
-.bot-work-face { display: block; }
-.bot-work-empty { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--color-muted-foreground); }
 .agent-desk .bot-section { display: flex; align-items: center; gap: 6px; padding: 6px 0 4px; }
 .agent-desk .bot-section > svg { flex: none; }
 .agent-desk .bot-section-count { margin-left: 0; }
@@ -54,11 +32,6 @@
    row's hover ground bleeds out past it (Handling and Done sat 8 px in). */
 .agent-desk .desk-row { margin-inline: -10px; }
 .agent-desk .bot-work > .bot-section:first-child { padding-top: 2px; }
-.bot-member { display: flex; align-items: center; justify-content: flex-start; gap: 10px; height: auto; min-height: 34px; padding: 6px 10px; border: 0; border-radius: var(--radius-md); background: none; box-shadow: none; text-align: left; color: var(--color-foreground); }
-.bot-member:hover:not(:disabled) { background: var(--color-hover); }
-.bot-member-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.bot-member-text strong { font-size: var(--text-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bot-member-text span { font-size: var(--text-xs); color: var(--color-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The card beside it, where the chat card stands on the thread page. */
 .agents-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -95,6 +68,10 @@
 .agent-head.compact .agent-head-identity { flex: 0 1 auto; height: var(--control); margin-left: -6px; padding: 0 6px; border-radius: var(--radius-md); }
 .agent-head.compact .agent-head-actions { margin-left: auto; }
 .agent-head.compact .agent-head-text strong { font-size: inherit; font-weight: 550; }
+/* In the window's top bar the live line follows the name on its one row, and gives way first. */
+.agent-head.compact .agent-head-text { display: flex; align-items: center; gap: 10px; }
+.agent-head.compact .agent-head-name { flex: 0 1 auto; min-width: 0; }
+.agent-head.compact .agent-live { flex: 1 1 auto; font-size: var(--text-xs); }
 /* The view menu's chevron beside the name, as a thread title's (ThreadHeader.svelte). */
 .agent-head-menu { display: flex; flex: none; }
 .agent-head-menu .trigger { min-width: 32px; min-height: 32px; justify-content: center; }

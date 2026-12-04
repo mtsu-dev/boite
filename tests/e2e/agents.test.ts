@@ -6,7 +6,7 @@ import { findChromium } from '../../packages/core/src/browser/chromium.ts';
 import { quietAgent, startTestCore, testProject, waitFor, type TestCore } from '../../packages/core/test/harness.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { ensureProductionUi } from './lib/prod-ui.ts';
-import { openRailBot, railBot } from './lib/bots.ts';
+import { openSidebarBot, rightClick, sidebarBot } from './lib/bots.ts';
 
 /**
  * The Agents page over a real core: the echo agent answers, the production UI
@@ -92,7 +92,6 @@ beforeAll(async () => {
   site = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<!doctype html><title>Dashboard</title><h1>Sign in to the dashboard</h1><form><input placeholder="Email"><button>Continue</button></form>', { headers: { 'content-type': 'text/html' } }) });
   page = await BrowserPage.launch({ url: `${harness.url}/?token=${harness.token}`, windowSize: { width: DESKTOP.width, height: DESKTOP.height } });
   await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
-  await page.evaluate(`localStorage.setItem('boite.mochi-layout', '1')`);
   await page.navigate(`${harness.url}/?token=${harness.token}`);
   await page.waitFor(`document.querySelector('[data-testid=status-connection]')?.dataset.state === 'ready'`, 30_000);
 }, 90_000);
@@ -102,39 +101,35 @@ afterAll(async () => {
   await site?.stop(true);
 }, 30_000);
 
-test('the mochi column takes the thread list\'s place without moving it, and folds with it', async () => {
+test('a mochi opens beside the thread list without moving it, and the title bar\'s fold hides the list as on Threads', async () => {
   const layout = `(() => { const r = s => { const b = document.querySelector(s)?.getBoundingClientRect(); return b && [b.left, b.top, b.width, b.height].map(Math.round); };
-    return { rail: r('[data-testid="sidebar"]') ?? r('.agents-rail'), card: r('.body main'), fold: !!document.querySelector('[data-testid="sidebar-toggle"]') }; })()`;
-  await page.waitFor(`document.querySelector('[data-testid="sidebar"]') && document.querySelector('.body main') && document.querySelector('${id('rail-add')}')`);
+    return { rail: r('[data-testid="sidebar"]'), card: r('.body main'), fold: !!document.querySelector('[data-testid="sidebar-toggle"]') }; })()`;
+  await page.waitFor(`document.querySelector('[data-testid="sidebar"]') && document.querySelector('.body main') && document.querySelector('${id('sidebar-mochis-add')}')`);
   await page.settleAnimations();
   const threads = await page.evaluate<{ rail?: number[]; card?: number[]; fold: boolean }>(layout);
   expect(threads.rail?.[2]).toBeGreaterThan(0);
-  // The app rail's + opens the Bots page: the column and the card change their content, nothing else.
-  await page.click(id('rail-add'));
+  // The + beside the Mochis heading opens a new mochi's form on the Mochis page: the card changes its content, nothing moves.
+  await page.click(id('sidebar-mochis-add'));
   await page.waitFor(`document.querySelector('${id('context-menu')} [data-value="bot"]')`);
-  const switching = await framesAfter(`${id('context-menu')} [data-value="bot"]`, '.agents-rail');
+  const switching = await framesAfter(`${id('context-menu')} [data-value="bot"]`, '[data-testid="sidebar"]');
   expect(switching.length).toBeGreaterThan(2);
+  await page.waitFor(`document.querySelector('${id('agents-page')}')`);
   await page.settleAnimations();
-  // The bot column keeps to 280 px when the thread list is wider, so the conversation keeps its reading width:
-  // it starts where the list starts, the card keeps the same gap after it, and no frame draws them anywhere else.
+  // The list stays where it was, at its own width, and the conversation's card keeps its place beside it on every frame.
   const bots = await page.evaluate<{ rail?: number[]; card?: number[]; fold: boolean }>(layout);
-  expect(bots.rail![0]).toBe(threads.rail![0]!);
-  expect(bots.rail![2]).toBeLessThanOrEqual(Math.min(threads.rail![2]!, 280));
-  expect(bots.card![0]! - bots.rail![0]! - bots.rail![2]!).toBe(threads.card![0]! - threads.rail![0]! - threads.rail![2]!);
-  expect([bots.card![1], bots.card![3], bots.fold]).toEqual([threads.card![1], threads.card![3], threads.fold]);
-  expect([...new Set(switching.map(f => `${f.rail} ${f.card}`))]).toEqual([`${bots.rail![0]} ${bots.card![0]}`]);
-  // The title bar's fold hides the bot column as it hides the thread list; unfolding slides it in from the window's edge.
+  expect(bots).toEqual(threads);
+  expect([...new Set(switching.map(f => `${f.rail} ${f.card}`))]).toEqual([`${threads.rail![0]} ${threads.card![0]}`]);
+  // The title bar's fold hides the list on the Mochis page as on Threads; unfolding slides it in from the window's edge.
   await page.click(id('sidebar-toggle'));
-  await page.waitFor(`getComputedStyle(document.querySelector('.agents-rail')).display === 'none'`);
-  const unfolding = await framesAfter(id('sidebar-toggle'), '.agents-rail');
+  await page.waitFor(`getComputedStyle(document.querySelector('[data-testid="sidebar"]')).display === 'none'`);
+  const unfolding = await framesAfter(id('sidebar-toggle'), '[data-testid="sidebar"]');
   expect(Math.min(...unfolding.map(f => f.rail))).toBeLessThan(threads.rail![0]!);
-  await page.waitFor(`getComputedStyle(document.querySelector('.agents-rail')).display !== 'none'`);
+  await page.waitFor(`getComputedStyle(document.querySelector('[data-testid="sidebar"]')).display !== 'none'`);
   await page.settleAnimations();
   expect(await page.evaluate(layout)).toEqual(bots);
 }, 60_000);
-
 test('a new agent opens its own thread, where its introduction runs', async () => {
-  // The rail's + left the new bot's form open on the Bots page.
+  // The sidebar's + left the new mochi's form open on the Mochis page.
   await page.waitFor(`document.querySelector('${id('agents-page')} ${id('agent-name')}')`);
   await page.type(id('agent-name'), 'Mira');
   await page.type(id('agent-instructions'), 'Look after the landing page and tell me when its build breaks.');
@@ -152,17 +147,18 @@ test('a new agent opens its own thread, where its introduction runs', async () =
   expect(intro.map(t => [t.execution?.operation, t.status])).toEqual([['event', 'done']]);
   // Still on the Agents page, with the introduction's answer in the conversation.
   await page.waitFor(`document.querySelector('${id('agents-page')}') && document.querySelector('.agents-main [data-role="assistant"][data-turn="${intro[0]!.id}"]')`);
-  await page.waitFor(`document.querySelector('${railBot(agent.id)}')?.getAttribute('aria-current') === 'page'`);
+  await page.waitFor(`document.querySelector('${sidebarBot(agent.id)}')?.getAttribute('aria-current') === 'page'`);
 }, 60_000);
 
-test('a message runs as a turn: the rail and the column show its step, the next one queues, Stop ends one', async () => {
+test('a message runs as a turn: its sidebar row and the conversation\'s head show its step, the next one queues, Stop ends one', async () => {
   const { agent, threadId } = mira;
-  const pin = railBot(agent.id);
+  const pin = sidebarBot(agent.id);
   await send('[tool:8000] Check the build of the landing page.');
-  // While it works, its picture in the rail turns, and the column's head says what it is doing this second
-  // (on a desktop the conversation's header names it alone; its live line is the phone's, checked below).
+  // While it works, its entry in the sidebar is a row that says the step it is on, and the conversation's head, in the
+  // title bar, says it too.
   await page.waitFor(`document.querySelector('${pin}')?.dataset.state === 'working'`);
-  await page.waitFor(`document.querySelector('${id('bot-column-live')}')?.dataset.state === 'working' && document.querySelector('${id('bot-column-live')}').textContent.includes('fake_tool')`);
+  await page.waitFor(`document.querySelector('${pin} ${id('sidebar-mochi-live')}')?.textContent.includes('fake_tool')`);
+  await page.waitFor(`document.querySelector('${id('agent-live')}')?.dataset.state === 'working' && document.querySelector('${id('agent-live')}').textContent.includes('fake_tool')`);
   await capture('working-desktop.png');
   await until(threadId, () => turns(threadId).length === 2 && free(threadId), 20_000);
   await page.waitFor(`document.querySelector('${pin}')?.dataset.state !== 'working'`);
@@ -185,16 +181,16 @@ test('a message runs as a turn: the rail and the column show its step, the next 
   await page.click(`.agents-main ${id('composer-stop')}`);
   await until(threadId, () => turns(threadId).length === 5 && free(threadId), 10_000);
   expect(turns(threadId).at(-1)!.status).toBe('stopped');
-  await page.waitFor(`document.querySelector('${id('bot-column-live')}')?.dataset.state !== 'working'`);
+  await page.waitFor(`document.querySelector('${id('agent-live')}')?.dataset.state !== 'working'`);
 }, 120_000);
 
-test('Run now on a routine opens a "Routine · <name>" turn, and the column shows the next wake', async () => {
+test('Run now on a routine opens a "Routine · <name>" turn, and the panel\'s Info tab lists the routine', async () => {
   const { agent, threadId } = mira;
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const routine = await owner.call('agents.routine.save', { value: { agentId: agent.id, name: 'Morning check', prompt: 'Look at the landing page build.',
     schedule: { kind: 'daily', time: '09:00', timezone }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
-  // The column's head keeps one status line; the next wake is the desk's, beside the conversation.
-  if (!(await page.evaluate(`!!document.querySelector('${id('agent-desk')}')`))) await page.click(id('agent-desk-toggle'));
+  // The head keeps one live line; the routines are on the panel's Info tab, which its icon opens beside the conversation.
+  if (await page.evaluate(`document.querySelector('${id('mochi-tab-card')}')?.getAttribute('aria-pressed') !== 'true'`)) await page.click(id('mochi-tab-card'));
   await page.waitFor(`document.querySelector('${id('desk-schedule')}')?.textContent.includes('Morning check')`);
   await page.click(id('agent-menu'));
   await page.click('[data-value="settings"]');
@@ -255,21 +251,21 @@ real('Open on a sign-in card shows the browser in the panel beside the conversat
   await capture('browser-open-desktop.png');
 }, 90_000);
 
-real('three agents in the rail; a phone shows the list, then the conversation full screen, then its browser', async () => {
+real('three mochis in the sidebar; a phone shows the list, then the conversation full screen, then its browser', async () => {
   const nova = await agentOf('Nova', 'Runs the UI tests');
   const iris = await agentOf('Iris', 'Watches the deploys');
-  // An agent whose introduction ended rests in the rail: no count and no turning arc on its picture.
+  // An agent whose introduction ended rests in the sidebar: a face, with no live line.
   const started = Date.now();
-  await page.waitFor(`document.querySelector('${railBot(iris.agent.id)}')?.dataset.state === 'idle'`, 20_000);
+  await page.waitFor(`document.querySelector('${sidebarBot(iris.agent.id)}')?.dataset.state === 'idle'`, 20_000);
   console.log(`[agents] Iris read idle ${Date.now() - started} ms after its introduction ended`);
   await owner.call('turns.start', { threadId: nova.threadId, prompt: '[tool:60000] Run the UI tests.' });
   const row = id(`agent-entry-${nova.agent.id}`);
-  await page.waitFor(`document.querySelectorAll('${id('app-rail')} ${id('rail-bot')}').length === 3`);
-  await page.waitFor(`document.querySelector('${railBot(nova.agent.id)}')?.dataset.state === 'working'`);
-  // The panel left open beside the open agent (Mira's browser, or a desk) closes for the rail's capture.
+  await page.waitFor(`document.querySelectorAll('${id('sidebar-mochis')} ${id('sidebar-mochi')}[data-kind="bot"]').length === 3`);
+  await page.waitFor(`document.querySelector('${sidebarBot(nova.agent.id)}')?.dataset.state === 'working'`);
+  // The panel left open beside the open agent (Mira's browser, or a desk) closes for the sidebar's capture.
   await page.evaluate(`document.querySelector('${id('right-panel')} ${id('panel-close')}')?.click()`);
   await page.waitFor(`!(document.querySelector('${id('right-panel')}')?.getBoundingClientRect().width > 0)`);
-  await capture('rail-three-desktop.png');
+  await capture('sidebar-three-desktop.png');
 
   await page.send('Emulation.setDeviceMetricsOverride', PHONE);
   await page.waitFor(`document.querySelector('.agents-main')?.getBoundingClientRect().width > 0`);
@@ -279,8 +275,8 @@ real('three agents in the rail; a phone shows the list, then the conversation fu
   await page.click(id('agent-back'));
   await page.waitFor(`document.querySelector('.agents-rail')?.getBoundingClientRect().width === ${PHONE.width} && !(document.querySelector('.agents-main')?.getBoundingClientRect().width > 0)`);
   expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
-  // A phone has no app rail: its rows list the bots, and Nova's says the step it is on.
-  expect(await page.evaluate(`document.querySelector('${id('app-rail')}')?.getBoundingClientRect().width > 0`)).toBe(false);
+  // A phone's list is its Mochis screen, not the sidebar's head: its rows list the bots, and Nova's says the step it is on.
+  expect(await page.evaluate(`document.querySelector('${id('sidebar-mochis')}')?.getBoundingClientRect().width > 0`)).toBe(false);
   await page.waitFor(`document.querySelectorAll('.agents-rail [data-testid^="agent-entry-"]').length === 3 && document.querySelector('${row}')?.closest('.agent-row')?.dataset.tone === 'working'`);
   await page.waitFor(`document.querySelector('${row} ${id('agent-row-detail')}')?.textContent.includes('fake_tool')`);
   await capture('rail-three-phone.png');
@@ -305,68 +301,43 @@ real('three agents in the rail; a phone shows the list, then the conversation fu
   expect(page.errors()).toEqual([]);
 }, 120_000);
 
-// A rail with more bots than it holds pushed Settings and the machines off the window, with no scroll to reach them.
-real('a rail too short for its mochis scrolls them, keeps its foot on screen and shows a name past its edge', async () => {
-  for (const name of ['Atlas', 'Cleo', 'Echo', 'Sage']) await agentOf(name, 'Keeps the short rail full');
-  // The shell's minimum height (window.rs). More bots overflow a usable rail;
-  // 300 px leaves no space for even one row between navigation and its foot.
+// The app rail once pushed Settings and the machines off a short window when it held more bots than it could. The
+// sidebar's head folds the mochis at rest into faces that wrap, inside the list's one scroll.
+real('a short window with many mochis keeps the list\'s foot on screen and every face inside the list', async () => {
+  for (const name of ['Atlas', 'Cleo', 'Echo', 'Sage']) await agentOf(name, 'Keeps the short list full');
+  // The shell's minimum height (window.rs).
   await page.send('Emulation.setDeviceMetricsOverride', { ...DESKTOP, height: 560 });
   try {
-    await page.waitFor(`document.querySelectorAll('${id('app-rail')} ${id('rail-bot')}').length >= 7`);
+    await page.waitFor(`document.querySelectorAll('${id('sidebar-mochis')} ${id('sidebar-mochi')}').length >= 7`);
     await page.settleAnimations();
-    const rail = await page.evaluate<{ scrolls: boolean; fits: boolean; inside: boolean; last: { x: number; y: number } }>(`(() => {
-      const bots = document.querySelector('${id('app-rail')} .bots');
-      bots.scrollTop = bots.scrollHeight;
-      const last = [...bots.querySelectorAll('${id('rail-bot')}')].at(-1).getBoundingClientRect();
-      const box = bots.getBoundingClientRect();
-      return { scrolls: bots.scrollHeight > bots.clientHeight, fits: bots.clientHeight >= last.height,
-        inside: last.top >= box.top && last.bottom <= box.bottom + 1,
-        last: { x: last.left + last.width / 2, y: last.top + last.height / 2 } };
+    const list = await page.evaluate<{ entries: number; inside: boolean; sideways: boolean; foot: number; footInside: boolean }>(`(() => {
+      const sidebar = document.querySelector('${id('sidebar')}').getBoundingClientRect();
+      const scroll = document.querySelector('${id('sidebar')} .scroll');
+      const entries = [...document.querySelectorAll('${id('sidebar-mochis')} ${id('sidebar-mochi')}')].map(entry => entry.getBoundingClientRect());
+      const buttons = [...document.querySelectorAll('${id('sidebar-foot')} button')];
+      return { entries: entries.length, inside: entries.every(r => r.width > 0 && r.left >= sidebar.left && r.right <= sidebar.right + 0.5),
+        sideways: scroll.scrollWidth > scroll.clientWidth,
+        foot: buttons.length, footInside: buttons.every(b => { const r = b.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; }) };
     })()`);
-    // Scrolled to its end, the last bot stands whole inside the list, not drawn over the buttons under it.
-    expect(rail.fits).toBe(true);
-    expect([rail.scrolls, rail.inside]).toEqual([true, true]);
-    // Every foot button whole inside the window, and the foot has some.
-    const foot = await page.evaluate<{ count: number; inside: boolean }>(`(() => { const buttons = [...document.querySelectorAll('${id('app-rail')} .foot button')]; return { count: buttons.length, inside: buttons.every(b => { const r = b.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; }) }; })()`);
-    expect(foot.count).toBeGreaterThan(0);
-    expect(foot.inside).toBe(true);
-    // Off macOS the rail's card reaches the window's top, inset by the frame gap, beside the list column's head:
-    // no empty band stands over its first button.
-    const top = await page.evaluate<{ card: number; gap: number; first: number; titlebar: number }>(`(() => { const css = getComputedStyle(document.documentElement);
-      return { card: document.querySelector('${id('app-rail')} .rail-card').getBoundingClientRect().top, gap: parseFloat(css.getPropertyValue('--frame-gap')),
-        first: document.querySelector('${id('view-threads')}').getBoundingClientRect().top, titlebar: parseFloat(css.getPropertyValue('--titlebar')) }; })()`);
-    expect(top.card).toBe(top.gap);
-    expect(top.first).toBeLessThan(top.titlebar);
-    // The last bot's name card shows whole, right of the rail, level with it: the scroller does not cut it.
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rail.last.x, y: rail.last.y });
-    await page.waitFor(`getComputedStyle([...document.querySelectorAll('${id('app-rail')} .bots .rail-name')].at(-1)).opacity === '1'`);
-    const name = await page.evaluate<{ left: number; middle: number; width: number }>(`(() => { const r = [...document.querySelectorAll('${id('app-rail')} .bots .rail-name')].at(-1).getBoundingClientRect(); return { left: r.left, middle: r.top + r.height / 2, width: r.width }; })()`);
-    const railRight = await page.evaluate<number>(`document.querySelector('${id('app-rail')}').getBoundingClientRect().right`);
-    expect(name.width).toBeGreaterThan(20);
-    expect(name.left).toBeGreaterThan(railRight);
-    // Beside its button, not past the list column, where it went unseen.
-    expect(name.left - railRight).toBeLessThan(12);
-    expect(Math.abs(name.middle - rail.last.y)).toBeLessThan(2);
-    await capture('rail-short-desktop.png');
+    // Every mochi inside the list's width, with no sideways scroll; every foot button whole inside the window.
+    expect([list.inside, list.sideways]).toEqual([true, false]);
+    expect(list.foot).toBeGreaterThan(0);
+    expect(list.footInside).toBe(true);
+    await capture('sidebar-short-desktop.png');
   } finally {
-    // A failure here must not leave the next test a short window and a scrolled rail.
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 300 });
+    // A failure here must not leave the next test a short window.
     await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
-    await page.evaluate(`(() => { const bots = document.querySelector('${id('app-rail')} .bots'); if (bots) bots.scrollTop = 0; })()`);
   }
 }, 60_000);
-
-test('a mochi\'s menu sits in its column on a desktop and on its row\'s long press on a phone: pin, rename, pause, edit, archive, copy', async () => {
-  // Lyra speaks first, so it sits before the two others in the rail: the bot pinned and long-pressed below is never one they archive or pause.
+test('a mochi\'s menu opens on its sidebar entry on a desktop and on its row\'s long press on a phone: pin, rename, pause, edit, archive, copy', async () => {
+  // Lyra speaks first, so it rests before the two others in the sidebar: the bot pinned and long-pressed below is never one they archive or pause.
   await agentOf('Lyra', 'Keeps the calendar');
   const orion = (await agentOf('Orion', 'Watches the builds')).agent;
   const vega = (await agentOf('Vega', 'Reads the papers')).agent;
-  const pins = `${id('app-rail')} ${id('rail-bot')}`;
-  const order = `[...document.querySelectorAll('${pins}')].map(pin => pin.dataset.agentId)`;
-  /** The open bot's menu, at the top of its column. */
-  const column = id('bot-column-menu-menu');
-  const columnItems = `[...document.querySelectorAll('${column} [data-value]')].map(item => item.dataset.value)`;
-  /** A row's menu on a phone, at the finger. */
+  /** The faces of the mochis at rest, in the order the sidebar draws them; Mira, whose sign-in card still waits, has a row above. */
+  const faces = `${id('sidebar-mochis')} .faces ${id('sidebar-mochi')}[data-kind="bot"]`;
+  const order = `[...document.querySelectorAll('${faces}')].map(face => face.dataset.agentId)`;
+  /** The menu a right click opens on a desktop, and a long press at the finger on a phone. */
   const menu = id('context-menu');
   const items = `[...document.querySelectorAll('${menu} [data-value]')].map(item => item.dataset.value)`;
   const profile = async (agentId: string) => (await snapshot()).profiles.find(p => p.id === agentId)!;
@@ -383,18 +354,15 @@ test('a mochi\'s menu sits in its column on a desktop and on its row\'s long pre
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name, windowsVirtualKeyCode: code, ...(name === 'Enter' ? { text: '\r' } : {}) });
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code });
   };
-  /** Opens the bot from its picture in the rail, then its column's menu. */
-  const columnMenu = async (agentId: string) => {
-    await openRailBot(page, agentId);
-    // The column stays beside a docked Desk; the desk is closed so the column's menu has the room it opens in.
-    await page.evaluate(`document.querySelector('${id('right-panel')} ${id('panel-close')}')?.click()`);
-    await page.waitFor(`getComputedStyle(document.querySelector('.agents-rail')).display !== 'none'`);
-    await page.click(id('bot-column-menu'));
-    await page.waitFor(`document.querySelector('${column} [data-value]')`);
+  /** A right click on the bot's entry in the sidebar. */
+  const entryMenu = async (agentId: string) => {
+    await rightClick(page, sidebarBot(agentId));
+    await page.waitFor(`document.querySelector('${menu} [data-value]')`);
   };
-  const columnPick = async (action: string) => {
-    await page.click(`${column} [data-value="${action}"]`);
-    await page.waitFor(`!document.querySelector('${column}')`);
+  /** Opens the bot from its entry, then the menu of that entry. */
+  const openMenu = async (agentId: string) => {
+    await openSidebarBot(page, agentId);
+    await entryMenu(agentId);
   };
   const pick = async (action: string) => {
     await page.click(`${menu} [data-value="${action}"]`);
@@ -406,52 +374,57 @@ test('a mochi\'s menu sits in its column on a desktop and on its row\'s long pre
     await page.evaluate(`document.querySelector('${id('agent-editor')} ${id('agent-name')}').dispatchEvent(new Event('change', { bubbles: true }))`);
   };
   await page.evaluate(`document.querySelector('${id('right-panel')} ${id('panel-close')}')?.click()`);
-  await page.waitFor(`document.querySelectorAll('${pins}').length >= 3 && document.querySelector('${railBot(orion.id)}') && document.querySelector('${railBot(vega.id)}')`);
+  await page.waitFor(`document.querySelectorAll('${faces}').length >= 3 && document.querySelector('${sidebarBot(orion.id)}') && document.querySelector('${sidebarBot(vega.id)}')`);
 
-  // The thread menu's groups, cut to what a bot has, New conversation once it has a thread, then its brain and the engine, Archive last; alone in no group, it has nowhere to move.
+  // The mochi lists' menu: Open, then what the owner does to it, Copy path, and Archive last as every menu puts a danger (dangerLast); alone in no group, it has nowhere to move.
   const last = (await page.evaluate<string[]>(order)).filter(agentId => agentId !== orion.id && agentId !== vega.id).at(-1)!;
-  await columnMenu(last);
-  expect(await page.evaluate(columnItems)).toEqual(['open', 'rename', 'pin', 'edit', 'new-session', 'pause', 'copy', 'brain', 'engine', 'archive']);
+  await openMenu(last);
+  expect(await page.evaluate(items)).toEqual(['open', 'rename', 'pin', 'edit', 'pause', 'copy', 'archive']);
   // Its conversation is the one open.
-  expect(await page.evaluate(`document.querySelector('${column} [data-value="open"]').disabled`)).toBe(true);
+  expect(await page.evaluate(`document.querySelector('${menu} [data-value="open"]').disabled`)).toBe(true);
   await capture('menu-desktop.png');
-  // Pinned, the bot climbs to the top of the rail, and its machine keeps the choice.
-  await columnPick('pin');
+  // Pinned, the bot climbs to the first face, and its machine keeps the choice.
+  await pick('pin');
   await page.waitFor(`${order}[0] === '${last}'`);
   expect((await profile(last)).pinned).toBe(true);
-  await page.click(id('bot-column-menu'));
-  expect(await page.text(`${column} [data-value="pin"]`)).toContain('Unpin');
+  await entryMenu(last);
+  expect(await page.text(`${menu} [data-value="pin"]`)).toContain('Unpin');
   await key('Escape');
-  await page.waitFor(`!document.querySelector('${column}')`);
+  await page.waitFor(`!document.querySelector('${menu}')`);
+  // The conversation's head keeps the rest: its settings, its brain, a new conversation, pause and archive.
+  await page.click(id('agent-menu'));
+  await page.waitFor(`document.querySelector('${id('agent-menu-menu')} [data-value]')`);
+  expect(await page.evaluate(`[...document.querySelectorAll('${id('agent-menu-menu')} [data-value]')].map(item => item.dataset.value)`)).toEqual(expect.arrayContaining(['settings', 'brain', 'new-session', 'pause', 'archive']));
+  await key('Escape');
+  await page.waitFor(`!document.querySelector('${id('agent-menu-menu')}')`);
 
-  // The column has no name field: Rename opens the settings on the name, and the column's head follows.
-  await columnMenu(orion.id);
-  await columnPick('rename');
+  // The list has no name field: Rename opens the settings on the name, and the conversation's head follows.
+  await openMenu(orion.id);
+  await pick('rename');
   await page.waitFor(`document.querySelector('${id('agent-editor')} ${id('agent-name')}')?.value === 'Orion'`);
   await rename('Orion Builds');
   await saved(orion.id, agent => agent.name === 'Orion Builds');
-  await page.waitFor(`document.querySelector('${id('bot-column-head')}')?.textContent.includes('Orion Builds')`);
+  await page.waitFor(`document.querySelector('${id('agent-header')}')?.textContent.includes('Orion Builds')`);
   await capture('rename-desktop.png');
   await key('Escape');
   await page.waitFor(`!document.querySelector('.agent-sheet')`);
 
   // Pause and resume.
-  await columnMenu(vega.id);
-  await columnPick('pause');
+  await openMenu(vega.id);
+  await pick('pause');
   await saved(vega.id, agent => agent.status === 'paused');
-  await page.waitFor(`document.querySelector('${railBot(vega.id)}')?.dataset.state === 'paused'`);
-  await page.click(id('bot-column-menu'));
-  await page.waitFor(`${columnItems}.includes('resume')`);
-  await columnPick('resume');
+  await page.waitFor(`document.querySelector('${sidebarBot(vega.id)}')?.dataset.state === 'paused'`);
+  await entryMenu(vega.id);
+  await page.waitFor(`${items}.includes('resume')`);
+  await pick('resume');
   await saved(vega.id, agent => agent.status === 'active');
 
   // Edit opens its settings; a pause from the menu while they are open is followed, and the next edits there still save.
-  await columnMenu(vega.id);
-  await columnPick('edit');
+  await openMenu(vega.id);
+  await pick('edit');
   await page.waitFor(`document.querySelector('${id('agent-header')}')?.textContent.includes('Vega') && document.querySelector('${id('agent-editor')} ${id('agent-name')}')?.value === 'Vega'`);
-  await page.click(id('bot-column-menu'));
-  await page.waitFor(`document.querySelector('${column} [data-value]')`);
-  await columnPick('pause');
+  await entryMenu(vega.id);
+  await pick('pause');
   await saved(vega.id, agent => agent.status === 'paused');
   await rename('Vega Reads');
   await saved(vega.id, agent => agent.name === 'Vega Reads');
@@ -466,21 +439,20 @@ test('a mochi\'s menu sits in its column on a desktop and on its row\'s long pre
 
   // Copy the path: the bot's brain folder on its machine.
   await page.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copied = text; } } })`);
-  await page.click(id('bot-column-menu'));
-  await columnPick('copy');
+  await entryMenu(vega.id);
+  await pick('copy');
   await page.waitFor('window.__copied');
   expect(await page.evaluate(`window.__copied`)).toBe((await owner.call('agents.brain.get', { agentId: vega.id })).path);
 
-  // Archive still asks for the exact name, and the bot leaves the rail.
-  await columnMenu(orion.id);
-  await columnPick('archive');
+  // Archive still asks for the exact name, and the bot leaves the sidebar.
+  await openMenu(orion.id);
+  await pick('archive');
   await page.waitFor(`document.activeElement?.matches('${id('confirm-name')}')`);
   expect(await page.evaluate(`document.querySelector('${id('confirm-ok')}').disabled`)).toBe(true);
   await page.type(id('confirm-name'), 'Orion Builds');
   await page.click(id('confirm-ok'));
   await saved(orion.id, agent => agent.status === 'archived');
-  await page.waitFor(`!document.querySelector('${railBot(orion.id)}')`);
-
+  await page.waitFor(`!document.querySelector('${sidebarBot(orion.id)}')`);
   // A phone: a long press opens the short menu at the finger, and the press does not open the bot.
   await page.send('Emulation.setDeviceMetricsOverride', PHONE);
   await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
