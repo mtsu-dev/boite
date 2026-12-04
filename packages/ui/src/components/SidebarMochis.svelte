@@ -339,7 +339,8 @@
 </div>
 
 <style>
-  .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 8px; }
+  /* The list snaps to its rows (RailFrame.svelte, Sidebar.svelte): the head is one too, or a list brought back to its top snaps down to the first project and hides it. */
+  .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 8px; scroll-snap-align: start; }
   .mochis { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 4px 2px 8px; }
   .head .section-label { margin: 0; }
