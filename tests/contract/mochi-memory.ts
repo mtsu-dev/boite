@@ -1,4 +1,4 @@
-/** A mochi's notebooks, open list and nightly tidy behave alike on the real core and the in-memory client (`docs/internals/mochis.md`). */
+/** A mochi's open list and nightly tidy behave alike on the real core and the in-memory client (`docs/internals/mochis.md`); its notebooks are in `notebooks.ts`. */
 import { RpcErrorCode, type AgentProfile } from '../../packages/contracts/src/index.ts';
 import type { ContractEnv, Scenario } from './scenarios.ts';
 
@@ -31,22 +31,6 @@ const archive = (env: ContractEnv, agent: AgentProfile) =>
   env.call('agents.profile.save', { id: agent.id, expectedRevision: agent.revision, value: { ...agent, status: 'archived' } }).catch(() => undefined);
 
 export const MOCHI_MEMORY_SCENARIOS: Record<string, Scenario> = {
-  'a mochi notes in a notebook, reads it back and recalls the line': async (env: ContractEnv) => {
-    const { agent, word } = await mochi(env);
-    try {
-      same((await env.call('agents.notebooks.list', { agentId: agent.id })).notebooks.length, 0, 'notebooks of a new mochi');
-      const first = await env.call('agents.notebook.note', { agentId: agent.id, name: 'billing', text: `Invoices use the ${word} rate` });
-      same([first.name, first.created], ['billing', true], 'a first note');
-      same((await env.call('agents.notebook.note', { agentId: agent.id, name: 'billing', text: 'Totals round to the cent' })).created, false, 'a second note in the same notebook');
-      const page = await env.call('agents.notebook.get', { agentId: agent.id, name: 'billing' });
-      check(page.text.includes(word) && page.text.includes('Totals round to the cent'), `the notebook lacks a note: ${page.text}`);
-      same((await env.call('agents.notebooks.list', { agentId: agent.id })).notebooks.map(n => n.name), ['billing'], 'notebooks after two notes');
-      const found = await env.call('agents.memory.recall', { agentId: agent.id, query: word });
-      same(found.hits.map(hit => [hit.source, hit.where]), [['notebook', 'billing']], 'what recall finds');
-    } finally {
-      await archive(env, agent);
-    }
-  },
   'a mochi keeps an open list, recalls what it closed and reports its tidy setting': async (env: ContractEnv) => {
     const { agent, word } = await mochi(env);
     let current = agent;

@@ -115,9 +115,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   // Bots, delegated children, workflows, teams, councils and the coordination inbox, read only.
   'agents.read': {
     methods: [
-      'agents.snapshot', 'agents.runtime.get', 'agents.brain.get', 'agents.picture.get',
-      // The rest of a mochi's memory, read as MEMORY.md is: notebooks, open list and the notes of its nightly tidies.
-      'agents.notebooks.list', 'agents.notebook.get', 'agents.open.list', 'agents.tidy.notes',
+      'agents.snapshot', 'agents.runtime.get', 'agents.brain.get', 'agents.notebooks.list', 'agents.notebook.get', 'agents.picture.get',
       'delegation.get', 'delegation.result', 'delegation.wait', 'workflows.list', 'workflows.get', 'workflows.templates.list',
       'teams.list', 'council.list', 'council.get', 'collaboration.get', 'collaboration.directory',
     ],
@@ -162,6 +160,8 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
  */
 export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
   { name: 'agents.trigger.', reason: 'only the owner configures a mochi\'s triggers and receives webhook credentials' },
+  { name: 'agents.open.list', reason: 'a mochi\'s open list is for the owner and their paired devices' },
+  { name: 'agents.tidy.notes', reason: 'the notes of a mochi\'s nightly tidies are for the owner and their paired devices' },
   { name: 'accounts.', reason: 'the agents\' sign-ins and their settings are the owner\'s' },
   { name: 'quotas.alert', reason: 'an account\'s alert thresholds are the owner\'s account settings' },
   { name: 'providers.probe', reason: 'it starts an agent with the owner\'s login' },

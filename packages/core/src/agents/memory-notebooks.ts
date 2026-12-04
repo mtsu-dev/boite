@@ -105,7 +105,7 @@ export function mergeBlocks(earlier: readonly NotebookBlock[], later: readonly N
     const checked = notebookName(block.name);
     const key = 'refused' in checked ? block.name : checked.name;
     const previous = merged.get(key);
-    merged.set(key, previous && !(key in shown) ? { name: previous.name, text: `${previous.text.trimEnd()}\n${block.text}` } : block);
+    merged.set(key, previous && !Object.hasOwn(shown, key) ? { name: previous.name, text: `${previous.text.trimEnd()}\n${block.text}` } : block);
   }
   return [...merged.values()];
 }
@@ -127,7 +127,8 @@ export function planNotebooks(notebooks: AgentNotebooks, brainPath: string, bloc
     const existing = notebooks.read(brainPath, name);
     const lines = block.text.replace(/\r\n/g, '\n').split('\n').map(line => line.trimEnd());
     let next: string;
-    if (name in shown) {
+    // Own keys only: a notebook named `constructor` was never shown.
+    if (Object.hasOwn(shown, name)) {
       if (notebookHash(existing ?? '') !== shown[name]) throw new Error(`${file} changed during the pass`);
       next = `${lines.join('\n').trim()}\n`;
       if (existing !== null && lostMost(existing.length, next.length)) throw new Error(`The rewrite of ${file} dropped most of it`);

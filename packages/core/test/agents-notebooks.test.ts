@@ -6,6 +6,7 @@ import { connect } from '../src/client.ts';
 import { botCommand } from '../src/agents/cli.ts';
 import { agentContext } from '../src/agents/context.ts';
 import { MEMORY_TARGET } from '../src/agents/pass-child.ts';
+import { mergeBlocks } from '../src/agents/memory-notebooks.ts';
 import { makeAgent, scripted, settled } from './agent-fixture.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -64,6 +65,8 @@ test('remember --domain starts a notebook and files under its section, memory --
   expect(await botCommand(client, threadId, ['memory', '--domain', 'Release-Train'])).toEqual({ notebook: join(brain.path, 'notebooks', 'release-train.md'), characters: file().length, text: file() });
   expect(await botCommand(client, threadId, ['memory'])).toEqual({ memory: `${brain.path}/MEMORY.md`, text: memory, notebooks: [`release-train, ${file().length} characters: freeze dates and owners`] });
   expect(await thrown(botCommand(client, threadId, ['memory', '--domain', 'garden']))).toThrow('no notebook garden in');
+  // A flag named after an Object property is no flag of these commands.
+  expect(await thrown(botCommand(client, threadId, ['memory', '--constructor', 'x']))).toThrow('mochi memory takes only --domain <name>');
   // MEMORY.md is not touched, and the next turn hears the list as a section of its block.
   expect(h.core.workforce.resident.brain(agent.id).memory).toBe(memory);
   const next = await ask(threadId, 'Next');
@@ -178,6 +181,13 @@ test('a memory pass past its target moves a domain into its notebook and leaves 
   expect(h.core.workforce.memory.lastPass(agent.id)).toMatchObject({ status: 'error', summary: expect.stringContaining('dropped most of it; nothing of the pass was written') });
   expect(readFileSync(notebook, 'utf8')).toBe(updated);
   expect(h.core.workforce.resident.brain(agent.id).memory).toBe(map);
+
+  // A notebook named after an Object property is one like the others: not shown, its lines add up.
+  answer = 'SUMMARY: Build tool noted\n<notebook name="constructor">\n# constructor: build tools\n- 2026-11-21 the build uses bun\n</notebook>';
+  await pass('Which tool runs the build?');
+  expect(h.core.workforce.memory.lastPass(agent.id)).toMatchObject({ status: 'done', summary: 'Build tool noted' });
+  expect(readFileSync(join(brain.path, 'notebooks', 'constructor.md'), 'utf8')).toBe('# constructor: build tools\n- 2026-11-21 the build uses bun\n');
+  expect(mergeBlocks([{ name: 'constructor', text: '- one' }], [{ name: 'constructor', text: '- two' }])).toEqual([{ name: 'constructor', text: '- one\n- two' }]);
 }, 30_000);
 
 test('recall finds a word in notebooks, older notes, earlier conversations and desk answers, never the current conversation or another mochi', async () => {

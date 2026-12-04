@@ -375,7 +375,7 @@ describe('usage', () => {
     expect(help.err).toContain('projects recoveries');
     expect(help.err).toContain('proof <message-id> <output-line> <unchecked> [capture]');
     expect(help.err).toContain('mochi new-session');
-    // The mochi card keys notify, watch and morningBrief take one more line.
+    // The mochi card keys notify, watch and morningBrief take one more line; mochi recall, the notebook flags, mochi open and mochi tidy a few.
     expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(19_633);
     expect(help.out).toBe('');
     // Help names bots and threads; the old spellings still run but are not shown.
