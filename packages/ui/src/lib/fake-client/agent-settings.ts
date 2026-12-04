@@ -8,7 +8,7 @@
  * `agentBotCreation` is `free`.
  */
 import {
-  AGENT_SETTING_KEYS, AGENT_STATUSES, RpcErrorCode, agentBotCreation, agentModelRoute, botCard, agentSettingProposal, agentSettingValue, providerEnabled, checkAgentCreate, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
+  AGENT_SETTING_KEYS, AGENT_STATUSES, RpcErrorCode, agentMorningRoutine, agentMorningTime, agentBotCreation, agentModelRoute, botCard, agentSettingProposal, agentSettingValue, providerEnabled, checkAgentCreate, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
   type AgentCreateContext, type AgentCreated, type AgentCreation, type AgentProfile, type AgentSelection, type AgentSettingAsk, type AgentSettingContext, type AgentSettingReading, type AgentSettingRequestParams,
   type DelegationConfig, type RpcParams, type RpcResult, type Thread, type Turn,
 } from '@boite/contracts';
@@ -91,7 +91,13 @@ function context(ctx: FakeContext, agent: AgentProfile, refs = false): AgentSett
       return levels.some(level => level.id === effort) ? { ok: true, value: effort } : { ok: false, message: 'the model does not offer this reasoning effort' };
     },
     picture: avatar => ctx.agents.hasPicture(avatar),
+    morning: morningOf(ctx, agent.id),
   };
+}
+
+/** The time of the agent's morning brief, null while it has none or it is off. */
+function morningOf(ctx: FakeContext, agentId: string): string | null {
+  return agentMorningTime(agentMorningRoutine(ctx.agents.routinesOf(agentId), agentId));
 }
 
 /** The agent setting cards open on a thread, one per agent and key. */
@@ -116,7 +122,7 @@ export function settleAgentSettings(ctx: FakeContext, agentId?: string): void {
     const ask = pending.request.agentSetting;
     if (ask === undefined || (agentId !== undefined && ask.agentId !== agentId) || !ctx.pendingQuestions.has(questionId)) continue;
     const profile = ctx.agents.profileOf(ask.agentId);
-    const answer = settledAgentSetting(ask, profile, profile && profile.status !== 'archived' ? ctx.agents.configOf(profile.id) : null);
+    const answer = settledAgentSetting(ask, profile, profile && profile.status !== 'archived' ? ctx.agents.configOf(profile.id) : null, profile ? morningOf(ctx, profile.id) : null);
     if (answer === null) continue;
     ctx.pendingQuestions.delete(questionId);
     pending.resolve(answer === 'close' ? null : answer);
@@ -157,6 +163,10 @@ function write(ctx: FakeContext, agent: AgentProfile, key: AgentSettingAsk['key'
     case 'addProjects': return ctx.agents.writeSetting(agent.id, { config: { ...config, addProjects: value as boolean } });
     case 'subagents': return ctx.agents.writeSetting(agent.id, { config: { ...config, subagents: { ...config.subagents, enabled: value as boolean } } });
     case 'dailyBudget': return ctx.agents.writeSetting(agent.id, { config: { ...config, dailyBudgetUsd: value as number | null } });
+    case 'notify': return ctx.agents.writeSetting(agent.id, { profile: { notify: value as AgentProfile['notify'] } });
+    case 'watch': return ctx.agents.writeSetting(agent.id, { profile: { watchMinutes: value as number | null } });
+    // The morning brief is a routine: the profile stays as it was.
+    case 'morningBrief': ctx.agents.morning(agent.id, value as string | null); return ctx.agents.profileOf(agent.id)!;
   }
 }
 
@@ -257,7 +267,7 @@ export function agentSettingMethods(ctx: FakeContext): Handlers {
         return accountId === undefined ? [] : modelsOf(ctx, provider.id, accountId).filter(entry => own || !entry.legacy).map(entry => ({ id: `${provider.id}/${entry.id}`, label: entry.name }));
       });
       const settings = AGENT_SETTING_KEYS.map((key): AgentSettingReading => {
-        const value = agentSettingValue(agent, checks.config, key);
+        const value = agentSettingValue(agent, checks.config, key, checks.morning);
         if (key === 'status') return { key, value, choices: AGENT_STATUSES.map(status => ({ id: status, label: status })) };
         if (key === 'projects') return { key, value, choices: [...checks.projects] };
         if (key === 'model') return { key, value, choices: models.filter(entry => checks.model(entry.id).ok) };

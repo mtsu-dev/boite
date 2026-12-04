@@ -1,9 +1,10 @@
-import { AGENT_ONCE_KEPT_MS, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, nextAgentOccurrence, spentAgentRoutine } from '@boite/contracts';
+import { AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_ONCE_KEPT_MS, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, agentMorningRoutine, nextAgentOccurrence, spentAgentRoutine, spottedText } from '@boite/contracts';
 import type { AgentRoutine, AgentSchedule, RpcParams, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
 import { checkPrompt, runCheck, type CheckResult } from './checks.ts';
-import { boolean, integer, object, text } from './validation.ts';
+import { finalText, midnight } from './runtime.ts';
+import { boolean, integer, object, oneOf, text } from './validation.ts';
 
 export function checkSchedule(value:AgentSchedule):AgentSchedule {
   object(value,'schedule');
@@ -63,6 +64,15 @@ function checkOf(value: unknown): string | null {
   return text(value, 'check', AGENT_ROUTINE_CHECK_MAX, true) || null;
 }
 
+/** The last finding a mochi sent (`AGENT_SPOTTED_MARK`): when its turn ended, and which. */
+const SPOTTED = 'agents:spotted:';
+interface Spotted { at: number; turnId: string }
+/** What a due routine adds to its prompt while the finding a mochi sent today waits for the user's answer. */
+export const SPOTTED_HELD = 'Boite: you sent a [spotted] finding today and the user has not answered it yet: send no other today. Keep what you find for later, or for your morning brief.';
+
+/** The timezone of this machine, which a morning brief Boite sets runs in. */
+const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
 /** The outcome a finished occurrence leaves on its routine. */
 function outcomeOf(turn: Turn): NonNullable<AgentRoutine['lastOutcome']> {
   if (turn.status === 'done') return turn.quiet ? 'quiet' : 'done';
@@ -117,14 +127,60 @@ export class AgentRoutines {
     }
     const nextAt=!enabled||spent?null:previous?.enabled&&!changed?previous.nextAt:schedule.kind==='once'?schedule.at:nextOccurrence(schedule,Date.now());
     const lastScheduledAt=schedule.kind==='once'&&changed?null:previous?.lastScheduledAt??null;
-    const value:Omit<AgentRoutine,'id'|'revision'|'createdAt'|'updatedAt'>={agentId:agent.id,name:text(v.name,'name',AGENT_ROUTINE_NAME_MAX),prompt:text(v.prompt,'prompt',AGENT_ROUTINE_PROMPT_MAX),schedule,enabled,nextAt,lastTurnId:previous?.lastTurnId??null,lastScheduledAt,lastOutcome:previous?.lastOutcome??null,check,checkSeen:check!==null&&check===kept?previous?.checkSeen??null:null,quietRun:check===kept?previous?.quietRun??0:0};
+    const builtin=this.#builtin(params,agent,previous);
+    const value:Omit<AgentRoutine,'id'|'revision'|'createdAt'|'updatedAt'>={agentId:agent.id,name:text(v.name,'name',AGENT_ROUTINE_NAME_MAX),prompt:text(v.prompt,'prompt',AGENT_ROUTINE_PROMPT_MAX),schedule,enabled,nextAt,lastTurnId:previous?.lastTurnId??null,lastScheduledAt,lastOutcome:previous?.lastOutcome??null,check,checkSeen:check!==null&&check===kept?previous?.checkSeen??null:null,quietRun:check===kept?previous?.quietRun??0:0,...(builtin?{builtin}:{})};
     const result=params.id?this.#r.update('routine',params.id,integer(params.expectedRevision,'expectedRevision',1,Number.MAX_SAFE_INTEGER),value):this.#r.create('routine',value);
     this.#core.workforce.changed();return result;
+  }
+
+  /**
+   * The mark of a routine Boite ships (`AgentRoutine.builtin`): a save keeps
+   * the one the routine has, whatever it sends. Only the owner gives one, on
+   * creation, and a mochi holds one morning brief at most.
+   */
+  #builtin(params:RpcParams<'agents.routine.save'>,agent:{id:string;name:string},previous:AgentRoutine|null):AgentRoutine['builtin'] {
+    if(previous){
+      // On or off is the user's: a mochi tunes its brief's prompt or time, and asks for the rest with a card.
+      if(params.threadId!==undefined&&previous.builtin==='morning'&&params.value.enabled!==previous.enabled)throw refused(`routine: the user turns the morning brief ${previous.enabled?'off':'on'}; ask with boite settings mochi request morningBrief ${previous.enabled?'off':'<HH:mm>'} --why <reason>`,{field:'enabled'});
+      return previous.builtin;
+    }
+    if(params.value.builtin===undefined)return undefined;
+    const kind=oneOf(params.value.builtin,'builtin',['morning'] as const);
+    if(params.threadId!==undefined)throw refused('builtin: only the owner adds the morning brief; ask for it with boite settings mochi request morningBrief <HH:mm> --why <reason>',{field:'builtin'});
+    if(agentMorningRoutine(this.#r.list('routine'),agent.id))throw refused(`builtin: ${agent.name} already has a morning brief; edit that routine`,{field:'builtin'});
+    return kind;
+  }
+
+  /**
+   * The mochi's morning brief at `time` in its timezone, enabled, made with
+   * Boite's name and prompt when it has none; null turns it off and keeps it.
+   * Saved as the owner would: a new mochi gets one, an applied card sets it.
+   */
+  morning(agentId:string,time:string|null):AgentRoutine|null {
+    const current=agentMorningRoutine(this.#r.list('routine'),agentId)??null;
+    if(time===null)return current?.enabled?this.save({id:current.id,expectedRevision:current.revision,value:{...current,enabled:false}}):current;
+    if(!current)return this.save({value:{agentId,name:AGENT_MORNING_NAME,prompt:AGENT_MORNING_PROMPT,schedule:{kind:'daily',time,timezone:localZone()},enabled:true,nextAt:null,lastTurnId:null,lastScheduledAt:null,builtin:'morning'}});
+    const schedule:AgentSchedule=current.schedule.kind==='daily'?{...current.schedule,time}:{kind:'daily',time,timezone:localZone()};
+    return this.save({id:current.id,expectedRevision:current.revision,value:{...current,schedule,enabled:true}});
+  }
+
+  /**
+   * Whether the mochi sent a finding today (`AGENT_SPOTTED_MARK`) that the
+   * user has not answered: no turn of theirs on its thread since. A turn
+   * without an operation, not automatic, is the user's.
+   */
+  spottedUnanswered(agentId:string,threadId:string,now=Date.now()):boolean {
+    const last=this.#core.journal.getSetting(`${SPOTTED}${agentId}`) as Spotted|undefined;
+    if(!last||last.at<midnight(now))return false;
+    return this.#core.journal.db.query(`SELECT 1 FROM turns WHERE thread_id = ? AND queued_at > ? AND json_extract(execution, '$.operation') IS NULL
+      AND COALESCE(json_extract(execution, '$.automatic'), 0) = 0 LIMIT 1`).get(threadId,last.at)===null;
   }
 
   remove(params:RpcParams<'agents.routine.remove'>):{removed:true} {
     const routine=this.#r.get('routine',text(params.routineId,'routineId',160));
     if(params.threadId!==undefined&&this.#core.workforce.agentOfThread(params.threadId)?.id!==routine.agentId)throw refused('routine: an agent removes only its own routines',{field:'routineId'});
+    // The user turned the morning brief on: only they take it away, a mochi asks with a card.
+    if(params.threadId!==undefined&&routine.builtin==='morning')throw refused('routine: the morning brief is the user\'s; ask to turn it off with boite settings mochi request morningBrief off --why <reason>',{field:'routineId'});
     this.#r.remove('routine',routine.id);
     this.#found.delete(routine.id);
     this.#core.workforce.changed();
@@ -210,9 +266,14 @@ export class AgentRoutines {
     if(removed)this.#core.workforce.changed();
   }
 
-  /** The routine whose last occurrence this turn was, with its outcome. */
+  /** The routine whose last occurrence this turn was, with its outcome; and the finding a wake sent. */
   finished(turn:Turn):void {
-    if(turn.execution?.operation!=='routine')return;
+    const operation=turn.execution?.operation;
+    if(turn.status==='done'&&!turn.quiet&&(operation==='routine'||operation==='event')&&spottedText(finalText(this.#core,turn))){
+      const agent=this.#core.workforce.agentOfThread(turn.threadId);
+      if(agent)this.#core.journal.setSetting(`${SPOTTED}${agent.id}`,{at:turn.finishedAt??Date.now(),turnId:turn.id} satisfies Spotted);
+    }
+    if(operation!=='routine')return;
     const routine=this.#r.list('routine').find(r=>r.lastTurnId===turn.id);
     if(!routine)return;
     const outcome=outcomeOf(turn);
@@ -261,6 +322,8 @@ export class AgentRoutines {
         const mode=this.#core.journal.getThread(this.#core.workforce.open(agent.id).threadId)?.permissionMode;
         prompt=`${prompt}\n\n${quietRunHint(routine,mode==='bypassPermissions'||mode==='yolo')}`;
       }
+      // One finding a day waits for the user's answer; the morning brief is no finding.
+      if(routine.builtin!=='morning'&&this.spottedUnanswered(agent.id,this.#core.workforce.open(agent.id).threadId,now))prompt=`${prompt}\n\n${SPOTTED_HELD}`;
       const attempt=this.#core.agentRuntime.attempt(agent,{kind:'routine',label:`Routine · ${routine.name}`,prompt,requestId:`due-${routine.id}-${routine.nextAt}`});
       if(attempt.held==='busy'){held=true;continue;}
       this.#found.delete(routine.id);
