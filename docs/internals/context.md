@@ -424,9 +424,12 @@ machines send freely. The core refuses to steer into a compaction
 when the compaction ends, on the real core and the fake alike. The queue
 waits while that turn is queued or running and holds the prompt with
 `COMPACTION_FAILED` when it ended in error: the message was meant for the
-summary, so the owner chooses, from the held queue, to send it as is. A
-stopped compaction (Stop, or Send now on the queue) does not hold it: the
-queue then behaves as after any stopped turn. A refused compaction leaves the text in the box. Text changed while the compaction
+summary, so the owner chooses, from the held queue, to send it as is: its
+retry button, never a new send, which leaves it held (the queue shows the
+reason as `coldFailed`). A batch never joins prompts whose `afterCompaction`
+differs, and the device's journal keeps the field, so a reload cannot send it
+past the check. Send now on it skips the wait: the queue stops the compaction
+and sends it as is, as a stopped compaction (Stop) does not hold it either. A refused compaction leaves the text in the box. Text changed while the compaction
 starts stays in the box unsent: the compaction runs, the new words wait for
 their own Enter.
 

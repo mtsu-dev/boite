@@ -5,7 +5,8 @@ import App from '../App.svelte';
 import { store } from '../lib/store.svelte';
 import { closeTour } from '../lib/onboarding.svelte';
 import { chatPrefs, readChatPrefs, setChatPref } from '../lib/chat-prefs.svelte';
-import { strings } from '../lib/strings';
+import { fill, strings } from '../lib/strings';
+import { COMPACTION_FAILED } from '@boite/contracts';
 import { confirm } from '../lib/confirm.svelte';
 import { workspace } from '../lib/workspace.svelte';
 
@@ -364,4 +365,30 @@ test('leaving for another machine while the core answers or the question is open
   expect(home.openThread!.messages.length).toBe(before);
   expect(builder.openThread!.messages.some(message => message.parts.some(part => part.type === 'text' && part.text === 'Only for this machine'))).toBe(false);
   expect(home.composerStates['t-trace']!.text).toBe('Only for this machine');
+});
+
+test('a message held behind a failed compaction says why, and a new send leaves it held', async ({ app: _app }) => {
+  const state = store.composerStates['t-trace'] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
+  state.queued = [{ id: 'held-after-compact', text: 'Meant for the summary', attachments: [], afterCompaction: 'turn-compact',
+    request: { id: 'held-after-compact', choice: null, queuedAt: Date.now(), failed: COMPACTION_FAILED } }];
+  state.paused = true;
+  await waitFor(() => document.querySelector('[data-testid=composer-outbox-failed]') !== null);
+  expect(query('[data-testid=composer-outbox-failed]').textContent).toBe(fill(strings.composer.outboxFailed, { reason: strings.composer.coldFailed }));
+  await write('Something else');
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(userTexts()).not.toContain('Meant for the summary');
+  expect(store.composerStates['t-trace']!.queued[0]!.request?.failed).toBe(COMPACTION_FAILED);
+});
+
+test('Send now on the message waiting for the compaction stops the compaction and sends it as is', async ({ app: _app }) => {
+  coldThread();
+  await write('Do not wait for the summary');
+  await waitFor(() => dialog() !== null);
+  query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+  await waitFor(() => input().value === '' && store.composerStates['t-trace']!.queued.length === 1);
+  const compaction = store.openThread!.turns.findLast(turn => turn.execution?.operation === 'compact')!;
+  // A fresh press of Enter in the empty box, not a repeat: Send now.
+  input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await waitFor(() => userTexts().includes('Do not wait for the summary') && !store.busy);
+  expect(store.openThread!.turns.find(turn => turn.id === compaction.id)?.status).toBe('stopped');
 });

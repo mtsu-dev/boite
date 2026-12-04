@@ -133,7 +133,7 @@ export class FakeComposerState {
     if (!thread || thread.archived || ['queued', 'waiting'].includes(thread.status)) return;
     // As the core's pump: a prompt sent after a compaction waits for it, and is held when it failed.
     const compaction = head.afterCompaction && !head.request ? thread.turns.find(turn => turn.id === head.afterCompaction) : undefined;
-    if (compaction?.status === 'queued' || compaction?.status === 'running') return;
+    if ((compaction?.status === 'queued' || compaction?.status === 'running') && this.forced.get(row.id) !== head.id) return;
     if (compaction?.status === 'error') {
       const held = copy(value);
       held.input.paused = true;

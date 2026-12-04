@@ -36,6 +36,7 @@ export const fr: Translation = {
     coldCompact: 'Compacter, puis envoyer',
     coldSend: 'Envoyer tel quel',
     coldRemember: 'Retenir mon choix sur cet appareil',
+    coldFailed: 'la compaction avant lui a échoué. Envoyez-le tel quel, ou compactez à nouveau',
     options: 'Ajouter au message',
     mentionFile: 'Mentionner un fichier',
     commands: 'Commandes',

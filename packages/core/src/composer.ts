@@ -285,7 +285,8 @@ export class Composer {
       // A prompt sent after a compaction (the cold resume question) waits for it and is held when it failed: it was meant for the summary.
       if (section === 'inputs' && item.afterCompaction && !item.request) {
         const compaction = this.#core.journal.getTurn(item.afterCompaction);
-        if (compaction?.status === 'queued' || compaction?.status === 'running') return;
+        // Send now stops the compaction below and sends it as is.
+        if ((compaction?.status === 'queued' || compaction?.status === 'running') && this.#forced.get(recordId) !== item.id) return;
         if (compaction?.status === 'error') { this.#hold(section, recordId, item.id, COMPACTION_FAILED); return; }
       }
       // An app that sent this prompt itself and died before the answer queues it

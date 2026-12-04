@@ -1,7 +1,7 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { tick, untrack, type Snippet } from 'svelte';
-  import { supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
+  import { COMPACTION_FAILED, supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
   import { restorePreviewMentions } from '../lib/preview-mentions';
   import { runCommand } from '../lib/commands.svelte';
   import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, listKey, mentionQueryOf, slashQueryOf, type ChipCommand } from '../lib/composer-menus';
@@ -448,7 +448,8 @@
       const kept = queuedChoice(inputStore, inputStore.openThread?.id === inputKey ? inputStore.openThread : null, $state.snapshot(sendChoice));
       if (!inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, afterBoundary: store.inputBoundaries[key]?.boundary, choice: kept, ...(references.length ? { previewReferences: references } : {}) },
         offline ? { choice: { ...kept } } : undefined)) return;
-      if (state.queued[0]?.request?.failed !== undefined) inputStore.retryQueued(inputKey, 0);
+      // A prompt held behind a failed compaction goes only from its own retry button.
+      if (state.queued[0]?.request?.failed !== undefined && state.queued[0].request.failed !== COMPACTION_FAILED) inputStore.retryQueued(inputKey, 0);
       if (!offline && inputStore === store && inputKey === key && permission) void redirect(inputStore, inputKey);
       state.editing = null;
       emptyBox(state);

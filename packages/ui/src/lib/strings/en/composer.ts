@@ -43,6 +43,7 @@ export const strings = {
     coldCompact: 'Compact, then send',
     coldSend: 'Send as is',
     coldRemember: 'Remember my choice on this device',
+    coldFailed: 'the compaction before it failed. Send it as is, or compact again',
     options: 'Add to the message',
     mentionFile: 'Mention a file',
     commands: 'Commands',
