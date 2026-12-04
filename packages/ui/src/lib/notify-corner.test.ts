@@ -242,3 +242,38 @@ test('a toast held while a thread loads un-holds once loading ends even when aut
     vi.useRealTimers();
   }
 });
+
+test('notify-corner pauses its 300 ms poll while hidden and re-places immediately when shown again', () => {
+  vi.useFakeTimers();
+  let hidden = false;
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  const setIntervalSpy = vi.spyOn(window, 'setInterval');
+  const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
+  try {
+    window.innerWidth = 1440;
+    window.innerHeight = 768;
+    const bar = box('titlebar', { top: 0, bottom: 48, left: 0, right: 1440, height: 48, width: 1440 });
+    const toast = document.createElement('div');
+    Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+    document.body.append(toast);
+    const slot = toastSlot(toast);
+    try {
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+      expect(toast.style.getPropertyValue('--toast-top')).toBe('60px');
+      hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+      // Title bar moved while hidden: no poll runs until visible, then it re-places immediately.
+      bar.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, bottom: 64, left: 0, right: 1440, width: 1440, height: 64 } as DOMRect);
+      vi.advanceTimersByTime(1_500);
+      expect(toast.style.getPropertyValue('--toast-top')).toBe('60px');
+      hidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(toast.style.getPropertyValue('--toast-top')).toBe('76px');
+      expect(setIntervalSpy).toHaveBeenCalledTimes(2);
+    } finally { slot.destroy(); }
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
