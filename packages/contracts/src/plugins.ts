@@ -116,6 +116,8 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   'agents.read': {
     methods: [
       'agents.snapshot', 'agents.runtime.get', 'agents.brain.get', 'agents.picture.get',
+      // The rest of a mochi's memory, read as MEMORY.md is: notebooks, open list and the notes of its nightly tidies.
+      'agents.notebooks.list', 'agents.notebook.get', 'agents.open.list', 'agents.tidy.notes',
       'delegation.get', 'delegation.result', 'delegation.wait', 'workflows.list', 'workflows.get', 'workflows.templates.list',
       'teams.list', 'council.list', 'council.get', 'collaboration.get', 'collaboration.directory',
     ],
