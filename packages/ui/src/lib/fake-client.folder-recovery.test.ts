@@ -68,10 +68,9 @@ test('folder: its own project puts it in the project folder without a branch, an
 
   const other = await fake();
   const moved = await other.call('threads.recoverFolder', { threadId: GONE, action: 'folder', projectId: 'p-notes' });
-  expect(moved).toMatchObject({ projectId: 'p-notes', folderGone: null });
-  // As `threads.move`: a thread on a branch gets a worktree of the target project.
-  expect(moved.cwd.startsWith('C:\\src\\notes')).toBe(true);
-  expect(moved.branch).not.toBeNull();
+  // The folder chosen, even for a thread that had a branch: not a new worktree of that project.
+  const notes = (await other.call('projects.list', {})).find((project) => project.id === 'p-notes')!;
+  expect(moved).toMatchObject({ projectId: 'p-notes', cwd: notes.path, branch: null, folderGone: null });
 });
 
 test('worktree: a new worktree of its project, the branch kept when it is still there', async () => {

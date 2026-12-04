@@ -262,7 +262,11 @@ without a retry. Both record the folder in the journal setting
 failure's date, the failed turn, the branch and whether a worktree can be made.
 Every row carries it as `ThreadSummary.folderGone` while the thread still names
 that folder and is not archived, and `thread.updated` goes out when it appears
-or clears. A send that finds the folder again clears it.
+or clears. A send or any turn that finds the folder again clears it, with the
+cleanup's `worktree-removed` notice for that folder; the row then carries
+`worktreeRemoved: null`, not an absent field, so a client patching its row
+drops the notice. A delegated worker's own checkout its cleanup removed is
+never recorded: the runner makes it again before the turn.
 
 `threads.recoverFolder` (`threads/folder-recovery.ts`) offers three actions,
 each refused by field before anything is made on disk:
@@ -271,7 +275,8 @@ each refused by field before anything is made on disk:
   the record names is still the thread's resumable turn, it resumes it.
 - `folder` with `projectId`: that project's folder exists. Its own project puts
   the thread back in the project folder (a new draft folder in the drafts);
-  another project is an ordinary move.
+  another project is a move into that project's folder, without the new
+  worktree an ordinary move gives a thread that had a branch.
 - `worktree` needs the project folder in a git repository. The thread's branch
   is checked out again from here, then from the remote (`Worktrees.fromRemote`
   fetches it and sets its upstream), else a new worktree starts from the
@@ -280,7 +285,11 @@ each refused by field before anything is made on disk:
 The folder and worktree actions go through `ThreadMove.relocate`, which writes
 the move note and resets the session as a move does, and clear the
 `folder-gone` and `worktree-removed` records. A sub-thread, an archived or busy
-thread and a mochi's own thread are refused. Mochis reach the same actions with
+thread, a thread with a busy sub-thread and a mochi's own thread are refused.
+Each action checks the row again after its git and disk waits: a thread
+archived, removed or moved meanwhile (another recovery included) is refused,
+and a worktree made for it is removed, its branch with it only when the
+recovery created that branch. Mochis reach the same actions with
 `resident.act` and `action: 'recover'`, and the CLI with `boite thread recover`.
 
 ### Settled worktree cleanup

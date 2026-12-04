@@ -355,3 +355,57 @@ test('a subagent whose own checkout its cleanup removed is not marked as waiting
   expect(row(child.id).folderGone).toBeNull();
   expect(updates.some(update => update.folderGone)).toBe(false);
 });
+
+test('of two recoveries into other folders at once, the one that lands first wins and the other is refused', async () => {
+  const gone = await folderProject('gone');
+  const first = await folderProject('first');
+  const second = await folderProject('second');
+  const lost = await thread(gone.id);
+  await removeDir(gone.path);
+  const moves = harness.core.threads.moves as unknown as { requireFolder: (threadId: string, target: { id: string }) => Promise<void> };
+  const requireFolder = moves.requireFolder.bind(moves);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  moves.requireFolder = async (threadId, target) => {
+    await requireFolder(threadId, target);
+    if (target.id !== first.id) return;
+    entered.resolve();
+    await release.promise;
+  };
+
+  const late = rejection(client.call('threads.recoverFolder', { threadId: lost.id, action: 'folder', projectId: first.id }));
+  await entered.promise;
+  expect((await client.call('threads.recoverFolder', { threadId: lost.id, action: 'folder', projectId: second.id })).cwd).toBe(second.path);
+  release.resolve();
+  await late;
+  expect(row(lost.id)).toMatchObject({ projectId: second.id, cwd: second.path });
+});
+
+test('a recovery into its own folder is refused while a sub-thread still runs a turn there', async () => {
+  const ready = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const reset = setDriver('echo', {
+    ...echoDriver,
+    startTurn() {
+      ready.resolve();
+      return { done: release.promise.then(() => ({ status: 'done' as const, sessionId: null, usage: null })), stop: () => release.resolve() };
+    },
+  });
+  try {
+    const project = await folderProject('repo', true);
+    const root = await thread(project.id, { branch: 'boite/lost-root' });
+    const child = harness.core.threads.create({ title: 'child', projectId: project.id as never, providerId: 'echo', accountId: root.accountId, cwd: root.cwd }, { id: 'thr_childofroot' as never, branch: root.branch, parentThreadId: root.id as never });
+    const turn = await client.call('turns.start', { threadId: child.id, prompt: 'still running' });
+    await ready.promise;
+    git(project.path, 'worktree', 'remove', '--force', root.cwd);
+    git(project.path, 'branch', '-D', root.branch!);
+
+    const refusal = await rejection(client.call('threads.recoverFolder', { threadId: root.id, action: 'folder', projectId: project.id }));
+    expect(refusal.reason).toMatchObject({ rpc: { data: { busyThreadId: child.id, reason: 'turn-in-flight' } } });
+    expect(row(child.id).cwd).toBe(root.cwd);
+    expect(harness.core.journal.getTurn(turn.id)?.status).toBe('running');
+    release.resolve();
+    await settled(turn.id);
+    expect(harness.core.journal.getTurn(turn.id)?.status).toBe('done');
+  } finally { release.resolve(); reset(); }
+});

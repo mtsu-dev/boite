@@ -137,9 +137,12 @@ export class ThreadMove {
     // gives it the project folder instead.
     const placed: PlacedWorktree | null = !inFolder && this.#wantsWorktree(thread, target) ? await this.#core.worktrees.add(threadId, target) : null;
     try {
-      // Git took time: a turn may have started or the project changed meanwhile.
+      // Git took time: a turn may have started, the project changed or another move landed meanwhile.
       const now = this.threads.require(threadId);
       const again = this.check(now, projectId, stopBackground, phase);
+      if (now.projectId !== thread.projectId || now.cwd !== thread.cwd) {
+        throw refused(`thread ${threadId} moved to ${now.cwd} meanwhile`, { threadId, cwd: now.cwd, field: 'threadId', expected: `a thread still in ${thread.cwd}` });
+      }
       const cwd = placed?.path
         ?? (again.kind === 'drafts' ? makeDraftFolder(again.path, draftFolderName(now.title, new Date())) : again.path);
       return this.#write(now, again, cwd, placed?.branch ?? null, stopBackground === true, by, placed?.namingPending ?? false);
@@ -207,7 +210,9 @@ export class ThreadMove {
    * folder stops. The caller checked the thread may move and made `cwd`.
    */
   relocate(threadId: ThreadId, target: Project, cwd: string, branch: string | null, branchNamingPending: boolean): ThreadSummary {
-    return this.#write(this.threads.require(threadId), target, cwd, branch, true, 'user', branchNamingPending);
+    const thread = this.threads.require(threadId);
+    this.#requireIdle(thread, 'now');
+    return this.#write(thread, target, cwd, branch, true, 'user', branchNamingPending);
   }
 
   /** A waiting move goes with an archived or removed thread. */
@@ -252,6 +257,19 @@ export class ThreadMove {
     if (target.id === thread.projectId) {
       throw refused(`thread ${threadId} is already in project ${target.name}`, { threadId, projectId, field: 'projectId', expected: 'another project than the thread\'s own' });
     }
+    this.#requireIdle(thread, phase);
+    const working = [thread, ...this.#children(thread)].some((one) => (this.threads.agentState.background.get(one.id)?.length ?? 0) > 0);
+    if (working && stopBackground === undefined) {
+      throw refused(`the agent still runs work in the background in ${thread.cwd}; say whether to stop it`, {
+        threadId, field: 'stopBackground', expected: `true to stop it, or false to leave it running in ${thread.cwd}`,
+      });
+    }
+    return target;
+  }
+
+  /** No turn of the thread or its sub-threads runs or waits; `phase` says how the thread's own counts. */
+  #requireIdle(thread: ThreadSummary, phase: Phase): void {
+    const threadId = thread.id;
     const busyNow = (one: ThreadSummary): boolean => {
       if (one.id === threadId && phase === 'request') return false;
       if (one.id === threadId && phase === 'apply') return this.threads.runner.handles.has(one.id) || one.status === 'running' || one.status === 'waiting';
@@ -265,13 +283,6 @@ export class ThreadMove {
         threadId, busyThreadId: busy.id, reason: 'turn-in-flight', status: busy.status, expected: 'an idle thread',
       });
     }
-    const working = [thread, ...this.#children(thread)].some((one) => (this.threads.agentState.background.get(one.id)?.length ?? 0) > 0);
-    if (working && stopBackground === undefined) {
-      throw refused(`the agent still runs work in the background in ${thread.cwd}; say whether to stop it`, {
-        threadId, field: 'stopBackground', expected: `true to stop it, or false to leave it running in ${thread.cwd}`,
-      });
-    }
-    return target;
   }
 
   #children(thread: ThreadSummary): ThreadSummary[] {

@@ -77,7 +77,8 @@ async function intoFolder(core: Core, thread: ThreadSummary, projectId: ProjectI
   await requireProjectFolder(thread, target);
   if (target.id !== thread.projectId) {
     const failed = folderGoneOf(core.journal, thread)?.turnId ?? null;
-    // Rechecks the thread after its own waits, as any move does.
+    // The project's folder was read meanwhile; the move rechecks after its own waits.
+    stillWaiting(core, thread);
     const moved = await core.threads.moves.move(thread.id, target.id, true, 'now', 'user', true);
     recovered(core, thread, failed);
     return withLoad(core, core.threads.require(moved.id));
