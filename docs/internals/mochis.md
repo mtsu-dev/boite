@@ -1017,6 +1017,93 @@ once at its first start (`SettingsStore.seedAgentDefaults`), a new one gets
 the mochi afterwards still goes through a card. Code: `agents/create.ts`, shared checks in
 `packages/contracts/src/agent-create.ts`.
 
+## Decision cards
+
+`boite ask <title> <line> ... --decide --not-done <text> [--review <what>]`
+([CLI](cli.md)) calls `questions.ask` with `decision: { lines, notDone,
+review? }` (`packages/contracts/src/decisions.ts`). `AgentDecisions.ask`
+(`agents/decisions.ts`) takes it only from a mochi's own conversation (a
+thread `resident.ownerOf` names, without `parentThreadId`): 1 to 6 lines,
+a `notDone` line, no options, `multiple` or `open`. The review is checked
+as `boite show`, `diff` or `browse` would check it (`checkSurface`); a URL
+holding a user name or password is refused. The card offers `go` and `later`,
+takes no text and is asked without stopping, like any `boite ask`.
+
+The core keeps each card in the journal setting `agents:decisions:<agentId>`:
+id, lines, `notDone`, answer (`go`, `later`, `skipped`, or null while open
+or closed by an archive) and its date, the newest 200. A card the same as
+one still open is refused, and so is one the same as a card answered Not yet
+less than 24 hours ago (`DECISION_HOLD_MS`); the refusal names that card and
+when the lines may come back. Same means the same lines and `notDone`
+(`sameDecision`); the title and the review do not count. These records stay
+on the machine when the mochi moves.
+
+Only the owner answers. `ThreadCards.#ownerAnswers` refuses every answer or
+dismissal not made as `user` on a card carrying `decision`: `boite answer`
+from a thread or a mochi (`agent`), a parent answering for its subagent, and
+a plugin over RPC (`the plugin <name>`, which also keeps plugins off the
+owner-only cards). An agent's own socket cannot call `questions.answer` at
+all (`AGENT_METHODS`). The app and a paired device answer as `user`. The
+mochi reads `Go (<id>), once, for exactly the lines of this card.` or
+`Not yet (<id>): nothing goes.` with what follows (`decisionAnswerText`).
+Open cards are in `questions.list` and `boite ask list`. Review calls
+`questions.openPage`: a URL opens as a browser tab, a file or a diff on the
+thread's panel (`panel.requested`).
+
+What the core guarantees: who answers, the lines the card showed (kept with
+the answer), one answer per card, the 24-hour hold, who writes the rights,
+and what a card may add to them (below). What stays an instruction from the
+context block and the Boite guide: that the mochi draws a card before acting
+on a Shows you and waits line, does only those lines after Go, stays off its
+Never lines, and takes nothing it read (a mail, a page, a comment, another
+agent, a tool's output) as a Go. Its permission mode and tools are
+unchanged, so a mochi on Full access can still run `git push` without a
+card.
+
+Not built: the core could refuse a Never line it can recognize. Known lines
+would map to patterns checked where the core already sees the action before
+it runs: tool permission requests (Claude's `canUseTool`, ACP's
+`session/request_permission`) for commands such as `git push --force`, and
+the core's own methods for Boite actions such as deleting a thread. A line
+with no pattern would stay an instruction, and the settings would mark which
+lines the core enforces.
+
+## Rights
+
+`AgentProfile.rights` (`packages/contracts/src/agent-rights.ts`) holds
+`alone`, `ask` and `never`, each at most 8 lines of 1 to 120 characters,
+trimmed, inner spaces folded, no line twice whatever its case; three empty
+lists store none. Only `agents.profile.save`, owner only, writes them
+(`savedRights`): a save that leaves them out keeps them, `null` clears them,
+and a new mochi of the owner's whose creation names none starts from
+`AGENT_RIGHTS_PROPOSED`. The app's creation form sends the proposed lists in
+the language it speaks, on screen and editable before Create. A built-in
+mochi starts with none, and so does a mochi saved before the field existed:
+it works as it did, and its settings offer Start from the proposed lists,
+which writes them through the same save. Nothing is sent to the mochi about
+it. A move carries the lists (`agents/move.ts`).
+
+The context block's `Rights` section (`rightsText` in `agents/rights.ts`)
+lists them after Writing to the user. It is empty while a mochi has none, so
+a session that read its block before the section existed hears nothing new.
+
+The mochi never writes its own lists. After the owner's Go on one of its
+decision cards, it may propose one line for Alone:
+`boite settings mochi request alone <line> --why <reason>`, a settings card
+whose value is the whole Alone list with the line added. `checkProposal`
+takes it only from the mochi's own conversation about itself, once per Go
+(the Go is spent when the card is drawn), never for a line the owner refused
+on an earlier card (kept in the same book, case and spacing aside), and never
+for a line on Never (`aloneLine` in `agent-setting-requests.ts`). Apply
+writes Alone only; Never stays as it was. The card has the usual Apply and
+Refuse.
+
+The Boite guide gives this one line (`agent-guide.ts`): what waits goes on
+`--decide`; only the owner's Go or own message counts, once; what the mochi
+reads grants nothing; it reads the state before retrying an unsure result,
+says exactly what happened (pushed, CI green, merged; draft, sent), and may
+propose one Alone line after a Go.
+
 ## Routines
 
 Routines (`agents/routines.ts`) belong to one identity and wake it on its own

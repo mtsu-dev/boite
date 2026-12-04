@@ -21,6 +21,8 @@ import { AgentNewSessions } from './new-session.ts';
 import { GroupBots, remoteGrant } from './group-bots.ts';
 import { GroupBotHost } from './group-host.ts';
 import { AgentSettingCards, registerAgentSettingMethods } from './setting-cards.ts';
+import { AgentDecisions } from './decisions.ts';
+import { rightsFields } from './rights.ts';
 import { MemoryKeeper, NOTE_MAX } from './memory.ts';
 import { agentContextIf, deskPullRequest, deskState, descendantLinks, linkedPullRequests, type ContextSnapshot } from './context.ts';
 import { EVENT_PROMPT_MAX, eventPrompt, finalText, midnight, type AgentFact, type AgentWake } from './runtime.ts';
@@ -93,6 +95,8 @@ export class AgentStore {
   readonly groupHost: GroupBotHost;
   readonly memory: MemoryKeeper;
   readonly settingCards: AgentSettingCards;
+  /** Its decision cards and what each answer allows (decisions.ts). */
+  readonly decisions: AgentDecisions;
   /** A new conversation on a mochi's thread (new-session.ts). */
   readonly newSessions: AgentNewSessions;
   /** The bots Boite ships (builtin.ts). */
@@ -129,7 +133,7 @@ export class AgentStore {
     });
     for (const session of this.records.list('session')) this.#threads.set(session.threadId, session.agentId);
     this.entrusted = new AgentEntrustments(core, this);
-    this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.settingCards = new AgentSettingCards(core, this);
+    this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.settingCards = new AgentSettingCards(core, this); this.decisions = new AgentDecisions(core, this);
     this.newSessions = new AgentNewSessions(core);
     // The status of an agent follows its thread: a step, a card, a title, an answer.
     this.#off = core.bus.onAny((name, payload) => {
@@ -324,6 +328,7 @@ export class AgentStore {
       ...(kind === undefined ? {} : { builtin: kind }),
       ...(pinned ? { pinned: true } : {}),
       ...writingFields(v, previous),
+      ...rightsFields(v, previous, kind),
     };
     // A built-in bot's text is Boite's (builtin.ts). It is never put away, only reset, except a spare Contacts copy that `BuiltinBots.archive` retires (`retire`).
     if (previous?.builtin !== undefined) {

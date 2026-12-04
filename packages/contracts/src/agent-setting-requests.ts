@@ -1,6 +1,7 @@
 import type { AgentProfile, AgentRuntimeConfig, AgentSelection } from './agents.ts';
 import type { QuestionAnswer, QuestionOption, RequestId, ThreadId } from './index.ts';
 import { SETTING_REASON_MAX, sameSetting } from './setting-requests.ts';
+import { AGENT_RIGHT_MAX, AGENT_RIGHTS_LINES_MAX, rightLine, sameRight } from './agent-rights.ts';
 
 /*
  * A thread, or a persistent agent about itself or another bot, asking the user
@@ -17,8 +18,10 @@ import { SETTING_REASON_MAX, sameSetting } from './setting-requests.ts';
  * The settings a card may propose, each drawn where the agent's settings show it.
  * `notify`, `watch` and `morningBrief` are When it writes to you: `watch` is
  * `watchMinutes` or null, `morningBrief` the time of its morning brief or null for off.
+ * `alone` is its Alone list (`AgentProfile.rights`): a card adds one line to it, asked by the mochi
+ * itself after a Go on a decision card (agents/decisions.ts).
  */
-export const AGENT_SETTING_KEYS = ['name', 'domain', 'instructions', 'avatar', 'status', 'projects', 'model', 'effort', 'autoMemory', 'eventWakes', 'addProjects', 'subagents', 'dailyBudget', 'notify', 'watch', 'morningBrief'] as const;
+export const AGENT_SETTING_KEYS = ['name', 'domain', 'instructions', 'avatar', 'status', 'projects', 'model', 'effort', 'autoMemory', 'eventWakes', 'addProjects', 'subagents', 'dailyBudget', 'notify', 'watch', 'morningBrief', 'alone'] as const;
 export type AgentSettingKey = (typeof AGENT_SETTING_KEYS)[number];
 
 export function isAgentSettingKey(key: unknown): key is AgentSettingKey {
@@ -175,6 +178,7 @@ export function agentSettingValue(profile: AgentProfile, config: AgentRuntimeCon
     case 'notify': return profile.notify ?? AGENT_NOTIFY[0];
     case 'watch': return profile.watchMinutes ?? null;
     case 'morningBrief': return morning;
+    case 'alone': return [...(profile.rights?.alone ?? [])];
   }
 }
 
@@ -274,7 +278,19 @@ export function normalizeAgentSetting(key: AgentSettingKey, raw: unknown, ctx: A
       const time = typeof raw === 'string' ? raw.trim().replace(/^(\d):/, '0$1:') : '';
       return /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? { ok: true, value: time } : { ok: false, message: 'morningBrief: expected the local time it runs at, as HH:mm (09:00), or off' };
     }
+    case 'alone': return aloneLine(raw, ctx);
   }
+}
+
+/** The Alone list with one more line; never a line its Never list holds, which no card changes. */
+function aloneLine(raw: unknown, ctx: AgentSettingContext): Checked<string[]> {
+  const alone = ctx.profile.rights?.alone ?? [];
+  const line = typeof raw === 'string' ? rightLine(raw) : '';
+  if (line.length === 0 || line.length > AGENT_RIGHT_MAX) return { ok: false, message: `alone: expected the one line to add, 1 to ${AGENT_RIGHT_MAX} characters naming its scope (push to my fork's feat/* branches)` };
+  if ((ctx.profile.rights?.never ?? []).some(never => sameRight(never, line))) return { ok: false, message: `alone: ${JSON.stringify(line)} is on the Never list, which no card changes` };
+  if (alone.some(kept => sameRight(kept, line))) return { ok: false, message: `alone: ${JSON.stringify(line)} is on it already` };
+  if (alone.length >= AGENT_RIGHTS_LINES_MAX) return { ok: false, message: `alone: the list holds ${AGENT_RIGHTS_LINES_MAX} lines already` };
+  return { ok: true, value: [...alone, line] };
 }
 
 /**

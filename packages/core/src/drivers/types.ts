@@ -18,6 +18,7 @@ import type {
   QuestionOption,
   SettingCardAsk,
   AgentSettingAsk,
+  DecisionAsk,
   TeamAsk,
   RequestId,
   ThreadId,
@@ -90,6 +91,8 @@ export interface QuestionAsk {
   team?: TeamAsk;
   /** A page the card opens (`boite ask --open`). */
   open?: { url: string };
+  /** A mochi's decision card (`boite ask --decide`), always asynchronous. */
+  decision?: DecisionAsk;
 }
 
 /**

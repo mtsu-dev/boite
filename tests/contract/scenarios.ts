@@ -18,6 +18,7 @@ import { STATE_SCENARIOS } from './state.ts';
 import { PRESENCE_SCENARIOS } from './presence.ts';
 import { MESSAGE_SEARCH_SCENARIOS } from './message-search.ts';
 import { TRANSCRIPT_SCENARIOS } from './transcripts.ts';
+import { DECISION_SCENARIOS } from './decisions.ts';
 import {
   GROUP_INVITE_PREFIX,
   PROJECT_NAME_MAX,
@@ -282,6 +283,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...PRESENCE_SCENARIOS,
   ...MESSAGE_SEARCH_SCENARIOS,
   ...TRANSCRIPT_SCENARIOS,
+  ...DECISION_SCENARIOS,
   'worktree recovery paths are visible to the owner only': async env => {
     same(await env.call('worktrees.recoveries', {}), [], 'the empty recovery inventory');
     const { id } = await thread(env, await echo(env), 'Worktree recovery access');

@@ -44,6 +44,7 @@ export const strings = {
       notify: 'Notify me',
       watch: 'Watch pace',
       morningBrief: 'Morning brief',
+      alone: 'Does alone',
     },
   }
 } as const;

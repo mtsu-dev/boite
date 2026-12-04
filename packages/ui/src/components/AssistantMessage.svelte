@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Activity, Bot, FishingHook, MessageCircleQuestionMark, Settings2, Users } from '@lucide/svelte';
+  import { Activity, Bot, FishingHook, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
   import { showDecision } from '../lib/decision-tail.svelte';
   import { replyOf, repliesOf, sendAnswer, writeAnswer } from '../lib/question-reply.svelte';
   import type { Account, Message } from '@boite/contracts';
@@ -17,6 +17,7 @@
   import SettingRequestCard from './SettingRequestCardLoader.svelte';
   import AgentSettingCard from './AgentSettingCardLoader.svelte';
   import BotRequestCard from './BotRequestCard.svelte';
+  import DecisionCard from './DecisionCard.svelte';
   import Prose from './Prose.svelte';
   import ChatFile from './ChatFile.svelte';
   import InlineView from './InlineView.svelte';
@@ -234,7 +235,7 @@
       {:else if part.type === 'question' && part.async === true && (part.answer ?? null) === null && store.pendingQuestions.some((q) => q.id === part.questionId)}
         <!-- Waiting at the top of the composer: here only a line that brings it up. -->
         <button type="button" class="ghost docked-question" data-testid="question-docked" title={strings.chat.questionOpen} onclick={() => showDecision(part.questionId)}>
-          {#if part.setting?.kind === 'bot'}<Bot size={15} strokeWidth={1.75} />{:else if part.setting}<Settings2 size={15} strokeWidth={1.75} />{:else if part.agentSetting}<Bot size={15} strokeWidth={1.75} />{:else if part.team}<Users size={15} strokeWidth={1.75} />{:else}<MessageCircleQuestionMark size={15} strokeWidth={1.75} />{/if}
+          {#if part.setting?.kind === 'bot'}<Bot size={15} strokeWidth={1.75} />{:else if part.setting}<Settings2 size={15} strokeWidth={1.75} />{:else if part.agentSetting}<Bot size={15} strokeWidth={1.75} />{:else if part.decision}<Scale size={15} strokeWidth={1.75} />{:else if part.team}<Users size={15} strokeWidth={1.75} />{:else}<MessageCircleQuestionMark size={15} strokeWidth={1.75} />{/if}
           <span class="docked-text ui-label">{strings.chat.questionHeading}</span>
           <span class="waiting-mark" role="img" aria-label={strings.chat.questionDocked}></span>
         </button>
@@ -245,6 +246,17 @@
           questionId={part.questionId}
           text={part.text}
           setting={part.agentSetting}
+          answer={part.answer ?? null}
+          pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
+          respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}
+        />
+      {:else if part.type === 'question' && part.decision}
+        <DecisionCard
+          {store}
+          threadId={message.threadId}
+          questionId={part.questionId}
+          text={part.text}
+          decision={part.decision}
           answer={part.answer ?? null}
           pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
           respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}

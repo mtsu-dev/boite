@@ -1,6 +1,7 @@
 import { permissionAutoDecision } from '@boite/contracts';
 import {
   answerAttachmentError,
+  decisionAnswerText,
   type Attachment,
   type Message,
   type MessageId,
@@ -163,6 +164,7 @@ export class ThreadCards {
       throw refused('the question belongs to another thread', { ...params, expected: request.threadId });
     }
     this.questions.delete(request.id);
+    if (request.decision !== undefined) this.#core.workforce.decisions.settled(request, null);
     logCard(this.#core, request, 'question.skipped', `Question skipped by ${by}`, { async: request.async === true, by });
     this.#core.journal.append(
       { type: 'question.answered', threadId: request.threadId, version: 1, payload: { questionId: request.id, answer: null } },
@@ -175,10 +177,12 @@ export class ThreadCards {
     pending.resolve(null);
   }
 
-  /** Cards only the owner answers, from the app or a paired device: the Contacts bot's (`contacts/bot.ts`). */
+  /** Cards only the owner answers, from the app or a paired device: the Contacts bot's (`contacts/bot.ts`), and every decision card (agents/decisions.ts). */
   readonly ownerOnly = new Set<RequestId>();
   #ownerAnswers(questionId: RequestId, by: string): void {
-    if (by !== 'user' && this.ownerOnly.has(questionId)) throw refused('only the owner answers this card', { questionId });
+    if (by === 'user') return;
+    if (this.ownerOnly.has(questionId)) throw refused('only the owner answers this card', { questionId });
+    if (this.questions.get(questionId)?.request.decision !== undefined) throw refused(`only the owner answers a decision card; ${by} cannot`, { questionId, by });
   }
 
   answerQuestion(params: {
@@ -261,6 +265,7 @@ export class ThreadCards {
     this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => {
       this.#recordAnswer(request, answer, by, () => this.threads.deferred.saveAnswer(request.threadId, prompt));
       this.#foldAsyncCard(request.id, answer);
+      this.#core.workforce.decisions.settled(request, answer);
     })());
     this.#asyncChanged(request.threadId);
     pending.resolve(answer);
@@ -361,9 +366,11 @@ export class ThreadCards {
    * turn, or under the last one when the agent asks between turns (from a
    * background shell of its own, say), in a message of its own.
    */
-  askAsync(params: { threadId: ThreadId; text: string; options?: string[]; multiple?: boolean; open?: string }): { questionId: RequestId } {
+  askAsync(params: { threadId: ThreadId; text: string; options?: string[]; multiple?: boolean; open?: string; decision?: unknown }): { questionId: RequestId } {
     const thread = this.threads.require(params.threadId);
     if (thread.archived) throw refused('cannot ask on an archived thread', { threadId: thread.id });
+    // `boite ask --decide`: a mochi's decision card, checked and written down by its book.
+    if (params.decision !== undefined) return this.#core.workforce.decisions.ask(thread, params);
     const text = typeof params.text === 'string' ? params.text.trim() : '';
     if (text.length === 0 || text.length > 2000) throw refused('text must hold 1 to 2000 characters', { field: 'text' });
     const labels = params.options ?? [];
@@ -473,6 +480,7 @@ export class ThreadCards {
       ...(ask.agentSetting === undefined ? {} : { agentSetting: ask.agentSetting }),
       ...(ask.team === undefined ? {} : { team: ask.team }),
       ...(ask.open === undefined ? {} : { open: ask.open }),
+      ...(ask.decision === undefined ? {} : { decision: ask.decision }),
       createdAt: Date.now(),
     };
     let resolve: (answer: QuestionAnswer | null) => void = () => undefined;
@@ -593,6 +601,7 @@ const ASK_INSTRUCTIONS = '\n\nBoite: to ask the user something without stopping,
 /** What the agent reads for an answer: the labels picked, then what the user typed. */
 function answerTextOf(request: QuestionRequest, answer: QuestionAnswer): string {
   if (request.setting !== undefined) return settingAnswerText(request.setting, answer);
+  if (request.decision !== undefined) return decisionAnswerText(request.id, answer);
   const labels = answer.optionIds.map(id => request.options.find(option => option.id === id)?.label ?? id);
   return [labels.join(', '), answerText(answer)].filter(line => line.length > 0).join('\n');
 }

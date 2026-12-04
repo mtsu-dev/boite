@@ -225,7 +225,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'permissions.answer',
   'questions.list',
   'questions.answer',
-  'questions.openPage', // The address a pending question of the subscribed conversation carries, rechecked by the core.
+  'questions.openPage', // The address, or the decision card's review, a pending question of the subscribed conversation carries, rechecked by the core.
   // Paired phones can dismiss the same question cards as the owner's chat.
   'questions.skip',
   // A secret card answered from the phone, and the list an older client still reads. The core
@@ -464,7 +464,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   // the agent the window. windows.consent, windows.allowlist and windows.revoke are the owner's: the agent asks, never answers.
   // devices.stream and devices.clipboard stay with the owner and paired devices: the video is for the person
   // watching, a screenshot already gives the agent the screen, and the device's clipboard can hold what that person copied.
-  ['questions.ask','a question card on its own thread that it does not wait on; the answer comes back as a message'],
+  ['questions.ask','a question card on its own thread that it does not wait on; the answer comes back as a message. A mochi\'s decision card (decision) only the owner answers, and its Go is good once'],
   ['questions.list', 'read pending question cards on its own thread without creating another card; answers remain the user\'s'],
   // Ask returns a ref that lives as long as the user chose on the card (once, the turn, an hour or
   // the conversation); use spends a once ref only when the value reaches its recipient (secrets/store.ts).

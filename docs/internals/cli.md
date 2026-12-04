@@ -563,6 +563,7 @@ boite transcripts [list|failures|read] ...
 boite journal-check [table rowid] [--limit <n>]
                                  read-only journal diagnostics, owner only (see Diagnostics)
 boite ask <question> [option ...] [--multiple] [--open <url>]
+boite ask <title> <line> ... --decide --not-done <text> [--review <what>]
 boite secret list
 boite secret ask <NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>]
 boite secret write <ref> --env-file <path> --key <VAR> [--allow-unignored]
@@ -962,6 +963,17 @@ unless the "Asynchronous
 questions" setting is off. Codex asks natively (`delivery: "async"`), and
 Boite draws those cards the same way.
 
+`ask <title> <line> ... --decide --not-done <text> [--review <what>]` is a
+mochi's decision card, asked from its own conversation only: one argument
+per line of exactly what goes (1 to 6), `--not-done` for what stays undone,
+and `--review` for what Review opens: `diff`, `diff:<path>`, `<file>[:<line>]`
+in the thread's directory, or an http(s) URL. It offers Go and Not yet and
+nothing else, so `--multiple` and `--open` are refused, as are `--not-done`
+and `--review` without `--decide`. Only the owner answers it; `boite answer`
+from any thread is refused. `ask list` prints its lines (`goes:`), what is
+not done and `only the owner answers it`
+([mochis](mochis.md#decision-cards)).
+
 `settings` helps a lost user set Boite up. Bare, it starts with the app the
 user last used and the language it speaks (`app: the desktop app on "PC"
 speaks French; ...`), then lists the settings an agent may ask about, one row
@@ -1085,6 +1097,10 @@ keys read their value as `settings request` does. The refusals are the same, plu
 (the refusal lists them) and a model on an account the owner granted only to
 other mochis. A model outside the mochi's allowed routes joins them when the card
 is applied ([mochis](mochis.md#asking-to-change-a-mochis-settings)).
+`alone <line>` proposes one line for the mochi's own Alone list; the core
+takes it only from that mochi's conversation, once per Go on one of its
+decision cards, never for a line the user refused before or one on its Never
+list ([mochis](mochis.md#rights)).
 
 The card names the mochi and the change; for projects, each project added or
 removed has a tick the owner can clear before Apply. Apply calls

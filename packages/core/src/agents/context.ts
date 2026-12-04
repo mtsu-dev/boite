@@ -17,6 +17,7 @@ import type { Core } from '../core.ts';
 import { scheduleText } from './routines.ts';
 import { BOT_GUIDE } from '../agent-guide.ts';
 import { memoryChangeText } from './memory-change.ts';
+import { rightsText } from './rights.ts';
 
 const AGENTS_MD_MAX = 32_000;
 const SKILLS_MAX = 50;
@@ -175,6 +176,7 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
     { name: 'Skills', text: skills.length ? `Your skills (read the file before using one):\n${skills.map(s => `- ${s.name}: ${s.path}`).join('\n')}` : `Your skills go in ${join(brain.path, 'skills')}, one folder with a SKILL.md each.` },
     { name: 'Routines', text: routineSection(routineLines), fingerprint: JSON.stringify(routinesHashed) },
     { name: 'Writing to the user', text: writingText(agent) },
+    { name: 'Rights', text: rightsText(agent) },
     { name: 'Projects', text: projects },
     { name: 'Mochi guide', text: guided ? '' : BOT_GUIDE },
   ];

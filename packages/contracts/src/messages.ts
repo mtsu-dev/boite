@@ -1,6 +1,7 @@
 import type { ThreadLink } from './agent-door';
 import type { AgentSettingAsk } from './agent-setting-requests.ts';
 import type { CoreInfo } from './core';
+import type { DecisionAsk } from './decisions.ts';
 import type { ImageMimeType } from './attachment-limits.ts';
 import type { NativeAgentUpdate } from './delegation';
 import type { PluginActor } from './plugins';
@@ -241,6 +242,8 @@ export type MessagePart =
       team?: TeamAsk;
       /** A page to open: see `QuestionRequest.open`. */
       open?: { url: string };
+      /** A mochi's decision card: see `QuestionRequest.decision`. */
+      decision?: DecisionAsk;
     }
   /**
    * A secret card (`boite secret ask`): the name, the reason and how it ended,

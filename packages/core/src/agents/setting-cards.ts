@@ -186,7 +186,10 @@ export class AgentSettingCards {
     const checked = checkAgentSettingRequest(params, this.#context(params.key === 'projects' ? this.#agentFor(thread.id, params.agent) : agent), this.#openOn(thread.id));
     if (!checked.ok) throw refused(checked.message, checked.data);
     const { reason, setting, options } = checked;
+    // A line for Alone is the mochi's own proposal, once per Go on a decision card (decisions.ts).
+    if (setting.key === 'alone') this.#store.decisions.checkProposal(thread, agent, params.value);
     const { questionId } = this.#core.threads.cards.drawAsync(thread, { text: reason, options, allowText: false, multiple: false, async: true, agentSetting: setting });
+    if (setting.key === 'alone') this.#store.decisions.spendGo(agent.id);
     return { questionId, setting };
   }
 
@@ -293,6 +296,8 @@ export class AgentSettingCards {
       case 'watch': return save({ ...agent, watchMinutes: value as number | null });
       // The morning brief is a routine: the profile stays as it was.
       case 'morningBrief': this.#store.routines.morning(agent.id, value as string | null); return this.#store.records.get('profile', agent.id);
+      // One line more on Alone; Ask and Never stay as the owner wrote them.
+      case 'alone': return save({ ...agent, rights: { alone: value as string[], ask: agent.rights?.ask ?? [], never: agent.rights?.never ?? [] } });
     }
   }
 

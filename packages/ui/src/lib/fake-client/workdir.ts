@@ -105,7 +105,7 @@ function inside(ctx: FakeContext, thread: Thread, path: unknown, what: string, e
  * that is, a diff path inside the directory, an http or https url, and the
  * relative path every client compares tabs by.
  */
-function checkSurface(ctx: FakeContext, thread: Thread, surface: PanelSurface): PanelSurface {
+export function checkSurface(ctx: FakeContext, thread: Thread, surface: PanelSurface): PanelSurface {
   const kind = (surface as { kind?: unknown } | null | undefined)?.kind;
   if (typeof kind !== 'string' || !(PANEL_SURFACE_KINDS as readonly string[]).includes(kind)) {
     throw refusal(`panel.open does not know the surface ${String(kind)}`);
@@ -303,9 +303,12 @@ export function workdirMethods(ctx: FakeContext, all: () => Pick<FakeMethods, 'b
     'questions.openPage': async ({ threadId, questionId }) => {
       const thread = ctx.thread(threadId);
       const question = ctx.pendingQuestions.get(questionId)?.request;
-      if (question?.threadId !== thread.id || !question.open) throw refusal(`questions.openPage: ${questionId} is not a pending question with a page`);
-      const surface = checkSurface(ctx, thread, { kind: 'browser', url: question.open.url });
+      // As the core: a decision card's Review opens a page as a tab, a file or the changes on the panel.
+      const target = question?.threadId !== thread.id ? undefined : question.open !== undefined ? { kind: 'browser' as const, url: question.open.url } : question.decision?.review;
+      if (target === undefined) throw refusal(`questions.openPage: ${questionId} is not a pending question with a page`);
+      const surface = checkSurface(ctx, thread, target);
       if (surface.kind === 'browser') await all()['browser.command']({ threadId: thread.id, action: { kind: 'open', url: surface.url, manual: true } });
+      else ctx.emitToThread(thread.id, 'panel.requested', { threadId: thread.id, surface, at: ctx.now() });
       return { ok: true as const };
     },
     'git.status': async (params) => {

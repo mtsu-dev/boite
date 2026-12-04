@@ -1,4 +1,4 @@
-import { agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, placeMemoryNote, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
+import { savedRights, agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, placeMemoryNote, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './fake-client/builtin-bots';
 import type {
   AgentAccountGrant, AgentBuiltin, AgentSchedule, AgentBrain, AgentBrainRoot, AgentEntrustment, AgentProfile, AgentQueuedMove, AgentRecord, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentSession, AgentStatus, AgentWatch, AgentsRpcMethods, AgentsSnapshot, RpcParams, RpcResult, Thread, Turn
@@ -196,7 +196,7 @@ export class FakeAgents {
     this.refuse(`model: ${this.profile(owner).name} runs only on the models its settings allow; change its model in its settings`);
   }
   /** An applied agent setting card, written as the agent's settings would. */
-  writeSetting(agentId: string, change: { profile?: Partial<Pick<AgentProfile, 'name' | 'domain' | 'instructions' | 'avatar' | 'status' | 'notify' | 'watchMinutes'>>; selection?: AgentSelection; projectIds?: string[]; config?: AgentRuntimeConfig }): AgentProfile {
+  writeSetting(agentId: string, change: { profile?: Partial<Pick<AgentProfile, 'name' | 'domain' | 'instructions' | 'avatar' | 'status' | 'notify' | 'watchMinutes' | 'rights'>>; selection?: AgentSelection; projectIds?: string[]; config?: AgentRuntimeConfig }): AgentProfile {
     const agent = this.profile(agentId);
     if (change.config) this.configs.set(agentId, structuredClone(change.config));
     return this.saveProfile({ id: agent.id, expectedRevision: agent.revision, value: { ...agent, ...change.profile, ...(change.selection ? { selection: change.selection } : {}), ...(change.projectIds ? { projectIds: change.projectIds } : {}) } }, false);
@@ -550,14 +550,15 @@ export class FakeAgents {
     if (typeof p.value.avatar === 'string' && isAgentPicture(p.value.avatar) && p.value.avatar !== previous?.avatar && !this.pictures.has(p.value.avatar.trim())) {
       this.refuse(`avatar: ${p.value.avatar} is no picture this machine holds; import it with agents.picture.put first`);
     }
-    const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, builtin: _builtin, pinned: sentPin, notify: sentNotify, watchMinutes: sentWatch, ...rest } = p.value as AgentProfile;
+    const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, builtin: _builtin, pinned: sentPin, notify: sentNotify, watchMinutes: sentWatch, rights: sentRights, ...rest } = p.value as AgentProfile;
     if (sentPin !== undefined && typeof sentPin !== 'boolean') this.refuse('pinned: expected a boolean');
     // As the core's `writingFields`: an omitted field keeps its value, a default leaves the record.
     const notify = sentNotify === undefined ? previous?.notify : sentNotify;
     const watch = sentWatch === undefined ? previous?.watchMinutes : sentWatch;
     if (notify !== undefined && !AGENT_NOTIFY.includes(notify)) this.refuse(`notify: expected ${AGENT_NOTIFY.join(', ')}`);
     if (watch != null && (!Number.isSafeInteger(watch) || watch < AGENT_WATCH_MINUTES.min || watch > AGENT_WATCH_MINUTES.max)) this.refuse(`watchMinutes: expected an integer from ${AGENT_WATCH_MINUTES.min} to ${AGENT_WATCH_MINUTES.max}`);
-    const written = { ...rest, ...(notify === undefined || notify === AGENT_NOTIFY[0] ? {} : { notify }), ...(watch == null ? {} : { watchMinutes: watch }) };
+    const rights = savedRights(sentRights, previous ?? null, !morning); if (!rights.ok) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: rights.message });
+    const written = { ...rest, ...(notify === undefined || notify === AGENT_NOTIFY[0] ? {} : { notify }), ...(watch == null ? {} : { watchMinutes: watch }), ...(rights.value === null ? {} : { rights: rights.value }) };
     // As the core: a save that omits the pin keeps it; only a pinned bot carries the field.
     const value = (sentPin ?? previous?.pinned) === true ? { ...written, pinned: true } : written;
     // A save never makes or unmakes a built-in bot, and a built-in keeps Boite's domain and instructions.

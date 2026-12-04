@@ -1,4 +1,5 @@
 import type { AgentSettingAsk } from './agent-setting-requests.ts';
+import type { DecisionAsk } from './decisions.ts';
 import type { ProviderId, RequestId, ThreadId, Timestamp, TurnId } from './ids';
 import type { Attachment } from './messages';
 import type { SettingCardAsk } from './setting-requests.ts';
@@ -79,6 +80,12 @@ export interface QuestionRequest {
   team?: TeamAsk;
   /** A page the card opens in the thread's browser (`boite ask --open`), as for a sign-in. */
   open?: { url: string };
+  /**
+   * A mochi's decision card (`boite ask --decide`): exactly what goes, what
+   * does not, and what Review opens. `text` is its title; the options are Go
+   * and Not yet, and only the owner answers. Always asynchronous.
+   */
+  decision?: DecisionAsk;
   createdAt: Timestamp;
 }
 
@@ -206,6 +213,8 @@ export interface QuestionsRpcMethods {
    * Open a pending question's page (`open`) as a new tab of its conversation's
    * browser. The core reads the address from the question, so a paired phone
    * subscribed to the conversation opens it without `panel.open`'s surfaces.
+   * A decision card opens its `review` the same way: a page as a tab, a file
+   * or the changes on the conversation's panel.
    */
   'questions.openPage': {
     params: { threadId: ThreadId; questionId: RequestId };
@@ -220,10 +229,11 @@ export interface QuestionsRpcMethods {
    * An asynchronous question from the agent of a thread (`boite ask`): the card
    * is drawn in the running turn, the agent keeps working, and the answer
    * reaches it later as a steer or as the next prompt. `options` are labels;
-   * none makes a free-text question.
+   * none makes a free-text question. `decision` makes a decision card, from a
+   * mochi's own conversation only, with no options, `multiple` or `open`.
    */
   'questions.ask': {
-    params: { threadId: ThreadId; text: string; options?: string[]; multiple?: boolean; open?: string };
+    params: { threadId: ThreadId; text: string; options?: string[]; multiple?: boolean; open?: string; decision?: DecisionAsk };
     result: { questionId: RequestId };
   };
 }
