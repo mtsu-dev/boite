@@ -27,7 +27,8 @@
   import { workspace } from '../lib/workspace.svelte';
   import DoneThreadNotice from './DoneThreadNotice.svelte';
   import ThreadOfflineNotice from './ThreadOfflineNotice.svelte';
-  import WorktreeGoneNotice from './WorktreeGoneNotice.svelte';
+  import FolderRecoveryCard from './FolderRecoveryCard.svelte';
+  import { folderTrouble } from '../lib/folder-recovery.svelte';
   import ContactHoldNotice from './ContactHoldNotice.svelte';
   import { firstRunScreen, needsAnAI } from '../lib/first-run';
   import { restingTurn } from '../lib/resting-turn';
@@ -40,6 +41,8 @@
   let { store, locked = null, covered = false }: { store: Store; locked?: string | null; covered?: boolean } = $props();
 
   let thread = $derived(store.openThread);
+  /** A live thread without its folder: its card stands in the box's slot. */
+  let trouble = $derived(folderTrouble(thread, store.openProject));
   const phone = new MediaQuery('(max-width: 720px)');
   let dockAvailable = $derived(phone.current ? store.page === 'chat' && store.sidebarOpen : !store.sidebarCollapsed);
   let pinnedHere = $derived(pinnedQuotas.current.pinned
@@ -200,8 +203,8 @@
     {/if}
     <!-- What stops the core here stands in the box's own slot, under its strip; a done thread says it all in one notice. -->
     {#snippet stopNotice()}
-      {#if store.openProject?.missing === true && !thread?.agentSessionId}<FolderGoneNotice {store} project={store.openProject} />{/if}
-      {#if thread?.worktreeRemoved}<WorktreeGoneNotice {store} projectId={thread.projectId ?? null} removal={thread.worktreeRemoved} />{/if}
+      {#if !thread && store.openProject?.missing === true}<FolderGoneNotice {store} project={store.openProject} />{/if}
+      {#if thread && trouble}<FolderRecoveryCard {store} {thread} {trouble} />{/if}
       {#if thread?.contactHold && !thread.archived}<ContactHoldNotice {store} threadId={thread.id} contacts={thread.contactHold.contacts} />{/if}
     {/snippet}
     {#if locked}<p class="locked" data-testid="chat-locked">{locked}</p>

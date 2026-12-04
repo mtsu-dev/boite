@@ -29,7 +29,17 @@ function refuse(message: string, data: Record<string, unknown>): RpcFailure {
 type Phase = 'now' | 'request' | 'apply';
 type By = 'user' | 'agent';
 
-function familyOf(ctx: FakeContext, thread: Thread): Thread[] {
+/** The core keeps only Codex's session across a change of folder, whose resume takes the new one; any other starts afresh. */
+export function startAfresh(ctx: FakeContext, one: Thread): void {
+  const protocol = ctx.providers.find((p) => p.id === one.providerId)?.protocol;
+  if (protocol === 'codex-appserver' && one.sessionId !== null) return;
+  one.sessionId = null;
+  one.sessionGeneration = (one.sessionGeneration ?? 0) + 1;
+  one.context = null;
+  one.promptCache = null;
+}
+
+export function familyOf(ctx: FakeContext, thread: Thread): Thread[] {
   return [thread, ...[...ctx.threads.values()].filter((one) => one.parentThreadId === thread.id)];
 }
 
@@ -101,14 +111,7 @@ function move(ctx: FakeContext, threadId: ThreadId, projectId: string, stopBackg
   for (const one of familyOf(ctx, thread)) {
     one.branchNamingPending = branchNamingPending;
     if ((one.background?.length ?? 0) > 0 && stopBackground === true) ctx.setBackground(one, [], 'session-ended');
-    // The core keeps only Codex's session, whose resume takes the new folder.
-    const protocol = ctx.providers.find((p) => p.id === one.providerId)?.protocol;
-    if (protocol !== 'codex-appserver' || one.sessionId === null) {
-      one.sessionId = null;
-      one.sessionGeneration = (one.sessionGeneration ?? 0) + 1;
-      one.context = null;
-      one.promptCache = null;
-    }
+    startAfresh(ctx, one);
     // The note each moved thread's next message carries, as the core's `move-note:` setting, read back as `moveNote`.
     if (by === 'user') {
       const earlier = one.moveNote ?? null;
@@ -131,6 +134,11 @@ function move(ctx: FakeContext, threadId: ThreadId, projectId: string, stopBackg
   }
   if (target.archived === true) archiveProject(ctx, target.id, false);
   return structuredClone(answer);
+}
+
+/** A user's move done at once, background work stopped: `threads.recoverFolder`'s `folder` to another project. */
+export function moveNow(ctx: FakeContext, threadId: ThreadId, projectId: string): ThreadSummary {
+  return move(ctx, threadId, projectId, true, 'now', 'user');
 }
 
 /** A project named by id, by name (any case) or by its folder, as the core resolves `agent.move.project`. */

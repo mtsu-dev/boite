@@ -195,6 +195,7 @@ export class Connection {
             windowsDemo: params.get('windows') === '1',
             councilDemo: params.get('council') === '1',
             pluginArchiveDemo: params.get('pluginArchive') === '1',
+            folderGoneDemo: params.get('folderGone') === '1',
             uninstalled: params.get('uninstalled') === '1',
             ...(params.get('version') ? { version: params.get('version')! } : {}),
             ...(params.get('coreid') ? { coreId: params.get('coreid')! } : {}),

@@ -4,7 +4,7 @@
  * what the core would read off each one, and the thread standing in it is
  * found by its `cwd` like the core finds it.
  */
-import { RpcErrorCode, type Project, type Thread, type ThreadId, type WorktreeEntry } from '@boite/contracts';
+import { RpcErrorCode, type Project, type Thread, type ThreadCwdGoneData, type ThreadId, type WorktreeEntry } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { pathKey } from './checks';
 import { folderGone } from './project-archive';
@@ -74,27 +74,66 @@ function inside(root: string, target: string): boolean {
   return target === root || target.startsWith(`${root}/`);
 }
 
+/** The folders taken off the fake's disk that hold `path`, itself included. */
+function goneAbove(ctx: FakeContext, path: string): string[] {
+  const key = pathKey(path);
+  return [...ctx.removedWorktrees, ...ctx.goneFolders].filter((removed) => inside(removed, key));
+}
+
+/** Whether `path` is off the fake's disk. A folder the fake never removed is taken to exist. */
+export function fakeFolderGone(ctx: FakeContext, path: string): boolean {
+  return goneAbove(ctx, path).length > 0;
+}
+
 /**
- * The core's `requireCwd` in `threads/rpc.ts`: a thread whose worktree folder
- * is gone gets its kept branch checked out there again (`threads/cwd.ts`),
- * unless the cleanup's `worktreeRemoved` names it or the branch went too; any
- * other is refused by its folder on its next turn. A folder the fake never
- * removed is taken to exist.
+ * Whether the thread's folder is there, after the core's silent restore
+ * (`threads/cwd.ts`): a worktree folder that is gone gets its kept branch
+ * checked out there again, unless the cleanup's `worktreeRemoved` names it
+ * or the branch went too.
+ */
+export function fakeCwdPresent(ctx: FakeContext, thread: Thread): boolean {
+  const key = pathKey(thread.cwd);
+  const gone = goneAbove(ctx, thread.cwd);
+  if (gone.length === 0) return true;
+  if (thread.branch === null || thread.projectId === null || thread.worktreeRemoved || ctx.deletedBranches.has(key) || !gone.every((removed) => removed === key)) return false;
+  ctx.goneFolders.delete(key);
+  registerFakeWorktree(ctx, thread.projectId, { path: thread.cwd, branch: thread.branch });
+  return true;
+}
+
+/**
+ * The row's `folderGone`, as the core marks it when a turn or a send meets
+ * the missing folder; `worktree` read again each time. `turnId` keeps the
+ * failed turn an earlier mark named.
+ */
+export function markFolderGone(ctx: FakeContext, thread: Thread, turnId: string | null = null): void {
+  const project = ctx.projects.find((p) => p.id === thread.projectId);
+  const worktree = project !== undefined && project.kind !== 'drafts' && project.repository !== false && !fakeFolderGone(ctx, project.path);
+  const earlier = thread.folderGone?.path === thread.cwd ? thread.folderGone : null;
+  thread.folderGone = { path: thread.cwd, at: earlier?.at ?? ctx.now(), turnId: turnId ?? earlier?.turnId ?? null, branch: thread.branch, worktree };
+  ctx.touch(thread);
+}
+
+/**
+ * The core's `requireCwd` in `threads/rpc.ts`: a thread whose folder is gone
+ * and cannot be restored is refused (`ThreadCwdGoneData`), and its row now
+ * carries `folderGone` for every client; one that is there again clears it.
  */
 export function requireFakeCwd(ctx: FakeContext, thread: Thread): void {
   if (thread.archived) return;
-  const key = pathKey(thread.cwd);
-  const gone = [...ctx.removedWorktrees, ...ctx.goneFolders].filter((removed) => inside(removed, key));
-  if (gone.length === 0) return;
-  if (thread.branch !== null && thread.projectId !== null && !thread.worktreeRemoved && !ctx.deletedBranches.has(key) && gone.every((removed) => removed === key)) {
-    ctx.goneFolders.delete(key);
-    registerFakeWorktree(ctx, thread.projectId, { path: thread.cwd, branch: thread.branch });
+  if (fakeCwdPresent(ctx, thread)) {
+    // Back on the disk: the row stops waiting.
+    if (thread.folderGone) {
+      thread.folderGone = null;
+      ctx.touch(thread);
+    }
     return;
   }
+  markFolderGone(ctx, thread);
   throw new RpcFailure({
     code: RpcErrorCode.Refused,
     message: `the folder ${thread.cwd} this thread works in does not exist any more: its worktree was removed or the folder moved`,
-    data: { threadId: thread.id, cwd: thread.cwd, field: 'cwd', expected: 'an existing folder' }
+    data: { threadId: thread.id, cwd: thread.cwd, reason: 'cwd-gone', field: 'cwd', expected: 'an existing folder' } satisfies ThreadCwdGoneData
   });
 }
 

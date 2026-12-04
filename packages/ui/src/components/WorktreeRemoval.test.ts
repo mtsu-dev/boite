@@ -10,9 +10,9 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-const notice = () => document.querySelector('[data-testid=worktree-gone]');
+const notice = () => document.querySelector('[data-testid=folder-recovery]');
 /** Why, and what became of the branch, sit behind the notice's "i". */
-function tipText(testid = 'worktree-gone'): string {
+function tipText(testid = 'folder-recovery'): string {
   document.querySelector<HTMLButtonElement>(`[data-testid=${testid}-info]`)!.click();
   flushSync();
   const text = document.querySelector(`[data-testid=${testid}-info-text]`)?.textContent ?? '';
@@ -21,7 +21,7 @@ function tipText(testid = 'worktree-gone'): string {
   return text;
 }
 
-test('a done thread whose worktree was removed says both in one notice, and the box\'s slot holds the way on once moved back to Recent', async ({ ready }) => {
+test('a done thread whose worktree was removed says both in one notice, and the box\'s slot holds the recovery card once moved back to Recent', async ({ ready }) => {
   const { store, client } = await ready();
   const account = (await client.call('accounts.list', {})).find(entry => entry.providerId === 'echo')!;
   const thread = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: account.id, title: 'Merged work', worktree: { branch: 'boite/merged-work' } });
@@ -47,10 +47,11 @@ test('a done thread whose worktree was removed says both in one notice, and the 
   expect(document.querySelector<HTMLElement>('[data-testid=composer]')?.hidden).toBe(true);
   // In the box's slot: inside the composer's block, after the hidden box.
   expect(notice()!.parentElement?.classList.contains('composer-wrap')).toBe(true);
-  // The way on leads: the new thread button is the notice's primary action.
-  const start = document.querySelector<HTMLButtonElement>('[data-testid=worktree-gone-new]')!;
-  expect(start.classList.contains('primary')).toBe(true);
-  expect(start.textContent).toContain('Start a new thread here');
+  // The ways out of the folder recovery card, a fresh worktree leading.
+  expect(notice()!.textContent).toContain('This thread\'s folder was cleaned up');
+  const fresh = document.querySelector<HTMLButtonElement>('[data-testid=folder-recovery-worktree]')!;
+  expect(fresh.classList.contains('primary')).toBe(true);
+  expect(fresh.textContent).toContain('Continue in a fresh worktree');
   await expect(client.call('turns.start', { threadId: thread.id, prompt: 'still there?' })).rejects.toThrow();
 });
 

@@ -76,7 +76,6 @@ export const fr: Translation = {
       clean: 'Boite a supprimé le worktree de ce fil {when} : chacun de ses commits était déjà sur une autre branche.',
       branchDeleted: 'La branche {branch} a été supprimée.',
       branchKept: 'La branche {branch} existe toujours.',
-      startHere: 'Démarrer un fil ici',
       done: 'Ce fil est terminé et son dossier a été nettoyé.'
     },
     allProjects: 'Tous les projets',

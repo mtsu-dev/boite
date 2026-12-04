@@ -102,6 +102,7 @@ client. Development fixtures spend no provider tokens:
 | `?fake=1&council=1` | A thread with a running and a finished council and an older debate, with their cards and salon ([council](council.md)) |
 | `?fake=1&asks=1&open=recent` | The opened thread asked the Contacts mochi four times: one request with the mochi, one sent to Chris, one answered, one refused ([contacts](contacts.md#in-the-conversation)) |
 | `?fake=1&machines=1&spare=1` | A second machine, Builder, in the group Home; each runs its own Contacts mochi and this window's machine is the Mochis machine, so Builder's is a copy its menu archives ([mochis](mochis.md#built-in-mochis)) |
+| `?fake=1&folderGone=1&open=recent` | The opened thread's worktree folder and branch are gone: its turn failed and the recovery card replaces the composer ([a thread whose folder is gone](#a-thread-whose-folder-is-gone)) |
 | `?fake=1&pluginArchive=1` | "Finish the trace tab" is done, marked by the plugin Bureau through `threads.archive`, permission `threads.write` ([plugins](plugins.md#permissions)) |
 | `?fake=1&uninstalled=1` | No connected provider |
 | `?fake=1&policy=managed` | An admin policy that locks every key a control shows; `broken` adds problems, `closed` fails closed ([enterprise](enterprise.md)) |

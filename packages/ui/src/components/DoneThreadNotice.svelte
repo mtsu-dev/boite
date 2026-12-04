@@ -6,7 +6,7 @@
   import { strings } from '../lib/strings';
   import { patchFields } from '../lib/thread-rows';
   import InfoTip from './InfoTip.svelte';
-  import { removalInfo } from './WorktreeGoneNotice.svelte';
+  import { removalInfo } from '../lib/folder-recovery.svelte';
 
   /** `removal`: Boite also removed its worktree, said in the same sentence, the details behind the "i". */
   let { store, threadId, removal = null }: { store: Store; threadId: ThreadId; removal?: ThreadWorktreeRemoval | null } = $props();
