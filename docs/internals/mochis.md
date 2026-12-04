@@ -1628,8 +1628,10 @@ permission. A paired device reads
 `agents.notebooks.list` and `agents.notebook.get`
 (`packages/contracts/src/access.ts`), sends it outside events
 (`agents.event`) and talks to the mochi through its thread like any other;
-configuration, account grants and entrusting stay owner-only. A plugin granted
-`agents.read` reads the same brain and notebooks as a device does.
+configuration, account grants and entrusting stay owner-only. No plugin reads
+its notebooks: `agents.read` opens `agents.brain.get`, while
+`agents.notebooks.list` and `agents.notebook.get` are in `PLUGIN_CLOSED` and
+no permission opens `agents.notebook.note` or `agents.memory.recall`.
 
 ## Verification
 
