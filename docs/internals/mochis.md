@@ -1679,7 +1679,7 @@ routines, desk and status only), `agents.brain.get`, `agents.checkpoints`, `agen
 the projects of another machine through that machine's `groupBots`
 permission. A paired device reads
 `agents.snapshot`, `agents.open`, `agents.runtime.get`, `agents.brain.get` and
-`agents.checkpoints`, which a plugin reads under `agents.read`
+`agents.checkpoints`, which no plugin permission opens (`PLUGIN_CLOSED`)
 (`packages/contracts/src/access.ts`, `plugins.ts`), sends it outside events
 (`agents.event`) and talks to the mochi through its thread like any other;
 configuration, account grants and entrusting stay owner-only.
