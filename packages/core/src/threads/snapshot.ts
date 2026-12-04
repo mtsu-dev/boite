@@ -10,10 +10,10 @@ import { pageTransport } from './transport';
 import { contactHistoryHold } from '../contacts/letter-scopes';
 
 type PageTransport = ReturnType<typeof pageTransport>;
-type Options = Pick<RpcParams<'threads.get'>, 'limit' | 'maxBytes' | 'compactTools' | 'compactFiles' | 'compactImages' | 'compactToolParts' | 'omitThinking' | 'omitTools' | 'around' | 'sync' | 'open'>;
+type Options = Pick<RpcParams<'threads.get'>, 'limit' | 'maxBytes' | 'compactTools' | 'compactFiles' | 'compactImages' | 'compactToolParts' | 'omitThinking' | 'omitTools' | 'around' | 'sync' | 'open'> & { fullText?: boolean };
 
 const optionsKey = (options: Options) =>
-  `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}`;
+  `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${!!options.fullText}:${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}`;
 
 // A deferred part hashes its stored digest, so a hidden change still invalidates a proof.
 // Only message parts carry preview digests, so rewrite only affected parts and keep JSON.stringify on its fast path.
@@ -124,8 +124,9 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   // a page. The proof covers the stored rows, deferred content included.
   const transport = pageTransport(options, options.compactImages ? core.media.lookup(thread.id) : undefined);
   const prefix = known?.prefix;
-  const preceding = from === null || !prefix ? undefined : prefix.count === 0 ? [] :
-    core.journal.listMessagePage(thread.id, { ...transport, beforeRowid: from, limit: prefix.count }).messages;
+  const precedingPage = from === null || !prefix ? undefined : prefix.count === 0 ? { messages: [], sent: [] } :
+    core.journal.listMessagePage(thread.id, { ...transport, beforeRowid: from, limit: prefix.count });
+  const preceding = precedingPage?.messages;
   const verified = !prefix || (preceding && known?.from === after && prefix.count === preceding.length
     && prefix.first === (preceding[0]?.id ?? after) && prefix.hash === hash(preceding, key));
   const tail = from === null || !verified ? null : core.journal.listMessagesFrom(thread.id, from, limit, transport.project, transport);
@@ -150,7 +151,14 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
     const tailSent = anchorIndex === 0 ? page.sent : page.sent.slice(anchorIndex);
     // `listMessagesFrom` rejects even a single message above MESSAGE_PAGE_MAX_BYTES; match that cap before caching.
     const fitsResumeTail = tail !== null || tailSent.length !== 1 || Buffer.byteLength(JSON.stringify(tailSent[0])) + 2 <= MESSAGE_PAGE_MAX_BYTES;
-    if (fitsResumeTail) {
+    // When the anchor advances across a resume, preceding + moved prefix can exceed MESSAGE_PAGE_MAX_BYTES;
+    // uncached `listMessagePage` would cut a multi-message prefix above that ceiling and reject the proof.
+    let fitsPrefix = true;
+    if (proof.prefix && tail !== null && anchorIndex > 0 && precedingPage) {
+      const heldPrefixSent = [...precedingPage.sent, ...page.sent.slice(0, anchorIndex)];
+      if (heldPrefixSent.length > 1) fitsPrefix = Buffer.byteLength(JSON.stringify(heldPrefixSent)) <= MESSAGE_PAGE_MAX_BYTES;
+    }
+    if (fitsResumeTail && fitsPrefix) {
       const tailTurnIds = new Set(tailMessages.map(message => message.turnId));
       const tailTurns = anchorIndex === 0 ? turns : turns.filter(turn => tailTurnIds.has(turn.id) || turn.status === 'running' || turn.status === 'queued');
       rememberProof(core.journal, cacheKey, {

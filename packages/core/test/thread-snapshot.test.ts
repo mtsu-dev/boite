@@ -209,4 +209,32 @@ test('cached resume keeps active turns without messages and matches the 12 MiB t
   const hugeResume = await client.call('threads.get', { threadId: huge.threadId, after: 'huge-msg', sync: hugeInitial.messagesSync });
   expect(hugeResume.messagesUnchanged).toBeUndefined();
   expect(hugeResume.messages).toHaveLength(1);
+
+  // Advancing the anchor can push preceding (7 MiB) + moved prefix (7 MiB) past 12 MiB; cached resume must reject it just like uncached.
+  const bigPrefix = await echoThread(harness, client, 'BigPrefix');
+  for (const id of ['bp-1', 'bp-2', 'bp-3', 'bp-4']) {
+    journal.putTurn({ id, threadId: bigPrefix.threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 2, usage: null, error: null });
+  }
+  journal.putMessage({ id: 'bp-m1', threadId: bigPrefix.threadId, turnId: 'bp-1', role: 'assistant', state: 'complete', createdAt: 2, parts: [{ type: 'text', text: 'a'.repeat(7 * 1024 * 1024) }] });
+  const bpFirst = await client.call('threads.get', { threadId: bigPrefix.threadId, sync: true });
+  journal.putMessage({ id: 'bp-m2', threadId: bigPrefix.threadId, turnId: 'bp-2', role: 'assistant', state: 'complete', createdAt: 4, parts: [{ type: 'text', text: 'small' }] });
+  const bpStep1 = await client.call('threads.get', { threadId: bigPrefix.threadId, after: bpFirst.messagesSync!.from, sync: bpFirst.messagesSync });
+  expect(bpStep1.messagesSync?.from).toBe('bp-m2');
+  expect(bpStep1.messagesSync?.prefix?.count).toBe(1);
+  journal.putMessage({ id: 'bp-m3', threadId: bigPrefix.threadId, turnId: 'bp-3', role: 'assistant', state: 'complete', createdAt: 6, parts: [{ type: 'text', text: 'b'.repeat(7 * 1024 * 1024) }] });
+  journal.putMessage({ id: 'bp-m4', threadId: bigPrefix.threadId, turnId: 'bp-4', role: 'assistant', state: 'complete', createdAt: 8, parts: [{ type: 'text', text: 'tail' }] });
+  const bpStep2 = await client.call('threads.get', { threadId: bigPrefix.threadId, after: bpStep1.messagesSync!.from, sync: bpStep1.messagesSync });
+  expect(bpStep2.messagesSync?.from).toBe('bp-m4');
+  expect(bpStep2.messagesSync?.prefix?.count).toBe(3);
+  const bpVerify = await client.call('threads.get', { threadId: bigPrefix.threadId, after: bpStep2.messagesSync!.from, sync: bpStep2.messagesSync });
+  expect(bpVerify.messagesUnchanged).toBeUndefined();
+
+  // `fullText` changes the projection under `compactToolParts` and must not collide in the resume cache.
+  const ft = await echoThread(harness, client, 'FullText');
+  journal.putTurn({ id: 'ft-1', threadId: ft.threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 2, usage: null, error: null });
+  journal.putMessage({ id: 'ft-m1', threadId: ft.threadId, turnId: 'ft-1', role: 'assistant', state: 'complete', createdAt: 2, parts: [{ type: 'text', text: 'z'.repeat(2 * 1024 * 1024) }] });
+  const ftTrunc = await client.call('threads.get', { threadId: ft.threadId, compactToolParts: true, sync: true });
+  const ftFull = await client.call('threads.get', { threadId: ft.threadId, compactToolParts: true, fullText: true, after: ftTrunc.messagesSync!.from, sync: ftTrunc.messagesSync } as never);
+  expect(ftFull.messagesUnchanged).toBeUndefined();
+  expect(ftFull.messages[0]?.parts[0]).toEqual({ type: 'text', text: 'z'.repeat(2 * 1024 * 1024) });
 });

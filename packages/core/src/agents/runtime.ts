@@ -174,12 +174,14 @@ export function midnight(at = Date.now()): number {
  */
 export class AgentRuntime {
   static readonly #TICK_MS = 500;
+  // Cap long wall-clock sleeps so NTP jumps or laptop sleep/resume still fire due routines promptly.
+  static readonly #MAX_SLEEP_MS = 15_000;
   #closed = false;
   readonly #timer = new DeadlineTimer(() => {
     try { this.tick(); }
     catch (error) { this.#core.log('error', `Agent scheduler: ${messageOf(error)}`); }
     finally { this.#armNext(); }
-  }, HOUR);
+  }, AgentRuntime.#MAX_SLEEP_MS);
   readonly #off: () => void;
   private readonly pending = new Map<string, Pending>();
   /** Autonomous turns held by `admit`, by thread and source, each started again once the agent is admitted. */
@@ -230,9 +232,16 @@ export class AgentRuntime {
 
   #armNext(): void {
     if (this.#closed || this.#core.stopping || this.#core.journal.isClosed()) return;
-    const now = Date.now();
-    const nextAt = this.#nextTickAt(now);
-    if (nextAt !== null) this.#timer.schedule(Math.max(AgentRuntime.#TICK_MS, nextAt - now));
+    try {
+      const now = Date.now();
+      const nextAt = this.#nextTickAt(now);
+      if (nextAt !== null) this.#timer.schedule(Math.max(AgentRuntime.#TICK_MS, nextAt - now));
+    } catch (error) {
+      if (!this.#closed) this.#core.log('error', `Agent scheduler arm: ${messageOf(error)}`);
+      if (!this.#closed && !this.#core.stopping && !this.#core.journal.isClosed()) {
+        this.#timer.schedule(AgentRuntime.#TICK_MS);
+      }
+    }
   }
 
   #nextTickAt(now: number): number | null {
