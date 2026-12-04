@@ -21,7 +21,7 @@
   const card = new Closing();
   let trigger = $state<HTMLButtonElement>();
   let content = $state<HTMLDivElement>();
-  /** The core that answers: the one this rail serves, else the first machine. */
+  /** The core that answers: the one this sidebar serves, else the first machine. */
   let source = $derived(store ?? workspace.machines[0]?.store);
   $effect(() => { announcements.follow(source?.client ?? null, source?.connection === 'ready'); });
 
@@ -92,7 +92,7 @@
 {#if card.shown && announcements.available}
   <div class="announcements-card" class:closing={card.closing} bind:this={content} role="dialog" tabindex="-1" aria-labelledby="announcements-heading"
     {onkeydown} data-testid="announcements-card" use:card.attach onanimationend={card.end}
-    use:floating={{ anchor: () => trigger?.closest<HTMLElement>('.slot') ?? trigger ?? null, side: 'right', sideAnchor: () => trigger?.closest<HTMLElement>('.app-rail, .rail') ?? null, align: 'end', dismiss: close }}>
+    use:floating={{ anchor: () => trigger?.closest<HTMLElement>('.slot') ?? trigger ?? null, side: 'right', sideAnchor: () => trigger?.closest<HTMLElement>('.rail') ?? null, align: 'end', dismiss: close }}>
     <header>
       <span class="glyph" aria-hidden="true"><Megaphone size={18} strokeWidth={1.75} /></span>
       <h2 id="announcements-heading">{strings.announcements.heading}</h2>

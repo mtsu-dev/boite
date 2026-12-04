@@ -10,7 +10,7 @@
   import QuotaPin from './QuotaPin.svelte';
 
   /**
-   * The app rail's Limits: the tray's glance at every account's subscription
+   * The sidebar foot's Limits: the tray's glance at every account's subscription
    * windows, without leaving the conversation. It reads the core it belongs
    * to while open, keeps the last reading on screen while the next loads, and
    * sends monitoring and accounts to the Limits page.

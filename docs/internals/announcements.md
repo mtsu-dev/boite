@@ -104,15 +104,17 @@ the desktop too. Agents cannot call them.
 
 ## The app
 
-`components/AnnouncementsButton.svelte` is a megaphone in the app rail's foot
-beside the update button, in the sidebar's compact foot, in the narrow
-desktop window's drawer foot, and in the phone header (`MobileNavigation`) on every
-list but the thread list, whose row is full, beside the gear. On a phone its
-card opens as a sheet. `lib/announcements.svelte.ts`
-holds one feed for every button: the core's list for the app's first machine
-(or the rail's), plus, on the desktop and Android apps, the move to Release
-(`movedToRelease` in the update snapshot) as a local first item with the copy
-of the update card's notice. Opening the card marks what it shows read; the
+`components/AnnouncementsButton.svelte` is a megaphone in the sidebar's foot
+(`SidebarFoot.svelte`), in its own slot right after the update button's, named
+by the foot's tooltip card like its neighbours; its card opens beside the
+sidebar column (`.rail`), its foot on the button's, as the update card does.
+It is also in the narrow desktop window's drawer foot (`RailFrame.svelte`) and
+in the phone header (`MobileNavigation`) on every list but the thread list,
+whose row is full, beside the gear. On a phone its card opens as a sheet.
+`lib/announcements.svelte.ts` holds one feed for every button: the core's list
+for the sidebar's machine (or the app's first machine), plus, on the desktop
+and Android apps, the move to Release (`movedToRelease` in the update
+snapshot) as a local first item with the copy of the update card's notice. Opening the card marks what it shows read; the
 local item is marked through `app_update_moved_seen`. A core without the
 method shows no button unless the local item is there.
 

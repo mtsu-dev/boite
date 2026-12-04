@@ -6,7 +6,7 @@ show up behind one button, so nothing interrupts your work.
 
 ## Reading the messages
 
-The megaphone button sits at the foot of the app rail, beside the update
+The megaphone button sits at the foot of the sidebar, right after the update
 button. On a phone it is at the top of the Activity, Contacts and Mochis
 screens, beside the settings gear: the conversation list's top row has no room
 left. In a narrow desktop window it is at the foot of the side panel, next to

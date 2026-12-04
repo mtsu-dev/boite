@@ -245,7 +245,7 @@ test('dock reserves rail space above the foot and leaves the final thread reacha
   await move('dock');
   expect(await page.evaluate(`(() => {
     const q = document.querySelector('${card}'), list = document.querySelector('[data-project-list]');
-    // The limits moved to the app rail (LimitsButton.svelte): the dock is the column's last part (the width grip aside), inside it.
+    // The limits moved to the sidebar foot (LimitsButton.svelte): the dock is the column's last part (the width grip aside), inside it.
     const column = q.parentElement.getBoundingClientRect();
     return { outside: !list.contains(q), after: q.previousElementSibling === list, last: !q.nextElementSibling || q.nextElementSibling.classList.contains('resize') || q.nextElementSibling.matches('[data-testid="sidebar-foot"]'),
       below: list.getBoundingClientRect().bottom <= q.getBoundingClientRect().top, inside: q.getBoundingClientRect().bottom <= column.bottom };

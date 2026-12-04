@@ -1,9 +1,10 @@
 /**
- * The Boite team's messages as the rail's button shows them
+ * The Boite team's messages as the megaphone button shows them
  * (docs/internals/announcements.md): the list one core fetched for this
  * build, with its read marks, and on the desktop app the move to Release
  * (`appUpdater.movedNotice`) as a local first item. Every button reads this
- * one feed, so the rail and the drawer show the same dot.
+ * one feed, so the sidebar foot, the drawer and the phone header show the
+ * same dot.
  */
 import { announcementText, announcementUrl, type AnnouncementsState } from '@boite/contracts';
 import { appUpdater } from './app-update.svelte';
