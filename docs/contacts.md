@@ -7,7 +7,8 @@ other projects, your machines, your devices or your other contacts.
 ## Before you start
 
 - In Nightly and Dev builds, turn on Contacts in Settings > Experiments. The
-  Contacts button appears in the desktop rail and the phone navigation. Turning
+  Contacts button appears at the foot of the sidebar on the desktop and in the
+  phone navigation. Turning
   Contacts off pauses the links and keeps your contacts and their projects.
   A Release pauses them and keeps your saved choice for the next Nightly or Dev
   build.
