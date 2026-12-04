@@ -61,10 +61,9 @@ follows the same rule.
 An app that follows Nightly without having confirmed Switch to Nightly? moves
 to Release by itself the first time it starts. The update button at the foot
 of the sidebar shows Boite is out in Release!, and on a wide window its card
-opens once with
-that message. Got it, closing the card or starting an update from it puts the
-message away. To
-stay on Nightly, choose it again in Settings, Machines and updates and confirm.
+opens once with that message. Got it, closing the card or starting an update
+from it puts the message away. To stay on Nightly, choose it again in
+Settings, Machines and updates and confirm.
 
 When the Release found cannot read your data yet, the card says so and Boite
 stays on the version it runs: the move finishes with the next Release that can
