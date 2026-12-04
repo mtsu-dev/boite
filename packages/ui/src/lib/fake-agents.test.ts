@@ -157,6 +157,44 @@ test('the fake keeps MEMORY.md under its cap on remember too, as the core does',
   expect((await client.call('agents.brain.get', { agentId: agent.id })).memory).toHaveLength(AGENT_MEMORY_MAX - 10);
 });
 
+test('the fake keeps notebooks as the core does: started with their subject, a missing section added, names refused, and recalled', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  const agent = await client.call('agents.profile.save', { value: { name: 'Scout', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+  expect((await client.call('agents.notebooks.list', { agentId: agent.id })).notebooks).toEqual([]);
+  const started = await client.call('agents.notebook.note', { agentId: agent.id, name: 'Release Train', text: 'Freeze on Monday', about: 'freeze dates' });
+  expect(started).toMatchObject({ name: 'release-train', about: 'freeze dates', created: true });
+  const placed = await client.call('agents.notebook.note', { agentId: agent.id, name: 'release-train', text: 'Lin signs', section: 'Owners' });
+  expect(placed.text).toMatch(/^# release-train: freeze dates\n\n- \S+ Freeze on Monday\n\n## Owners\n- \S+ Lin signs\n$/);
+  expect((await client.call('agents.notebook.get', { agentId: agent.id, name: 'release-train' })).text).toBe(placed.text);
+  await expect(client.call('agents.notebook.note', { agentId: agent.id, name: '../MEMORY', text: 'x' })).rejects.toThrow('domain: expected a notebook name');
+  await expect(client.call('agents.notebook.get', { agentId: agent.id, name: 'garden' })).rejects.toThrow('no notebook garden');
+  const found = await client.call('agents.memory.recall', { agentId: agent.id, query: 'lin signs' });
+  expect(found.hits).toMatchObject([{ source: 'notebook', where: 'release-train' }]);
+  // A day that is no calendar date leaves the line undated, as in the core.
+  await client.call('agents.notebook.note', { agentId: agent.id, name: 'odd', about: 'stamped 2026-99-99', text: 'x' });
+  expect((await client.call('agents.memory.recall', { agentId: agent.id, query: 'stamped' })).hits).toMatchObject([{ where: 'odd', at: null }]);
+  // A mochi's thread acts for that mochi only: naming another one is refused, as in the core.
+  const other = await client.call('agents.profile.save', { value: { name: 'Bea', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+  const { threadId } = await client.call('agents.open', { agentId: agent.id });
+  await expect(client.call('agents.notebook.note', { threadId, agentId: other.id, name: 'garden', text: 'x' })).rejects.toThrow('an agent acts for itself only');
+  expect((await client.call('agents.notebooks.list', { agentId: other.id })).notebooks).toEqual([]);
+});
+
+test('the fake keeps an open list as the core does: one line per item, a closed one in the archive where recall finds it', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  const agent = await client.call('agents.profile.save', { value: { name: 'Scout', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+  expect(await client.call('agents.open.list', { agentId: agent.id })).toMatchObject({ exists: false, items: [], count: 0 });
+  const mockup = await client.call('agents.open.add', { agentId: agent.id, text: 'Confirm the sidebar mockup', waits: 'user' });
+  const invoice = await client.call('agents.open.add', { agentId: agent.id, text: 'Send the invoice to Marc' });
+  expect(mockup.item).toMatchObject({ id: expect.stringMatching(/^[a-z2-9]{4}$/), state: 'waits user', text: 'Confirm the sidebar mockup' });
+  expect((await client.call('agents.open.list', { agentId: agent.id, waiting: true })).items.map(item => item.id)).toEqual([mockup.item.id]);
+  await expect(client.call('agents.open.update', { agentId: agent.id, id: 'zzzz', text: 'x' })).rejects.toThrow('no item zzzz');
+  await client.call('agents.open.close', { agentId: agent.id, id: invoice.item.id, reason: 'sent on Friday' });
+  expect(await client.call('agents.open.list', { agentId: agent.id })).toMatchObject({ exists: true, count: 1, waiting: 1 });
+  const found = await client.call('agents.memory.recall', { agentId: agent.id, query: 'invoice marc' });
+  expect(found.hits).toMatchObject([{ source: 'archive', snippet: expect.stringContaining(`closed [${invoice.item.id}] doing: Send the invoice to Marc`) }]);
+});
+
 test('entrusting a thread keeps the other mochis\' desks; archiving it ends the entrustment, as in the core', async ({ ready }) => {
   const { client } = await ready({ delayMs: 0 });
   const save = (name: string) => client.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'active' } });

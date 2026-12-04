@@ -234,6 +234,36 @@ newer fact replaces. When only its memory changed since its last answer, the
 mochi is told the lines added and removed rather than all it knows again. Its
 memory and identity stay when you change its model.
 
+`MEMORY.md` stays a short map. The detail of one subject, a project or a
+person, goes in a notebook of its own, `notebooks/<name>.md` in the brain
+folder: the mochi sees the list every time but reads a notebook only when that
+subject comes up. When its memory grows past its target, the helper moves the
+detail of the largest subjects into their notebooks and leaves a line pointing
+to each. To find something it once knew, the mochi can also search its
+notebooks, its older notes, its earlier conversations and the final answers of
+the threads on its desk. A notebook you copy into that folder, another mochi's
+`MEMORY.md` for example, is read like the others.
+
+What the mochi follows or waits for, a promise it made, an answer it waits
+from you, a review it waits on, goes in its open list, `OPEN.md` in the brain
+folder: one line per item with a short id, its state and its dates. The mochi
+adds, updates and closes items itself; a closed item moves to its older notes,
+dated, where it can still find it. The list starts with the first item, or with
+the first nightly tidy, which moves the follow-ups out of `MEMORY.md`.
+
+At night, around 3 a.m., after a day you spoke with it and while it is not
+working, a mochi tidies its memory on its own, outside its conversation and
+without a message: it merges repeated lines, drops what the day made stale,
+moves the detail of a subject into its notebook, closes in its open list what
+the day settled and marks the items that have not moved in two weeks, so it
+asks you whether they still hold. A line it drops goes to the older notes, and
+each tidy keeps the files as they were for a week, so the last one can be
+undone. The mochi notes that you agreed to something only with your own words,
+the day you said them and what they answered; a "yes" it cannot tie to one
+proposal is noted as still waiting for your answer. To stop the tidy alone, ask
+the mochi: it proposes a Tidy memory at night card that you apply. Turning off
+Update memory after each answer stops it too.
+
 The model, effort and permission chips under its message box change its
 settings, as its settings page does, and its next answer uses them. On a
 paired device they only show its settings.
@@ -250,7 +280,10 @@ conversation in the same thread, with a short note of what to carry over. Its
 memory, routines, desk and settings stay, and you still see everything above.
 A line in the thread marks where the new conversation starts. If the mochi is
 answering, the new conversation starts once that answer ends. A mochi starts
-one by itself at most every 30 minutes; ask it when you want one sooner.
+one by itself at most every 30 minutes; ask it when you want one sooner. Once
+its conversation has been compacted three times, the mochi is reminded to put
+what matters in its memory and notebooks, then to start a new conversation
+when its work reaches a clean stopping point.
 
 You can also start one yourself: open the mochi's menu, in the list or at the
 top of its conversation, and choose New conversation. The note is optional and
@@ -305,8 +338,8 @@ On the desktop, right click the mochi at the head of the sidebar and pick Move
 to a machine, or use the Machine row of its settings.
 Its memory, notes, routines and the end of its conversation go along; the old
 conversation stays archived where it was. A mochi at work moves once its turn
-and the threads it started are done. Its `skills/` folder and its choice of
-connectors stay behind.
+and the threads it started are done. Its `skills/` and `notebooks/` folders,
+and its choice of connectors, stay behind.
 
 ## Teams
 

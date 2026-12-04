@@ -1,6 +1,8 @@
 import type { DelegationConfig, DelegationProfile, PermissionMode, RequestId } from './index';
 import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettingRequestParams, AgentSettingsReading, AgentSettingsReadParams } from './agent-setting-requests';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
+import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
+import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
 
 /**
  * A persistent agent is a thread with an identity. Its conversation is its own
@@ -23,6 +25,13 @@ export interface AgentRuntimeConfig {
    * turn never waits for it. On unless the owner turns it off.
    */
   autoMemory?: boolean;
+  /**
+   * Once a night, around 3 a.m. local time, a pass outside the conversation
+   * tidies MEMORY.md, the open list and the notebooks from the day's
+   * exchanges (`agents/tidy.ts`), silently. Runs only while `autoMemory` is
+   * on too. On unless the owner turns it off.
+   */
+  nightlyTidy?: boolean;
   /**
    * Every project and desk fact wakes this bot. Default false: then only facts
    * about threads it started, was entrusted or watches (`boite mochi watch`), and
@@ -544,6 +553,53 @@ export interface AgentsRpcMethods {
    * (`placeMemoryNote`).
    */
   'agents.memory.note': { params: { threadId?: string; agentId?: string; text: string; replace?: string; section?: string }; result: AgentBrain };
+  /**
+   * The notebooks of the agent's brain (`notebooks/<name>.md`), one domain
+   * each, which no turn reads by itself. From its own thread or the owner.
+   */
+  'agents.notebooks.list': { params: { threadId?: string; agentId?: string }; result: { folder: string; notebooks: AgentNotebook[] } };
+  /** One notebook whole, refused when the brain has none of that name. */
+  'agents.notebook.get': { params: { threadId?: string; agentId?: string; name: string }; result: AgentNotebookText };
+  /**
+   * `boite mochi remember --domain <name>`: a dated line in that notebook,
+   * created at need, placed as `agents.memory.note` places one in MEMORY.md.
+   * `about` (what it covers) becomes its first heading.
+   */
+  'agents.notebook.note': { params: { threadId?: string; agentId?: string; name: string; text: string; replace?: string; section?: string; about?: string }; result: AgentNotebookText & { created: boolean } };
+  /**
+   * `boite mochi recall <words>`: excerpts of the agent's notebooks, its older
+   * notes, its earlier conversations (before its last compaction or new
+   * conversation) and the final answers of the threads on its desk, best
+   * first, at most `limit` of them (`AGENT_RECALL_DEFAULT` when absent, 1 to
+   * `AGENT_RECALL_MAX`), `more` counting the rest. Reads only.
+   */
+  'agents.memory.recall': { params: { threadId?: string; agentId?: string; query: string; limit?: number }; result: { query: string; hits: AgentRecallHit[]; more: number } };
+  /**
+   * The mochi's open list (`OPEN.md`, `agent-open.ts`): what it follows, in
+   * progress or waiting. `waiting`: the items that wait for the user alone.
+   * From its own thread, a paired device or the owner.
+   */
+  'agents.open.list': { params: { threadId?: string; agentId?: string; waiting?: boolean }; result: AgentOpenList };
+  /**
+   * `boite mochi open add`: one item, with a new id, starting OPEN.md when
+   * there is none. `waits` says who it waits for; left out, it is in
+   * progress. Only the mochi (its own thread) and the owner write the list.
+   */
+  'agents.open.add': { params: { threadId?: string; agentId?: string; text: string; waits?: 'user' | 'other'; blockedBy?: string; see?: string }; result: { item: AgentOpenItem; path: string; count: number } };
+  /** `boite mochi open update <id>`: what it gives replaces; `waits: null` puts it back in progress, `null` clears `blockedBy` or `see`. */
+  'agents.open.update': { params: { threadId?: string; agentId?: string; id: string; text?: string; waits?: 'user' | 'other' | null; blockedBy?: string | null; see?: string | null }; result: { item: AgentOpenItem; path: string } };
+  /** `boite mochi open close <id>`: the item leaves the list for `memories-archive.md`, dated, where `agents.memory.recall` finds it. */
+  'agents.open.close': { params: { threadId?: string; agentId?: string; id: string; reason?: string }; result: { item: AgentOpenItem; archive: string; count: number } };
+  /** The notes of the mochi's last nightly tidies, newest first, and whether the tidy is on. From its own thread, a paired device or the owner. */
+  'agents.tidy.notes': { params: { threadId?: string; agentId?: string }; result: { enabled: boolean; running: boolean; notes: AgentTidyNote[] } };
+  /** Starts the nightly tidy now, whatever the hour, unless the mochi works or a memory pass runs. The owner's. */
+  'agents.tidy.run': { params: { agentId: string }; result: { threadId: string } };
+  /**
+   * Puts back the brain files one tidy rewrote (the newest, or the one of
+   * `at`). Refused when one changed since, unless `force`: the files as they
+   * stand then go beside the backup first, so nothing is lost.
+   */
+  'agents.tidy.undo': { params: { threadId?: string; agentId?: string; at?: number; force?: boolean }; result: { at: number; restored: string[] } };
   /**
    * Starts a new conversation on the mochi's thread: its next turn opens a
    * fresh provider session that carries none of the earlier messages, while

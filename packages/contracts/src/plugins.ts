@@ -161,6 +161,10 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
 export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
   { name: 'agents.trigger.', reason: 'only the owner configures a mochi\'s triggers and receives webhook credentials' },
   { name: 'agents.checkpoints', reason: 'a mochi\'s checkpoints are for the owner and their paired devices; no plugin permission opens them yet' },
+  { name: 'agents.notebooks.list', reason: 'a mochi\'s notebooks, the detail of its memory, are for the owner and their paired devices; no plugin permission opens them for now' },
+  { name: 'agents.notebook.get', reason: 'a mochi\'s notebooks, the detail of its memory, are for the owner and their paired devices; no plugin permission opens them for now' },
+  { name: 'agents.open.list', reason: 'a mochi\'s open list is for the owner and their paired devices' },
+  { name: 'agents.tidy.notes', reason: 'the notes of a mochi\'s nightly tidies are for the owner and their paired devices' },
   { name: 'accounts.', reason: 'the agents\' sign-ins and their settings are the owner\'s' },
   { name: 'quotas.alert', reason: 'an account\'s alert thresholds are the owner\'s account settings' },
   { name: 'providers.probe', reason: 'it starts an agent with the owner\'s login' },
