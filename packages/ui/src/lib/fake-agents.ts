@@ -1,7 +1,7 @@
-import { nextAgentOccurrence, placeMemoryNote, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
+import { agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, placeMemoryNote, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './fake-client/builtin-bots';
 import type {
-  AgentAccountGrant, AgentBuiltin, AgentBrain, AgentBrainRoot, AgentEntrustment, AgentProfile, AgentQueuedMove, AgentRecord, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentSession, AgentStatus, AgentWatch, AgentsRpcMethods, AgentsSnapshot, RpcParams, RpcResult, Thread, Turn
+  AgentAccountGrant, AgentBuiltin, AgentSchedule, AgentBrain, AgentBrainRoot, AgentEntrustment, AgentProfile, AgentQueuedMove, AgentRecord, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentSession, AgentStatus, AgentWatch, AgentsRpcMethods, AgentsSnapshot, RpcParams, RpcResult, Thread, Turn
 } from '@boite/contracts';
 import { RpcFailure } from './client';
 import { FakeAgentTriggers } from './fake-agent-triggers';
@@ -179,6 +179,8 @@ export class FakeAgents {
   builtinThread(kind: AgentBuiltin): string | null { const row = this.builtin(kind); return row ? this.threadOf(row.id) : null; }
   /** Every agent not archived, oldest first. */
   liveProfiles(): AgentProfile[] { return [...this.profiles.values()].filter(a => a.status !== 'archived').sort(byCreation).map(a => structuredClone(a)); }
+  /** The agent's routines, as stored: where a setting card reads its morning brief. */
+  routinesOf(agentId: string): AgentRoutine[] { return [...this.routines.values()].filter(r => r.agentId === agentId).map(r => structuredClone(r)); }
   configOf(id: string): AgentRuntimeConfig { return this.runtime(id); }
   /** Whether the owner set the agent's runtime policy: only then does it limit the models. */
   hasPolicy(id: string): boolean { return this.configs.has(id); }
@@ -194,7 +196,7 @@ export class FakeAgents {
     this.refuse(`model: ${this.profile(owner).name} runs only on the models its settings allow; change its model in its settings`);
   }
   /** An applied agent setting card, written as the agent's settings would. */
-  writeSetting(agentId: string, change: { profile?: Partial<Pick<AgentProfile, 'name' | 'domain' | 'instructions' | 'avatar' | 'status'>>; selection?: AgentSelection; projectIds?: string[]; config?: AgentRuntimeConfig }): AgentProfile {
+  writeSetting(agentId: string, change: { profile?: Partial<Pick<AgentProfile, 'name' | 'domain' | 'instructions' | 'avatar' | 'status' | 'notify' | 'watchMinutes'>>; selection?: AgentSelection; projectIds?: string[]; config?: AgentRuntimeConfig }): AgentProfile {
     const agent = this.profile(agentId);
     if (change.config) this.configs.set(agentId, structuredClone(change.config));
     return this.saveProfile({ id: agent.id, expectedRevision: agent.revision, value: { ...agent, ...change.profile, ...(change.selection ? { selection: change.selection } : {}), ...(change.projectIds ? { projectIds: change.projectIds } : {}) } }, false);
@@ -403,6 +405,7 @@ export class FakeAgents {
     'agents.routine.save': p => this.saveRoutine(p),
     'agents.routine.remove': p => this.removeRoutine(p),
     'agents.routine.run': p => this.runRoutine(p),
+    'agents.checkpoints': () => [],
     'agents.trigger.save': p => this.triggers.save(p),
     'agents.trigger.remove': p => this.triggers.remove(p),
     'agents.trigger.test': p => this.triggers.test(p),
@@ -541,17 +544,23 @@ export class FakeAgents {
     return { avatar };
   }
 
-  private saveProfile(p: RpcParams<'agents.profile.save'>, wakes: boolean): AgentProfile {
+  private saveProfile(p: RpcParams<'agents.profile.save'>, wakes: boolean, morning = true): AgentProfile {
     if (typeof p.value.name !== 'string' || !p.value.name.trim()) this.refuse('name: expected nonempty text');
     const previous = p.id ? this.profile(p.id) : null;
     if (previous && previous.revision !== p.expectedRevision) this.refuse('profile revision changed');
     if (typeof p.value.avatar === 'string' && isAgentPicture(p.value.avatar) && p.value.avatar !== previous?.avatar && !this.pictures.has(p.value.avatar.trim())) {
       this.refuse(`avatar: ${p.value.avatar} is no picture this machine holds; import it with agents.picture.put first`);
     }
-    const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, builtin: _builtin, pinned: sentPin, ...rest } = p.value as AgentProfile;
+    const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, builtin: _builtin, pinned: sentPin, notify: sentNotify, watchMinutes: sentWatch, ...rest } = p.value as AgentProfile;
     if (sentPin !== undefined && typeof sentPin !== 'boolean') this.refuse('pinned: expected a boolean');
+    // As the core's `writingFields`: an omitted field keeps its value, a default leaves the record.
+    const notify = sentNotify === undefined ? previous?.notify : sentNotify;
+    const watch = sentWatch === undefined ? previous?.watchMinutes : sentWatch;
+    if (notify !== undefined && !AGENT_NOTIFY.includes(notify)) this.refuse(`notify: expected ${AGENT_NOTIFY.join(', ')}`);
+    if (watch != null && (!Number.isSafeInteger(watch) || watch < AGENT_WATCH_MINUTES.min || watch > AGENT_WATCH_MINUTES.max)) this.refuse(`watchMinutes: expected an integer from ${AGENT_WATCH_MINUTES.min} to ${AGENT_WATCH_MINUTES.max}`);
+    const written = { ...rest, ...(notify === undefined || notify === AGENT_NOTIFY[0] ? {} : { notify }), ...(watch == null ? {} : { watchMinutes: watch }) };
     // As the core: a save that omits the pin keeps it; only a pinned bot carries the field.
-    const value = (sentPin ?? previous?.pinned) === true ? { ...rest, pinned: true } : rest;
+    const value = (sentPin ?? previous?.pinned) === true ? { ...written, pinned: true } : written;
     // A save never makes or unmakes a built-in bot, and a built-in keeps Boite's domain and instructions.
     if (previous?.builtin) {
       if (value.domain !== previous.domain) this.refuse(BUILTIN_LOCKED('domain'));
@@ -572,9 +581,10 @@ export class FakeAgents {
       if (move) this.moving = Promise.all([this.moving, move]).then(() => {});
     }
     if (!previous) {
-      // As the core: the agent's thread at once, and a first turn there where it introduces itself.
+      // As the core: its thread at once, its morning brief unless it is a built-in, and a first turn where it introduces itself and proposes routines.
       this.makeThread(agent);
-      if (wakes) this.wake(agent.id, `You were just created. Introduce yourself in two sentences, read your instructions, create the routines they call for, then say what you will do and when.\n\nYour instructions:\n${agent.instructions || '(none yet)'}`, 'event', 'Just created');
+      if (morning) this.morning(agent.id, AGENT_MORNING_TIME);
+      if (wakes) this.wake(agent.id, `You were just created. Introduce yourself in two sentences, read your instructions, create the routines they call for, then look at your projects and propose one to three routines without creating them, and say what you will do and when.\n\nYour instructions:\n${agent.instructions || '(none yet)'}`, 'event', 'Just created');
     } else if (wakes && previous.instructions !== agent.instructions && agent.status !== 'archived') {
       this.wake(agent.id, `Your instructions changed. Check your routines still match them and tell the user in one or two lines what changed.\n\nYour instructions:\n${agent.instructions}`, 'event', 'Instructions changed');
     }
@@ -598,7 +608,7 @@ export class FakeAgents {
       return structuredClone(agent);
     }
     const selection = this.builtinRoute(p.selection);
-    const created = this.saveProfile({ value: { name, domain: shipped.domain, instructions: shipped.instructions, avatar: '', status: 'active', projectIds: [], selection } }, true);
+    const created = this.saveProfile({ value: { name, domain: shipped.domain, instructions: shipped.instructions, avatar: '', status: 'active', projectIds: [], selection } }, true, false);
     // `saveProfile` never makes a built-in from a client's value: the core marks it here.
     const agent = { ...this.profile(created.id), builtin: p.kind };
     this.profiles.set(agent.id, agent);
@@ -759,12 +769,32 @@ export class FakeAgents {
     const lastScheduledAt = s.kind === 'once' && changed ? null : previous?.lastScheduledAt ?? null;
     const nextAt = !p.value.enabled || spent ? null : previous?.enabled && !changed ? previous.nextAt : s.kind === 'once' ? s.at : nextOccurrence(s, Date.now());
     const quietRun = check === (previous?.check ?? null) ? previous?.quietRun ?? 0 : 0;
-    const routine = this.stamp({ ...p.value, check, checkSeen, nextAt, lastTurnId: previous?.lastTurnId ?? null, lastOutcome: previous?.lastOutcome ?? null, lastScheduledAt, quietRun }, previous, 'routine') as AgentRoutine;
+    // As the core: the morning brief's mark is given once, by the owner, and every later save keeps it.
+    const { builtin: sentMark, ...value } = p.value;
+    if (previous?.builtin === 'morning' && p.threadId !== undefined && value.enabled !== previous.enabled) this.refuse(`routine: the user turns the morning brief ${previous.enabled ? 'off' : 'on'}; ask with boite settings mochi request morningBrief ${previous.enabled ? 'off' : '<HH:mm>'} --why <reason>`);
+    if (!previous?.builtin && sentMark !== undefined) {
+      if (sentMark !== 'morning') this.refuse('builtin: expected morning');
+      if (p.threadId !== undefined) this.refuse('builtin: only the owner adds the morning brief; ask for it with boite settings mochi request morningBrief <HH:mm> --why <reason>');
+      if (agentMorningRoutine(this.routines.values(), agent.id)) this.refuse(`builtin: ${agent.name} already has a morning brief`);
+    }
+    const builtin = previous?.builtin ?? sentMark, { apart: sent, ...kept } = value, apart = sent === undefined || sent === null ? previous?.apart === true : sent === true;
+    const routine = this.stamp({ ...kept, ...(builtin ? { builtin } : {}), ...(apart ? { apart: true } : {}), check, checkSeen, nextAt, lastTurnId: previous?.lastTurnId ?? null, lastOutcome: previous?.lastOutcome ?? null, lastScheduledAt, quietRun }, previous, 'routine') as AgentRoutine;
     this.routines.set(routine.id, routine);
     this.bump();
     return structuredClone(routine);
   }
+  /** The core's `AgentRoutines.morning`: the morning brief on at `time`, made if missing, or off with null. */
+  morning(agentId: string, time: string | null): AgentRoutine | null {
+    const current = agentMorningRoutine(this.routines.values(), agentId);
+    if (time === null) return current?.enabled ? this.saveRoutine({ id: current.id, expectedRevision: current.revision, value: { ...current, enabled: false } }) : current ?? null;
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    if (!current) return this.saveRoutine({ value: { agentId, name: AGENT_MORNING_NAME, prompt: AGENT_MORNING_PROMPT, schedule: { kind: 'daily', time, timezone }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null, builtin: 'morning', apart: true } });
+    const schedule: AgentSchedule = current.schedule.kind === 'daily' ? { ...current.schedule, time } : { kind: 'daily', time, timezone };
+    return this.saveRoutine({ id: current.id, expectedRevision: current.revision, value: { ...current, schedule, enabled: true } });
+  }
   private removeRoutine(p: RpcParams<'agents.routine.remove'>): RpcResult<'agents.routine.remove'> {
+    // As the core: the morning brief is the user's, a mochi asks with a card to turn it off.
+    if (p.threadId !== undefined && this.routines.get(p.routineId)?.builtin === 'morning') this.refuse('routine: the morning brief is the user\'s; ask to turn it off with boite settings mochi request morningBrief off --why <reason>');
     if (!this.routines.delete(p.routineId)) this.refuse(`routineId: unknown routine ${p.routineId}`);
     this.bump();
     return { removed: true };

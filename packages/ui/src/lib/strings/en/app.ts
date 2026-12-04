@@ -13,7 +13,7 @@ export const strings = {
     noEndpointBody:
       'On one of your machines, open Settings, Machines, Add a device, and scan or type its code here.',
     openSettings: 'Open settings',
-    /** The column of buttons down the window's left edge (AppRail.svelte). */
+    /** The buttons at the foot of the desktop's list (SidebarFoot.svelte). */
     rail: {
       label: 'Boite',
       waitingOne: '1 needs you',
@@ -24,12 +24,6 @@ export const strings = {
       /** The subagents at work beside it, the lighter number on the same button. */
       subagentsOne: '1 subagent',
       subagentsMany: '{count} subagents',
-      bots: 'Mochis',
-      add: 'New mochi or team',
-      botWaiting: '{name} needs you',
-      botFailed: '{name} failed',
-      botWorking: '{name} is at work',
-      botPaused: '{name} is paused',
       /** The same states as the two words beside a mochi's name when the pointer is on its picture. */
       state: { waiting: 'needs you', failed: 'failed', working: 'at work', paused: 'paused' },
       /** A mochi or team with replies not read yet: its picture's badge, in words. */

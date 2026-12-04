@@ -8,10 +8,7 @@
   import { GroupLinks } from '../../lib/group-links.svelte';
   import { strings } from '../../lib/strings';
   import { workspace } from '../../lib/workspace.svelte';
-  import { awaitsFirstTask } from '../../lib/bot-first-task';
   import DeskCard from './DeskCard.svelte';
-  import AgentAvatar from './AgentAvatar.svelte';
-  import { avatarLit } from '../../lib/avatar-lit';
 
   /**
    * The threads a bot started, was handed or follows, from its desk: Working on,
@@ -21,18 +18,15 @@
    * it off the desk. The snapshot carries the open bot's desk only.
    */
   /**
-   * `onstart`: the column's empty desk, one prompt in its middle, the conversation with the composer ready.
-   * `ontask`: the Desk panel's, the composer beside it; without `onstart` an empty list is a line under its heading,
+   * `ontask`: the panel's way into a first task, the composer beside it. An empty list is a line under its heading,
    * and each heading carries a glyph like the panel's other sections.
    */
-  let { view, agentId, onstart, ontask }: { view: AgentsView; agentId: string; onstart?: () => void; ontask?: () => void } = $props();
+  let { view, agentId, ontask }: { view: AgentsView; agentId: string; ontask?: () => void } = $props();
   const store = $derived(view.store);
   const t = $derived(strings.agents.deskPanel);
   const now = $derived(minuteClock.now);
   const sections = $derived(splitDesk(view.snapshot?.watches.filter(w => w.agentId === agentId) ?? []));
-  /** The column beside the chat (`onstart`) leaves a bot with nothing yet to the prompt over the chat; the desk sheet keeps its line. */
-  const first = $derived(!!onstart && awaitsFirstTask(store, view, agentId));
-  const profile = $derived(view.snapshot?.profiles.find(agent => agent.id === agentId));
+
 
   /** A thread of another machine of the group opens there, when this client reaches that machine. */
   function remoteOf(watch: AgentWatch) {
@@ -80,25 +74,19 @@
   {/each}
 {/snippet}
 
-<div class="bot-work" class:idle={!!onstart && !sections.handling.length && !sections.done.length} data-testid="desk-work">
+<div class="bot-work" data-testid="desk-work">
   {#if sections.handling.length || sections.done.length}
     {#if sections.handling.length}
-      <h3 class="bot-section" data-testid="bot-handling">{#if !onstart}<ListTodo size={13} strokeWidth={1.75} />{/if}{t.handling} <span class="bot-section-count">{sections.handling.length}</span></h3>
+      <h3 class="bot-section" data-testid="bot-handling"><ListTodo size={13} strokeWidth={1.75} />{t.handling} <span class="bot-section-count">{sections.handling.length}</span></h3>
       {@render rows(sections.handling, false)}
     {/if}
     {#if sections.done.length}
-      <h3 class="bot-section" data-testid="bot-done">{#if !onstart}<CheckCheck size={13} strokeWidth={1.75} />{/if}{t.done} <span class="bot-section-count">{sections.done.length}</span></h3>
+      <h3 class="bot-section" data-testid="bot-done"><CheckCheck size={13} strokeWidth={1.75} />{t.done} <span class="bot-section-count">{sections.done.length}</span></h3>
       {@render rows(sections.done, true)}
     {/if}
-  {:else if !onstart}
-    <!-- On the Desk panel the empty line sits under the heading it describes, its action beside it. -->
+  {:else}
+    <!-- The empty line sits under the heading it describes, its action beside it. -->
     <h3 class="bot-section"><ListTodo size={13} strokeWidth={1.75} />{t.handling}</h3>
     <p class="desk-empty desk-empty-row"><span>{t.workEmpty}</span>{#if ontask && store.owner}<button type="button" class="small" data-testid="desk-work-start" onclick={ontask}><span class="ui-label">{t.workStart}</span></button>{/if}</p>
-  {:else if !first}
-    <!-- An empty desk is one prompt in the column's middle; with no conversation either it moves over the chat (AgentsPage). -->
-    <!-- Its face over the line, the open bot's so in its colours: an empty desk reads as this bot's, not a blank. -->
-    {#if profile}<span class="bot-work-face" aria-hidden="true"><AgentAvatar kind="profile" id={profile.id} name={profile.name} avatar={profile.avatar} size={40} lit={avatarLit({ open: true })} /></span>{/if}
-    <p class="bot-work-empty">{t.workEmpty}</p>
-    {#if onstart && store.owner}<button type="button" class="small bot-work-start" data-testid="desk-work-start" onclick={onstart}><span class="ui-label">{t.workStart}</span></button>{/if}
   {/if}
 </div>

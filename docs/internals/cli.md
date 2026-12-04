@@ -587,6 +587,7 @@ boite mochi remember [--section <title>] [--replace <start>] <fact>
 boite mochi routines
 boite mochi triggers
 boite mochi schedule <json>
+boite mochi checkpoints [routine]
 boite mochi unschedule <routine-id>
 boite mochi watch|unwatch <thread-id>
 boite mochi new-session [--note <text>]
@@ -1055,8 +1056,9 @@ thread. The MCP tool takes it as `boite_settings_request` with `page:
 `archived`), `projects` (those entrusted to it), `model`, `effort`,
 `autoMemory` (the memory pass), `eventWakes` (automatic project and desk wakes),
 `addProjects` (the mochi may add a folder of its machine as a project, off by
-default), `subagents` and `dailyBudget` (dollars a day,
-or `null` for none). It prints the mochi's name, each value and, for status,
+default), `subagents`, `dailyBudget` (dollars a day,
+or `null` for none), and when it writes to the user: `notify`, `watch` and
+`morningBrief` ([mochis](mochis.md)). It prints the mochi's name, each value and, for status,
 projects, models and efforts, the choices; a model reads `<provider>/<model>`,
 and its choices span every provider signed in on the machine. The listing cuts
 long instructions and choice lists to their start, one key or `--json` prints
@@ -1146,8 +1148,8 @@ end, under `## <title>` with `--section <title>` (at the end when no heading
 has that title), or in place of the one line that starts with `<start>` with
 `--replace <start>`: none or several such lines refuse it and name them. `mochi
 routines` lists its routines, `mochi schedule <json>` saves one (`name`,
-`prompt`, `schedule`, with `id` to edit one, keeping what the edit leaves out, and `enabled`), `mochi unschedule
-<routine-id>` removes one. `mochi watch|unwatch <thread-id>` puts a thread of
+`prompt`, `schedule`, with `id` to edit one, keeping what the edit leaves out, `enabled`, `check` and `apart`), `mochi unschedule
+<routine-id>` removes one. `mochi checkpoints` lists the last checkpoint each routine run apart left, `mochi checkpoints <routine>` (its id or name) the last five of one with their text (`agents.checkpoints`). `mochi watch|unwatch <thread-id>` puts a thread of
 its projects on its desk or takes one off; a watched thread wakes the mochi at
 once, one it only wrote to waits for its routines. `mochi new-session [--note
 <text>]` starts a new conversation in the same thread, at once when the

@@ -442,7 +442,7 @@ export class AgentProjects {
         const agent = this.#store.records.find('profile', agentId);
         if (agent?.status !== 'active' || !this.follows(agentId, threadId)) continue;
         this.notify(agent, `stall:${turn.id}`, `Thread ${thread.id}, titled ${quoted(thread.title)}, has a running turn that produced nothing for ${minutes} minutes. `
-          + `Read it with boite thread show ${thread.id}; steer it with boite thread send, or stop it with boite thread stop ${thread.id}.`, NOTICE_BATCH_MS, [thread.id]);
+          + `Read it with boite thread show ${thread.id}; steer it with boite thread send, or stop it with boite thread stop ${thread.id}.`, NOTICE_BATCH_MS, [thread.id], undefined, true);
       }
       this.#store.changed();
     }
@@ -477,7 +477,7 @@ export class AgentProjects {
         const seen = this.#core.pullRequestWatches.of(threadId).find(w => w.url.toLowerCase() === now.url.toLowerCase())?.seen;
         const counts = seen ? ` (${seen.checks.failed} of ${seen.checks.total} failed on ${seen.head})` : '';
         this.notify(agent, `pr-checks:${now.url}:${seen?.head ?? Date.now()}`, `Checks fail on pull request #${now.number} of thread ${thread.id}, titled ${quoted(thread.title)}${counts}: ${quoted(now.url)}. `
-          + `Its thread is ${thread.status}; steer it with boite thread send ${thread.id} if it is not fixing them.`, NOTICE_BATCH_MS, [thread.id]);
+          + `Its thread is ${thread.status}; steer it with boite thread send ${thread.id} if it is not fixing them.`, NOTICE_BATCH_MS, [thread.id], undefined, true);
       }
     }
   }
@@ -556,7 +556,7 @@ export class AgentProjects {
         const seen = this.#core.pullRequestWatches.of(child.id).find(w => w.url.toLowerCase() === now.url.toLowerCase())?.seen;
         const counts = seen ? ` (${seen.checks.failed} of ${seen.checks.total} failed on ${seen.head})` : '';
         this.notify(agent, `pr-checks:${now.url}:${seen?.head ?? Date.now()}`, `Checks fail on pull request #${now.number} of ${of}${counts}: ${quoted(now.url)}. `
-          + `Thread ${child.id} is ${child.status}; steer its parent with boite thread send ${desk.id} if it is not fixing them.`, NOTICE_BATCH_MS, [desk.id]);
+          + `Thread ${child.id} is ${child.status}; steer its parent with boite thread send ${desk.id} if it is not fixing them.`, NOTICE_BATCH_MS, [desk.id], undefined, true);
       }
     }
   }
@@ -737,11 +737,14 @@ export class AgentProjects {
    * one of them is on the desk as started, entrusted or watched. `turn`: a
    * thread's finished turn, one per thread, with the shorter text it carries
    * when it waits for a routine; `paced` waits that thread's step (`wake-pace.ts`).
+   * `needs`: it calls for the mochi's action (a failed turn, a question, a
+   * permission, a silent thread, failing checks), so a routine's pass run apart
+   * passes it on rather than keeping it (`AgentFact.needs`).
    */
-  notify(agent: AgentProfile, key: string, text: string, delay: number | 'paced' = NOTICE_BATCH_MS, threadIds?: ThreadId[], turn?: { paced: string; brief: string }): boolean {
+  notify(agent: AgentProfile, key: string, text: string, delay: number | 'paced' = NOTICE_BATCH_MS, threadIds?: ThreadId[], turn?: { paced: string; brief: string }, needs = false): boolean {
     if (this.#closed) return false;
     const urgent = this.#core.agentRuntime.factThreads({ text, threadIds }).some(id => this.urgent(agent.id, id));
-    return this.#core.agentRuntime.fact(agent.id, { key, text: trimmed(text, NOTICE_TEXT + 500), ...(delay === 'paced' ? {} : { delay }), threadIds, urgent, ...(turn ? { paced: turn.paced, brief: trimmed(turn.brief, NOTICE_TEXT + 500) } : {}) });
+    return this.#core.agentRuntime.fact(agent.id, { key, text: trimmed(text, NOTICE_TEXT + 500), ...(delay === 'paced' ? {} : { delay }), threadIds, urgent, ...(turn ? { paced: turn.paced, brief: trimmed(turn.brief, NOTICE_TEXT + 500) } : {}), ...(needs ? { needs } : {}) });
   }
 
   /**
@@ -797,7 +800,7 @@ export class AgentProjects {
     const text = `${head}${answer === null ? 'No text answer.' : `Its final answer: ${quoted(trimmed(answer, NOTICE_TEXT))}`}`;
     const paced = turn.status === 'error' ? undefined : { paced: thread.id, brief: `${head}${answer === null ? 'No text answer.' : `Its final answer: ${quoted(cutAnswer(answer, thread.id))}`}` };
     const delay = paced && !answersMochi(this.#core, turn) ? 'paced' as const : NOTICE_BATCH_MS;
-    for (const agent of concerned) this.notify(agent, `turn:${turn.id}`, text, delay, [thread.id], paced);
+    for (const agent of concerned) this.notify(agent, `turn:${turn.id}`, text, delay, [thread.id], paced, turn.status === 'error');
   }
 
   #noticeQuestion(question: QuestionRequest): void {
@@ -806,7 +809,7 @@ export class AgentProjects {
     const options = question.options.length ? `\nOptions, by id: ${JSON.stringify(Object.fromEntries(question.options.map(option => [option.id, option.label])))}` : '';
     for (const agent of this.#concerned(thread)) {
       this.notify(agent, `ask:${question.id}`, `Thread ${thread.id}, titled ${quoted(thread.title)}, asks the user, ask ${question.id} (still pending when you read this only if boite thread show lists it).\nQuestion: ${quoted(trimmed(question.text, NOTICE_TEXT))}${options}`,
-        this.follows(agent.id, thread.id) ? NOTICE_BATCH_MS : QUESTION_GRACE_MS, [thread.id]);
+        this.follows(agent.id, thread.id) ? NOTICE_BATCH_MS : QUESTION_GRACE_MS, [thread.id], undefined, true);
     }
   }
 
@@ -815,7 +818,7 @@ export class AgentProjects {
     if (!this.#watched(thread)) return;
     for (const agent of this.#concerned(thread)) {
       if (!this.follows(agent.id, thread.id)) continue;
-      this.notify(agent, `permission:${request.id}`, `Thread ${thread.id}, titled ${quoted(thread.title)}, waits on the user's permission for the tool ${quoted(request.toolName)}${request.description ? `, described as ${quoted(trimmed(request.description, 600))}` : ''}. Only the user can allow it.`, QUESTION_GRACE_MS, [thread.id]);
+      this.notify(agent, `permission:${request.id}`, `Thread ${thread.id}, titled ${quoted(thread.title)}, waits on the user's permission for the tool ${quoted(request.toolName)}${request.description ? `, described as ${quoted(trimmed(request.description, 600))}` : ''}. Only the user can allow it.`, QUESTION_GRACE_MS, [thread.id], undefined, true);
     }
   }
 
@@ -860,9 +863,11 @@ export function registerResidentMethods(core: Core): void {
   const projects = () => core.workforce.projects;
   // `machine`: a thread of another machine of the group, asked of that machine (`group-bots.ts`).
   const group = () => core.workforce.group;
-  core.router.register('resident.view', params => projects().view(params.threadId));
-  core.router.register('resident.threads', params => params.machine === undefined ? projects().threads(params) : group().threads(params));
-  core.router.register('resident.thread', params => params.machine === undefined ? projects().detail(params) : group().detail(params));
+  // A routine's pass run apart reads its mochi's projects and threads as the mochi (apart.ts `reader`); it acts on none.
+  const read = <P extends { threadId: ThreadId }>(params: P): P => ({ ...params, threadId: core.workforce.apart.reader(params.threadId) });
+  core.router.register('resident.view', params => projects().view(read(params).threadId));
+  core.router.register('resident.threads', params => params.machine === undefined ? projects().threads(read(params)) : group().threads(read(params)));
+  core.router.register('resident.thread', params => params.machine === undefined ? projects().detail(read(params)) : group().detail(read(params)));
   core.router.register('resident.act', params => params.machine === undefined ? projects().act(params) : group().act(params));
   core.router.register('resident.answer', params => params.machine === undefined ? projects().answer(params) : group().answer(params));
   core.router.register('resident.send', params => group().send(params));

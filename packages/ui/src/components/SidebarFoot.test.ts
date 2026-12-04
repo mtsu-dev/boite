@@ -5,7 +5,7 @@ import { Store, store as primary } from '../lib/store.svelte';
 import { strings } from '../lib/strings';
 import { inbox } from '../lib/inbox.svelte';
 import { workspace } from '../lib/workspace.svelte';
-import AppRail from './AppRail.svelte';
+import SidebarFoot from './SidebarFoot.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let stores: Store[] = [];
@@ -39,12 +39,12 @@ const marked = (call: { mock: { calls: unknown[][] } }) => call.mock.calls
   .filter(([method]) => method === 'threads.markRead')
   .map(([, params]) => (params as { threadId: string }).threadId);
 
-test("a middle click on the rail's Activity clears the finished rows on every machine and leaves the rest", async () => {
+test("a middle click on the list foot's Activity clears the finished rows on every machine and leaves the rest", async () => {
   const [local, remote] = [await machine('local'), await machine('home')];
   workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
   workspace.active = local;
   const calls = stores.map(store => vi.spyOn(store.client!, 'call'));
-  mounted = mount(AppRail, { target: document.body, props: { store: local } });
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
   await settle();
   const button = document.querySelector<HTMLButtonElement>('[data-testid=nav-activity]')!;
   const badge = () => document.querySelector('[data-testid=rail-activity-waiting]')?.textContent ?? null;
@@ -75,12 +75,12 @@ test("a middle click on the rail's Activity clears the finished rows on every ma
   expect(badge()).toBe(before);
 });
 
-test("the rail's Activity still opens on a left click and clears nothing", async () => {
+test("the list foot's Activity still opens on a left click and clears nothing", async () => {
   const local = await machine('local');
   workspace.machines = [{ id: 'local', label: 'Local', store: local }];
   workspace.active = local;
   const call = vi.spyOn(local.client!, 'call');
-  mounted = mount(AppRail, { target: document.body, props: { store: local } });
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
   await settle();
   const button = document.querySelector<HTMLButtonElement>('[data-testid=nav-activity]')!;
   button.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));

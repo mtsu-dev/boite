@@ -60,7 +60,7 @@ or when the network is public and must be marked private in Windows settings.
 
 - Opening a conversation switches the chat, the composer and Settings to its
   machine. Nothing moves between machines.
-- The machine button at the foot of the app rail, or the display menu over
+- The machine button at the foot of the sidebar, or the display menu over
   the thread list, narrows the list from All machines to one machine.
 - The command palette (Ctrl+K) finds conversations, projects and machine
   names. It lists conversations by state: Running, Finished, Done, then
@@ -87,7 +87,7 @@ read. A prompt you send there waits on your device and goes out once the
 machine is back; then it runs with the app closed. A machine that is off does
 not hold the others back: the window opens on one that answers. A machine
 out of reach shows a hollow grey ring beside Offline. The machine button at
-the foot of the app rail shows a monitor with a green dot while every
+the foot of the sidebar shows a monitor with a green dot while every
 machine answers, with the ring while one is offline, and a crossed monitor
 once none answers. Its card
 also counts the machines where you must act, such as a machine that refused

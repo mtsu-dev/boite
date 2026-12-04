@@ -64,7 +64,7 @@ in messages you already sent.
 
 ### The whip
 
-The Whip button sits with the buttons at the bottom of the app rail, or on
+The Whip button sits with the buttons at the foot of the sidebar, or on
 a phone in the top bar of Activity, Contacts and Mochis. Press it and an animated whip follows your pointer or
 finger: flick to crack it, click or tap to drop it. With reduced motion
 turned on in your system settings, the button is greyed and does nothing.

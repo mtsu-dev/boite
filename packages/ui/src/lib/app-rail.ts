@@ -2,7 +2,7 @@ import type { AgentProfile, AgentStatus, ThreadSummary } from '@boite/contracts'
 import type { Delegated } from './thread-state';
 import { storeNeedsYou } from './activity-feed';
 
-/** How a bot stands, for its picture in the app rail and its row in the phone's bot list. */
+/** How a bot stands, for its entry at the head of the desktop's list and its row in the phone's bot list. */
 export type RailBotState = 'waiting' | 'failed' | 'working' | 'queued' | 'paused' | 'idle';
 
 /**

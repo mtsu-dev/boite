@@ -1,5 +1,5 @@
 import type { DelegationConfig, DelegationProfile, PermissionMode, RequestId } from './index';
-import type { AgentSettingApplyParams, AgentSettingAsk, AgentSettingRequestParams, AgentSettingsReading, AgentSettingsReadParams } from './agent-setting-requests';
+import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettingRequestParams, AgentSettingsReading, AgentSettingsReadParams } from './agent-setting-requests';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
 
 /**
@@ -109,6 +109,70 @@ export interface AgentRoutine extends AgentRecord {
    * back to 0, and so does a new check. Missing on routines saved before it.
    */
   quietRun?: number;
+  /**
+   * A routine Boite ships: `morning` is the morning brief, on by default for a
+   * new mochi (`AGENT_MORNING_PROMPT`). One of a kind per mochi. Only the
+   * owner gives the mark, when creating the routine; every later save keeps
+   * it. Its name, prompt and schedule edit like any routine's. Missing on the
+   * mochi's own routines.
+   */
+  builtin?: 'morning';
+  /**
+   * The routine runs apart (`agents/apart.ts`): when it comes due, after its
+   * check, a pass with a fresh context prepares it below the mochi's thread
+   * and the mochi's conversation hears only what the pass found, once, as an
+   * event. A pass that finds nothing leaves nothing there. Each pass writes a
+   * checkpoint the next one reads (`AgentCheckpoint`). A morning brief Boite
+   * creates runs apart; missing or false: the routine wakes the conversation.
+   */
+  apart?: boolean;
+}
+
+/**
+ * What one pass of a routine run apart left in the mochi's brain, under
+ * `runs/<routine-id>/`: its summary, findings, what it checked and what it
+ * could not, where the next pass resumes. `text` is missing from a listing of
+ * every routine, which names the last checkpoint of each.
+ */
+export interface AgentCheckpoint {
+  routineId: string;
+  /** The routine's name, or null once it was removed. */
+  routineName: string | null;
+  path: string;
+  at: number;
+  /** A failed pass writes none: the next one resumes from the last that ended well. */
+  outcome: 'quiet' | 'finding';
+  text?: string;
+}
+
+/** The local time a new mochi's morning brief runs at. */
+export const AGENT_MORNING_TIME = '09:00';
+/** The name and prompt of the morning brief Boite gives a new mochi (`AgentRoutine.builtin`). */
+export const AGENT_MORNING_NAME = 'Morning brief';
+export const AGENT_MORNING_PROMPT = 'Morning brief: at most three short lines, in the user\'s language. "For you": what waits on the user first (a decision, a merge, an answer it needs). '
+  + '"Moved": what changed since yesterday in your projects (pull requests, threads, CI), from `boite threads` and your desk. "I suggest": one action. '
+  + 'Check what you name. If nothing waits and nothing moved, end with `[quiet] <what you checked>` and send nothing else.';
+/**
+ * How a mochi marks something useful it found by itself, unasked: the first
+ * line of its message opens with this, then what it found. The core reads it
+ * at the start of any line of a routine's or an event's final text block, in
+ * any case, and lets one such finding a day go unanswered (`agents/routines.ts`).
+ */
+export const AGENT_SPOTTED_MARK = '[spotted]';
+/** Whether a final text block carries a finding (`AGENT_SPOTTED_MARK` at the start of one of its lines). */
+export function spottedText(text: string): boolean {
+  return text.split('\n').some(line => line.trim().toLowerCase().startsWith(AGENT_SPOTTED_MARK));
+}
+
+/** A mochi's morning brief among routines, or undefined when it has none. */
+export function agentMorningRoutine<R extends Pick<AgentRoutine, 'agentId' | 'builtin'>>(routines: Iterable<R>, agentId: string): R | undefined {
+  for (const routine of routines) if (routine.agentId === agentId && routine.builtin === 'morning') return routine;
+  return undefined;
+}
+
+/** The time a morning brief runs at, or null when there is none or it is off: what a `morningBrief` card compares. */
+export function agentMorningTime(routine: Pick<AgentRoutine, 'enabled' | 'schedule'> | undefined): string | null {
+  return routine?.enabled === true && routine.schedule.kind === 'daily' ? routine.schedule.time : null;
 }
 
 export const AGENT_TRIGGERS_MAX = 50;
@@ -201,6 +265,21 @@ export interface AgentProfile extends AgentRecord {
    * bot never pinned.
    */
   pinned?: boolean;
+  /**
+   * When it writes to the user on its own (`AGENT_NOTIFY`): `when-needed`,
+   * missing on the profile, when the user must act, decide or read what they
+   * asked for; `each-step` after each wake that moved something;
+   * `morning-only` in its morning brief alone. Its context block says so. A
+   * save that omits it keeps it.
+   */
+  notify?: AgentNotify;
+  /**
+   * How often its watching routines, those with a check, run, in minutes
+   * (`AGENT_WATCH_MINUTES`): its context block says so and it keeps them at
+   * that pace. Missing: each keeps its own. A save that omits it keeps it;
+   * null clears it, and a stored profile never holds null.
+   */
+  watchMinutes?: number | null;
 }
 export interface AgentMoveParams { agentId: string; machine: string; requestId?: string }
 export interface AgentMoveResult {
@@ -321,6 +400,13 @@ export interface AgentStatus {
    * the first pass.
    */
   memory?: { threadId: string; status: 'running' | 'done' | 'unchanged' | 'error'; summary: string | null; at: number } | null;
+  /**
+   * The passes of its routines run apart that are at work now
+   * (`AgentRoutine.apart`): `threadId` is the core's own child conversation,
+   * which clients leave out of subagent lists and notification gates as they
+   * do a memory pass. Missing when none runs.
+   */
+  passes?: { threadId: string; routineId: string; startedAt: number }[];
   /** The move waiting for its turn to end (`agents.move.queue`); null or missing when none waits. */
   leaving?: AgentQueuedMove | null;
 }
@@ -470,8 +556,18 @@ export interface AgentsRpcMethods {
   'agents.session.new': { params: { threadId?: string; agentId?: string; note?: string }; result: { agentId: string; threadId: string; when: 'done' | 'turn-end' } };
   'agents.routine.save': { params: AgentSave<AgentRoutine> & { threadId?: string }; result: AgentRoutine };
   'agents.routine.remove': { params: { routineId: string; threadId?: string }; result: { removed: true } };
-  /** Runs a routine now, as a turn on the agent's thread. Refused while that thread has a turn in flight. */
+  /**
+   * Runs a routine now, as a turn on the agent's thread. Refused while that thread has a turn in flight.
+   * A routine run apart starts its pass instead, whatever the agent's thread is doing; `turnId` is the pass's turn.
+   */
   'agents.routine.run': { params: { routineId: string; requestId: string }; result: { turnId: string } };
+  /**
+   * The checkpoints the passes of the agent's routines run apart left, newest
+   * first: with `routineId`, the last few of that routine with their text;
+   * without, the last one of each routine, without text. From its own thread
+   * (`boite mochi checkpoints`), the owner or a paired device.
+   */
+  'agents.checkpoints': { params: { threadId?: string; agentId?: string; routineId?: string }; result: AgentCheckpoint[] };
   'agents.trigger.save': { params: { id?: string; expectedRevision?: number; value: AgentTriggerConfig }; result: { trigger: AgentTrigger; secret?: string } };
   'agents.trigger.remove': { params: { triggerId: string }; result: { removed: true } };
   'agents.trigger.test': { params: { triggerId: string; requestId: string }; result: { outcome: NonNullable<AgentTrigger['lastOutcome']>; turnId: string | null } };

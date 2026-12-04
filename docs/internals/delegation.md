@@ -28,7 +28,7 @@ runnable provider and account. Native provider subagents are separate from
 these Boite subagents, and appear in their own section of the tab. The global
 Mochis page holds mochis: agents with their own identity, memory and
 routines, each in a thread of its own; it is not the list of children of a
-conversation. The mochis are in the desktop's app rail and the Mochis tab is in the
+conversation. The mochis head the desktop's sidebar and the Mochis tab is in the
 phone's bottom navigation, in every build. Each mochi opens its ordinary conversation, with its desk in
 the right panel ([mochis](mochis.md)).
 
