@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { androidBackend, builtAt, candidateOf, compareVersions, NIGHTLY_CONSENT_MISSING, offers, portUpdater, type AndroidUpdater, type AndroidUpdaterPort, type GithubRelease } from './app-update-android';
+import { AppUpdater } from './app-update.svelte';
 
 function release(tag: string, files: string[], extra: Partial<GithubRelease> = {}): GithubRelease {
   return {
@@ -125,6 +126,40 @@ test('a nightly without consent starts on Release once, says so until seen, and 
   await second.check('nightly');
   await second.check('stable', true);
   expect(window.localStorage.getItem('boite.app-update-nightly-consent')).toBeNull();
+});
+
+test('a confirmed Nightly check fails before changing channels when saving consent fails', async () => {
+  const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage quota'); });
+  try {
+    const fetcher = answer([]);
+    const backend = androidBackend(bridge({ version: '2.0.0', code: 1 }), fetcher);
+    await expect(backend.check('nightly', true, true)).rejects.toThrow('storage quota');
+    expect(await backend.status()).toMatchObject({ channel: 'stable', movedToRelease: null });
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    setItem.mockRestore();
+  }
+});
+
+test('dismissing the move notice after a failed Release check keeps the error and allows a retry', async () => {
+  const fetcher = vi.fn(async () => new Response('[]', { status: 200 }))
+    .mockResolvedValueOnce(new Response('{}', { status: 403 }));
+  const updater = new AppUpdater(androidBackend(bridge(), fetcher), undefined, () => true);
+  const stop = updater.start();
+  try {
+    await updater.settled();
+    updater.checkNow();
+    await updater.settled();
+    expect(updater.snapshot).toMatchObject({ phase: 'error', error: expect.stringContaining('403') });
+
+    await updater.markMovedSeen();
+    expect(updater.snapshot).toMatchObject({ phase: 'error', movedToRelease: { seen: true } });
+    updater.checkNow();
+    await updater.settled();
+    expect(updater.snapshot.phase).toBe('current');
+  } finally {
+    stop();
+  }
 });
 
 test('the channel the owner picks is kept for the next start', async () => {

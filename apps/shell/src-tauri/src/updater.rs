@@ -442,29 +442,25 @@ pub async fn app_update_check(webview: Webview, app: AppHandle, state: State<'_,
     consent: Option<bool>) -> Result<Snapshot, String> {
     crate::browser::only_main(&webview)?;
     app_updates_blocked(false)?;
-    // Only the confirmed Switch to Nightly? dialog passes `consent`; once
-    // recorded, the automatic checks of Nightly need none.
-    if let Some(refusal) = consent::refusal(&state.directory, channel, consent == Some(true)) { return Err(refusal); }
-    // Only the owner's Check for updates passes `force`: an automatic check
-    // reuses a recent answer and waits out GitHub's rate limit (#991).
-    let current = state.snapshot.lock().unwrap().clone();
-    let holds = current.channel == channel && matches!(current.phase.as_str(), "current" | "available" | "blocked");
-    if state.throttle.lock().unwrap().admit(channel, holds, force.unwrap_or(false), Instant::now()) != Admit::Run { return Ok(current); }
     let _operation = match state.begin() {
         Ok(operation) => operation,
         Err(e) => {
             // A check of this channel already on its way answers this one too, through its event.
-            // Read again: the snapshot above may predate that check's start.
             let now = state.snapshot.lock().unwrap().clone();
             if now.phase == "checking" && now.channel == channel { return Ok(now); }
             return Err(e);
         }
     };
+    // Validate and save under the same operation guard as a Release check that can revoke consent.
+    if let Some(refusal) = consent::refusal(&state.directory, channel, consent == Some(true)) { return Err(refusal); }
+    let current = state.snapshot.lock().unwrap().clone();
+    let holds = current.channel == channel && matches!(current.phase.as_str(), "current" | "available" | "blocked");
+    if state.throttle.lock().unwrap().admit(channel, holds, force.unwrap_or(false), Instant::now()) != Admit::Run { return Ok(current); }
+    consent::save_channel(&state.directory, &state.preference, channel, &current.current_version, crate::shell_log::unix_ms())?;
     let previous = state.pending.lock().unwrap().take();
     state.change(&app, |s| { s.phase = "checking".into(); s.channel = channel; s.error = None;
         s.version = None; s.notes = None; s.published_at = None; s.received = 0; s.total = None; });
     let result: Result<Snapshot, Lookup> = unwinding(async {
-        consent::save_channel(&state.directory, &state.preference, channel, &current.current_version, crate::shell_log::unix_ms())?;
         let Some(release) = find_release(channel, &current.current_version, &state.feeds).await? else {
             return Ok(state.change(&app, |s| { s.phase = "current".into(); }));
         };
@@ -508,10 +504,11 @@ pub async fn app_update_check(webview: Webview, app: AppHandle, state: State<'_,
 /// The owner saw the notice of the move to Release, or acted on the card that
 /// showed it. The marker stays, read, for a later list of messages.
 #[tauri::command]
-pub fn app_update_moved_seen(webview: Webview, app: AppHandle, state: State<'_, AppUpdater>) -> Result<Snapshot, String> {
+pub fn app_update_moved_seen(webview: Webview, state: State<'_, AppUpdater>) -> Result<Snapshot, String> {
     crate::browser::only_main(&webview)?;
-    let moved = consent::mark_seen(&state.directory)?;
-    Ok(state.change(&app, |s| s.moved_to_release = moved))
+    let mut snapshot = state.snapshot.lock().unwrap();
+    snapshot.moved_to_release = consent::mark_seen(&state.directory)?;
+    Ok(snapshot.clone())
 }
 
 #[tauri::command]

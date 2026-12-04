@@ -270,8 +270,10 @@ export function androidBackend(
     },
     check: async (channel, force = false, consent = false) => {
       await known;
-      if (channel === 'nightly' && !consent && !consented()) throw new Error(NIGHTLY_CONSENT_MISSING);
-      if (channel === 'nightly' && !consented()) write(CONSENT_KEY, { at: new Date().toISOString(), version: installed.version });
+      if (channel === 'nightly' && !consented()) {
+        if (!consent) throw new Error(NIGHTLY_CONSENT_MISSING);
+        window.localStorage.setItem(CONSENT_KEY, JSON.stringify({ at: new Date().toISOString(), version: installed.version }));
+      }
       if (channel !== snapshot.channel) saveChannel(channel);
       if (channel === 'stable') write(CONSENT_KEY, null);
       // Only a list just read is reused, never the state of an install.
@@ -299,7 +301,8 @@ export function androidBackend(
       await known;
       const moved = readMoved();
       if (moved && !moved.seen) write(MOVED_KEY, { ...moved, seen: true });
-      return publish({ ...snapshot, movedToRelease: readMoved() });
+      snapshot = { ...snapshot, movedToRelease: readMoved() };
+      return snapshot;
     },
     listen: async (handler) => {
       handlers.add(handler);
