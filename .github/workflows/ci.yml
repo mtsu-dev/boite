@@ -577,7 +577,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: bun run build:ui
+      # The suite's build, a Dev one whatever the tree is stamped
+      # (tests/e2e/lib/suite-build.ts). No package ships this artifact: the
+      # desktop and server builds build the UI again from the stamped version.
+      - name: Build the production UI for the tests
+        run: bun tests/e2e/lib/prod-ui.ts
       - name: Build the fake-client E2E bundle
         run: bun tests/e2e/lib/warm.ts --build-only tests/e2e/.artifacts/fake-ui
       - uses: ./.github/actions/upload-artifact

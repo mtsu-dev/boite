@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { SUITE_ENV, SUITE_VERSION } from './suite-build.ts';
 
 const ROOT = join(import.meta.dir, '..', '..', '..');
 const UI = join(ROOT, 'packages', 'ui');
@@ -60,23 +61,37 @@ function builtScripts(): { name: string; text: string }[] {
   return readdirSync(assets).filter((name) => name.endsWith('.js')).map((name) => ({ name, text: readFileSync(join(assets, name), 'utf8') }));
 }
 
-/** Whether `dist` is a production build newer than everything it was built from. */
+/**
+ * Whether the bundle is the suite's build (`suite-build.ts`): it names that
+ * version, as the app's own build (`packages/ui/vite.config.ts`) or as the
+ * stamped one on a Dev tree. A Release that `build:shell` left there does not.
+ */
+export function isSuiteBuild(files: { name: string; text: string }[], version: string = SUITE_VERSION): boolean {
+  return files.some((file) => file.text.includes(version));
+}
+
+/** Whether `dist` is a production build of the suite's version, newer than everything it was built from. */
 export function productionUiIsFresh(): boolean {
-  return existsSync(UI_INDEX) && statSync(UI_INDEX).mtimeMs >= newestInput() && developmentMarkers(builtScripts()).length === 0;
+  if (!existsSync(UI_INDEX) || statSync(UI_INDEX).mtimeMs < newestInput()) return false;
+  const scripts = builtScripts();
+  return developmentMarkers(scripts).length === 0 && isSuiteBuild(scripts);
 }
 
 /**
- * The production UI a real core serves, the one the user gets. Built again
- * only when `dist` is missing, older than its sources or a development build
- * an earlier run left, and always with `NODE_ENV=production`. CI builds it
- * once and sets `BOITE_E2E_PREBUILT_UI=1`.
+ * The production UI a real core serves, the one the user gets, built as the
+ * suite's version (`suite-build.ts`). Built again only when `dist` is missing,
+ * older than its sources, a development build an earlier run left or a build
+ * of another kind, and always with `NODE_ENV=production`. CI builds it once
+ * (`bun tests/e2e/lib/prod-ui.ts`, the job "Build UI") and sets
+ * `BOITE_E2E_PREBUILT_UI=1`. No package ships that artifact: `build:shell`
+ * and the Docker image build the UI again from the stamped version.
  */
 export function ensureProductionUi(): void {
   if (process.env.BOITE_E2E_PREBUILT_UI !== '1') {
     if (!productionUiIsFresh()) {
       const built = Bun.spawnSync({
         cmd: ['bun', 'run', '--cwd', UI, 'build'],
-        env: { ...process.env, NODE_ENV: 'production' },
+        env: { ...process.env, ...SUITE_ENV, NODE_ENV: 'production' },
         stdout: 'pipe',
         stderr: 'pipe',
         windowsHide: true,
@@ -84,7 +99,14 @@ export function ensureProductionUi(): void {
       if (!built.success) throw new Error(`the ui did not build:\n${built.stderr.toString()}`);
     }
   }
-  if (!existsSync(UI_INDEX)) throw new Error(`Missing prebuilt UI: ${UI_INDEX}. Run bun run build:ui first.`);
-  const markers = developmentMarkers(builtScripts());
-  if (markers.length > 0) throw new Error(`${UI_DIST} is a development build (${markers.join(', ')}); run bun run build:ui`);
+  if (!existsSync(UI_INDEX)) throw new Error(`Missing prebuilt UI: ${UI_INDEX}. Run bun tests/e2e/lib/prod-ui.ts first.`);
+  const scripts = builtScripts();
+  const markers = developmentMarkers(scripts);
+  if (markers.length > 0) throw new Error(`${UI_DIST} is a development build (${markers.join(', ')}); run bun tests/e2e/lib/prod-ui.ts`);
+  if (!isSuiteBuild(scripts)) throw new Error(`${UI_DIST} is not built as ${SUITE_VERSION}, the suite's build; run bun tests/e2e/lib/prod-ui.ts`);
+}
+
+if (import.meta.main) {
+  ensureProductionUi();
+  console.log(`prod-ui: ${UI_DIST} is a production build as ${SUITE_VERSION}`);
 }

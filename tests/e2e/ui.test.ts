@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import corePackage from '../../packages/core/package.json';
 import { connect } from '../../packages/core/src/client.ts';
 import { claudeProjectFolder } from '../../packages/core/src/imports/claude.ts';
 import { claudeSessionFixture, FIXTURE_SESSION_ID } from '../../packages/core/test/fixtures/claude-session.ts';
@@ -11,6 +10,7 @@ import { BrowserPage } from './lib/cdp.ts';
 import { clickAddProject } from './lib/views.ts';
 import { mintPairing, pairingUrlOf, removeDirectory, startCore, type RunningCore } from './lib/core.ts';
 import { developmentMarkers, ensureProductionUi, UI_DIST } from './lib/prod-ui.ts';
+import { SUITE_VERSION } from './lib/suite-build.ts';
 
 const TIMEOUT = 60_000;
 /** The reconnect has its own budget: a backoff that needs a minute is a bug. */
@@ -655,12 +655,12 @@ test(
     await page.click(testid('settings-tab-advanced'));
     await page.waitFor(`document.querySelector('${testid('settings-endpoint')}')`);
     expect(await page.evaluate<string>(textOf('settings-endpoint'))).toBe(`127.0.0.1:${core.port}`);
-    expect(await page.evaluate<string>(textOf('settings-version'))).toBe(corePackage.version);
+    expect(await page.evaluate<string>(textOf('settings-version'))).toBe(SUITE_VERSION);
     await page.click(testid('settings-tab-machines'));
     // The updates card heads the page with the version of the core it runs; the machine's row repeats a version
     // only where it differs, so this one names the machine alone. The address stays under Advanced.
     await page.waitFor(`document.querySelector('${testid('updates-version')} .number')`);
-    expect(await page.evaluate<string>(`document.querySelector('${testid('updates-version')} .number').textContent.trim()`)).toBe(corePackage.version);
+    expect(await page.evaluate<string>(`document.querySelector('${testid('updates-version')} .number').textContent.trim()`)).toBe(SUITE_VERSION);
     await page.waitFor(`document.querySelector('${testid('machine-card')}')`);
     expect(await page.evaluate<boolean>(`!!document.querySelector('${testid('machine-card')} ${testid('machine-version')}')`)).toBe(false);
     expect(await page.evaluate<string>(textOf('machine-card-status'))).toBe('Connected');
