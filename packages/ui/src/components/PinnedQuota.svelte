@@ -88,10 +88,18 @@
     if (!client || !connected) return;
     const off = client.on('quotas.updated', value => current.accept(value));
     untrack(() => refresh());
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible' && store.visible) untrack(() => refresh());
-    }, 60_000);
-    return () => { off(); clearInterval(timer); };
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const start = () => {
+      if (timer !== null || document.visibilityState !== 'visible') return;
+      timer = setInterval(() => {
+        if (document.visibilityState === 'visible' && store.visible) untrack(() => refresh());
+      }, 60_000);
+    };
+    const stop = () => { if (timer !== null) { clearInterval(timer); timer = null; } };
+    const onVisibility = () => { if (document.visibilityState === 'visible') start(); else stop(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    start();
+    return () => { off(); stop(); document.removeEventListener('visibilitychange', onVisibility); };
   });
 </script>
 

@@ -187,6 +187,20 @@ function poll(): void {
   }
 }
 
+function startTimer(): void {
+  if (!timer && !document.hidden) timer = window.setInterval(poll, 300);
+}
+
+function stopTimer(): void {
+  if (timer) { clearInterval(timer); timer = 0; }
+  if (pollFrame) { cancelAnimationFrame(pollFrame); pollFrame = 0; }
+}
+
+function onVisibility(): void {
+  if (document.hidden) stopTimer();
+  else { place(); startTimer(); }
+}
+
 // The composer grows as one types and the strip comes and goes: a slow poll
 // while a card is up keeps the places true without hooking them. A resize
 // moves the page under them at once: a place in pixels for the old width
@@ -194,7 +208,8 @@ function poll(): void {
 // them before that frame is painted.
 function track(list: HTMLElement[], node: HTMLElement): { destroy(): void } {
   if (list.push(node) + (list === cards ? toasts : cards).length === 1) {
-    timer = window.setInterval(poll, 300);
+    startTimer();
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('resize', place);
     window.addEventListener('scroll', noteScroll, { capture: true, passive: true });
   }
@@ -205,8 +220,8 @@ function track(list: HTMLElement[], node: HTMLElement): { destroy(): void } {
       if (at >= 0) list.splice(at, 1);
       if (cards.length || toasts.length) place();
       else {
-        clearInterval(timer);
-        if (pollFrame) { cancelAnimationFrame(pollFrame); pollFrame = 0; }
+        stopTimer();
+        document.removeEventListener('visibilitychange', onVisibility);
         window.removeEventListener('resize', place);
         window.removeEventListener('scroll', noteScroll, true);
         isHeld = false;

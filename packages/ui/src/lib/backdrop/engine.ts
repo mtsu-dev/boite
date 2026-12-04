@@ -257,6 +257,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
   let cell: WebGLUniformLocation | null = null;
   let data: WebGLUniformLocation | null = null;
   let width = 0, height = 0, density = 1, family = '', lettered = 0, raf = 0, last = 0, stopped = false, announced = false;
+  let boxLeft = 0, boxTop = 0, boxWidth = 0, boxHeight = 0;
   /** Whether the canvas is on screen: false under a cover the app names (a phone's list, its settings). */
   let seen = !options.covered;
   let wantX = 0, wantY = 0;
@@ -264,6 +265,15 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
   const zone = { x: 0, y: 0, across: 1, down: 1 };
   /** The scene's heart, in CSS pixels from the canvas's top left corner. */
   const core = { x: 0, y: 0 };
+  const atRest = () => document.documentElement.hasAttribute('data-at-rest');
+  const staticVisible = () => !document.hidden && (still.matches || atRest());
+  const syncBox = () => {
+    const box = canvas.getBoundingClientRect();
+    boxLeft = box.left;
+    boxTop = box.top;
+    boxWidth = box.width;
+    boxHeight = box.height;
+  };
 
   function build(): boolean {
     const vertex = compile(context, context.VERTEX_SHADER, VERTEX);
@@ -345,7 +355,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     for (let i = 0; i < GLYPHS.length; i++) pen.fillText(GLYPHS[i]!, (i + 0.5) * cellWidth(), cellHeight() * 0.52);
     context.bindTexture(context.TEXTURE_2D, atlas);
     context.texImage2D(context.TEXTURE_2D, 0, context.RGBA, context.RGBA, context.UNSIGNED_BYTE, sheet);
-    if (still.matches) draw();
+    if (staticVisible()) draw();
   }
 
   /** Reads the theme again: its text colour, its accent, its code face. */
@@ -392,6 +402,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
    * the radii are the box's half sizes and a margin, over that 0.55.
    */
   function settle(): void {
+    syncBox();
     const box = options.calm?.() ?? null;
     if (box && box.width > 0 && box.height > 0) {
       zone.x = box.x + box.width / 2;
@@ -459,28 +470,39 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
 
   /**
    * Runs the loop, or draws one still frame for a device that asked for reduced
-   * motion. Nothing runs under a cover: `cover` calls back when it lifts, and
-   * the scene resumes where it was.
+   * motion or when the window starts at rest. Nothing runs while hidden, at
+   * rest or under a cover: the scene resumes where it was when active again.
    */
   function pace(): void {
     cancelAnimationFrame(raf);
     raf = 0;
     last = 0;
-    if (stopped || !seen || context.isContextLost()) return;
-    if (still.matches) draw();
-    else raf = requestAnimationFrame(tick);
+    if (stopped || !seen || document.hidden || context.isContextLost()) return;
+    if (still.matches) { draw(); return; }
+    if (atRest()) {
+      if (!announced) draw();
+      return;
+    }
+    raf = requestAnimationFrame(tick);
   }
 
   const point = (event: PointerEvent) => {
-    if (event.pointerType === 'touch' || !width || !height) return;
-    const box = canvas.getBoundingClientRect();
-    wantX = Math.min(1, Math.max(-1, ((event.clientX - box.left) / box.width - 0.5) * 2));
-    wantY = Math.min(1, Math.max(-1, ((event.clientY - box.top) / box.height - 0.5) * 2));
+    if (event.pointerType === 'touch' || !raf || !width || !height) return;
+    if (!boxWidth || !boxHeight) syncBox();
+    if (!boxWidth || !boxHeight) return;
+    wantX = Math.min(1, Math.max(-1, ((event.clientX - boxLeft) / boxWidth - 0.5) * 2));
+    wantY = Math.min(1, Math.max(-1, ((event.clientY - boxTop) / boxHeight - 0.5) * 2));
   };
   const rest = () => { wantX = 0; wantY = 0; };
-  const repaint = () => { restyle(); if (still.matches) draw(); };
+  const repaint = () => { restyle(); if (staticVisible()) draw(); };
   const lost = (event: Event) => { event.preventDefault(); cancelAnimationFrame(raf); raf = 0; program = buffer = vertexArray = atlas = null; };
-  const restored = () => { if (build()) { restyle(); pace(); } else release(); };
+  const restored = () => {
+    if (build()) {
+      restyle();
+      if (atRest() && !still.matches && !document.hidden) draw();
+      pace();
+    } else release();
+  };
 
   if (!build()) {
     release();
@@ -489,7 +511,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
   resize();
   restyle();
 
-  const fit = () => { resize(); if (still.matches || raf) draw(); };
+  const fit = () => { resize(); if (raf || staticVisible()) draw(); };
   const sized = new ResizeObserver(fit);
   sized.observe(canvas);
   // A window dragged to a screen of another density keeps its size, so the observer hears nothing. A running scene
@@ -502,11 +524,23 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     if (density !== sharp()) fit();
   };
   rescale();
-  // The theme, the accent and the faces are all stamped on the root element.
-  const themed = new MutationObserver(repaint);
+  // The theme, the accent and the faces are stamped on the root element, as is `data-at-rest`.
+  const onRoot = (records: MutationRecord[]) => {
+    let themeChanged = false;
+    let restChanged = false;
+    for (const record of records) {
+      if (record.attributeName === 'data-at-rest') restChanged = true;
+      else themeChanged = true;
+    }
+    if (themeChanged) repaint();
+    if (restChanged) pace();
+  };
+  const themed = new MutationObserver(onRoot);
   themed.observe(document.documentElement, { attributes: true });
   dark.addEventListener('change', repaint);
   still.addEventListener('change', pace);
+  document.addEventListener('visibilitychange', pace);
+  window.addEventListener('resize', syncBox, { passive: true });
   window.addEventListener('pointermove', point, { passive: true });
   document.documentElement.addEventListener('pointerleave', rest);
   canvas.addEventListener('webglcontextlost', lost);
@@ -516,7 +550,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
   return {
     settle() {
       settle();
-      if (still.matches) draw();
+      if (staticVisible()) draw();
     },
     cover(covered) {
       if (seen === !covered) return;
@@ -531,6 +565,8 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
       themed.disconnect();
       dark.removeEventListener('change', repaint);
       still.removeEventListener('change', pace);
+      document.removeEventListener('visibilitychange', pace);
+      window.removeEventListener('resize', syncBox);
       window.removeEventListener('pointermove', point);
       document.documentElement.removeEventListener('pointerleave', rest);
       canvas.removeEventListener('webglcontextlost', lost);
