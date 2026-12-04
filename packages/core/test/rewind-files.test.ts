@@ -10,6 +10,7 @@ import { diskView, overlap, restoredView, restoreFiles, sharedBlob, snapshot, ty
 import { DISK_VIEW } from '../src/file-view.ts';
 import { BLOB_BYTE_LIMIT, decodeBlob, decodeManifest } from '../src/threads/checkpoint-store.ts';
 import { git } from '../src/git/read.ts';
+import * as gitReads from '../src/git/read.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
 
@@ -708,7 +709,17 @@ test(`checkpoints are kept for the newest ${KEEP_TURNS} turns, and none for a th
   await writeFile(join(cwd, 'app.ts'), 'turn 0');
   let turn = 0;
   change = async () => { turn += 1; await writeFile(join(cwd, 'app.ts'), `turn ${turn}`); };
-  for (let i = 0; i <= KEEP_TURNS; i++) await run(`turn ${i}`);
+  // The workspace is in no repository, so each of a turn's eight Git reads gets the same answer on every turn: replaying
+  // the first answers spares the 51 turns 400 Git processes, which retention does not depend on.
+  const readGit = gitReads.git;
+  const answers = new Map<string, ReturnType<typeof readGit>>();
+  const replayed = spyOn(gitReads, 'git').mockImplementation((core, scope, root, args, ...rest) => {
+    const key = JSON.stringify([root, args]);
+    if (!answers.has(key)) answers.set(key, readGit(core, scope, root, args, ...rest));
+    return answers.get(key)!;
+  });
+  try { for (let i = 0; i <= KEEP_TURNS; i++) await run(`turn ${i}`); }
+  finally { replayed.mockRestore(); }
   const turns = h.core.threads.get(threadId).turns.map(turn => turn.id);
   expect(turns).toHaveLength(KEEP_TURNS + 1);
   const messageOf = (turnId: string) => h.core.threads.get(threadId).messages.find(message => message.turnId === turnId && message.role === 'user')!.id;
@@ -741,7 +752,7 @@ test(`checkpoints are kept for the newest ${KEEP_TURNS} turns, and none for a th
   await client.call('threads.archive', { threadId, archived: true });
   await checkpoints.maintain(Date.now() + IDLE_THREAD_MS + 60_000);
   expect((await rejection(stat(folder))).reason).toMatchObject({ code: 'ENOENT' });
-// 51 real turns took 5.2 s on a loaded Windows machine, past Bun's default 5 s.
+// 51 real turns take 2.3 s on an idle Windows machine but 15 s beside nine other test processes, past Bun's default 5 s.
 }, 20000);
 
 test('the restored view reads every link-free path as the restore leaves it, and names the rest linked, before anything is written', async () => {
