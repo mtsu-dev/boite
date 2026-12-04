@@ -1,10 +1,14 @@
-import { MCP_PRESETS, McpInputError, mcpEnvKey, normalizeMcpServer, RpcErrorCode, type McpServer } from '@boite/contracts';
+import { MCP_PRESETS, McpInputError, mcpEnvKey, mcpServerReaches, mcpWithAgentChoice, normalizeMcpServer, RpcErrorCode, type McpAuthStatus, type McpConnector, type McpServer, type McpTool } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { policyRefusal } from './policy';
 import type { FakeContext, FakeMethods } from './context';
 
 export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` & keyof FakeMethods> {
   let servers: McpServer[] = [];
+  /** What the last successful test listed, as the core keeps it until the server's settings change. */
+  const tested = new Map<string, McpTool[]>();
+  /** Each OAuth server's sign-in: its status, and the state a pending one waits for. */
+  const signIns = new Map<string, { status: McpAuthStatus; state?: string; previous?: McpAuthStatus }>();
   const updated = (next: McpServer[]): void => {
     servers = next;
     ctx.emit('mcp.changed', {});
@@ -16,6 +20,20 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
     const server = servers.find(item => item.id === id);
     if (!server) throw invalid('id', 'an installed MCP server id');
     return server;
+  }
+  function signsIn(id: unknown): McpServer {
+    const server = get(id);
+    if (server.transport !== 'http' || server.oauth === undefined) throw invalid('id', 'an installed HTTP server with oauth');
+    return server;
+  }
+  const profiles = () => new Set(ctx.agents.snapshot().profiles.map(profile => profile.id));
+  function agent(id: unknown): string {
+    if (typeof id !== 'string' || !profiles().has(id)) throw invalid('agentId', 'the id of a mochi on this machine');
+    return id;
+  }
+  function connector(server: McpServer, agentId: string): McpConnector {
+    const tools = tested.get(server.id)?.map(({ name, readOnly }) => ({ name, readOnly: readOnly === true })) ?? null;
+    return structuredClone({ server, on: ctx.policy.values.mcp !== false && mcpServerReaches(server, null, agentId), tools });
   }
   return {
     'mcp.list': async () => structuredClone({ servers, presets: MCP_PRESETS, encrypted: !ctx.plainLink }),
@@ -34,6 +52,10 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
         if (!(error instanceof McpInputError)) throw error;
         throw invalid(error.field, error.expected);
       }
+      tested.delete(server.id);
+      // Tokens are for one URL: another one, or no sign-in, forgets them.
+      const before = servers.find(old => old.id === server.id);
+      if (before?.oauth !== undefined && (server.oauth === undefined || server.url !== before.url)) signIns.delete(server.id);
       updated(input.id === undefined ? [...servers, server] : servers.map(old => old.id === server.id ? server : old));
       return structuredClone(server);
     },
@@ -47,6 +69,8 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
     },
     'mcp.remove': async input => {
       const server = get(input?.id);
+      tested.delete(server.id);
+      signIns.delete(server.id);
       updated(servers.filter(old => old.id !== server.id));
       return { removed: true as const };
     },
@@ -54,9 +78,68 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
       if (ctx.policy.values.mcp === false) throw policyRefusal(ctx, 'mcp');
       const server = get(input?.id);
       const tools = server.id === 'filesystem'
-        ? [{ name: 'list_directory', description: 'List the files and folders at a path.' }, { name: 'read_text_file', description: 'Read the contents of a text file.' }]
-        : [{ name: 'example_tool', description: 'A sample tool from this server.' }];
+        ? [{ name: 'list_directory', description: 'List the files and folders at a path.', readOnly: true }, { name: 'read_text_file', description: 'Read the contents of a text file.', readOnly: true }, { name: 'write_file', description: 'Create or overwrite a file.', readOnly: false }]
+        : [{ name: 'example_tool', description: 'A sample tool from this server.', readOnly: false }];
+      if (JSON.stringify(tested.get(server.id)) !== JSON.stringify(tools)) {
+        tested.set(server.id, tools);
+        ctx.emit('mcp.changed', {});
+      }
       return { ok: true, latencyMs: 24, serverName: server.name, tools };
+    },
+    'mcp.agent.list': async input => {
+      const agentId = agent(input?.agentId);
+      return { connectors: servers.map(server => connector(server, agentId)) };
+    },
+    'mcp.agent.toggle': async input => {
+      if (typeof input?.enabled !== 'boolean') throw invalid('enabled', 'a boolean');
+      const current = get(input?.id);
+      const agentId = agent(input?.agentId);
+      const server = mcpWithAgentChoice(current, agentId, input.enabled, other => profiles().has(other));
+      if (JSON.stringify(server) !== JSON.stringify(current)) updated(servers.map(old => old.id === server.id ? server : old));
+      return connector(server, agentId);
+    },
+    'mcp.oauth.status': async input => {
+      const server = get(input?.id);
+      return structuredClone(signIns.get(server.id)?.status ?? { id: server.id, state: 'disconnected' });
+    },
+    /** No authorization server here: the page is a placeholder, and a pasted loopback address with its state completes the sign-in. */
+    'mcp.oauth.start': async input => {
+      if (ctx.policy.values.mcp === false) throw policyRefusal(ctx, 'mcp');
+      const server = signsIn(input?.id);
+      if (ctx.plainLink && typeof input?.client?.secret === 'string' && input.client.secret) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'mcp.oauth.start: a client secret travels only over an encrypted link', data: { field: 'connection', expected: 'loopback, Tailscale or HTTPS' } });
+      }
+      const state = crypto.randomUUID();
+      const redirectUri = 'http://127.0.0.1:53682/callback';
+      const url = `https://auth.example.test/authorize?response_type=code&client_id=boite&state=${state}&redirect_uri=${encodeURIComponent(redirectUri)}`;
+      const before = signIns.get(server.id);
+      const previous = before?.state === undefined ? before?.status : before.previous;
+      signIns.set(server.id, { state, status: { id: server.id, state: 'pending', url, redirectUri }, ...(previous?.state === 'connected' ? { previous } : {}) });
+      ctx.emit('mcp.changed', {});
+      return structuredClone(signIns.get(server.id)!.status);
+    },
+    'mcp.oauth.complete': async input => {
+      if (ctx.policy.values.mcp === false) throw policyRefusal(ctx, 'mcp');
+      const server = signsIn(input?.id);
+      const pending = signIns.get(server.id);
+      if (pending?.state === undefined) throw invalid('id', 'a server whose sign-in is in progress');
+      let url: URL | null = null;
+      try { url = new URL(String(input?.callback).trim()); } catch { url = null; }
+      if (url === null || url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.pathname !== '/callback' || url.searchParams.get('state') !== pending.state) {
+        throw invalid('callback', `${pending.status.redirectUri}?… with this sign-in's state`);
+      }
+      signIns.set(server.id, { status: { id: server.id, state: 'connected', expiresAt: Date.now() + 3_600_000 } });
+      ctx.emit('mcp.changed', {});
+      return structuredClone(signIns.get(server.id)!.status);
+    },
+    /** A sign-in in progress is cancelled and an earlier connection kept; otherwise the server is signed out. */
+    'mcp.oauth.disconnect': async input => {
+      const server = get(input?.id);
+      const current = signIns.get(server.id);
+      if (current?.state !== undefined && current.previous) signIns.set(server.id, { status: current.previous });
+      else signIns.delete(server.id);
+      if (current) ctx.emit('mcp.changed', {});
+      return structuredClone(signIns.get(server.id)?.status ?? { id: server.id, state: 'disconnected' });
     },
   };
 }

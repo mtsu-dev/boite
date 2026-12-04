@@ -18,7 +18,7 @@ import { SETTING_REASON_MAX, sameSetting } from './setting-requests.ts';
  * `notify`, `watch` and `morningBrief` are When it writes to you: `watch` is
  * `watchMinutes` or null, `morningBrief` the time of its morning brief or null for off.
  */
-export const AGENT_SETTING_KEYS = ['name', 'domain', 'instructions', 'avatar', 'status', 'projects', 'model', 'effort', 'autoMemory', 'eventWakes', 'addProjects', 'subagents', 'dailyBudget', 'notify', 'watch', 'morningBrief'] as const;
+export const AGENT_SETTING_KEYS = ['name', 'domain', 'instructions', 'avatar', 'status', 'projects', 'model', 'effort', 'autoMemory', 'nightlyTidy', 'eventWakes', 'addProjects', 'subagents', 'dailyBudget', 'notify', 'watch', 'morningBrief'] as const;
 export type AgentSettingKey = (typeof AGENT_SETTING_KEYS)[number];
 
 export function isAgentSettingKey(key: unknown): key is AgentSettingKey {
@@ -168,6 +168,7 @@ export function agentSettingValue(profile: AgentProfile, config: AgentRuntimeCon
     case 'model': return agentModelRef(profile.selection);
     case 'effort': return profile.selection.effort;
     case 'autoMemory': return config.autoMemory !== false;
+    case 'nightlyTidy': return config.nightlyTidy !== false;
     case 'eventWakes': return config.eventWakes === true;
     case 'addProjects': return config.addProjects === true;
     case 'subagents': return config.subagents.enabled;
@@ -256,6 +257,7 @@ export function normalizeAgentSetting(key: AgentSettingKey, raw: unknown, ctx: A
     case 'model': return typeof raw === 'string' && raw.trim() ? ctx.model(raw.trim()) : { ok: false, message: 'model: expected a model id' };
     case 'effort': return raw === null || typeof raw === 'string' ? ctx.effort(raw === null ? null : raw.trim() || null) : { ok: false, message: 'effort: expected a reasoning level or null' };
     case 'autoMemory':
+    case 'nightlyTidy':
     case 'eventWakes':
     case 'addProjects':
     case 'subagents': return typeof raw === 'boolean' ? { ok: true, value: raw } : { ok: false, message: `${key}: expected true or false` };

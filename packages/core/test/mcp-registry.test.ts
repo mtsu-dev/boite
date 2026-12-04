@@ -30,7 +30,7 @@ test('owner CRUD emits changes and persists only credential metadata in the jour
   const server = await client.call('mcp.save', input);
   expect(await changed).toEqual({});
   expect(server).toMatchObject({ id: 'local-tools', env: input.env, envKeys: ['PUBLIC'], secretEnvKeys: ['LAZY_MCP_TOOL', 'OTHER_VALUE'] });
-  expect((await client.call('mcp.list', {})).presets).toHaveLength(9);
+  expect((await client.call('mcp.list', {})).presets).toHaveLength(11);
   expect(await thrown(client.call('mcp.save', input))).toThrow('unique server name and slug');
   expect(await thrown(client.call('mcp.save', { ...input, name: 'bad', scope: 'projects', projectIds: ['missing'] }))).toThrow('projectIds');
   const path = join(harness.dataDir, 'mcp-secrets.json');
@@ -178,6 +178,110 @@ test('machine policy blocks probes, revokes registrations and refreshes sessions
 function processExited(pid: number): boolean {
   try { process.kill(pid, 0); return false; } catch { return true; }
 }
+
+/** An echo mochi and its thread, as `agents.profile.save` makes them. */
+async function echoMochi(client: Awaited<ReturnType<TestCore['connect']>>, name: string) {
+  const account = (await client.call('accounts.list', {})).find(entry => entry.providerId === 'echo')!;
+  const agent = await client.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', status: 'active',
+    selection: { providerId: 'echo', accountId: account.id, model: 'echo', effort: null, permissionMode: 'default' } } });
+  const { threadId } = await client.call('agents.open', { agentId: agent.id });
+  return { agent, threadId };
+}
+
+/** The servers and session key a new session of this thread gets. */
+function sessionOf(threadId: string): { names: string[]; revision: string | null | undefined } {
+  const thread = harness.core.threads.require(threadId);
+  const provider = harness.core.providers.get(thread.providerId)!;
+  const account = harness.core.accounts.list().find(item => item.id === thread.accountId)!;
+  const ctx = harness.core.threads.contexts.makeSessionContext(thread, provider, account);
+  const active = ctx.lazyMcp!(process.env, new Map());
+  active?.release();
+  return { names: Object.keys(active?.entries ?? {}), revision: ctx.mcpRevision };
+}
+
+test('a mochi\'s own switch decides what its thread and subagents get, and moves only their sessions', async () => {
+  const client = await harness.connect();
+  const { agent, threadId } = await echoMochi(client, 'Scout');
+  const other = await echoThread(harness, client);
+  const child = { ...harness.core.threads.require(threadId), id: 'thr_connector_child', title: 'Subagent', parentThreadId: threadId, agentSessionId: undefined };
+  harness.core.journal.putThread(child);
+  const server = await client.call('mcp.save', stdio('Local tools'));
+  const name = 'boite-managed-local-tools';
+  const before = { mochi: sessionOf(threadId), child: sessionOf(child.id), other: sessionOf(other.threadId) };
+  expect([before.mochi.names, before.child.names, before.other.names]).toEqual([[name], [name], [name]]);
+  // A warm session of each thread, its server started.
+  const open = async (id: string) => {
+    const registration = harness.core.lazyMcp.register(id, harness.dataDir, process.env, new Map(), harness.core.mcp.resolve(null));
+    const url = registration.entries[name]!.url;
+    const post = (message: unknown, session?: string) => fetch(url, { method: 'POST', body: JSON.stringify(message), headers: {
+      authorization: registration.authorization, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(session ? { 'mcp-session-id': session } : {}),
+    } });
+    const opened = await post(req(1, 'initialize', INIT));
+    const session = opened.headers.get('mcp-session-id')!;
+    await opened.text();
+    return { registration, ping: async () => (await post(req(2, 'ping'), session)).status };
+  };
+  const [mochiWarm, otherWarm] = [await open(threadId), await open(other.threadId)];
+  const manifest = 'mcp-manifest:managed:' + server.id;
+  await waitFor(() => harness.core.journal.getSetting(manifest) !== undefined);
+  try {
+    const changed = client.next('mcp.changed', () => true, 3000);
+    const off = await client.call('mcp.agent.toggle', { id: server.id, agentId: agent.id, enabled: false });
+    await changed;
+    expect(off).toMatchObject({ on: false, server: { agents: { [agent.id]: false } } });
+    // Gone at once from the mochi's warm session; another thread keeps its session, its key and the cached lists.
+    expect(await mochiWarm.ping()).toBe(404);
+    expect(await otherWarm.ping()).toBe(200);
+    expect(sessionOf(other.threadId)).toEqual(before.other);
+    expect(harness.core.journal.getSetting(manifest)).toBeDefined();
+    expect(sessionOf(threadId)).toEqual({ names: [], revision: null });
+    expect(sessionOf(child.id)).toEqual({ names: [], revision: null });
+    expect(harness.core.mcp.connectors(agent.id).connectors.map(entry => entry.on)).toEqual([false]);
+
+    const back = await client.call('mcp.agent.toggle', { id: server.id, agentId: agent.id, enabled: true });
+    expect(back.on).toBe(true);
+    expect(back.server.agents).toBeUndefined();
+    const after = sessionOf(threadId);
+    expect(after.names).toEqual([name]);
+    // A warm session lost the server when it went off: the same set again still needs a new session.
+    expect(after.revision).not.toBe(before.mochi.revision);
+    expect(sessionOf(other.threadId)).toEqual(before.other);
+  } finally {
+    harness.core.lazyMcp.release(mochiWarm.registration.id);
+    harness.core.lazyMcp.release(otherWarm.registration.id);
+  }
+});
+
+test('a test keeps the tool names and read-only hints for the mochis\' settings until the server changes', async () => {
+  const client = await harness.connect();
+  const { agent, threadId } = await echoMochi(client, 'Reader');
+  const server = await client.call('mcp.save', stdio('Local tools'));
+  const tools = async () => (await client.call('mcp.agent.list', { agentId: agent.id })).connectors[0]!.tools;
+  expect(await tools()).toBeNull();
+  const tested = await client.call('mcp.test', { id: server.id });
+  expect(tested.tools).toEqual([{ name: 'echo', readOnly: false }, { name: 'roots', readOnly: true }]);
+  const listed = [{ name: 'echo', readOnly: false }, { name: 'roots', readOnly: true }];
+  expect(await tools()).toEqual(listed);
+  await client.call('mcp.toggle', { id: server.id, enabled: false });
+  await client.call('mcp.toggle', { id: server.id, enabled: true });
+  expect(await tools()).toEqual(listed);
+  await client.call('mcp.save', { ...server, args: [FIXTURE, '--edited'] });
+  expect(await tools()).toBeNull();
+  // A conversation that starts the server caches its lists: the settings read those until the next test.
+  const registration = harness.core.lazyMcp.register(threadId, harness.dataDir, process.env, new Map(), harness.core.mcp.resolve(null, agent.id));
+  try {
+    const opened = await fetch(registration.entries['boite-managed-local-tools']!.url, { method: 'POST', body: JSON.stringify(req(1, 'initialize', INIT)), headers: {
+      authorization: registration.authorization, 'content-type': 'application/json', accept: 'application/json, text/event-stream',
+    } });
+    await opened.text();
+    await waitFor(() => harness.core.journal.getSetting('mcp-manifest:managed:' + server.id) !== undefined);
+    expect(await tools()).toEqual(listed);
+  } finally { harness.core.lazyMcp.release(registration.id); }
+  await client.call('mcp.test', { id: server.id });
+  expect(harness.core.journal.getSetting('mcp-tools:' + server.id)).toEqual(listed);
+  await client.call('mcp.remove', { id: server.id });
+  expect(harness.core.journal.getSetting('mcp-tools:' + server.id)).toBeUndefined();
+});
 
 test('disabling MCP aborts in-flight stdio and HTTP probes before their tool lists', async () => {
   const client = await harness.connect();

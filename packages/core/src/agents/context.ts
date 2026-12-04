@@ -19,6 +19,7 @@ import { BOT_GUIDE } from '../agent-guide.ts';
 import { memoryChangeText } from './memory-change.ts';
 import { longConversationFact } from './new-session.ts';
 import { notebooksContext } from './notebooks.ts';
+import { openContext } from './open-items.ts';
 
 const AGENTS_MD_MAX = 32_000;
 const SKILLS_MAX = 50;
@@ -162,7 +163,8 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
   const store = core.workforce;
   const brain = store.resident.brain(agent.id);
   const memoryPath = join(brain.path, 'MEMORY.md');
-  const memory = capped(brain.memory.trim(), AGENT_MEMORY_MAX, memoryPath);
+  // The open list rides with the map: a change to it goes as the lines added and removed, like a note.
+  const memory = [capped(brain.memory.trim(), AGENT_MEMORY_MAX, memoryPath), openContext(core, brain.path)].filter(Boolean).join('\n\n');
   const archive = join(brain.path, MEMORY_ARCHIVE);
   const archived = existsSync(archive);
   const skills = skillsOf(brain.path);

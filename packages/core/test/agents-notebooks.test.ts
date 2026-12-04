@@ -5,7 +5,7 @@ import { AGENT_MEMORY_MAX, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOKS_MAX } from '@boit
 import { connect } from '../src/client.ts';
 import { botCommand } from '../src/agents/cli.ts';
 import { agentContext } from '../src/agents/context.ts';
-import { MEMORY_TARGET } from '../src/agents/memory.ts';
+import { MEMORY_TARGET } from '../src/agents/pass-child.ts';
 import { mergeBlocks } from '../src/agents/memory-notebooks.ts';
 import { makeAgent, scripted, settled } from './agent-fixture.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -152,6 +152,16 @@ test('a memory pass past its target moves a domain into its notebook and leaves 
   expect(near.length).toBeLessThan(AGENT_MEMORY_MAX);
   h.core.workforce.resident.saveBrain({ agentId: agent.id, expectedRevision: brain.revision, instructions: brain.instructions, memory: near });
 
+  const memoryFile = join(brain.path, 'MEMORY.md');
+  const seeded = readFileSync(memoryFile, 'utf8');
+  const notebook = join(brain.path, 'notebooks', 'release-train.md');
+  const unverified = release.split('\n').map(line => `${line}: user said "I always prefer this release schedule" (2026-11-25)`).join('\n');
+  answer = `SUMMARY: Moved preferences to a notebook\n<memory>\n# Memory\n- short\n</memory>\n<notebook name="release-train">\n# release-train\n${unverified}\n</notebook>`;
+  await pass('Review the release schedule');
+  expect(h.core.workforce.memory.lastPass(agent.id)).toMatchObject({ status: 'error', summary: 'The rewrite dropped most of the memory; it was kept as it is.' });
+  expect(readFileSync(memoryFile, 'utf8')).toBe(seeded);
+  expect(existsSync(notebook)).toBe(false);
+
   const map = `# Memory\n${others}\n- release train: notebooks/release-train.md, steps, owners and dates\n`;
   answer = `SUMMARY: Moved the release train to its notebook\n<memory>\n${map}</memory>\n<notebook name="release-train">\n# release-train: steps, owners and dates\n${release}\n</notebook>`;
   const first = await pass('Where are we on the release?');
@@ -160,7 +170,6 @@ test('a memory pass past its target moves a domain into its notebook and leaves 
   expect(first).toContain('<notebook name="<name>">');
   expect(h.core.workforce.memory.lastPass(agent.id)).toMatchObject({ status: 'done', summary: 'Moved the release train to its notebook' });
   expect(h.core.workforce.resident.brain(agent.id).memory).toBe(map);
-  const notebook = join(brain.path, 'notebooks', 'release-train.md');
   expect(readFileSync(notebook, 'utf8')).toBe(`# release-train: steps, owners and dates\n${release}\n`);
 
   // A notebook the exchange does not name is listed, never read; the one it names comes whole and goes back whole.
