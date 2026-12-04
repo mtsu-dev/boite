@@ -32,6 +32,7 @@
 
   /** Its brain files, kept beside the snapshot and read again when the agent changes. */
   let brain = $state<AgentBrain | null>(null);
+  let brainFor: string | null = null;
   let editing = $state(false);
   /** The memory card shows its first three notes; the brain pane has them all. */
   const notes = $derived(brain ? memoryNotes(brain.memory) : []);
@@ -39,6 +40,7 @@
   $effect(() => {
     const id = agent.id, client = store.client;
     void revision;
+    if (brainFor !== id) { brain = null; editing = false; brainFor = id; }
     if (!client) return;
     let live = true;
     untrack(() => {
@@ -77,7 +79,10 @@
         {#if store.owner && brain && !editing && brain.memory.trim()}<button type="button" class="ghost small icon" title={strings.agents.edit} aria-label={strings.agents.edit} onclick={() => { editing = true; }} data-testid="desk-memory-edit"><Pencil size={13} strokeWidth={1.75} /></button>{/if}
       </p>
       {#if editing}
-        <AgentBrainEditor {view} agentId={agent.id} ondone={saved => { brain = saved; editing = false; }} oncancel={() => { editing = false; }} />
+        {@const editAgentId = untrack(() => agent.id)}
+        <AgentBrainEditor {view} agentId={editAgentId} ondone={saved => {
+          if (agent.id === editAgentId) { brain = saved; editing = false; }
+        }} oncancel={() => { editing = false; }} />
       {:else if brain}
         {#if !brain.memory.trim()}
           <p class="desk-empty desk-empty-row">
