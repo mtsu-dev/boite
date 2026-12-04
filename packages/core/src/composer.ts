@@ -224,7 +224,13 @@ export class Composer {
         }
       }
     }
-    const record = this.#atomic(() => this.storage.save(params.section, params.id, value, connection, returnsRecord ? connection.id : undefined));
+    const newMessage = params.section === 'inputs' && value?.input.queued.some(item => !current.value?.input.queued.some(previous => previous.id === item.id));
+    if (newMessage || (params.section === 'inputs' && params.sendNow)) this.#core.threads.machineMoves.assertWritable(params.id);
+    const record = this.#atomic(() => {
+      const saved = this.storage.save(params.section, params.id, value, connection, returnsRecord ? connection.id : undefined);
+      if (newMessage) this.#core.threads.machineMoves.cancelForInput(params.id);
+      return saved;
+    });
     if (params.section === 'inputs') {
       // An emptied queue keeps the turn's boundary: the app's typing can reach the core after it, ahead of the prompt it queued before it.
       if (!record.value?.input.queued.length) this.#forced.delete(params.id);

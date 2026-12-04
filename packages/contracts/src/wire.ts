@@ -55,6 +55,20 @@ export interface TurnInFlightData {
   thread: ThreadSummary;
 }
 
+/**
+ * The `data` of the Refused error a send or a turn meets when the thread's
+ * folder is gone and could not be restored. The thread's row now carries
+ * `folderGone`; `threads.recoverFolder` is the way out. Retrying the same
+ * send fails the same way.
+ */
+export interface ThreadCwdGoneData {
+  threadId: ThreadId;
+  cwd: string;
+  reason: 'cwd-gone';
+  field: 'cwd';
+  expected: string;
+}
+
 /** WebSocket close codes the core uses. */
 export const RpcCloseCode = {
   Unauthorized: 4001,

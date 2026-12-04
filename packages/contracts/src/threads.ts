@@ -8,6 +8,7 @@ import type { AgentShape } from './imports';
 import type { JournalInspection, JournalInspectionCursor } from './journal-inspection';
 import type { Attachment, Message, MoveNotice, PendingMove } from './messages';
 import type { ThreadRewind } from './rewind';
+import type { ThreadFolderGone } from './thread-folder';
 import type { ThreadMessageMatch } from './message-search';
 import type { OwnerThreadRequest } from './owner-thread';
 import type { PermissionRequest } from './permissions';
@@ -19,6 +20,7 @@ import type { MemoryEvent } from './scheduler';
 import type { DeletedThreadSummary } from './settings';
 import type { StreamChannel } from './stream-channels';
 import type { MessageSync } from './thread-sync';
+import type { ThreadMachineMove, ThreadMoveRpcMethods } from './thread-moves';
 import type { ThreadRecovery, Turn } from './turns';
 
 export * from './journal-inspection';
@@ -155,6 +157,8 @@ export interface ThreadSummary {
   createdBy?: PluginActor;
   /** Set once the core removed this thread's worktree, kept after a restore while `cwd` still names it. */
   worktreeRemoved?: ThreadWorktreeRemoval | null;
+  /** Set while the thread's folder is gone and waits for a `threads.recoverFolder` action. Absent on older cores. */
+  folderGone?: ThreadFolderGone | null;
   /** Core-owned delegation relationship. Absent on ordinary conversations. */
   parentThreadId?: ThreadId | null;
   /** True below an incognito conversation, here or on another machine: stored like any thread, left out of what others see (the rich presence). Absent from an older core, which others cannot trust. */
@@ -242,6 +246,8 @@ export interface ThreadSummary {
    * restart, and missing on older cores.
    */
   pendingMove?: PendingMove | null;
+  /** Transfer to another machine of the owner's group, including the link left on the source. */
+  machineMove?: ThreadMachineMove | null;
   /**
    * The note the thread's next message will carry to its agent after the user
    * moved it (`threads.move`), so the open thread can say the agent has not
@@ -569,7 +575,7 @@ export interface ThreadStats {
   prompts: number;
 }
 
-export interface ThreadsRpcMethods extends ThreadControlsRpcMethods {
+export interface ThreadsRpcMethods extends ThreadControlsRpcMethods, ThreadMoveRpcMethods {
   'threads.search': {
     /** `replacePending` replaces an unfinished search that set this option on the same connection. */
     params: { query: string; limit?: number; includeArchived?: boolean; replacePending?: boolean };
@@ -758,35 +764,6 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods {
    */
   'threads.mergeBack': { params: { threadId: ThreadId; summary: string; requestId: string }; result: AgentLetter };
   'threads.fork': { params: { threadId: ThreadId; messageId: MessageId; worktree?: boolean }; result: ThreadSummary };
-  /**
-   * Move a thread to another project of the same core. Its folder becomes the
-   * target's: the project folder, a new git worktree of the target when the
-   * thread had a worktree of its own and the target is a repository, or a new
-   * draft folder when the target is the drafts project. The old folder or
-   * worktree stays on disk untouched. The agent never works in the old folder
-   * again: its warm process is dropped, and the next user message tells it the
-   * thread moved (`MoveNotice` on that message's text part). Sub-threads follow
-   * their parent. A target project put away comes back. Refused for an unknown
-   * thread or project, the same project, an archived thread, a sub-thread, a
-   * persistent agent session, a missing target folder, a turn running or
-   * queued on one of its sub-threads (`reason: 'turn-in-flight'`), and
-   * background work without `stopBackground` (true stops it, false leaves it
-   * running in the old folder until the agent's next turn). Every client gets
-   * `thread.updated` with the new `projectId`, `cwd` and `branch`.
-   *
-   * A thread whose own turn runs, waits or is queued is not refused: the move
-   * is recorded as `pendingMove` on the answered row and happens when that
-   * turn ends, however it ends, through the same path as the agent's own move.
-   * A second move replaces a pending one; archiving the thread drops it. The
-   * pending move lives in memory and a core restart forgets it.
-   */
-  'threads.move': { params: { threadId: ThreadId; projectId: ProjectId; stopBackground?: boolean }; result: ThreadSummary };
-  /**
-   * Drop the move waiting for the thread's turn to end (`pendingMove`), the
-   * user's or the agent's. Answers the row without it; a thread with no
-   * pending move is refused naming `threadId`.
-   */
-  'threads.moveCancel': { params: { threadId: ThreadId }; result: ThreadSummary };
   /**
    * Put a thread away, or bring it back with `archived: false`. Archiving
    * stops its turn and its sub-threads' turns at once and answers; their

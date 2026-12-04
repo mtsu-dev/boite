@@ -1,7 +1,7 @@
 <script lang="ts">
   import { findBar as lazyFindBar } from '../lib/chat-views';
   import { flushSync, onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
-  import { MESSAGE_PAGE, type Message } from '@boite/contracts';
+  import { machineMoveLocks, MESSAGE_PAGE, type Message } from '@boite/contracts';
   import { clearMessageSearch } from '../lib/find';
   import { useMessageSearchJump } from '../lib/message-search-jump.svelte';
   import { strings } from '../lib/strings';
@@ -691,7 +691,8 @@
    * Edit and retry go through the core's rewind, fork through its fork, and only on a thread at rest: a turn still
    * running is stopped first (Escape). A persistent agent's thread rewinds like any other, but has no project to fork into.
    */
-  const branchable = $derived(store.openThread?.id === threadId && (!!store.openThread.agentSessionId || store.openThread.projectId !== null));
+  const branchable = $derived(store.openThread?.id === threadId && !machineMoveLocks(store.openThread.machineMove)
+    && (!!store.openThread.agentSessionId || store.openThread.projectId !== null));
   const forkable = $derived(branchable && !store.openThread?.agentSessionId);
   // A prompt still waiting in the queue would run after the edit, on the rewound thread, as would an edit started under a prompt still on its way to the core.
   const atRest = $derived(branchable && !store.openThread?.archived && !store.busy && (store.composerStates[threadId]?.queued.length ?? 0) === 0 && !store.composerStates[threadId]?.sending);

@@ -36,7 +36,7 @@ export function isPluginCommandWord(word: string | undefined): boolean {
 /** Commands control-cli.ts answers, with the words that follow them. */
 const CONTROL_COMMANDS = ['threads', 'thread', 'questions', 'answer', 'permissions', 'allow', 'deny'] as const;
 /** `thread` actions control-cli.ts answers; `new` and `move <project>` without a target stay with the agent's own commands. */
-export const THREAD_ACTIONS = ['show', 'send', 'stop', 'done', 'archive', 'unarchive', 'remove', 'rename', 'deleted', 'restore'] as const;
+export const THREAD_ACTIONS = ['show', 'send', 'stop', 'done', 'archive', 'unarchive', 'remove', 'rename', 'deleted', 'restore', 'recover'] as const;
 
 export function isControlCommand(parsed: Parsed): boolean {
   const [command, action] = parsed.positional;
@@ -85,6 +85,9 @@ export const CONTROL_HELP = `  threads [list] [--project <p>] [--archived]
   thread restore <id>            restore a deleted conversation (owner only)
   thread rename <id> <title>
   thread move <project> <id>     move another thread (without <id>: this one)
+  thread recover <id> check|worktree|folder <project>
+                                 a thread whose folder is gone: look again, continue
+                                 in a fresh worktree or in a project's folder
   questions [<id>]               pending questions
   answer <id> <question-id> <option|text ...> [--text <note>] (--skip)
   permissions [<id>]             pending tool permissions

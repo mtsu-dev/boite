@@ -4,6 +4,8 @@
 declare global {
   /** The release this build belongs to, from the root package.json (`release-version.ts`). */
   const __BOITE_VERSION__: string;
+  /** Set by the tests' setup only, on a tree stamped for a Release: the build `lib/experiments.ts` takes as the app's own. */
+  const __BOITE_SUITE_BUILD__: string | undefined;
   interface Window {
     __TAURI_INTERNALS__?: unknown;
     /**

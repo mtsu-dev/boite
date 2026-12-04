@@ -12,7 +12,7 @@ import { STOP_DEADLINE, TurnAttempts, type TurnAttemptState } from './turn-attem
 import { stderrTail } from '../drivers/stderr-tail.ts';
 import { turnSwitch } from './switch-notice.ts';
 import { writeTurnError } from './turn-error.ts';
-import { folderPresent, restoreThreadCwd, ThreadCwdGone } from './cwd.ts';
+import { folderBack, folderPresent, markFolderGone, restoreThreadCwd, ThreadCwdGone } from './cwd.ts';
 import { abortable } from '../abortable.ts';
 import { remoteWorkflow } from '../delegation/remote-wire.ts';
 import { stageComposerResult } from '../delegation/composer-results.ts';
@@ -159,6 +159,8 @@ export class TurnRunner {
         const restoring = restoreThreadCwd(this.#core, state.thread);
         if (restoring) { if (state.quota) state.quota.waited = true; await restoring; }
       }
+      // The folder is there: a wait for its recovery recorded by an earlier turn ends.
+      folderBack(this.#core, threadId);
       // Any conversation in a checkout under its project's .boite, perhaps made by an older core, gets the marker.
       const project = state.thread.projectId === null ? null : this.#core.journal.getProject(state.thread.projectId);
       if (project !== null) this.#core.worktrees.markReused(project, state.thread.cwd);
@@ -212,6 +214,9 @@ export class TurnRunner {
     if (result.status === 'error' && !result.refusal && !(await folderPresent(state.thread.cwd))) {
       const gone = new ThreadCwdGone(threadId, state.thread.cwd);
       result = { ...result, error: gone.message, diagnosticError: `${gone.message}; the agent said: ${result.diagnosticError ?? result.error ?? 'nothing'}`, cwdGone: true };
+      // The thread waits for someone to choose where it goes on: each later turn would fail the same way.
+      try { await markFolderGone(this.#core, threadId, turnId); }
+      catch (error) { reportSettlementError(this.#core, threadId, turnId, 'missing folder', error); }
     }
     if (!this.#core.journal.isClosed()) {
       // A failure no driver wrote (route check, worktree, checkpoint, preparation) still says why, else the turn only reads "failed". A gone folder has its own notice.
@@ -286,6 +291,8 @@ export class TurnRunner {
     // change the selection or stop it. Reading the reset can finish later.
     if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit);
     this.#core.bus.emit('thread.updated', withLoad(this.#core, next));
+    await this.threads.machineMoves.applyWaiting(threadId);
+    if (this.threads.machineMoves.blocked(threadId)) return;
     // A move the agent asked for during the turn happens now that no process
     // works in the old folder, before any wake or held answer starts the next.
     await this.threads.moves.applyWaiting(threadId);

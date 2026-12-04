@@ -724,6 +724,14 @@ export class Threads {
     return this.updateRow(threadId, client => client.call('threads.moveCancel', { threadId }));
   }
 
+  moveToMachine(threadId: ThreadId, coreId: string, projectId: ProjectId): Promise<ThreadSummary | null> {
+    return this.updateRow(threadId, client => client.call('threads.moveToMachine', { threadId, coreId, projectId }));
+  }
+
+  cancelMachineMove(threadId: ThreadId): Promise<ThreadSummary | null> {
+    return this.updateRow(threadId, client => client.call('threads.moveMachineCancel', { threadId }));
+  }
+
   private async updateRow(threadId: ThreadId, call: (client: NonNullable<typeof this.ctx.client>) => Promise<ThreadSummary>): Promise<ThreadSummary | null> {
     const client = this.ctx.client;
     const clientGeneration = this.ctx.clientGeneration;
