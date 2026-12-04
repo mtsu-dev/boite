@@ -50,18 +50,19 @@ async function saved(env: ContractEnv, name: string, rights?: null): Promise<{ a
   return { agent, selection };
 }
 
-/** A mochi whose conversation settled with a turn to ask in, and a plain thread beside it. */
-async function mochi(env: ContractEnv, name: string): Promise<{ agentId: string; threadId: string; plainId: string }> {
+/** A mochi whose conversation settled with a turn to ask in, and with `plain`, a plain thread beside it. */
+async function mochi(env: ContractEnv, name: string, plain = false): Promise<{ agentId: string; threadId: string; plainId: string | null }> {
   const { agent, selection } = await saved(env, name);
   const { threadId } = await env.call('agents.open', { agentId: agent.id });
   await idle(env, threadId);
   await env.call('turns.start', { threadId, prompt: 'hello' });
   await idle(env, threadId);
+  if (!plain) return { agentId: agent.id, threadId, plainId: null };
   const project = await env.call('projects.add', { path: await env.newFolder(), name: `${name} plain` });
-  const plain = await env.call('threads.create', { projectId: project.id, providerId: selection.providerId, accountId: selection.accountId, title: 'plain' });
-  await env.call('turns.start', { threadId: plain.id, prompt: 'hello' });
-  await idle(env, plain.id);
-  return { agentId: agent.id, threadId, plainId: plain.id };
+  const thread = await env.call('threads.create', { projectId: project.id, providerId: selection.providerId, accountId: selection.accountId, title: 'plain' });
+  await env.call('turns.start', { threadId: thread.id, prompt: 'hello' });
+  await idle(env, thread.id);
+  return { agentId: agent.id, threadId, plainId: thread.id };
 }
 
 async function pending(env: ContractEnv, threadId: string, questionId: string): Promise<QuestionRequest | undefined> {
@@ -77,9 +78,10 @@ async function decide(env: ContractEnv, threadId: string, decision: DecisionAsk,
 }
 
 export const DECISION_SCENARIOS: Record<string, Scenario> = {
-  'a decision card is a mochi\'s own, carries exactly its lines, only the owner answers it, and Not yet holds the same card back': async (env) => {
-    const { threadId, plainId } = await mochi(env, 'Decider');
-    await refused(env.call('questions.ask', { threadId: plainId, text: 'Push the fix?', decision: PUSH }), RpcErrorCode.Refused, 'decision');
+  // Each scenario pays for a new mochi, whose first turn on echo streams its whole context: they stay short.
+  'a decision card is a mochi\'s own and carries exactly its lines, and the same card is not asked twice while open': async (env) => {
+    const { threadId, plainId } = await mochi(env, 'Decider', true);
+    await refused(env.call('questions.ask', { threadId: plainId!, text: 'Push the fix?', decision: PUSH }), RpcErrorCode.Refused, 'decision');
     await refused(env.call('questions.ask', { threadId, text: 'Push the fix?', options: ['Yes'], decision: PUSH }), RpcErrorCode.Refused, 'decision');
     await refused(env.call('questions.ask', { threadId, text: 'Push the fix?', decision: { lines: [], notDone: 'nothing' } }), RpcErrorCode.Refused, 'decision.lines');
     await refused(env.call('questions.ask', { threadId, text: 'Push the fix?', decision: { lines: Array.from({ length: 7 }, (_, i) => `line ${i}`), notDone: 'nothing' } }), RpcErrorCode.Refused, 'decision.lines');
@@ -90,6 +92,10 @@ export const DECISION_SCENARIOS: Record<string, Scenario> = {
     check(card?.decision?.lines.join('|') === PUSH.lines.join('|') && card.decision.notDone === PUSH.notDone, 'the card carries exactly its lines and what is not done');
     check(card.options.map(option => option.id).join(',') === 'go,later' && card.allowText === false && card.async === true, 'the card offers Go and Not yet only, without stopping');
     await refused(env.call('questions.ask', { threadId, text: 'Push it now?', decision: PUSH }), RpcErrorCode.Refused, 'decision');
+  },
+  'only the owner answers a decision card, Not yet holds the same card back, and a changed card keeps its lines and its Go': async (env) => {
+    const { threadId } = await mochi(env, 'Answered');
+    const { questionId } = await env.call('questions.ask', { threadId, text: 'Push the fix?', decision: PUSH });
 
     // The mochi itself cannot answer or dismiss its card.
     const agent = await env.peer({ agentThreadId: threadId });
@@ -124,14 +130,20 @@ export const DECISION_SCENARIOS: Record<string, Scenario> = {
     const kept = await env.call('agents.profile.save', { id: old.agentId, expectedRevision: next, value: { ...form, name: 'Rights kept' } });
     check(kept.rights?.ask[0] === 'push', 'a save that leaves the lists out keeps them');
   },
-  'a mochi proposes one Alone line per Go, never a line the user refused, and never a Never line': async (env) => {
-    const { agentId, threadId } = await mochi(env, 'Proposer');
+  'a mochi proposes an Alone line only after a Go, never a Never line, and one proposal at a time': async (env) => {
+    const { threadId } = await mochi(env, 'Proposer');
     const propose = (value: string) => env.call('agents.settings.request', { threadId, key: 'alone', value, reason: 'Pushing this branch went fine.' });
     await refused(propose('push to my own branches'), RpcErrorCode.Refused, 'key');
     await decide(env, threadId, PUSH, 'go');
     await refused(propose('force-push'), RpcErrorCode.Refused, 'value');
-    const first = await propose('push to my own branches');
+    await propose('push to my own branches');
     await refused(propose('push tags'), RpcErrorCode.Refused, 'key');
+  },
+  'a mochi never proposes again a line the user refused, and an applied card adds its line to Alone and leaves Never as it was': async (env) => {
+    const { agentId, threadId } = await mochi(env, 'Refused');
+    const propose = (value: string) => env.call('agents.settings.request', { threadId, key: 'alone', value, reason: 'Pushing this branch went fine.' });
+    await decide(env, threadId, PUSH, 'go');
+    const first = await propose('push to my own branches');
     await env.call('questions.answer', { threadId, questionId: first.questionId, optionIds: ['refuse'] });
     await decide(env, threadId, { ...PUSH, lines: ['git push origin fix/logout'] }, 'go');
     await refused(propose('Push to my own branches'), RpcErrorCode.Refused, 'value');
