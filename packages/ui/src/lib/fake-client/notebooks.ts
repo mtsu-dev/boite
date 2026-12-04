@@ -6,9 +6,10 @@
  * alone: it has no earlier conversation or desk answer to search.
  */
 import {
-  AGENT_MEMORY_MAX, AGENT_NOTE_MAX, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOKS_MAX, AGENT_RECALL_DEFAULT, AGENT_RECALL_MAX, gradeMessage, memoryHeading, messageSearchTerms, notebookName, placeMemoryNote,
+  AGENT_MEMORY_MAX, AGENT_NOTE_MAX, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOKS_MAX, AGENT_RECALL_DEFAULT, AGENT_RECALL_MAX, gradeMessage, memoryHeading, messageSearchTerms, notebookName, placeMemoryNote, RpcErrorCode,
   type AgentNotebook, type AgentNotebookText, type AgentRecallHit, type RpcParams, type RpcResult,
 } from '@boite/contracts';
+import { RpcFailure } from '../client';
 
 interface Page { text: string; updatedAt: number }
 type NotebookMethod = 'agents.notebooks.list' | 'agents.notebook.get' | 'agents.notebook.note' | 'agents.memory.recall';
@@ -107,7 +108,7 @@ export class FakeNotebooks {
 
   recall(agentId: string, params: Pick<RpcParams<'agents.memory.recall'>, 'query' | 'limit'>): RpcResult<'agents.memory.recall'> {
     const terms = messageSearchTerms(params.query);
-    if (!terms.length) this.#refuse('query: expected at least one word of letters or digits');
+    if (!terms.length) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'query: expected at least one word of letters or digits' });
     const limit = Math.min(Math.max(1, params.limit ?? AGENT_RECALL_DEFAULT), AGENT_RECALL_MAX);
     const hits: AgentRecallHit[] = [...this.#book(agentId)].flatMap(([name, page]) => page.text.split('\n').flatMap(line => {
       const grade = line.trim() ? gradeMessage(line, terms) : null;

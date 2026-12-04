@@ -115,7 +115,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   // Bots, delegated children, workflows, teams, councils and the coordination inbox, read only.
   'agents.read': {
     methods: [
-      'agents.snapshot', 'agents.runtime.get', 'agents.brain.get', 'agents.picture.get',
+      'agents.snapshot', 'agents.runtime.get', 'agents.brain.get', 'agents.notebooks.list', 'agents.notebook.get', 'agents.picture.get',
       'delegation.get', 'delegation.result', 'delegation.wait', 'workflows.list', 'workflows.get', 'workflows.templates.list',
       'teams.list', 'council.list', 'council.get', 'collaboration.get', 'collaboration.directory',
     ],
