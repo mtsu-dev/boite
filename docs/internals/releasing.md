@@ -526,6 +526,8 @@ Merge commits are excluded because the commits they merge are already listed.
 Subjects starting with `feat`, `fix` and `perf` get their own sections; every
 other subject goes under "Other changes". A list with no typed subject has no
 headings.
+Each section lists its 8 latest entries (`SECTION_ENTRIES`); one line then
+counts the rest and links the commit history.
 
 For a stable release, the range starts at the previous published stable release
 reachable from that commit. A prerelease may start at a previous prerelease.

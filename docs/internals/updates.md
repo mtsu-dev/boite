@@ -260,6 +260,15 @@ pressing Got it, or starting an update or restart marks the notice seen. With
 the Release found in the `blocked` phase
 the notice adds the blocked text and that the move ends with the next Release.
 
+**The install.** A moved app whose build is still a nightly installs the
+Release without asking: `appUpdater.finishMove()` checks Release at once,
+downloads what it finds and calls `install`, at start and on each tick of the
+timer, whatever `autoInstallUpdates` says. The usual wait of the
+[restart handoff](restart-handoff.md) applies. A Release that is absent or
+`blocked` installs nothing, and the notice stays unseen so the Release that
+starts shows it. An owner back on Nightly by choice is left alone. The Android
+app only opens an APK, so it keeps its Update button.
+
 **Android.** The Android app keeps its channel in local storage
 (`app-update-android.ts`), so it applies the same rule with the keys
 `boite.app-update-nightly-consent` and `boite.app-update-moved-to-release`.
