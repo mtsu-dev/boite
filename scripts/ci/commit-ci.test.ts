@@ -206,6 +206,15 @@ test('a release waits for its candidate and reruns a failed one once', () => {
   expect(decide([candidate({ conclusion: 'cancelled' })], { ...release, follow: true }, fresh)).toMatchObject({ action: 'fail' });
 });
 
+test('a release skips a candidate whose files expired and waits for the one replacing it', () => {
+  const now = Date.parse('2026-12-31T00:00:00Z');
+  const expired = candidate({ id: 1, created_at: '2026-12-01T00:00:00Z' });
+  const replacing = candidate({ id: 2, status: 'in_progress', conclusion: null, event: 'workflow_dispatch', head_branch: 'release/2.1', created_at: '2026-12-30T23:00:00Z' });
+  expect(decide([expired, replacing], { ...release, now }, fresh)).toMatchObject({ action: 'wait', run: { id: 2 } });
+  expect(decide([expired], { ...release, now }, { elapsedMs: NO_RUN_GRACE_MS }))
+    .toMatchObject({ action: 'fail', message: expect.stringContaining('within 29 days') });
+});
+
 test('the release gate reads release-candidate.yml and names the run whose files the draft takes', async () => {
   const result = await gate([candidate({ id: 42, run_attempt: 2 })], sha, { COMMIT_CI_SCOPE: 'release', COMMIT_CI_FOLLOW: '' });
   expect(result).toMatchObject({ code: 0, outputs: { sha, 'run-id': '42', 'run-attempt': '2', 'run-event': 'push', 'run-branch': 'release/2.1' } });

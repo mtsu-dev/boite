@@ -292,17 +292,19 @@ candidate still running: only the branch head is a candidate.
 `release.yml`, dispatched on the branch or started by the `v<version>` tag,
 then drafts from that run in one job. `scripts/ci/commit-ci.ts`, with
 `COMMIT_CI_SCOPE=release`, accepts a `release-candidate.yml` run of the exact
-commit that is not a dry run and was pushed to a `release/` branch or
-dispatched. It waits for one still running, reruns a failed one's failed jobs
-once, and fails when that rerun fails, when the candidate was cancelled, or
-when none exists after ten minutes. The job then downloads that run's
-packages and digests, generates the notes, `latest.json` and `SHA256SUMS.txt`,
-records the candidate run in `server-images.json` and creates the draft, which
+commit that is not a dry run, was pushed to a `release/` branch or
+dispatched, and started less than 29 days ago, so its files are still kept.
+It waits for one still running, reruns a failed one's failed jobs once, and
+fails when that rerun fails, when the candidate was cancelled, or when none
+exists after ten minutes. The job then downloads that run's packages and
+digests, checks the run is still the attempt the gate passed (a rerun started
+meanwhile could have replaced some files), generates the notes, `latest.json`
+and `SHA256SUMS.txt`, records the candidate run in `server-images.json` and creates the draft, which
 stays a draft until the owner publishes it. Nothing is built or tested again:
 the files drafted are the files the candidate tested.
 
-A release dispatched more than 30 days after its candidate finds the packages
-gone: push the branch again or dispatch `release-candidate.yml` on it. A
+A release started 29 days or more after its candidate finds no candidate:
+push the branch again or dispatch `release-candidate.yml` on it. A
 commit that was never pushed to a release branch has no candidate either; the
 same dispatch makes one. A nightly is never one: its version, icons and
 Nightly features differ ([experiments](experiments.md)).

@@ -26,10 +26,10 @@ import { appendFileSync } from 'node:fs';
 export type CiRun = {
   id: number; head_sha: string; head_branch: string | null; event: string;
   status: string; conclusion: string | null; run_attempt: number; html_url: string;
-  display_title?: string;
+  display_title?: string; created_at?: string;
 };
 export type Scope = 'main' | 'release';
-export type Options = { sha: string; dryRun: boolean; follow?: boolean; scope?: Scope };
+export type Options = { sha: string; dryRun: boolean; follow?: boolean; scope?: Scope; now?: number };
 /**
  * `sha` is the commit followed after a cancelled run, `retriedRunId` and
  * `retriedAttempt` identify the run and attempt the gate reran; `elapsedMs`
@@ -51,8 +51,11 @@ const onMain = (run: CiRun) => run.event === 'push' && run.head_branch === 'main
 const onMainOrQueue = (run: CiRun) => run.head_branch === 'main' || run.head_branch?.startsWith('gh-readonly-queue/main/');
 /** release-candidate.yml's run-name for a dry run, built with throwaway keys and no image. */
 export const DRY_RUN_TITLE = /\bdry run\b/i;
+/** A candidate keeps its files 30 days from its uploads, all after the run was created; past 29 the draft could find them gone. */
+export const CANDIDATE_FILES_MS = 29 * 24 * 60 * 60_000;
 const releaseCandidate = (run: CiRun) => !DRY_RUN_TITLE.test(run.display_title ?? '')
   && ((run.event === 'push' && !!run.head_branch?.startsWith('release/')) || run.event === 'workflow_dispatch');
+const filesKept = (run: CiRun, now: number) => !run.created_at || now - Date.parse(run.created_at) < CANDIDATE_FILES_MS;
 /** The workflow whose runs each scope accepts. */
 export const WORKFLOW: Record<Scope, string> = { main: 'ci.yml', release: 'release-candidate.yml' };
 const cancelled = (run: CiRun) => run.status === 'completed' && run.conclusion === 'cancelled';
@@ -64,10 +67,11 @@ export function successor(runs: CiRun[], gone: CiRun): CiRun | undefined {
     ?? live.find((run) => run.id < gone.id && run.status === 'completed' && run.conclusion === 'success');
 }
 
-export function decide(runs: CiRun[], { sha: started, dryRun, follow = false, scope = 'main' }: Options, state: State): Decision {
+export function decide(runs: CiRun[], { sha: started, dryRun, follow = false, scope = 'main', now = Date.now() }: Options, state: State): Decision {
   const sha = state.sha ?? started;
-  const counts = scope === 'release' ? releaseCandidate : onMainOrQueue;
-  const candidates = runs.filter((run) => run.head_sha === sha && (dryRun || counts(run))).sort((a, b) => b.id - a.id);
+  // A release takes the candidate's files, so a candidate whose files expired does not count.
+  const counts = scope === 'release' ? (run: CiRun) => (dryRun || releaseCandidate(run)) && filesKept(run, now) : onMainOrQueue;
+  const candidates = runs.filter((run) => run.head_sha === sha && (scope === 'release' ? counts(run) : dryRun || counts(run))).sort((a, b) => b.id - a.id);
   const passed = candidates.find((run) => run.status === 'completed' && run.conclusion === 'success');
   if (passed) return { action: 'pass', run: passed, message: `${passed.html_url} (${passed.event}) passed on ${sha} (attempt ${passed.run_attempt})` };
   const pending = candidates.find((run) => run.status !== 'completed');
@@ -76,7 +80,7 @@ export function decide(runs: CiRun[], { sha: started, dryRun, follow = false, sc
   const label = scope === 'release' ? 'release candidate' : 'ci';
   const where = dryRun ? '' : scope === 'release' ? ' that is not a dry run' : ' on main or its merge queue';
   const rule = scope === 'release'
-    ? `a release drafts only a commit whose release candidate${where} passed; push the commit to its release/ branch or dispatch release-candidate.yml on it`
+    ? `a release drafts only a commit whose release candidate${where} passed within ${CANDIDATE_FILES_MS / 86_400_000} days; push the commit to its release/ branch or dispatch release-candidate.yml on it`
     : `the nightly publishes only a commit whose CI${where} passed`;
   if (!run) {
     return state.elapsedMs < NO_RUN_GRACE_MS

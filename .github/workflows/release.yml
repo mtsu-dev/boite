@@ -94,6 +94,10 @@ jobs:
           CANDIDATE_RUN_EVENT: ${{ steps.candidate.outputs.run-event }}
           CANDIDATE_RUN_BRANCH: ${{ steps.candidate.outputs.run-branch }}
         run: |
+          # The downloads took each file's newest upload: a rerun of the candidate
+          # started since the gate could have mixed attempts, so the run must still
+          # be the attempt the gate passed.
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID" --jq '"\(.run_attempt) \(.status) \(.conclusion)"')" = "$CANDIDATE_RUN_ATTEMPT completed success"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > released.json
           bun scripts/ci/changelog.ts released.json artifacts/release-notes.md artifacts
           bun scripts/ci/updater-manifest.ts artifacts

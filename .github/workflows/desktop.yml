@@ -137,20 +137,31 @@ jobs:
         env:
           NIGHTLY_VERSION: ${{ inputs.version }}
         run: bun scripts/ci/nightly-build.ts
+      # An unpublished installer signs its updater payload with a throwaway key,
+      # as the portable jobs do, so every run proves the .sig a release needs
+      # and a release dry run can write latest.json.
+      - name: Throwaway updater key
+        if: ${{ !inputs.sign-updates }}
+        shell: bash
+        run: |
+          bun run --cwd apps/shell tauri signer generate --ci -w "$RUNNER_TEMP/throwaway-updater.key" > /dev/null
+          echo "THROWAWAY_UPDATER_KEY=$RUNNER_TEMP/throwaway-updater.key" >> "$GITHUB_ENV"
       - name: Build installer once
         env:
           BUILD_CHANNEL: ${{ inputs.channel }}
-          BOITE_SIGN_UPDATES: ${{ inputs.sign-updates && '1' || '0' }}
+          BOITE_SIGN_UPDATES: '1'
+          SHIP_PROFILE: ${{ inputs.sign-updates && '1' || '0' }}
           # Only a published installer reports to the analytics relay; a pull
           # request's build stays silent (docs/internals/analytics.md).
           BOITE_RELEASE_TELEMETRY: ${{ inputs.sign-updates && '1' || '' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign-updates && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
         run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { $env:TAURI_SIGNING_PRIVATE_KEY = $env:THROWAWAY_UPDATER_KEY }
           # A published shell uses size optimization and fat LTO over one
           # codegen unit. Only this step, so the Rust tests keep Cargo's
           # defaults. Any other build sets neither: even `16`, the default,
           # changes every crate's fingerprint and misses the cache (docs/internals/ci.md#build-cost).
-          if ($env:BOITE_SIGN_UPDATES -eq '1') {
+          if ($env:SHIP_PROFILE -eq '1') {
             $env:CARGO_PROFILE_RELEASE_LTO = 'fat'
             $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
             $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = 's'

@@ -532,7 +532,9 @@ Fold-reveal coverage includes lazy rows arriving after the opening animation;
 the follow period starts when content is ready, and user input still cancels it.
 
 The Windows job shares release-profile Rust dependencies, builds the installer
-once, and stages its existing core beside the shell for native E2E. The shell's
+once, and stages its existing core beside the shell for native E2E. A build
+that does not publish signs its updater payload with a throwaway key, as the
+portable jobs do, so every run proves the `.sig` a release needs. The shell's
 Rust tests run beside it in their own job, which restores the same
 `desktop-release-v2` cache and never saves it: the test build turns on
 `tauri/test` and drops `custom-protocol`, so it needs neither the UI nor the
