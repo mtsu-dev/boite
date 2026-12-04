@@ -338,6 +338,9 @@ export class AcpTurn extends TurnParts {
         break;
       }
       case 'cancelled':
+        // A failure already reported (a compaction that failed) stays one
+        // unless the user stopped the turn: its queued message is held on it.
+        if (this.#status === 'error' && !this.isStopped) break;
         this.#status = 'stopped';
         this.#queuedInputCancelled = this.stoppedForQueuedInput;
         break;

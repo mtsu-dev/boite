@@ -987,3 +987,40 @@ test.each([['succeeds goes after it', 'done'], ['fails is held', 'error'], ['Sen
   await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: record.revision, value: record.value!, sendNow: true, sendNowFor: record.value!.input.queued[0]!.id });
   await waitFor(() => prompts.includes('meant for the summary'));
 });
+
+// A core that shuts down stops the compaction itself: nobody chose to drop the
+// summary, so the message meant for it is held on the next core, not sent as is.
+// The user's own Stop of that compaction still lets it go.
+test.each([['a restart holds it', 'restart'], ['the user\'s Stop sends it', 'user-stop']] as const)('a prompt waiting on a compaction that ends stopped: %s', async (_case, outcome) => {
+  restartDir = mkdtempSync(join(tmpdir(), 'composer-compaction-stop-'));
+  h = await startTestCore({ dataDir: restartDir });
+  const a = await h.connect();
+  const { threadId } = await echoThread(h, a);
+  let compacting!: (status: 'done' | 'stopped') => void;
+  const prompts: string[] = [];
+  restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    prompts.push(ctx.prompt);
+    if (ctx.prompt !== '[compact]') return { stop() {}, done: Promise.resolve({ status: 'done', sessionId: 'echo-1', usage: null }) };
+    return { stop() { compacting('stopped'); }, done: new Promise<TurnResult>(resolve => { compacting = status => resolve({ status, sessionId: 'echo-1', usage: null }); }) };
+  } });
+  await a.call('turns.start', { threadId, prompt: 'first' });
+  await waitFor(() => h.core.threads.get(threadId).status === 'idle' && !!h.core.threads.get(threadId).sessionId);
+  const compaction = await a.call('threads.compact', { threadId });
+  const thread = h.core.threads.get(threadId);
+  const choice = { providerId: thread.providerId, accountId: thread.accountId, model: thread.model, effort: thread.effort, permissionMode: thread.permissionMode, speed: thread.speed ?? null };
+  await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0,
+    value: { input: { ...value('').input, queued: [{ id: 'after-summary', text: 'meant for the summary', attachments: [], choice, afterCompaction: compaction.id }] } } });
+  await Bun.sleep(30);
+  expect(prompts).toEqual(['first', '[compact]']);
+  if (outcome === 'user-stop') {
+    await a.call('turns.stop', { threadId });
+    await waitFor(() => prompts.includes('meant for the summary'));
+    return;
+  }
+  await h.stop();
+  h = await startTestCore({ dataDir: restartDir });
+  await waitFor(() => h.core.composer.storage.get('inputs', threadId).value?.input.paused === true);
+  expect(h.core.journal.getTurn(compaction.id)?.status).toBe('stopped');
+  expect(h.core.composer.storage.get('inputs', threadId).value!.input.queued.map(item => [item.text, item.request?.failed])).toEqual([['meant for the summary', COMPACTION_FAILED]]);
+  expect(prompts).toEqual(['first', '[compact]']);
+});

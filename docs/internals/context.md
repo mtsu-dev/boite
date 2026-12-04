@@ -433,14 +433,18 @@ differs, and the device's journal keeps the field, so a reload cannot send it
 past the check. Send now on it skips the wait and the hold, the owner's
 explicit choice for that message: the queue stops a compaction still running
 and sends it as is, even when the compaction failed between the click and the
-request. A stopped compaction (Stop) does not hold it either. A refused
-compaction leaves the text in the box.
+request. A compaction the owner stopped (Stop, or Send now on that message,
+both recorded on the turn with `Journal.requestStop`) does not hold it
+either; one the core stopped itself, at a shutdown that did not carry it to
+the next core, holds it as a failure. A refused compaction leaves the text in
+the box.
 
 The hold reads the compaction turn's status, so a failed compaction must end
 its turn in error. An ACP agent reports it as `compaction_update` with
-`status: failed` and may still end its prompt with `end_turn`: during a
-compaction turn (`operation: 'compact'`) that update fails the turn
-(`drivers/acp/updates.ts`); the OpenCode 2 bridge fails it from
+`status: failed` and may still end its prompt with `end_turn` or
+`cancelled`: during a compaction turn (`operation: 'compact'`) that update
+fails the turn (`drivers/acp/updates.ts`), and a `cancelled` stop reason
+keeps that error unless the owner stopped the turn; the OpenCode 2 bridge fails it from
 `session.compaction.failed`. In an ordinary turn the same update only clears
 the compacting state. Claude and Codex end a compaction as any other turn,
 in error when the agent reports a failed result or turn; neither was tried

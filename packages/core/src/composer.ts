@@ -288,12 +288,13 @@ export class Composer {
       const delivery = this.storage.delivery(item.id);
       if (delivery?.status === 'delivered') { this.#complete(section, recordId, item.id); continue; }
       // A prompt sent after a compaction (the cold resume question) waits for it and is held when it failed: it was meant for the summary.
+      // A compaction the core stopped on its own (a shutdown) failed too; only the user's Stop lets the message go as is.
       // Send now on this message sends it as is, stopping a compaction still
       // running below; whatever the compaction became, the user chose.
       if (section === 'inputs' && item.afterCompaction && !item.request && this.#forced.get(recordId) !== item.id) {
         const compaction = this.#core.journal.getTurn(item.afterCompaction);
         if (compaction?.status === 'queued' || compaction?.status === 'running') return;
-        if (compaction?.status === 'error') { this.#hold(section, recordId, item.id, COMPACTION_FAILED); return; }
+        if (compaction?.status === 'error' || (compaction?.status === 'stopped' && !this.#core.journal.stopRequested(compaction.id))) { this.#hold(section, recordId, item.id, COMPACTION_FAILED); return; }
       }
       // An app that sent this prompt itself and died before the answer queues it
       // again under the same request id: the receipt says whether it arrived.
@@ -331,6 +332,8 @@ export class Composer {
           const target = this.#core.scheduler.stopTarget(id);
           const queued = target === undefined ? null : this.#core.journal.getTurn(target);
           if (queued?.status === 'queued' && this.#core.threads.limitResumes.isQuotaResume(queued)) this.#core.journal.requestStop(queued.id);
+          // The compaction this message waited on is stopped by the user's choice, not by a shutdown that would hold the message.
+          else if (target !== undefined && target === item.afterCompaction) this.#core.journal.requestStop(target);
           await Promise.race([this.#stopped, this.#core.scheduler.stopAndWait(id)]);
           continue;
         }
