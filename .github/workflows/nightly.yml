@@ -49,7 +49,6 @@ jobs:
     outputs:
       sha: ${{ steps.ci.outputs.sha }}
       changed: ${{ steps.revision.outputs.changed }}
-      reserved: ${{ steps.revision.outputs.reserved }}
       tag: ${{ steps.revision.outputs.tag }}
       version: ${{ steps.revision.outputs.version }}
       platforms: ${{ steps.revision.outputs.platforms }}
@@ -174,13 +173,27 @@ jobs:
       packages: write
     steps:
       - name: Reserve version for this commit
-        # A reserved tag from an earlier failed publication is kept.
-        if: needs.prepare.outputs.reserved != 'true'
+        id: reserve
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           NIGHTLY_SHA: ${{ needs.prepare.outputs.sha }}
-        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$NIGHTLY_SHA"
+        run: |
+          # A tag reserved by an earlier failed publication, or by this job
+          # before a rerun, is kept when it names this commit.
+          reserved=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha 2>/dev/null || true)
+          if [[ -n "$reserved" ]]; then
+            test "$reserved" = "$NIGHTLY_SHA"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$NIGHTLY_SHA"
+          fi
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
+          # A rerun after a newer nightly published must not move `nightly` back.
+          newest=$( (echo "$RELEASE_TAG"; jq -r '.[][] | select(.draft == false and (.tag_name | test("-nightly\\."))) | .tag_name' "$RUNNER_TEMP/released.json") | sort -V | tail -1)
+          echo "channel=$([[ "$newest" == "$RELEASE_TAG" ]] && echo nightly)" >> "$GITHUB_OUTPUT"
+          # A rerun after the prerelease was published goes straight to the feed.
+          published=$(jq --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag and .draft == false)] | length' "$RUNNER_TEMP/released.json")
+          echo "published=$([[ "$published" != 0 ]] && echo true)" >> "$GITHUB_OUTPUT"
       # The manifest action and the feed script of github.sha, which may be
       # newer than the commit published and the only one sure to have them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -190,10 +203,11 @@ jobs:
       # The SHA tag is a compatibility alias shared with stable publication;
       # channel/version changes can replace it. Pin the version tag or digest.
       - uses: ./.github/actions/server-manifest
+        if: steps.reserve.outputs.published != 'true'
         with:
           token: ${{ github.token }}
           tags: |
-            nightly
+            ${{ steps.reserve.outputs.channel }}
             ${{ needs.prepare.outputs.tag }}
             sha-${{ needs.prepare.outputs.sha }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -205,24 +219,29 @@ jobs:
         with:
           bun-version-file: package.json
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.reserve.outputs.published != 'true'
         with:
           name: windows-installer
           path: artifacts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.reserve.outputs.published != 'true'
         with:
           pattern: desktop-bundle-*
           merge-multiple: true
           path: artifacts
       # Beside the desktop files, which updater-manifest.ts checks one by one.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.reserve.outputs.published != 'true'
         with:
           name: android-server-apk
           path: android-server
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.reserve.outputs.published != 'true'
         with:
           name: mobile-apk
           path: mobile
       - name: Publish prerelease
+        if: steps.reserve.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

@@ -570,15 +570,19 @@ environment variables are set in the build step, after the cache step has
 hashed the environment, so without the suffix both profiles shared one key and
 rust-cache never rewrites a key it restored in full: every publishing build
 recompiled its dependencies. Measured on 2026-12-04 with `tauri build
---no-bundle` on the shipped profile (run 47442227334, branch `bench/ship-lto`):
+--no-bundle` on the shipped profile (run 47442227334, branch `bench/ship-lto`),
+first with the CI cache, then again on the same runner with the dependencies
+the first build left, which is what the `-ship` cache restores. Restoring a
+desktop cache of that size took 11 to 18 s in the same jobs, so the measured
+saving is that much smaller on a fresh runner:
 
-| runner | fat LTO, no cache | fat LTO, `-ship` cache | thin LTO, cache | binary fat / thin |
+| runner | fat LTO, CI cache | fat LTO, dependencies built | thin LTO, dependencies built | binary fat / thin |
 | --- | ---: | ---: | ---: | ---: |
 | Windows x64 | 302 s | 173 s | 110 s | 14.6 / 15.9 MB |
 | Linux x64 | 265 s | 144 s | 93 s | 50.3 / 72.1 MB |
 | macOS arm64 | 310 s | 137 s | 88 s | 13.0 / 22.9 MB |
 
-The cache saves two minutes per platform. Fat LTO stays: thin would save about
+The cache saves close to two minutes per platform. Fat LTO stays: thin would save about
 one more minute but grow the macOS shell by 77 % and the Linux one by 43 %,
 which every user downloads. On Windows `stage:core` no longer compiles `dist/boite-core.exe`:
 2026-10-17, four alternating local runs of the old and new command, median
@@ -942,7 +946,10 @@ reserves the tag on the exact commit, promotes the tested image digests to
 `nightly`, the version and commit tags (the `server-manifest` action, which
 `server-manifest.yml` also runs for main), creates the release and moves the
 desktop feed. A publishing failure keeps that tag for retry, including on a
-later day. A reserved tag alone is not a successful release. It never moves
+later day. A reserved tag alone is not a successful release. A rerun of the
+job keeps a tag that names its commit and refuses one that names another,
+goes straight to the feed when the prerelease is already published, and does
+not move `nightly` once a newer nightly is published. It never moves
 stable Docker `latest` or GitHub's latest stable release.
 
 These were six jobs, each waiting for a runner of its own: on 2026-12-04 the
