@@ -147,6 +147,20 @@ export function upsertEnvironment(entry: {
   return list;
 }
 
+/**
+ * The shell's own core at `url` is this computer, never a machine a group brought, though an earlier Machines page
+ * saved it as one. The marks go from its entry and from the stored core; its keys, its device key and its name stay.
+ */
+export function unmarkShellCore(url: string): void {
+  const at = withoutTrailingSlashes(url);
+  const list = readEnvironments();
+  if (list.some((env) => env.url === at && env.coreId !== undefined)) {
+    storeEnvironments(list.map((env) => (env.url === at ? { url: env.url, label: env.label, token: env.token, paired: env.paired, ...signsOf(env), ...namedOf(env) } : env)));
+  }
+  const stored = readStoredEndpoint();
+  if (stored?.url === at && stored.coreId !== undefined) storeEndpoint({ url: stored.url, token: stored.token, ...(stored.paired ? { paired: true } : {}), ...signsOf(stored) });
+}
+
 /** The machine was paired by hand since: it is no longer the group's to drop. */
 export function forgetGroupOf(url: string): StoredEnvironment[] {
   setDropped(url, null);

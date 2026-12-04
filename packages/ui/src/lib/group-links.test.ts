@@ -7,6 +7,7 @@ import { machineKey } from '../test/machine-key';
 import { ENVIRONMENTS_STORAGE_KEY } from './endpoint-env';
 import { DROPPED_STORAGE_KEY, isDropped, isMemberDropped, keepDropped, readEnvironments, rememberSession, removeBrought, setDropped, type Endpoint } from './endpoint';
 import { GroupLinks, usableAddresses } from './group-links.svelte';
+import { ConnectionGroup } from './connection-group.svelte';
 import { Workspace, type Machine } from './workspace.svelte';
 import { FakeClient } from './fake-client';
 import { Store } from './store.svelte';
@@ -31,6 +32,8 @@ interface FakeStore {
   ungrouped?: boolean;
   endpointUrl: string | null;
   loadGroup: ReturnType<typeof vi.fn>;
+  owner?: boolean;
+  localCore?: boolean;
 }
 
 function machine(id: string, store: Partial<FakeStore>, brought?: { coreId: string; groupId?: string }): Machine {
@@ -59,7 +62,11 @@ function workspace(machines: Machine[]) {
       stub.machines = stub.machines.filter((entry) => entry.id !== id);
     }),
     dropPrimary: vi.fn(async (_id: string, _dropped?: boolean) => undefined),
-    resumeMachines: vi.fn()
+    resumeMachines: vi.fn(),
+    // What the Machines page's migration writes on a connection it counts as a member.
+    markGrouped: vi.fn((entry: Machine, groupId: string, member: GroupCore) => {
+      Object.assign(entry, { coreId: member.coreId, groupId, epoch: member.epoch });
+    })
   };
   return { stub, added, removed, workspace: stub as unknown as Workspace };
 }
@@ -698,6 +705,30 @@ describe('group links', () => {
     const links = new GroupLinks(ws, { reach: async () => null, secure: () => false });
     await links.reconcile();
     expect(removed).toEqual(['http://100.64.0.2:1']);
+  });
+
+  it('keeps the shell\'s own core a voice of its group once Machines merged the connections: a member whose key died asks a ticket again, after a reload too', async () => {
+    const OPENED = 'https://mn56.test:11443', LOCAL = 'http://127.0.0.1:51032', A = 'https://pve.test:18443';
+    const cores = [core('mn56', [OPENED]), core('skoll', ['https://skoll.test']), core('boite', [A])];
+    // The window opened on a machine the group brought, and the shell's own core sits beside it, paired by nothing but this computer.
+    const open = (...held: Machine[]) => {
+      const local = machine(LOCAL, { group: group('skoll', cores), owner: true, localCore: true });
+      const view = workspace([machine(OPENED, { group: group('mn56', cores), owner: true }, { coreId: 'mn56' }), local, ...held]);
+      return { ...view, local, links: new GroupLinks(view.workspace, { reach: async (addresses) => addresses[0] ?? null, secure: () => false }), machines: new ConnectionGroup(view.workspace) };
+    };
+    // Its key died when it gave another address; it gives A again. Machines is open.
+    const live = open(machine(A, { connection: 'closed', client: null }, { coreId: 'boite' }));
+    await live.machines.merge();
+    await live.links.reconcile();
+    await settle();
+    expect(storeOf(live.local).client!.call).toHaveBeenCalledWith('group.ticket', { coreId: 'boite', url: A });
+    expect(live.added.map(({ endpoint }) => endpoint)).toEqual([{ url: A, token: '', ticket: `ticket-for-${LOCAL}`, coreId: 'boite', groupId: 'grp', epoch: 1 }]);
+    // Reloaded on Machines: the page merges again before the links have looked.
+    const reloaded = open();
+    await reloaded.machines.merge();
+    await reloaded.links.reconcile();
+    await settle();
+    expect(reloaded.added.map(({ endpoint }) => endpoint)).toEqual([{ url: A, token: '', ticket: `ticket-for-${LOCAL}`, coreId: 'boite', groupId: 'grp', epoch: 1 }]);
   });
 
   it('waits for the remembered machines to be added before it looks for a missing member', async () => {

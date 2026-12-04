@@ -18,7 +18,12 @@ before moving it; each existing group keeps its own name and controls.
 An existing offline group is reused when it returns, and creation waits for
 unknown owners to answer. Failed migrations name the machine and can be retried.
 Leaving or removing a migrated machine is remembered on this client, so opening
-Settings again does not join it back automatically.
+Settings again does not join it back automatically. A migrated connection is
+then followed as a machine the group brought, except the desktop app's own
+core: it stays one paired by hand ([trust](#trust)), whichever machine the
+window opened on. A mark an earlier version saved on that core goes when the
+window starts, from memory and from the saved entry and stored core; its keys
+stay.
 
 ## Trust
 
@@ -637,7 +642,10 @@ Its page's own machine, waiting for the device to be added, is taken over
 the same way. The rest of this section is about clients that use tickets, the
 desktop app and a client paired the older way: they ask a connected member
 for a ticket and connect. Who is in a group is read off the machines this
-client was paired with by hand, the one it opened on included. A machine the
+client was paired with by hand, the one it opened on included, and in the
+desktop app its own core, which Machines never turns into a machine the group
+brought: a window opened on a machine the group brought keeps a voice of the
+group, and a member whose key died gets a ticket again. A machine the
 group brought vouches for nothing: it is dropped once one of those hand-paired
 machines, in the same group, no longer lists it, whatever it and other
 machines the group brought say. A machine paired by hand is never touched,
