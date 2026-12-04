@@ -183,7 +183,7 @@ function testBackend(fixture: AppUpdateTestFixture): AppUpdateBackend {
       finishInstall = undefined;
       return true;
     },
-    markMovedSeen: async () => publish({ ...current, movedToRelease: current.movedToRelease ? { ...current.movedToRelease, seen: true } : null }),
+    markMovedSeen: async () => (current = { ...current, movedToRelease: current.movedToRelease ? { ...current.movedToRelease, seen: true } : null }),
     listen: async (handler) => {
       handlers.add(handler);
       return () => handlers.delete(handler);

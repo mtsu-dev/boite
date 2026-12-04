@@ -242,15 +242,26 @@ mod tests {
     fn a_nightly_without_consent_starts_on_release_and_tells_the_window() {
         use crate::updater::AppUpdater;
         let d = dir("start");
+        let preference = d.0.join("update-channel.json");
         // Boite Dev and test shells are not updatable: nothing moves there.
         let dev = AppUpdater::new(NIGHTLY.into(), d.0.clone(), false);
         assert_eq!(dev.snapshot.lock().unwrap().channel, Track::Nightly);
-        assert!(!d.0.join("update-channel.json").exists());
+        assert!(!preference.exists());
+        std::fs::write(&preference, "invalid json").unwrap();
+        let release = AppUpdater::new("2.0.0".into(), d.0.clone(), true);
+        assert_eq!(release.snapshot.lock().unwrap().channel, Track::Stable);
+        assert!(!d.0.join(MOVED_FILE).exists());
+
         let state = AppUpdater::new(NIGHTLY.into(), d.0.clone(), true);
         let snapshot = serde_json::to_value(state.snapshot.lock().unwrap().clone()).unwrap();
         assert_eq!(snapshot["channel"], "stable");
+        assert_eq!(snapshot["phase"], "idle");
         assert_eq!(snapshot["movedToRelease"]["from"], NIGHTLY);
         assert_eq!(snapshot["movedToRelease"]["seen"], false);
-        assert_eq!(std::fs::read_to_string(d.0.join("update-channel.json")).unwrap(), "\"stable\"");
+        assert_eq!(std::fs::read_to_string(&preference).unwrap(), "\"stable\"");
+
+        save_channel(&d.0, &preference, Track::Nightly, NIGHTLY, NOW).unwrap();
+        let confirmed = AppUpdater::new(NIGHTLY.into(), d.0.clone(), true);
+        assert_eq!(confirmed.snapshot.lock().unwrap().channel, Track::Nightly);
     }
 }

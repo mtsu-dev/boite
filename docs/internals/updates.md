@@ -255,9 +255,9 @@ checks. The card's Nightly button opens the app's confirmation dialog
 for a later list of messages. In the UI, `appUpdater.movedNotice` is the move
 while unseen and `appUpdater.markMovedSeen()` the command, both usable from any
 component. The rail's update card (`UpdatesNotice.svelte`) shows the notice at
-its top and opens by itself once per window, as for a release; Got it, its
-close button, Update the app, Update all and Restart mark it seen, and a press
-elsewhere only hides the card. With the Release found in the `blocked` phase
+its top and opens by itself once per window, as for a release. Closing the card,
+pressing Got it, or starting an update or restart marks the notice seen. With
+the Release found in the `blocked` phase
 the notice adds the blocked text and that the move ends with the next Release.
 
 **Android.** The Android app keeps its channel in local storage
