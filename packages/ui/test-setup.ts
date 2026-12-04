@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildKindOf } from '@boite/contracts';
 import { afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import { releaseVersion } from './release-version';
 import { loadLocale } from './src/lib/i18n.svelte';
@@ -8,6 +9,11 @@ import { loadLocale } from './src/lib/i18n.svelte';
 // vitest.config.ts, whose hash keys CI's transform cache: a change there runs
 // every pull request on a cold cache.
 vi.stubGlobal('__BOITE_VERSION__', releaseVersion());
+// The suite covers the tagged features, which a Release or a Nightly cuts: on a
+// tree stamped for one, the app's own build counts as a Dev one where the
+// experiments are decided (`lib/experiments.ts`). The version it reports stays
+// the stamped one. `scripts/ci/feature-cut.ts` checks the cut on real builds.
+if (buildKindOf(releaseVersion()) !== 'dev') vi.stubGlobal('__BOITE_SUITE_BUILD__', `${releaseVersion().split('-')[0]}-suite.0`);
 Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: (media: string) => Object.assign(new EventTarget(), {
   media, matches: false, onchange: null, addListener() {}, removeListener() {}
 }) });
