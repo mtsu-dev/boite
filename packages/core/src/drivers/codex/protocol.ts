@@ -52,14 +52,19 @@ export const NO_PLUGINS = ['--config', 'features.plugins=false', '--config', 'fe
  * drop its shell, so a thread with no tool (`TOOL_FREE_CONTEXT`) also loses web
  * search, and its `plan` mode keeps the sandbox read-only with no network. MCP
  * servers go off by name at `thread/start` (`threadConfig`).
+ *
+ * `mochi`: a mochi's own turn, which runs none of the user's hooks and reads no
+ * AGENTS.md of a folder. Codex has no setting that drops the user's global
+ * `$CODEX_HOME/AGENTS.md` or skills apart from its plugins and MCP servers, so
+ * those still reach it (docs/internals/mochis.md#its-brain-and-nothing-else).
  */
-export function contextArgs(mode: ThreadContextMode | null | undefined): string[] {
-  if (!mode) return [];
+export function contextArgs(mode: ThreadContextMode | null | undefined, mochi = false): string[] {
+  if (!mode && !mochi) return [];
   return [
-    ...(mode.hooks ? [] : ['--config', 'features.hooks=false']),
-    ...(mode.mcp ? [] : NO_PLUGINS),
-    ...(mode.instructions ? [] : ['--config', 'project_doc_max_bytes=0']),
-    ...(mode.tools?.length === 0 ? ['--config', 'web_search="disabled"'] : []),
+    ...(mode?.hooks !== false && !mochi ? [] : ['--config', 'features.hooks=false']),
+    ...(!mode || mode.mcp ? [] : NO_PLUGINS),
+    ...(mode?.instructions !== false && !mochi ? [] : ['--config', 'project_doc_max_bytes=0']),
+    ...(mode?.tools?.length === 0 ? ['--config', 'web_search="disabled"'] : []),
   ];
 }
 

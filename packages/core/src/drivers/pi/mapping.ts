@@ -104,13 +104,17 @@ export function sessionDirOf(ctx: { account: Pick<SessionContext['account'], 'is
  * starts with none at all. Extensions, pi's way to MCP servers and hooks, go
  * with either; its context files, skills and prompt templates with instructions.
  * A mode a request may ask of pi drops guides alone, which leaves all of this.
+ *
+ * `mochi`: a mochi's own turn drops the instructions too. Its extensions stay:
+ * one module can bring an MCP server, a hook and a guard at once, and pi
+ * cannot keep one without the others.
  */
-export function contextArgs(mode: ThreadContextMode | null | undefined): string[] {
-  if (!mode) return [];
+export function contextArgs(mode: ThreadContextMode | null | undefined, mochi = false): string[] {
+  if (!mode && !mochi) return [];
   return [
-    ...(mode.tools?.length === 0 ? ['--no-tools'] : []),
-    ...(mode.mcp && mode.hooks ? [] : ['--no-extensions']),
-    ...(mode.instructions ? [] : ['--no-context-files', '--no-skills', '--no-prompt-templates']),
+    ...(mode?.tools?.length === 0 ? ['--no-tools'] : []),
+    ...(!mode || (mode.mcp && mode.hooks) ? [] : ['--no-extensions']),
+    ...(mode?.instructions !== false && !mochi ? [] : ['--no-context-files', '--no-skills', '--no-prompt-templates']),
   ];
 }
 

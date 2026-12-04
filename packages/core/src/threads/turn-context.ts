@@ -1,4 +1,4 @@
-import { builtinSkills, COUNCIL_SKILL, PROVE_IT_SKILL } from '../builtin-skills.ts';
+import { builtinSkills, COUNCIL_SKILL, mochiSkills, PROVE_IT_SKILL } from '../builtin-skills.ts';
 import type {
   Account,
   AgentCommand,
@@ -91,14 +91,17 @@ export class TurnContexts {
     const settings = this.#core.settings.get();
     const logAccess = settings.agentLogAccess !== false;
     // Without log access the guide still lists the built-in skills; only report-issue needs the logs.
-    const written = builtinSkills(this.#core.dataDir, message => { try { this.#core.logs.warn(message, { source: 'skills', event: 'skills.write-failed' }); } catch { /* The guide is built without that skill. */ } });
+    const warn = (message: string) => { try { this.#core.logs.warn(message, { source: 'skills', event: 'skills.write-failed' }); } catch { /* The guide is built without that skill. */ } };
+    const written = builtinSkills(this.#core.dataDir, warn);
     // Echo treats "question" as a test directive, including in injected help.
     // A persistent agent's thread has no checkout of its own: no pull request to watch, no project to add.
     // `boite goal track` needs automatic goals on (Settings, the machine's own switch) and a top-level thread of the user's.
     const goalTrack = !thread.parentThreadId && !thread.agentSessionId && settings.autoGoals === true;
     // A council's member reviews read-only and starts no council: neither that skill nor the one about proving a change is for it.
     const member = !!thread.parentThreadId && this.#core.council?.owns(thread.id) === true;
-    const skills = member ? written.filter(skill => skill.name !== COUNCIL_SKILL.name && skill.name !== PROVE_IT_SKILL.name) : written;
+    // A mochi hands code to project threads: its own skills replace the one about proving a change.
+    const skills = thread.agentSessionId ? [...mochiSkills(this.#core.dataDir, warn), ...written.filter(skill => skill.name !== PROVE_IT_SKILL.name)]
+      : member ? written.filter(skill => skill.name !== COUNCIL_SKILL.name && skill.name !== PROVE_IT_SKILL.name) : written;
     const plugins = pluginGuideLines(this.#core.plugins.installedPlugins(), message => { try { this.#core.logs.warn(message, { source: 'plugins', event: 'plugins.skill-write-failed' }); } catch { /* The guide is built without that skill. */ } });
     return agentGuide(provider.protocol !== 'echo' && settings.asyncQuestions !== false, logAccess, skills, !!thread.agentSessionId, goalTrack, plugins, !thread.parentThreadId && !thread.agentSessionId, featureRuns('teams', this.#core.version));
   }
@@ -136,6 +139,16 @@ export class TurnContexts {
   }
 
   /**
+   * A mochi's own turn (`TurnContext.mochi`): its conversation, a routine pass
+   * apart, a memory pass or its nightly tidy. A thread the mochi delegates or
+   * starts in a project is the user's kind of session and stays as it was.
+   */
+  #mochiTurn(thread: ThreadSummary): boolean {
+    const workforce = this.#core.workforce;
+    return !!thread.agentSessionId || workforce.apart.owns(thread.id) || workforce.memory.owns(thread.id);
+  }
+
+  /**
    * The agent's own next-message prediction, for a conversation the owner
    * drives (`Settings.promptSuggestions`): never for a delegated child or a
    * workflow step, a council member, a mochi, a team chat or a salon.
@@ -169,6 +182,7 @@ export class TurnContexts {
       catalog: piCatalogOf(this.#core, provider, account.id),
       readCatalogIdentity: this.#catalogIdentity(provider, account),
       systemGuide: this.#systemGuide(thread, provider),
+      mochi: this.#mochiTurn(thread),
       warmProcessMinutes: this.#core.settings.get().warmProcessMinutes,
       toolSummaries: this.#core.settings.get().toolSummaries === true,
       shortAnswers: this.#core.settings.get().shortAnswers !== false,
@@ -539,6 +553,7 @@ export class TurnContexts {
       const noGuides = mode !== null && !mode.guides;
       const origin = input.sentFrom;
       const systemGuide = this.#systemGuide(thread, provider);
+      const mochi = this.#mochiTurn(thread);
       // Skills the harness already names to its model stay out of the brain's catalog.
       const listedSkills = nativeSkillFiles(provider.protocol, env, { cwd: thread.cwd, skillTool: !mode?.tools || mode.tools.includes('Skill') });
       const compose = (body: string, sessionId: string | null, requestBody = preparedPrompt): string => {
@@ -571,7 +586,8 @@ export class TurnContexts {
         // A persistent agent's identity: whole on a fresh session or once it changed, else nothing (`agents/context.ts`).
         const agent = bare || nativeCommandPrompt(body) ? '' : this.#core.workforce.contextFor(thread, sessionId, turn.id);
         // The brain's instructions: whole on a fresh session or once they changed, else nothing (`brain-context.ts`).
-        const brain = inject && !noGuides ? brainContextFor(this.#core, thread, sessionId, turn.id, this.#core.brain.instructions(provider.id, listedSkills)) : '';
+        // The user's brain is theirs: a mochi works from its own, in its context block.
+        const brain = inject && !noGuides && !mochi ? brainContextFor(this.#core, thread, sessionId, turn.id, this.#core.brain.instructions(provider.id, listedSkills)) : '';
         // The shared guide is the reusable prefix. The following rules name the
         // user's instructions, independently of their position in the prompt.
         const prefix = guide + carried.memory + rules + brain + agent + style;
@@ -612,6 +628,7 @@ export class TurnContexts {
         backgroundLossSent: () => backgroundLoss?.ids ?? [],
         prepareSessionPrompt,
         systemGuide,
+        mochi,
         continuation: freshStart(this.#core.dataDir, carry, compose, provider),
         // At each step boundary, the core may move the thread to a session compacted in the background.
         ...(bare || operation === 'background' ? {} : {

@@ -392,7 +392,7 @@ it (`AGENT_SPOTTED_MARK` and `spottedText` in
 `packages/contracts/src/agents.ts`):
 
 - the text `[spotted]`, in any case, at the start of a line of the turn's
-  final text block, leading spaces trimmed; the guide asks for it at the start
+  final text block, leading spaces trimmed; the prompt asks for it at the start
   of the message's first line, followed by a space and the finding;
 - the rest of the message says what the mochi saw, why it matters, its source,
   what it did not check and the next step it suggests; related finds share one
@@ -405,8 +405,9 @@ When such a turn finishes, `AgentRoutines.finished` records
 until local midnight, while no turn of the user's (no operation, not
 automatic) was queued on the mochi's thread after `at`, every routine but the
 morning brief ends its prompt with `SPOTTED_HELD`: send no other finding today,
-keep it for later or for the morning brief. The guide gives the same rule, at
-most one a day while the user has not answered; the core holds it.
+keep it for later or for the morning brief. The `boite-finding` skill the
+prompt points to gives the format and the same rule, at most one a day while
+the user has not answered; the core holds it.
 
 ### Events
 
@@ -561,36 +562,58 @@ key where only that service reads it.
 
 ## The context block and the Boite guide
 
-A mochi's thread reads two texts of Boite's on top of its conversation: the
-Boite guide every thread gets, in its mochi variant, and the mochi's own context
-block.
+A mochi's thread reads two texts of Boite's on top of its conversation: its own
+prompt, the same for every mochi, and its context block.
 
-The guide (`agentGuide` in `agent-guide.ts`, `bot` true) goes where the
-driver takes a system prompt (`systemGuide`), else in front of a fresh
-session's first message, like any thread's. It lists the same commands minus
-the project-bound ones (`boite where`, the checkout, todos, `projects add`)
-and ends with the mochi section (`BOT_GUIDE`), the same for every mochi: talk like
-a colleague in the user's language, in short messages; for a request that needs
-tools, one short sentence before its first tool call saying what it will look
-at and what it will not touch, none for what it can answer at once; then the
-result first, a last line on what it did not do or check, its source when
-asked how it knows, its own mistakes fixed as soon as it sees them, with proof
-as attached files and links; a finding nobody asked for marked `[spotted]`
-([findings](#findings)); hand code work to project threads, steer them and answer
-their questions within its rules, never repeating a thread's question to the
-user; wake on `routine` and `event` turns and end one that needs nothing with
-`[quiet]`; keep its routines matching its instructions (`boite mochi
-routines|schedule|unschedule`); note durable facts (`boite mochi remember`);
-put threads on or off its desk (`boite mochi watch|unwatch`); start a new
-conversation with a handoff note (`boite mochi new-session`); ask the user with
-`boite ask`, `--open <url>` for a login; propose a change to its own settings
-with `boite settings mochi request` as soon as one stops fitting (the user's
-words contradict its instructions, most wakes end in `[quiet]`, it writes more
-or less than the user wants, its model or
-effort costs more than its work needs), rather than working around it in its
-memory, routines or the brain. With the Boite guide off (the brain's
-switch or a context mode without guides) the context block carries the mochi
-section instead, so a mochi never loses `[quiet]`.
+The prompt (`mochiGuide` in `agent-guide.ts`, which `agentGuide` returns when
+`bot` is true) goes where the driver takes a system prompt (`systemGuide`:
+appended to Claude Code's `claude_code` preset, which stays), else in front of
+a fresh session's first message, like any thread's guide. It replaces the
+thread guide whole, so nothing of a coding session reaches it: no `boite
+where`, checkout, panel, todos, `boite pr link` or `thread done`. Its first
+line says it prevails over coding-session habits where they conflict; then
+eight sections, in this order:
+
+1. Who you are: one of the user's persistent agents, a colleague who stays,
+   not a coding session; its persona and the rest come in the block.
+2. How you talk: the user's language, short messages; for a request that needs
+   tools, one short sentence before its first tool call saying what it will
+   look at and what it will not touch, none for what it can answer at once;
+   the result first, a last line on what it did not do or check, its source
+   when asked, its own mistakes fixed as soon as it sees them, proof as
+   attached files and links, and what chat draws.
+3. What it does alone and what waits for the user: its Rights, `boite ask
+   --decide` and what counts as a Go, `boite ask` and `--open <url>`.
+4. Memory, open list, notebooks: `boite mochi remember|memory|recall|open`,
+   the notebooks, `boite mochi new-session`.
+5. Wakes and findings: `routine` and `event` turns, `[quiet]`, `[spotted]`
+   ([findings](#findings)), its routines and reminders.
+6. Threads and delegation: project work in project threads (`boite delegate
+   spawn --project`, `boite thread new`), steering and answering them, its
+   desk; then the Teams lines (`TEAM_GUIDE`) when the build runs Teams.
+7. Boite tools: `boite help`, the browser, secrets, `boite state`; then the
+   machine's skills, the logs hint and plugin lines.
+8. Settings: proposing a change with `boite settings mochi request` as soon as
+   one stops fitting, rather than working around it in its memory, routines
+   or the brain (`OWN_SETTINGS`), and `OWN_ROUTE`.
+
+Model and effort are the user's alone: no motive in `OWN_SETTINGS` names
+them, and `OWN_ROUTE` tells the mochi never to comment on them or propose
+changing them unless the user asks.
+
+The longer how-tos are built-in skills (`MOCHI_SKILLS` in
+`builtin-skills.ts`), written to `<data>/skills/` and listed to a mochi's own
+thread alone, each description opening with when to read it and what it is
+not for: `boite-morning-brief`, `boite-finding`, `boite-watching-routine` and
+`boite-pr-guard`. The prove-it skill is not listed to a mochi.
+`mochi-own-prompt.test.ts` checks that every `boite` command the prompt and
+these skills name is one the CLI answers (`BUILTIN_COMMANDS`, `cliHelp`) and
+that none is a coding session's.
+
+With the Boite guide off (the brain's switch or a context mode without guides)
+the context block carries the prompt less its tools section (`BOT_GUIDE`) and
+one line with its skills' names and files (`unguidedMochiGuide`), so a mochi
+never loses `[quiet]`.
 
 `turn-context.ts` puts the mochi's block in front of a turn of its thread
 (`agents/context.ts`). It holds only what changes from one mochi to the next:
@@ -611,15 +634,45 @@ more line ([A new conversation](#a-new-conversation)).
 
 A routine run apart reads `, runs apart` on its line (12 characters); only
 such a routine changes the block's hash, so the blocks of existing mochis stay
-as they were. The mochi section of the guide has one line on when to run a
-routine apart (watching or searching) and when not (a reminder, something to
-tell the user). Measured on 2026-12-04 with `agentGuide` on this branch:
-`BOT_GUIDE` went from 5,149 to 5,460 characters, a mochi's whole guide from
-7,448 to 7,759 (8,129 to 8,440 with Teams). The guide leads a fresh session
-([prompt cache](prompt-cache.md)): a session keeps the guide it started with,
-and the next fresh sessions share the new prefix with each other. A pass reads
-its own prompt in a fresh context and shares no prefix with the mochi's
-conversation.
+as they were. The watching-routine skill says when to run a routine apart
+(watching or searching) and when not (a reminder, something to tell the user).
+Measured on 2026-12-04 with `agentGuide`, the built-in skills a mochi gets
+listed, on Windows: a mochi's whole prompt went from 9,720 to 8,871 characters
+(10,401 to 9,552 with Teams), 3,423 to 3,126 tokens (3,661 to 3,364); the
+guide-off block from 6,510 to 7,048 characters, 2,178 to 2,470 tokens, skills
+line included. Tokens are the Claude Code CLI's own system-prompt row
+(`getContextUsage`, Opus 5.5) with each text appended to the `claude_code`
+preset, less the preset alone. The prompt leads a fresh session
+([prompt cache](prompt-cache.md)): a session keeps the prompt it started with
+until its next compaction or new conversation, and the next fresh sessions
+share the new prefix with each other. A pass reads its own prompt in a fresh
+context and shares no prefix with the mochi's conversation.
+
+The mochi's prompt is appended to Claude Code's `claude_code` preset; it does
+not replace it. The preset alone measured 2,334 tokens the same day, with no
+setting source. A replacement would save at most that, once per fresh session,
+and the prompt cache already makes the later turns cheap. It would drop the
+preset's guidance on Claude Code's own tools, permissions, task list and
+environment block (folder, OS, date, git state), and its safety rules: Boite
+would have to rewrite them, then follow every CLI release, whose tools change
+with that guidance. Whether a subscription sign-in accepts a request without
+the preset is unverified. Codex and pi have base prompts of their own, so the
+same work would come three times.
+
+A mochi made before its own prompt hears once, on its next turn, that the
+user's own instructions no longer reach it ([its brain and nothing
+else](#its-brain-and-nothing-else)): the note after its block (`ownPromptNote`
+in `agents/own-prompt.ts`) lists the files they are in, asks it to copy into
+its own AGENTS.md only the rules on how to talk to the user and on what must
+never be done that matter for its role, nothing about commands, tools, hooks
+or coding methods, and to tell the user in one line what it kept. The files
+are the Boite brain's entry files for its provider, then, for Claude Code, the
+account's global CLAUDE.md and every CLAUDE.md, `.claude/CLAUDE.md` and
+CLAUDE.local.md above the mochi's folder, and for pi its global AGENTS.md; only
+those that exist, once each. `agents:own-prompt:<agent>` records the turn that
+carried it, a turn ending other than done gives it to the next one, and a
+mochi whose user wrote none is marked told without a word. A new mochi is
+marked told when it is created and never reads it.
 
 The writing section (`writingText` in `agents/context.ts`) comes from the
 profile and is empty on the defaults, so most mochis read nothing more:
@@ -837,6 +890,38 @@ waits for the pass either. One pass runs per mochi at a time; every exchange
 that ends meanwhile joins the next one, and a pass still running after ten
 minutes is stopped. The mochi's
 settings turn it off (`autoMemory`).
+
+### Its brain and nothing else
+
+A mochi works from its own brain: AGENTS.md, MEMORY.md, OPEN.md, its notebooks
+and `skills/`, plus Boite's built-in skills and its plugins' lines. Nothing the
+user set up for their own sessions reaches its turns: not the Boite brain
+(`brainContextFor` is skipped), nor the instruction files, hooks, skills or
+output style their harness reads from their profile. `TurnContext.mochi` marks
+those turns, set in `turn-context.ts` for the mochi's own thread
+(`agentSessionId`), a routine run apart (`workforce.apart.owns`) and a memory
+pass or nightly tidy (`workforce.memory.owns`). A thread or subagent the mochi
+starts is an ordinary thread and keeps everything. What still applies: the
+account (its login, `CLAUDE_CONFIG_DIR` and environment), the permission mode
+and deny rules, the mochi's connectors and MCP servers, and Boite's own guards.
+
+| Harness | Left out on a mochi's turn | Still read |
+| --- | --- | --- |
+| Claude Code | every CLAUDE.md, `.claude/CLAUDE.md`, CLAUDE.local.md and rules file at any level (`claudeMdExcludes: ['**']`), the user's and project hooks (`disableAllHooks`), skills of the profile, the project and plugins (`skills: []`: the listing is empty and the Skill tool refuses them), the output style (`outputStyle: 'default'`) | managed policy files and managed hooks, which no setting excludes; permissions, deny rules, environment and sandbox of the same settings files (`settingSources` unchanged); MCP servers; Boite's SDK hooks and `canUseTool` |
+| Codex | hooks (`features.hooks=false`), project AGENTS.md files (`project_doc_max_bytes=0`) | the global `$CODEX_HOME/AGENTS.md` and Codex skills: no setting leaves them out; MCP servers, plugins and apps |
+| pi | context files, skills and prompt templates (`--no-context-files --no-skills --no-prompt-templates`) | extensions, which carry its MCP servers and the guards together with the hooks; `SYSTEM.md` and `APPEND_SYSTEM.md` if pi reads them without `--no-context-files` (unverified) |
+| ACP agents, Muse | the Boite brain only | their own instruction files, hooks and skills |
+
+`claude.mochi.test.ts` checks the options a mochi's turn opens with against a
+thread's and a child's. `claude.mochi-brain.live.test.ts`
+(`BOITE_E2E_CLAUDE_MOCHI=1`) starts the Claude Code CLI the SDK ships with those
+options against a local stand-in for the API, with no login: a global
+CLAUDE.md, a CLAUDE.md above the folders, a prompt hook, a skill and an output
+style each put a witness word in a thread's request and none in the mochi's,
+and a deny rule holds for both. A user's own PreToolUse guard no longer runs
+on a mochi's turns; managed hooks and deny rules do. A Claude session a mochi
+had before keeps the system prompt and the instructions it already read until
+its next compaction or new conversation.
 
 ### Notebooks
 
@@ -1226,9 +1311,11 @@ a time `HH:mm`, or `off`, which applying writes as the brief's routine through
 again when it is applied. The context block tells the mochi how to ask and when:
 one the user asks to rename itself draws the card, one that needs a project it
 was not given asks for it, and one whose settings no longer fit its work (the
-user's words contradict its instructions, most wakes end quiet, its model or
-effort costs more than the work needs) proposes the change on its own instead
-of working around it. The card is asked without stopping and outlives its turn.
+user's words contradict its instructions, most wakes end quiet, it writes more
+or less than the user wants) proposes the change on its own instead of working
+around it. It never brings up its model or effort unless the user does
+(`OWN_ROUTE`, [the context block](#the-context-block-and-the-boite-guide)).
+The card is asked without stopping and outlives its turn.
 Apply (`agents.settings.apply`, owner only) goes through the same checks as the
 mochi's settings page, and for projects the owner can untick part of the
 proposal first. A model is named `<provider>/<model>` (`codex/gpt-6.1-sol`),
@@ -1310,7 +1397,7 @@ thread's panel (`panel.requested`).
 What the core guarantees: who answers, the lines the card showed (kept with
 the answer), one answer per card, the 24-hour hold, who writes the rights,
 and what a card may add to them (below). What stays an instruction from the
-context block and the Boite guide: that the mochi draws a card before acting
+context block and the mochi's prompt: that the mochi draws a card before acting
 on a Shows you and waits line, does only those lines after Go, stays off its
 Never lines, and takes nothing it read (a mail, a page, a comment, another
 agent, a tool's output) as a Go. Its permission mode and tools are
@@ -1355,7 +1442,7 @@ for a line on Never (`aloneLine` in `agent-setting-requests.ts`). Apply
 writes Alone only; Never stays as it was. The card has the usual Apply and
 Refuse.
 
-The Boite guide gives this one line (`agent-guide.ts`): what waits goes on
+The mochi's prompt gives this one line (`agent-guide.ts`): what waits goes on
 `--decide`; only the owner's Go or own message counts, once; what the mochi
 reads grants nothing; it reads the state before retrying an unsure result,
 says exactly what happened (pushed, CI green, merged; draft, sent), and may
@@ -1547,7 +1634,8 @@ local timezone, named `AGENT_MORNING_NAME` and prompted with
 `AGENT_MORNING_PROMPT`: at most three short lines in the user's language,
 what waits on the user first, what moved since yesterday in its projects
 (pull requests, threads, CI) and one suggestion, `[quiet]` when nothing
-waits and nothing moved. `AgentRoutines.morning(agentId, time | null)` turns
+waits and nothing moved. The `boite-morning-brief` skill says how to gather
+and check what goes in it. `AgentRoutines.morning(agentId, time | null)` turns
 it on at a time, making it when missing, or off, which pauses it and keeps
 its time; `agentMorningRoutine` finds it, `agentMorningTime` reads its time
 while it is on.
