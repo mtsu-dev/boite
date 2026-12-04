@@ -86,6 +86,9 @@
           <span class="note-count" data-testid="confirm-note-count">{fill(note.count, { count: count(confirm.typed.length), max: count(note.max) })}</span>
         </div>
       {/if}
+      {#if request.remember}
+        <label class="remember"><input type="checkbox" data-testid="confirm-remember" bind:checked={confirm.remember} /><span>{request.remember}</span></label>
+      {/if}
       <div class="actions">
         <button type="button" class="ghost" data-cancel data-testid="confirm-cancel" onclick={() => confirm.answer(false)}>
           <span class="ui-label">{request.cancelLabel}</span>
@@ -153,6 +156,17 @@
     color: var(--color-muted-foreground);
   }
   .note-count { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+  .remember {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+    font-size: var(--text-sm);
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+  }
+  .remember input { margin: 0; accent-color: var(--color-accent); }
 
   .actions {
     display: flex;

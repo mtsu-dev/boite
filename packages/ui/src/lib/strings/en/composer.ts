@@ -37,6 +37,12 @@ export const strings = {
     cacheBody: 'This change may make the provider process the whole conversation again uncached on the next turn, using more quota. Changing a model or reasoning effort can affect the cache, as can enabling Claude Fast mode for the first time.',
     cacheConfirm: 'Change',
     cacheCancel: 'Keep as is',
+    /** A send to a long conversation whose prompt cache expired (`lib/cold-resume.ts`). */
+    coldTitle: 'Compact this {tokens} token thread before sending?',
+    coldBody: 'Its prompt cache has expired, so this message would make the agent read the whole conversation again uncached. Compacting first replaces it with a summary of about 20k tokens: this turn costs a little more, every later one less. Your message goes as soon as the compaction ends.',
+    coldCompact: 'Compact, then send',
+    coldSend: 'Send as is',
+    coldRemember: 'Remember my choice on this device',
     options: 'Add to the message',
     mentionFile: 'Mention a file',
     commands: 'Commands',

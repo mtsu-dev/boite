@@ -21,3 +21,13 @@ export function queuedChoice(store: Store, thread: Thread | null, choice: Choice
   const same = (Object.keys(own) as (keyof Choice)[]).every(field => (shown[field] ?? null) === (choice[field] ?? null));
   return same ? own : choice;
 }
+
+/**
+ * Whether the chips send with the thread's own agent, account and model. A send
+ * that changes one of them meets the switch warnings, not the cold resume
+ * question (`lib/cold-resume.ts`).
+ */
+export function keepsModel(store: Store, thread: Thread, choice: Choice): boolean {
+  const shown = store.composerChoice(threadChoice(thread));
+  return (['providerId', 'accountId', 'model'] as const).every(field => (shown[field] ?? null) === (choice[field] ?? null));
+}

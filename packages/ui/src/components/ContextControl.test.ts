@@ -86,7 +86,7 @@ test('the core can disable a locally supported control and no action escapes a p
   const capabilities = await client.call('threads.capabilities', { threadId: 't-trace' });
   let release!: (value: typeof capabilities) => void;
   vi.spyOn(store, 'threadCapabilities').mockImplementation(() => new Promise(resolve => { release = resolve; }));
-  const compact = vi.spyOn(store, 'compact').mockResolvedValue(undefined);
+  const compact = vi.spyOn(store, 'compact').mockResolvedValue(true);
   view = mount(ContextControl, { target: document.body, props: { store } });
   flushSync(); open();
   expect(control().disabled).toBe(true);
