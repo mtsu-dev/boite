@@ -77,12 +77,17 @@
     if (!DESK_UNDER_MOCHI || entry.kind !== 'bot') return [];
     return deskInHand(agentDirectory(entry.bot.machine.store).snapshot?.watches ?? [], entry.bot.row.profile.id);
   }
-  // Every machine's snapshot carries every desk while the open category lists them, none otherwise.
+  // Every machine's snapshot carries every desk while the open category lists them, none otherwise. One reader per
+  // machine: a machine that joins the group takes its own without the others reading again, one that leaves gives it back.
+  const deskReaders = new Map<Store, () => void>();
   $effect(() => {
-    if (!DESK_UNDER_MOCHI || !botsOn || !open) return;
-    const releases = untrack(() => machines.map(machine => agentDirectory(machine.store).readDesks()));
-    return () => releases.forEach(release => release());
+    const wanted = DESK_UNDER_MOCHI && botsOn && open ? machines.map(machine => machine.store) : [];
+    untrack(() => {
+      for (const [owner, release] of deskReaders) if (!wanted.includes(owner)) { release(); deskReaders.delete(owner); }
+      for (const owner of wanted) if (!deskReaders.has(owner)) deskReaders.set(owner, agentDirectory(owner).readDesks());
+    });
   });
+  $effect(() => () => { for (const release of deskReaders.values()) release(); deskReaders.clear(); });
 
   /** A card with threads, or whose conversation is on screen, never folds away. */
   const order = $derived(orderMochis(entries, entry => entry.state, entry => !desks.get(entry.key)?.length && !selectedOf(entry)));

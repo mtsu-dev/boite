@@ -70,7 +70,10 @@ Those threads stay in their project cards too; `DESK_UNDER_MOCHI` is the one
 switch that removes the double listing. While the category is open and lists
 desks, each machine's `AgentDirectory` reads every desk (`readDesks`,
 `allDesks`): its snapshot and the Agents page's ask `agents.snapshot` without
-`desk`, otherwise `{ desk: null }` or the open agent's. A card at rest without
+`desk`, otherwise `{ desk: null }` or the open agent's. The category holds one
+reader per machine: a machine that joins the group while it is open takes its
+own, the others do not read again, and one that leaves gives its reader back.
+A card at rest without
 desk threads and not on screen past the fourth (`RESTING_SHOWN`) folds under
 "N more at rest" (`FoldMore`, `restingLabel`), open for the session. Teams lead
 among equals, then pinned mochis, then mochis by creation; a card dragged up or
