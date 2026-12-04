@@ -2,6 +2,25 @@ export const strings = {
 
   /** Moving a thread to another project: the menu entry, its project picker and the question about background work. */
   threadMove: {
+    machine: {
+      menu: 'Move to another machine',
+      search: 'Search machines',
+      noMatch: 'No matching machine',
+      loading: 'Looking for matching projects…',
+      empty: 'No other machine can receive this project',
+      confirmTitle: 'Move this thread to {machine}?',
+      confirmBody: 'Boite carries the Git work and recent conversation. If a turn is running, the move waits for it to finish. Sending another message cancels a waiting move.',
+      confirm: 'Move thread',
+      proposed: 'The agent suggests moving this thread',
+      waiting: 'Moves to {machine} when this turn ends',
+      moving: 'Moving the conversation and work to {machine}',
+      confirming: 'Waiting for {machine} to confirm the move',
+      failed: 'Could not move to {machine}',
+      moved: 'This thread continues on {machine}',
+      choose: 'Choose a machine',
+      dismiss: 'Dismiss',
+      open: 'Open thread',
+    },
     moveTo: 'Move to project',
     /** A project put away, in the picker: moving a thread there brings it back. */
     archivedProject: '{project} (archived)',

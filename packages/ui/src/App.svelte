@@ -24,6 +24,7 @@
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
   import MoveProjectPicker from './components/MoveProjectPicker.svelte';
+  import MoveMachinePicker from './components/MoveMachinePicker.svelte';
   import DragGhost from './components/DragGhost.svelte';
   import DropOverlay from './components/DropOverlay.svelte';
 
@@ -718,6 +719,7 @@
 
 <ContextMenu />
 <MoveProjectPicker />
+<MoveMachinePicker />
 <DragGhost />
 {#if tour && appViews.Onboarding.current}{@const Onboarding = appViews.Onboarding.current}<Onboarding {store} />{:else if appViews.PluginUpdateNotice.current}{@const PluginUpdateNotice = appViews.PluginUpdateNotice.current}<PluginUpdateNotice />{/if}
 {#if appViews.PluginUiHost.current}{@const PluginUiHost = appViews.PluginUiHost.current}<PluginUiHost />{/if}

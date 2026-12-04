@@ -194,6 +194,9 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // Taking back a move the device may ask for: it only forgets what waits in
   // memory for the turn's end, and changes nothing on disk.
   'threads.moveCancel',
+  // The owner's paired device can choose a registered project on a group
+  // machine, with that machine's permission to receive group threads.
+  'threads.moveMachines', 'threads.moveToMachine', 'threads.moveMachineCancel',
   // The way out of a thread whose folder is gone, from the phone's card: the
   // device names a project it already lists, never a path, as for a move.
   'threads.recoverFolder',
@@ -456,6 +459,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agent.addProject', 'registering an existing folder as a project, which the owner sees appear and can remove; it opens no file access the agent\'s process lacks, and it stays within the communication settings and one agent generation, like agent.spawn; on another machine of the group, only while its owner keeps groupThreads on there, like a thread started there; a mochi only while the owner keeps its addProjects setting on, which no agent method writes, for a folder of its own machine, and what it adds is entrusted to it, never a project that already existed'],
   ['agent.spawn', 'a new top-level thread in a project the owner added, on its own model, account and permission mode, within its communication settings and an hourly budget; a thread an agent started cannot start another until the user writes in it'],
   ['agent.move', 'its own thread into a project the owner already registered, applied when its turn ends; never another thread, never a folder the owner did not add'],
+  ['agent.proposeMachineMove', 'a card in its own thread; only the owner can pick a destination and move the conversation'],
   ['agent.done', 'its own thread into Done once its turn ends, as the user\'s Mark done would; never another thread, and the user can restore it'],
   ['panel.open', 'showing the user a file, a diff or a page instead of pasting it into the transcript'],
   ['browser.command', 'the headless browser its own conversation has on this machine, which it could start from its shell anyway; never another conversation\'s tabs'],
