@@ -35,6 +35,7 @@ import { ThreadCards } from './threads/cards.ts';
 import { AUTO_COMPACT_LABEL, AutoCompaction } from './threads/auto-compact.ts';
 import { BackgroundCompaction } from './threads/background-compact.ts';
 import { SummaryCompaction } from './threads/summary-compact.ts';
+import { compactRefusal } from './threads/compact-refusal.ts';
 import { CacheKeepalive } from './threads/cache-keepalive.ts';
 import { DeferredInput } from './threads/deferred.ts';
 import { MOVE_NOTE_PREFIX, pendingMove, ThreadMove } from './threads/move.ts';
@@ -587,15 +588,9 @@ export class ThreadStore {
     return this.startTurn(threadId, { prompt: protocol === 'echo' ? '[compact]' : '/compact', ...(automatic ? { display: AUTO_COMPACT_LABEL } : {}) }, { kind: 'compact', automatic }, { expectedSelectionVersion });
   }
 
-  /** Why this thread's agent cannot compact, or null. */
+  /** Why this thread's agent cannot compact, or null (`threads/compact-refusal.ts`). */
   compactRefusal(thread: ThreadSummary): string | null {
-    // A provider Boite no longer has, `providers/retired.ts`, runs nothing: there is nothing to compact.
-    const protocol = this.#core.providers.get(thread.providerId)?.protocol;
-    if (protocol === undefined) return 'this thread\'s provider is not installed';
-    if (!thread.sessionId) return 'this thread has no native session to compact';
-    // An ACP agent says which commands it has once its session is ready: one without `compact` is compacted by a summary (`threads/summary-compact.ts`).
-    if (protocol === 'acp' && this.agentState.commands.get(thread.id) === undefined) return 'this agent has not listed its commands yet';
-    return null;
+    return compactRefusal(this.#core, thread);
   }
 
   readonly #rewinding = new Set<ThreadId>();
