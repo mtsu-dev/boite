@@ -22,6 +22,16 @@ function recoverable(ctx: FakeContext, thread: Thread): void {
   }
 }
 
+/** `folder` and `worktree` move the whole family, as the core's `ThreadMove`: a sub-thread with a turn in flight works in the same folder. */
+function idleFamily(ctx: FakeContext, thread: Thread): void {
+  const threadId = thread.id;
+  const busy = familyOf(ctx, thread).find((one) => threadActive(one.status) || ctx.inFlight.has(one.id));
+  if (busy) {
+    throw refusal(`sub-thread ${busy.id} has a turn running or queued; stop it first`,
+      { threadId, busyThreadId: busy.id, reason: 'turn-in-flight', status: busy.status, expected: 'an idle thread' });
+  }
+}
+
 /** `folder` and `worktree` want a folder that is gone: one that is there needs neither. */
 function gone(ctx: FakeContext, thread: Thread): void {
   if (fakeFolderGone(ctx, thread.cwd)) return;
@@ -101,10 +111,12 @@ export function folderRecoveryMethods(ctx: FakeContext) {
       if (params.action === 'check') return check(ctx, thread);
       if (params.action === 'folder') {
         gone(ctx, thread);
+        idleFamily(ctx, thread);
         return intoProject(ctx, thread, params.projectId);
       }
       if (params.action === 'worktree') {
         gone(ctx, thread);
+        idleFamily(ctx, thread);
         return intoWorktree(ctx, thread);
       }
       throw refusal('action must be check, folder or worktree', { threadId: thread.id, field: 'action', expected: 'check, folder or worktree' });

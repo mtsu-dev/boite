@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from 'vitest';
-import { RpcErrorCode, type ThreadSummary } from '@boite/contracts';
+import { afterEach, expect, test, vi } from 'vitest';
+import { DEFAULT_DELEGATION_CONFIG, RpcErrorCode, type ThreadSummary } from '@boite/contracts';
 import { RpcFailure } from './client';
 import { FakeClient } from './fake-client';
 
@@ -109,4 +109,32 @@ test('refusals name the field: a folder that is there, no project, a project fol
   expect(worktree.data).toMatchObject({ field: 'projectId' });
   // Checked again, the row says a worktree cannot be made now.
   expect((await client.call('threads.recoverFolder', { threadId: GONE, action: 'check' })).folderGone?.worktree).toBe(false);
+});
+
+test('the folder and worktree actions are refused while a sub-thread has a turn in flight, as the core refuses them', async () => {
+  const client = await fake();
+  const thread = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo', title: 'Busy family', cwd: 'C:\\src\\boite\\docs' });
+  await client.call('delegation.configure', { threadId: thread.id, config: {
+    ...DEFAULT_DELEGATION_CONFIG, enabled: true,
+    profiles: [{ id: 'echo', name: 'Echo', providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: null }]
+  } });
+  const child = await client.call('delegation.spawn', { threadId: thread.id, profileId: 'echo', task: '[permission]', requestId: 'busy-child' });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: child.thread.id })).status).toBe('waiting'));
+  client.loseFolder('C:\\src\\boite\\docs');
+
+  for (const params of [{ action: 'worktree' as const }, { action: 'folder' as const, projectId: 'p-boite' }]) {
+    const error = await refusal(client.call('threads.recoverFolder', { threadId: thread.id, ...params }));
+    expect(error.data).toMatchObject({ threadId: thread.id, busyThreadId: child.thread.id, reason: 'turn-in-flight' });
+  }
+  // Looking again moves nothing: it stays open.
+  expect((await client.call('threads.recoverFolder', { threadId: thread.id, action: 'check' })).folderGone?.path).toBe('C:\\src\\boite\\docs');
+});
+
+test('a folder put back clears the cleanup notice on the next send, as the core does', async () => {
+  const client = await fake();
+  const thread = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo', title: 'Put back', cwd: 'C:\\src\\boite\\docs' });
+  client.removeWorktree(thread.id, { branch: 'boite/put-back', branchDeleted: false, reason: 'clean', removedAt: 0 });
+  client.restoreFolder('C:\\src\\boite\\docs');
+  await client.call('turns.start', { threadId: thread.id, prompt: 'back' });
+  expect((await client.call('threads.get', { threadId: thread.id })).worktreeRemoved ?? null).toBeNull();
 });

@@ -123,8 +123,10 @@ export function requireFakeCwd(ctx: FakeContext, thread: Thread): void {
   if (thread.archived) return;
   if (fakeCwdPresent(ctx, thread)) {
     // Back on the disk: the row stops waiting.
-    if (thread.folderGone) {
+    // Someone put it back: the cleanup's notice for this folder goes too, as the core's `folderBack`.
+    if (thread.folderGone || thread.worktreeRemoved) {
       thread.folderGone = null;
+      thread.worktreeRemoved = null;
       ctx.touch(thread);
     }
     return;
