@@ -289,16 +289,16 @@ pub fn run() {
             // the core used to wait behind it for no reason (bench/startup.ts).
             start_core(&handle);
             phase("core-dispatch", setup);
-            let _ = std::thread::Builder::new().name("shell-webview-version".into()).spawn(|| {
-                #[cfg(target_os = "macos")]
-                let version = objc2::rc::autoreleasepool(|_| tauri::webview_version());
-                #[cfg(not(target_os = "macos"))]
-                let version = tauri::webview_version();
-                match version {
-                    Ok(version) => shell_log::info("startup", "shell.webview", format!("web view runtime {version}"), json!({ "webviewVersion": version })),
-                    Err(error) => shell_log::warn("startup", "shell.webview", format!("the web view runtime version is unknown: {error}"), json!({})),
-                }
-            });
+            let log_webview_version = || match tauri::webview_version() {
+                Ok(version) => shell_log::info("startup", "shell.webview", format!("web view runtime {version}"), json!({ "webviewVersion": version })),
+                Err(error) => shell_log::warn("startup", "shell.webview", format!("the web view runtime version is unknown: {error}"), json!({})),
+            };
+            // On macOS, wry 0.57 calls `NSBundle::unload` on `com.apple.WebKit`,
+            // which must stay synchronous before `WKWebView` creation.
+            #[cfg(target_os = "macos")]
+            log_webview_version();
+            #[cfg(not(target_os = "macos"))]
+            let _ = std::thread::Builder::new().name("shell-webview-version".into()).spawn(log_webview_version);
             #[cfg(target_os = "macos")]
             window::install_macos_menu(&handle, channel)?;
             let building = std::time::Instant::now();
