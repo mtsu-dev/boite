@@ -1,5 +1,6 @@
 import { expect, vi } from 'vitest';
 import { store } from '../lib/store.svelte';
+import { appViews } from '../lib/app-views';
 import { followsDesktop, isExperimentEnabled, setExperiment } from '../lib/experiments';
 import type { FakeClient } from '../lib/fake-client';
 import { mountOnFake, press, query, test, waitFor } from '../test/app';
@@ -32,6 +33,10 @@ test('Import a session in the project menu lists the transcripts and opens the i
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=import]') !== null);
+  // A press on the entry loads the dialog's chunk before its click does (`lib/press-preload.ts`); a bare click does
+  // not. Loaded here first: a chunk slower than the fake's list read would open the dialog on its rows, past the
+  // reading state checked below.
+  await appViews.ImportDialog.load();
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=import]').click();
 
   // The dialog opens at once and says it is reading; the rows follow.
