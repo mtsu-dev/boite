@@ -103,6 +103,24 @@ function fixture(respond: (path: string, body: any) => Promise<Response> = async
   return { telemetry, requests, dataDir, bus, host, send };
 }
 
+test('an update pings again the same day so the new version is counted', async () => {
+  const { telemetry, requests, host, send } = fixture();
+  await telemetry.flush();
+  await telemetry.close();
+  const pings = () => requests.filter(r => r.path === '/track').flatMap(r => r.body.events).filter(event => event.name === 'ping').map(event => event.app_version);
+  expect(pings()).toEqual(['2.0.0-beta.1']);
+  const restart = async () => {
+    const restarted = new Telemetry(host, 'https://relay.example', send);
+    await restarted.flush();
+    await restarted.close();
+  };
+  await restart();
+  expect(pings()).toEqual(['2.0.0-beta.1']);
+  (host as { version: string }).version = '2.0.0';
+  await restart();
+  expect(pings()).toEqual(['2.0.0-beta.1', '2.0.0']);
+});
+
 test('fresh hosts use basic counters and an explicit opt-out persists across restarts', async () => {
   const { telemetry, requests, host, send } = fixture();
   expect(telemetry.state().mode).toBe('basic');
