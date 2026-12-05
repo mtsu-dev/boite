@@ -225,6 +225,11 @@ function conversationAssets(mobile: boolean): Plugin {
   };
 }
 
+/** The kind, the feature flags and, for a build of another version than the stamped one, the app's own build. */
+function buildDefines(other: string | undefined): Record<string, string> {
+  return other ? { ...featureDefines(other), __BOITE_SUITE_BUILD__: JSON.stringify(other) } : featureDefines(releaseVersion());
+}
+
 export default defineConfig(({ mode }) => ({
   plugins: [lucideGlyph(), completeCatalogues(), svelte(), themePrepaint(), browserFloor(), dropFakeClient(), localePreload(), conversationAssets(mode === 'mobile'), prepaintMinify(), oneByteScripts(), ...(mode === 'mobile' ? [dropWorker()] : [precompress()])],
   // Workers are bundles of their own and keep the same one-byte text.
@@ -232,8 +237,10 @@ export default defineConfig(({ mode }) => ({
   base: './',
   // The build's kind and one flag per tagged feature, from the stamped version: a
   // Release bundle holds no nightly or dev feature (docs/internals/experiments.md#out-of-the-build).
-  // BOITE_BUILD_VERSION lets `scripts/ci/feature-cut.ts` build another kind without restamping the tree.
-  define: { __BOITE_VERSION__: JSON.stringify(releaseVersion()), ...featureDefines(process.env.BOITE_BUILD_VERSION || releaseVersion()) },
+  // BOITE_BUILD_VERSION builds another kind without restamping the tree, as the app's own build
+  // (`lib/experiments.ts`): `scripts/ci/feature-cut.ts` builds each kind, and the end-to-end harness
+  // a Dev one (`tests/preload.ts`, `tests/e2e/lib/suite-build.ts`). The version the app reports stays the stamped one.
+  define: { __BOITE_VERSION__: JSON.stringify(releaseVersion()), ...buildDefines(process.env.BOITE_BUILD_VERSION) },
   // AudioWorklet modules must be same-origin files, never data URLs under the shell CSP.
   build: {
     outDir: 'dist', emptyOutDir: true, target: 'es2022', assetsInlineLimit: (file) => file.endsWith('speech-worklet.js') ? false : undefined,

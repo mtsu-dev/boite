@@ -1,11 +1,12 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
-  answerAttachmentError, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, composerActivity, composerBatch, composerBytes, composerInputThreadId,
+  answerAttachmentError, ATTACHMENTS_PER_TURN, COMPACTION_FAILED, ATTACHMENTS_TOTAL_MAX_BYTES, composerActivity, composerBatch, composerBytes, composerInputThreadId,
   attachmentError, composerPage, composerRevision, COMPOSER_RECORD_MAX_BYTES, decodedBytes, isComposerActivity, isComposerKey, previewReferencesError, privateTerminalComposerId, providerSupportsSteering, RpcErrorCode,
   type Attachment, type ComposerChoice, type ComposerCursor, type ComposerQueuedPrompt, type ComposerRecord, type ComposerValue, type RpcEventName, type RpcEvents,
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
+import { assertFakeMachineWritable, cancelFakeMachineMoveForInput } from './thread-machine-move';
 import { refusal } from './shared';
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -130,6 +131,17 @@ export class FakeComposerState {
     const threadId = composerInputThreadId(row.id);
     const thread = ctx.threads.get(threadId);
     if (!thread || thread.archived || ['queued', 'waiting'].includes(thread.status)) return;
+    // As the core's pump: a prompt sent after a compaction waits for it, and is held when it failed.
+    // Send now on this message sends it as is, whatever the compaction became.
+    const compaction = head.afterCompaction && !head.request && this.forced.get(row.id) !== head.id ? thread.turns.find(turn => turn.id === head.afterCompaction) : undefined;
+    if (compaction?.status === 'queued' || compaction?.status === 'running') return;
+    if (compaction?.status === 'error') {
+      const held = copy(value);
+      held.input.paused = true;
+      held.input.queued[0]!.request = { id: head.id, choice: head.choice ?? null, queuedAt: Date.now(), failed: COMPACTION_FAILED };
+      this.write(row.section, row.id, held);
+      return;
+    }
     if ([...ctx.pendingPermissions.values()].some(item => item.request.threadId === threadId) || [...ctx.pendingQuestions.values()].some(item => item.request.threadId === threadId && !item.request.async)) return;
     const running = thread.status === 'running';
     const forced = this.forced.get(row.id) === head.id;
@@ -142,7 +154,7 @@ export class FakeComposerState {
     }
     const boundary = this.boundaries.get(row.id);
     const turn = running ? thread.turns.findLast(item => item.status === 'running') : undefined;
-    if (running && (!turn || boundary?.turnId !== turn.id || head.afterBoundary === boundary.boundary || head.request || isComposerActivity(head.text)
+    if (running && (!turn || boundary?.turnId !== turn.id || head.afterBoundary === boundary.boundary || head.request || head.afterCompaction || isComposerActivity(head.text)
       || !sameExecutionChoice(choiceOf({ ...thread, ...turn.execution }), choiceOf(head.choice ?? thread))
       || (turn.execution?.selectionVersion ?? 0) !== (thread.selectionVersion ?? 0))) return;
     const batch = composerBatch(value.input.queued, id => {
@@ -352,8 +364,15 @@ export function composerMethods(ctx: FakeContext, methods: () => FakeMethods): P
           }
         }
       }
+      const thread = params.section === 'inputs' ? ctx.threads.get(params.id) : undefined;
+      // As the core: Send now that crossed a hold behind a failed compaction sends the message as is.
+      const forcedHead = params.section === 'inputs' && params.sendNow ? value?.input.queued[0] : undefined;
+      if (value && forcedHead?.request?.failed === COMPACTION_FAILED && forcedHead.id === params.sendNowFor) { const { failed: _failed, ...request } = forcedHead.request; forcedHead.request = request; value.input.paused = false; }
+      const newMessage = value?.input.queued.some(item => !existing.value?.input.queued.some(previous => previous.id === item.id));
+      if (thread && (newMessage || params.sendNow)) assertFakeMachineWritable(thread);
       const record = state.write(params.section, params.id, value, privateMode ? ctx : undefined, ctx);
-      if (params.section === 'inputs' && params.sendNow && value?.input.queued.length) state.sendNow(params.id);
+      if (thread && newMessage) cancelFakeMachineMoveForInput(ctx, thread);
+      if (params.section === 'inputs' && params.sendNow && value?.input.queued.length && (params.sendNowFor === undefined || params.sendNowFor === value.input.queued[0]!.id)) state.sendNow(params.id);
       state.schedule(ctx);
       return { accepted: true, record };
     },

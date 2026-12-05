@@ -83,11 +83,11 @@ export class StreamBuffer {
   #hook: CommitHook | null = null;
 
   readonly #db: Database;
-  readonly #journal: Pick<Journal, 'isClosed' | 'markNativeAgents'>;
+  readonly #journal: Pick<Journal, 'isClosed' | 'markNativeAgents'> & { readonly checkpoints?: Journal['checkpoints'] };
   readonly #onError: (message: string) => void;
   constructor(
     db: Database,
-    journal: Pick<Journal, 'isClosed' | 'markNativeAgents'>,
+    journal: Pick<Journal, 'isClosed' | 'markNativeAgents'> & { readonly checkpoints?: Journal['checkpoints'] },
     onError: (message: string) => void,
   ) {
     this.#db = db;
@@ -181,6 +181,7 @@ export class StreamBuffer {
       return;
     }
     committed?.();
+    this.#journal.checkpoints?.noteActivity();
     // Clean only once committed: a rolled-back write stays dirty for the next try.
     for (const [entry, json, whole] of written) {
       entry.dirty = false;
@@ -289,6 +290,7 @@ export class StreamBuffer {
     if (open !== undefined && (open.dirty || state !== 'streaming')) this.#writeParts(open);
     if (state !== 'streaming') this.#open.delete(messageId);
     this.#db.query('UPDATE messages SET state = ? WHERE id = ?').run(state, messageId);
+    this.#journal.checkpoints?.noteActivity();
   }
 
   #appendToPart(messageId: string, partIndex: number, text: string): void {
@@ -326,6 +328,7 @@ export class StreamBuffer {
     const texts = stored.map(part => JSON.stringify(part ?? null));
     texts[partIndex] = storePart(this.#db, { id: messageId, threadId: row.threadId }, partIndex, next);
     runWrite(this.#db, 'UPDATE messages SET parts = ? WHERE id = ?', `[${texts.join(',')}]`, messageId);
+    this.#journal.checkpoints?.noteActivity();
   }
 
   /** Every part's stored JSON: the committed one when unchanged, else stored now. */

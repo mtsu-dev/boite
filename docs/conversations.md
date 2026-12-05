@@ -59,7 +59,8 @@ tap it to write it in, or tap its x to hide it. The suggestion goes away once
 you type, and is not shown while a question or a permission waits for you.
 
 It comes from Claude and Codex themselves, at no extra cost, and only in
-conversations you lead, not in subagents, workflows or councils. Codex shows
+conversations you lead, not in subagents, workflows, councils, mochis or team
+chats. Codex shows
 one only on versions that support it; Claude starts from its second answer. The conversation must be on screen when
 the answer ends, unless agents stay warm a few minutes. Turn it off with Suggest the next message in Settings,
 General; a Claude conversation already open follows the change the next time
@@ -128,7 +129,9 @@ Choose a mention to open the conversation at that message.
 
 ## Drafts without a project
 
-A new device opens a draft. Drafts live in `Documents/Boite`, and each
+The preset you chose in the tour decides where a new device opens: Drafts,
+or a draft in your last project ([first steps](first-steps.md#the-preset-question)).
+Drafts live in `Documents/Boite`, and each
 conversation started there gets a folder of its own, named after the day and
 the first words of its title, such as `2026-09-23 Plan the trip to Lisbon`.
 The agent works in that folder, so what it writes stays with the conversation.
@@ -169,8 +172,19 @@ keeps its name. The header shows the branch.
 - When a worktree's folder is deleted by hand or by a script while its branch
   stays, the next message to its conversation, yours or one Boite sends,
   checks the branch out there again with all its commits. Changes that were never committed are gone with
-  the folder. When the branch is gone too, the conversation says which folder
-  is missing.
+  the folder. When that cannot work (the branch is gone, the project folder
+  was moved or deleted, or Remove settled worktrees took the folder), the
+  conversation stops sending and shows a card in place of the message box:
+  - Check again looks for the folder once more and, when it is back, resumes
+    the message that failed.
+  - Choose another folder continues in a project you pick, with the
+    conversation's history.
+  - Continue in a fresh worktree makes a new worktree of the project, on the
+    conversation's branch when it still exists on this computer or on the
+    remote, else from the project's default branch as it is now.
+
+  The card is the same on the phone. An agent or a mochi gets the same choices
+  with `boite thread recover`.
 - Remove settled worktrees, in Manage project, retires a worktree an hour
   after all its conversations are done or archived, only when its last commit
   is on another branch or in a merged pull request. It keeps worktrees with
@@ -195,11 +209,14 @@ replaced.
 
 - Rename a thread with Rename in its thread menu, or in the header.
 - Choose Copy thread ID in the thread menu to put the thread's ID on the clipboard.
+- Pin and Unpin, in the thread menu, pin a thread in the sidebar or release
+  it. Move to a project, in the same menu, moves a conversation to another
+  project, on a computer or a phone.
 - Regenerate title, in the thread menu or the title menu, asks again. The item
   reads Writing a title while it works.
 - Settings, General, Agent replies, Title model picks the model. Automatic
   uses the thread's own agent on its small model.
-- Muse Code, OpenCode, Antigravity, Grok and pi keep the prompt's title under
+- Muse Code, OpenCode, Antigravity and Grok keep the prompt's title under
   Automatic.
 
 ## Export a conversation
@@ -218,6 +235,10 @@ On a desktop, notifications appear in the top-right corner, under the top bar,
 without moving the conversation. On a phone, they sit
 above the message box or the bottom tabs.
 
+On macOS, the installed app sends system notifications as Boite. macOS asks
+for permission on the first system notification. Change that permission in
+System Settings > Notifications > Boite.
+
 ## Done, archived and deleted
 
 - Mark done moves a thread to the Done group. Archive puts it aside to pick up
@@ -225,7 +246,7 @@ above the message box or the bottom tabs.
 - A project's archived threads open under its card from the archive count in
   its heading, beside the Done count, on desktop and phone, ten rows at a time.
   Select a row to read the conversation.
-- Archived threads is also a section of Settings > General, for every project.
+- Archived threads is also a section of Settings, General, for every project.
   Filter and the command palette open it there. Each row shows the
   project, why the thread was archived and when it will be deleted, with
   Restore and Delete. Select a title to read the conversation. Restore it from
@@ -241,7 +262,7 @@ above the message box or the bottom tabs.
   Archive in the same dialog to put a current conversation aside.
 - The owner can restore a deleted conversation from Show deleted conversations
   for the number of days set in Keep deleted conversations for. Find both under
-  Settings > General on desktop and Settings > General > Archived threads on
+  Settings, General on desktop and Settings, General, Archived threads on
   a phone. Pick a machine in Archived threads to change its retention settings.
   On a paired phone, use Undo in the confirmation toast immediately after
   deleting a conversation.
@@ -254,7 +275,7 @@ above the message box or the bottom tabs.
 
 ## Import a Claude Code or Codex session
 
-In Nightly and Dev, turn on Session import in Settings > Experiments.
+In Nightly and Dev, turn on Session import in Settings, Experiments.
 Conversations you've already imported stay available in a Release.
 
 1. Open a project's menu (right click, or the dots beside its name), then
@@ -290,7 +311,7 @@ logo, pick Refresh icon in Manage project.
 ## Conversation storage
 
 Agents write a lot to disk as they work. Conversation storage, under
-Settings > General (Settings > General > Archived threads on a phone), decides
+Settings, General (Settings, General, Archived threads on a phone), decides
 what the machine keeps as a conversation ages. Nothing changes until you pick
 a mode and press Apply.
 
@@ -313,4 +334,5 @@ a mode and press Apply.
   Compare shows the four modes side by side; Custom opens it so you can type
   each delay, and an empty field means never.
 - Sessions no conversation uses are listed under the modes once one is
-  applied. Compact them keeps them for audits; nothing erases them.
+  applied. Compact them compacts those inactive for at least seven days and
+  keeps them for audits; nothing erases them.

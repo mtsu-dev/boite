@@ -99,8 +99,9 @@ export class ServerUpdater {
   async freshen(now = Date.now()): Promise<void> {
     if (this.snapshot === null && !this.legacy) await this.load();
     const state = this.snapshot;
-    // Only an installation the core can update checks at all; a download or a failure stays shown as it is.
-    if (state && ['systemd', 'android'].includes(state.mode) && ['idle', 'current'].includes(state.phase) && updateStale(state.checkedAt, now)) await this.load(true);
+    // Only an installation the core can update checks at all; a download or a failure stays shown as it is, a Release
+    // that cannot read the data yet is looked for again.
+    if (state && ['systemd', 'android'].includes(state.mode) && ['idle', 'current', 'blocked'].includes(state.phase) && updateStale(state.checkedAt, now)) await this.load(true);
   }
 
   async install(machine: string): Promise<void> {
@@ -173,6 +174,24 @@ export class ServerUpdater {
     ]);
     if (client === this.ctx.client && serverError) this.error = serverError;
     return { agents: started, failed, serverError };
+  }
+
+  /**
+   * The channel that machine's managed server follows. `consent` is true only
+   * once the owner confirmed Switch to Nightly; the core refuses Nightly
+   * without it. It answers after checking the new channel.
+   */
+  async setChannel(channel: ServerUpdateStatus['channel'], consent = false): Promise<void> {
+    const client = this.ctx.client;
+    if (!client || !this.ctx.store.owner || this.busy || this.snapshot?.choosesChannel !== true || channel === this.snapshot.channel) return;
+    const generation = ++this.generation;
+    this.busy = true;
+    this.error = null;
+    try {
+      const answer = await client.call('core.updateChannel', channel === 'nightly' ? { channel, consent } : { channel });
+      if (client === this.ctx.client && generation === this.generation) this.snapshot = answer;
+    } catch (error) { if (client === this.ctx.client) this.error = this.ctx.reason(error); }
+    finally { if (client === this.ctx.client) this.busy = false; }
   }
 
   async cancel(): Promise<void> {

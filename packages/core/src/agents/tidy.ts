@@ -194,6 +194,23 @@ export class NightlyTidy {
   /** The notes of the mochi's tidies, newest first. */
   notes(agentId: string): AgentTidyNote[] { return [...this.#state(agentId).notes].reverse(); }
 
+  nextTickAt(now = Date.now()): number | null {
+    if (this.#closed || this.#core.stopping || this.#core.journal.isClosed()) return null;
+    let earliest = Infinity;
+    for (const run of this.#runs.values()) earliest = Math.min(earliest, Math.max(now + 500, run.startedAt + TIDY_MAX_MS));
+    if (!this.#runs.size && !this.#store.limits().paused) {
+      let hasEnabled = false;
+      for (const agent of this.#store.records.list('profile')) {
+        if (agent.status !== 'active' || !this.enabled(agent.id)) continue;
+        if (!this.#store.sessionOf(agent.id)?.threadId) continue;
+        hasEnabled = true;
+        break;
+      }
+      if (hasEnabled) earliest = Math.min(earliest, Math.max(now + 500, this.#nextCheck));
+    }
+    return earliest === Infinity ? null : earliest;
+  }
+
   /**
    * Starts the tidies due: called on the runtime's tick, it looks once a
    * minute (at `now` when a test gives it). One runs at a time on a core.

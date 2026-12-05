@@ -2,7 +2,7 @@ import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync,
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BRANCH_NAME_MAX, type Project, type ThreadId, type WorktreeStorage } from '@boite/contracts';
 import { CheckoutReservations, keyOf } from './checkouts.ts';
-import { removeCleanCheckout, restoreInterruptedCheckout, withVacantCheckout } from './checkout-removal.ts';
+import { removeCleanCheckout, restoreInterruptedCheckout, withVacantCheckout, type CheckoutPreparation } from './checkout-removal.ts';
 import type { Core } from './core.ts';
 import { folderGone, messageOf, refused } from './errors.ts';
 import { newId } from './ids.ts';
@@ -21,6 +21,8 @@ const SLUG_MAX = 40;
 /** How many `-2`, `-3` suffixes are tried before a generated name is refused as taken. */
 const SUFFIX_MAX = 20;
 const REMOTE_BASE_TIMEOUT_MS = 2500;
+/** A branch fetched on a person's request may carry real history: it gets longer than a default's tip. */
+const REMOTE_BRANCH_TIMEOUT_MS = 60_000;
 
 /** A bounded folder name for projects and explicitly named branches. */
 export function slugOf(title: string): string {
@@ -400,7 +402,8 @@ export class Worktrees {
    * clean up must not replace it. What it could not remove goes to the log with
    * the path, so the user can finish the job himself.
    */
-  async remove(threadId: ThreadId, project: Project, placed: PlacedWorktree, timeoutMs?: number, retiringThreadId?: ThreadId): Promise<boolean> {
+  async remove(threadId: ThreadId, project: Project, placed: PlacedWorktree, timeoutMs?: number, retiringThreadId?: ThreadId,
+    undoPreparation?: CheckoutPreparation['undo']): Promise<boolean> {
     const deadline = timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
     const remaining = () => {
       if (deadline === undefined) return undefined;
@@ -437,7 +440,7 @@ export class Worktrees {
           return keep('the branch is registered at a different checkout or commit');
         }
         const removed = await withVacantCheckout(this.#core, project, placed.path, async () => {
-          if (existsSync(location)) {
+          if (!undoPreparation && existsSync(location)) {
             const status = await this.#status(threadId, location, remaining(), project.path);
             if (status.stdout) return { code: 1, stderr: 'the checkout has uncommitted files, including ignored files' };
           }
@@ -446,7 +449,7 @@ export class Worktrees {
             const unlocked = await git(['worktree', 'unlock', location]);
             if (unlocked.code !== 0) return unlocked;
           }
-          return removeCleanCheckout(this.#core, location, git);
+          return removeCleanCheckout(this.#core, location, git, undoPreparation ? { branch: ref, head, undo: undoPreparation } : undefined);
         }, [location], retiringThreadId);
         if (removed.code !== 0) return keep(removed.stderr.trim() || `git worktree remove exited ${removed.code}`);
       }
@@ -480,14 +483,44 @@ export class Worktrees {
     return result.stdout.trim();
   }
 
+  /** The remote new checkouts follow: `checkout.defaultRemote`, else `origin`, else the first one; null without any. */
+  async #remote(threadId: ThreadId, cwd: string): Promise<string | null> {
+    const remotes = (await this.git(threadId, cwd, ['remote'])).stdout.trim().split(/\s+/).filter(Boolean);
+    if (remotes.length === 0) return null;
+    const preferred = (await this.git(threadId, cwd, ['config', '--get', 'checkout.defaultRemote'])).stdout.trim();
+    return remotes.includes(preferred) ? preferred : remotes.includes('origin') ? 'origin' : remotes[0]!;
+  }
+
+  /**
+   * `branch` as the remote has it now, checked out at `path` in a new
+   * worktree that tracks it. Null when the remote has no such branch or
+   * cannot be reached; refused like `add` when `branch` exists here.
+   */
+  async fromRemote(threadId: ThreadId, project: Project, branch: string, path: string): Promise<PlacedWorktree | null> {
+    const remote = await this.#remote(threadId, project.path);
+    if (remote === null) return null;
+    const tracking = `refs/remotes/${remote}/${branch}`;
+    const scope = `worktree-branch:${threadId}:${newId('')}`;
+    const fetched = await this.git(scope, project.path, ['fetch', '--no-tags', '--no-recurse-submodules', '--', remote, `+refs/heads/${branch}:${tracking}`],
+      REMOTE_BRANCH_TIMEOUT_MS, undefined, undefined, { GIT_TERMINAL_PROMPT: '0' }).catch((error: unknown) => ({ code: -1, stdout: '', stderr: messageOf(error) }));
+    if (fetched.code !== 0) {
+      this.#core.log('info', `${remote} has no branch ${branch} to check out again, or did not answer: ${fetched.stderr.trim()}`, { threadId });
+      return null;
+    }
+    const tip = (await this.git(threadId, project.path, ['rev-parse', '--verify', '--quiet', `${tracking}^{commit}`])).stdout.trim();
+    if (!tip) return null;
+    const placed = await this.add(threadId, project, branch, path, undefined, tip);
+    const upstream = await this.git(threadId, project.path, ['branch', `--set-upstream-to=${remote}/${branch}`, branch]);
+    if (upstream.code !== 0) this.#core.log('warn', `${branch} was checked out again from ${remote} but does not track it: ${upstream.stderr.trim()}`, { threadId });
+    return { ...placed, namingPending: false };
+  }
+
   /** Refresh the remote's advertised default; offline, use the corresponding local branch. */
   async defaultBase(threadId: ThreadId, cwd: string): Promise<string> {
-    const remotes = (await this.git(threadId, cwd, ['remote'])).stdout.trim().split(/\s+/).filter(Boolean);
+    const remote = await this.#remote(threadId, cwd);
     let branch: string | undefined;
     let remotePrefix: string | undefined;
-    if (remotes.length > 0) {
-      const preferred = (await this.git(threadId, cwd, ['config', '--get', 'checkout.defaultRemote'])).stdout.trim();
-      const remote = remotes.includes(preferred) ? preferred : remotes.includes('origin') ? 'origin' : remotes[0]!;
+    if (remote !== null) {
       const prefix = `refs/remotes/${remote}/`;
       remotePrefix = prefix;
       const known = (await this.git(threadId, cwd, ['symbolic-ref', '-q', `${prefix}HEAD`])).stdout.trim();
@@ -593,7 +626,7 @@ export class Worktrees {
     return withRegistration(cwd, (remaining) => this.git(threadId, cwd, args, remaining), { timeoutMs, assertActive, what: () => `git ${args.join(' ')}` });
   }
 
-  private async git(threadId: ThreadId, cwd: string, args: string[], timeoutMs?: number, input?: string, indexFile?: string, env?: NodeJS.ProcessEnv): Promise<{ code: number; stderr: string; stdout: string }> {
+  async git(threadId: ThreadId, cwd: string, args: string[], timeoutMs?: number, input?: string, indexFile?: string, env?: NodeJS.ProcessEnv): Promise<{ code: number; stderr: string; stdout: string }> {
     if (this.#core.sharedCompute?.journal.worker(threadId)) args = [...await sharedGitConfig(this.#core, threadId, cwd), ...args];
     this.#core.sharedCompute?.assertGit(threadId);
     let spawned;

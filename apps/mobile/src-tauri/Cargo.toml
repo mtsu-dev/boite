@@ -1,6 +1,6 @@
 [package]
 name = "boite-mobile"
-version = "2.0.0-beta.1"
+version = "2.1.0-beta.1"
 description = "Boite for Android: the UI as a native app, paired with a core elsewhere"
 edition = "2021"
 rust-version = "1.90"

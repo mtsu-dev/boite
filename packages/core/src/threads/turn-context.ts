@@ -452,8 +452,12 @@ export class TurnContexts {
     // No closure of this context may reach `input` or `prepared`: they share one
     // scope, and a driver keeps the callbacks of its session between turns.
     const resumePrompt = resume?.prompt;
-    const input = resumePrompt !== undefined ? { prompt: resumePrompt, attachments: [] } : lastUserInput(this.#core, threadId, turn.id);
     const kind = turn.execution?.operation;
+    // An agent with no compaction of its own writes a summary in its place, which the thread never shows (`threads/summary-compact.ts`).
+    const bySummary = kind === 'compact' && resumePrompt === undefined && this.#threads.summaryCompaction.bySummary(thread);
+    const input = resumePrompt !== undefined ? { prompt: resumePrompt, attachments: [] }
+      : bySummary ? { prompt: this.#threads.summaryCompaction.prompt(effectiveCompaction(this.#core.settings.get(), thread).compactionSummary ?? null), attachments: [] }
+        : lastUserInput(this.#core, threadId, turn.id);
     // A resume's attachments were copied from the interrupted turn. A fresh
     // session gets them from that history, including after a failed native load.
     const carryInput = kind === 'resume' ? { ...input, attachments: [] } : input;
@@ -646,8 +650,8 @@ export class TurnContexts {
         autoCompactTokens: () => effectiveCompaction(this.#core.settings.get(), this.#core.journal.getThread(threadId) ?? thread).autoCompact?.tokens ?? null,
         backgroundCompaction: () => backgroundSetting(effectiveCompaction(this.#core.settings.get(), this.#core.journal.getThread(threadId) ?? thread)),
         compactionSummary: () => effectiveCompaction(this.#core.settings.get(), this.#core.journal.getThread(threadId) ?? thread).compactionSummary ?? null,
-        emit,
-        reportProgress: progress,
+        emit: bySummary ? this.#threads.summaryCompaction.sink(emit, turn.id, contextBefore(this.#core.journal.getThread(threadId) ?? thread), progress) : emit,
+        reportProgress: bySummary ? (phase, detail) => phase === 'retrying' ? progress(phase, detail) : progress('compacting') : progress,
         inputReady: () => {
           if (interrupted && (carryStopped || fresh)) interrupted.received = received;
           this.#core.composer.inputReady(threadId);
@@ -851,6 +855,13 @@ function freshStart(dataDir: string, carry: () => HistoryInput, compose: (body: 
     const fresh = prepareAttachments(dataDir, history, provider);
     return { prompt: compose(fresh.prompt, null), attachments: fresh.attachments };
   };
+}
+
+/** The context a compaction starts from: the meter's count, or the count before a cut it has not measured since. */
+function contextBefore(thread: ThreadSummary): number | null {
+  const context = thread.context;
+  if (context === null) return null;
+  return context.pending === true ? context.before ?? null : context.tokens;
 }
 
 function sameOrigin(origin: { from: SentFrom }, before: SentFrom | null): boolean {

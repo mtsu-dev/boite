@@ -627,6 +627,18 @@ describe('server', () => {
     expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN');
   });
 
+  test('a server named a UI build serves that one', async () => {
+    const uiDir = mkdtempSync(join(tmpdir(), 'boite-ui-dir-'));
+    writeFileSync(join(uiDir, 'index.html'), '<html>named build</html>');
+    const server = startServer({ core: harness.core, host: '127.0.0.1', port: 0, uiDir });
+    try {
+      expect(await (await fetch(`${server.url}/`)).text()).toBe('<html>named build</html>');
+    } finally {
+      await server.stop();
+      await removeDir(uiDir);
+    }
+  });
+
   test('a socket before hello may not send a large frame, and only so many may wait at once', async () => {
     const big = rawSocket();
     await opened(big);

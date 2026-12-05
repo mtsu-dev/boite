@@ -71,7 +71,7 @@ fn state(directory: &Path, shell_version: &str, core: CoreCommand, resident: boo
     CoreState::new(Launch {
         directory: directory.to_path_buf(),
         channel: Channel::Stable,
-        binary: OnceLock::from(LaunchBinary { command: Ok(core), bundle_hash: None }),
+        binary: OnceLock::from(LaunchBinary { command: Ok(core), bundle_hash: OnceLock::from(None) }),
         resources: None,
         resident,
         version: shell_version.to_string(),
@@ -235,7 +235,7 @@ fn a_same_version_core_without_the_installed_bundle_is_replaced() {
     let directory = scratch("stale-bundle");
     let (mut old, old_pid) = running_core(&directory, "2.0.0");
     let mut state = state(&directory, "2.0.0", fake_command(&directory, "2.0.0", "serve"), false, Duration::from_secs(30));
-    state.launch.binary.get_mut().unwrap().bundle_hash = Some("installed".to_string());
+    state.launch.binary.get_mut().unwrap().bundle_hash = OnceLock::from(Some("installed".to_string()));
     let outcome = resolve_core(&state);
     let deadline = Instant::now() + Duration::from_secs(5);
     let old_status = loop {
@@ -547,4 +547,18 @@ fn a_settled_core_whose_pid_now_names_a_later_process_is_stale() {
     assert!(settled(earlier).stale(), "a process that started after the core is not that core");
     assert!(!settled(own).stale());
     assert!(!settled(health::CoreStart::default()).stale(), "an unknown start time keeps the liveness answer");
+}
+
+#[test]
+fn a_fresh_start_without_a_running_core_never_hashes_the_bundle() {
+    let _process_guard = crate::process_test_guard();
+    let directory = scratch("lazy-bundle-hash");
+    let mut state = state(&directory, "2.0.0", fake_command(&directory, "2.0.0", "serve"), false, Duration::from_secs(30));
+    state.launch.binary.get_mut().unwrap().bundle_hash = OnceLock::new();
+    let outcome = resolve_core(&state);
+    let hashed = state.launch.binary.get().unwrap().bundle_hash.get().is_some();
+    state.kill_child();
+    std::fs::remove_dir_all(directory).unwrap();
+    outcome.expect("a fresh core starts without probing a bundle hash");
+    assert!(!hashed, "fresh startup hashed core/main.js even though no existing core was probed");
 }

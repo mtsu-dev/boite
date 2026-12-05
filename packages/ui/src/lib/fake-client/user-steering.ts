@@ -3,10 +3,12 @@ import { attachmentError, previewPrompt, previewReferencesError, providerSupport
 import type { FakeContext } from './context';
 import { threadModel } from './provider-catalog';
 import { refusal } from './shared';
+import { assertFakeMachineWritable, cancelFakeMachineMoveForInput } from './thread-machine-move';
 
 /** The fixture accepts live user messages without opening or stopping a turn. */
 export async function steerUser(ctx: FakeContext, params: RpcParams<'turns.steer'>): Promise<{ accepted: boolean }> {
   const thread = ctx.thread(params.threadId);
+  assertFakeMachineWritable(thread);
   if (thread.archived) throw refusal('user steering requires an active, unarchived conversation');
   if (typeof params.prompt !== 'string') throw refusal('prompt must be a string');
   if (typeof params.clientRequestId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(params.clientRequestId)) throw refusal('clientRequestId must contain 8 to 128 URL-safe characters');
@@ -40,6 +42,7 @@ export async function steerUser(ctx: FakeContext, params: RpcParams<'turns.steer
       ? { type: 'file', mimeType: attachment.mimeType, data: attachment.data, name: attachment.name }
       : { type: 'image', mimeType: attachment.mimeType, data: attachment.data, alt: attachment.name }),
   ] };
+  cancelFakeMachineMoveForInput(ctx, thread);
   thread.messages.push(message);
   (running.steered ??= []).push({ prompt: previewPrompt(params.prompt, references), attachments });
   ctx.turnRequests.set(key, { content, turn, messageId: message.id });

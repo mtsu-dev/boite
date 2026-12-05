@@ -166,10 +166,13 @@ export class Threads {
   /** A move waits on the children at work; one that only asks, its turn over, does not hold it. */
   moveBlocked(threadId: ThreadId): boolean { return (this.#workingChildren.get(threadId)?.count ?? 0) > 0; }
 
-  async compact(): Promise<void> {
+  /** Compacts the open thread; the compaction turn's id once the core started it, null when it refused (the store shows why). */
+  async compact(): Promise<string | null> {
     const thread = this.openThread;
-    if (!thread) return;
-    return this.ctx.command('threads.compact', { threadId: thread.id, expectedSelectionVersion: thread.selectionVersion ?? 0 });
+    if (!thread) return null;
+    let started: string | null = null;
+    await this.ctx.command('threads.compact', { threadId: thread.id, expectedSelectionVersion: thread.selectionVersion ?? 0 }, turn => { started = turn.id; });
+    return started;
   }
 
   /**
@@ -722,6 +725,14 @@ export class Threads {
   /** The move waiting for the turn to end goes; the thread stays where it is. */
   async cancelMove(threadId: ThreadId): Promise<ThreadSummary | null> {
     return this.updateRow(threadId, client => client.call('threads.moveCancel', { threadId }));
+  }
+
+  moveToMachine(threadId: ThreadId, coreId: string, projectId: ProjectId): Promise<ThreadSummary | null> {
+    return this.updateRow(threadId, client => client.call('threads.moveToMachine', { threadId, coreId, projectId }));
+  }
+
+  cancelMachineMove(threadId: ThreadId): Promise<ThreadSummary | null> {
+    return this.updateRow(threadId, client => client.call('threads.moveMachineCancel', { threadId }));
   }
 
   private async updateRow(threadId: ThreadId, call: (client: NonNullable<typeof this.ctx.client>) => Promise<ThreadSummary>): Promise<ThreadSummary | null> {

@@ -114,6 +114,18 @@ export function buildKindOf(version: string | null | undefined): BuildKind {
   return /^nightly(?:\.|$)/.test(version.slice(dash + 1)) ? 'nightly' : 'dev';
 }
 
+/**
+ * The version a test run takes on a tree stamped `version`: that one on a Dev
+ * tree, else a Dev version of the same release (`2.0.0` and
+ * `2.0.0-nightly.20261111.1` give `2.0.0-test.0`). The suites cover every
+ * tagged feature on a tree stamped for a Release or a Nightly too. Only the
+ * test harnesses read it: a packaged build is compiled as its stamped kind and
+ * runs nothing above it, whatever version it is told (`featureCompiled`).
+ */
+export function testBuildVersion(version: string): string {
+  return buildKindOf(version) === 'dev' ? version : `${version.split('-')[0]}-test.0`;
+}
+
 /** Whether a feature tagged `stage` exists in a build of this kind: the kind is at or above the tag. */
 export function stageRuns(stage: FeatureStage, kind: BuildKind): boolean {
   return BUILD_KINDS.indexOf(kind) >= BUILD_KINDS.indexOf(stage);

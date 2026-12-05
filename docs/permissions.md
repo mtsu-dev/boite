@@ -13,9 +13,10 @@ box, and the agent asks in the chat for anything the mode does not cover.
 | Auto | Runs everything without asking, anywhere on this computer |
 | YOLO | Approves every tool request; your hooks still run |
 
-- The chip offers these four. Plan (plan only, no changes) and Auto-deny
-  (deny anything that would need asking) also exist. Claude can enter Plan
-  by itself.
+- The chip offers these four on most agents. Codex offers three and pi none
+  (see Per agent below). Plan (plan only, no changes) and Auto-deny (deny
+  anything that would need asking) also exist. Claude can enter Plan by
+  itself. On Codex, Auto-deny gives full access and never asks.
 - Auto keeps a warning colour on its chip, since it reaches the whole
   computer. Boite asks for no confirmation.
 - Claude Code still raises its own safety checks in Auto, such as an `rm -rf`
@@ -59,10 +60,10 @@ file name.
 
 The call then carries a shield: Allowed by you or Denied by you.
 
-With Codex in its default mode, a command, a file change, a wider sandbox
-(granted for the rest of the turn) and a tool from an MCP server each draw a
-card. A request that needs a form, a link or a device check is declined for
-now. Stop cancels an open Codex card rather than refusing it.
+With Codex in its default mode, a command or file change outside what This
+folder allows, a wider sandbox (granted for the rest of the turn) and a tool
+from an MCP server each draw a card. A request that needs a form, a link or a
+device check is declined. Stop cancels an open Codex card rather than refusing it.
 
 ## Questions are not permissions
 
@@ -73,7 +74,8 @@ an agent that never asks for permission can still ask a question.
   answer, with any photos or files.
 - Skip leaves the question unanswered.
 - A card headed Question does not stop the agent: it keeps working, and goes
-  on with a default if you do not answer.
+  on with a default if you do not answer. Turn off Let agents ask without
+  stopping, in Settings, General, Agent replies, to make the agent wait.
 - A question never takes over a message box you are typing in. It waits until
   the box is empty.
 

@@ -107,3 +107,36 @@ test('the focused card keeps keyboard placement without a move button', async ()
   await settle();
   expect(pinnedQuotas.current.position).toBe('dock');
 });
+
+test('polling pauses while hidden and refreshes on return when the 60 s deadline has elapsed', async () => {
+  vi.useFakeTimers();
+  let visibility: DocumentVisibilityState = 'visible';
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  const f = fixture();
+  mounted = mount(PinnedQuota, { target: document.body, props: { store: f.store } });
+  await settle();
+  expect(f.call).toHaveBeenCalledTimes(1);
+
+  // Hide before 60 s and return briefly before the deadline: still 1 read, remaining time preserved.
+  await vi.advanceTimersByTimeAsync(10_000);
+  visibility = 'hidden';
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(f.call).toHaveBeenCalledTimes(1);
+
+  visibility = 'visible';
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(f.call).toHaveBeenCalledTimes(1);
+
+  // Hide past the 60 s deadline: zero reads while hidden, immediate read upon returning visible.
+  visibility = 'hidden';
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(f.call).toHaveBeenCalledTimes(1);
+
+  visibility = 'visible';
+  document.dispatchEvent(new Event('visibilitychange'));
+  await settle();
+  expect(f.call).toHaveBeenCalledTimes(2);
+});

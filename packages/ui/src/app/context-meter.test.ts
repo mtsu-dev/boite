@@ -69,7 +69,8 @@ test('a compaction that names no size leaves the ring empty and broken until the
     query<HTMLButtonElement>('[data-testid=composer-send]').click();
   };
   // Nearly full: the words stand beside the ring.
-  store.openThread!.context = { ...store.openThread!.context!, tokens: 190_000, window: 200_000 };
+  // Measured now: a reading hours old would be a cold cache, and the send would ask to compact first.
+  store.openThread!.context = { ...store.openThread!.context!, tokens: 190_000, window: 200_000, at: Date.now() };
   await waitFor(() => bar()?.dataset.percent === '95');
   expect(bar()!.textContent?.trim()).toBe('5% context left');
 

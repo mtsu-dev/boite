@@ -58,6 +58,16 @@ export function longConversationFact(core: Core, threadId: string | undefined): 
   return `Boite: this conversation was compacted ${count} times ${since}, and each compaction loses detail. Put what matters in MEMORY.md and your notebooks now; then, at a clean stopping point, ask for a fresh one with \`boite mochi new-session --note <note>\`, the note giving the user's unfinished requests, what they allowed and its scope, operations in progress and blockers. You decide when.`;
 }
 
+/** Turns still queued on a thread that moved to a fresh session start on it, not on the session it left. */
+export function followNewSession(core: Core, threadId: string, generation: number): void {
+  for (const turn of core.journal.listTurns(threadId)) {
+    if (turn.status !== 'queued' || turn.execution === undefined) continue;
+    const { sessionResumeAt: _dropped, ...execution } = turn.execution;
+    const followed = { ...turn, execution: { ...execution, sessionId: null, sessionGeneration: generation } };
+    core.journal.append({ type: 'turn.sessionNew', threadId, version: 1, payload: followed }, () => core.journal.putTurn(followed));
+  }
+}
+
 type By = NewConversationNotice['by'];
 interface Waiting { by: By; note: string | null; at: number }
 interface Started extends HistoryStart { by: By }
@@ -136,12 +146,7 @@ export class AgentNewSessions {
     core.threads.cacheKeepalive.cancel(threadId);
     core.threads.releaseAgent(threadId);
     saveThread(core, next, 'thread.updated');
-    for (const turn of core.journal.listTurns(threadId)) {
-      if (turn.status !== 'queued' || turn.execution === undefined) continue;
-      const { sessionResumeAt: _dropped, ...execution } = turn.execution;
-      const followed = { ...turn, execution: { ...execution, sessionId: null, sessionGeneration: next.sessionGeneration ?? 0 } };
-      core.journal.append({ type: 'turn.sessionNew', threadId, version: 1, payload: followed }, () => core.journal.putTurn(followed));
-    }
+    followNewSession(core, threadId, next.sessionGeneration ?? 0);
     core.log('info', `thread ${threadId}: a new conversation starts, asked by the ${request.by}${request.note ? ' with a handoff note' : ''}`, { source: 'agents', threadId });
   }
 

@@ -6,10 +6,10 @@ other projects, your machines, your devices or your other contacts.
 
 ## Before you start
 
-- In Nightly and Dev builds, turn on Contacts in Settings > Experiments. The
+- In Nightly and Dev builds, turn on Contacts in Settings, Experiments. The
   Contacts button appears at the foot of the sidebar on the desktop and in the
-  phone navigation. Turning
-  Contacts off pauses the links and keeps your contacts and their projects.
+  phone navigation. Turning Contacts off pauses the links and keeps your
+  contacts and their projects.
   A Release pauses them and keeps your saved choice for the next Nightly or Dev
   build.
 - Tailscale carries the link, each owner on their own tailnet. Someone with
@@ -20,8 +20,9 @@ other projects, your machines, your devices or your other contacts.
 
 ## Link with someone
 
-1. Open Contacts (the Contacts button at the foot of the sidebar, or the contacts
-   section under the projects on a phone) and press Add a contact.
+1. Open Contacts (the Contacts button at the foot of the sidebar, or on a
+   phone the Contacts tab or the contacts section under the projects) and
+   press Add a contact.
 2. Under Invite someone, pick where the other person is:
 
    | Button | When |
@@ -41,6 +42,8 @@ other projects, your machines, your devices or your other contacts.
 - On a tailnet that is not on tailscale.com, such as Headscale, you can only
   invite people on your own tailnet. Others invite you instead.
 - Cancel them, beside the count of open invitations, stops every unused link.
+  A Tailscale share a link already made stays until you remove it in the
+  Tailscale admin console.
 - With a Tailscale API key (Tailscale, Configure), invitations share the
   machine themselves and Boite reads your tailnet policy. When the policy
   reads Open, a shared user may reach other ports of the machine: Copy the
@@ -69,7 +72,8 @@ stays hidden.
    sees that choice on the request with Accept and Refuse. Accept does what
    the Operator chose. The arrow beside Accept opens a search over their
    conversations and mochis, to pick another one themselves. Opening a project
-   always asks the owner, trusted or not.
+   always asks the owner, trusted or not. Waiting requests also show in
+   Activity with the same buttons, and repeated ones for a project share a row.
 4. The two threads then write to each other, each in its own checkout. The
    contact's page lists them under In touch, with End.
 
@@ -149,7 +153,6 @@ your group as one Boite, named after the group.
 ## Going further
 
 - [Mochis](mochis.md): the Operator is one of them.
-- [Mochis](mochis.md): the Operator is one.
 - [Coordination](coordination.md): how agents write to each other.
 - [Machines](machines.md): your own group, which is full trust.
 - Technical reference: [contacts](internals/contacts.md).

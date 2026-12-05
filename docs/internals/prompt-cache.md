@@ -210,6 +210,9 @@ and the wait ends after that one ping.
   that delay.
 - A ping adds a short exchange to the conversation and costs a cache read of
   the whole prefix.
+- When neither a ping nor a compaction caught the expiry, the composer asks
+  before the owner's next message to a long thread whether to compact first
+  ([resuming after a long pause](context.md#resuming-after-a-long-pause)).
 
 ### Unmapped providers
 

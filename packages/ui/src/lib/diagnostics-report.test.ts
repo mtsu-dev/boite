@@ -180,3 +180,31 @@ test('page errors and a frozen interface go to the first machine, with the page 
   // A query goes; a question mark that ends a message stays.
   expect(cleanStack('Error: failed? at /a.js?v=3:1:2', '')).toBe('Error: failed? at /a.js:1:2');
 });
+
+test('freeze detection stops its 1 s interval while the page is hidden and resumes when shown', async () => {
+  vi.useFakeTimers();
+  let visibility: DocumentVisibilityState = 'visible';
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  let ticks = 0;
+  const fake = {
+    now: () => Date.now(),
+    setTimeout: (cb: () => void, ms: number) => setTimeout(cb, ms),
+    clearTimeout: (handle: unknown) => clearTimeout(handle as never),
+    setInterval: (cb: () => void, ms: number) => setInterval(() => { ticks++; cb(); }, ms),
+    clearInterval: (handle: unknown) => clearInterval(handle as never),
+  };
+  const client = new StubClient();
+  const stop = startDiagnosticsReport(client as never, fake);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(ticks).toBe(2);
+  visibility = 'hidden';
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(ticks).toBe(2);
+  visibility = 'visible';
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(ticks).toBe(4);
+  stop();
+  vi.restoreAllMocks();
+});

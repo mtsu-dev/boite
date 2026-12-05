@@ -33,6 +33,7 @@ export class SideQuestions {
   /** Inference keeps the core awake; retained answers keep their conversation visible. */
   get busy(): boolean { return this.#pending.size > 0; }
   active(threadId: ThreadId): boolean { return this.#pending.has(threadId) || this.#completed.has(threadId); }
+  answering(threadId: ThreadId): boolean { return this.#pending.has(threadId); }
 
   ask(threadId: ThreadId, question: string, requestId: string): { requestId: string } {
     if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(requestId)) throw invalidParams('threads.btw.requestId: expected 8 to 128 URL-safe characters');
@@ -40,6 +41,7 @@ export class SideQuestions {
       throw invalidParams(`threads.btw.question: expected 1 to ${QUESTION_MAX} characters`);
     }
     if (this.#core.stopping) throw refused('the core is stopping; reconnect before asking a side question');
+    this.threads.machineMoves.assertWritable(threadId);
     const thread = this.threads.require(threadId);
     if (this.threads.isRemoving(threadId)) throw refused('threads.btw.threadId: this conversation is being deleted', { threadId });
     if (thread.archived) throw refused('threads.btw.threadId: expected a thread that is not archived', { threadId });
@@ -117,6 +119,7 @@ export class SideQuestions {
     }
   }
   fork(threadId: ThreadId, requestId: string): ThreadSummary {
+    this.threads.machineMoves.assertWritable(threadId);
     const current = this.threads.require(threadId), held = this.#completed.get(threadId);
     this.#requireParent(current);
     if (current.archived || !held || held.requestId !== requestId) throw refused('threads.btw.fork.requestId: expected an available completed side answer', { threadId });

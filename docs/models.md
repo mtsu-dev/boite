@@ -31,15 +31,18 @@ middle of a conversation without losing it.
 
 ## Default models
 
-Settings, Providers, Default models sets a model and effort per agent for new
-threads, on this device. Existing threads keep their own choice. Without one,
+In Settings, Providers, expand an agent's row: its Default model sets the
+model and effort for new threads, on this device. Existing threads keep their own choice. Without one,
 Claude starts on Opus 5.5 at high effort, Codex on GPT 6.1 Sol at medium and
 Grok on Grok 4.7 at high.
 
 ## Change during a conversation
 
 A new model or account applies to your next message. A turn that is already
-running, or a message waiting in the queue, keeps the one it started with.
+running, or a message waiting in the queue, keeps the one it started with. A
+message still waiting on your device to be delivered, such as while offline,
+goes to the conversation's current agent and account, and keeps its own model
+settings only when both still match.
 
 Effort and speed can reach the turn that is running, from its next model
 request, when the agent allows it:
@@ -72,6 +75,8 @@ device. A conversation with no message yet shows nothing.
 
 - The excerpts cover the opening and the most recent exchanges, about 20k
   tokens, plus tool results and recent images. Older details may be missing.
+  After a compaction Boite made by asking for a summary, the summary goes
+  first and the excerpts start after it. Switching does not compact.
   Private reasoning and past approvals do not carry over.
 - When the conversation holds more than 200,000 tokens, Boite asks before an
   account switch that starts a fresh session. It switches directly when the
@@ -86,8 +91,9 @@ device. A conversation with no message yet shows nothing.
 
 ## The prompt cache
 
-Changing the model or the effort can make the provider read the whole
-conversation again without its cache, which uses more of your quota. When the
+Changing the model or the effort, or turning on Fast for Claude, can make
+the provider read the whole conversation again without its cache, which uses
+more of your quota. When the
 conversation holds more than 100,000 tokens and was measured less than an hour
 ago, Boite asks first: Change or Keep as is. See [Usage](usage.md) for the
 cache timer.
