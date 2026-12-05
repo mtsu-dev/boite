@@ -417,50 +417,50 @@ on its list, the conversation's row first). Each runs on loopback and behind a
 relay that adds 150 ms of round trip, static files included.
 
 On 2026-12-05, Linux container, `chrome-headless-shell`, production build,
-5 runs each, load 8.5 to 14 on 14 threads, medians in ms:
+5 runs each, load 13.6 to 16.1 on 14 threads, medians in ms:
 
 | phase | desktop, loopback | phone, loopback | desktop, +150 ms RTT | phone, +150 ms RTT |
 | --- | ---: | ---: | ---: | ---: |
-| first contentful paint | 60 | 44 | 192 | 204 |
-| socket open | 159 | 145 | 416 | 463 |
-| first frame from the machine | 166 | 166 | 568 | 616 |
-| phone on its list: row tapped | never | never | never | 376 |
-| transcript drawn | 391 | 308 | 407 | 514 |
-| composer drawn | 391 | 308 | 341 | 369 |
-| composer focused (phone: tapped) | 374 | 412 | 334 | 562 |
-| typed key in the composer | 408 | 422 | 348 | 571 |
-| store ready (`boite:ready`) | 180 | 175 | 778 | 812 |
-| Send live with the key typed | 418 | 427 | 756 | 804 |
+| first contentful paint | 92 | 56 | 208 | 196 |
+| socket open | 205 | 167 | 419 | 460 |
+| first frame from the machine | 213 | 200 | 570 | 640 |
+| phone on its list: row tapped | never | never | never | 384 |
+| transcript drawn | 462 | 394 | 416 | 608 |
+| composer drawn | 436 | 394 | 340 | 650 |
+| composer focused (phone: tapped) | 436 | 572 | 340 | 1216 |
+| typed key in the composer | 483 | 626 | 355 | 1232 |
+| store ready (`boite:ready`) | 227 | 215 | 761 | 853 |
+| Send live with the key typed | 495 | 635 | 753 | 1242 |
 | typed key kept | 5/5 | 5/5 | 5/5 | 5/5 |
 
 What the numbers show:
 
-- On loopback the machine answers in about 170 ms and the key goes in about
-  230 ms later. That gap is one main-thread stretch that builds the first
-  screen. A `--profile` of the desktop launch, read with source maps, splits
+- On loopback the machine answers in about 200 ms and the key goes in about
+  270 ms later on desktop. That gap is one main-thread stretch that builds the
+  first screen. A `--profile` of the desktop launch, read with source maps, splits
   it: the thread list about 60 ms (its project cards 36), the conversation
   view and its message list about 50, forced layouts about 30, the first date
   formatters 14. The conversation shows 5 messages and the page about 560
   elements, so the size of the transcript is not the cost; no single part
   dominates. The stretch measured 150 to 270 ms with the machine under load.
-- On a phone the first tap waits about 100 ms more after the composer is drawn.
+- On a phone the first tap waits about 180 ms more after the composer is drawn.
   The touch events carry the time of the tap but reach the page up to 230 ms
   later, while the main thread builds the thread list hidden behind the
   conversation (about 50 ms) and evaluates the chunks fetched at idle. Moving
   that fetch 3 s later still left 150 to 190 ms between the composer and the
   focus, so most of the wait is building the hidden list.
-- On the slow link the saved copy takes the key 220 ms before the machine's
-  first frame on desktop; Send turns live once the store is ready, 400 ms
-  later. The transcript is drawn about 65 ms after the composer: the page's
-  read, several IndexedDB steps and a decryption, waits behind the mount of the
-  list.
+- On the slow link the saved copy takes the key about 215 ms before the
+  machine's first frame on desktop; Send turns live with the machine's page,
+  400 ms later, just before the store's ready mark. The transcript is drawn
+  about 75 ms after the composer: the page's read, several IndexedDB steps and
+  a decryption, waits behind the mount of the list.
 - A phone on the slow link opens on its saved list, then the conversation's
-  row is tapped. When the machine's page lands during or after the slide, the
-  effort control joins the composer's option row, the row wraps and the field
-  moves up 48 px: in 2 of the 5 runs the first tap on the field reached the
+  row is tapped; the composer counts once the slide brings it on screen, about
+  270 ms after the tap. When the machine's page lands during or after the
+  slide, the effort control joins the composer's option row, the row wraps and
+  the field moves up 48 px: in 2 of the 5 runs the first tap on the field reached the
   control now under it, and the field took the focus only on the bench's
-  second tap, a second later. Those two runs are the 1.9 s focus behind the
-  median.
+  second tap, a second later, at 1.6 and 1.8 s.
 
 ## Naming a long conversation
 

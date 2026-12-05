@@ -66,7 +66,7 @@ interface Marks {
   transcript: number | null;
   /** Phone only: the launch drew the list, not the conversation, and the conversation's row was tapped. */
   list: number | null;
-  /** The composer's field in the document. */
+  /** The composer's field on screen and reachable: its centre in the viewport and not under another layer. */
   composer: number | null;
   /** The field took the focus: by itself on desktop, from the tap on a phone. */
   focus: number | null;
@@ -92,17 +92,24 @@ const PROBE = `(() => {
   };
   const field = () => document.querySelector('[data-testid="composer-input"]');
   document.addEventListener('input', (event) => { if (event.target === field()) marks.typed ??= performance.now(); }, true);
-  document.addEventListener('focusin', (event) => { if (event.target === field()) marks.focus ??= performance.now(); }, true);
+  document.addEventListener('focusin', (event) => { if (event.target === field()) { look(); marks.focus ??= performance.now(); } }, true);
   // A message of the long conversation the user can see: on a phone, not the one kept hidden under the list.
   const shown = () => [...document.querySelectorAll('[data-testid="timeline"] [data-mid^="msg_fixture"]')].some(node => {
     if (!node.checkVisibility({ visibilityProperty: true })) return false;
     const box = node.getBoundingClientRect();
     return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
   });
+  // On a phone the conversation's field is built under the list, and slides in from the side once a row is tapped.
+  const reachable = (node) => {
+    if (!node?.checkVisibility({ visibilityProperty: true })) return false;
+    const box = node.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    return x > 0 && x < innerWidth && y > 0 && y < innerHeight && node.contains(document.elementFromPoint(x, y));
+  };
   const look = () => {
     const now = performance.now();
     if (marks.transcript === null && shown()) marks.transcript = now;
-    if (marks.composer === null && field()) marks.composer = now;
+    if (marks.composer === null && reachable(field())) marks.composer = now;
     if (marks.focus === null && field() && document.activeElement === field()) marks.focus = now;
     const send = document.querySelector('[data-testid="composer-send"]');
     if (marks.typed !== null && marks.send === null && send && !send.disabled && field()?.value) marks.send = now;
@@ -233,7 +240,7 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       await page.send('Page.navigate', { url: target });
       const deadline = Date.now() + 60_000;
       await typeWhenReady(page, device, longId, deadline);
-      await page.waitFor('window.__restore.send !== null && window.__restore.ready !== null', Math.max(1, deadline - Date.now()));
+      await page.waitFor('window.__restore.transcript !== null && window.__restore.send !== null && window.__restore.ready !== null', Math.max(1, deadline - Date.now()));
       // Long enough for a late page or reconnect to replace the field.
       await sleep(1_000);
       const marks = await page.evaluate<Marks>('window.__restore');
