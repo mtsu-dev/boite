@@ -26,6 +26,8 @@
   import AgentConnectors from './AgentConnectors.svelte';
   import AgentWhenItWrites from './AgentWhenItWrites.svelte';
   import AgentRights from './AgentRights.svelte';
+  import AgentProjectPicker from './AgentProjectPicker.svelte';
+  import type { PickerProject } from '../../lib/agent-project-picker';
 
   /**
    * Creates an agent with its Create button, or edits one in its settings (`embedded`), where
@@ -121,7 +123,7 @@
         : target?.connection !== 'ready' ? labels.machineOffline
         : target.settings?.groupBots !== true ? fill(labels.projectsBotsOff, { setting: strings.machines.groupBots, page: strings.settings.tabs.machines }) : null;
       const prefix = `${coreId}/`;
-      const projects = (member ? target?.projects ?? [] : []).filter(p => p.kind !== 'drafts').map(p => ({ id: prefix + p.id, name: p.name }));
+      const projects: PickerProject[] = (member ? target?.projects ?? [] : []).filter(p => p.kind !== 'drafts').map(p => ({ id: prefix + p.id, name: p.name, path: p.path }));
       // A cached list can be missing after a reconnect: keep existing grants visible and removable.
       for (const id of projectIds) if (id.startsWith(prefix) && !projects.some(p => p.id === id)) projects.push({ id, name: id.slice(prefix.length) });
       return { id: coreId, name: machine ? machineName(machine) : member?.name ?? coreId, reason, projects };
@@ -180,7 +182,6 @@
     });
   });
 
-  function toggle(values: string[], id: string): string[] { return values.includes(id) ? values.filter(v => v !== id) : [...values, id]; }
 
   type Send = (params: () => RpcParams<'agents.profile.save'>) => Promise<AgentProfile | null>;
   /** The record as the core last returned it to this form. */
@@ -334,23 +335,7 @@
     <label class="agent-field"><span>{creating ? labels.whatItDoes : labels.instructions}{#if creating}<span class="hint">{labels.whatItDoesHint}</span>{/if}</span><textarea bind:value={instructions} rows="4" maxlength="32000" placeholder={labels.instructionsPlaceholder} readonly={!!builtin} class:agent-locked-field={!!builtin} data-testid="agent-instructions"></textarea></label>
     {#if builtin}<p class="hint agent-locked" data-testid="agent-locked"><Lock size={12} strokeWidth={2} aria-hidden="true" />{labels.builtin.locked}</p>{/if}
     <!-- The projects it looks after: it follows their threads, starts new ones and answers for them. -->
-    <fieldset class="agent-field" data-testid="agent-projects">
-      <legend>{labels.projects}</legend>
-      {#each projectMachines as machine (machine.id)}
-        <fieldset class="agent-project-machine" data-testid="agent-project-machine-{machine.id}">
-          {#if projectMachines.length > 1}<legend>{machine.name}</legend>{/if}
-          {#if machine.reason}<p class="hint">{machine.reason}</p>{/if}
-          {#if machine.projects.length}
-            <div class="agent-checks">
-              {#each machine.projects as project (project.id)}
-                <label class="agent-chip-check"><input type="checkbox" checked={projectIds.includes(project.id)} disabled={!!machine.reason && !projectIds.includes(project.id)} onchange={() => { projectIds = toggle(projectIds, project.id); }} data-testid="agent-project-{project.id}" /><span class="ui-label">{project.name}</span></label>
-              {/each}
-            </div>
-          {:else if !machine.reason}<p class="hint">{labels.noProjects}</p>{/if}
-        </fieldset>
-      {/each}
-      {#if projectMachines.some(m => m.projects.length)}<p class="hint agent-projects-hint">{labels.projectsHint}</p>{/if}
-    </fieldset>
+    <AgentProjectPicker machines={projectMachines} bind:projectIds onchange={() => edited()} />
     {#if !builtin}<AgentRights {view} agent={creating ? null : stored() ?? profile ?? null} bind:draft={rights} />{/if}
     {#if embedded}
       <div class="agent-field"><span>{labels.status}</span>

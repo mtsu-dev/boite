@@ -28,7 +28,8 @@ export interface AgentAtWork {
  * session (`agentSessionId`), a delegated child its parent; the session names
  * the agent. An entrusted thread is named in the snapshot's `entrusted`. Only
  * with the Agents experiment on, the agents snapshot loads, at most once per
- * `SETTLE_MS`, without any desk. While the Agents page is on screen its view
+ * `SETTLE_MS`, without any desk unless the sidebar's Mochis category lists them
+ * (`readDesks`). While the Agents page is on screen its view
  * fetches the snapshot and hands it here (`adopt`), so one change costs one
  * fetch, not two.
  */
@@ -44,8 +45,32 @@ export class AgentDirectory {
   private loading = false;
   private again = false;
   private users = 0;
+  /** Views on screen that list every mochi's desk (`readDesks`): the sidebar's Mochis category, open. */
+  private deskReaders = 0;
 
   constructor(private readonly store: Store) {}
+
+  /**
+   * Whether the snapshot carries every desk: while the sidebar's Mochis
+   * category lists each mochi's threads under its card. Otherwise none, since
+   * the desks are most of a full snapshot's bytes; the Agents page then asks
+   * for every desk too, so the snapshot it hands here keeps them all.
+   */
+  get allDesks(): boolean {
+    return this.deskReaders > 0;
+  }
+
+  /** Reads every desk until the release; the first reader reads the snapshot again at once. */
+  readDesks(): () => void {
+    this.deskReaders++;
+    if (this.deskReaders === 1) this.reload();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.deskReaders--;
+    };
+  }
 
   /**
    * Whether the directory is worth loading: with the Agents experiment on, a
@@ -116,7 +141,7 @@ export class AgentDirectory {
     if (!client) return;
     this.loading = true;
     try {
-      const snapshot = await client.call('agents.snapshot', { desk: null });
+      const snapshot = await client.call('agents.snapshot', this.allDesks ? {} : { desk: null });
       if (client === this.client) { this.snapshot = snapshot; this.snapshotClient = client; noteUpkeep(this.store, snapshot); }
     } catch {
       // An older core without agents, or a dropped connection: the rows keep their provider logo.

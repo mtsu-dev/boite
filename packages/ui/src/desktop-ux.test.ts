@@ -17,6 +17,7 @@ import { AgentsView, openAgent } from './lib/agents.svelte';
 import { saveAgent } from './lib/agent-menu';
 import { teamsOf } from './lib/teams.svelte';
 import { botEngine } from './lib/agents-view.svelte';
+import { projectThreadView } from './lib/project-threads.svelte';
 import { agentDirectory } from './lib/agent-directory.svelte';
 
 /**
@@ -264,7 +265,7 @@ test("a docked side panel leaves the list column alone: the thread list beside a
   }
 });
 
-test('the sidebar puts teams first among the mochis, says what a busy one does, and one moved with the keyboard keeps its new place on this device', async () => {
+test('the Mochis category lists what needs you first, then what works, then the rest, teams first among equals; its chip stays folded; a card moved with the keyboard keeps its place on this device', async () => {
   writeExperiments(['teams']);
   localStorage.removeItem('boite.rail.order');
   await mountOnFake('/?fake=1&agents=1');
@@ -274,45 +275,148 @@ test('the sidebar puts teams first among the mochis, says what a busy one does, 
     const [first] = view.snapshot!.profiles;
     await store.client!.call('teams.create', { name: 'Release crew', members: [first!.id] });
     const keyOf = (entry: HTMLElement) => entry.dataset['railId']!.split(':').slice(1).join(':');
-    const group = (list: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid=sidebar-mochis] .${list} > .mochi-entry`)].map(keyOf);
-    const rows = () => group('rows');
-    const faces = () => group('faces');
-    await waitFor(() => faces().some(key => key.startsWith('team:')) && rows().filter(key => key.startsWith('bot:')).length >= 2);
-    // Untouched, the team leads: at rest, it is the first face.
-    expect(faces()[0]).toMatch(/^team:/);
+    const cards = () => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochis-category] [data-testid=sidebar-mochi-card]')];
+    const keys = () => cards().map(keyOf);
+    const stateOf = (card: HTMLElement) => card.querySelector<HTMLElement>('[data-testid=sidebar-mochi]')!.dataset['state']!;
+    await waitFor(() => keys().some(key => key.startsWith('team:')) && cards().some(card => stateOf(card) === 'waiting') && cards().some(card => stateOf(card) === 'working'));
+    // The category sits over the project cards, under For you.
+    const category = query('[data-testid=sidebar-mochis-category]');
+    expect(category.compareDocumentPosition(query('[data-testid=project]')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Needs you (a question, a failure), then at work, then at rest; the header counts every card.
+    const rank = (state: string) => state === 'waiting' || state === 'failed' ? 0 : state === 'working' || state === 'queued' ? 1 : 2;
+    const ranks = cards().map(card => rank(stateOf(card)));
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    expect(ranks).toContain(0);
+    expect(query('[data-testid=sidebar-mochis-toggle] .fold-count').textContent).toBe(String(cards().length));
+    // Untouched, the team leads the cards at rest.
+    expect(keys().find((_key, index) => ranks[index] === 2)).toMatch(/^team:/);
     // A busy mochi says what it does under its name: the step of its turn, or that it waits on you, in the waiting colour.
-    const live = (name: string) => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochis] .row')]
-      .find(row => row.querySelector('.name')?.textContent === name)?.querySelector('[data-testid=sidebar-mochi-live]');
-    expect(live('Nova')?.textContent).toContain('Run the UI tests');
-    expect(live('Nova')?.getAttribute('data-tone')).toBe('working');
-    expect(live('Iris')?.getAttribute('data-tone')).toBe('waiting');
-    const bots = rows().filter(key => key.startsWith('bot:'));
-    // ArrowUp on the second row moves it above the first; the device keeps the order.
-    const second = query<HTMLButtonElement>(`[data-testid=sidebar-mochi][data-agent-id="${bots[1]!.slice(4)}"]`);
+    const card = (name: string) => cards().find(item => item.querySelector('.name')?.textContent === name)!;
+    expect(card('Nova').querySelector('[data-testid=sidebar-mochi-live]')?.textContent).toContain('Run the UI tests');
+    expect(card('Nova').querySelector('[data-testid=sidebar-mochi-live]')?.getAttribute('data-tone')).toBe('working');
+    expect(card('Nova').querySelector('[data-testid=sidebar-mochi-chip]')?.textContent?.trim()).toBe(strings.sidebar.state.working);
+    expect(card('Iris').querySelector('[data-testid=sidebar-mochi-live]')?.getAttribute('data-tone')).toBe('waiting');
+    expect(card('Iris').querySelector('[data-testid=sidebar-mochi-chip]')?.textContent?.trim()).toBe(strings.sidebar.mochis.yourTurn);
+    // Folded, the category keeps its count and what needs you; the layout remembers it.
+    const asks = cards().filter(item => rank(stateOf(item)) === 0).length;
+    const toggle = query<HTMLButtonElement>('[data-testid=sidebar-mochis-toggle]');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    toggle.click();
+    flushSync();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.inert).toBe(true);
+    expect(projectThreadView.foldOpen('mochis')).toBe(false);
+    const chip = query('[data-testid=sidebar-mochis-toggle] [data-testid=sidebar-mochis-asks]');
+    expect(chip.dataset['count']).toBe(String(asks));
+    expect(chip.getAttribute('aria-label')).toBe(fill(strings.sidebar.mochis.yourTurnMany, { count: String(asks) }));
+    toggle.click();
+    flushSync();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    // ArrowUp on the second card that needs you moves it above the first; the device keeps the order.
+    const needing = () => keys().filter((_key, index) => ranks[index] === 0);
+    const [top, next] = needing();
+    const second = query<HTMLButtonElement>(`[data-testid=sidebar-mochi][data-agent-id="${next!.slice(4)}"]`);
     second.focus();
     second.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
-    await waitFor(() => rows().indexOf(bots[1]!) < rows().indexOf(bots[0]!));
+    await waitFor(() => keys().indexOf(next!) < keys().indexOf(top!));
     const saved = (JSON.parse(localStorage.getItem('boite.rail.order') ?? '[]') as string[]).map(key => key.split(':').slice(1).join(':'));
-    expect(saved.filter(key => rows().includes(key))).toEqual(rows());
-    expect(saved.filter(key => faces().includes(key))).toEqual(faces());
+    expect(saved.filter(key => key === top || key === next)).toEqual([next, top]);
   } finally {
     localStorage.removeItem('boite.rail.order');
+    projectThreadView.resetFolds();
     store.showChat();
   }
 });
 
-test("a mochi at rest with replies not read carries a mark on its face and says so in its name; opened, the mark goes", async () => {
+test("a card folds the threads its mochi still handles until it opens, its line keeping their most urgent state; opened, each lists with its project, one card at a time, and they stay in their project's card", async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
   try {
-    await waitFor(() => !!document.querySelector('[data-testid=sidebar-mochis] .face-button [data-testid=sidebar-mochi-unread]'));
-    const face = query('[data-testid=sidebar-mochis] .face-button [data-testid=sidebar-mochi-unread]').closest<HTMLButtonElement>('[data-testid=sidebar-mochi]')!;
-    expect(face.getAttribute('aria-label')).toContain(strings.app.rail.unreadOne);
-    expect(face.getAttribute('title')).toContain(strings.app.rail.unreadOne);
-    face.click();
-    await waitFor(() => face.getAttribute('aria-current') === 'page');
-    expect(face.querySelector('[data-testid=sidebar-mochi-unread]')).toBeNull();
-    expect(face.getAttribute('aria-label')).not.toContain(strings.app.rail.unreadOne);
+    const head = (name: string) => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochis-category] [data-testid=sidebar-mochi]')]
+      .find(item => item.querySelector('.name')?.textContent === name);
+    const card = (name: string) => head(name)!.closest<HTMLElement>('[data-testid=sidebar-mochi-card]')!;
+    const desk = (name: string) => [...card(name).querySelectorAll<HTMLElement>('[data-testid=sidebar-mochi-desk] [data-testid=thread-row]')];
+    const fold = (name: string) => document.getElementById(head(name)!.getAttribute('aria-controls') ?? '');
+    await waitFor(() => !!head('Nova') && !!head('Iris') && desk('Nova').length > 0);
+    const snapshot = await store.client!.call('agents.snapshot', {});
+    const handled = snapshot.watches.filter(watch => watch.agentId === head('Nova')!.dataset['agentId'] && watch.origin !== 'touched').map(watch => watch.threadId);
+    expect(desk('Nova').every(item => handled.includes(item.dataset['threadId']!))).toBe(true);
+    // A thread no mochi handles on screen, so none of their cards has a reason to open.
+    const elsewhere = store.threads.find(entry => !entry.agentSessionId && !snapshot.watches.some(watch => watch.threadId === entry.id))!;
+    await store.open(elsewhere.id);
+    await waitFor(() => store.openThread?.id === elsewhere.id);
+
+    // Folded at first: the card is its head, the threads out of reach, and the one that waits on the user shows on the
+    // line as on a folded project's (ProjectRollup). A card without threads folds nothing.
+    expect(head('Nova')!.getAttribute('aria-expanded')).toBe('false');
+    expect(fold('Nova')!.inert).toBe(true);
+    expect(card('Nova').querySelector('[data-testid=project-rollup]')?.getAttribute('data-state')).toBe('waiting');
+    expect(head('Iris')!.hasAttribute('aria-expanded')).toBe(false);
+
+    // A click opens its conversation and its threads, which stay open while it is on screen.
+    head('Nova')!.click();
+    await waitFor(() => head('Nova')!.getAttribute('aria-current') === 'page' && head('Nova')!.getAttribute('aria-expanded') === 'true');
+    expect(fold('Nova')!.inert).toBe(false);
+    expect(card('Nova').querySelector('[data-testid=project-rollup]')).toBeNull();
+    const row = desk('Nova')[0]!;
+    const thread = store.threads.find(entry => entry.id === row.dataset['threadId'])!;
+    const project = store.projects.find(entry => entry.id === thread.projectId)!;
+    expect(row.closest('.thread')?.querySelector('[data-testid=thread-project]')?.textContent).toBe(project.name);
+
+    // Another mochi opened folds it again: one card open at a time.
+    head('Iris')!.click();
+    await waitFor(() => head('Iris')!.getAttribute('aria-current') === 'page' && head('Nova')!.getAttribute('aria-expanded') === 'false');
+
+    // One of its threads opened, from its project's card, unfolds it: the same thread lists there too.
+    store.showChat();
+    const projectCard = query(`[data-testid=project][data-project-id="${project.id}"]`);
+    const more = projectCard.querySelector<HTMLButtonElement>('[data-testid=project-more][aria-expanded=false]');
+    if (more) { more.click(); flushSync(); }
+    const inProject = document.querySelector<HTMLElement>(`[data-testid=project] [data-testid=thread-row][data-thread-id="${thread.id}"]`);
+    expect(inProject).not.toBeNull();
+    inProject!.click();
+    await waitFor(() => store.openThread?.id === thread.id && head('Nova')!.getAttribute('aria-expanded') === 'true');
+  } finally {
+    store.showChat();
+  }
+});
+
+test('past four mochis at rest the others fold under "N more at rest", which shows them in place', async () => {
+  writeExperiments(['resident-agents']);
+  await mountOnFake('/?fake=1&agents=1');
+  try {
+    const selection = { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: 'low', permissionMode: 'bypassPermissions' as const };
+    for (const name of ['Ash', 'Birch', 'Cedar', 'Elm', 'Fir']) {
+      await store.client!.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+    }
+    const names = () => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochis-category] [data-testid=sidebar-mochi-card] .name')].map(name => name.textContent);
+    await waitFor(() => document.querySelector('[data-testid=sidebar-mochis-resting]') !== null);
+    const more = query<HTMLButtonElement>('[data-testid=sidebar-mochis-resting]');
+    const hidden = ['Ash', 'Birch', 'Cedar', 'Elm', 'Fir'].filter(name => !names().includes(name));
+    expect(hidden.length).toBeGreaterThan(0);
+    expect(more.textContent?.trim()).toBe(fill(strings.sidebar.mochis.moreResting, { count: String(hidden.length) }));
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    more.click();
+    flushSync();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(hidden.every(name => names().includes(name))).toBe(true);
+    expect(more.textContent?.trim()).toBe(strings.sidebar.lessThreads);
+  } finally {
+    store.showChat();
+  }
+});
+
+test("a mochi at rest with replies not read carries their count on its card and says so in its name; opened, the count goes", async () => {
+  writeExperiments(['resident-agents']);
+  await mountOnFake('/?fake=1&agents=1');
+  try {
+    await waitFor(() => !!document.querySelector('[data-testid=sidebar-mochis] [data-testid=sidebar-mochi] [data-testid=sidebar-mochi-unread]'));
+    const head = query('[data-testid=sidebar-mochis] [data-testid=sidebar-mochi] [data-testid=sidebar-mochi-unread]').closest<HTMLButtonElement>('[data-testid=sidebar-mochi]')!;
+    expect(head.getAttribute('aria-label')).toContain(strings.app.rail.unreadOne);
+    head.click();
+    await waitFor(() => head.getAttribute('aria-current') === 'page');
+    expect(head.querySelector('[data-testid=sidebar-mochi-unread]')).toBeNull();
+    expect(head.getAttribute('aria-label')).not.toContain(strings.app.rail.unreadOne);
   } finally {
     store.showChat();
   }
