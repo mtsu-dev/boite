@@ -17,6 +17,7 @@ import { AgentsView, openAgent } from './lib/agents.svelte';
 import { saveAgent } from './lib/agent-menu';
 import { teamsOf } from './lib/teams.svelte';
 import { botEngine } from './lib/agents-view.svelte';
+import { agentDirectory } from './lib/agent-directory.svelte';
 
 /**
  * The desktop behaviours the UX audit found broken, on the whole app over the
@@ -57,10 +58,10 @@ test('a desktop draws one list: For you and the mochis at its head, the threads 
     expect(foot.querySelector('[data-testid=nav-limits]')).not.toBeNull();
     expect(foot.querySelector('[data-testid=nav-settings]')).not.toBeNull();
     expect(document.querySelectorAll('[data-testid=nav-settings]')).toHaveLength(1);
-    // The mochis are the list's head, For you first: the foot has no Mochis button.
+    // The mochis are the list's head, what they ask is in Activity: the foot has no Mochis button, the head no For you.
     expect(document.querySelector('[data-testid=nav-agents]')).toBeNull();
     const head = query('[data-testid=sidebar] [data-testid=sidebar-mochis]');
-    expect(head.firstElementChild?.getAttribute('data-testid')).toBe('for-you');
+    expect(head.querySelector('[data-testid=for-you]')).toBeNull();
     expect(head.compareDocumentPosition(query('[data-testid=thread-row]')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     // A mochi opens its conversation in the main column: the list stays, the mochi marked as the open one.
@@ -97,27 +98,25 @@ test('a desktop draws one list: For you and the mochis at its head, the threads 
     store.showChat();
   }
 });
-test('For you counts what waits on you across the mochis, lists who asks and what, and a pick opens that mochi', async () => {
+test('Activity lists what a mochi asks beside the threads, and its Answer opens that mochi', async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
   try {
-    await waitFor(() => document.querySelector('[data-testid=for-you-count]') !== null);
-    const button = query<HTMLButtonElement>('[data-testid=for-you]');
-    const total = Number(query('[data-testid=for-you-count]').textContent);
-    expect(total).toBeGreaterThan(0);
-    expect(button.getAttribute('aria-label')).toBe(fill(strings.sidebar.mochis.forYouWaiting, { count: String(total) }));
-    expect(button.getAttribute('aria-expanded')).toBe('false');
-    // One row per request, named by the mochi that asks.
-    button.click();
-    await waitFor(() => document.querySelectorAll('[data-testid=context-menu] [data-testid=for-you-item]').length === total);
-    expect(button.getAttribute('aria-expanded')).toBe('true');
-    const iris = [...document.querySelectorAll<HTMLElement>('[data-testid=context-menu] [data-testid=for-you-item]')].find(row => row.textContent?.includes('Iris'));
-    expect(iris).toBeDefined();
-    const entry = [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochi]')].find(item => item.getAttribute('aria-label')?.startsWith('Iris'))!;
-    expect(entry.dataset['state']).toBe('waiting');
-    iris!.click();
-    await waitFor(() => store.page === 'agents' && entry.getAttribute('aria-current') === 'page');
-    expect(document.querySelector('[data-testid=context-menu]')).toBeNull();
+    const iris = () => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochi]')].find(item => item.getAttribute('aria-label')?.startsWith('Iris'));
+    await waitFor(() => iris()?.dataset['state'] === 'waiting');
+    const thread = store.threads.find(t => t.agentSessionId && store.pendingQuestions.some(q => q.threadId === t.id) && agentDirectory(store).agentOfThread(t.id)?.name === 'Iris');
+    expect(thread).toBeDefined();
+    query<HTMLButtonElement>('[data-testid=nav-activity]').click();
+    // The verb on the card whose row is the mochi's conversation.
+    const answer = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid=activity-list] [data-testid=thread-verb]')].find(button => {
+      let card = button.parentElement;
+      while (card && !card.querySelector('[data-testid=thread-row]')) card = card.parentElement;
+      return card?.querySelector<HTMLElement>('[data-testid=thread-row]')?.dataset['threadId'] === thread!.id;
+    });
+    await waitFor(() => answer() !== undefined);
+    expect(answer()!.dataset['verb']).toBe('answer');
+    answer()!.click();
+    await waitFor(() => store.page === 'agents' && iris()?.getAttribute('aria-current') === 'page');
   } finally {
     store.showChat();
   }
