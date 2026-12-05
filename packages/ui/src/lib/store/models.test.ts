@@ -57,6 +57,8 @@ afterEach(() => {
 test('a burst of probes writes the model cache once, and leaving the page writes what waits', () => {
   const setItem = vi.spyOn(Storage.prototype, 'setItem');
   const cache = models();
+  // The connection read the cache back (an empty one): writes may go out.
+  cache.restoreModels();
   for (let probe = 0; probe < 10; probe++) {
     cache.probedModels = { ...cache.probedModels, [`claude::acc-${probe}`]: [{ id: `m-${probe}`, name: `Model ${probe}` }] };
     cache.saveModels();
@@ -75,6 +77,7 @@ test('a burst of probes writes the model cache once, and leaving the page writes
 
 test('a restore compares the lists without serializing them, and keeps a cache of other accounts out', () => {
   const writer = models();
+  writer.restoreModels();
   writer.probedModels = { 'claude::acc-1': [{ id: 'opus', name: 'Opus' }] };
   writer.saveModels();
   writer.flushModels();
@@ -217,6 +220,7 @@ describe('a restore of the plain models cache', () => {
   const stored = () => (JSON.parse(localStorage.getItem(Object.keys(localStorage).find(name => name.startsWith('boite.models.v1'))!)!) as { models: Record<string, { id: string; effort?: unknown }[]> }).models;
   const cacheOf = (lists: Record<string, ModelInfo[]>) => {
     const writer = acp();
+    writer.restoreModels();
     writer.probedModels = lists;
     writer.saveModels();
     writer.flushModels();
@@ -229,6 +233,20 @@ describe('a restore of the plain models cache', () => {
     reader.saveModels();
     reader.restoreModels();
     // No second write a second later: the disk holds both lists at once.
+    expect(Object.keys(stored()).sort()).toEqual([other, key].sort());
+  });
+
+  test('is not written over before the connection read it back: an answer, then the page leaving, keeps the other lists', () => {
+    cacheOf({ [other]: [{ id: 'p', name: 'P' }] });
+    const reader = acp();
+    // The copy is purged and the machine's account list still on its way: an answer of the machine comes first.
+    reader.takeProbed(key, [{ id: 'm', name: 'M' }]);
+    reader.saveModels();
+    window.dispatchEvent(new Event('pagehide'));
+    vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+    expect(stored()).toEqual({ [other]: [{ id: 'p', name: 'P' }] });
+    // Once read back, the write holds both.
+    reader.restoreModels();
     expect(Object.keys(stored()).sort()).toEqual([other, key].sort());
   });
 

@@ -245,6 +245,7 @@ export class Models {
     this.#lentViews.clear();
     this.#restored = {};
     this.#droppedHere.clear();
+    this.#readBack = false;
     this.probedModels = {};
     if (kept) this.showKept(kept.key, kept.list);
   }
@@ -258,7 +259,8 @@ export class Models {
     this.#kept = null;
     // The plain cache's list for that account, read back under the machine's agents, stands until the machine answers.
     const cached = this.#restored[key];
-    this.#probed = cached ? { ...this.#probed, [key]: cached } : Object.fromEntries(Object.entries(this.#probed).filter(([other]) => other !== key));
+    if (cached) this.probedModels = { ...this.#probed, [key]: cached };
+    else this.#probed = Object.fromEntries(Object.entries(this.#probed).filter(([other]) => other !== key));
   }
 
   /**
@@ -408,9 +410,10 @@ export class Models {
 
   #flush = () => this.flushModels();
 
-  /** The write `saveModels` holds, now. */
+  /** The write `saveModels` holds, now; before this connection read the cache back, it waits for that read. */
   flushModels(): void {
-    if (this.#saveTimer === null) return;
+    // Written before, it would hold this session's lists alone and lose the other accounts' the disk keeps.
+    if (this.#saveTimer === null || !this.#readBack) return;
     clearTimeout(this.#saveTimer);
     this.#saveTimer = null;
     if (this.#onPageHide !== null) {
@@ -426,7 +429,11 @@ export class Models {
     catch { /* Storage unavailable: keep the in-memory cache. */ }
   }
 
+  /** Whether this connection read the plain models cache back (`restoreModels`): no write goes out before. */
+  #readBack = false;
+
   restoreModels(): void {
+    this.#readBack = true;
     const s = this.ctx.store;
     const key = this.#modelCacheKey();
     let cached: { providers?: unknown; accounts?: unknown; models?: Record<string, unknown> } | null = null;
