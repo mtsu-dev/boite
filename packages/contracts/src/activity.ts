@@ -209,14 +209,15 @@ export function activityThreadState(thread: ThreadSummary, delegated: Delegated)
 /**
  * Activity's rows in its order, each one event: the one derivation behind the page, its sections, the rail's badge,
  * the phone's tab, a project's "Needs you" count and `boite state inbox`, so none of them can disagree. It keeps only
- * the threads `feedThread` keeps, whatever `all` holds. A mochi's own conversation (`agentSessionId`) stays out. A failure or a stop is
+ * the threads `feedThread` keeps, whatever `all` holds. A mochi's own conversation (`agentSessionId`) comes in only while it
+ * asks the user (a question, a permission, a change to approve): its picture says the rest of how it stands. A failure or a stop is
  * news until it is read, as a finish is. A sub-agent hangs under its parent's row only when it asks for the same
  * thing (a permission beside a permission, a question beside a question); any other event of it is a row of its
  * own, so a permission never shares a row with a stopped helper.
  */
 export function activityEvents<E extends ActivitySource<{ id: string; store: RowSource<Delegated> }>>(all: readonly E[]): ActivityEvent<E>[] {
-  const entries = all.filter(entry => feedThread(entry.thread) && !entry.thread.agentSessionId);
   const stateOf = (entry: E) => activityThreadState(entry.thread, rowAsks(entry.machine.store, entry.thread.id));
+  const entries = all.filter(entry => feedThread(entry.thread) && (!entry.thread.agentSessionId || stateOf(entry) === 'waiting'));
   const key = (entry: E, id = entry.thread.id) => `${entry.machine.id}\n${id}`;
   const byKey = new Map(entries.map(entry => [key(entry), entry]));
   const parentOf = (entry: E) => entry.thread.parentThreadId ? byKey.get(key(entry, entry.thread.parentThreadId)) : undefined;

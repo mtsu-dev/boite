@@ -25,11 +25,10 @@
   import AgentAvatar from './agents/AgentAvatar.svelte';
   import BuiltinBadge from './agents/BuiltinBadge.svelte';
   import Elapsed from './Elapsed.svelte';
-  import ForYou from './ForYou.svelte';
 
   /**
-   * The head of the desktop's sidebar, above the threads: "For you" (ForYou.svelte),
-   * then the mochis and teams of every machine. One with something in hand (a turn,
+   * The head of the desktop's sidebar, above the threads: the mochis and teams
+   * of every machine (what they ask the user is listed in Activity too). One with something in hand (a turn,
    * a queued one, a question for you, a failure) has a row: its robot in its state
    * ring, its name and a live line, the step and how long it has run or what it
    * asks, in the waiting colour. The others fold into small faces, then "N at rest";
@@ -273,7 +272,6 @@
 {/snippet}
 
 <div class="sidebar-mochis" data-testid="sidebar-mochis">
-  <ForYou {store} />
   {#if botsOn}
     <section class="mochis" class:reordering={reorder.dragging !== null} aria-label={labels.heading} use:reorder.track>
       <div class="head">

@@ -11,7 +11,7 @@
   import Menu from './Menu.svelte';
   import CommandWords from './CommandWords.svelte';
   import MachinePlace from './MachinePlace.svelte';
-  import type { RowPlace } from '../lib/row-place';
+  import { placeName, type RowPlace } from '../lib/row-place';
   import ThreadHeadline from './ThreadHeadline.svelte';
   import ThreadBot from './ThreadBot.svelte';
   import ThreadRowDetails from './ThreadRowDetails.svelte';
@@ -66,6 +66,7 @@
   const archive = $derived(items.find(item => item.id === 'archive'));
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
+  const place = $derived(placeName(where, bot));
   /** A dot when the user must act or a turn failed, the arc for work, each with its word; "Done" for news; the time alone otherwise (ThreadState draws it then). */
   const form = $derived(stateForm(kind));
   const away = $derived(owner.connection !== 'ready');
@@ -107,7 +108,7 @@
   <span class="meta" data-testid="mobile-row-meta">
     <span class="where" data-testid="mobile-row-where" title={where?.text}>
       {#if bot}<ThreadBot {bot} attention={kind === 'waiting'} />{/if}
-      {#if where?.project}<span class="ui-label" use:wordFit={where.project}></span>{/if}
+      {#if place}<span class="ui-label" use:wordFit={place}></span>{/if}
       {#if where?.host}<MachinePlace host={where.host} />{/if}
       <ThreadRowDetails offline={chip} {pullRequest} {branch} />
     </span>

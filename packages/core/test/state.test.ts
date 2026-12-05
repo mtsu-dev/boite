@@ -38,7 +38,7 @@ function thread(id: string, fields: Partial<ThreadSummary>): ThreadSummary {
   return { id, title: id, projectId: null, status: 'idle', unread: false, archived: false, updatedAt: 1, backgroundWork: { kinds: [] }, ...fields } as ThreadSummary;
 }
 
-test('S2: the inbox lists what Activity lists: no read failure, no mochi conversation, no thread still watching a pull request', async () => {
+test('S2: the inbox lists what Activity lists: no read failure, a mochi conversation only while it asks, no thread still watching a pull request', async () => {
   harness = await startTestCore();
   const watching: PullRequestWatch = { url: 'https://example.com/pr/1', repository: 'o/r', number: 1, since: 1, seen: null, paused: null };
   const threads = [
@@ -46,6 +46,7 @@ test('S2: the inbox lists what Activity lists: no read failure, no mochi convers
     thread('thr_failed_read', { status: 'error', unread: false }),
     thread('thr_stopped_read', { backgroundWait: { state: 'interrupted', for: 'a shell', reason: 'core-restarted', at: 1 } }),
     thread('thr_mochi', { status: 'waiting', agentSessionId: 'ses_1' } as Partial<ThreadSummary>),
+    thread('thr_mochi_done', { unread: true, agentSessionId: 'ses_2' } as Partial<ThreadSummary>),
     thread('thr_watching', { unread: true, pullRequestWatches: [watching] }),
     thread('thr_done', { unread: true, updatedAt: 4 }),
     // Passed unfiltered: activityEvents itself keeps only what feedThread keeps.
@@ -59,11 +60,12 @@ test('S2: the inbox lists what Activity lists: no read failure, no mochi convers
   const inbox = reading(await readState(harness.core, 'inbox'), 'inbox').inbox;
   expect(inbox.map(row => [row.threadId, row.kind, row.section])).toEqual([
     ['thr_waiting', 'question', 'needs'],
+    ['thr_mochi', 'question', 'needs'],
     ['thr_failed_unread', 'failed', 'needs'],
     ['thr_done', 'done', 'updates'],
   ]);
   const summary = reading(await readState(harness.core, 'summary'), 'summary').summary;
-  expect(summary.inbox).toEqual({ needs: 2, updates: 1 });
+  expect(summary.inbox).toEqual({ needs: 3, updates: 1 });
 });
 
 test('S3: Muse goes through Douane when the gateway verified its native pool, and only then', async () => {

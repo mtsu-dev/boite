@@ -66,13 +66,11 @@ drawn in (`moveInGroup`). The order stays on the device under
 the mochi engine; a right click or a long press opens the row menu below, a
 team's its chat's (`teamMenuItems`, loaded with the Teams chunk).
 
-For you (`ForYou.svelte`) counts what waits on the user across every machine
-(`forYou`, `lib/for-you.ts`): each machine's `pendingQuestions` and
-`pendingPermissions`, once per request id, a setting, mochi setting or team
-card counted as a change to approve. Its list is a menu, newest first, each
-item naming the mochi whose conversation asks (else the thread's title) with
-the request's excerpt; a pick opens that mochi (`workspace.showAgents`) or
-the thread.
+A mochi's own conversation is listed in Activity only while it asks the user
+(`activityEvents`, `contracts/src/activity.ts`): a question, a permission or a
+setting, mochi setting or team card. Its picture says the rest of how it
+stands. The row's verb opens it through `workspace.select`, which takes a
+mochi's thread to the Mochis page (`Threads.pageOf`).
 
 Clicking a mochi opens the Mochis page in the main column, the sidebar left as
 it was: its conversation with `AgentHeader.svelte` in the window's top bar

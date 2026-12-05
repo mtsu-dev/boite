@@ -14,7 +14,7 @@
   import MachineIcon from './MachineIcon.svelte';
   import PullRequestBadge from './PullRequestBadge.svelte';
   import ThreadRowDetails from './ThreadRowDetails.svelte';
-  import type { RowPlace } from '../lib/row-place';
+  import { placeName, type RowPlace } from '../lib/row-place';
   import ThreadHeadline, { pullRequestLabel } from './ThreadHeadline.svelte';
   import ThreadBot from './ThreadBot.svelte';
   import ThreadState from './ThreadState.svelte';
@@ -73,6 +73,7 @@
   const away = $derived(owner.connection !== 'ready');
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
+  const place = $derived(placeName(where, bot));
   /** "Offline" said once: on the place line, unless the card's head, the place's machine or the row's own state
       (work it last saw, ThreadState.svelte) already says it. */
   const chip = $derived(away && !placed && !where?.host?.away && stateForm(kind) !== 'work');
@@ -143,7 +144,7 @@
   <span class="where" data-testid="thread-where" title={where?.text}>
     {#if bot}<ThreadBot {bot} {open} attention={kind === 'waiting'} />{/if}
     {#if link}<PullRequestBadge pullRequest={link} />{/if}
-    {#if where?.project}<span class="ui-label" use:wordFit={where.project}></span>{/if}
+    {#if place}<span class="ui-label" use:wordFit={place}></span>{/if}
     {#if where?.host}<MachinePlace host={where.host} />{/if}
     <ThreadRowDetails offline={chip} />
     {#if detail && at !== undefined}<time class="since ui-label" title={exactTime(at)}>{ago(at, now)}</time>{/if}
@@ -232,7 +233,7 @@
     {#if meta}
       <div class="metadata" data-testid="thread-where" title={where?.text}>
         {#if bot}<ThreadBot {bot} {open} attention={kind === 'waiting'} />{/if}
-        {#if where?.project}<span class="project-name" data-testid="thread-project" title={project?.path}><Folder size={12} /><span class="ui-label">{where.project}</span></span>{/if}
+        {#if place}<span class="project-name" data-testid="thread-project" title={project?.path}><Folder size={12} /><span class="ui-label">{place}</span></span>{/if}
         {#if where?.host}<span class="machine" class:away={where.host.away} title={where.host.text} aria-label={where.host.text}><MachineIcon icon={machine.icon} os={owner.core?.os} size={12} /></span>{/if}
         <ThreadRowDetails offline={chip} {pullRequest} branch={where || pullRequest ? thread.branch : undefined} />
       </div>
