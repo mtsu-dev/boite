@@ -1733,6 +1733,17 @@ writes it as a finished `system` message of the thread's last turn, without
 starting a turn or the agent, masking a secret in use on the thread as a
 turn's parts are. A background compaction's copy keeps its notices to itself.
 
+A `model_refusal_fallback` of `session` scope (or none, from an older CLI)
+says the session's model refused the message and the CLI retried it on
+`fallback_model`, which then stays the session's model. The same file turns it
+into a `model_fallback` notice (`from`, `to`; the refusal category in
+`detail`); the client words it and signs that turn's answer with `to`. The
+session also records `fallback_model` as the model the live query runs, as it
+records a permission mode the CLI changed by itself, so the next turn's live
+setup calls `setModel` with the thread's own model. Without that, a warm
+session answered every later turn on the fallback model while the thread
+named its own. A `local` fallback (a subagent, `/btw`) leaves both alone.
+
 ## Suggested next message
 
 After a turn of a conversation the owner leads, the empty message box offers

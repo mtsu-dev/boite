@@ -520,6 +520,38 @@ describe('claude driver', () => {
     expect(queries[0]?.setters).toEqual(['setPermissionMode default']);
   });
 
+  test('a refusal fallback shows on its answer and the next turn asks for the thread model again', async () => {
+    const { client, threadId } = await openClaudeThread();
+    await client.call('settings.set', { warmProcessMinutes: 5 });
+    const answer = answerEach('sess-fallback');
+    const fallback = (scope: 'session' | 'local') => sdk({
+      type: 'system', subtype: 'model_refusal_fallback', trigger: 'refusal', direction: 'retry', scope,
+      original_model: 'claude-sonnet-5', fallback_model: 'claude-opus-4-8', request_id: null, api_refusal_category: 'cyber',
+      content: 'Sonnet 5 refused; Opus 4.8 is answering instead.', uuid: `fallback-${scope}`, session_id: 'sess-fallback',
+    });
+    scripted(() => undefined, (fake, prompt, index) => {
+      // The CLI swaps the whole session to the fallback model; a subagent's own fallback leaves it alone.
+      if (index === 0) fake.emit(fallback('session'));
+      if (index === 1) fake.emit(fallback('local'));
+      answer(fake, prompt, index);
+    });
+
+    expect(await runTurn(client, threadId, 'first')).toBe('done');
+    expect(await runTurn(client, threadId, 'second')).toBe('done');
+    expect(await runTurn(client, threadId, 'third')).toBe('done');
+
+    expect(queries).toHaveLength(1);
+    // Once, before the second prompt: the thread still names its own model and the CLI runs it again.
+    expect(queries[0]?.setters).toEqual(['setModel claude-sonnet-5']);
+    const thread = await client.call('threads.get', { threadId });
+    const notices = thread.messages.map(message => message.parts.filter(part => part.type === 'notice'));
+    expect(notices.flat()).toEqual([{
+      type: 'notice', notice: { kind: 'model_fallback', from: 'claude-sonnet-5', to: 'claude-opus-4-8' },
+      detail: 'model_refusal_fallback: claude-sonnet-5 to claude-opus-4-8; category cyber',
+    }]);
+    expect(notices.findIndex(parts => parts.length > 0)).toBe(1);
+  });
+
   test('warm queries apply Auto and YOLO in place and keep configured hooks', async () => {
     const { client, threadId } = await openClaudeThread();
     await client.call('settings.set', { warmProcessMinutes: 5 });

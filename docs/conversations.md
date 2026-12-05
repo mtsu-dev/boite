@@ -51,6 +51,11 @@ files did not reach it, or its instruction files are too long. The warning
 shows as a warning line in the reply, with the agent's own report behind its
 "i". The turn goes on.
 
+When Claude's model refuses a message under its safety filter, Claude Code has
+another model answer it. The reply then says which model refused and which
+one answered, and the name under the reply is the model that answered. The
+conversation keeps the model you picked: your next message goes to it again.
+
 After the agent answers, the empty message box can show the next message the
 agent expects, in grey with a Tab key beside it. Press Tab to write it in as
 a draft you can edit, then send it as usual; Tab never sends. Press Esc to

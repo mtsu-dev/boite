@@ -182,6 +182,24 @@ test('one model label covers a turn split across text and separate attachments, 
   expect(document.querySelector('[data-mid=m-file-2]')?.querySelector('[data-testid=turn-summary]')).not.toBeNull();
 });
 
+test('an answer another model gave after a refusal is signed by that model and says so', async ({ createStore }) => {
+  const { store: owner, client } = createStore({ delayMs: 0 });
+  owner.attach(client);
+  await owner.connect();
+  await owner.open('t-trace');
+  const thread = owner.openThread!;
+  const turn = thread.turns[0]!;
+  turn.execution = { ...thread, providerId: 'claude', accountId: 'a-claude-main', model: 'claude-fable-5-2', sessionGeneration: 0, selectionVersion: 0 };
+  thread.messages = [{ id: 'm-fallback', threadId: thread.id, turnId: turn.id, role: 'assistant', state: 'complete', createdAt: 1, parts: [
+    { type: 'notice', notice: { kind: 'model_fallback', from: 'claude-fable-5-2', to: 'claude-opus-4-8' }, detail: 'model_refusal_fallback: claude-fable-5-2 to claude-opus-4-8; category cyber' },
+    { type: 'text', text: 'The audit is done.' },
+  ] }];
+  running = mount(MessageList, { target: document.body, props: { store: owner, threadId: thread.id, messages: thread.messages } });
+  flushSync();
+  expect(document.querySelector('[data-testid=notice-part]')?.textContent).toContain('Fable 5.2 refused this message under its safety filter, so Opus 4.8 answered it');
+  expect([...document.querySelectorAll('[data-testid=message-model]')].map(node => node.textContent?.trim())).toEqual(['Opus 4.8']);
+});
+
 /**
  * Nothing in this component touches the store unless a permission part is
  * rendered or the list is paged: `messagesBefore` null is a thread whose first
