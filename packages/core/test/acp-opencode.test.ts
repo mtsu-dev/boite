@@ -177,7 +177,7 @@ test('OpenCode empties the context meter at a compaction between runs and takes 
   await waitFor(() => context()?.pending === true);
   appendFileSync(traceFile, 'later-measure\n');
   await waitFor(() => trace().includes('idle-measured'));
-  await waitFor(() => context()?.pending !== true);
+  await waitFor(() => readings.at(-1) === 4200);
   expect(context()).toMatchObject({ tokens: 4200 });
   // The client hears the reading after the journal has it: a call answered now is answered after that event.
   expect((await owner.call('threads.get', { threadId })).context).toMatchObject({ tokens: 4200 });

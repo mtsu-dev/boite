@@ -3,6 +3,25 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   threadMove: {
+    machine: {
+      menu: 'Déplacer vers une autre machine',
+      search: 'Rechercher une machine',
+      noMatch: 'Aucune machine trouvée',
+      loading: 'Recherche des projets correspondants',
+      empty: 'Aucune autre machine ne peut recevoir ce projet',
+      confirmTitle: 'Déplacer ce fil vers {machine} ?',
+      confirmBody: 'Boite transfère le travail Git et les échanges récents. Si un tour est en cours, le déplacement attend sa fin. Envoyer un nouveau message pendant cette attente annule le déplacement.',
+      confirm: 'Déplacer le fil',
+      proposed: 'L’agent propose de déplacer ce fil',
+      waiting: 'Passe sur {machine} à la fin de ce tour',
+      moving: 'Transfert des échanges et du travail vers {machine}',
+      confirming: 'En attente de la confirmation de {machine}',
+      failed: 'Déplacement vers {machine} impossible',
+      moved: 'Ce fil continue sur {machine}',
+      choose: 'Choisir une machine',
+      dismiss: 'Fermer',
+      open: 'Ouvrir le fil',
+    },
     moveTo: 'Déplacer vers un projet',
     archivedProject: '{project} (archivé)',
     noOtherProject: 'Aucun autre projet',

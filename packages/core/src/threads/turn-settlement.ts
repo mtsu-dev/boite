@@ -8,6 +8,7 @@ import { restingStatus } from './lifecycle.ts';
 import { brainContextEnded } from './brain-context.ts';
 import { coordinationGuideEnded } from './coordination-context.ts';
 import { quietTurn } from '../agents/runtime.ts';
+import type { SummaryOutcome } from './summary-compact.ts';
 
 interface Settlement {
   queued: Turn;
@@ -21,6 +22,8 @@ interface Settlement {
   backgroundLossSent?: ReadonlySet<string>;
   /** A failed turn's result owed to its parent, staged with its terminal write (a quota resume refused before an attempt), unless a resume was planned. */
   stageResult?: () => void;
+  /** The summary a compact turn wrote in place of a native compaction (`threads/summary-compact.ts`). */
+  summary?: SummaryOutcome;
 }
 interface Completion { next: ThreadSummary | null; sameSession: boolean; threadOwned: boolean }
 
@@ -141,7 +144,7 @@ export function matchesProviderSession(current: ThreadSummary, previous: Pick<Th
 }
 
 /** The settled turn's row and its thread's: the session and the prompt cache it ended with. */
-function finishThread(core: Core, { thread, finished, result }: Settlement): Completion & { toolsClosed: number } {
+function finishThread(core: Core, { thread, finished, result, summary }: Settlement): Completion & { toolsClosed: number } {
   // A turn of the account the thread left: the session it saved there now ends with this turn.
   core.threads.accountSessions.settledElsewhere(finished, result.sessionId, thread.cwd);
   let sameSession = false;
@@ -149,11 +152,13 @@ function finishThread(core: Core, { thread, finished, result }: Settlement): Com
     // Changing the next picker does not grant this result access to the new session.
     sameSession = matchesProviderSession(current, thread);
     const sessionId = sameSession ? result.sessionId ?? current.sessionId : current.sessionId;
-    return {
+    const settled: ThreadSummary = {
       ...current, sessionId,
       sessionResumeAt: !sameSession ? current.sessionResumeAt : current.sessionResumeAt && sessionId === current.sessionId && sessionId === thread.sessionId ? current.sessionResumeAt : null,
       promptCache: sameSession ? promptCacheOf(result, thread, finished.finishedAt ?? Date.now(), current.promptCache ?? null) ?? current.promptCache ?? null : current.promptCache ?? null,
     };
+    // A summary written on the session the thread still runs replaces it, in this write.
+    return summary && sameSession && finished.status === 'done' ? core.threads.summaryCompaction.stage(finished, settled, summary) : settled;
   });
   return { next: done.thread, sameSession: done.owned && sameSession, threadOwned: done.owned, toolsClosed: done.toolsClosed };
 }

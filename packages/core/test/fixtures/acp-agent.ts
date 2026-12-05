@@ -48,6 +48,9 @@
  * - `[internal]` in a prompt: `session/prompt` fails the way the SDK maps any
  *   agent failure, -32603 "Internal error" with the reason in `data.details`.
  * - `[crash]` in a prompt: exit 3 mid-prompt.
+ * - Boite's summary prompt (`threads/summary-compact.ts`): a thought, a preamble and a tool call the
+ *   thread must not show, then a summary naming the earlier prompts it got; no summary at all when
+ *   `<ACP_FAKE_LOG>.no-summary` exists.
  * - `[pending-work]`: two explicit background tools announced `pending`, `late-child` and `unstarted-child`.
  * - `[late-start]` after `[background-work]`: once `<ACP_FAKE_LOG>.late-start` exists, the prompt having
  *   answered, `unstarted-child` reports `in_progress` with its id alone, then `late start sent` is logged.
@@ -148,6 +151,9 @@ const TINY_PNG =
 const HUGE_IMAGE = 'A'.repeat(2 * 1024 * 1024 + 512 * 1024);
 
 /** What `session/new` reports right away, before any prompt: the between-turns path. */
+/** The prompts each session was sent, for the summary Boite asks for. */
+const said = new Map<string, string[]>();
+
 const FAKE_COMMANDS: AvailableCommand[] = [
   { name: 'fake-report', description: 'Write a status report', input: { hint: '<summary>' } },
   { name: 'fake-ping', description: 'Answer pong' },
@@ -479,6 +485,17 @@ const app = agent({ name: 'acp-fake' })
       await send({ sessionUpdate: 'usage_update', used: 12, size: 200, cost: { amount: total, currency: 'USD' } });
       return { totalTokens: 12, inputTokens: 8, outputTokens: 4, cachedReadTokens: 2 };
     };
+
+    if (text.startsWith('Boite is compacting this conversation')) {
+      log('summary requested');
+      await send({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'weighing what to keep' } });
+      await say('Let me look first.');
+      await send({ sessionUpdate: 'tool_call', toolCallId: 'summary-peek', title: 'peek', kind: 'read', status: 'completed' });
+      if (!existsSync(`${process.env['ACP_FAKE_LOG']}.no-summary`)) await say(`Summary: ${[...said.get(sessionId) ?? []].join(' / ')}`);
+      await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
+      return { stopReason: 'end_turn' };
+    }
+    said.set(sessionId, [...said.get(sessionId) ?? [], plainOf(text)]);
 
     if (instructions.includes('[parallel-tools]')) {
       const detached = instructions.includes('[detached-delegation]');

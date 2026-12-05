@@ -219,6 +219,56 @@ test('the notice of the move to Release shows until seen, and seen it stays in t
   stop();
 });
 
+test('an app moved to Release installs the Release found without a click, and only then', async () => {
+  const moved = { at: '2026-12-03T09:00:00Z', from: '2.1.0-nightly.20261204.3', seen: false };
+  const nightly = snapshot({ currentVersion: moved.from, currentChannel: 'nightly', movedToRelease: moved });
+  const found = { ...nightly, phase: 'available' as const, version: '2.0.0' };
+  const run = async (status: UpdateSnapshot, checked: UpdateSnapshot = found) => {
+    const native = backend({
+      status: vi.fn(async () => status),
+      check: vi.fn(async () => checked),
+      download: vi.fn(async () => ({ ...checked, phase: 'ready' as const }))
+    });
+    const clock = new FakeClock();
+    const updater = new AppUpdater(native, clock, () => true);
+    const stop = updater.start();
+    await updater.moveSettled();
+    return { native, updater, clock, stop };
+  };
+
+  // No timer fired: the status read at start is enough.
+  const forced = await run(nightly);
+  expect(forced.native.check).toHaveBeenCalledWith('stable', true, false);
+  expect(forced.native.download).toHaveBeenCalledOnce();
+  expect(forced.native.install).toHaveBeenCalledOnce();
+  expect(forced.updater.snapshot.phase).toBe('waiting');
+  // The notice is still to read on the Release that starts.
+  expect(forced.native.markMovedSeen).toBeUndefined();
+  expect(forced.updater.movedNotice).toEqual(moved);
+  forced.stop();
+
+  // A Release that cannot read this data installs nothing; the timer tries again.
+  const blocked = await run(nightly, { ...found, phase: 'blocked' });
+  expect(blocked.native.install).not.toHaveBeenCalled();
+  (blocked.native.check as ReturnType<typeof vi.fn>).mockImplementation(async () => found);
+  [...blocked.clock.timeouts.values()][0]!();
+  await blocked.updater.moveSettled();
+  expect(blocked.native.install).toHaveBeenCalledOnce();
+  blocked.stop();
+
+  // Back on Nightly by choice, on the Release already, or never moved: nothing installs by itself.
+  for (const status of [
+    { ...nightly, channel: 'nightly' as const },
+    { ...nightly, currentVersion: '2.0.0', currentChannel: 'stable' as const },
+    { ...nightly, movedToRelease: null }
+  ]) {
+    const quiet = await run(status);
+    expect(quiet.native.check).not.toHaveBeenCalled();
+    expect(quiet.native.install).not.toHaveBeenCalled();
+    quiet.stop();
+  }
+});
+
 test('does nothing outside the desktop shell', () => {
   const clock = new FakeClock();
   const native = backend();

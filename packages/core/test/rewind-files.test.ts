@@ -10,7 +10,6 @@ import { diskView, overlap, restoredView, restoreFiles, sharedBlob, snapshot, ty
 import { DISK_VIEW } from '../src/file-view.ts';
 import { BLOB_BYTE_LIMIT, decodeBlob, decodeManifest } from '../src/threads/checkpoint-store.ts';
 import { git } from '../src/git/read.ts';
-import * as gitReads from '../src/git/read.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
 
@@ -707,25 +706,27 @@ test('a damaged shared frame of the right size is linked without reading it, and
 
 test(`checkpoints are kept for the newest ${KEEP_TURNS} turns, and none for a thread archived over a week`, async () => {
   await writeFile(join(cwd, 'app.ts'), 'turn 0');
-  let turn = 0;
-  change = async () => { turn += 1; await writeFile(join(cwd, 'app.ts'), `turn ${turn}`); };
-  // The workspace is in no repository, so each of a turn's eight Git reads gets the same answer on every turn: replaying
-  // the first answers spares the 51 turns 400 Git processes, which retention does not depend on.
-  const readGit = gitReads.git;
-  const answers = new Map<string, ReturnType<typeof readGit>>();
-  const replayed = spyOn(gitReads, 'git').mockImplementation((core, scope, root, args, ...rest) => {
-    const key = JSON.stringify([root, args]);
-    if (!answers.has(key)) answers.set(key, readGit(core, scope, root, args, ...rest));
-    return answers.get(key)!;
-  });
-  try { for (let i = 0; i <= KEEP_TURNS; i++) await run(`turn ${i}`); }
-  finally { replayed.mockRestore(); }
-  const turns = h.core.threads.get(threadId).turns.map(turn => turn.id);
+  change = prompt => writeFile(join(cwd, 'app.ts'), prompt);
+  const oldestMessage = await run('turn 1');
+  const keptMessage = await run('turn 2');
+  change = async () => {};
+  await run('leave the file alone');
+
+  // Extend the saved history using the real no-op checkpoint. Only the two
+  // turns on either side of the retention boundary need distinct file changes.
+  const journal = h.core.journal;
+  const unchanged = journal.lastTurn(threadId)!;
+  const folder = join(h.dataDir, 'checkpoints', threadId);
+  const manifest = await readFile(join(folder, `${unchanged.id}.json`));
+  for (let i = 3; i <= KEEP_TURNS; i++) {
+    const id = `trn_retention_${i}`;
+    journal.putTurn({ ...unchanged, id });
+    await writeFile(join(folder, `${id}.json`), manifest);
+  }
+  const turns = journal.listTurns(threadId).map(turn => turn.id);
   expect(turns).toHaveLength(KEEP_TURNS + 1);
-  const messageOf = (turnId: string) => h.core.threads.get(threadId).messages.find(message => message.turnId === turnId && message.role === 'user')!.id;
   const checkpoints = h.core.threads.codeCheckpoints;
   await checkpoints.maintain();
-  const folder = join(h.dataDir, 'checkpoints', threadId);
   expect((await readdir(folder)).filter(name => name.endsWith('.json'))).toHaveLength(KEEP_TURNS);
   // The first turn's starting content was only in its own checkpoint.
   expect((await rejection(stat(join(folder, 'objects', hashOf('turn 0'))))).reason).toMatchObject({ code: 'ENOENT' });
@@ -734,10 +735,10 @@ test(`checkpoints are kept for the newest ${KEEP_TURNS} turns, and none for a th
   expect((await rejection(stat(sharedBlob(join(h.dataDir, 'checkpoints', 'objects'), hashOf('turn 0'))))).reason).toMatchObject({ code: 'ENOENT' });
 
   const thread = h.core.threads.require(threadId);
-  const oldest = await checkpoints.rewind(thread, turns, messageOf(turns[0]!), files => files);
+  const oldest = await checkpoints.rewind(thread, turns, oldestMessage, files => files);
   expect(oldest).toEqual({ status: 'unavailable', count: 0, reason: `file checkpoints are kept for the newest ${KEEP_TURNS} turns of a conversation` });
-  expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toBe(`turn ${KEEP_TURNS + 1}`);
-  const kept = await checkpoints.rewind(thread, turns.slice(1), messageOf(turns[1]!), files => files);
+  expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toBe('turn 2');
+  const kept = await checkpoints.rewind(thread, turns.slice(1), keptMessage, files => files);
   expect(kept).toEqual({ status: 'restored', count: 1 });
   expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toBe('turn 1');
 
@@ -752,7 +753,6 @@ test(`checkpoints are kept for the newest ${KEEP_TURNS} turns, and none for a th
   await client.call('threads.archive', { threadId, archived: true });
   await checkpoints.maintain(Date.now() + IDLE_THREAD_MS + 60_000);
   expect((await rejection(stat(folder))).reason).toMatchObject({ code: 'ENOENT' });
-// 51 real turns take 2.3 s on an idle Windows machine but 15 s beside nine other test processes, past Bun's default 5 s.
 }, 20000);
 
 test('the restored view reads every link-free path as the restore leaves it, and names the rest linked, before anything is written', async () => {

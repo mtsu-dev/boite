@@ -81,6 +81,8 @@ import { capabilityMethods, threadStatsMethods } from './fake-client/capabilitie
 import { agentShapeMethods } from './fake-client/agent-shape';
 import { deleteExpiredDoneThreads, purgeDeletedThreads, threadMethods } from './fake-client/threads';
 import { threadMoveMethods } from './fake-client/thread-move';
+import { fakeMachineMoveMethods } from './fake-client/thread-machine-move';
+import { folderRecoveryMethods, seedFolderGoneDemo } from './fake-client/folder-recovery';
 import { spawnMethods } from './fake-client/spawn';
 import { todoMethods } from './fake-client/todos';
 import { workdirMethods } from './fake-client/workdir';
@@ -163,6 +165,7 @@ export class FakeClient implements ObservableClient {
     if (options.suggestDemo) seedSuggestion(ctx);
     if (options.secretDemo) seedSecretDemo(ctx);
     if (options.councilDemo) seedCouncilDemo(ctx);
+    if (options.folderGoneDemo) seedFolderGoneDemo(ctx);
     if (options.pluginArchiveDemo) {
       const at = Date.now() - 3_600_000;
       Object.assign(ctx.thread('t-trace'), { unread: false, archived: true, doneAt: at, archivedAt: at, archiveReason: { type: 'plugin', pluginId: 'bureau', pluginName: 'Bureau', archivedAt: at } });
@@ -209,7 +212,10 @@ export class FakeClient implements ObservableClient {
     const peer = new FakeClient({ ...options, composerState: this.#ctx.composer });
     // A new connection sees the current core snapshot, including newly created conversations.
     peer.#ctx.threads.clear();
-    for (const [id, thread] of this.#ctx.threads) peer.#ctx.threads.set(id, structuredClone(thread));
+    for (const [id, thread] of this.#ctx.threads) {
+      // An agent's writes to its own conversation are visible to the owner.
+      peer.#ctx.threads.set(id, options.principal === 'agent' && options.agentThreadId === id ? thread : structuredClone(thread));
+    }
     peer.#ctx.projects.splice(0, peer.#ctx.projects.length, ...structuredClone(this.#ctx.projects));
     peer.#ctx.seq = Math.max(peer.#ctx.seq, this.#ctx.seq);
     return peer;
@@ -264,6 +270,12 @@ export class FakeClient implements ObservableClient {
    */
   loseFolder(path: string): void {
     this.#ctx.goneFolders.add(pathKey(path));
+  }
+
+  /** Puts a folder `loseFolder` took back on the fake's disk, as a user restoring it outside the app. */
+  restoreFolder(path: string): void {
+    this.#ctx.goneFolders.delete(pathKey(path));
+    this.#ctx.removedWorktrees.delete(pathKey(path));
   }
 
   /**
@@ -693,6 +705,8 @@ export class FakeClient implements ObservableClient {
       ...forkReturnMethods(ctx),
       ...journalInspectionMethods(ctx),
       ...threadMoveMethods(ctx),
+      ...fakeMachineMoveMethods(ctx, threads),
+      ...folderRecoveryMethods(ctx),
       ...spawnMethods(ctx, threads['threads.create'], projects['projects.add']),
       ...activityMethods(ctx),
       ...requestMethods(ctx),

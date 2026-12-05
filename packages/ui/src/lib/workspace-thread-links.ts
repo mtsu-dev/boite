@@ -71,5 +71,8 @@ export async function openThreadLink(workspace: Workspace, owner: Store, from: s
       if (found.length === 1) { await workspace.openAgentThread(owner, self, found[0]!, woken); return; }
     } catch { /* Coordination off on this thread: no contact names the core. */ }
   }
-  if (current() && owner.connection === 'ready') owner.error = strings.agentMessages.threadMissing;
+  if (current() && owner.connection === 'ready') {
+    owner.error = target === undefined && woken !== undefined
+      ? strings.coordination.machineNotConnected : strings.agentMessages.threadMissing;
+  }
 }

@@ -1041,7 +1041,7 @@ test('a saved copy says so where no box carries the notice: under a stop notice,
   const copyNotice = () => document.querySelector('[data-testid=composer-offline][data-kind=copy]');
   await waitFor(() => copyNotice() !== null);
   store.openThread!.worktreeRemoved = { path: '/workspace/.worktrees/trace', branch: 'trace', branchDeleted: false, reason: 'clean', removedAt: Date.now() };
-  await waitFor(() => document.querySelector('[data-testid=worktree-gone]') !== null);
+  await waitFor(() => document.querySelector('[data-testid=folder-recovery]') !== null);
   expect(copyNotice()).not.toBeNull();
   store.openThread!.worktreeRemoved = null;
   store.openThread!.archived = true;
@@ -1080,11 +1080,11 @@ test('a thread that cannot run draws its notice in the box\'s place, not a disab
   await waitFor(() => input().disabled);
   // The notice stands where the box was: the box is not drawn, and its placeholder does not repeat the notice.
   expect(card.hidden).toBe(true);
-  const notice = query<HTMLElement>('[data-testid=worktree-gone]');
+  const notice = query<HTMLElement>('[data-testid=folder-recovery]');
   expect(notice.classList.contains('replaces')).toBe(true);
-  expect(notice.querySelectorAll('button:not([data-testid$=-info])')).toHaveLength(1);
+  expect(notice.querySelectorAll('button:not([data-testid$=-info])')).toHaveLength(3);
   expect(input().placeholder).toBe(restPlaceholder);
-  // Enter on the field sends nothing: the notice's button is the way on.
+  // Enter on the field sends nothing: the notice's buttons are the ways on.
   input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await new Promise(resolve => setTimeout(resolve, 20));
   expect(call.mock.calls.filter(([method]) => method === 'turns.start')).toHaveLength(0);

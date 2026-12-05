@@ -44,6 +44,11 @@ const FOLLOW_STORAGE_KEY = 'boite.experiments.follow';
 export const DESKTOP_STORAGE_KEY = 'boite.experiments.desktop';
 /** The version of the primary machine's core as last heard, so a reload lists the right switches before the hello. */
 export const BUILD_STORAGE_KEY = 'boite.experiments.build';
+/**
+ * This app's own build. The tests' setup names a Dev one on a tree stamped for
+ * a Release (`test-setup.ts`), so the suite still covers the tagged features.
+ */
+const OWN_BUILD: string = typeof __BOITE_SUITE_BUILD__ === 'string' ? __BOITE_SUITE_BUILD__ : RELEASE_VERSION;
 
 
 type Listener = (enabled: ExperimentId[]) => void;
@@ -118,7 +123,7 @@ let build: string | null = null;
  * machine's core as last heard, else this app's own build before any hello.
  */
 export function experimentsBuild(): string {
-  return stored(BUILD_STORAGE_KEY) ?? build ?? RELEASE_VERSION;
+  return stored(BUILD_STORAGE_KEY) ?? build ?? OWN_BUILD;
 }
 
 /**

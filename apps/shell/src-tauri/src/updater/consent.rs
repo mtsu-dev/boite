@@ -192,6 +192,26 @@ mod tests {
     }
 
     #[test]
+    fn an_owner_moved_to_release_who_confirms_nightly_is_never_moved_again() {
+        use crate::updater::AppUpdater;
+        let d = dir("return");
+        let preference = d.0.join("update-channel.json");
+        std::fs::write(&preference, "\"nightly\"").unwrap();
+        assert_eq!(AppUpdater::new(NIGHTLY.into(), d.0.clone(), true).snapshot.lock().unwrap().channel, Track::Stable);
+        let marker = std::fs::read(d.0.join(MOVED_FILE)).unwrap();
+
+        // The owner confirms Switch to Nightly, on the nightly that moved them or on the Release it led to.
+        save_channel(&d.0, &preference, Track::Nightly, "2.0.1", NOW).unwrap();
+        for version in [NIGHTLY, "2.0.1", "2.0.1-nightly.20261205.1", "2.1.0-nightly.20270102.3"] {
+            let started = AppUpdater::new(version.into(), d.0.clone(), true);
+            assert_eq!(started.snapshot.lock().unwrap().channel, Track::Nightly, "{version}");
+            assert_eq!(std::fs::read_to_string(&preference).unwrap(), "\"nightly\"", "{version}");
+            assert_eq!(std::fs::read(d.0.join(MOVED_FILE)).unwrap(), marker, "{version}");
+            assert_eq!(refusal(&d.0, Track::Nightly, false), None, "{version}");
+        }
+    }
+
+    #[test]
     fn an_invalid_consent_does_not_count() {
         let d = dir("invalid");
         std::fs::write(d.0.join(CONSENT_FILE), "{\"at\":\"\"}").unwrap();

@@ -117,16 +117,20 @@ export function releaseNotes(
   const assemble = (changes: string, more = '') =>
     [warning, downloads, announcement.trim(), downloads ? '## What\'s changed' : '', changes || 'No code changes.', more, compare]
       .filter(Boolean).join('\n\n') + '\n';
-  const notes = assemble(render(groups));
-  if (notes.length <= NOTES_LIMIT) return notes;
-  // The list keeps whole entries, in section order, and links the rest.
+  // A release page is read in a minute: each section shows its latest
+  // entries and one line links the rest.
+  const capped = groups.map(([title, lines]) => [title, lines.slice(0, SECTION_ENTRIES)] as const);
+  const listed = capped.reduce((count, [, lines]) => count + lines.length, 0);
   const more = (count: number) =>
     `${count} more ${count === 1 ? 'change is' : 'changes are'} in the [commit history](${url}/commits/${encodeURIComponent(tag)}).`;
+  const notes = assemble(render(capped), listed < commits.length ? more(commits.length - listed) : '');
+  if (notes.length <= NOTES_LIMIT) return notes;
+  // Past GitHub's limit the list keeps whole entries, in section order.
   const budget = NOTES_LIMIT - assemble('-', more(commits.length)).length + 1;
   const kept: [string, string[]][] = [];
   let used = 0;
   let shown = 0;
-  fill: for (const [title, lines] of groups) {
+  fill: for (const [title, lines] of capped) {
     const heading = headed ? `### ${title}\n\n`.length : 0;
     const separator = kept.length ? 2 : 0;
     for (const [index, line] of lines.entries()) {
@@ -141,8 +145,10 @@ export function releaseNotes(
   return assemble(render(kept), more(commits.length - shown));
 }
 
-// GitHub refuses a release body longer than this. A first release lists the
-// whole history (1059 commits for v0.1.0, 187,608 characters).
+/** Entries a section lists before the rest is linked: v2.0.0 listed 682 on one page. */
+export const SECTION_ENTRIES = 8;
+
+// GitHub refuses a release body longer than this.
 export const NOTES_LIMIT = 125_000;
 
 function git(args: string[]): string {

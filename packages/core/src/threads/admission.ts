@@ -24,6 +24,8 @@ export function checkTurnInput(core: Core, threadId: ThreadId, prompt: string, a
  * refusal a direct start gives.
  */
 export function admissionRefusal(core: Core, thread: ThreadSummary, choice?: ComposerChoice): string | null {
+  const moving = core.threads.machineMoves.blocked(thread.id);
+  if (moving) return moving;
   if (thread.archived) return 'cannot start a turn on an archived thread';
   if (choice === undefined) return null;
   const account = core.accounts.require(choice.accountId);

@@ -94,7 +94,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   'threads.write': {
     methods: [
       'threads.create', 'threads.update', 'threads.retitle', 'threads.archive', 'threads.remove', 'threads.restore', 'threads.pin', 'threads.markRead',
-      'threads.move', 'threads.moveCancel', 'threads.fork', 'threads.rewind', 'threads.mergeBack', 'threads.compact',
+      'threads.move', 'threads.moveCancel', 'threads.recoverFolder', 'threads.fork', 'threads.rewind', 'threads.mergeBack', 'threads.compact',
       'threads.btw', 'threads.btw.cancel', 'threads.btw.fork', 'threads.activity.set', 'threads.activity.control', 'threads.unwatchPullRequest',
       'turns.start', 'turns.steer', 'turns.stop', 'turns.recover', 'turns.resume', 'turns.cancelRetry',
       'composer.asset.put', 'drafts.prepare', 'drafts.release', 'attachments.upload', 'attachments.release',
@@ -185,6 +185,9 @@ export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
   { name: 'client.', reason: 'each app\'s language and experiments are its own' },
   { name: 'threads.focus', reason: 'which conversation the person is looking at decides their notifications' },
   { name: 'threads.previewAccountSwitch', reason: 'the owner\'s clients confirm account changes and can preview whether a saved provider session will resume' },
+  { name: 'threads.moveMachines', reason: 'destination machine and project selection belongs to the owner and paired devices' },
+  { name: 'threads.moveToMachine', reason: 'only the owner and paired devices can send a conversation and Git work to another machine' },
+  { name: 'threads.moveMachineCancel', reason: 'the owner and paired devices manage cross-machine transfers' },
   { name: 'thread.progress', reason: 'the live progress feed publishes provider activity and timing for the owner\'s clients' },
   { name: 'projects.git', reason: 'an on-demand Git probe of a local project can start work on the host' },
   { name: 'speech.', reason: 'the microphone belongs to the person speaking to the app' },

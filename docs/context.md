@@ -33,8 +33,9 @@ smaller. A compaction can count as usage.
 1. Open the context meter.
 2. Press Compact context.
 
-The button is off while a turn runs, before the first message, and for an
-agent that does not offer compaction. Stop cancels it. A compaction shows in
+The button is off while a turn runs and before the first message. An agent
+with no compaction of its own, such as Antigravity, is asked for a summary
+instead: its next turn starts from that summary and the messages after it. Stop cancels it. A compaction shows in
 the chat with the token counts before and after. When the conversation is still
 too short to summarize, or was just summarized, a line says so and nothing changes.
 
