@@ -425,11 +425,15 @@ export class AgentStore {
     const key = `${OWN_PROMPT}${agent.id}`;
     const sent = this.core.journal.getSetting(key) as { turnId: string | null } | undefined;
     if (sent !== undefined && sent.turnId !== turnId) return '';
-    let paths: string[] = [];
+    let paths: string[];
     try { paths = userInstructionFiles(this.core, thread); }
-    catch (error) { this.core.log('warn', `agent ${agent.id}: the user's instruction files could not be listed: ${messageOf(error)}`); }
+    catch (error) {
+      this.core.log('warn', `agent ${agent.id}: the user's instruction files could not be listed: ${messageOf(error)}`);
+      return '';
+    }
+    const note = paths.length ? ownPromptNote(paths, join(this.resident.brain(agent.id).path, 'AGENTS.md')) : '';
     this.core.journal.setSetting(key, { turnId: paths.length ? turnId : null });
-    return paths.length ? ownPromptNote(paths, join(this.resident.brain(agent.id).path, 'AGENTS.md')) : '';
+    return note;
   }
 
   /**

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentGuide, mochiGuide, OWN_ROUTE, OWN_SETTINGS } from '../src/agent-guide.ts';
@@ -126,6 +126,14 @@ test('the user\'s brain reaches a thread but no mochi; a mochi made before hears
 
   // The same mochi as one made before its own prompt: nothing marks it told.
   h.core.journal.deleteSetting(`${OWN_PROMPT}${agent.id}`);
+  const listing = spyOn(h.core.brain, 'instructionFiles').mockImplementationOnce(() => {
+    throw new Error('Temporary instruction listing failure');
+  });
+  try {
+    expect(await ask(threadId, 'Can you hear me?')).not.toContain(NOTE);
+  } finally {
+    listing.mockRestore();
+  }
   fail = true;
   const told = await ask(threadId, 'What changed?');
   expect(told).toContain(NOTE);
