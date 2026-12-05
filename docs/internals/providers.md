@@ -1741,10 +1741,10 @@ into a `model_fallback` notice (`from`, `to`; the refusal category in
 session also records `fallback_model` as the model the live query runs, as it
 records a permission mode the CLI changed by itself, so the next turn's live
 setup calls `setModel` with the thread's own model. The turn keeps the
-range of parts of the last message a `refusal` stop reason ended, and the
-frame blanks that range: the CLI can send it before the fallback model's
-answer, during it or after it (CLI 2.1.337), so the range is not the current
-attempt. Without that, a warm
+range of parts of each message a `refusal` stop reason ended, and the frame
+blanks them all: the CLI can send it before the fallback model's answer,
+during it or after it, and one frame can stand for two refusals in a row
+(CLI 2.1.337). A `model_refusal_no_fallback` leaves them on screen. Without that, a warm
 session answered every later turn on the fallback model while the thread
 named its own. A `local` fallback (a subagent, `/btw`) leaves both alone.
 

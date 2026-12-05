@@ -70,8 +70,8 @@ export class ClaudeTurn extends TurnParts {
   #detour: { id: string; entry: ChainEntry; undo: () => void; snapshots: [unknown, unknown][]; results: [string, number][] } | null = null;
   /** Parts of the current API attempt, until a message_delta confirms its completion. */
   #attemptStart: number | null = null;
-  /** Parts of the last API message a refusal stopped, `end` set once another starts, until its fallback retracts them. */
-  #refused: { start: number; end: number | null } | null = null;
+  /** Parts of each API message a refusal stopped, `end` set once another starts, until a fallback retracts them. */
+  #refused: { start: number; end: number | null }[] = [];
   readonly #tools = new Map<string, ToolEntry>();
   readonly #textBlocks = new Map<number, number>();
   readonly #thinkingBlocks = new Map<number, number>();
@@ -326,6 +326,7 @@ export class ClaudeTurn extends TurnParts {
   #handleSystem(message: Extract<SDKMessage, { type: 'system' }>): void {
     if (message.subtype === 'api_retry') this.#discardAttempt();
     if (sessionFallbackModel(message) !== null) this.#retractRefused();
+    if (message.subtype === 'model_refusal_no_fallback') this.#refused = [];
     if (message.subtype === 'commands_changed') this.ctx.commands(commandsOf(message.commands));
     if (message.subtype === 'informational' && message.prevent_continuation === true) {
       this.part(this.takeIndex(), hookEndPart(message.content));
@@ -410,7 +411,8 @@ export class ClaudeTurn extends TurnParts {
         // Give each request its own parts so a retry can replace just its failed attempt.
         this.textIndex = null;
         this.thinkingIndex = null;
-        if (this.#refused !== null) this.#refused.end ??= this.nextIndex;
+        const refused = this.#refused.at(-1);
+        if (refused) refused.end ??= this.nextIndex;
         this.#attemptStart = this.nextIndex;
         this.#requestAt = Date.now();
         this.#apiMessageId = event.message?.id || `anonymous:${++this.#anonymousStarts}`;
@@ -478,7 +480,7 @@ export class ClaudeTurn extends TurnParts {
         this.#context.noteDelta(this.#apiMessageId, event.usage);
         this.#firstReading();
         // The CLI also synthesizes message_stop when a stream is interrupted.
-        if (event.delta?.stop_reason === 'refusal' && this.#attemptStart !== null) this.#refused = { start: this.#attemptStart, end: null };
+        if (event.delta?.stop_reason === 'refusal' && this.#attemptStart !== null) this.#refused.push({ start: this.#attemptStart, end: null });
         if (event.delta?.stop_reason) this.#attemptStart = null;
         break;
       case 'message_stop':
@@ -495,10 +497,10 @@ export class ClaudeTurn extends TurnParts {
     this.#attemptStart = null;
   }
 
-  /** A refusal fallback retracts the refused message, said before the fallback model's answer or after it. */
+  /** A refusal fallback retracts every message refused since the last one, before the fallback's answer or after it. */
   #retractRefused(): void {
-    if (this.#refused !== null) this.#blank(this.#refused.start, this.#refused.end ?? this.nextIndex);
-    this.#refused = null;
+    for (const refused of this.#refused.reverse()) this.#blank(refused.start, refused.end ?? this.nextIndex);
+    this.#refused = [];
   }
 
   /** Blanks parts `start` to `end`; the next part goes at `start` when none follows them. */

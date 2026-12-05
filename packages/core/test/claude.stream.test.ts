@@ -114,8 +114,9 @@ describe('claude driver', () => {
     ]);
   });
 
-  // The CLI holds the fallback frame back: it can come before the fallback model's answer, inside it or after it.
-  for (const when of ['before', 'during', 'after'] as const) test(`a refusal fallback said ${when} the new answer takes back only the refused attempt`, async () => {
+  // The CLI holds the fallback frame back: it can come before the fallback model's answer, inside it or after it,
+  // and one frame can stand for two refusals in a row.
+  for (const when of ['before', 'during', 'after', 'twice'] as const) test(`a refusal fallback said ${when} the new answer takes back only the refused attempt`, async () => {
     const { client, threadId } = await openClaudeThread();
     scripted(fake => {
       const event = (body: unknown) => fake.emit(streamEvent('sess-refused', body));
@@ -138,6 +139,13 @@ describe('claude driver', () => {
       event({ type: 'message_delta', delta: { stop_reason: 'refusal' } });
       event({ type: 'message_stop' });
       if (when === 'before') fallback();
+      if (when === 'twice') {
+        event({ type: 'message_start', message: { id: 'msg_refused_again', model: 'claude-haiku-5' } });
+        event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+        event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Refused again.' } });
+        event({ type: 'message_delta', delta: { stop_reason: 'refusal' } });
+        event({ type: 'message_stop' });
+      }
 
       event({ type: 'message_start', message: { id: 'msg_fallback', model: 'claude-opus-4-8' } });
       event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
@@ -146,7 +154,7 @@ describe('claude driver', () => {
       event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'reply.' } });
       event({ type: 'message_delta', delta: { stop_reason: 'end_turn' } });
       event({ type: 'message_stop' });
-      if (when === 'after') fallback();
+      if (when === 'after' || when === 'twice') fallback();
       fake.emit(success('sess-refused'));
       fake.end();
     });
