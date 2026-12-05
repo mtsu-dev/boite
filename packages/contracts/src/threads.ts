@@ -120,7 +120,7 @@ export interface ThreadWorktreeRemoval {
    * change and no commit missing from every other branch. `applied`: its
    * commits were on no other branch, but the project's default branch already
    * had every file they changed as they left it (they landed rebased,
-   * cherry-picked or squashed).
+   * cherry-picked or squashed). Its branch stays, with those commits.
    */
   reason: 'pr-merged' | 'clean' | 'applied';
   pullRequest?: { number: number; url: string };

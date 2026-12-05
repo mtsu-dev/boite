@@ -88,10 +88,10 @@ function startFailure(threadId: ThreadId, cwd: string, args: string[], needs: st
   throw refused(`git did not start (${messageOf(error)}): ${needs} needs git on PATH`, { args });
 }
 
-/** A git that only reads, with `READ_ENV` and `READ_CONFIG`. */
-function spawnRead(core: Core, threadId: ThreadId, cwd: string, args: string[], needs: string) {
+/** A git that only reads, with `READ_ENV` and `READ_CONFIG`, and `env` over them. */
+function spawnRead(core: Core, threadId: ThreadId, cwd: string, args: string[], needs: string, env?: Readonly<Record<string, string>>) {
   try {
-    return core.procs.spawn(threadId, 'git', [...READ_CONFIG, ...args], { cwd, env: { ...READ_ENV } });
+    return core.procs.spawn(threadId, 'git', [...READ_CONFIG, ...args], { cwd, env: { ...READ_ENV, ...env } });
   } catch (error) {
     return startFailure(threadId, cwd, args, needs, error);
   }
@@ -128,11 +128,11 @@ async function bounded<T>(spawned: { stop(): Promise<void> }, cwd: string, args:
 /**
  * One git read, its output whole. `needs` names what asked, for the message
  * when git does not start. A deadline over `GIT_READ_TIMEOUT_MS` skips the
- * shared read slots.
+ * shared read slots. `env` adds to git's environment.
  */
-export async function git(core: Core, threadId: ThreadId, cwd: string, args: string[], timeoutMs = GIT_READ_TIMEOUT_MS, needs = 'reading the changes'): Promise<GitRun> {
+export async function git(core: Core, threadId: ThreadId, cwd: string, args: string[], timeoutMs = GIT_READ_TIMEOUT_MS, needs = 'reading the changes', env?: Readonly<Record<string, string>>): Promise<GitRun> {
   return inReadSlot(core, timeoutMs, async () => {
-    const spawned = spawnRead(core, threadId, cwd, args, needs);
+    const spawned = spawnRead(core, threadId, cwd, args, needs, env);
     const at = performance.now();
     const [stdout, stderr, code] = await bounded(spawned, cwd, args, Promise.all([
       new Response(spawned.proc.stdout).text(),

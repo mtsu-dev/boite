@@ -89,7 +89,8 @@ export async function withVacantCheckout<T>(core: Core, project: Project, path: 
   }
 }
 
-interface CheckoutMove { path: string; staged: string; admin: string; commit?: string }
+/** `mark`: the file in `admin` whose hard links are the removal's HEAD and index locks, if it took them. */
+interface CheckoutMove { path: string; staged: string; admin: string; commit?: string; mark?: string }
 const TEMPORARY_PREFIX = '.boite-removing-';
 const MOVE_PREFIX = 'checkout-removal:';
 const moveKey = async (path: string) => `${MOVE_PREFIX}${keyOf(join(await realKey(dirname(path)), basename(path)))}`;
@@ -130,51 +131,57 @@ async function emptyDirectories(root: string): Promise<void> {
   await rmdir(root);
 }
 
-/** What marks a lock as this removal's, so a recovery releases only its own. */
-const LOCK_MARK = 'boite checkout removal\n';
+/** What a person who finds a lock left by a removal reads in it. Never read back. */
+const LOCK_NOTE = 'boite checkout removal\n';
 /** The worktree's own files that git writes under `<name>.lock`. */
 const LOCKED = ['HEAD', 'index'] as const;
 
 /**
- * Takes git's own locks on a worktree's HEAD and index: until they are
- * released or the registration goes, no git can move that HEAD or stage
- * anything. Each lock is a hard link to a marker this attempt created under
- * a fresh name and wrote whole beforehand, so a lock never exists without
- * its mark and no file or link already there is written or removed. Why it
- * cannot, or null.
+ * Creates `mark` in the admin folder: the file whose hard links are this
+ * removal's locks. `wx` creates or fails: it never opens what is already at
+ * that name, nor follows a link. Throws when it cannot, having removed only
+ * a file this attempt created.
  */
-async function lockCheckout(admin: string): Promise<string | null> {
-  // A reftable keeps HEAD where a lock file does not reach.
-  if (lstatSync(join(admin, 'reftable'), { throwIfNoEntry: false })) return 'its HEAD is in a reftable this removal cannot lock';
-  const mark = join(admin, `boite-removal-${randomUUID()}.mark`);
-  // `wx` creates or fails: it never opens what is already at that name, nor follows a link.
-  try { await writeFile(mark, LOCK_MARK, { flag: 'wx' }); }
+async function markCheckout(admin: string, mark: string): Promise<void> {
+  try { await writeFile(join(admin, mark), LOCK_NOTE, { flag: 'wx' }); }
   catch (error) {
-    // Only a file this attempt created is removed.
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await unlink(mark).catch(() => undefined);
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await unlink(join(admin, mark)).catch(() => undefined);
     throw error;
   }
-  try {
-    for (const name of LOCKED) {
-      try { await link(mark, join(admin, `${name}.lock`)); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-          await unlockCheckout(admin);
-          throw error;
-        }
-        await unlockCheckout(admin);
-        return `another git holds its ${name}`;
-      }
-    }
-    return null;
-  } finally { await unlink(mark).catch(() => undefined); }
 }
 
-async function unlockCheckout(admin: string): Promise<void> {
+/**
+ * Takes git's own locks on a worktree's HEAD and index, each a hard link to
+ * `mark`: until they are released or the registration goes, no git can move
+ * that HEAD or stage anything. A lock another git holds stays as it is. Why
+ * it cannot, or null.
+ */
+async function lockCheckout(admin: string, mark: string): Promise<string | null> {
+  for (const name of LOCKED) {
+    try { await link(join(admin, mark), join(admin, `${name}.lock`)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      return `another git holds its ${name}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Releases this removal's locks, then `mark`. A lock is this removal's only
+ * while it is the very file `mark` is (device and inode, `lstat`, no link
+ * followed, nothing read); `mark` exists until here, so its inode cannot
+ * belong to another file meanwhile. Without `mark`, nothing is touched.
+ */
+async function unlockCheckout(admin: string, mark: string): Promise<void> {
+  const own = lstatSync(join(admin, mark), { bigint: true, throwIfNoEntry: false });
+  if (!own?.isFile()) return;
   for (const name of LOCKED) {
     const lock = join(admin, `${name}.lock`);
-    if ((await readFile(lock, 'utf8').catch(() => null)) === LOCK_MARK) await unlink(lock);
+    const found = lstatSync(lock, { bigint: true, throwIfNoEntry: false });
+    if (found?.isFile() && found.dev === own.dev && found.ino === own.ino) await unlink(lock);
   }
+  await unlink(join(admin, mark));
 }
 
 /** Only these Git index entries can leave the staged checkout. No recursive file deletion. */
@@ -256,8 +263,6 @@ export async function restoreInterruptedCheckout(core: Core, project: Project, p
   const key = await moveKey(path);
   const move = core.journal.getSetting(key) as CheckoutMove | undefined;
   if (!move) return;
-  // A removal that stopped while it held the HEAD and index lets git use them again.
-  await unlockCheckout(move.admin);
   const listed = await git(['worktree', 'list', '--porcelain', '-z']);
   if (listed.code !== 0) throw refused(`cannot inspect the checkout staged for ${path}: ${listed.stderr}`, { path });
   const registered = listed.stdout.split('\0\0').map(record => record.split('\0'))
@@ -267,6 +272,8 @@ export async function restoreInterruptedCheckout(core: Core, project: Project, p
   const atStaged = keys.includes(stagedKey);
   const atOriginal = keys.includes(originalKey);
   const halfMoved = atOriginal && !existsSync(move.path) && await checkoutAdmin(move.staged) === move.admin;
+  // A removal that stopped while it held the HEAD and index of this registration lets git use them again.
+  if (move.mark !== undefined && (atStaged || halfMoved)) await unlockCheckout(move.admin, move.mark);
   if (atStaged || halfMoved) {
     await withVacantCheckout(core, project, move.staged, async () => {
       if (halfMoved) {
@@ -366,18 +373,25 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
   const temporary = mkdtempSync(join(dirname(path), TEMPORARY_PREFIX));
   const staged = join(temporary, 'checkout');
   const saved = savedAt(staged);
-  const move = { path, staged, admin, commit };
+  const move: CheckoutMove = { path, staged, admin, commit };
   const release = core.worktrees.reservations.reserve(staged, [await realKey(temporary)]);
   let removed = false;
-  let locked = false;
+  // The mark once this attempt created it: only its links are released.
+  let locked: string | null = null;
   try {
     core.journal.setSetting(key, move);
     const moved = await git(['worktree', 'move', path, staged]);
     if (moved.code !== 0) return moved;
     if (settled) {
-      const unlockable = await lockCheckout(admin);
+      // A reftable keeps HEAD where a lock file does not reach.
+      if (lstatSync(join(admin, 'reftable'), { throwIfNoEntry: false })) return failure(`cannot hold the HEAD and index of ${path}: its HEAD is in a reftable this removal cannot lock`);
+      const mark = `boite-removal-${randomUUID()}.mark`;
+      // Recorded first: a recovery after a crash releases the links to this mark and nothing else.
+      core.journal.setSetting(key, { ...move, mark });
+      await markCheckout(admin, mark);
+      locked = mark;
+      const unlockable = await lockCheckout(admin, mark);
       if (unlockable !== null) return failure(`cannot hold the HEAD and index of ${path}: ${unlockable}`);
-      locked = true;
       const branch = await git(['-C', staged, 'symbolic-ref', '-q', 'HEAD']);
       const current = await git(['-C', staged, '--no-replace-objects', 'rev-parse', '--verify', 'HEAD^{commit}']);
       if (branch.code !== 0 || current.code !== 0 || branch.stdout.trim() !== `refs/heads/${settled.branch}` || current.stdout.trim() !== settled.head) {
@@ -438,7 +452,7 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
   } finally {
     try {
       if (!removed) {
-        if (locked) await unlockCheckout(admin);
+        if (locked !== null) await unlockCheckout(admin, locked);
         if (existsSync(staged) || existsSync(saved)) await restoreCheckout(move, git);
         await rmdir(temporary);
         core.journal.deleteSetting(key);

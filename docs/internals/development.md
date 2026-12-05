@@ -357,12 +357,16 @@ minutes per pass. A worktree qualifies when all of these hold:
   remote and the local branch of that name have it. Only when no remote HEAD
   names a branch, the first local branch of `init.defaultBranch`, `main` and
   `master`, alone. Never the worktree's own branch. Every path `git diff-tree` finds changed between the merge base and
-  HEAD must have the same mode and object id in that branch. Replacements are
-  off and no merge runs, so no merge driver can drop a change, and nothing is
-  written. While git reads a graft file (`info/grafts` or `GIT_GRAFT_FILE`),
-  before or after a read, no ref counts as containing the head and no default
-  branch as having its changes, at the check and again at the branch
-  deletion. Or a merged, non-fork GitHub
+  HEAD must have the same mode and object id in that branch. No merge runs,
+  so no merge driver can drop a change, and nothing is written. Such a
+  worktree goes but its branch stays: an equal tree says nothing of the
+  commits behind it (one can hold work a later commit reverted), and the
+  disk space is in the worktree's files. Every git the sweep starts runs with
+  `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE` set to a name under the
+  running executable, where no file can exist, so no ancestry read
+  (`--contains`, `merge-base`, `branch -d`) sees a replaced object or a
+  grafted parent, whatever the repository or the core's environment holds.
+  Or a merged, non-fork GitHub
   pull request has that exact commit as its head. The
   proof is the one [merged pull requests](#merged-pull-requests) use, so a
   squash or rebase merge counts. The local check runs first and costs no
@@ -391,7 +395,11 @@ its registration, since `git worktree remove` would drop the HEAD and index
 nothing checked. Once the checkout is staged it takes Git's own `HEAD.lock`
 and `index.lock` in the worktree's admin folder, each a hard link to a marker
 this removal created under a fresh name (exclusive create, so no file or link
-already there is written or removed), and checks that HEAD is still the
+already there is written or removed) and recorded with the move. A lock is
+released only while it is that same file (device and inode, read without
+following a link and without opening it), so a lock another git took first
+stays, and a recovery after a crash releases them only once git lists the
+recorded registration. It checks that HEAD is still the
 proved branch at the proved commit and that the staged folder is the one
 checked; the locks hold until Git has removed the registration, so no
 other git can move HEAD to a commit, or stage work, that only that
@@ -404,8 +412,7 @@ only while it still points at the merged commit and no other worktree has it
 checked out. When cleanup relies on another local or remote-tracking ref,
 one Git transaction verifies that ref and deletes the branch. If a fetch
 or prune changes the containing ref first, the branch stays. A head found in a
-default branch is checked again under the registration lock, and one
-transaction verifies that default branch and deletes the branch. Just before
+default branch keeps its branch. Just before
 any of these deletions, under that lock, the linked pull requests are read
 again: one a live thread linked while git removed the worktree keeps the
 branch. A native `git worktree add` of the branch in that moment does not
