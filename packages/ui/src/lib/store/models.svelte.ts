@@ -773,6 +773,8 @@ export class Models {
     for (const key of this.confirmed) if (dropped(key)) this.confirmed.delete(key);
     for (const key of this.probeTimes.keys()) if (dropped(key)) this.probeTimes.delete(key);
     for (const key of this.effortAttempts) if (dropped(key)) this.effortAttempts.delete(key);
+    // A scale the copy lent was the old catalog's: the next list must not take it back.
+    for (const key of Object.keys(this.#lent)) if (dropped(key)) this.#unlend(key);
     const kept = Object.entries(this.probedModels).filter(([key]) => !dropped(key));
     if (kept.length !== Object.keys(this.probedModels).length) {
       this.probedModels = Object.fromEntries(kept);
@@ -787,6 +789,7 @@ export class Models {
     for (const key of this.confirmed) if (key.endsWith(`::${accountId}`)) this.confirmed.delete(key);
     for (const key of this.probeTimes.keys()) if (key.endsWith(`::${accountId}`)) this.probeTimes.delete(key);
     const suffix = `::${accountId}`;
+    for (const key of Object.keys(this.#lent)) if (key.endsWith(suffix)) this.#unlend(key);
     const kept = Object.entries(this.probedModels).filter(([key]) => !key.endsWith(suffix));
     if (kept.length !== Object.keys(this.probedModels).length) {
       this.probedModels = Object.fromEntries(kept);

@@ -1366,6 +1366,7 @@ test.each([
   ['a scale that is not a list', listing([{ id: 'm', name: 'M', effort: { levels: {}, default: 'high' } }])],
   ['a scale holding something other than a level', listing([{ id: 'm', name: 'M', effort: { levels: [null] } }])],
   ['an alias that is not one', listing([{ id: 'm', name: 'M', aliases: [null] }])],
+  ['a speed that is not one', listing([{ id: 'm', name: 'M', speeds: [null, { id: 'fast', label: 'Fast' }] }])],
   ['an agent without its capabilities', { providers: [{ id: 'echo', models: [] }], accounts: [], models: null }],
   ['an agent whose own models are not models', { providers: [{ id: 'echo', capabilities: { approvals: true }, models: [{ id: 'm', name: 'M', effort: { levels: [{ label: 'High' }] } }] }], accounts: [], models: null }],
 ])('a copy with %s is read without its agents', async (_case, agents) => {
@@ -1519,7 +1520,8 @@ async function lentScale() {
   const shown = () => store.modelsOf(row.providerId, row.accountId).find(listed => listed.id === model.id)?.effort;
   // The core sends the list it answered as an event too.
   const redeliver = () => pushed.event!('providers.probed', { providerId: row.providerId, accountId: row.accountId, models: general });
-  return { ...harness, hold, shown, redeliver };
+  const push = (method: string, params: unknown) => pushed.event!(method, params);
+  return { ...harness, hold, shown, redeliver, push };
 }
 
 test('a scale the copy lent an ACP agent\'s list is drawn over it, joins no cache, and goes with a purge', async () => {
@@ -1552,6 +1554,20 @@ test('a copy rewritten while a scale is lent keeps that scale for the next launc
   const kept = (await snapshots.readList(scope, backend.core!.coreId!))?.list.agents?.models;
   expect(kept?.key).toBe(key);
   expect(kept?.list.find(listed => listed.id === model.id)?.effort).toEqual(model.effort);
+});
+
+test.each([
+  ['its account changed', 'accounts.updated'],
+  ['its agent dropped its catalog', 'providers.catalogsDropped'],
+])('a scale the copy lent goes when %s: the next general list does not bring it back', async (_case, event) => {
+  const { store, backend, row, key, model, shown, push } = await lentScale();
+  expect(shown()).toEqual(model.effort);
+  if (event === 'accounts.updated') push(event, (await backend.call('accounts.list', {})).find(account => account.id === row.accountId));
+  else push(event, { providerIds: [row.providerId] });
+  await vi.waitFor(() => expect(store.probedModels[key]).toBeUndefined());
+  await store.probeModels(row.providerId, row.accountId);
+  expect(store.probedModels[key]?.[0]?.name).toBe(model.name);
+  expect(shown()).toBeUndefined();
 });
 
 test('a send on a lent scale still asks the model\'s own read before it trusts the level', async () => {
