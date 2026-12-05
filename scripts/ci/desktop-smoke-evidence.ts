@@ -2,10 +2,11 @@
  * What the installed smoke prints when the core never published its endpoint:
  * the shell's process group with CPU and age, a stack sample of the shell on
  * macOS, and the end of every log the shell and core wrote. Likewise when the
- * terminal it opens never exits. The data directory is deleted afterwards, so
- * this is the only trace a failed run keeps.
+ * terminal it opens never exits; and the failed calls the core logged when it
+ * answers the smoke with -32603, masked. The data directory is deleted
+ * afterwards, so this is the only trace a failed run keeps.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const LOG_LINES = 40;
@@ -179,4 +180,200 @@ export async function terminalEvidence(options: { appPid: number; dataDir: strin
   }
   parts.push(...logTails(join(dataDir, 'logs')));
   return parts.join('\n');
+}
+
+/** The JSON-RPC code of an internal error: the handler threw, and only the core's log says what. */
+const INTERNAL_ERROR = -32603;
+/** How long before the client received the answer the core may have logged its failure. */
+const MATCH_BEFORE_MS = 1000;
+/** How far the client's clock reading may come before the core's, on the same machine. */
+const MATCH_AFTER_MS = 50;
+/** How long after the last answer the core's log buffer has surely reached the file: it writes every 250 ms. */
+const DRAIN_MS = 1000;
+/** The newest core logs read, newest first: the current one and the one a rotation just set aside. */
+const LOG_FILES = ['core.0.ndjson', 'core.1.ndjson'];
+/** How much of the end of each of them is read. */
+const READ_BYTES = 512 * 1024;
+/** How much of one cause is printed, of one line, and of the whole evidence. */
+const CAUSE_BYTES = 600;
+const LINE_BYTES = 700;
+const OUTPUT_BYTES = 8 * 1024;
+/** Room kept for the line that says what was left out. */
+const NOTE_BYTES = 64;
+/** How many answers get a header, the first ones. */
+const MAX_ANSWERS = 20;
+/** How many failed calls matching no answer are printed, the latest. */
+const UNMATCHED_RECORDS = 5;
+/** The latest time a `Date` holds. */
+const MAX_DATE_MS = 8.64e15;
+const MASK = '[masked]';
+
+/** When the test's client received an internal error, and for which of its requests. */
+export interface InternalAnswer { id: number; at: number }
+export interface FailedRecord { at: number; requestId: string; message: string }
+
+/**
+ * The request id of `raw` if it is an internal error answer to a request of
+ * this client, which numbers them from 1: nothing else of the frame is kept.
+ */
+export function internalErrorId(raw: string): number | undefined {
+  try {
+    const frame = JSON.parse(raw) as { id?: unknown; error?: { code?: unknown } } | null;
+    return Number.isSafeInteger(frame?.id) && (frame!.id as number) > 0 && frame!.error?.code === INTERNAL_ERROR ? frame!.id as number : undefined;
+  } catch { return undefined; }
+}
+
+/** A request id as the core logs one of a client's: a positive safe integer in decimal, nothing around it. */
+const isRequestId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[1-9]\d{0,15}$/.test(value) && Number.isSafeInteger(Number(value));
+
+/**
+ * The `rpc.failed` records of a core log, in its order: the method and what it
+ * threw, under the request id. A record whose time is no date, or whose
+ * request id is no positive safe decimal integer, is skipped.
+ */
+export function failedRecords(ndjson: string): FailedRecord[] {
+  return ndjson.split('\n').flatMap(line => {
+    try {
+      const record = JSON.parse(line) as { at?: unknown; event?: unknown; message?: unknown; requestId?: unknown } | null;
+      return record?.event === 'rpc.failed' && typeof record.at === 'number' && Number.isFinite(record.at) && Math.abs(record.at) <= MAX_DATE_MS
+        && isRequestId(record.requestId) && typeof record.message === 'string'
+        ? [{ at: record.at, requestId: record.requestId, message: record.message }] : [];
+    } catch { return []; }
+  });
+}
+
+/**
+ * Each of the test's answers with the records that can be its own: the same
+ * request id, logged just before the answer arrived. Every connection numbers
+ * its requests from 1, so the shell's own failure can carry the same id; an
+ * older one goes with the others, a close one stays a candidate.
+ */
+export function matchFailures(answers: InternalAnswer[], records: FailedRecord[]): { own: { answer: InternalAnswer; records: FailedRecord[] }[]; others: FailedRecord[] } {
+  const own = answers.map(answer => ({
+    answer,
+    records: records.filter(record => record.requestId === String(answer.id) && record.at >= answer.at - MATCH_BEFORE_MS && record.at <= answer.at + MATCH_AFTER_MS),
+  }));
+  const matched = new Set(own.flatMap(entry => entry.records));
+  return { own, others: records.filter(record => !matched.has(record)) };
+}
+
+const notAFile = () => Object.assign(new Error('not a file'), { code: 'not a file' });
+
+/**
+ * The last `READ_BYTES` of `file`, from its first whole line. Anything but a
+ * regular file is refused before it is opened: opening a named pipe waits for
+ * a writer. The open does not wait either, for a pipe put there since.
+ */
+function readEnd(file: string): string {
+  if (!statSync(file).isFile()) throw notAFile();
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw notAFile();
+    const size = stat.size;
+    const start = Math.max(0, size - READ_BYTES);
+    const buffer = Buffer.alloc(size - start);
+    const read = readSync(fd, buffer, 0, buffer.length, start);
+    const text = buffer.subarray(0, read).toString('utf8');
+    return start === 0 ? text : text.slice(text.indexOf('\n') + 1);
+  } finally { closeSync(fd); }
+}
+
+/** The failed calls of the newest core logs, oldest first, and the logs that could not be read. */
+function readFailures(logs: string): { records: FailedRecord[]; unreadable: string[] } {
+  const records: FailedRecord[] = [];
+  const unreadable: string[] = [];
+  for (const name of [...LOG_FILES].reverse()) {
+    const file = join(logs, name);
+    if (!existsSync(file)) continue;
+    // A rotation may rename or replace the file between the check and this read.
+    try { records.push(...failedRecords(readEnd(file))); }
+    catch (error) { unreadable.push(`${name} unreadable: ${(error as NodeJS.ErrnoException).code ?? 'error'}`); }
+  }
+  return { records, unreadable };
+}
+
+/**
+ * `text` with what looks like a secret replaced: each of `secrets`, a URL's
+ * credentials, a bearer or basic credential, the value of a field named like
+ * a token, key, secret or password, a known token prefix, a JWT, and any long
+ * run of hex or base64.
+ */
+export function maskSecrets(text: string, secrets: readonly string[] = []): string {
+  let out = text
+    .replace(/(\/\/)[^/\s:@]+:[^/\s@]+@/g, `$1${MASK}@`)
+    .replace(/\b(Bearer|Basic)\s+[\w.~+/=-]+/gi, `$1 ${MASK}`)
+    .replace(/\b(\w*(?:token|secret|password|passwd|apikey|api_key|auth|cookie|signature)\w*)(["']?\s*[:=]\s*["']?)[^\s"'&,;]+/gi, `$1$2${MASK}`)
+    .replace(/\b(?:sk|pk|rk)-[\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bxox[abpr]-[\w-]{10,}/g, MASK)
+    .replace(/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{5,}/g, MASK)
+    .replace(/\b[A-Fa-f0-9]{32,}\b/g, MASK)
+    .replace(/[\w+/-]{40,}={0,2}/g, run => /\d/.test(run) && /[A-Za-z]/.test(run) ? MASK : run);
+  // After the patterns, so a known value inside a longer secret leaves none of it.
+  for (const secret of secrets) if (secret.length >= 8) out = out.split(secret).join(MASK);
+  return out;
+}
+
+/** `text` in at most `max` bytes of UTF-8, saying so with its full size when cut. */
+function cutBytes(text: string, max: number): string {
+  const encoded = Buffer.from(text, 'utf8');
+  if (encoded.length <= max) return text;
+  const note = ` [cut, ${encoded.length} bytes]`;
+  return `${encoded.subarray(0, Math.max(0, max - note.length)).toString('utf8').replace(/\uFFFD+$/, '')}${note}`;
+}
+
+/** A logged cause on one line, so none of it can pass for a header of the evidence. */
+const oneLine = (text: string) => text.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+
+/**
+ * What the smoke prints when the core answered its own client with -32603:
+ * for each such answer the `rpc.failed` records that can be its own, all
+ * candidates, read once the core's log buffer has drained and waited for up
+ * to `waitMs`; apart, the latest failed calls that match no answer, such as
+ * the shell's own. Only these causes are printed, masked and cut, the whole
+ * within `OUTPUT_BYTES`. It never throws: the smoke's own error stays the one
+ * reported.
+ */
+export async function rpcFailureEvidence(dataDir: string, answers: InternalAnswer[], waitMs = 3000, secrets: readonly string[] = []): Promise<string> {
+  const logs = join(dataDir, 'logs');
+  const deadline = Date.now() + waitMs;
+  // A failure already written, such as the shell's with the same id, must not end the wait before the test's own is.
+  const drained = Math.min(deadline, Math.max(0, ...answers.map(answer => answer.at)) + DRAIN_MS);
+  while (Date.now() < drained) await Bun.sleep(Math.min(100, drained - Date.now()));
+  let read = readFailures(logs);
+  let matched = matchFailures(answers, read.records);
+  while (matched.own.some(entry => entry.records.length === 0) && Date.now() < deadline) {
+    await Bun.sleep(100);
+    read = readFailures(logs);
+    matched = matchFailures(answers, read.records);
+  }
+  const cause = (message: string) => cutBytes(oneLine(maskSecrets(message, secrets)), CAUSE_BYTES);
+  const at = (time: number) => new Date(time).toISOString();
+  // The section headers and each answer's header are always printed; the records fill what room is left, in order.
+  const lines: { text: string; kept: boolean }[] = [
+    { text: `--- this test's -32603 answers, each with its candidate rpc.failed records: the same request id, logged from ${MATCH_BEFORE_MS} ms before to ${MATCH_AFTER_MS} ms after it`, kept: true },
+  ];
+  for (const { answer, records } of matched.own.slice(0, MAX_ANSWERS)) {
+    const head = `request ${answer.id} answered at ${at(answer.at)}`;
+    if (records.length === 0) { lines.push({ text: `${head}: no candidate within ${waitMs} ms`, kept: true }); continue; }
+    lines.push({ text: `${head}, ${records.length} candidate${records.length === 1 ? '' : 's'}:`, kept: true });
+    for (const record of records) lines.push({ text: `  ${at(record.at)} ${cause(record.message)}`, kept: false });
+  }
+  if (matched.own.length > MAX_ANSWERS) lines.push({ text: `--- ${matched.own.length - MAX_ANSWERS} more answers left out`, kept: true });
+  const unmatched = matched.others.slice(-UNMATCHED_RECORDS);
+  lines.push({ text: unmatched.length ? `--- failed calls matching none of this test's answers, the latest ${unmatched.length} of ${matched.others.length}` : '--- failed calls matching none of this test\'s answers: none', kept: true });
+  for (const record of unmatched) lines.push({ text: `${at(record.at)} request ${record.requestId}: ${cause(record.message)}`, kept: false });
+  for (const text of read.unreadable) lines.push({ text: `--- ${text}`, kept: true });
+  const size = (text: string) => Buffer.byteLength(text) + 1;
+  const bounded = lines.map(line => ({ ...line, text: cutBytes(line.text, LINE_BYTES) }));
+  let room = OUTPUT_BYTES - NOTE_BYTES - bounded.filter(line => line.kept).reduce((sum, line) => sum + size(line.text), 0);
+  let left = 0;
+  const out = bounded.filter(line => {
+    if (line.kept) return true;
+    if (size(line.text) > room) { left += 1; return false; }
+    room -= size(line.text);
+    return true;
+  }).map(line => line.text);
+  if (left > 0) out.push(`--- ${left} lines left out to stay within ${OUTPUT_BYTES} bytes`);
+  return out.join('\n');
 }

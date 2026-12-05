@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import { startupSeconds, waitForCoreEndpoint } from './desktop-smoke-endpoint.ts';
-import { startupEvidence, terminalEvidence } from './desktop-smoke-evidence.ts';
+import { internalErrorId, rpcFailureEvidence, startupEvidence, terminalEvidence, type InternalAnswer } from './desktop-smoke-evidence.ts';
 
 const executable = resolve(process.argv[2] ?? '');
 if (!process.argv[2] || !existsSync(executable)) throw new Error('Expected an installed shell executable');
@@ -25,6 +25,10 @@ if (process.platform !== 'win32') {
 }
 let client: CoreClient | undefined;
 let corePid: number | undefined;
+/** The internal errors the core answered this test's own client, by request id and arrival. */
+const internalAnswers: InternalAnswer[] = [];
+/** Masked in that evidence, wherever a cause repeats it. */
+let coreToken: string | undefined;
 // Outside Windows, HOME is this scratch directory, so discovery reaches only
 // the stand-in CLI above; that discovery is what the smoke checks. Windows
 // still reads the runner's own profile, so its agents stay out.
@@ -58,12 +62,18 @@ try {
     });
   console.log(`Installed core published its endpoint ${((performance.now() - launched) / 1000).toFixed(1)} s after launch (budget ${seconds} s)`);
   corePid = endpoint.pid;
+  coreToken = endpoint.token;
   const origin = `http://127.0.0.1:${endpoint.port}`;
   const health = await (await fetch(`${origin}/health`, { signal: AbortSignal.timeout(5000) })).json() as { ok: boolean; pid: number };
   if (!health.ok || health.pid !== corePid) throw new Error('Core health did not match the launched instance');
   const page = await (await fetch(origin, { signal: AbortSignal.timeout(5000) })).text();
   if (!page.includes('<script') || page.includes('UI is not built')) throw new Error('Installed core did not serve the bundled UI');
-  client = await connect(`ws://127.0.0.1:${endpoint.port}/rpc`, endpoint.token);
+  client = await connect(`ws://127.0.0.1:${endpoint.port}/rpc`, endpoint.token, {
+    onFrame: raw => {
+      const id = internalErrorId(raw);
+      if (id !== undefined) internalAnswers.push({ id, at: Date.now() });
+    },
+  });
   const providers = await client.call('providers.list', {});
   if (providers.rejected.length) throw new Error(`Rejected bundled providers: ${JSON.stringify(providers.rejected)}`);
   if (process.platform !== 'win32' && !providers.loaded.find(value => value.id === 'claude')?.available) {
@@ -178,6 +188,11 @@ try {
   console.log('Installed desktop: core startup, bundled UI, authenticated RPC, Unicode paths, file editing, traced CLI and terminal passed');
 } catch (error) {
   failures.push(error);
+  // On an internal error the client sees no more; the core logged the method and its cause in files deleted below.
+  if (internalAnswers.length > 0) {
+    console.error(await rpcFailureEvidence(data, internalAnswers, 3000, coreToken === undefined ? [] : [coreToken])
+      .catch((evidenceError: unknown) => `--- RPC failure evidence failed: ${evidenceError instanceof Error ? evidenceError.message : String(evidenceError)}`));
+  }
 } finally {
   client?.close();
   if (reopened) { reopened.kill(); await reopened.exited; }
