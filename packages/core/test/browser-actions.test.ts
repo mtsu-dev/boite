@@ -89,9 +89,11 @@ real('select picks in a list a page builds, a click out of reach says why, and a
   expect(await thrown(command({ kind: 'select', selector: '#fruit', values: ['Apple', 'Cherry pie'] }))).toThrow('this combobox takes one value; nothing was selected');
   // A combobox the page ties to no list takes the one its click drew, never a list already on screen.
   expect(await command({ kind: 'select', selector: '#loose', values: ['Pear'] })).toMatchObject({ value: ['Pear'] });
+  // One found open with its list not drawn yet is closed, then opened: the Pear list on screen is not its own.
+  expect(await command({ kind: 'select', selector: '#ajar', values: ['Fig'] })).toMatchObject({ value: ['Fig'] });
   expect(await thrown(command({ kind: 'select', selector: '#looser', values: ['Pear'] }))).toThrow('the page does not say which list this combobox opens (no aria-controls), and 2 lists are on screen');
   // Every value is checked before the first click: an unknown one leaves the list as it was.
-  expect(await thrown(command({ kind: 'select', selector: '[aria-label=Sizes]', values: ['Small', 'Huge'] }))).toThrow('no option "Huge"; options are ["Small","Large"]');
+  expect(await thrown(command({ kind: 'select', selector: '[aria-label=Sizes]', values: ['Small', 'Huge'] }))).toThrow('no option "Huge"; options are ["Small","Large"]; nothing was selected');
   expect(await evaluate('document.querySelectorAll("[aria-label=Sizes] [aria-selected=true]").length')).toBe(0);
   // Every option is searched, past the 25 an error lists.
   expect(await command({ kind: 'select', selector: '[aria-label=Many]', values: ['Item 230'] })).toMatchObject({ value: ['Item 230'] });

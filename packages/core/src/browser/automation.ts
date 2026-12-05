@@ -534,7 +534,7 @@ async function check(page: AgentPage, scope: Scope, selector: string, wanted: bo
 }
 
 interface ListPick { ref: string | null; name: string; disabled: boolean; selected: boolean }
-interface CustomList { kind: 'native' | 'combobox' | 'listbox'; multiple?: boolean; open?: boolean; count?: number; names?: string[]; picks?: (ListPick | null)[] }
+interface CustomList { kind: 'native' | 'combobox' | 'listbox'; multiple?: boolean; loose?: boolean; open?: boolean; count?: number; names?: string[]; picks?: (ListPick | null)[] }
 /** How long a combobox has to draw its options once clicked open. */
 const LIST_OPEN_MS = 2000;
 
@@ -551,6 +551,17 @@ async function select(page: AgentPage, scope: Scope, selector: string, values: s
   const read = () => run<CustomList>(scope.channel, `return K.customList(${js(selector)}, ${js(values)}, ${opened})`);
   let list = await read();
   if (list.kind === 'native') return { value: await run(scope.channel, `return K.select(${js(selector)}, ${js(values)})`) };
+  if (list.loose) {
+    // Open already and tied to no list: closed, then opened, the list its click draws is surely its own.
+    const closed = await click(page, scope, selector, { count: 1 });
+    if (closed.closed) throw closed.closed;
+    note = closed.note;
+    for (const end = Date.now() + LIST_OPEN_MS; ; await sleep(50)) {
+      list = await read();
+      if (!list.loose || Date.now() >= end) break;
+    }
+    if (list.loose) throw new Error(`${selector} is open, names no list (no aria-controls) and does not close when clicked; click the option`);
+  }
   const open = async () => {
     if (list.open && list.count) return;
     if (list.kind === 'listbox') throw new Error(`${selector} lists no option to select; take a snapshot`);
@@ -570,11 +581,15 @@ async function select(page: AgentPage, scope: Scope, selector: string, values: s
   const refuse = (at: number) => {
     const pick = list.picks?.[at];
     if (!pick) throw new Error(`no option ${JSON.stringify(values[at])}; options are ${JSON.stringify(list.names ?? [])}${(list.count ?? 0) > 25 ? ` and ${(list.count ?? 0) - 25} more` : ''}`);
-    if (pick.disabled) throw new Error(`option ${JSON.stringify(pick.name)} is disabled; nothing was selected`);
+    if (pick.disabled) throw new Error(`option ${JSON.stringify(pick.name)} is disabled`);
     if (!pick.ref) throw new Error('the page holds too many refs to name the option; take a snapshot, then click the option');
     return { ...pick, ref: pick.ref };
   };
-  values.forEach((_, at) => refuse(at));
+  try {
+    values.forEach((_, at) => refuse(at));
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : String(error)}; nothing was selected`);
+  }
   const picked: string[] = [];
   try {
     for (let at = 0; at < values.length; at++) {
@@ -590,7 +605,7 @@ async function select(page: AgentPage, scope: Scope, selector: string, values: s
     }
   } catch (error) {
     if (!picked.length) throw error;
-    throw new Error(`selected ${JSON.stringify(picked)}, then: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`selected ${JSON.stringify(picked)}, then stopped: ${error instanceof Error ? error.message : String(error)}`);
   }
   return { value: picked, ...(note ? { note } : {}) };
 }

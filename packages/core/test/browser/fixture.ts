@@ -183,6 +183,7 @@ const LISTS = `<!doctype html><title>Lists</title>
 <div id=again><button onclick="document.title='saved'">Save</button></div>
 <button id=redraw onclick="window.first ??= again.firstElementChild; again.innerHTML=again.innerHTML">Redraw</button>
 <button id=loose role=combobox onclick="this.after(Object.assign(document.createElement('ul'), { role: 'listbox', innerHTML: '<li role=option>Pear</li>' }))">Loose</button>
+<button id=ajar role=combobox aria-expanded=true onclick="const open = this.getAttribute('aria-expanded') !== 'true'; this.setAttribute('aria-expanded', open); if (open) this.after(Object.assign(document.createElement('ul'), { id: 'ajar-list', role: 'listbox', innerHTML: '<li role=option>Fig</li>' })); else document.getElementById('ajar-list')?.remove()">Ajar</button>
 <button id=looser role=combobox onclick="for (let i = 0; i &lt; 2; i++) this.after(Object.assign(document.createElement('ul'), { role: 'listbox', innerHTML: '<li role=option>Pear</li>' }))">Looser</button>
 <div id=twice><button>Edit</button></div>
 <button id=double onclick="twice.innerHTML='<button>Edit</button><button>Edit</button>'">Double</button>

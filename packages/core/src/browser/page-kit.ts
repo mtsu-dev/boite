@@ -643,7 +643,8 @@ function agentKit() {
    * aria-owns, on it or on a combobox inside it, else of a listbox inside it.
    * For a combobox whose page names none, `opened` (the core clicked it) takes
    * the one listbox that appeared since the read before that click; with
-   * several the list is a guess, so it is refused. Each value is matched here
+   * several the list is a guess, so it is refused. Such a combobox found open
+   * is `loose`: the core closes it, then opens it. Each value is matched here
    * against every option, and a match gets a ref for the core's native click.
    */
   K.customList = (target, values = [], opened = false) => {
@@ -658,7 +659,8 @@ function agentKit() {
       lists = Array.from(el.querySelectorAll('[role=listbox]')).filter(visible);
       if (!lists.length) {
         const shown = Array.from(doc.querySelectorAll('[role=listbox]')).filter(visible);
-        const fresh = opened ? shown.filter(list => !K.listsBefore?.has(list)) : expanded ? shown : [];
+        // Open already, it tells nothing of which list is its own: `loose` asks the core to close it first.
+        const fresh = opened ? shown.filter(list => !K.listsBefore?.has(list)) : [];
         if (!opened) K.listsBefore = new WeakSet(shown);
         if (fresh.length > 1) throw new Error('the page does not say which list this combobox opens (no aria-controls), and ' + fresh.length + ' lists are on screen; click it, then click the option');
         lists = fresh;
@@ -674,6 +676,7 @@ function agentKit() {
     };
     return {
       kind: box, multiple: lists.some(list => list.getAttribute('aria-multiselectable') === 'true'),
+      loose: box === 'combobox' && !opened && expanded && !ids.length && !el.querySelector('[role=listbox]'),
       open: box === 'listbox' || expanded || options.length > 0, count: options.length, names: options.slice(0, 25).map(at => at.name),
       picks: values.map(wanted => {
         const at = match(wanted);

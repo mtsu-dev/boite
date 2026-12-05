@@ -526,7 +526,8 @@ a page builds itself, `K.customList` reads a combobox (`role=combobox`, or
 `aria-haspopup=listbox`) or a listbox: the options of the listboxes it names
 with `aria-controls` or `aria-owns`, on it or on a combobox or input inside it,
 else of a listbox inside it. A combobox whose page names no list takes the one
-listbox its click drew, and is refused when it drew several. The core clicks
+listbox its click drew, and is refused when it drew several; one found open
+is clicked closed first. The core clicks
 a closed combobox open with native input, as a person would, waits up to 2 s
 for it to say `aria-expanded="true"` and list options, then the kit matches
 each value against every option: its `data-value` or `value`, its name, then
@@ -535,7 +536,7 @@ first click: one no option matches is refused with the first 25 names, an
 option marked `aria-disabled` or `data-disabled` is refused, and so are several
 values for a list without `aria-multiselectable`. Each option is then clicked
 with native input through a ref it gets; a list that closed after a pick is
-opened again, and a failure after a pick names what was selected. An option a
+opened again, and a failure after a pick names what was selected before it. An option a
 multiple list has already selected is not clicked again, since a click would
 drop it. A combobox that lists nothing once open may search: the error says to
 fill it first.
