@@ -153,3 +153,23 @@ test('a core from before the stream does not announce it and still answers frame
     expect('base64' in frame && frame.base64.length > 0).toBe(true);
   } finally { client.close(); }
 });
+test('the agent clicks as in the core: right and middle clicks tap nothing, a double click taps twice, back and forward move through history', async () => {
+  const client = new FakeClient({ delayMs: 0 }), threadId = 't-trace';
+  try {
+    await client.connect();
+    await client.call('threads.subscribe', { threadId });
+    await client.call('browser.command', { threadId, action: { kind: 'open', url: 'https://example.com/docs' } });
+    await client.call('browser.command', { threadId, action: { kind: 'navigate', url: 'https://example.com/shop' } });
+    const taps = async () => /Taps: (\d+)/.exec(String(((await client.call('browser.command', { threadId, action: { kind: 'snapshot' } })).value as { text: string }).text))?.[1];
+    for (const button of ['right', 'middle'] as const) await client.call('browser.command', { threadId, action: { kind: 'click', selector: '@e2', button } });
+    expect(await taps()).toBe('0');
+    await client.call('browser.command', { threadId, action: { kind: 'click', selector: '@e2', count: 2, modifiers: ['shift'] } });
+    expect(await taps()).toBe('2');
+    await client.call('browser.command', { threadId, action: { kind: 'click', selector: '@e2' } });
+    expect(await taps()).toBe('3');
+    await client.call('browser.command', { threadId, action: { kind: 'click', selector: '@e2', button: 'back' } });
+    expect((await client.call('browser.command', { threadId, action: { kind: 'snapshot' } })).url).toBe('https://example.com/docs');
+    await client.call('browser.command', { threadId, action: { kind: 'click', selector: '@e2', button: 'forward' } });
+    expect((await client.call('browser.command', { threadId, action: { kind: 'snapshot' } })).url).toBe('https://example.com/shop');
+  } finally { client.close(); }
+});

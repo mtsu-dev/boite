@@ -141,7 +141,10 @@ const SNAPSHOT_FRAMES_MAX = 30;
 /** What a snapshot holds at most, frames included; the page kit stops there too. */
 const SNAPSHOT_CHARS = 40_000;
 
-interface SnapshotPart { text: string; refs: number; truncated: boolean; blocks: unknown; frames?: Array<{ ref: string; at: number; depth: number }> }
+/** `hints`: the lines of controls the agent could not tell apart, as they read with their hint, by line number. */
+interface SnapshotPart { text: string; refs: number; truncated: boolean; blocks: unknown; frames?: Array<{ ref: string; at: number; depth: number }>; hints?: unknown }
+/** A snapshot's lines, and beside each the same line with its hint when it has one. */
+interface SnapshotLines { lines: string[]; hinted: Array<string | undefined> }
 interface Reading { left: number; max: number; frames: number; refs: number; truncated: boolean; state: SnapshotState; options: Record<string, unknown> }
 
 /** The first lines that fit in `max` characters, and a line counting the rest. */
@@ -170,7 +173,8 @@ async function snapshot(page: AgentPage, action: Extract<BrowserAction, { kind: 
   // The top document's later blocks need no route: a ref without one is its own.
   for (const block of blocksOf(top)) if (block >= state.next) state.next = block + 1;
   const reading: Reading = { left: max - top.text.length, max, frames: 0, refs: top.refs, truncated: top.truncated === true, state, options };
-  const lines = await withFrames(page, page, [], top, reading);
+  const { lines, hinted } = await withFrames(page, page, [], top, reading);
+  addHints(lines, hinted, max);
   const key = js({ ...options, selector: action.selector }), previous = state.last.get(key), full = lines.join('\n');
   const same = action.view === 'diff' && previous && previous.token === top.token && !previous.truncated && !reading.truncated;
   const diff = same ? snapshotDiff(previous.lines, lines) : null;
@@ -192,20 +196,47 @@ function blocksOf(part: SnapshotPart): number[] {
   return Array.isArray(part.blocks) ? part.blocks.filter((block): block is number => Number.isSafeInteger(block) && block >= 0 && block < 1e9) : [];
 }
 
-async function withFrames(page: AgentPage, channel: FrameChannel, route: string[], part: SnapshotPart, reading: Reading): Promise<string[]> {
+/**
+ * Hints go in once every document has been read, in the room the text left
+ * under `max`, from the top: a frame gets the share of the size it would get
+ * without them. A hint that would pass `max` is left out.
+ */
+function addHints(lines: string[], hinted: Array<string | undefined>, max: number): void {
+  let room = max - lines.join('\n').length;
+  for (let at = 0; at < lines.length; at++) {
+    const line = hinted[at];
+    if (line === undefined || line.length - lines[at]!.length > room) continue;
+    room -= line.length - lines[at]!.length; lines[at] = line;
+  }
+}
+
+/** The hinted lines a document gave, placed by line; the page can write anything there. */
+function hintsOf(part: SnapshotPart, count: number): Array<string | undefined> {
+  const hinted: Array<string | undefined> = new Array(count).fill(undefined);
+  if (!Array.isArray(part.hints)) return hinted;
+  for (const entry of part.hints) {
+    if (!Array.isArray(entry) || !Number.isSafeInteger(entry[0]) || entry[0] < 0 || entry[0] >= count || typeof entry[1] !== 'string') continue;
+    hinted[entry[0]] = entry[1];
+  }
+  return hinted;
+}
+
+async function withFrames(page: AgentPage, channel: FrameChannel, route: string[], part: SnapshotPart, reading: Reading): Promise<SnapshotLines> {
   const lines = part.text ? part.text.split('\n') : [];
+  const hinted = hintsOf(part, lines.length);
   const { state } = reading;
   let shift = 0;
   for (const frame of part.frames ?? []) {
     const indent = '  '.repeat(reading.options.interactive ? 0 : frame.depth);
-    let inner: string[];
-    if (reading.frames >= SNAPSHOT_FRAMES_MAX || reading.left <= 0) { reading.truncated = true; inner = [`${indent}- note: not read, the snapshot is full; snapshot -s <selector> reads a part of the page`]; }
+    let inner: SnapshotLines;
+    const note = (text: string): SnapshotLines => ({ lines: [`${indent}- note: ${text}`], hinted: [undefined] });
+    if (reading.frames >= SNAPSHOT_FRAMES_MAX || reading.left <= 0) { reading.truncated = true; inner = note('not read, the snapshot is full; snapshot -s <selector> reads a part of the page'); }
     else {
       reading.frames++;
       const child = await enter(page, channel, frame.ref).catch(() => null);
       const granted = state.next;
       const read = child && await run<SnapshotPart>(child, `return K.snapshot(${js({ ...reading.options, grant: granted, base: frame.depth, maxChars: reading.left, limit: reading.max })})`, 5000).catch(() => null);
-      if (!child || !read) inner = [`${indent}- note: this frame could not be read`];
+      if (!child || !read) inner = note('this frame could not be read');
       else {
         const inside = [...route, frame.ref];
         for (const block of blocksOf(read)) {
@@ -220,10 +251,10 @@ async function withFrames(page: AgentPage, channel: FrameChannel, route: string[
       }
     }
     // With -i, a frame with nothing to act on says nothing.
-    if (!inner.length && reading.options.interactive) { lines.splice(frame.at - 1 + shift, 1); shift--; continue; }
-    lines.splice(frame.at + shift, 0, ...inner); shift += inner.length;
+    if (!inner.lines.length && reading.options.interactive) { lines.splice(frame.at - 1 + shift, 1); hinted.splice(frame.at - 1 + shift, 1); shift--; continue; }
+    lines.splice(frame.at + shift, 0, ...inner.lines); hinted.splice(frame.at + shift, 0, ...inner.hinted); shift += inner.lines.length;
   }
-  return lines;
+  return { lines, hinted };
 }
 
 interface PageState { url: string; title: string; ready: 'loading' | 'interactive' | 'complete'; token: string; leaving: boolean; quiet?: number }
@@ -431,12 +462,15 @@ async function pointOf(scope: Scope, selector: string, mode: string): Promise<Po
  * is refused and the cover named with its controls, so the agent deals with it
  * first, unless `force` asks for a click through the DOM, which a page can
  * tell from a person's. A hidden tab has no native input and is always driven
- * through the DOM.
+ * through the DOM. The back and forward buttons, which only the browser acts
+ * on, are never pressed through the DOM.
  */
 async function click(page: AgentPage, scope: Scope, selector: string, press: Press, force = false, command = 'click'): Promise<{ note?: string; closed?: CdpSessionDetachedError }> {
   const point = await pointOf(scope, selector, 'click');
   if (point && !point.covered) return { closed: await nativeClick(page, scope, selector, point, press) };
   if (point?.covered && !force) throw new Error(`${selector} is covered by ${point.covered}, which a click there would hit; nothing was clicked. Close or accept what covers it first, or ${command} --force to click it through the DOM`);
+  // The back and forward buttons move through history in the browser, not in the page: an event cannot do that.
+  if (press.button === 'back' || press.button === 'forward') throw new Error(`${selector} ${point?.covered ? `is covered by ${point.covered}` : 'cannot take native input'} and a click through the DOM cannot press the ${press.button} button; nothing was clicked. Use ${press.button} to move through the tab's history`);
   await run(scope.channel, `return K.dom('click', ${js(selector)}, ${js(press)})`);
   return { note: point?.covered ? `the element was covered by ${point.covered}; it was clicked through the DOM` : undefined };
 }

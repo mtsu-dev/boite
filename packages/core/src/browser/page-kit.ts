@@ -249,22 +249,26 @@ function agentKit() {
     if (opts.selector && !roots.length) throw new Error('no element matches ' + opts.selector);
     for (const root of roots) walk(root, opts.base || 0);
     flush();
-    // A hint after the ref of a control whose name is empty or another control's of the same role in this snapshot.
+    // A hint after the ref of a control whose name is empty or another control's of the same role in its own
+    // document: a frame of the same origin, walked here, counts apart, as one of another origin does.
     // A line only ever changes when the page does, so a repeated snapshot's diff stays as quiet as before.
+    // The hinted lines go back beside the text, not in it: the core adds them once every frame has had its
+    // share of the size, so hints never crowd out a frame's controls.
     const shared = new Map();
-    for (const c of controls) shared.set(c.r + ' ' + c.n, (shared.get(c.r + ' ' + c.n) ?? 0) + 1);
     for (const c of controls) {
-      if (c.n && shared.get(c.r + ' ' + c.n) === 1) continue;
+      const counts = shared.get(c.el.ownerDocument) ?? new Map();
+      shared.set(c.el.ownerDocument, counts);
+      counts.set(c.r + ' ' + c.n, (counts.get(c.r + ' ' + c.n) ?? 0) + 1);
+    }
+    const hints = [];
+    for (const c of controls) {
+      if (c.n && shared.get(c.el.ownerDocument).get(c.r + ' ' + c.n) === 1) continue;
       const hint = hintOf(c.el);
-      if (!hint) continue;
-      const line = '  '.repeat(opts.interactive ? 0 : c.depth) + '- ' + describe(c.el, c.r, c.ref, opts, hint, c.n);
-      // The snapshot stays within its size: a hint that would pass it is left out.
-      if (size + line.length - out[c.at].length > MAX) continue;
-      size += line.length - out[c.at].length; out[c.at] = line;
+      if (hint) hints.push([c.at, '  '.repeat(opts.interactive ? 0 : c.depth) + '- ' + describe(c.el, c.r, c.ref, opts, hint, c.n)]);
     }
     if (truncated) out.push('  '.repeat(opts.interactive ? 0 : opts.base || 0) + '- note: snapshot truncated at ' + (opts.limit || MAX) + ' characters; use snapshot -i, -s <selector> or -d <depth>');
     if (!out.length && !opts.base) out.push(document.readyState === 'loading' ? '- note: the page is still loading' : '- note: no visible content');
-    return { text: out.join('\n'), refs: n, frames, truncated, blocks: K.blocks.slice(-50) };
+    return { text: out.join('\n'), refs: n, frames, truncated, blocks: K.blocks.slice(-50), hints };
   };
 
   K.find = target => {
@@ -412,7 +416,9 @@ function agentKit() {
     }
     return point;
   };
-  const fire = (el, type, init = {}) => el.dispatchEvent(new (type.startsWith('pointer') ? (window.PointerEvent ?? MouseEvent) : type.startsWith('key') ? KeyboardEvent : type === 'input' ? (window.InputEvent ?? Event) : type === 'change' ? Event : MouseEvent)(type, { bubbles: true, cancelable: true, composed: true, ...init }));
+  // Chromium sends click, auxclick and contextmenu as pointer events, as it does pointerdown and pointerup.
+  const POINTER = new Set(['click', 'auxclick', 'contextmenu']);
+  const fire = (el, type, init = {}) => el.dispatchEvent(new (type.startsWith('pointer') || POINTER.has(type) ? (window.PointerEvent ?? MouseEvent) : type.startsWith('key') ? KeyboardEvent : type === 'input' ? (window.InputEvent ?? Event) : type === 'change' ? Event : MouseEvent)(type, { bubbles: true, cancelable: true, composed: true, ...init }));
   const setValue = (el, value) => {
     if (el.isContentEditable) { el.textContent = value; }
     else {
@@ -421,26 +427,28 @@ function agentKit() {
     }
     fire(el, 'input', { inputType: 'insertText', data: value }); fire(el, 'change');
   };
+  // The events a person's click fires, as Chromium fires them on Linux: the left button clicks, another fires
+  // auxclick, and the right one opens the context menu once pressed. Pointer events come from the mouse, pointer 1,
+  // with a detail of 0; the primary one is the press and release, not the click. The back and forward buttons
+  // go through history in the browser, which no event here can do: the core never sends them this way.
   // A button's `button` number and `buttons` bit, as a mouse event carries them.
-  const BUTTONS = { left: [0, 1], middle: [1, 4], right: [2, 2], back: [3, 8], forward: [4, 16] };
-  // The events a person's click fires, in Chromium's order on Linux: the left button clicks, another fires auxclick,
-  // and the right one opens the context menu once pressed.
+  const BUTTONS = { left: [0, 1], middle: [1, 4], right: [2, 2] };
+  const MOUSE = { pointerId: 1, pointerType: 'mouse' };
   const domClick = (el, press) => {
     const { count = 1, button: name = 'left', modifiers = [] } = typeof press === 'number' ? { count: press } : press ?? {};
-    const [button, bit] = BUTTONS[name] ?? BUTTONS.left;
+    if (!BUTTONS[name]) throw new Error('a click through the DOM cannot press the ' + name + ' button');
+    const [button, bit] = BUTTONS[name];
     const keys = { altKey: modifiers.includes('alt'), ctrlKey: modifiers.includes('control'), metaKey: modifiers.includes('meta'), shiftKey: modifiers.includes('shift') };
     el = operable(el);
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     for (let i = 1; i <= count; i++) {
-      fire(el, 'pointerover', keys); fire(el, 'mouseover', keys);
-      fire(el, 'pointerdown', { detail: i, button, buttons: bit, ...keys }); fire(el, 'mousedown', { detail: i, button, buttons: bit, ...keys });
+      fire(el, 'pointerover', { ...MOUSE, isPrimary: true, ...keys }); fire(el, 'mouseover', keys);
+      fire(el, 'pointerdown', { ...MOUSE, isPrimary: true, button, buttons: bit, ...keys }); fire(el, 'mousedown', { detail: i, button, buttons: bit, ...keys });
       if (typeof el.focus === 'function') el.focus();
-      if (name === 'right') fire(el, 'contextmenu', { button, buttons: bit, ...keys });
-      fire(el, 'pointerup', { detail: i, button, ...keys }); fire(el, 'mouseup', { detail: i, button, ...keys });
-      if (button) fire(el, 'auxclick', { detail: i, button, ...keys });
-      // `click()` runs the element's own behaviour (a link, a checkbox) but holds no key.
-      else if (modifiers.length) fire(el, 'click', { detail: i, ...keys });
-      else el.click();
+      if (name === 'right') fire(el, 'contextmenu', { ...MOUSE, button, buttons: bit, ...keys });
+      fire(el, 'pointerup', { ...MOUSE, isPrimary: true, button, ...keys }); fire(el, 'mouseup', { detail: i, button, ...keys });
+      // A click event dispatched runs the element's own behaviour (a link, a checkbox) as `click()` does, and holds the keys.
+      fire(el, button ? 'auxclick' : 'click', { ...MOUSE, detail: i, button, ...keys });
     }
     if (count === 2 && !button) fire(el, 'dblclick', { detail: 2, ...keys });
   };

@@ -175,13 +175,14 @@ function parseSnapshot(context: BrowserParseContext): BrowserAction {
   return action;
 }
 
-const MODIFIER_NAMES: Record<string, BrowserModifier> = { alt: 'alt', control: 'control', ctrl: 'control', meta: 'meta', cmd: 'meta', command: 'meta', shift: 'shift' };
+// A Map, not an object: `constructor` or `__proto__` must not read an inherited property as a key.
+const MODIFIER_NAMES = new Map<string, BrowserModifier>([['alt', 'alt'], ['control', 'control'], ['ctrl', 'control'], ['meta', 'meta'], ['cmd', 'meta'], ['command', 'meta'], ['shift', 'shift']]);
 
 /** agent-browser's `--modifiers` list: names joined by a comma or a plus, in any case, with ctrl, cmd and command as aliases. */
 function parseModifiers(list: string, command = 'click'): BrowserModifier[] {
   const keys = new Set<BrowserModifier>();
   for (const part of list.split(/[,+]/)) {
-    const key = MODIFIER_NAMES[part.trim().toLowerCase()];
+    const key = MODIFIER_NAMES.get(part.trim().toLowerCase());
     if (!key) throw new Error(`browser ${command} --modifiers: unknown modifier ${JSON.stringify(part.trim())}; use alt, control, meta or shift, joined by a comma`);
     keys.add(key);
   }

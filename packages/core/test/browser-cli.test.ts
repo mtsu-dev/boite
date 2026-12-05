@@ -120,6 +120,11 @@ test('the browser CLI reads agent-browser command lines into actions', () => {
   expect(() => read(['click', '@e2', '--button', 'side'])).toThrow('browser click --button takes left, right, middle, back, forward');
   expect(() => read(['click', '@e2', '--modifiers', 'ctrl,super'])).toThrow('unknown modifier "super"');
   expect(() => read(['click', '@e2', '--modifiers', 'shift,'])).toThrow('unknown modifier ""');
+  // A name an object inherits is no key: it is refused, not read as a plain click.
+  for (const inherited of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    expect(() => read(['click', '@e2', '--modifiers', inherited])).toThrow(`unknown modifier "${inherited}"`);
+    expect(() => read(['click', '@e2', '--button', inherited])).toThrow('--button takes left, right, middle, back, forward');
+  }
   expect(() => read(['click', '@e2', '--button'])).toThrow('--button needs a value');
   expect(() => read(['click', '@e2', '--bogus'])).toThrow('does not take "--bogus"');
   // A script or a client sends the action itself: the contract refuses what the CLI would.

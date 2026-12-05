@@ -281,30 +281,44 @@ real('click and dblclick press the button and hold the keys they are given, in t
   const io: CliIo = { cwd: harness.dataDir, env: {}, out: () => {}, err: () => {} };
   const cli = async (...args: string[]) => (await browserCommand(args, io, agent, threadId)).lines.join('\n');
   const log = async () => await evaluate('log.splice(0)') as string[];
+  await cli('open', '-q', url('/hints'));
   await cli('open', '-q', url('/click-probe'));
   // A right click opens the page's context menu and clicks nothing. The menu opens on the press or on the
   // release depending on the OS, so only the press, release and auxclick keep their places.
   await cli('click', '-q', '#target', '--button', 'right');
   const right = await log();
-  expect(right.filter(entry => !entry.startsWith('contextmenu:'))).toEqual(['mousedown:b2:d1:c0s0a0m0:t1', 'mouseup:b2:d1:c0s0a0m0:t1', 'auxclick:b2:d1:c0s0a0m0:t1']);
-  expect(right.filter(entry => entry.startsWith('contextmenu:'))).toEqual([expect.stringMatching(/^contextmenu:b2:d\d:c0s0a0m0:t1$/)]);
+  expect(right.filter(entry => !entry.startsWith('contextmenu:'))).toEqual(['mousedown:b2:d1:c0s0a0m0:t1:p-', 'mouseup:b2:d1:c0s0a0m0:t1:p-', 'auxclick:b2:d1:c0s0a0m0:t1:pmouse1']);
+  expect(right.filter(entry => entry.startsWith('contextmenu:'))).toEqual([expect.stringMatching(/^contextmenu:b2:d\d:c0s0a0m0:t1:pmouse1$/)]);
   // A middle click with keys held: auxclick, never click. The list takes a comma or a plus, in any case.
   await cli('click', '-q', '--button', 'middle', '--modifiers', 'Control+shift', '#target');
-  expect(await log()).toEqual(['mousedown:b1:d1:c1s1a0m0:t1', 'mouseup:b1:d1:c1s1a0m0:t1', 'auxclick:b1:d1:c1s1a0m0:t1']);
+  expect(await log()).toEqual(['mousedown:b1:d1:c1s1a0m0:t1:p-', 'mouseup:b1:d1:c1s1a0m0:t1:p-', 'auxclick:b1:d1:c1s1a0m0:t1:pmouse1']);
   await cli('click', '-q', '#target', '--modifiers', 'alt,cmd');
-  expect(await log()).toEqual(['mousedown:b0:d1:c0s0a1m1:t1', 'mouseup:b0:d1:c0s0a1m1:t1', 'click:b0:d1:c0s0a1m1:t1']);
+  expect(await log()).toEqual(['mousedown:b0:d1:c0s0a1m1:t1:p-', 'mouseup:b0:d1:c0s0a1m1:t1:p-', 'click:b0:d1:c0s0a1m1:t1:pmouse1']);
   // A double click is two whole clicks, then dblclick, with the keys held throughout.
   await cli('dblclick', '-q', '#target', '--modifiers', 'shift');
-  expect(await log()).toEqual(['mousedown:b0:d1:c0s1a0m0:t1', 'mouseup:b0:d1:c0s1a0m0:t1', 'click:b0:d1:c0s1a0m0:t1',
-    'mousedown:b0:d2:c0s1a0m0:t1', 'mouseup:b0:d2:c0s1a0m0:t1', 'click:b0:d2:c0s1a0m0:t1', 'dblclick:b0:d2:c0s1a0m0:t1']);
+  expect(await log()).toEqual(['mousedown:b0:d1:c0s1a0m0:t1:p-', 'mouseup:b0:d1:c0s1a0m0:t1:p-', 'click:b0:d1:c0s1a0m0:t1:pmouse1',
+    'mousedown:b0:d2:c0s1a0m0:t1:p-', 'mouseup:b0:d2:c0s1a0m0:t1:p-', 'click:b0:d2:c0s1a0m0:t1:pmouse1', 'dblclick:b0:d2:c0s1a0m0:t1:p-']);
   // A wrong button or key is refused before anything is pressed.
   expect(String((await rejection(browserCommand(['click', '#target', '--button', 'side'], io, agent, threadId))).reason)).toContain('--button takes left, right, middle, back, forward');
   expect(String((await rejection(browserCommand(['click', '#target', '--modifiers', 'ctrl,super'], io, agent, threadId))).reason)).toContain('unknown modifier "super"');
   expect(await log()).toEqual([]);
-  // Through the DOM, past a cover, the same button and keys reach the page, which can tell they are not a person's.
+  // Through the DOM, past a cover, the same events from the same pointer, button and keys reach the page, which can tell they are not a person's.
   await evaluate(`document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0;z-index:5"></div>'); true`);
   await cli('click', '-q', '#target', '--button', 'right', '--modifiers', 'meta', '--force');
-  expect(await log()).toEqual(['mousedown:b2:d1:c0s0a0m1:t0', 'contextmenu:b2:d0:c0s0a0m1:t0', 'mouseup:b2:d1:c0s0a0m1:t0', 'auxclick:b2:d1:c0s0a0m1:t0']);
+  expect(await log()).toEqual(['mousedown:b2:d1:c0s0a0m1:t0:p-', 'contextmenu:b2:d0:c0s0a0m1:t0:pmouse1', 'mouseup:b2:d1:c0s0a0m1:t0:p-', 'auxclick:b2:d1:c0s0a0m1:t0:pmouse1']);
+  await cli('dblclick', '-q', '#target', '--force');
+  expect(await log()).toEqual(['mousedown:b0:d1:c0s0a0m0:t0:p-', 'mouseup:b0:d1:c0s0a0m0:t0:p-', 'click:b0:d1:c0s0a0m0:t0:pmouse1',
+    'mousedown:b0:d2:c0s0a0m0:t0:p-', 'mouseup:b0:d2:c0s0a0m0:t0:p-', 'click:b0:d2:c0s0a0m0:t0:pmouse1', 'dblclick:b0:d2:c0s0a0m0:t0:p-']);
+  // The back and forward buttons move through history, which no event can: through the DOM they are refused.
+  for (const button of ['back', 'forward']) {
+    expect(String((await rejection(browserCommand(['click', '#target', '--button', button, '--force'], io, agent, threadId))).reason)).toContain(`a click through the DOM cannot press the ${button} button; nothing was clicked`);
+  }
+  expect(await log()).toEqual([]);
+  // Uncovered, the native back button takes the tab back a page.
+  await evaluate(`document.body.lastElementChild.remove(); true`);
+  await cli('click', '-q', '#target', '--button', 'back');
+  for (let i = 0; i < 50 && await evaluate('document.title') !== 'Hints'; i++) await Bun.sleep(50);
+  expect(await evaluate('document.title')).toBe('Hints');
   // In a frame of another site, the native press reaches its element with the same button and keys.
   await cli('open', '-q', url());
   const framed = url('/click-probe').replace('127.0.0.1', 'localhost');
@@ -314,8 +328,8 @@ real('click and dblclick press the button and hold the keys they are given, in t
   await cli('click', '-q', `@${ref}`, '--button', 'right', '--modifiers', 'shift');
   let messages: string[] = [];
   for (let i = 0; i < 50 && !messages.some(entry => entry.startsWith('auxclick:')); i++) { await Bun.sleep(50); messages = await evaluate('messages') as string[]; }
-  expect(messages.filter(entry => !entry.startsWith('contextmenu:'))).toEqual(['mousedown:b2:d1:c0s1a0m0:t1', 'mouseup:b2:d1:c0s1a0m0:t1', 'auxclick:b2:d1:c0s1a0m0:t1']);
-  expect(messages.filter(entry => entry.startsWith('contextmenu:'))).toEqual([expect.stringMatching(/^contextmenu:b2:d\d:c0s1a0m0:t1$/)]);
+  expect(messages.filter(entry => !entry.startsWith('contextmenu:'))).toEqual(['mousedown:b2:d1:c0s1a0m0:t1:p-', 'mouseup:b2:d1:c0s1a0m0:t1:p-', 'auxclick:b2:d1:c0s1a0m0:t1:pmouse1']);
+  expect(messages.filter(entry => entry.startsWith('contextmenu:'))).toEqual([expect.stringMatching(/^contextmenu:b2:d\d:c0s1a0m0:t1:pmouse1$/)]);
 }, 60_000);
 
 real('a snapshot hints at what tells apart controls with no name or a shared one, and a repeated snapshot stays a quiet diff', async () => {
@@ -349,4 +363,32 @@ real('a snapshot hints at what tells apart controls with no name or a shared one
   // A name no longer shared drops its hint, on both controls that shared it. On a page this short the whole list is shorter than its diff.
   await evaluate(`document.querySelector('[name=login-email]').placeholder = 'Sign-in email'; true`);
   expect((await tree()).split('\n')).toEqual([...lines.slice(0, 4), '- textbox "Sign-in email" [ref=e5]', '- textbox "Email" [ref=e6]', ...lines.slice(6, 9), '- clickable "Edit" [ref=e11] hint="in:Invoice 3"', ...lines.slice(9)]);
+}, 60_000);
+
+real('hints count names in each document apart and leave the frames of another site their share of a big snapshot', async () => {
+  const { agent, threadId } = browserFixture;
+  const tree = async () => String(((await agent.call('browser.command', { threadId, action: { kind: 'snapshot', interactive: true, view: 'diff' } })).value as { text: string }).text);
+  // A frame of the same origin is its own document: its Save is not the page's, its two Deletes share a name.
+  await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/hint-frames'), reuse: true } });
+  expect((await tree()).split('\n')).toEqual([
+    '- button "Save" [ref=e1]',
+    '- iframe "Drafts" [ref=e2]',
+    '- button "Save" [ref=e3]',
+    '- button "Delete" [ref=e4] hint="in:Draft"',
+    '- button "Delete" [ref=e5] hint="in:Final"',
+  ]);
+  // 550 icon buttons would fill the snapshot with their hints alone: the frame of another site is read first,
+  // and the hints take the room left, from the top.
+  await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/crowded'), reuse: true } });
+  const text = await tree(), lines = text.split('\n');
+  expect(text.length).toBeLessThanOrEqual(40_000);
+  expect(text).not.toContain('- note:');
+  expect(lines[0]).toBe('- button [ref=e1] hint="icon:fa-solid fa-trash-can; in:Row 1 of the long list of things to sort"');
+  expect(lines.at(-12)).toMatch(/^- button \[ref=e550\]$/);
+  expect(lines.slice(-10)).toEqual(Array.from({ length: 10 }, (_, i) => expect.stringMatching(new RegExp(`^- button "Frame ${i + 1}" \\[ref=e\\d+\\]$`))));
+  const hinted = lines.filter(line => line.includes(' hint=')).length;
+  expect(hinted).toBeGreaterThan(300);
+  expect(hinted).toBeLessThan(550);
+  // The same page gives the same hints: a repeated snapshot is still a quiet one.
+  expect(await tree()).toStartWith('no change since your last snapshot of this page');
 }, 60_000);
