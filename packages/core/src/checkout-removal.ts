@@ -287,10 +287,14 @@ export async function restoreInterruptedCheckout(core: Core, project: Project, p
   const atStaged = keys.includes(stagedKey);
   const atOriginal = keys.includes(originalKey);
   const halfMoved = atOriginal && !existsSync(move.path) && await checkoutAdmin(move.staged) === move.admin;
+  const retired = atStaged && await retiredLock(move);
   // A removal that stopped while it held the HEAD and index of this registration lets git use them again,
   // once the checkout git lists there still names the recorded admin folder.
   if (move.mark !== undefined && (halfMoved || atStaged && await stagedOwned(move))) await unlockCheckout(move.admin, move.mark);
-  if (atStaged || halfMoved) {
+  // Locked once its files were set aside: with its folder emptied, the registration stays locked and only the saved files are left.
+  const emptied = retired && !lstatSync(move.staged, { throwIfNoEntry: false });
+  if (!emptied && (atStaged || halfMoved)) {
+    if (retired) await unlockRetired(git, move);
     await withVacantCheckout(core, project, move.staged, async () => {
       if (halfMoved) {
         const repair = await git(['worktree', 'repair', move.staged]);
@@ -298,7 +302,7 @@ export async function restoreInterruptedCheckout(core: Core, project: Project, p
       }
       await restoreCheckout(move, git);
     });
-  } else if (existsSync(move.staged) || atOriginal && await checkoutAdmin(move.path) !== move.admin) {
+  } else if (!emptied && (existsSync(move.staged) || atOriginal && await checkoutAdmin(move.path) !== move.admin)) {
     throw refused(`cannot verify the registered checkout at ${move.staged} for ${path}`, { path, staged: move.staged });
   }
   await finishRemoval(core, move, git);
@@ -316,6 +320,28 @@ async function finishRemoval(core: Core, move: CheckoutMove, git?: CheckoutGit):
     await unlink(pointer);
   }
   await finishCheckoutRecovery(core, { path: move.path, commit: move.commit ?? null, recoveryPath }, git);
+}
+
+/**
+ * The lock reason of a registration whose files a settled removal deleted
+ * while git keeps its admin folder: its HEAD, index, ORIG_HEAD, refs and
+ * reflogs stay, `git worktree prune` and `remove` pass it by, and gc still
+ * reads them. `git worktree unlock` then `prune` drops it.
+ */
+export const RETIRED_REASON = 'boite: retired, files removed (applied)';
+
+/** Whether `move`'s registration still points at its staged checkout and is locked with `RETIRED_REASON`. */
+async function retiredLock(move: CheckoutMove): Promise<boolean> {
+  const read = (name: string) => readFile(join(move.admin, name), 'utf8').catch(() => null);
+  const [reason, gitdir] = await Promise.all([read('locked'), read('gitdir')]);
+  return reason?.replace(/\n$/, '') === RETIRED_REASON && gitdir !== null
+    && await realKey(resolve(move.admin, gitdir.trimEnd())) === await realKey(join(move.staged, '.git'));
+}
+
+/** Unlocks the registration a retiring removal locked, so that git can move its checkout back. */
+async function unlockRetired(git: CheckoutGit, move: CheckoutMove): Promise<void> {
+  const unlocked = await git(['worktree', 'unlock', move.staged]);
+  if (unlocked.code !== 0) throw refused(`cannot unlock ${move.staged} to restore it: ${unlocked.stderr.trim()}`, { path: move.path, staged: move.staged });
 }
 
 /** Git removes the administrative directory last. If reused, it points to a new registered checkout. */
@@ -344,7 +370,10 @@ export async function publishInterruptedCheckoutRecoveries(core: Core, registere
         if (current?.staged !== move.staged || !stagedForRemoval(move.staged)
           || keyOf(dirname(temporary)) !== keyOf(dirname(move.path)) || await moveKey(move.path) !== key
           || !lstatSync(temporary, { throwIfNoEntry: false })?.isDirectory() || lstatSync(move.staged, { throwIfNoEntry: false })
-          || !lstatSync(savedAt(move.staged), { throwIfNoEntry: false })?.isDirectory() || !await registrationGone(move)) return;
+          || !lstatSync(savedAt(move.staged), { throwIfNoEntry: false })?.isDirectory()) return;
+        const retired = await retiredLock(move);
+        if (!retired && !await registrationGone(move)) return;
+        if (retired && move.mark !== undefined && await stagedOwned(move)) await unlockCheckout(move.admin, move.mark);
         await finishRemoval(core, move);
         core.journal.deleteSetting(key);
       });
@@ -362,15 +391,15 @@ export interface CheckoutPreparation {
 
 /**
  * What a settled removal proved: the branch, its head and the folder (`lstat`
- * device and inode) it checked. `held`, asked under the locks once the
- * checkout is checked: why the worktree's own git state (`admin`) holds
- * something the kept refs do not reach, or null.
+ * device and inode) it checked. With `retire`, only the checkout's files go:
+ * the registration stays, locked with `RETIRED_REASON`, and with it every
+ * private ref, ORIG_HEAD, index and reflog of the worktree.
  */
 export interface SettledCheckout {
   branch: string;
   head: string;
   folder: { dev: bigint; ino: bigint };
-  held?: (admin: string, staged: string) => Promise<string | null>;
+  retire?: true;
 }
 
 /**
@@ -383,7 +412,9 @@ export interface SettledCheckout {
  * settled removal refuses: git would drop the registration's HEAD and index.
  * A settled removal also refuses another folder than the one checked, and a
  * tracked file git status was told to skip (assume-unchanged, or a present
- * skip-worktree entry).
+ * skip-worktree entry). A retiring one locks the registration before the
+ * folder is emptied, never removes or prunes it, and releases its HEAD and
+ * index once the folder is gone.
  */
 export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation, settled?: SettledCheckout): Promise<CheckoutGitResult> {
   if (!existsSync(path)) return settled ? failure(`${path} is gone: its registration stays with its HEAD and index`) : git(['worktree', 'remove', path]);
@@ -404,6 +435,8 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
   let removed = false;
   // The mark once this attempt created it: only its links are released.
   let locked: string | null = null;
+  // The registration once this attempt locked it to retire it.
+  let retired = false;
   try {
     core.journal.setSetting(key, move);
     const moved = await git(['worktree', 'move', path, staged]);
@@ -428,8 +461,6 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
       // A move keeps the folder itself: another checkout made at that path since the check is another folder.
       const folder = lstatSync(staged, { bigint: true, throwIfNoEntry: false });
       if (!folder || folder.dev !== settled.folder.dev || folder.ino !== settled.folder.ino) return failure(`${path} is no longer the checkout its removal checked`);
-      const held = await settled.held?.(admin, staged) ?? null;
-      if (held !== null) return failure(held);
     }
     if (preparation) {
       // Check ownership again after moving out of the public path and before
@@ -466,15 +497,26 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
     const savedStatus = await git(statusArgs(saved));
     if (savedStatus.code !== 0) return savedStatus;
     if (savedStatus.stdout || savedStatus.stderr) return failure('the tracked files changed during cleanup');
+    if (settled?.retire) {
+      // Before the folder empties: no prune can take a registration that is locked.
+      const lock = await git(['worktree', 'lock', '--reason', RETIRED_REASON, staged]);
+      if (lock.code !== 0) return lock;
+      retired = true;
+    }
     await rename(join(saved, '.git'), heldPointerAt(staged));
     try { await emptyDirectories(staged); }
     catch (error) {
       if (['ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) return failure('a file appeared during cleanup');
       throw error;
     }
-    const result = await git(['worktree', 'remove', staged]);
+    const result = retired ? { code: 0, stdout: '', stderr: '' } : await git(['worktree', 'remove', staged]);
     if (result.code !== 0) return result;
     removed = true;
+    if (retired && locked !== null) {
+      // A retired registration keeps its admin folder: its HEAD and index are git's again.
+      await unlockCheckout(admin, locked);
+      locked = null;
+    }
     // A writer with a tracked file already open can still have changed it while Git ran.
     await finishRemoval(core, move, git);
     core.journal.deleteSetting(key);
@@ -482,6 +524,7 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
   } finally {
     try {
       if (!removed) {
+        if (retired) await unlockRetired(git, move);
         if (locked !== null) await unlockCheckout(admin, locked);
         if (existsSync(staged) || existsSync(saved)) await restoreCheckout(move, git);
         await rmdir(temporary);

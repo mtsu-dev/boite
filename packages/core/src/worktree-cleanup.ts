@@ -7,8 +7,8 @@
  * `WorktreeSweep.appliedIn`) or a merged pull request names that exact head.
  * The removal itself is `WorktreeSweep.removeSettled`, of that same
  * worktree only: a final check of the checkout, ignored files included, and
- * a branch deletion at the verified SHA, except on `applied`, where the
- * branch keeps the commits.
+ * a branch deletion at the verified SHA, except on `applied`, where only
+ * the files go: the branch and git's registration, locked, stay.
  *
  * A registration whose folder is gone stays, for a person or
  * `git worktree prune` to drop, and never stops the rest of its project. Why

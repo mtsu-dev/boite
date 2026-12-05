@@ -9,7 +9,7 @@
  * a live thread stands in.
  */
 
-import { lstat, readFile, stat } from 'node:fs/promises';
+import { lstat, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { Project, ProjectId, ThreadId, ThreadSummary, WorktreeEntry } from '@boite/contracts';
 import type { Core } from './core.ts';
@@ -19,7 +19,7 @@ import { inside, keyOf } from './checkouts.ts';
 import { fetchedRepositories } from './pull-requests.ts';
 
 export { inside } from './checkouts.ts';
-import { assertCheckoutVacant, publishInterruptedCheckoutRecoveries, realKey, removeCleanCheckout, restoreInterruptedCheckout, withVacantCheckout } from './checkout-removal.ts';
+import { assertCheckoutVacant, publishInterruptedCheckoutRecoveries, realKey, removeCleanCheckout, restoreInterruptedCheckout, RETIRED_REASON, withVacantCheckout } from './checkout-removal.ts';
 import { listCheckoutRecoveries } from './checkout-recovery.ts';
 export { realKey } from './checkout-removal.ts';
 import { followedRemote, withRegistration, worktreeRoot } from './worktree.ts';
@@ -49,13 +49,13 @@ interface GitRun {
 /**
  * How a branch may go once its worktree is removed: at `sha`, and with
  * `requireContainment` only while another branch holds that commit. With
- * `applied`, the default branch commit that has every change of it
- * (`appliedIn`), the worktree goes and the branch stays: an equal tree says
- * nothing of the commits behind it, and the disk space is in the worktree's
- * files. The worktree stays while its own git state holds a commit that
- * neither the branch nor that commit reaches (`heldOnlyThere`).
+ * `applied` (a default branch has every change of it, `appliedIn`), only the
+ * worktree's files go: an equal tree says nothing of the commits behind it,
+ * nor of the worktree's own git state, and the disk space is in the files.
+ * The branch stays, and the registration stays locked (`RETIRED_REASON`)
+ * with its private refs, ORIG_HEAD, index and reflogs.
  */
-type BranchProof = { sha: string; branch: string | null; requireContainment?: true; applied?: string };
+type BranchProof = { sha: string; branch: string | null; requireContainment?: true; applied?: true };
 
 /** A default branch as `for-each-ref` reads it. */
 interface DefaultHead { ref: string; oid: string }
@@ -111,6 +111,8 @@ export interface Listed {
   head: string | null;
   branch: string | null;
   main: boolean;
+  /** Why git keeps it locked (`locked <reason>`), '' with no reason, null when it is not locked. */
+  locked: string | null;
 }
 
 /** The trace id the sweep's git runs under: one per project, like `workspace:<id>` for a mission. */
@@ -160,11 +162,13 @@ export function parseWorktreeList(out: string): Listed[] {
     if (location === undefined) continue;
     const head = fields.find((field) => field.startsWith('HEAD '))?.slice('HEAD '.length) ?? null;
     const ref = fields.find((field) => field.startsWith('branch '))?.slice('branch '.length) ?? null;
+    const locked = fields.find((field) => field === 'locked' || field.startsWith('locked '))?.slice('locked '.length) ?? null;
     entries.push({
       path: resolve(location),
       head: head !== null && /^0+$/.test(head) ? null : head,
       branch: ref === null ? null : ref.replace(/^refs\/heads\//, ''),
       main: entries.length === 0 || fields.includes('bare'),
+      locked,
     });
   }
   return entries;
@@ -181,7 +185,8 @@ export class WorktreeSweep {
       Promise.all(listed.map((worktree) => realKey(worktree.path))),
       this.holders(project, listed),
     ]);
-    const linked = listed.flatMap((worktree, at) => (worktree.main || keys[at] === own ? [] : [{ worktree, key: keys[at] as string }]));
+    // A retired one has no files left to show, and only git's unlock and prune take it away.
+    const linked = listed.flatMap((worktree, at) => (worktree.main || keys[at] === own || worktree.locked === RETIRED_REASON ? [] : [{ worktree, key: keys[at] as string }]));
     return inOrder(linked, DESCRIBE_AT_ONCE, ({ worktree, key }) => this.describe(project, worktree, key, holders));
   }
 
@@ -232,13 +237,16 @@ export class WorktreeSweep {
    * `merged` names it, the head of a pull request GitHub says was merged (a
    * squash or rebase merge leaves those commits on no local branch), or, with
    * `applied`, when a default branch already has every change of the head
-   * (`appliedIn`). Only a worktree on a branch goes: a detached head would
-   * lose its last reference if its witness went during the removal. The
-   * checkout must still be there, on that branch at that head once staged,
-   * under git's locks on its HEAD and index (`removeCleanCheckout`). `late`
-   * is asked again as the removal takes its reservation. The branch then goes
-   * only if it still points at that head and no other worktree has it, and
-   * never on `applied` alone. Any ignored file keeps the worktree.
+   * (`appliedIn`). Once the cleanup chose `applied` it stays the proof, even
+   * if another branch has come to hold the head since: only the files go
+   * and the registration stays locked. Only a worktree on a branch goes: a
+   * detached head would lose its last reference if its witness went during
+   * the removal. The checkout must still be there, on that branch at that
+   * head once staged, under git's locks on its HEAD and index
+   * (`removeCleanCheckout`). `late` is asked again as the removal takes its
+   * reservation. The branch then goes only if it still points at that head
+   * and no other worktree has it, and never on `applied`. Any ignored file
+   * keeps the worktree.
    */
   async removeSettled(project: Project, checked: CheckedWorktree, merged: { sha: string; branch: string | null } | null, applied = false, late?: LateRefusal): Promise<{ branch: string | null; branchDeleted: boolean }> {
     const { path } = checked;
@@ -253,9 +261,9 @@ export class WorktreeSweep {
     if (entry.missing) throw refused(`${path} is already gone`, { projectId: project.id, path });
     if (entry.dirty) throw refused('This worktree has uncommitted changes.', { projectId: project.id, path, dirty: true });
     let proof: BranchProof | null = merged !== null && checked.head === merged.sha ? merged : null;
-    if (entry.unmerged && proof === null && applied) {
-      const base = await this.appliedIn(project, checked.head, checked.branch);
-      if (base !== null) proof = { sha: checked.head, branch: checked.branch, applied: base.oid };
+    if (applied) {
+      // Contained by now or still applied: either way the files alone go.
+      proof = !entry.unmerged || await this.appliedIn(project, checked.head, checked.branch) !== null ? { sha: checked.head, branch: checked.branch, applied: true } : null;
     }
     if (entry.unmerged && proof === null) throw refused('This worktree has commits on no other branch.', { projectId: project.id, path, unmerged: true });
     const branchDeleted = await this.detach(project, path, target, proof ?? { sha: checked.head, branch: checked.branch, requireContainment: true }, { checked, late });
@@ -278,7 +286,9 @@ export class WorktreeSweep {
    * `merged-only` lets git
    * keep a branch it does not see merged (`branch -d`); `force` deletes it
    * (`branch -D`); a proof deletes it only while it still points at the
-   * proved head (`update-ref -d` compares first) and no worktree has it.
+   * proved head (`update-ref -d` compares first) and no worktree has it. An
+   * `applied` proof removes no registration and no branch: the files go and
+   * git keeps the registration, locked (`removeCleanCheckout` with `retire`).
    */
   private async detach(project: Project, path: string, target: Listed, branchRule: 'force' | 'merged-only' | BranchProof, settledBy?: { checked: CheckedWorktree; late?: LateRefusal }): Promise<boolean> {
     // A vanished directory loses its registration to the same unforced `remove` (git 2.55 exits 0 on it).
@@ -286,12 +296,10 @@ export class WorktreeSweep {
     // Reserve immediately after the final occupancy check and hold through removal.
     const git = (args: string[], indexFile?: string) => this.git(project, project.path, args, indexFile);
     // A proof comes from `removeSettled` alone, for a checkout on its branch at the proved head.
-    const applied = typeof branchRule === 'string' ? undefined : branchRule.applied;
-    const kept = typeof branchRule === 'string' ? [] : [branchRule.sha, ...(applied === undefined ? [] : [applied])];
     const settled = typeof branchRule === 'string' || target.branch === null || settledBy === undefined ? null : {
       branch: target.branch, head: branchRule.sha, folder: settledBy.checked.folder,
-      // Only `applied` keeps a branch that may not hold every commit the worktree made.
-      ...(applied === undefined ? {} : { held: (admin: string, staged: string) => this.heldOnlyThere(project, admin, staged, kept) }),
+      // Only `applied` keeps a branch that may not hold every commit the worktree made, so it keeps the registration too.
+      ...(branchRule.applied ? { retire: true as const } : {}),
     };
     const remove = () => {
       if (typeof branchRule === 'string') return git(removal);
@@ -328,7 +336,7 @@ export class WorktreeSweep {
   /** `late` is asked again under the lock, with no await before the deletion starts. */
   private async deleteProvedBranch(project: Project, branch: string, proof: BranchProof, late?: LateRefusal): Promise<GitRun> {
     if (proof.branch !== branch) return { code: 1, stdout: '', stderr: `the merge proof is for ${proof.branch ?? 'a detached head'}, not ${branch}` };
-    if (proof.applied) return { code: 1, stdout: '', stderr: 'its changes are in a default branch, but its own commits are on no other branch' };
+    if (proof.applied) return { code: 1, stdout: '', stderr: 'its changes are in a default branch, but its commits and its locked registration stay' };
     // One locked section: `update-ref` does not refuse a branch a worktree has, so
     // no registration may take the branch back between the list and the deletion.
     return this.registered(project, async () => {
@@ -354,40 +362,6 @@ export class WorktreeSweep {
       const transaction = `verify ${witness.name} ${witness.oid}\noption no-deref\ndelete ${own} ${proof.sha}\n`;
       return update(['update-ref', '--stdin'], transaction);
     });
-  }
-
-  /**
-   * Why a worktree's own git state, which goes with its registration, holds
-   * a commit the `kept` commits do not reach, or null: a ref of its own
-   * (`refs/worktree/`, `refs/bisect/`, `refs/rewritten/`), or a commit its
-   * HEAD reflog names, as one made while detached and left. Read in its
-   * admin folder under its locks, through `ANCESTRY_ENV`. A line or a read it
-   * cannot check keeps the worktree.
-   */
-  private async heldOnlyThere(project: Project, admin: string, staged: string, kept: readonly string[]): Promise<string | null> {
-    const refs = await this.git(project, project.path, ['-C', staged, 'for-each-ref', '--format=%(refname)', 'refs/worktree/', 'refs/bisect/', 'refs/rewritten/']);
-    if (refs.code !== 0) return `cannot list its own refs: ${refs.stderr.trim() || `exit ${refs.code}`}`;
-    const own = refs.stdout.split('\n').find(Boolean);
-    if (own !== undefined) return `its own ref ${own} would go with it`;
-    let log = '';
-    try { log = await readFile(join(admin, 'logs', 'HEAD'), 'utf8'); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return `cannot read its HEAD reflog: ${messageOf(error)}`;
-    }
-    const named = new Set<string>();
-    for (const line of log.split('\n')) {
-      if (line === '') continue;
-      // `<old> <new> <ident>\t<message>`: both sides were HEAD once.
-      const entry = /^([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) /.exec(line);
-      if (entry === null) return 'its HEAD reflog has a line this removal cannot read';
-      for (const oid of [entry[1]!, entry[2]!]) if (!/^0+$/.test(oid)) named.add(oid);
-    }
-    if (named.size === 0) return null;
-    const input = [...named, ...kept.map((oid) => `^${oid}`)].join('\n') + '\n';
-    const left = await this.git(project, project.path, ['rev-list', '--max-count=1', '--stdin'], undefined, input);
-    if (left.code !== 0) return `cannot check its HEAD reflog: ${left.stderr.trim() || `exit ${left.code}`}`;
-    const only = left.stdout.trim();
-    return only === '' ? null : `its HEAD reflog holds ${only}, which neither its branch nor the default branch has`;
   }
 
   private project(projectId: ProjectId): Project {

@@ -358,14 +358,19 @@ minutes per pass. A worktree qualifies when all of these hold:
   names a branch, the first local branch of `init.defaultBranch`, `main` and
   `master`, alone. Never the worktree's own branch. Every path `git diff-tree` finds changed between the merge base and
   HEAD must have the same mode and object id in that branch. No merge runs,
-  so no merge driver can drop a change, and nothing is written. Such a
-  worktree goes but its branch stays: an equal tree says nothing of the
-  commits behind it (one can hold work a later commit reverted), and the
-  disk space is in the worktree's files. It stays whole while its own git
-  state, which goes with its registration, holds a commit neither its branch
-  nor that default branch reaches: any `refs/worktree/`, `refs/bisect/` or
-  `refs/rewritten/` ref of its own, or a commit its HEAD reflog names, as one
-  made while detached and left. Every git the sweep starts runs with
+  so no merge driver can drop a change, and nothing is written. Only such a
+  worktree's files go: an equal tree says nothing of the commits behind it
+  (one can hold work a later commit reverted) nor of the worktree's own git
+  state, and the disk space is in the files. Its branch stays, and so does
+  its registration, locked with the reason
+  `boite: retired, files removed (applied)`: git keeps its admin folder with
+  its HEAD, index, `ORIG_HEAD`, `refs/worktree/`, `refs/bisect/` and
+  `refs/rewritten/` refs and reflogs, whatever writes them during the
+  removal. `git worktree prune` and `git worktree remove` pass a locked
+  registration by, so gc keeps what its refs and reflogs reach, and treats
+  `ORIG_HEAD` as it treats any other one, as no root. Once the cleanup chose
+  this proof it keeps it, even when another branch comes to hold the head
+  before the removal. Every git the sweep starts runs with
   `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE` set to a name under the
   running executable, where no file can exist, so no ancestry read
   (`--contains`, `merge-base`, `branch -d`) sees a replaced object or a
@@ -409,10 +414,16 @@ checked; the locks hold until Git has removed the registration, so no
 other git can move HEAD to a commit, or stage work, that only that
 registration would keep. A reftable worktree, or a lock another git holds,
 keeps the worktree, and so does a filesystem that gives the marker no inode
-to compare. On the `applied` path, the worktree's own refs and HEAD reflog
-are read under those locks. After emptying the
-staged checkout with `rmdir`, it runs `git worktree remove` without `--force`
-to clear Git's registration. With a merge proof, it runs
+to compare. After emptying the staged checkout with `rmdir`, it runs
+`git worktree remove` without `--force` to clear Git's registration. On the
+`applied` path it never removes or prunes the registration: it locks it
+(`git worktree lock`) once the tracked files are set aside and before the
+folder is emptied, then releases its HEAD and index once the folder is gone.
+A file that appears meanwhile unlocks it and puts the checkout back, and a
+recovery after a crash leaves a locked registration whose staged folder is
+gone as it is. The cleanup, `worktrees.list` and so the sweep in Settings
+skip such a registration; `git worktree unlock` then `git worktree prune`
+drop it. With a merge proof, it runs
 `git update-ref -d refs/heads/<branch> <sha>`, which deletes the branch
 only while it still points at the merged commit and no other worktree has it
 checked out. When cleanup relies on another local or remote-tracking ref,

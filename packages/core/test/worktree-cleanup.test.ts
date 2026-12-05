@@ -7,7 +7,7 @@ import type { ThreadSummary } from '@boite/contracts';
 import { assertAllowed } from '../src/access.ts';
 import { runCli } from '../src/cli.ts';
 import { keyOf } from '../src/checkouts.ts';
-import { realKey, restoreInterruptedCheckout } from '../src/checkout-removal.ts';
+import { realKey, restoreInterruptedCheckout, RETIRED_REASON } from '../src/checkout-removal.ts';
 import { finishCheckoutRecovery } from '../src/checkout-recovery.ts';
 import { Journal } from '../src/journal.ts';
 import { WorktreeCleanup } from '../src/worktree-cleanup.ts';
@@ -92,6 +92,11 @@ function ageGitFiles(cwd: string): void {
 
 function branches(project: { path: string }): string[] {
   return git(project.path, 'branch', '--format=%(refname:short)').split('\n').filter(Boolean);
+}
+
+/** The `git worktree list --porcelain` record of the worktree on `branch`. */
+function registration(project: { path: string }, branch: string): string | undefined {
+  return git(project.path, 'worktree', 'list', '--porcelain').split('\n\n').find((record) => record.includes(`branch refs/heads/${branch}\n`) || record.endsWith(`branch refs/heads/${branch}`));
 }
 
 async function summary(threadId: string): Promise<ThreadSummary> {
@@ -501,6 +506,48 @@ describe('settled worktree cleanup', () => {
     expect(existsSync(join(admin, 'boite-removal-own.mark'))).toBe(true);
   });
 
+  test('a recovery leaves a retired registration locked once its folder is empty, and unlocks one it can still put back', async () => {
+    const project = await repoProject();
+    const emptied = await worktreeThread(project, 'Stopped once emptied');
+    const partway = await worktreeThread(project, 'Stopped before emptying');
+    const run = async (args: string[], index?: string) => gitResult(project.path, args, index);
+    const stopped = await Promise.all([emptied, partway].map(async (thread, at) => {
+      const path = thread.cwd;
+      const temporary = join(dirname(path), `.boite-removing-retired-${at}`);
+      const staged = join(temporary, 'checkout');
+      const admin = await realKey(git(path, 'rev-parse', '--absolute-git-dir'));
+      const commit = git(path, 'rev-parse', 'HEAD');
+      mkdirSync(temporary);
+      git(project.path, 'worktree', 'move', path, staged);
+      writeFileSync(join(admin, 'boite-removal-own.mark'), 'boite checkout removal\n');
+      linkSync(join(admin, 'boite-removal-own.mark'), join(admin, 'HEAD.lock'));
+      git(project.path, 'worktree', 'lock', '--reason', RETIRED_REASON, staged);
+      const key = `checkout-removal:${await realKey(path)}`;
+      harness.core.journal.setSetting(key, { path, staged, admin, commit, mark: 'boite-removal-own.mark' });
+      return { thread, path, temporary, staged, admin, commit, key };
+    }));
+    // The first stopped after its folder was emptied: its tracked file saved, its pointer held.
+    const [gone, back] = stopped as [typeof stopped[0], typeof stopped[0]];
+    mkdirSync(join(gone.temporary, 'saved'));
+    renameSync(join(gone.staged, 'README.md'), join(gone.temporary, 'saved', 'README.md'));
+    renameSync(join(gone.staged, '.git'), join(gone.temporary, 'git-pointer'));
+    rmdirSync(gone.staged);
+    const projectRow = harness.core.projects.require(project.id);
+
+    await restoreInterruptedCheckout(harness.core, projectRow, gone.path, gone.thread.branch!, run);
+    expect(registration(project, gone.thread.branch!)).toContain(`locked ${RETIRED_REASON}`);
+    expect(existsSync(gone.path)).toBe(false);
+    expect(existsSync(gone.temporary)).toBe(false);
+    expect(readdirSync(gone.admin).filter((name) => name.endsWith('.lock') || name.startsWith('boite-removal'))).toEqual([]);
+    expect(harness.core.journal.getSetting(gone.key)).toBeUndefined();
+
+    await restoreInterruptedCheckout(harness.core, projectRow, back.path, back.thread.branch!, run);
+    expect(git(back.path, 'rev-parse', 'HEAD')).toBe(back.commit);
+    expect(registration(project, back.thread.branch!)).not.toContain('locked');
+    expect(existsSync(join(back.admin, 'HEAD.lock'))).toBe(false);
+    expect(harness.core.journal.getSetting(back.key)).toBeUndefined();
+  });
+
   test('inventories a completed interrupted removal after restart without compacting the saved files', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Interrupted removal');
@@ -833,37 +880,137 @@ describe('why a settled worktree stays', () => {
     expect((await summary(applied.id)).worktreeRemoved).toMatchObject({ reason: 'applied', branch: applied.branch, branchDeleted: false });
   });
 
-  test('an applied head keeps its checkout while a ref of its own or its HEAD reflog alone holds a commit', async () => {
+  /** The same files land on main as a new commit: rebased, cherry-picked or squashed. */
+  function landOnMain(project: { path: string }, ...names: string[]): void {
+    for (const name of names) writeFileSync(join(project.path, name), 'done\n');
+    git(project.path, 'add', ...names);
+    git(project.path, 'commit', '-qm', 'landed');
+  }
+
+  /** `during` runs once, just before the sweep starts `git worktree <verb>` with one of `verbs`. */
+  function beforeWorktree(verbs: string[], during: (args: string[]) => void): void {
+    let done = false;
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    const spy = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
+      if (!done && command === 'git' && args[0] === 'worktree' && verbs.includes(args[1]!)) {
+        done = true;
+        during(args);
+      }
+      return spawn(id, command, args, options);
+    });
+    restoreSpawn = () => spy.mockRestore();
+  }
+
+  test('an applied head loses only its files: ORIG_HEAD stays, the registration stays locked and no pass comes back to it', async () => {
     const project = await repoProject();
-    const local = await worktreeThread(project, 'A worktree-local ref');
-    const reflog = await worktreeThread(project, 'A detached commit left behind');
-    commitWork(local.cwd);
-    // Another change, so that neither branch holds the other's commit.
-    writeFileSync(join(reflog.cwd, 'other.txt'), 'done\n');
-    git(reflog.cwd, 'add', 'other.txt');
-    git(reflog.cwd, 'commit', '-qm', 'other work');
-    // A commit no branch reaches, held by a ref of that worktree alone.
-    const aside = git(local.cwd, 'commit-tree', git(local.cwd, 'rev-parse', 'HEAD^{tree}'), '-m', 'aside');
-    git(local.cwd, 'update-ref', 'refs/worktree/aside', aside);
-    // A commit made while detached, then left for the branch: only the HEAD reflog names it.
-    git(reflog.cwd, 'checkout', '-q', '--detach');
-    git(reflog.cwd, 'commit', '-q', '--allow-empty', '-m', 'detached');
-    const detached = git(reflog.cwd, 'rev-parse', 'HEAD');
-    git(reflog.cwd, 'checkout', '-q', reflog.branch!);
-    for (const name of ['work.txt', 'other.txt']) writeFileSync(join(project.path, name), 'done\n');
-    git(project.path, 'add', 'work.txt', 'other.txt');
-    git(project.path, 'commit', '-qm', 'both, squashed');
-    for (const thread of [local, reflog]) await client.call('threads.archive', { threadId: thread.id });
+    git(project.path, 'config', 'core.logAllRefUpdates', 'false');
+    const thread = await worktreeThread(project, 'Reset with reflogs off');
+    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
+    // No reflog at all: only ORIG_HEAD names the commit a reset leaves.
+    for (const logs of [join(project.path, '.git', 'logs'), join(admin, 'logs')]) rmSync(logs, { recursive: true, force: true });
+    const sha = commitWork(thread.cwd);
+    writeFileSync(join(thread.cwd, 'later.txt'), 'left by a reset\n');
+    git(thread.cwd, 'add', 'later.txt');
+    git(thread.cwd, 'commit', '-qm', 'later');
+    const left = git(thread.cwd, 'rev-parse', 'HEAD');
+    git(thread.cwd, 'reset', '-q', '--hard', sha);
+    landOnMain(project, 'work.txt');
+    await client.call('threads.archive', { threadId: thread.id });
+    // Git itself counts no ORIG_HEAD as a root: the removal must leave its view as it was.
+    const fsck = () => gitResult(project.path, ['fsck', '--unreachable']).stdout;
+    const before = fsck();
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ reason: 'applied', branch: thread.branch, branchDeleted: false })]);
+    expect(existsSync(thread.cwd)).toBe(false);
+    expect(git(project.path, 'rev-parse', `worktrees/${basename(admin)}/ORIG_HEAD`)).toBe(left);
+    expect(git(project.path, 'cat-file', '-t', left)).toBe('commit');
+    expect(fsck()).toBe(before);
+    const record = registration(project, thread.branch!);
+    expect(record).toContain(`locked ${RETIRED_REASON}`);
+    expect(readdirSync(admin).filter((name) => name.endsWith('.lock') || name.startsWith('boite-removal'))).toEqual([]);
+    // Settled: no later pass, list or sweep comes back to it.
     const logs = cleanupLogs();
+    expect(await cleanup.run()).toEqual([]);
+    expect(logs.events()).toEqual([]);
+    expect(await client.call('worktrees.list', { projectId: project.id })).toEqual([]);
+    // A person can still drop it with git.
+    git(project.path, 'worktree', 'unlock', record!.split('\n')[0]!.slice('worktree '.length));
+    git(project.path, 'worktree', 'prune');
+    expect(registration(project, thread.branch!)).toBeUndefined();
+    expect(existsSync(admin)).toBe(false);
+  });
+
+  test('a ref of its own written while an applied worktree goes stays with its registration', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'A ref written at removal');
+    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
+    commitWork(thread.cwd);
+    const aside = git(thread.cwd, 'commit-tree', git(thread.cwd, 'rev-parse', 'HEAD^{tree}'), '-m', 'aside');
+    landOnMain(project, 'work.txt');
+    await client.call('threads.archive', { threadId: thread.id });
+    // Another git writes a ref of that worktree after every check, as its registration is settled.
+    beforeWorktree(['remove', 'lock'], () => git(project.path, '--git-dir', admin, 'update-ref', 'refs/worktree/late', aside));
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ reason: 'applied', branch: thread.branch, branchDeleted: false })]);
+    expect(existsSync(thread.cwd)).toBe(false);
+    expect(git(project.path, 'rev-parse', `worktrees/${basename(admin)}/refs/worktree/late`)).toBe(aside);
+  });
+
+  test('the HEAD reflog of an applied worktree stays when the default branch moves after the proof', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Visited main, then main moved');
+    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
+    commitWork(thread.cwd);
+    landOnMain(project, 'work.txt');
+    const visited = git(project.path, 'rev-parse', 'main');
+    // The worktree's HEAD reflog names main's tip of the moment.
+    git(thread.cwd, 'checkout', '-q', '--detach', 'main');
+    git(thread.cwd, 'checkout', '-q', thread.branch!);
+    await client.call('threads.archive', { threadId: thread.id });
+    // Once the proof is read, main is rewritten without that commit.
+    beforeWorktree(['move'], () => {
+      git(project.path, 'update-ref', 'refs/heads/main', git(project.path, 'commit-tree', `${visited}^{tree}`, '-p', `${visited}^`, '-m', 'rewritten'));
+    });
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ reason: 'applied', branch: thread.branch, branchDeleted: false })]);
+    expect(existsSync(thread.cwd)).toBe(false);
+    expect(git(project.path, 'branch', '--contains', visited)).toBe('');
+    expect(readFileSync(join(admin, 'logs', 'HEAD'), 'utf8')).toContain(visited);
+  });
+
+  test('a branch that comes to hold an applied head between the two checks deletes nothing', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Contained after the first check');
+    const sha = commitWork(thread.cwd);
+    landOnMain(project, 'work.txt');
+    await client.call('threads.archive', { threadId: thread.id });
+    const appliedIn = cleanup.sweep.appliedIn.bind(cleanup.sweep);
+    let calls = 0;
+    spyOn(cleanup.sweep, 'appliedIn').mockImplementation(async (...args) => {
+      const found = await appliedIn(...args);
+      // A fetch brings a branch that holds the head right after the cleanup chose `applied`.
+      if (calls++ === 0) git(project.path, 'branch', 'witness', sha);
+      return found;
+    });
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ reason: 'applied', branch: thread.branch, branchDeleted: false })]);
+    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
+    expect(registration(project, thread.branch!)).toContain(`locked ${RETIRED_REASON}`);
+    expect((await summary(thread.id)).worktreeRemoved).toMatchObject({ reason: 'applied', branchDeleted: false });
+  });
+
+  test('a file that appears as an applied worktree empties unlocks its registration and puts the checkout back', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'A file during the retirement');
+    commitWork(thread.cwd);
+    landOnMain(project, 'work.txt');
+    await client.call('threads.archive', { threadId: thread.id });
+    beforeWorktree(['lock'], (args) => writeFileSync(join(args.at(-1)!, 'late.txt'), 'late\n'));
 
     expect(await cleanup.run()).toEqual([]);
-    for (const thread of [local, reflog]) expect(existsSync(thread.cwd)).toBe(true);
-    expect(git(local.cwd, 'rev-parse', 'refs/worktree/aside')).toBe(aside);
-    expect(git(reflog.cwd, 'reflog', '--format=%H')).toContain(detached);
-    const kept = logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message);
-    expect(kept.find((message) => message.includes(local.cwd))).toContain('its own ref refs/worktree/aside would go with it');
-    expect(kept.find((message) => message.includes(reflog.cwd))).toContain(`its HEAD reflog holds ${detached}`);
-    for (const thread of [local, reflog]) expect(readdirSync(git(thread.cwd, 'rev-parse', '--absolute-git-dir')).filter((name) => name.endsWith('.lock') || name.startsWith('boite-removal'))).toEqual([]);
+    expect(readFileSync(join(thread.cwd, 'work.txt'), 'utf8')).toBe('done\n');
+    expect(readFileSync(join(thread.cwd, 'late.txt'), 'utf8')).toBe('late\n');
+    expect(registration(project, thread.branch!)).not.toContain('locked');
   });
 
   test('a merge driver that keeps the default side, or a replaced object, never proves a head applied', async () => {
