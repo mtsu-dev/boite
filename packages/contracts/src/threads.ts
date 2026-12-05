@@ -115,8 +115,13 @@ export interface ThreadWorktreeRemoval {
   branch: string | null;
   /** The local branch went too. A kept branch can be checked out again by hand. */
   branchDeleted: boolean;
-  /** `pr-merged`: the checkout's exact tip was a merged PR's head. `clean`: no change and no commit missing from every other branch. */
-  reason: 'pr-merged' | 'clean';
+  /**
+   * `pr-merged`: the checkout's exact tip was a merged PR's head. `clean`: no
+   * change and no commit missing from every other branch. `applied`: its
+   * commits were on no other branch, but merging them into the project's
+   * default branch changes nothing (they landed rebased, cherry-picked or squashed).
+   */
+  reason: 'pr-merged' | 'clean' | 'applied';
   pullRequest?: { number: number; url: string };
   removedAt: Timestamp;
 }

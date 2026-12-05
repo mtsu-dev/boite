@@ -312,8 +312,14 @@ minutes per pass. A worktree qualifies when all of these hold:
 - No live, non-archived thread linked an open pull request whose head is the
   worktree's branch. A delegated worker often runs from another folder and
   makes its worktree with `git worktree add`; its `boite pr link` keeps it.
-- `git status` lists nothing, including ignored and untracked files. During
-  removal Boite records the move, checks the checkout in a private sibling
+- `git status` lists nothing, untracked and ignored files included, except
+  ignored build folders (`build-output.ts`): `node_modules/`, `__pycache__/`
+  and `.venv/` anywhere, `target/` beside a `Cargo.toml`, `Library/`,
+  `Temp/`, `obj/` and `Logs/` beside a Unity `ProjectSettings/`, `bin/` and
+  `obj/` beside a `.csproj`. Any other ignored file (an `.env`, a key, a
+  capture) keeps the worktree. Removal deletes those build folders, and a link
+  in their place, never what the link points at; nothing else is deleted
+  recursively. During removal Boite records the move, checks the checkout in a private sibling
   directory and sets aside its tracked files. The directory must be empty
   when removed, so a process with an open directory handle can still leave a
   file that stops cleanup. Boite restores that checkout, or recovers the
@@ -339,26 +345,40 @@ minutes per pass. A worktree qualifies when all of these hold:
   Listing publishes saved files from interrupted removals whose Git
   registrations are already gone, without compacting those files. It also
   removes inventory entries whose recovery paths are gone.
-- HEAD is on another local branch or remote-tracking ref, or a merged, non-fork
-  GitHub pull request has that exact commit as its head. The proof is the one
-  [merged pull requests](#merged-pull-requests) use, so a squash
-  or rebase merge counts. A worktree no thread stands in is asked for by branch
-  name only.
+- HEAD is on another local branch or remote-tracking ref; or its changes are
+  already in a default branch (each remote's HEAD and the local branch of that
+  name, then `init.defaultBranch`, `main`, `master`): `git merge-tree
+  --write-tree <default> <HEAD>` gives that branch's own tree, as when the work
+  was pushed rebased, cherry-picked or squashed with no pull request; or a
+  merged, non-fork GitHub pull request has that exact commit as its head. The
+  proof is the one [merged pull requests](#merged-pull-requests) use, so a
+  squash or rebase merge counts. The local check runs first and costs no
+  GitHub call. A worktree no thread stands in is asked for by branch name only.
+
+A registration git still lists after its folder was deleted is dropped with
+`git worktree prune --expire 1.hour.ago` (its branch stays) and never stops
+the rest of the project's pass. Every reason a worktree stays (a live thread,
+the grace hour, uncommitted, untracked or non-build ignored files, commits in
+no other branch nor default branch) is logged as `worktrees.kept` when it
+changes for that worktree, not on every pass.
 
 `WorktreeSweep.removeSettled` reads the worktree again and applies the refusals
-of `worktrees.remove` without force, except that a proved merged head passes.
+of `worktrees.remove` without force, except that a proved merged head passes,
+and so does a head whose changes it finds again in a default branch.
 After emptying the staged checkout with `rmdir`, it runs `git worktree remove`
 without `--force` to clear Git's registration. With a merge proof, it runs
 `git update-ref -d refs/heads/<branch> <sha>`, which deletes the branch
 only while it still points at the merged commit and no other worktree has it
 checked out. When cleanup relies on another local or remote-tracking ref,
 one Git transaction verifies that ref and deletes the branch. If a fetch
-or prune changes the containing ref first, the branch stays. Remote branches
+or prune changes the containing ref first, the branch stays. A head found in a
+default branch is checked again under the registration lock, and one
+transaction verifies that default branch and deletes the branch. Remote branches
 are left to the forge's own "delete head branch" setting. A worktree kept for
 a reason is looked at again an hour later, or as soon as its HEAD moves.
 
 Each thread that stood there gets `worktreeRemoved` on its summary: the path,
-branch, whether the branch went, the reason (`pr-merged` or `clean`) and the
+branch, whether the branch went, the reason (`pr-merged`, `applied` or `clean`) and the
 pull request. The done notice and, after Move to Recent, the composer show it:
 the thread can be read but a turn is refused because the folder is gone, and
 the thread offers the recovery above. The field disappears once the thread

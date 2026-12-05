@@ -13,6 +13,7 @@ import { stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { Project, ProjectId, ThreadId, ThreadSummary, WorktreeEntry } from '@boite/contracts';
 import type { Core } from './core.ts';
+import { leftovers, type CheckoutLeftovers } from './build-output.ts';
 import { folderGone, invalidParams, messageOf, refused } from './errors.ts';
 import { git as readGit } from './git/read.ts';
 import { inside, keyOf } from './checkouts.ts';
@@ -44,7 +45,15 @@ interface GitRun {
   stderr: string;
 }
 
-type BranchProof = { sha: string; branch: string | null; requireContainment?: true };
+/**
+ * How a branch may go once its worktree is removed: at `sha`, and with
+ * `requireContainment` only while another branch holds that commit, with
+ * `applied` only while a merge of it into a default branch changes nothing.
+ */
+type BranchProof = { sha: string; branch: string | null; requireContainment?: true; applied?: true };
+
+/** A default branch as `for-each-ref` reads it. */
+interface DefaultHead { ref: string; oid: string; tree: string }
 
 export interface Listed {
   path: string;
@@ -168,10 +177,13 @@ export class WorktreeSweep {
    * The automatic removal of `worktree-cleanup.ts`: `remove` without force,
    * read again at this moment. An unmerged head passes only when `merged`
    * names it, the head of a pull request GitHub says was merged (a squash or
-   * rebase merge leaves those commits on no local branch). The branch then
-   * goes only if it still points at that head and no other worktree has it.
+   * rebase merge leaves those commits on no local branch), or, with
+   * `applied`, when merging the head into a default branch changes nothing
+   * (`appliedIn`). The branch then goes only if it still points at that head
+   * and no other worktree has it. Ignored build folders (`build-output.ts`)
+   * go with the checkout; any other ignored file keeps it.
    */
-  async removeSettled(project: Project, path: string, merged: { sha: string; branch: string | null } | null): Promise<{ branch: string | null; branchDeleted: boolean }> {
+  async removeSettled(project: Project, path: string, merged: { sha: string; branch: string | null } | null, applied = false): Promise<{ branch: string | null; branchDeleted: boolean }> {
     const listed = await this.listed(project);
     const wanted = await realKey(path);
     let target: Listed | undefined;
@@ -184,7 +196,10 @@ export class WorktreeSweep {
     if (entry.missing) throw refused(`${path} is already gone`, { projectId: project.id, path });
     if (entry.dirty) throw refused('This worktree has uncommitted changes.', { projectId: project.id, path, dirty: true });
     if (target.head === null) throw refused(`cannot verify the commit of ${path}`, { projectId: project.id, path });
-    const proof = merged !== null && target.head === merged.sha ? merged : null;
+    let proof: BranchProof | null = merged !== null && target.head === merged.sha ? merged : null;
+    if (entry.unmerged && proof === null && applied && await this.appliedIn(project, target.head) !== null) {
+      proof = { sha: target.head, branch: target.branch, applied: true };
+    }
     if (entry.unmerged && proof === null) throw refused('This worktree has commits on no other branch.', { projectId: project.id, path, unmerged: true });
     const branchDeleted = await this.detach(project, path, target, proof ?? { sha: target.head, branch: target.branch, requireContainment: true });
     return { branch: target.branch, branchDeleted };
@@ -202,7 +217,8 @@ export class WorktreeSweep {
     const removal = ['worktree', 'remove', ...(branchRule === 'force' ? ['--force'] : []), target.path];
     // Reserve immediately after the final occupancy check and hold through removal.
     const git = (args: string[], indexFile?: string) => this.git(project, project.path, args, indexFile);
-    const remove = () => typeof branchRule === 'string' ? git(removal) : removeCleanCheckout(this.core, target.path, git);
+    // A proof comes from `removeSettled` alone: the automatic removal, which may drop build output.
+    const remove = () => typeof branchRule === 'string' ? git(removal) : removeCleanCheckout(this.core, target.path, git, undefined, true);
     const removed = await this.registered(project, async () => {
       if (typeof branchRule !== 'string') await restoreInterruptedCheckout(this.core, project, target.path, target.branch, git);
       return withVacantCheckout(this.core, project, target.path, remove, [path]);
@@ -233,6 +249,12 @@ export class WorktreeSweep {
       const holder = parseWorktreeList(listed.stdout).find((worktree) => worktree.branch === branch);
       if (holder !== undefined) return { code: 1, stdout: '', stderr: `${branch} is checked out at ${holder.path}` };
       const own = `refs/heads/${branch}`;
+      if (proof.applied) {
+        // Read again under the lock; git verifies that default branch in the same transaction as the deletion.
+        const base = await this.appliedIn(project, proof.sha).catch(() => null);
+        if (base === null) return { code: 1, stdout: '', stderr: 'its changes are no longer in a default branch' };
+        return this.git(project, project.path, ['update-ref', '--stdin'], undefined, `verify ${base.ref} ${base.oid}\noption no-deref\ndelete ${own} ${proof.sha}\n`);
+      }
       if (!proof.requireContainment) return this.git(project, project.path, ['update-ref', '-d', own, proof.sha]);
       let witness;
       try {
@@ -330,6 +352,73 @@ export class WorktreeSweep {
     const status = await this.read(project, path, ['status', '--porcelain=v1', '-z', '--untracked-files=normal', ...(includeIgnored ? ['--ignored=matching'] : [])]);
     if (status.code !== 0) throw refused(`git status failed in ${path}: ${status.stderr.trim() || `exit ${status.code}`}`, { projectId: project.id, path });
     return status.stdout.length > 0;
+  }
+
+  /** What would keep a removal from being clean, build output apart from other ignored files. */
+  async leftovers(project: Project, path: string): Promise<CheckoutLeftovers> {
+    const status = await this.read(project, path, ['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignored=matching']);
+    if (status.code !== 0) throw refused(`git status failed in ${path}: ${status.stderr.trim() || `exit ${status.code}`}`, { projectId: project.id, path });
+    return leftovers(path, status.stdout);
+  }
+
+  /**
+   * The project's default branches, as local reads see them: what each
+   * remote's HEAD names and the local branch of that name, then
+   * `init.defaultBranch`, `main` and `master`. One per commit.
+   */
+  async defaultHeads(project: Project): Promise<DefaultHead[]> {
+    const [refs, configured] = await Promise.all([
+      this.read(project, project.path, ['for-each-ref', '--format=%(refname)%09%(objectname)%09%(tree)%09%(symref)', 'refs/heads/', 'refs/remotes/']),
+      this.read(project, project.path, ['config', '--get', 'init.defaultBranch']),
+    ]);
+    if (refs.code !== 0) throw refused(`git for-each-ref failed in ${project.path}: ${refs.stderr.trim() || `exit ${refs.code}`}`, { projectId: project.id });
+    const rows = refs.stdout.split('\n').filter(Boolean).map((line) => {
+      const [ref, oid, tree, symref] = line.split('\t');
+      return { ref: ref!, oid: oid!, tree: tree ?? '', symref: symref ?? '' };
+    });
+    const wanted: string[] = [];
+    for (const row of rows) {
+      const remote = /^refs\/remotes\/([^/]+)\/HEAD$/.exec(row.ref)?.[1];
+      if (remote === undefined || !row.symref.startsWith(`refs/remotes/${remote}/`)) continue;
+      wanted.push(row.symref, `refs/heads/${row.symref.slice(`refs/remotes/${remote}/`.length)}`);
+    }
+    for (const name of [configured.code === 0 ? configured.stdout.trim() : '', 'main', 'master']) if (name) wanted.push(`refs/heads/${name}`);
+    const heads: DefaultHead[] = [];
+    for (const ref of wanted) {
+      const row = rows.find((entry) => entry.ref === ref && entry.symref === '' && entry.tree !== '');
+      if (row && !heads.some((head) => head.oid === row.oid)) heads.push({ ref: row.ref, oid: row.oid, tree: row.tree });
+    }
+    return heads;
+  }
+
+  /**
+   * The default branch `head` is already in though no branch holds it: the
+   * merge of `head` into that branch is that branch's own tree, as when the
+   * work landed rebased, cherry-picked or squashed. Null when no default
+   * branch is known, the merge conflicts or adds anything.
+   */
+  async appliedIn(project: Project, head: string): Promise<DefaultHead | null> {
+    for (const base of await this.defaultHeads(project)) {
+      const merged = await this.read(project, project.path, ['merge-tree', '--write-tree', '--no-messages', base.oid, head]);
+      if (merged.code === 0 && merged.stdout.split('\n')[0]?.trim() === base.tree) return base;
+    }
+    return null;
+  }
+
+  /**
+   * Drops the registrations git keeps for worktrees whose folder is gone,
+   * once `PRUNE_EXPIRE` has passed; their branches stay. Those of `paths`
+   * git no longer lists.
+   */
+  async dropGone(project: Project, paths: readonly string[]): Promise<string[]> {
+    return this.registered(project, async () => {
+      const pruned = await this.git(project, project.path, ['worktree', 'prune', '--expire', PRUNE_EXPIRE]);
+      if (pruned.code !== 0) throw refused(`git worktree prune failed in ${project.path}: ${pruned.stderr.trim() || `exit ${pruned.code}`}`, { projectId: project.id });
+      const listed = await this.read(project, project.path, ['worktree', 'list', '--porcelain', '-z']);
+      if (listed.code !== 0) throw refused(`cannot list worktrees in ${project.path}: ${listed.stderr.trim() || `exit ${listed.code}`}`, { projectId: project.id });
+      const still = new Set(parseWorktreeList(listed.stdout).map((worktree) => worktree.path));
+      return paths.filter((path) => !still.has(resolve(path)));
+    });
   }
 
   /** HEAD on no ref but the worktree's own branch. A worktree on an unborn branch has nothing to lose. */

@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, mkdtempSync } from 'node:fs';
-import { link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, rmdir, symlink, unlink } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import type { Project, ThreadId, ThreadSummary } from '@boite/contracts';
 import type { Core } from './core.ts';
+import { leftovers } from './build-output.ts';
 import { inside, keyOf } from './checkouts.ts';
 import { finishCheckoutRecovery, type CheckoutGit, type CheckoutGitResult } from './checkout-recovery.ts';
 import { messageOf, refused } from './errors.ts';
@@ -124,7 +125,22 @@ async function emptyDirectories(root: string): Promise<void> {
   await rmdir(root);
 }
 
-/** Only these Git index entries can leave the staged checkout. No recursive file deletion. */
+/**
+ * Deletes the ignored build folders `git status` named in the staged
+ * checkout (`build-output.ts`), links included, never what a link points at.
+ * The only recursive deletion here: a build writes all of it again.
+ */
+async function clearBuildOutput(staged: string, entries: readonly string[]): Promise<void> {
+  const root = await realKey(staged);
+  for (const name of entries) {
+    const from = resolve(staged, name);
+    if (!inside(keyOf(staged), keyOf(from)) || from === staged) throw refused(`invalid build output path ${name}`, { path: staged });
+    await containedParent(root, from);
+    await rm(from, { recursive: true, force: true });
+  }
+}
+
+/** Only these Git index entries can leave the staged checkout. No other recursive file deletion. */
 async function setAside(staged: string, saved: string, files: string[]): Promise<string | null> {
   const root = await realKey(staged);
   for (const name of files) {
@@ -282,8 +298,13 @@ export interface CheckoutPreparation {
   undo(cwd: string, git: CheckoutGit, capture: (names: string[]) => Promise<string>): Promise<void>;
 }
 
-/** Reclaims a clean directory only by rmdir, then asks Git to remove its obsolete registration. */
-export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation): Promise<CheckoutGitResult> {
+/**
+ * Reclaims a clean directory only by rmdir, then asks Git to remove its
+ * obsolete registration. With `buildOutput`, ignored build folders
+ * (`build-output.ts`) do not count as unclean and are deleted first; any other
+ * ignored file still refuses.
+ */
+export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation, buildOutput = false): Promise<CheckoutGitResult> {
   if (!existsSync(path)) return git(['worktree', 'remove', path]);
   const admin = await checkoutAdmin(path);
   if (!admin) return failure(`cannot verify the Git directory of ${path}`);
@@ -320,7 +341,11 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
     }
     const status = await git(statusArgs(staged));
     if (status.code !== 0) return status;
-    if (status.stdout || status.stderr) return failure('the checkout has uncommitted files, including ignored files');
+    const left = status.stderr ? null : await leftovers(staged, status.stdout);
+    if (!left || left.tracked.length + left.untracked.length + left.ignored.length > 0 || (!buildOutput && left.buildOutput.length > 0)) {
+      return failure('the checkout has uncommitted files, including ignored files');
+    }
+    await clearBuildOutput(staged, left.buildOutput);
     const tracked = await git(['-C', staged, 'ls-files', '-z']);
     if (tracked.code !== 0) return tracked;
     const files = [...new Set(tracked.stdout.split('\0').filter(Boolean)), '.git'];
