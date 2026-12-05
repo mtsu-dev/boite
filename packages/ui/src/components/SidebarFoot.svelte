@@ -121,6 +121,9 @@
     <div class="slot extra">
       <Deferred part={parts.UpdatesNotice} quiet>{#snippet children(UpdatesNotice)}<UpdatesNotice name={statusName} />{/snippet}</Deferred>
     </div>
+    <div class="slot extra">
+      <Deferred part={parts.AnnouncementsButton} quiet>{#snippet children(AnnouncementsButton)}<AnnouncementsButton {store} name={statusName} />{/snippet}</Deferred>
+    </div>
     {#if featureOn('whip') && whipEntry.feature}
       {@const WhipButton = whipEntry.feature.WhipButton}
       <div class="slot extra"><WhipButton name={statusName} /></div>

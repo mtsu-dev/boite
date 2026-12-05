@@ -5,6 +5,7 @@ import { Store, store as primary } from '../lib/store.svelte';
 import { strings } from '../lib/strings';
 import { inbox } from '../lib/inbox.svelte';
 import { workspace } from '../lib/workspace.svelte';
+import { announcements } from '../lib/announcements.svelte';
 import SidebarFoot from './SidebarFoot.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -18,6 +19,8 @@ afterEach(async () => {
   workspace.machines = [];
   workspace.active = primary;
   inbox.open = false;
+  announcements.follow(null, false);
+  history.replaceState(null, '', '/');
   document.body.innerHTML = '';
 });
 
@@ -89,4 +92,25 @@ test("the list foot's Activity still opens on a left click and clears nothing", 
   expect(inbox.open).toBe(true);
   expect(marked(call)).toEqual([]);
   expect(local.threads.find(thread => thread.id === 't-descriptors')!.unread).toBe(true);
+});
+
+test("the list foot's megaphone sits right after the update button, named by the foot's card like its neighbours", async () => {
+  history.replaceState(null, '', '/?announcements=seed');
+  const local = await machine('local');
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }];
+  workspace.active = local;
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=nav-announcements-dot]')).not.toBeNull(); });
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=sidebar-foot] [data-testid=nav-announcements]')!;
+  const slot = button.closest('.slot')!;
+  expect(slot.classList.contains('extra')).toBe(true);
+  // The update button's slot comes just before it, empty while no release waits.
+  expect(slot.previousElementSibling!.classList.contains('extra')).toBe(true);
+  expect(slot.previousElementSibling!.querySelector('[data-testid=nav-announcements]')).toBeNull();
+  // The foot's card names it in place of a native tooltip.
+  expect(button.getAttribute('title')).toBeNull();
+  expect(slot.querySelector('.rail-name')!.textContent).toBe('News from Boite, 2 unread');
+  button.click();
+  await settle();
+  expect(document.querySelector('[data-testid=announcements-card]')).not.toBeNull();
 });

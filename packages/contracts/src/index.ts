@@ -66,6 +66,7 @@ import type { PolicyRpcEvents, PolicyRpcMethods } from './policy';
 import type { TeamsRpcEvents, TeamsRpcMethods } from './teams';
 import type { CouncilRpcEvents, CouncilRpcMethods } from './council';
 import type { PresenceRpcEvents, PresenceRpcMethods } from './presence';
+import type { AnnouncementsRpcEvents, AnnouncementsRpcMethods } from './announcements';
 export * from './ids';
 export * from './providers';
 export * from './local-acp';
@@ -124,6 +125,7 @@ export * from './policy';
 export * from './teams';
 export * from './council';
 export * from './presence';
+export * from './announcements';
 
 /**
  * Boite 2 wire contract: the JSON-RPC methods and events between the core
@@ -199,6 +201,7 @@ export interface RpcMethods extends
   TeamsRpcMethods,
   CouncilRpcMethods,
   PresenceRpcMethods,
+  AnnouncementsRpcMethods,
   PolicyRpcMethods {}
 
 export type RpcMethodName = keyof RpcMethods;
@@ -245,6 +248,7 @@ export interface RpcEvents extends
   TeamsRpcEvents,
   CouncilRpcEvents,
   PresenceRpcEvents,
+  AnnouncementsRpcEvents,
   PolicyRpcEvents {}
 
 export type RpcEventName = keyof RpcEvents;

@@ -171,9 +171,12 @@
   {#if (store.page === 'chat' || store.page === 'agents') && dockVisible && pinnedQuotas.current.pinned && pinnedQuotas.wantsDock(store)}
     <Deferred part={parts.PinnedQuota} quiet>{#snippet children(PinnedQuota)}<PinnedQuota {store} dock />{/snippet}</Deferred>
   {/if}
-  <!-- Below 720 pixels the drawer's foot keeps only the update button, and its card opens as a sheet. -->
+  <!-- Below 720 pixels the drawer's foot keeps the update and news buttons, and their cards open as sheets. -->
   {#if drawer && phone.current}
-    <div class="foot"><Deferred part={parts.UpdatesNotice} quiet>{#snippet children(UpdatesNotice)}<UpdatesNotice />{/snippet}</Deferred></div>
+    <div class="foot">
+      <Deferred part={parts.UpdatesNotice} quiet>{#snippet children(UpdatesNotice)}<UpdatesNotice />{/snippet}</Deferred>
+      <Deferred part={parts.AnnouncementsButton} quiet>{#snippet children(AnnouncementsButton)}<AnnouncementsButton {store} />{/snippet}</Deferred>
+    </div>
   {:else if !phone.current && !absent && !store.sidebarCollapsed}
     <SidebarFoot {store} />
   {/if}

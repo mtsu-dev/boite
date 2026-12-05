@@ -146,3 +146,7 @@ which `packages/ui/src/lib/fake-client/policy.test.ts` checks.
 
 The desktop shell reads the same file for `updates.app` before it checks for
 or downloads an app update.
+
+The core's fetch of the team's [announcements](announcements.md) reaches the
+same host as the update checks: `updates.app` or `updates.server` set to `off`
+stops it, and the list carries the refusal instead.

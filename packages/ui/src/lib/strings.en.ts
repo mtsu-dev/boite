@@ -83,6 +83,7 @@ import { strings as settings } from './strings/en/settings';
 import { strings as keyboard } from './strings/en/keyboard';
 import { strings as experiments } from './strings/en/experiments';
 import { strings as presence } from './strings/en/presence';
+import { strings as announcements } from './strings/en/announcements';
 import { strings as features } from './strings/en/features';
 import { strings as quotas } from './strings/en/quotas';
 import { strings as harnessUpdates } from './strings/en/harnessUpdates';
@@ -187,6 +188,7 @@ export const strings = {
   ...keyboard,
   ...experiments,
   ...presence,
+  ...announcements,
   ...features,
   ...quotas,
   ...harnessUpdates,

@@ -71,6 +71,9 @@ When the Release found cannot read your data yet, the card says so and Boite
 stays on the version it runs: the move finishes with the next Release that can
 read it.
 
+The same message is the first one in [News from Boite](announcements.md), the
+megaphone button beside the update button. Reading it there puts it away too.
+
 Going back from Nightly to Release is allowed even when the version number is
 lower. Both channels keep the same conversations, accounts and settings. When
 the other channel's newest build cannot read your data yet, or does not say
@@ -147,6 +150,7 @@ Messages you send meanwhile wait in the queue and start on the new version.
 ## Going further
 
 - [Install](install.md): downloads and channels.
+- [News from Boite](announcements.md): release announcements and other messages from the team.
 - [Machines](machines.md) and [server](server.md): updating other machines
   and a headless server.
 - [Subagents](subagents.md) and [workflows](workflows.md): delegated work

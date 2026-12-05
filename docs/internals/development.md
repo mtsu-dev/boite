@@ -1116,6 +1116,9 @@ one request per machine, rows landing one at a time, and the card ending on
 Restart or Everything is up to date, and captures desktop and phone. Its fake
 core finishes a server update started that way (waiting, restarting, current)
 in about three seconds; a plain install stays waiting for the cancel test.
+`?fake=1&announcements=seed` seeds the news button with three invented
+messages, `announcements=failed` adds a failed last fetch
+([announcements](announcements.md#the-app)).
 `packages/core/test/updates.test.ts` holds the core side: a registry read after
 an agent's updater, when none of its processes runs, keeps Boite's own
 installation waiting.
