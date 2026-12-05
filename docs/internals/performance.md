@@ -404,6 +404,64 @@ shown every time; with the snapshots, 33 ms [17, 33, 15, 34], the loading view
 never shown. The fake does not model payload size; the time after is the
 IndexedDB read, the decryption and the timeline's own drawing.
 
+## Back into the last conversation
+
+`bun run bench/startup-restore.ts` times the launch people do every day: the
+app opens again on the conversation left open, on a device that keeps its
+encrypted copy. The real core holds the 200-message conversation of
+`tests/e2e/lib/long-thread.ts`. Each run is a fresh browser profile that opens
+it once, waits until the copy and the startup list are written, then starts
+again, measured from navigation start: desktop at 1280x900 with the owner's
+token, and a phone at 390x844, paired, that taps the field (and, when it opens
+on its list, the conversation's row first). Each runs on loopback and behind a
+relay that adds 150 ms of round trip, static files included.
+
+On 2026-12-05, Linux container, `chrome-headless-shell`, production build,
+5 runs each, load 8.5 to 14 on 14 threads, medians in ms:
+
+| phase | desktop, loopback | phone, loopback | desktop, +150 ms RTT | phone, +150 ms RTT |
+| --- | ---: | ---: | ---: | ---: |
+| first contentful paint | 60 | 44 | 192 | 204 |
+| socket open | 159 | 145 | 416 | 463 |
+| first frame from the machine | 166 | 166 | 568 | 616 |
+| phone on its list: row tapped | never | never | never | 376 |
+| transcript drawn | 391 | 308 | 407 | 514 |
+| composer drawn | 391 | 308 | 341 | 369 |
+| composer focused (phone: tapped) | 374 | 412 | 334 | 562 |
+| typed key in the composer | 408 | 422 | 348 | 571 |
+| store ready (`boite:ready`) | 180 | 175 | 778 | 812 |
+| Send live with the key typed | 418 | 427 | 756 | 804 |
+| typed key kept | 5/5 | 5/5 | 5/5 | 5/5 |
+
+What the numbers show:
+
+- On loopback the machine answers in about 170 ms and the key goes in about
+  230 ms later. That gap is one main-thread stretch that builds the first
+  screen. A `--profile` of the desktop launch, read with source maps, splits
+  it: the thread list about 60 ms (its project cards 36), the conversation
+  view and its message list about 50, forced layouts about 30, the first date
+  formatters 14. The conversation shows 5 messages and the page about 560
+  elements, so the size of the transcript is not the cost; no single part
+  dominates. The stretch measured 150 to 270 ms with the machine under load.
+- On a phone the first tap waits about 100 ms more after the composer is drawn.
+  The touch events carry the time of the tap but reach the page up to 230 ms
+  later, while the main thread builds the thread list hidden behind the
+  conversation (about 50 ms) and evaluates the chunks fetched at idle. Moving
+  that fetch 3 s later still left 150 to 190 ms between the composer and the
+  focus, so most of the wait is building the hidden list.
+- On the slow link the saved copy takes the key 220 ms before the machine's
+  first frame on desktop; Send turns live once the store is ready, 400 ms
+  later. The transcript is drawn about 65 ms after the composer: the page's
+  read, several IndexedDB steps and a decryption, waits behind the mount of the
+  list.
+- A phone on the slow link opens on its saved list, then the conversation's
+  row is tapped. When the machine's page lands during or after the slide, the
+  effort control joins the composer's option row, the row wraps and the field
+  moves up 48 px: in 2 of the 5 runs the first tap on the field reached the
+  control now under it, and the field took the focus only on the bench's
+  second tap, a second later. Those two runs are the 1.9 s focus behind the
+  median.
+
 ## Naming a long conversation
 
 `bun run bench/retitle.ts` creates 5,000 messages containing about 40 MB of text
@@ -2499,6 +2557,7 @@ bun run bench/bandwidth.ts --rtt 150          # bytes and time per scenario behi
 bun run bench/bandwidth.ts --only reply --runs 7   # first word, first sentence and delta frames of one streamed reply
 bun run bench/bandwidth.ts --core <other checkout>/packages/core/src/main.ts --sequence sequential
 bun run bench/startup.ts --exe <boite-shell.exe> --runs 7
+bun run bench/startup-restore.ts --runs 5 --rtt 150   # launch back into the last conversation: transcript, typed key, Send live
 bun bench/ui-frames.ts --noblur                # fps and main thread per UI scenario, software compositing
 bun bench/ui-frames.ts --ui <other checkout>/packages/ui --cpu 4 --size 1920x1080@1.5
 bun bench/ui-frames.ts --trace --only "typing,long thread scroll"   # layouts per window, and how many a script forced
