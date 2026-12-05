@@ -35,7 +35,7 @@ import { occupiesCheckout } from './threads/occupancy.ts';
 import { withLoad } from './threads/records.ts';
 import { BRANCH_PREFIX, worktreeRoot } from './worktree.ts';
 import { autoRemoveWorktreesKey, worktreeRemovalKey } from './worktree-cleanup-state.ts';
-import { folderIdentity, inside, realKey, WorktreeSweep, type Listed } from './worktree-sweep.ts';
+import { folderIdentity, inside, realKey, WorktreeSweep, type AppliedCheck, type DefaultHead, type Listed } from './worktree-sweep.ts';
 
 /** How long every thread in a worktree must have been put away: Undo and second thoughts come first. */
 const SETTLED_GRACE_MS = 60 * 60_000;
@@ -337,9 +337,9 @@ export class WorktreeCleanup {
       }
       // Outside the lookup's `try`: a failed local read here is the worktree's error, not the forge's.
       if (proof === null || proof.sha !== head) {
-        if (await this.sweep.appliedIn(project, head, branch) !== null) return APPLIED;
-        const defaults = (await this.sweep.defaultHeads(project, branch)).map((base) => base.ref.replace(/^refs\/(heads|remotes)\//, ''));
-        return `commits on no other branch, not in ${defaults.length > 0 ? defaults.join(' or ') : 'a default branch'}, and the cleanup could not verify a merged pull request for this head`;
+        // One read of the default branches: the line names only what was compared.
+        const check = await this.sweep.appliedIn(project, head, branch);
+        return check.applied !== null ? APPLIED : `${unappliedWhy(check)}, and the cleanup could not verify a merged pull request for this head`;
       }
       merged = { sha: proof.sha, branch: proof.branch, number: proof.number, url: proof.url };
       reason = 'pr-merged';
@@ -400,4 +400,22 @@ async function lastTouched(path: string): Promise<number | null> {
     } catch { /* A worktree with no commit yet has no HEAD log. */ }
   }
   return newest;
+}
+
+/**
+ * Why `check` found no default branch with every change: a completed
+ * comparison with a differing path (`not in`), no shared history, or a
+ * comparison git could not read (a missing object, a failed read), each
+ * by the branches it compared.
+ */
+function unappliedWhy(check: AppliedCheck): string {
+  const name = (base: DefaultHead) => base.ref.replace(/^refs\/(heads|remotes)\//, '');
+  const names = (bases: readonly DefaultHead[]) => bases.map(name).join(' or ');
+  if (check.bases.length === 0) return 'commits on no other branch, not in a default branch';
+  const parts = [
+    ...(check.differs.length > 0 ? [`not in ${names(check.differs)}`] : []),
+    ...(check.unrelated.length > 0 ? [`no history shared with ${names(check.unrelated)}`] : []),
+    ...check.unread.map(({ base, why }) => `whether ${name(base)} has its changes could not be verified (${why})`),
+  ];
+  return `commits on no other branch, ${parts.join(', ')}`;
 }

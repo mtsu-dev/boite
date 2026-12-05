@@ -5,7 +5,7 @@ import type { WorktreeEntry } from '@boite/contracts';
 import { realKey as removalKey } from '../src/checkout-removal.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoDriver } from '../src/drivers/echo.ts';
-import { folderIdentity, parseWorktreeList, WorktreeSweep } from '../src/worktree-sweep.ts';
+import { folderIdentity, parseLeftovers, parseWorktreeList, WorktreeSweep } from '../src/worktree-sweep.ts';
 import { worktreeRoot } from '../src/worktree.ts';
 import { startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
@@ -163,6 +163,26 @@ describe('worktrees.list', () => {
       [null, 'def', false],
     ]);
   });
+});
+
+test('a rename in the worktree column carries its source, so no source reads as another file', () => {
+  const repo = join(harness.dataDir, 'renames');
+  mkdirSync(repo, { recursive: true });
+  git(repo, 'init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
+  // A source whose name starts like an untracked record.
+  writeFileSync(join(repo, '?? odd'), 'x\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'init');
+  // Renamed in the worktree only: the new names are intent-to-add.
+  for (const [from, to] of [['a.txt', 'b.txt'], ['?? odd', 'moved']] as const) {
+    writeFileSync(join(repo, to), readFileSync(join(repo, from)));
+    rmSync(join(repo, from));
+    git(repo, 'add', '-N', to);
+  }
+  const porcelain = git(repo, 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignored=matching');
+  expect(porcelain).toContain(' R b.txt\0a.txt\0');
+  expect(parseLeftovers(porcelain)).toEqual({ tracked: ['b.txt', 'moved'], untracked: [], ignored: [] });
 });
 
 describe('worktrees.remove', () => {

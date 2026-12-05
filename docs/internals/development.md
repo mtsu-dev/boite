@@ -373,7 +373,14 @@ Never the worktree's own branch. Every path `git diff-tree` finds changed
 between the merge base and HEAD must have the same mode and object id in
 that branch. Only these reads run with `GIT_NO_REPLACE_OBJECTS=1` and
 `GIT_GRAFT_FILE` set to a name under the running executable, where no file
-can exist, so they compare the commits and trees as recorded. No merge runs, so no
+can exist, so they compare the commits and trees as recorded, and with
+`GIT_NO_LAZY_FETCH=1` (and `--no-lazy-fetch` on `merge-base` and
+`diff-tree`, which a Git older than 2.44 refuses): a partial clone missing an
+object fails the read instead of fetching it, and that branch counts as not
+verified, never as applied. The default branches are read once per check, and
+the kept line names only those compared: `not in` a branch when a changed path
+differs, `no history shared with` it, or that whether it has the changes
+could not be verified, with git's reason. No merge runs, so no
 merge driver can drop a change, and nothing is written. An equal tree says
 nothing of the commits behind it (one can hold work a later commit
 reverted) nor of the worktree's own git state (`ORIG_HEAD`, its private

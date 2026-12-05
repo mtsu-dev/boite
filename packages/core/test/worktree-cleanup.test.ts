@@ -1232,6 +1232,59 @@ describe('why a settled worktree stays', () => {
     expect(branches(project)).toContain(thread.branch!);
   });
 
+  test('a partial clone fetches nothing for the applied report: a comparison that needs a missing tree stays unverified', async () => {
+    // A bare origin that serves filters, and a seed that pushes to it.
+    const seed = join(harness.dataDir, 'seed');
+    mkdirSync(join(seed, 'dir', 'sub'), { recursive: true });
+    git(seed, 'init', '-q', '-b', 'main');
+    writeFileSync(join(seed, 'dir', 'sub', 'base.txt'), 'base\n');
+    git(seed, 'add', '.');
+    git(seed, 'commit', '-qm', 'init');
+    const bare = join(harness.dataDir, 'origin.git');
+    git(harness.dataDir, 'clone', '-q', '--bare', seed, bare);
+    git(bare, 'config', 'uploadpack.allowFilter', 'true');
+    git(bare, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+    const path = join(harness.dataDir, 'repo');
+    git(harness.dataDir, 'clone', '-q', '--filter=tree:0', `file://${bare}`, path);
+    git(path, 'config', 'core.autocrlf', 'false');
+    const project = await client.call('projects.add', { path, name: 'repo' });
+    const thread = await worktreeThread(project, 'Applied in a partial clone');
+    writeFileSync(join(thread.cwd, 'dir', 'sub', 'work.txt'), 'done\n');
+    git(thread.cwd, 'add', '.');
+    git(thread.cwd, 'commit', '-qm', 'work');
+    // The same change lands on the origin's main beside another one; the clone fetches its commit, not its trees.
+    writeFileSync(join(seed, 'dir', 'sub', 'work.txt'), 'done\n');
+    writeFileSync(join(seed, 'other.txt'), 'other\n');
+    git(seed, 'add', '.');
+    git(seed, 'commit', '-qm', 'landed');
+    git(seed, 'push', '-q', bare, 'main');
+    git(path, 'fetch', '-q', 'origin');
+    const missing = () => Bun.spawnSync({ cmd: ['git', 'cat-file', '-e', 'origin/main^{tree}'], cwd: path, env: { ...FIXTURE_GIT_ENV, GIT_NO_LAZY_FETCH: '1' } }).exitCode !== 0;
+    expect(missing()).toBe(true);
+    const objects = () => {
+      const found: string[] = [];
+      const walk = (folder: string) => {
+        for (const entry of readdirSync(folder, { withFileTypes: true })) {
+          if (entry.isDirectory()) walk(join(folder, entry.name));
+          else found.push(join(folder, entry.name));
+        }
+      };
+      walk(join(path, '.git', 'objects'));
+      return found.sort();
+    };
+    const before = objects();
+    await client.call('threads.archive', { threadId: thread.id });
+    const logs = cleanupLogs();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect((await client.call('worktrees.list', { projectId: project.id })).map((entry) => entry.applied)).toEqual([false]);
+    expect(objects()).toEqual(before);
+    expect(missing()).toBe(true);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([
+      expect.stringMatching(/commits on no other branch, not in main, whether origin\/main has its changes could not be verified \(git diff-tree: .+\), and the cleanup could not verify/),
+    ]);
+  });
+
   test('logs why a worktree stays once, and again only when the reason changes', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Left a file behind');

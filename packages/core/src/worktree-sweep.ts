@@ -32,14 +32,25 @@ import { followedRemote, withRegistration, worktreeRoot } from './worktree.ts';
 const DESCRIBE_AT_ONCE = 4;
 
 /**
- * What the `applied` reads (`appliedIn`) run with: no replacement object and
- * no graft file, whatever the repository holds, so the comparison sees the
- * commits and trees as recorded. Git opens the graft file by this exact name
- * only, and nothing can exist under a regular file such as the running
- * executable. Only that report uses it: every read and command that decides
- * or performs a removal sees the repository as the person's git does.
+ * What the `applied` reads (`defaultHeads`, `appliedIn`) run with: no
+ * replacement object and no graft file, whatever the repository holds, so
+ * the comparison sees the commits and trees as recorded, and no lazy fetch,
+ * so a partial clone's missing object fails the read instead of being
+ * fetched and written under `.git` (`GIT_NO_LAZY_FETCH`, Git 2.44). Git opens
+ * the graft file by this exact name only, and nothing can exist under a
+ * regular file such as the running executable. Only that report uses it:
+ * every read and command that decides or performs a removal sees the
+ * repository as the person's git does.
  */
-const ANCESTRY_ENV = { GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: join(process.execPath, 'no-grafts') } as const;
+const ANCESTRY_ENV = { GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: join(process.execPath, 'no-grafts'), GIT_NO_LAZY_FETCH: '1' } as const;
+
+/**
+ * Put before the reads that open objects (`merge-base`, `diff-tree`): the
+ * same switch as `GIT_NO_LAZY_FETCH`, which a Git older than 2.44 ignores
+ * but rejects as an option, so there the comparison fails and stays
+ * unverified instead of fetching.
+ */
+const NO_LAZY_FETCH = '--no-lazy-fetch';
 
 interface GitRun {
   code: number;
@@ -54,7 +65,23 @@ interface GitRun {
 type BranchProof = { sha: string; branch: string | null; requireContainment?: true };
 
 /** A default branch as `for-each-ref` reads it. */
-interface DefaultHead { ref: string; oid: string }
+export interface DefaultHead { ref: string; oid: string }
+
+/**
+ * What `appliedIn` found, branch by branch: `applied`, the branch with every
+ * change, or null; `bases`, every default branch it compared; and, for those
+ * without the changes, whether the comparison completed and found a
+ * differing path (`differs`), found no shared history (`unrelated`), or
+ * could not be read (`unread`, with git's reason: a missing object in a
+ * partial clone, a failed read).
+ */
+export interface AppliedCheck {
+  applied: DefaultHead | null;
+  bases: DefaultHead[];
+  differs: DefaultHead[];
+  unrelated: DefaultHead[];
+  unread: { base: DefaultHead; why: string }[];
+}
 
 /** A folder itself: a checkout made again at the same path has another inode or change time. */
 export interface FolderIdentity { dev: bigint; ino: bigint; ctimeNs: bigint }
@@ -95,8 +122,8 @@ export function parseLeftovers(porcelain: string): CheckoutLeftovers {
     else if (code === '!!') found.ignored.push(path);
     else {
       found.tracked.push(path);
-      // A rename or copy carries its source as the next record.
-      if (code[0] === 'R' || code[0] === 'C') at += 1;
+      // A rename or copy, staged or in the worktree, carries its source as the next record.
+      if (code[0] === 'R' || code[0] === 'C' || code[1] === 'R' || code[1] === 'C') at += 1;
     }
   }
   return found;
@@ -109,6 +136,11 @@ export interface Listed {
   main: boolean;
   /** Why git keeps it locked (`locked <reason>`), '' with no reason, null when it is not locked: a person's hold, which the cleanup keeps. */
   locked: string | null;
+}
+
+/** Git's first error line for `command`, or its exit code. */
+function gitError(command: string, run: GitRun): string {
+  return `git ${command}: ${run.stderr.trim().split('\n')[0] || `exit ${run.code}`}`;
 }
 
 /** The trace id the sweep's git runs under: one per project, like `workspace:<id>` for a mission. */
@@ -185,7 +217,7 @@ export class WorktreeSweep {
     // Read once for the list: whether a default branch already has the changes of an unmerged head. A failed read says no.
     let defaults: Promise<DefaultHead[]> | null = null;
     const applied = (worktree: Listed) => worktree.head === null ? Promise.resolve(false)
-      : this.appliedIn(project, worktree.head, worktree.branch, defaults ??= this.defaultHeads(project, null)).then((found) => found !== null, () => false);
+      : this.appliedIn(project, worktree.head, worktree.branch, defaults ??= this.defaultHeads(project, null)).then((found) => found.applied !== null, () => false);
     return inOrder(linked, DESCRIBE_AT_ONCE, ({ worktree, key }) => this.describe(project, worktree, key, holders, applied));
   }
 
@@ -457,10 +489,10 @@ export class WorktreeSweep {
    */
   async defaultHeads(project: Project, own: string | null): Promise<DefaultHead[]> {
     const [refs, configured, remotes, preferred] = await Promise.all([
-      this.read(project, project.path, ['for-each-ref', '--format=%(refname)%09%(objectname)%09%(symref)', 'refs/heads/', 'refs/remotes/']),
-      this.read(project, project.path, ['config', '--get', 'init.defaultBranch']),
-      this.read(project, project.path, ['remote']),
-      this.read(project, project.path, ['config', '--get', 'checkout.defaultRemote']),
+      this.readAncestry(project, ['for-each-ref', '--format=%(refname)%09%(objectname)%09%(symref)', 'refs/heads/', 'refs/remotes/']),
+      this.readAncestry(project, ['config', '--get', 'init.defaultBranch']),
+      this.readAncestry(project, ['remote']),
+      this.readAncestry(project, ['config', '--get', 'checkout.defaultRemote']),
     ]);
     if (refs.code !== 0) throw refused(`git for-each-ref failed in ${project.path}: ${refs.stderr.trim() || `exit ${refs.code}`}`, { projectId: project.id });
     if (remotes.code !== 0) throw refused(`git remote failed in ${project.path}: ${remotes.stderr.trim() || `exit ${remotes.code}`}`, { projectId: project.id });
@@ -474,7 +506,7 @@ export class WorktreeSweep {
     if (remote !== null) {
       // `for-each-ref` skips a symref whose branch is missing; `symbolic-ref` still reads its name.
       const prefix = `refs/remotes/${remote}/`;
-      const head = await this.read(project, project.path, ['symbolic-ref', '-q', `${prefix}HEAD`]);
+      const head = await this.readAncestry(project, ['symbolic-ref', '-q', `${prefix}HEAD`]);
       if (head.code === 0 && head.stdout.trim().startsWith(prefix)) {
         const followed = head.stdout.trim();
         wanted = [followed, `refs/heads/${followed.slice(prefix.length)}`];
@@ -500,32 +532,49 @@ export class WorktreeSweep {
    * branch holds it, as when the work landed rebased, cherry-picked or
    * squashed: each path `head` changed from its merge base with that branch
    * has the same mode and object in that branch. Objects are compared by id,
-   * with replacements and grafts off (`ANCESTRY_ENV`, these reads only): no merge, no merge
-   * driver, nothing written. Null when no default branch is known or a
-   * change is missing. `own`, the worktree's branch, is no witness. It
+   * with replacements, grafts and lazy fetching off (`ANCESTRY_ENV`, these
+   * reads only): no merge, no merge driver, nothing written. A comparison git
+   * cannot read, such as one that needs an object a partial clone lacks, is
+   * `unread`, never applied. `own`, the worktree's branch, is no witness. It
    * proves the files only, never the commits behind them: it is reported,
    * and removes nothing. `heads`: `defaultHeads(project, null)`, read once
-   * for many heads.
+   * for many heads, else read here; the result names the bases it compared,
+   * so an explanation never reads them again.
    */
-  async appliedIn(project: Project, head: string, own: string | null, heads?: Promise<DefaultHead[]>): Promise<DefaultHead | null> {
+  async appliedIn(project: Project, head: string, own: string | null, heads?: Promise<DefaultHead[]>): Promise<AppliedCheck> {
     const bases = heads === undefined ? await this.defaultHeads(project, own) : (await heads).filter((base) => own === null || base.ref !== `refs/heads/${own}`);
+    const check: AppliedCheck = { applied: null, bases, differs: [], unrelated: [], unread: [] };
     for (const base of bases) {
-      const fork = await this.readAncestry(project, ['merge-base', base.oid, head]);
-      if (fork.code !== 0) continue;
+      const fork = await this.readAncestry(project, [NO_LAZY_FETCH, 'merge-base', base.oid, head]);
+      // Exit 1 with nothing printed: the two share no commit.
+      if (fork.code === 1 && fork.stdout.trim() === '' && fork.stderr.trim() === '') {
+        check.unrelated.push(base);
+        continue;
+      }
+      if (fork.code !== 0) {
+        check.unread.push({ base, why: gitError('merge-base', fork) });
+        continue;
+      }
       const [changed, differs] = await Promise.all([this.changedPaths(project, fork.stdout.trim(), head), this.changedPaths(project, base.oid, head)]);
-      if (changed !== null && differs !== null && ![...changed].some((path) => differs.has(path))) return base;
+      const failed = typeof changed === 'string' ? changed : typeof differs === 'string' ? differs : null;
+      if (failed !== null) check.unread.push({ base, why: failed });
+      else if ([...changed as Set<string>].some((path) => (differs as Set<string>).has(path))) check.differs.push(base);
+      else {
+        check.applied = base;
+        return check;
+      }
     }
-    return null;
+    return check;
   }
 
   /**
-   * The paths whose mode or object differs between two commits, renames off.
-   * A path that is not UTF-8 may read as another: that can only add a
-   * difference, never hide one.
+   * The paths whose mode or object differs between two commits, renames off,
+   * or why git could not read them. A path that is not UTF-8 may read as
+   * another: that can only add a difference, never hide one.
    */
-  private async changedPaths(project: Project, from: string, to: string): Promise<Set<string> | null> {
-    const diff = await this.readAncestry(project, ['diff-tree', '-r', '-z', '--no-renames', '--ignore-submodules=none', from, to]);
-    if (diff.code !== 0) return null;
+  private async changedPaths(project: Project, from: string, to: string): Promise<Set<string> | string> {
+    const diff = await this.readAncestry(project, [NO_LAZY_FETCH, 'diff-tree', '-r', '-z', '--no-renames', '--ignore-submodules=none', from, to]);
+    if (diff.code !== 0) return gitError('diff-tree', diff);
     // `:<modes> <objects> <status>` and the path, each ending in NUL.
     const fields = diff.stdout.split('\0');
     const paths = new Set<string>();
@@ -561,7 +610,7 @@ export class WorktreeSweep {
     return readGit(this.core, traceId(project.id) as ThreadId, cwd, args, undefined, 'the worktree list');
   }
 
-  /** `read` in the project's folder with `ANCESTRY_ENV`: for the `applied` report alone. */
+  /** `read` in the project's folder with `ANCESTRY_ENV`: for the `applied` report alone (`defaultHeads`, `appliedIn`). */
   private readAncestry(project: Project, args: string[]): Promise<GitRun> {
     return readGit(this.core, traceId(project.id) as ThreadId, project.path, args, undefined, 'the worktree list', ANCESTRY_ENV);
   }

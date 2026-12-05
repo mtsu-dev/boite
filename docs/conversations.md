@@ -187,8 +187,9 @@ keeps its name. The header shows the branch.
   is on another branch or in a merged pull request. It keeps worktrees with
   uncommitted changes, including files Git ignores such as `node_modules`, and
   worktrees on a detached HEAD. A worktree whose commits are on no other branch
-  stays even when its committed changes match the default branch; Settings
-  marks it so you can remove it yourself. Boite logs where it saved
+  stays even when its committed changes match the default branch, unless a
+  merged pull request names its exact last commit; Settings marks it so you
+  can remove it yourself. Boite logs where it saved
   files that changed during removal or that Boite could not verify. Run
   `boite projects recoveries` from your terminal to find those files and
   check them before deleting them by hand. Deleted copies drop out of the list
