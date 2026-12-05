@@ -120,24 +120,34 @@ export class Models {
   /**
    * Scales the copy showed that the machine's general list did not name, by probe key and model: an ACP agent
    * (OpenCode) names a model's scale only once a session is on it. They are drawn over the machine's list
-   * (`modelsOf`), never put in it, so no cache or remembered name holds them, until the next answer for that
-   * account or a purge of the copy (`dropKept`).
+   * (`modelsOf`), never put in it, so no cache or remembered name holds them. A general list answered again (the
+   * core sends it as an event and as an answer) keeps them; the model's own read, an answer naming its scale or
+   * dropping it, or a purge of the copy (`dropKept`) ends them.
    */
   #lent = $state<Record<string, Record<string, NonNullable<ModelInfo['effort']>>>>({});
   #lentViews = new Map<string, { list: ModelInfo[]; lent: Record<string, NonNullable<ModelInfo['effort']>>; view: ModelInfo[] }>();
 
-  /** The copy's list gives way to the machine's: what it showed a scale for and the answer did not is lent. */
-  #lend(key: string, before: ModelInfo[], models: ModelInfo[]): void {
+  /**
+   * The copy's list gives way to the machine's: what it showed a scale for and the answer did not is lent. A later
+   * answer keeps what was lent and still names no scale, except for `read`, the model that answer read on its own.
+   */
+  #lend(key: string, before: ModelInfo[], models: ModelInfo[], read?: string): void {
     const providerId = key.slice(0, key.indexOf('::'));
+    const held = this.#lent[key];
+    const kept = this.keeps(key);
     const lent: Record<string, NonNullable<ModelInfo['effort']>> = {};
-    if (this.keeps(key) && this.ctx.store.providers.find(provider => provider.id === providerId)?.protocol === 'acp') {
+    if ((kept || held) && this.ctx.store.providers.find(provider => provider.id === providerId)?.protocol === 'acp') {
       for (const row of models) {
-        const shown = row.effort === undefined ? before.find(model => model.id === row.id)?.effort : undefined;
+        if (row.effort !== undefined || row.id === read) continue;
+        const shown = kept ? before.find(model => model.id === row.id)?.effort : held?.[row.id];
         if (shown) lent[row.id] = shown;
       }
     }
-    if (Object.keys(lent).length > 0) this.#lent = { ...this.#lent, [key]: lent };
-    else if (this.#lent[key]) this.#unlend(key);
+    const ids = Object.keys(lent);
+    if (ids.length === 0) { if (held) this.#unlend(key); return; }
+    // The same scales lent again draw the same view.
+    if (held && ids.length === Object.keys(held).length && ids.every(id => held[id] === lent[id])) return;
+    this.#lent = { ...this.#lent, [key]: lent };
   }
 
   #unlend(key: string): void {
@@ -192,9 +202,9 @@ export class Models {
    * names scales per session, as OpenCode does), the efforts already asked for
    * on that account may be asked again.
    */
-  takeProbed(key: string, models: ModelInfo[]): void {
+  takeProbed(key: string, models: ModelInfo[], read?: string): void {
     const before = this.probedModels[key] ?? [];
-    this.#lend(key, before, models);
+    this.#lend(key, before, models, read);
     // A model the list no longer has is no lost scale: only one still listed without its scale counts.
     if (before.some(model => model.effort !== undefined && models.some(row => row.id === model.id && row.effort === undefined))) {
       for (const attempt of [...this.effortAttempts]) if (attempt.startsWith(`${key}::`)) this.effortAttempts.delete(attempt);
@@ -436,7 +446,7 @@ export class Models {
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, model: listed.id });
         if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
-        this.takeProbed(probeKey(providerId, accountId), models);
+        this.takeProbed(probeKey(providerId, accountId), models, listed.id);
         this.confirmed.add(probeKey(providerId, accountId));
         this.saveModels();
       } catch (error) {
@@ -517,7 +527,7 @@ export class Models {
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, ...(force ? { refresh: true } : {}), ...(options.model ? { model: options.model } : {}) });
         if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
-        this.takeProbed(key, models);
+        this.takeProbed(key, models, options.model);
         this.confirmed.add(key);
         this.saveModels();
       } catch (error) {
@@ -713,7 +723,9 @@ export class Models {
     // The core listed this model on this connection: it accepts it without a
     // second read, which would wait behind a refresh still running.
     const known = this.catalogHas(choice.providerId, choice.accountId, choice.model) &&
-      (provider.protocol !== 'acp' || choice.effort === null || this.#resolve(provider.id, s.modelsOf(provider.id, choice.accountId), choice.model)?.model.effort !== undefined);
+      // The machine's own list, not a scale the copy lent it: a lent level is checked by the model's own read.
+      (provider.protocol !== 'acp' || choice.effort === null ||
+        this.#resolve(provider.id, this.probedModels[probeKey(provider.id, choice.accountId)] ?? s.modelsOf(provider.id, choice.accountId), choice.model)?.model.effort !== undefined);
     if (!known && ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi'].includes(provider.protocol)) {
       const client = this.ctx.client;
       if (!client) return null;

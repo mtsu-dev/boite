@@ -510,7 +510,10 @@ export class StartupListState {
     // Providers or accounts still the copy's are written back only into the copy's own scope.
     if (preview?.agents && preview.scope !== scope && this.holdsCopyAgents()) return undefined;
     const ours = key !== null && (!models.keeps(key) || (preview?.scope === scope && preview.agents?.models === key));
-    const list = ours ? store.probedModels[key] : undefined;
+    const answered = ours ? store.probedModels[key] : undefined;
+    // A scale the copy lent that list (`Models.lends`) is written back only into the copy's own scope, so the next
+    // launch draws it again even when the model's own read never answers.
+    const list = answered && preview?.scope === scope && preview.agents?.models === key ? models.modelsOf(open!.providerId, open!.accountId) : answered;
     return {
       providers: $state.snapshot(store.providers), accounts: $state.snapshot(store.accounts),
       models: key !== null && list ? { key, list: $state.snapshot(list) } : null

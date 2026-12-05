@@ -544,14 +544,19 @@ its first look at the copy's model list does not force a fresh read: the
 machine answers with the catalog its agent holds. When an ACP agent's general
 list names no scale for a model the copy showed one for (OpenCode names it
 only once a session is on the model), the chip keeps the copy's scale until
-the next answer for that account, the model's own read first. That scale is
-drawn over the machine's list (`Models.lends`), never put in it, so neither the
-models cache nor the remembered names hold it, and the copy stays tracked for a
-purge, which takes it off, until then. An account label shared with the
+the model's own read answers: the same general list delivered again (the core
+sends it as an event and as an answer) keeps it. That scale is drawn over the
+machine's list (`Models.lends`), never put in it, so neither the models cache
+nor the remembered names hold it, and the copy stays tracked for a purge, which
+takes it off, until then. The copy itself is written back with that scale, in
+its own scope only, so a model read that fails or never comes before the app
+closes leaves the next launch the same chip. A send on a lent level still waits
+for the model's own read before it trusts the level. An account label shared with the
 machines (an old per-device favorite, a model starred) comes only from the
 machine's own account rows, never from the copy's. A copy whose agents do not
-read as providers, accounts and models (each model's effort a list of levels,
-its aliases rows, the providers' own models included) opens without them. The
+read as providers, accounts and models (each provider with its capabilities,
+each model's effort a list of levels, its aliases rows, the providers' own
+models included) opens without them. The
 agents are written after the rows and only whole: a catalog too large for what
 the rows leave is left out, and a model list that arrives after a write is
 written again.

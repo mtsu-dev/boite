@@ -147,7 +147,7 @@ function keptAgents(value: unknown): boolean {
   if (value === undefined) return true;
   const agents = value as Partial<KeptAgents> | null;
   return typeof agents === 'object' && agents !== null && rowsWith(agents.providers, 'id') && rowsWith(agents.accounts, 'id') &&
-    agents.providers!.every(provider => drawableModels(provider.models)) &&
+    agents.providers!.every(provider => typeof provider.capabilities === 'object' && provider.capabilities !== null && drawableModels(provider.models)) &&
     (agents.models === null || (typeof agents.models?.key === 'string' && drawableModels(agents.models.list)));
 }
 

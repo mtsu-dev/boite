@@ -1366,7 +1366,8 @@ test.each([
   ['a scale that is not a list', listing([{ id: 'm', name: 'M', effort: { levels: {}, default: 'high' } }])],
   ['a scale holding something other than a level', listing([{ id: 'm', name: 'M', effort: { levels: [null] } }])],
   ['an alias that is not one', listing([{ id: 'm', name: 'M', aliases: [null] }])],
-  ['an agent whose own models are not models', { providers: [{ id: 'echo', models: [{ id: 'm', name: 'M', effort: { levels: [{ label: 'High' }] } }] }], accounts: [], models: null }],
+  ['an agent without its capabilities', { providers: [{ id: 'echo', models: [] }], accounts: [], models: null }],
+  ['an agent whose own models are not models', { providers: [{ id: 'echo', capabilities: { approvals: true }, models: [{ id: 'm', name: 'M', effort: { levels: [{ label: 'High' }] } }] }], accounts: [], models: null }],
 ])('a copy with %s is read without its agents', async (_case, agents) => {
   const { snapshots, scope, write, backend, threads } = await returning();
   await write({ agents });
@@ -1481,16 +1482,24 @@ test('an old favorite takes its account\'s label from the machine\'s account lis
   expect(shared()).not.toContain('Copy label');
 });
 
-test('a scale the copy lent an ACP agent\'s list is drawn over it, joins no cache, and goes with a purge', async () => {
-  const { store, backend, row, key, model, snapshots, scope } = await keptAgents();
+/**
+ * A launch from the copy on an ACP agent (OpenCode): its general list names no scale, and the model's own read waits
+ * while `targeted` holds. `pushed.event` delivers a core event, as the core sends `providers.probed` beside its answer.
+ */
+async function lentScale() {
+  const harness = await keptAgents();
+  const { store, backend, row, key, model } = harness;
   const call = backend.call.bind(backend);
-  let targeted = true;
-  onTestFinished(() => { targeted = false; });
+  const hold = { targeted: true, reads: 0 };
+  onTestFinished(() => { hold.targeted = false; });
+  const general = [{ id: model.id, name: model.name }];
   vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
     if (method === 'providers.probe') {
-      // OpenCode's general list names no scale; the model's own read waits.
-      if ((params as { model?: string }).model) { while (targeted) await new Promise(resolve => setTimeout(resolve, 5)); }
-      return { models: [{ id: model.id, name: model.name }], probedAt: Date.now() };
+      if ((params as { model?: string }).model) {
+        hold.reads++;
+        while (hold.targeted) await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      return { models: general, probedAt: Date.now() };
     }
     const answer = await call(method as never, params);
     return method === 'providers.list'
@@ -1498,14 +1507,24 @@ test('a scale the copy lent an ACP agent\'s list is drawn over it, joins no cach
       : answer;
   }) as never);
   let hello = false;
-  stubSocket(backend, method => method === 'hello' && !hello);
+  const pushed: { event?: (method: string, params: unknown) => void } = {};
+  stubSocket(backend, method => method === 'hello' && !hello, [], pushed);
   const boot = store.boot();
   await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
   hello = true;
   await boot;
-  void store.probeModelEffort(row.providerId, row.accountId, model.id);
-  await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.effort).toBeUndefined());
+  // The composer's first look asks for the general list.
+  await store.probeModels(row.providerId, row.accountId);
+  expect(store.probedModels[key]?.[0]?.effort).toBeUndefined();
   const shown = () => store.modelsOf(row.providerId, row.accountId).find(listed => listed.id === model.id)?.effort;
+  // The core sends the list it answered as an event too.
+  const redeliver = () => pushed.event!('providers.probed', { providerId: row.providerId, accountId: row.accountId, models: general });
+  return { ...harness, hold, shown, redeliver };
+}
+
+test('a scale the copy lent an ACP agent\'s list is drawn over it, joins no cache, and goes with a purge', async () => {
+  const { store, row, key, model, snapshots, scope, shown } = await lentScale();
+  void store.probeModelEffort(row.providerId, row.accountId, model.id);
   expect(shown()).toEqual(model.effort);
   window.dispatchEvent(new Event('pagehide'));
   const cached = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
@@ -1514,6 +1533,31 @@ test('a scale the copy lent an ACP agent\'s list is drawn over it, joins no cach
   await snapshots.purgeScope(scope);
   expect(shown()).toBeUndefined();
   expect(store.probedModels[key]?.[0]?.name).toBe(model.name);
+});
+
+test('the same general list delivered twice, as event and answer, keeps the lent scale until the model\'s own read answers', async () => {
+  const { model, shown, redeliver } = await lentScale();
+  expect(shown()).toEqual(model.effort);
+  redeliver();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(shown()).toEqual(model.effort);
+});
+
+test('a copy rewritten while a scale is lent keeps that scale for the next launch', async () => {
+  const { snapshots, scope, backend, key, model, redeliver } = await lentScale();
+  const writes = vi.spyOn(snapshots, 'writeList');
+  redeliver();
+  await vi.waitFor(() => expect(writes).toHaveBeenCalled(), { timeout: 3000 });
+  await writes.mock.results.at(-1)!.value;
+  const kept = (await snapshots.readList(scope, backend.core!.coreId!))?.list.agents?.models;
+  expect(kept?.key).toBe(key);
+  expect(kept?.list.find(listed => listed.id === model.id)?.effort).toEqual(model.effort);
+});
+
+test('a send on a lent scale still asks the model\'s own read before it trusts the level', async () => {
+  const { store, row, model, hold } = await lentScale();
+  void store.prepareDraftChoice({ providerId: row.providerId, accountId: row.accountId, permissionMode: 'default', model: model.id, effort: 'high' }, { background: true });
+  await vi.waitFor(() => expect(hold.reads).toBe(1));
 });
 
 test('a model starred on an account still the copy\'s, its account list having failed, shares no label of the copy', async () => {
