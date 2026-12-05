@@ -203,8 +203,8 @@ export class AgentSettingCards {
     const ctx = this.#context(agent, true);
     let value = ask.value;
     // A name is checked again: another card may have given it to a bot since this one was drawn.
-    // A model too: its provider may have signed out or been turned off.
-    if (params.value !== undefined || ask.key === 'name' || ask.key === 'model') {
+    // A model too: its provider may have signed out or been turned off. An Alone line too: the owner may have put it on Never since.
+    if (params.value !== undefined || ask.key === 'name' || ask.key === 'model' || ask.key === 'alone') {
       const normalized = normalizeAgentSetting(ask.key, params.value ?? agentSettingProposal(ask, agent), ctx);
       if (!normalized.ok) throw refused(normalized.message, { field: 'value', key: ask.key });
       value = normalized.value;

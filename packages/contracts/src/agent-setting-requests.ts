@@ -357,8 +357,13 @@ export function settledAgentSetting(setting: AgentSettingAsk, profile: AgentProf
   return { optionIds: [sameSetting(held, setting.value) ? 'applied' : 'changed'], value: now };
 }
 
-/** The value a card proposes, as `<provider>/<model>` for a model card drawn with a model id of the agent's provider. */
+/**
+ * The value a card proposes, as `<provider>/<model>` for a model card drawn
+ * with a model id of the agent's provider. An Alone card proposes its one line,
+ * the last of the list it holds: Apply adds it to the lists as they stand.
+ */
 export function agentSettingProposal(setting: AgentSettingAsk, profile: AgentProfile): unknown {
+  if (setting.key === 'alone') return Array.isArray(setting.value) ? setting.value.at(-1) : setting.value;
   return setting.key === 'model' && setting.modelRefs !== true && typeof setting.value === 'string' ? `${profile.selection.providerId}/${setting.value}` : setting.value;
 }
 
