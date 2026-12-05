@@ -214,6 +214,8 @@ async function lanCore(options: { policy?: object; firewall?: FirewallReading } 
   });
   const state = join(dir, 'reading.json');
   let reads = 0;
+  // Readings that ended, failed ones included: `reads` counts launches, and a recheck fired while one still runs is folded into it.
+  let answers = 0;
   if (options.firewall) {
     writeFileSync(state, JSON.stringify(options.firewall));
     const access = new FirewallAccess(core, {
@@ -221,6 +223,7 @@ async function lanCore(options: { policy?: object; firewall?: FirewallReading } 
       commands: { query: () => { reads += 1; return [process.execPath, FAKE, state, 'query']; }, allow: () => [process.execPath, FAKE, state, 'allow'] },
     });
     core.group.lan = new LanGate(access, core.group.lan.changed);
+    access.watch(() => { answers += 1; });
   } else {
     // A machine with no firewall to ask, even when the suite runs on Windows.
     core.group.lan = new LanGate(new FirewallAccess(core, { commands: null }), core.group.lan.changed);
@@ -232,7 +235,7 @@ async function lanCore(options: { policy?: object; firewall?: FirewallReading } 
   core.group.lan.every = timers.every;
   const own = () => core.group.roster?.cores.find((entry) => entry.coreId === core.group.selfId())?.addresses ?? [];
   const setInterfaces = (next: NodeJS.Dict<NetworkInterfaceInfo[]>) => { interfaces = next; };
-  return { harness, core, listening, own, state, reads: () => reads, port: harness.server.port, timers, setInterfaces };
+  return { harness, core, listening, own, state, reads: () => reads, answers: () => answers, port: harness.server.port, timers, setInterfaces };
 }
 
 test('a grouped core listens on its LAN address and publishes it, and closes it when it leaves the group', async () => {
@@ -345,20 +348,24 @@ test('a core that leaves its group forgets the firewall: grouped again on a publ
 });
 
 test('a network change closes the LAN at once, and a reading that fails keeps it closed until one answers', async () => {
-  const { core, listening, state, reads, timers } = await lanCore({ firewall: PRIVATE_ALLOWED });
+  const { core, listening, state, reads, answers, timers } = await lanCore({ firewall: PRIVATE_ALLOWED });
   await core.group.create('Home');
   await waitFor(() => listening.has('192.168.1.20'));
   // Now on a public network, the old every-profile rule still there, and Windows does not answer.
   writeFileSync(state, 'not a reading');
   const before = reads();
+  const answered = answers();
   core.group.relisten(true);
   expect([...listening]).toEqual([]);
-  await waitFor(() => reads() === before + 1);
+  // Each reading ends before the clock moves: a recheck fired while one still runs would be folded into it.
+  await waitFor(() => answers() === answered + 1);
+  expect(reads()).toBe(before + 1);
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect([...listening]).toEqual([]);
   // The recheck that fails keeps it closed too; one that answers private and allowed opens it again.
   timers.fire(FIREWALL_RECHECK_MS);
-  await waitFor(() => reads() === before + 2);
+  await waitFor(() => answers() === answered + 2);
+  expect(reads()).toBe(before + 2);
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect([...listening]).toEqual([]);
   writeFileSync(state, JSON.stringify(PRIVATE_ALLOWED));
