@@ -52,8 +52,9 @@ shows as a warning line in the reply, with the agent's own report behind its
 "i". The turn goes on.
 
 When Claude's model refuses a message under its safety filter, Claude Code has
-another model answer it. The reply then says which model refused and which
-one answered, and the name under the reply is the model that answered. The
+the message go to another model instead. The reply then says which model
+refused and which one took the message, and the name under the reply is that
+model. What the refusing model had started writing is dropped. The
 conversation keeps the model you picked: your next message goes to it again.
 
 After the agent answers, the empty message box can show the next message the

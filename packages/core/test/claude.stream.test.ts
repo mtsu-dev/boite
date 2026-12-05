@@ -114,6 +114,45 @@ describe('claude driver', () => {
     ]);
   });
 
+  test('a refusal fallback takes back the refused attempt and keeps the earlier work', async () => {
+    const { client, threadId } = await openClaudeThread();
+    scripted(fake => {
+      const event = (body: unknown) => fake.emit(streamEvent('sess-refused', body));
+      fake.emit(init('sess-refused'));
+      event({ type: 'message_start', message: { id: 'msg_kept', model: 'claude-sonnet-5' } });
+      event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+      event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Checking the keys.' } });
+      event({ type: 'message_delta', delta: { stop_reason: 'end_turn' } });
+      event({ type: 'message_stop' });
+
+      event({ type: 'message_start', message: { id: 'msg_refused', model: 'claude-sonnet-5' } });
+      event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+      event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Refused partial.' } });
+      fake.emit(sdk({ ...assistant('sess-refused', []), uuid: 'refused-1', message: { id: 'msg_refused', model: 'claude-sonnet-5', content: [{ type: 'text', text: 'Refused partial.' }] } }));
+      event({ type: 'message_delta', delta: { stop_reason: 'refusal' } });
+      event({ type: 'message_stop' });
+      // The CLI retracts the refused message from its transcript, then asks the fallback model.
+      fake.emit(sdk({
+        type: 'system', subtype: 'model_refusal_fallback', trigger: 'refusal', direction: 'retry', scope: 'session',
+        original_model: 'claude-sonnet-5', fallback_model: 'claude-opus-4-8', request_id: null, retracted_message_uuids: ['refused-1'],
+        content: 'Retrying on the fallback model.', uuid: 'fallback-1', session_id: 'sess-refused',
+      }));
+
+      event({ type: 'message_start', message: { id: 'msg_fallback', model: 'claude-opus-4-8' } });
+      event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+      event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Fallback reply.' } });
+      event({ type: 'message_delta', delta: { stop_reason: 'end_turn' } });
+      event({ type: 'message_stop' });
+      fake.emit(success('sess-refused'));
+      fake.end();
+    });
+    expect(await runTurn(client, threadId, 'Audit the ssh keys')).toBe('done');
+    const thread = await client.call('threads.get', { threadId });
+    const parts = thread.messages.filter(message => message.role === 'assistant').flatMap(message => message.parts);
+    expect(parts.flatMap(part => part.type === 'text' && part.text.length > 0 ? [part.text] : part.type === 'notice' ? [part.notice.kind] : []))
+      .toEqual(['Checking the keys.', 'model_fallback', 'Fallback reply.']);
+  });
+
   test('a retry before response headers preserves the completed response of the preceding request', async () => {
     const { client, threadId } = await openClaudeThread();
     scripted(fake => {

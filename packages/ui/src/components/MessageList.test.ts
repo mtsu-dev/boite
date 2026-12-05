@@ -196,7 +196,7 @@ test('an answer another model gave after a refusal is signed by that model and s
   ] }];
   running = mount(MessageList, { target: document.body, props: { store: owner, threadId: thread.id, messages: thread.messages } });
   flushSync();
-  expect(document.querySelector('[data-testid=notice-part]')?.textContent).toContain('Fable 5.2 refused this message under its safety filter, so Opus 4.8 answered it');
+  expect(document.querySelector('[data-testid=notice-part]')?.textContent).toContain('Fable 5.2 refused this message under its safety filter, so it went to Opus 4.8');
   expect([...document.querySelectorAll('[data-testid=message-model]')].map(node => node.textContent?.trim())).toEqual(['Opus 4.8']);
 });
 

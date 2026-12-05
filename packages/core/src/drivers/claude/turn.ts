@@ -30,7 +30,7 @@ import type { ChainEntry } from './chain.ts';
 import { ContextUsage } from './context-usage.ts';
 import { CONTEXT_FULL, contextFullReason } from './context-full.ts';
 import { hookEndPart } from './hooks.ts';
-import { noticePart } from './notices.ts';
+import { noticePart, sessionFallbackModel } from './notices.ts';
 import { PROMPT_EFFORT } from './config.ts';
 import type { ClaudeSession } from './session.ts';
 import { claudeProgress } from './progress.ts';
@@ -111,7 +111,7 @@ export class ClaudeTurn extends TurnParts {
    * carried and the results of the stream's calls after it, and the chain entry the claim stands at.
    */
   #detour: { id: string; entry: ChainEntry; undo: () => void; snapshots: [unknown, unknown][]; results: [string, number][] } | null = null;
-  /** Parts of the current API attempt, until a message_delta confirms its completion. */
+  /** Parts of the current API attempt, until a message_delta confirms its completion; a refusal's waits for its fallback. */
   #attemptStart: number | null = null;
   readonly #tools = new Map<string, ToolEntry>();
   readonly #textBlocks = new Map<number, number>();
@@ -365,7 +365,7 @@ export class ClaudeTurn extends TurnParts {
    * turn runs on.
    */
   #handleSystem(message: Extract<SDKMessage, { type: 'system' }>): void {
-    if (message.subtype === 'api_retry') this.#discardAttempt();
+    if (message.subtype === 'api_retry' || sessionFallbackModel(message) !== null) this.#discardAttempt();
     if (message.subtype === 'commands_changed') this.ctx.commands(commandsOf(message.commands));
     if (message.subtype === 'informational' && message.prevent_continuation === true) {
       this.part(this.takeIndex(), hookEndPart(message.content));
@@ -516,8 +516,9 @@ export class ClaudeTurn extends TurnParts {
         // The CLI can emit assistant snapshots before the final per-pass usage arrives.
         this.#context.noteDelta(this.#apiMessageId, event.usage);
         this.#firstReading();
-        // The CLI also synthesizes message_stop when a stream is interrupted.
-        if (event.delta?.stop_reason) this.#attemptStart = null;
+        // The CLI also synthesizes message_stop when a stream is interrupted. A refusal stays open: a
+        // refusal fallback retracts it.
+        if (event.delta?.stop_reason && event.delta.stop_reason !== 'refusal') this.#attemptStart = null;
         break;
       case 'message_stop':
         if (this.#stream === 'open') this.#stream = 'stopped';

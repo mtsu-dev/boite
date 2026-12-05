@@ -204,7 +204,7 @@ export const fr: Translation = {
       instructionsLarge: "Les fichiers d'instructions font {chars} caractères, au-delà des {limit} conseillés : l'agent risque d'être plus lent et moins précis",
       instructionsLargeOne: "Le fichier d'instructions fait {chars} caractères, au-delà des {limit} conseillés : l'agent risque d'être plus lent et moins précis",
       mirrorFailed: "Une partie de cette conversation n'a pas été copiée dans le stockage de session : cette copie en manque",
-      modelFallback: '{from} a refusé ce message avec son filtre de sécurité, {to} y a donc répondu. Votre prochain message repart sur {from}',
+      modelFallback: '{from} a refusé ce message avec son filtre de sécurité, il est donc passé à {to}. Votre prochain message repart sur {from}',
       nothingToCompact: 'Rien de nouveau à compacter : la conversation est trop courte ou vient d’être résumée',
     },
     permissionAsk: {
