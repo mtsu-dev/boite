@@ -130,6 +130,8 @@ export class Models {
    * purge of the copy (`dropKept`) ends them.
    */
   #lent = $state<Record<string, Record<string, LentScale>>>({});
+  /** The plain models cache's lists as `restoreModels` read them back on this connection. */
+  #restored: Record<string, ModelInfo[]> = {};
   #lentViews = new Map<string, { list: ModelInfo[]; lent: Record<string, LentScale>; view: ModelInfo[] }>();
 
   /**
@@ -147,7 +149,7 @@ export class Models {
       for (const row of models) {
         if (row.effort !== undefined || row.id === read) continue;
         const effort = before.find(model => model.id === row.id)?.effort;
-        const shown = held?.[row.id] ?? (effort && { effort, kept });
+        const shown = held?.[row.id] ?? (effort && { effort, kept: kept && !this.#cacheNames(key, row.id, effort) });
         if (shown) lent[row.id] = shown;
       }
     }
@@ -156,6 +158,31 @@ export class Models {
     // The same scales lent again draw the same view.
     if (held && ids.length === Object.keys(held).length && ids.every(id => held[id] === lent[id])) return;
     this.#lent = { ...this.#lent, [key]: lent };
+  }
+
+  /**
+   * The plain models cache, as it was read back at this connection (`restoreModels`), names this scale for this
+   * model: then a scale the copy showed is no longer its own.
+   */
+  #cacheNames(key: string, id: string, effort: NonNullable<ModelInfo['effort']>): boolean {
+    const named = this.#restored[key]?.find(row => row.id === id)?.effort;
+    return named !== undefined && sameJson(effort, named);
+  }
+
+  /** Scales lent under `key`, `keep` choosing which stay and how: none left ends the lend. */
+  #relend(key: string, keep: (scale: LentScale, id: string) => LentScale | null): void {
+    const held = this.#lent[key];
+    if (!held) return;
+    const lent: Record<string, LentScale> = Object.create(null);
+    let changed = false;
+    for (const [id, scale] of Object.entries(held)) {
+      const next = keep(scale, id);
+      if (next !== scale) changed = true;
+      if (next) lent[id] = next;
+    }
+    if (!changed) return;
+    if (Object.keys(lent).length === 0) this.#unlend(key);
+    else this.#lent = { ...this.#lent, [key]: lent };
   }
 
   #unlend(key: string): void {
@@ -210,14 +237,16 @@ export class Models {
     this.#kept = null;
     this.#lent = {};
     this.#lentViews.clear();
+    this.#restored = {};
     this.probedModels = {};
     if (kept) this.showKept(kept.key, kept.list);
   }
 
   /** The copy's list goes with the copy, unless the machine already answered its own. */
   dropKept(key: string): void {
-    // Scales the copy lent the machine's list go with it: the list stays as the machine named it.
-    if (this.#lent[key]) this.#unlend(key);
+    // Scales the copy lent the machine's list go with it: the list stays as the machine named it, with the scales an
+    // answer of the machine or the plain cache lent it.
+    this.#relend(key, scale => scale.kept ? null : scale);
     if (this.#kept?.key !== key) return;
     this.#kept = null;
     this.#probed = Object.fromEntries(Object.entries(this.#probed).filter(([other]) => other !== key));
@@ -363,9 +392,9 @@ export class Models {
 
   #flush = () => this.flushModels();
 
-  /** The write `saveModels` holds, now. */
-  flushModels(): void {
-    if (this.#saveTimer === null) return;
+  /** The write `saveModels` holds, now: whether there was one. */
+  flushModels(): boolean {
+    if (this.#saveTimer === null) return false;
     clearTimeout(this.#saveTimer);
     this.#saveTimer = null;
     if (this.#onPageHide !== null) {
@@ -374,23 +403,33 @@ export class Models {
     }
     const lists = this.#saveLists;
     this.#saveLists = null;
-    if (lists === null) return;
+    if (lists === null) return false;
     const models = Object.fromEntries(Object.entries(this.#answered()).map(([key, list]) => [key, this.#written(key, list)]));
     try { localStorage.setItem(this.#saveKey, `{${lists.json},"models":${JSON.stringify(models)}}`); }
     catch { /* Storage unavailable: keep the in-memory cache. */ }
+    return true;
   }
 
   restoreModels(): void {
     const s = this.ctx.store;
     const key = this.#modelCacheKey();
-    // A write still held is what the cache holds now.
-    this.flushModels();
-    try {
-      const cached = JSON.parse(localStorage.getItem(key) ?? 'null');
-      if (!cached || !sameJson(s.providers, cached.providers ?? null) || !sameJson(s.accounts, cached.accounts ?? null)) return;
-      const entries = Object.entries(cached.models ?? {}).filter(([, models]) => Array.isArray(models) && models.every(m => typeof m?.id === 'string' && typeof m?.name === 'string'));
-      this.probedModels = { ...Object.fromEntries(entries) as Record<string, ModelInfo[]>, ...this.probedModels };
-    } catch { /* A missing or malformed cache is read again from the agent. */ }
+    let cached: { providers?: unknown; accounts?: unknown; models?: Record<string, unknown> } | null = null;
+    try { cached = JSON.parse(localStorage.getItem(key) ?? 'null'); }
+    catch { /* A malformed cache is read again from the agent. */ }
+    // A write still held goes out now; the lists read before it, of accounts this session has not read yet, come back
+    // over it below rather than being lost to it.
+    const flushed = this.flushModels();
+    if (!cached || typeof cached !== 'object' || !sameJson(s.providers, cached.providers ?? null) || !sameJson(s.accounts, cached.accounts ?? null)) return;
+    const entries = Object.entries(cached.models ?? {}).filter((entry): entry is [string, ModelInfo[]] =>
+      Array.isArray(entry[1]) && entry[1].every(m => typeof m?.id === 'string' && typeof m?.name === 'string'));
+    this.#restored = Object.fromEntries(entries);
+    // A scale the copy lent that the cache names too is the machine's, as the cache's own would be.
+    for (const lentKey of Object.keys(this.#lent)) {
+      this.#relend(lentKey, (scale, id) => scale.kept && this.#cacheNames(lentKey, id, scale.effort) ? { ...scale, kept: false } : scale);
+    }
+    const added = entries.some(([listKey]) => !Object.hasOwn(this.probedModels, listKey));
+    this.probedModels = { ...this.#restored, ...this.probedModels };
+    if (flushed && added) this.saveModels();
   }
 
   /**

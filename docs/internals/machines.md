@@ -543,7 +543,9 @@ machine's providers are in whether they come as the answer to its list or as
 its `providers.updated` event first, which outdates that answer. That
 cache is read back once the machine has sent both its providers and its
 accounts, and only if both match the ones it was written under, never against
-rows still the copy's. The composer asks the machine for
+rows still the copy's. It is read before a write held for the machine's agents
+goes out, and the lists of accounts not read yet in this session are written
+back over that write. The composer asks the machine for
 model lists only once it answers, not from the copy's agents before hello, and
 its first look at the copy's model list does not force a fresh read: the
 machine answers with the catalog its agent holds. When an ACP agent's general
@@ -553,13 +555,15 @@ forgotten every session but the current one), the chip keeps that scale until
 the model's own read answers, whether it came from the copy, the plain models
 cache or an earlier answer: the same general list delivered again (the core
 sends it as an event and as an answer) keeps it. That scale is drawn over the
-machine's list (`Models.lends`), never put in it, so the remembered names never
-hold it. A scale the copy showed is written back with the list only into the
-copy's own scope, never into the plain models cache, and a copy that showed the
-list stays tracked for a purge, which takes it off, until then. A scale an
-earlier answer of the machine or the plain cache named is written with the list
-into both the copy and the plain cache. Either way, a model read that fails or
-never comes before the app closes leaves the next launch the same chip. A send on a lent level still waits
+machine's list (`Models.lends`), never put in it. A scale only the copy showed
+is written back with the list only into the copy's own scope, never into the
+plain models cache, and a copy that showed the list stays tracked for a purge,
+which takes it off, until then. A scale an earlier answer of the machine named,
+or the plain cache names too, is written with the list into both the copy and
+the plain cache, and a purge leaves it: it is the machine's, and a list read
+back from that cache carries it into the remembered names like any scale the
+machine named. Either way, a model read that fails or never comes before the app
+closes leaves the next launch the same chip. A send on a lent level still waits
 for the model's own read before it trusts the level. Only the model in use is
 read on its own, so a lent scale on another model of that list
 stays until the user picks it, and after a forced reread of the list the model

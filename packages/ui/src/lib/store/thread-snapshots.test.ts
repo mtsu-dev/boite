@@ -1303,8 +1303,10 @@ async function keptAgents(accountsOf: (accounts: Account[]) => Account[] = accou
     provider.id === row.providerId ? { ...provider, name: 'Kept agent', models: [] } : provider);
   const accounts = accountsOf(await harness.backend.call('accounts.list', {}));
   const key = `${row.providerId}::${row.accountId}`;
-  await harness.write({ open: row.id, agents: { providers, accounts, models: { key, list: [model] } } });
-  return { ...harness, row, model, key };
+  // The copy as a launch that drew these agents left it.
+  const rewrite = () => harness.write({ open: row.id, agents: { providers, accounts, models: { key, list: [model] } } });
+  await rewrite();
+  return { ...harness, row, model, key, rewrite };
 }
 
 test('a launch from the copy draws the open conversation\'s chips before the machine answers, so the row under the field does not change when it does', async () => {
@@ -1615,19 +1617,50 @@ test('a scale the machine named, still drawn over its forced reread, is written 
   const kept = (await snapshots.readList(scope, backend.core!.coreId!))?.list.agents?.models;
   expect(kept?.key).toBe(key);
   expect(kept?.list.find(listed => listed.id === model.id)?.effort).toEqual(effort);
-  // The next launch, the model's own read held: the chip draws the scale before and after the general list.
+  // The next launches, the model's own read held: the chip draws the scale before and after the general list.
   hold.targeted = true;
-  const next = new Store();
-  stores.push(next);
-  stubSocket(backend, () => false);
-  await next.boot();
-  await next.probeModels(row.providerId, row.accountId);
-  expect(next.probedModels[key]?.[0]?.effort).toBeUndefined();
-  expect(shown(next)).toEqual(effort);
+  const relaunch = async (fromCopy: boolean) => {
+    const next = new Store();
+    stores.push(next);
+    let hello = !fromCopy;
+    stubSocket(backend, method => method === 'hello' && !hello);
+    const boot = next.boot();
+    // Drawn from the copy before hello, as on a slow link.
+    if (fromCopy) await vi.waitFor(() => expect(shown(next)).toEqual(effort));
+    hello = true;
+    await boot;
+    await next.probeModels(row.providerId, row.accountId);
+    expect(next.probedModels[key]?.[0]?.effort).toBeUndefined();
+    expect(shown(next)).toEqual(effort);
+    return next;
+  };
+  await relaunch(true);
+  const rewritten = vi.spyOn(snapshots, 'writeList');
+  window.dispatchEvent(new Event('pagehide'));
+  await vi.waitFor(() => expect(rewritten).toHaveBeenCalled(), { timeout: 3000 });
+  await rewritten.mock.results.at(-1)!.value;
+  // A third launch the copy no longer serves: the plain cache alone still names the scale the machine named.
+  await snapshots.purgeScope(scope);
+  await relaunch(false);
 });
 
-test('agents the machine sends as an event before its answer let the models cache write go out', async () => {
-  const { store, backend, row, key } = await keptAgents();
+test('agents the machine sends as an event before its answer let the models cache write go out, keeping the other accounts\' lists', async () => {
+  const { store: first, backend, row, key, snapshots, rewrite } = await keptAgents();
+  // A first launch read another account's list into the plain cache.
+  const other = (await backend.call('accounts.list', {})).find(account => account.id === 'a-opencode')!;
+  const otherKey = `${other.providerId}::${other.id}`;
+  stubSocket(backend, () => false);
+  await first.boot();
+  await first.probeModels(other.providerId, other.id, true);
+  const otherList = first.probedModels[otherKey];
+  expect(otherList?.length).toBeGreaterThan(0);
+  const writes = vi.spyOn(snapshots, 'writeList');
+  window.dispatchEvent(new Event('pagehide'));
+  await vi.waitFor(() => expect(writes).toHaveBeenCalled(), { timeout: 3000 });
+  await writes.mock.results.at(-1)!.value;
+  await rewrite();
+  const store = new Store();
+  stores.push(store);
   let hello = false, release = false;
   const pushed: { event?: (method: string, params: unknown) => void } = {};
   const answered = stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'providers.list' && !release), [], pushed);
@@ -1646,6 +1679,9 @@ test('agents the machine sends as an event before its answer let the models cach
   const cached = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
     .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, ModelInfo[]> }).models?.[key]);
   expect(cached).toEqual([store.probedModels[key]]);
+  const kept = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
+    .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, ModelInfo[]> }).models?.[otherKey]);
+  expect(kept).toEqual([otherList]);
 });
 
 test('a send on a lent scale still asks the model\'s own read before it trusts the level', async () => {

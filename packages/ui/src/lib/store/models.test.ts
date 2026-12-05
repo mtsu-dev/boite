@@ -190,6 +190,22 @@ test('a model named like an object\'s own property is lent no scale it never sho
   expect(cache.modelsOf('opencode', 'acc-o').map(row => [row.id, row.effort])).toEqual([['m', scale], ['constructor', undefined], ['__proto__', undefined]]);
 });
 
+test('a purge of the copy takes off the scales the copy lent, not one an answer of the machine named', () => {
+  const opencode = { id: 'opencode', name: 'OpenCode', protocol: 'acp', models: [] };
+  const scale = { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' };
+  const key = 'opencode::acc-o';
+  const cache = models({ providers: [opencode], modelsOf: (provider: string, id: string) => cache.modelsOf(provider, id) });
+  const general = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  cache.showKept(key, [{ id: 'a', name: 'A', effort: scale }, { id: 'b', name: 'B' }]);
+  cache.takeProbed(key, general);
+  // The model's own read of b names its scale; a forced reread of the general list then names none.
+  cache.takeProbed(key, [{ id: 'a', name: 'A' }, { id: 'b', name: 'B', effort: scale }], 'b');
+  cache.takeProbed(key, general);
+  expect(cache.modelsOf('opencode', 'acc-o').map(row => [row.id, row.effort])).toEqual([['a', scale], ['b', scale]]);
+  cache.dropKept(key);
+  expect(cache.modelsOf('opencode', 'acc-o').map(row => [row.id, row.effort])).toEqual([['a', undefined], ['b', scale]]);
+});
+
 test('model discovery waits for the machine to answer: drawn from the saved copy before hello, it asks nothing', async () => {
   const account = { ...accounts[0]!, status: 'ok' };
   const call = vi.fn(() => Promise.resolve({ models: [{ id: 'm', name: 'M' }], probedAt: 1 }));
