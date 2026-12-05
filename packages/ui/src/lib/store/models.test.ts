@@ -37,7 +37,7 @@ test('legacy catalog aliases share model controls and keep distinct favorite eff
 });
 
 /** A probe asks the startup copy to be written again: it keeps the open conversation's list. */
-const connection = { startup: { changed: () => undefined, holdsCopyAgents: () => false } };
+const connection = { startup: { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyAccounts: () => false } };
 
 function models(store: Record<string, unknown> = {}): Models {
   return new Models({ connection, store: { providers, accounts, endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data' }, ...store } } as unknown as StoreContext);
@@ -149,6 +149,39 @@ test('a look asks nothing for an account that is signed out or failing', () => {
     cache.lookModels('claude', 'acc-1');
   }
   expect(call).toHaveBeenCalledTimes(1);
+});
+
+test('the copy\'s scale stays on an agent whose general list names none, until that model\'s own read answers', async () => {
+  const opencode = { id: 'opencode', name: 'OpenCode', protocol: 'acp', models: [] };
+  const account = { id: 'acc-o', providerId: 'opencode', label: 'Main', status: 'ok' };
+  const key = 'opencode::acc-o';
+  const scale = { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' };
+  let answer: (value: unknown) => void = () => undefined;
+  const call = vi.fn((_method: string, params: { model?: string }) => params.model
+    ? new Promise(resolve => { answer = resolve; })
+    : Promise.resolve({ models: [{ id: 'm', name: 'M' }], probedAt: 1 }));
+  const store = { providers: [opencode], accounts: [account], accountOf: () => account,
+    modelsOf: () => cache.probedModels[key] ?? [], probeModels: (provider: string, id: string) => cache.probeModels(provider, id) };
+  const cache: Models = new Models({ client: { state: 'ready', call }, connection, store } as unknown as StoreContext);
+  cache.showKept(key, [{ id: 'm', name: 'M', effort: scale }]);
+  const effort = cache.probeModelEffort('opencode', 'acc-o', 'm');
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('providers.probe', expect.objectContaining({ model: 'm' })));
+  // The general list came without it: the chip keeps the copy's scale while the model's own read runs.
+  expect(cache.probedModels[key]?.[0]?.effort).toEqual(scale);
+  answer({ models: [{ id: 'm', name: 'M', effort: { levels: [{ id: 'max', label: 'Max' }] } }], probedAt: 2 });
+  await effort;
+  expect(cache.probedModels[key]?.[0]?.effort?.levels.map(level => level.id)).toEqual(['max']);
+});
+
+test('a purge takes off the scale the copy lent the machine\'s list, and leaves the list', () => {
+  const opencode = { id: 'opencode', name: 'OpenCode', protocol: 'acp', models: [] };
+  const key = 'opencode::acc-o';
+  const cache = new Models({ connection, store: { providers: [opencode], accounts: [] } } as unknown as StoreContext);
+  cache.showKept(key, [{ id: 'm', name: 'M', effort: { levels: [{ id: 'high', label: 'High' }] } }]);
+  cache.takeProbed(key, [{ id: 'm', name: 'M' }]);
+  expect(cache.probedModels[key]?.[0]?.effort).toBeDefined();
+  cache.dropKept(key);
+  expect(cache.probedModels[key]).toEqual([{ id: 'm', name: 'M' }]);
 });
 
 test('model discovery waits for the machine to answer: drawn from the saved copy before hello, it asks nothing', async () => {

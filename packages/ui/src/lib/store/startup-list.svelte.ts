@@ -438,6 +438,12 @@ export class StartupListState {
     return !!agents && (this.ctx.store.providers === agents.providers || this.#copyAccounts(agents));
   }
 
+  /** Some account on screen is still the copy's: its label is not yet the machine's to share (old favorites). */
+  holdsCopyAccounts(): boolean {
+    const agents = this.#preview?.agents;
+    return !!agents && this.#copyAccounts(agents);
+  }
+
   /**
    * The copy's agents, while the machine has listed none of its own: the composer's chips (the model, its effort,
    * the permission) read them, so the row under the field is drawn whole before hello and stays as it is after.
@@ -479,8 +485,10 @@ export class StartupListState {
       const kept = agents.models;
       if (agents.accounts === null && kept !== null && !store.accounts.some(account => probeKey(account.providerId, account.id) === kept)) models.dropKept(kept);
     }
-    // Lists answered while the agents were the copy's go to the models cache with the machine's own.
+    // Lists answered while the agents were the copy's go to the models cache with the machine's own, and old favorites
+    // take their labels from the machine's accounts.
     if (!this.holdsCopyAgents()) models.releaseSave();
+    if (list === 'accounts') models.syncFavorites();
     this.changed();
   }
 

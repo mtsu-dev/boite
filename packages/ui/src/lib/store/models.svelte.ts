@@ -117,6 +117,25 @@ export class Models {
     this.#kept.list = this.#probed[key]!;
   }
 
+  /**
+   * The models (`key::model`) whose scale the copy showed and the machine's general list did not name: an ACP agent
+   * (OpenCode) names a model's scale only once a session is on it, so the chip keeps the copy's until that model's own
+   * read answers (`probeModelEffort`), rather than going out and coming back.
+   */
+  #carried = new Set<string>();
+
+  #carryScales(key: string, before: ModelInfo[], models: ModelInfo[]): ModelInfo[] {
+    for (const entry of [...this.#carried]) if (entry.startsWith(`${key}::`)) this.#carried.delete(entry);
+    const providerId = key.slice(0, key.indexOf('::'));
+    if (!this.keeps(key) || this.ctx.store.providers.find(provider => provider.id === providerId)?.protocol !== 'acp') return models;
+    return models.map(row => {
+      const shown = row.effort === undefined ? before.find(model => model.id === row.id)?.effort : undefined;
+      if (!shown) return row;
+      this.#carried.add(`${key}::${row.id}`);
+      return { ...row, effort: shown };
+    });
+  }
+
   /** Whether the list under `key` is still the copy's: no answer of the machine replaced it. */
   keeps(key: string): boolean {
     return this.#kept?.key === key;
@@ -132,6 +151,18 @@ export class Models {
 
   /** The copy's list goes with the copy, unless the machine already answered its own. */
   dropKept(key: string): void {
+    // Scales the copy lent the machine's list go with it: the list stays as the machine named it.
+    const carried = [...this.#carried].filter(entry => entry.startsWith(`${key}::`));
+    if (carried.length > 0 && this.#kept?.key !== key) {
+      const lent = new Set(carried.map(entry => entry.slice(key.length + 2)));
+      for (const entry of carried) this.#carried.delete(entry);
+      this.probedModels = { ...this.probedModels, [key]: (this.probedModels[key] ?? []).map(row => {
+        if (!lent.has(row.id)) return row;
+        const { effort: _lent, ...own } = row;
+        return own;
+      }) };
+      return;
+    }
     if (this.#kept?.key !== key) return;
     this.#kept = null;
     this.#probed = Object.fromEntries(Object.entries(this.#probed).filter(([other]) => other !== key));
@@ -145,6 +176,7 @@ export class Models {
    */
   takeProbed(key: string, models: ModelInfo[]): void {
     const before = this.probedModels[key] ?? [];
+    models = this.#carryScales(key, before, models);
     // A model the list no longer has is no lost scale: only one still listed without its scale counts.
     if (before.some(model => model.effort !== undefined && models.some(row => row.id === model.id && row.effort === undefined))) {
       for (const attempt of [...this.effortAttempts]) if (attempt.startsWith(`${key}::`)) this.effortAttempts.delete(attempt);
@@ -207,7 +239,8 @@ export class Models {
       const settings = await client.call('settings.set', { modelFavorites: favorites });
       if (client === this.ctx.client) this.ctx.store.settings = settings;
     },
-    accountsReady: () => this.ctx.store.accounts.length > 0,
+    // The copy's accounts are not the machine's yet: an old favorite waits for the labels its account list gives.
+    accountsReady: () => this.ctx.store.accounts.length > 0 && !this.ctx.connection.startup.holdsCopyAccounts(),
     accountLabel: (accountId, providerId) => {
       const account = this.ctx.store.accountOf(accountId);
       return account?.providerId === providerId ? account.label : null;
@@ -378,7 +411,8 @@ export class Models {
       await s.probeModels(providerId, accountId);
       if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
       const listed = resolveModelSelection(s.modelsOf(providerId, accountId), model)?.model;
-      if (!listed || listed.effort !== undefined || this.effortAttempts.has(key)) return;
+      const lent = listed && this.#carried.has(`${probeKey(providerId, accountId)}::${listed.id}`);
+      if (!listed || (listed.effort !== undefined && !lent) || this.effortAttempts.has(key)) return;
       this.effortAttempts.add(key);
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, model: listed.id });

@@ -541,7 +541,12 @@ from them outside the copy: the plain models cache waits for the machine's
 lists, and the copy's agents go back only into the copy's own scope. The composer asks the machine for
 model lists only once it answers, not from the copy's agents before hello, and
 its first look at the copy's model list does not force a fresh read: the
-machine answers with the catalog its agent holds. A copy whose agents do not
+machine answers with the catalog its agent holds. When an ACP agent's general
+list names no scale for a model the copy showed one for (OpenCode names it
+only once a session is on the model), the chip keeps the copy's scale until
+that model's own read answers, and a purge takes that scale off. An old
+per-device favorite takes its account's label only once the machine's own
+account list is in, never from the copy's accounts. A copy whose agents do not
 read as providers, accounts and models (each model's effort a list of levels,
 the providers' own models included) opens without them. The
 agents are written after the rows and only whole: a catalog too large for what

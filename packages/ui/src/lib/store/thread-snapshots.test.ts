@@ -1,5 +1,5 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
-import { RpcErrorCode, type Thread, type ThreadSummary } from '@boite/contracts';
+import { RpcErrorCode, type Account, type Thread, type ThreadSummary } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
 import { Workspace } from '../workspace.svelte';
@@ -16,6 +16,8 @@ import { summaryOf } from '../thread-rows';
 import { unreachableFailure } from '../rpc-error';
 import { experimentOn } from '../experiments.svelte';
 import { chipChoice } from '../composer-choice';
+import { FAVORITES_CACHE_KEY, modelFavorites } from '../model-favorites.svelte';
+import { FAVORITES_KEY } from '../model-order';
 import { setExperiment } from '../experiments';
 
 type Params = { threadId?: string; after?: string };
@@ -1291,7 +1293,7 @@ test('revoking the old credential keeps a saved page of the new one', async () =
 });
 
 /** A copy whose agents only it names: no live list or probe of another test can supply them. */
-async function keptAgents() {
+async function keptAgents(accountsOf: (accounts: Account[]) => Account[] = accounts => accounts) {
   const harness = await returning();
   const row = harness.threads.find(thread => thread.id === 't-descriptors')!;
   // The conversation's own model, with a scale no live list gives it.
@@ -1299,7 +1301,7 @@ async function keptAgents() {
   const providers = (await harness.backend.call('providers.list', {})).loaded.map(provider =>
     // The descriptor names no model: the scale comes from the copy's probed list alone, as for an agent that lists its models only when asked.
     provider.id === row.providerId ? { ...provider, name: 'Kept agent', models: [] } : provider);
-  const accounts = await harness.backend.call('accounts.list', {});
+  const accounts = accountsOf(await harness.backend.call('accounts.list', {}));
   const key = `${row.providerId}::${row.accountId}`;
   await harness.write({ open: row.id, agents: { providers, accounts, models: { key, list: [model] } } });
   return { ...harness, row, model, key };
@@ -1454,6 +1456,28 @@ test('an account the machine sent alone before its account list leaves the copy\
   expect(store.accounts.map(account => account.id)).toEqual([row.accountId]);
   accounts = false;
   await boot;
+});
+
+test('an old favorite takes its account\'s label from the machine\'s account list, not from the copy\'s', async () => {
+  const { store, backend, row, model, snapshots, scope } = await keptAgents(accounts => accounts.map(account => ({ ...account, label: 'Copy label' })));
+  localStorage.setItem(FAVORITES_KEY, JSON.stringify([{ providerId: row.providerId, accountId: row.accountId, model: { id: model.id, name: model.name } }]));
+  modelFavorites.load();
+  onTestFinished(() => { localStorage.clear(); modelFavorites.load(); });
+  let hello = false, accounts = true;
+  onTestFinished(() => { accounts = false; });
+  stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'accounts.list' && accounts));
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.accountOf(row.accountId)?.label).toBe('Copy label'));
+  hello = true;
+  await vi.waitFor(() => expect(store.settings).not.toBeNull());
+  const shared = () => localStorage.getItem(FAVORITES_CACHE_KEY) ?? '';
+  expect(shared()).not.toContain('Copy label');
+  await snapshots.purgeScope(scope);
+  expect(shared()).not.toContain('Copy label');
+  accounts = false;
+  await boot;
+  await vi.waitFor(() => expect(modelFavorites.current.items.map(item => item.model.id)).toContain(model.id));
+  expect(shared()).not.toContain('Copy label');
 });
 
 test('the first look at the copy\'s model list asks the machine for its own without dropping the agent\'s catalog', async () => {

@@ -425,6 +425,8 @@ relay does not delay the TCP handshake, so the slow link's times are a floor.
 A phase counts from the start of the first animation frame that shows it.
 A run keeps the key only if the long conversation's transcript was drawn, and
 the first tap takes the field only when the field's focus was seen after it.
+The typed phase counts only a kept key: a lost one reads "never" in that row,
+and its raw input time stays in the run's line and the JSON (`typedAny`).
 
 On 2026-12-05, Linux container, `chrome-headless-shell`, production build,
 5 runs each, load about 3 on 14 threads, medians in ms (worst run in
@@ -446,10 +448,9 @@ brackets):
 | first tap on the field took it | - | 5/5 | - | 5/5 |
 | typed key kept | 5/5 | 5/5 | 5/5 | 5/5 |
 
-A rerun the same day at load about 13, after the model lists stopped
-forcing a fresh read and the copy's accounts were tracked row by row, kept
-every cell at 0 px moved, 5/5 keys kept and 5/5 first taps; its times run
-30 to 70% above these, as the load does, and are not a baseline.
+A rerun of the final change the same day, at load about 6, kept every cell
+at 0 px moved, 5/5 keys kept and 5/5 first taps; its phases stay within 15%
+of these, the typed key 5 to 7% later (283, 1202, 356 and 1602 ms).
 
 What the numbers show:
 

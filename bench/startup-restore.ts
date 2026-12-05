@@ -92,7 +92,7 @@ interface Marks {
   missed: string | null;
 }
 /** `taps`: the taps on the phone's field before it took the focus, 0 on desktop. */
-interface Run extends Marks { kept: boolean; taps: number }
+interface Run extends Marks { kept: boolean; taps: number; /** The first input event in any field, kept or not. */ typedAny: number | null }
 
 /** Installed before the page's own scripts on every document of the measured launch. */
 const PROBE = `(() => {
@@ -291,7 +291,8 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       // The machine keeps the conversation's draft: the next run starts from an empty field again.
       await page.evaluate(`(field => { if (!field) return; field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('[data-testid="composer-input"]'))`);
       await sleep(1_500);
-      return { ...marks, kept, taps };
+      // The typed phase counts a key that stayed in the restored conversation; the raw input time stays for diagnosis.
+      return { ...marks, typed: kept ? marks.typed : null, typedAny: marks.typed, kept, taps };
     } finally {
       await page.close();
     }
@@ -353,7 +354,7 @@ async function main(): Promise<void> {
           const run = await once(`${base}/`, firstUrl, seeded.long, device);
           runs.push(run);
           const ms = (value: number | null) => value === null ? 'never' : `${Math.round(value)}`;
-          console.log(`${device} ${link} run ${index + 1}: ${PHASES.map(([key]) => `${key} ${ms(run[key])}`).join(', ')}${device === 'phone' ? `, taps ${run.taps}` : ''}, jump ${run.jump}${run.missed === null ? '' : `, missed on ${run.missed}`}${run.kept ? '' : ', TYPED KEY LOST'}`);
+          console.log(`${device} ${link} run ${index + 1}: ${PHASES.map(([key]) => `${key} ${ms(run[key])}`).join(', ')}${device === 'phone' ? `, taps ${run.taps}` : ''}, jump ${run.jump}${run.missed === null ? '' : `, missed on ${run.missed}`}${run.kept ? '' : `, TYPED KEY LOST (input at ${ms(run.typedAny)})`}`);
         }
         results.push({ device, link, runs });
       }
