@@ -525,16 +525,20 @@ overflow or `clip-path` cuts it away at that point.
 a page builds itself, `K.customList` reads a combobox (`role=combobox`, or
 `aria-haspopup=listbox`) or a listbox: the options of the listboxes it names
 with `aria-controls` or `aria-owns`, on it or on a combobox or input inside it,
-else, for a combobox, the listboxes on screen. The core clicks a closed
-combobox open with native input, as a person would, waits up to 2 s for it to
-say `aria-expanded="true"` and list options, then matches each value to an
-option's `data-value` or `value`, its name, then its name in any case with
-spaces evened out, and clicks that option with native input through a ref it
-gets. A value no option matches is refused with the first 25 names, an option
-marked `aria-disabled` or `data-disabled` is refused, and so are several
-values for a list without `aria-multiselectable`. An option a multiple list has
-already selected is not clicked again, since a click would drop it. A combobox
-that lists nothing once open may search: the error says to fill it first.
+else of a listbox inside it. A combobox whose page names no list takes the one
+listbox its click drew, and is refused when it drew several. The core clicks
+a closed combobox open with native input, as a person would, waits up to 2 s
+for it to say `aria-expanded="true"` and list options, then the kit matches
+each value against every option: its `data-value` or `value`, its name, then
+its name in any case with spaces evened out. All values are checked before the
+first click: one no option matches is refused with the first 25 names, an
+option marked `aria-disabled` or `data-disabled` is refused, and so are several
+values for a list without `aria-multiselectable`. Each option is then clicked
+with native input through a ref it gets; a list that closed after a pick is
+opened again, and a failure after a pick names what was selected. An option a
+multiple list has already selected is not clicked again, since a click would
+drop it. A combobox that lists nothing once open may search: the error says to
+fill it first.
 
 ## Frames from other origins
 
@@ -579,9 +583,11 @@ snapshot of this one`, even when the new page has given out refs of its own.
 A page that draws an element again (a framework rendering a list anew) leaves
 its ref on a detached node. The kit remembers, for the last 5000 refs it
 listed, the role and name it printed; a stale ref whose role and name exactly
-one visible element of the same document now has moves to that element, and
+one visible element of the same document now has moves to that element (a
+search past 20,000 elements proves nothing and refuses), and
 the command's result carries `the page replaced @e8; the command went to the
-button "Save" that took its place`. With none or several such elements the
+button "Save" that took its place`. The element it named, put back later,
+gets a new ref. With none or several such elements the
 command is refused with the role and name, the count, and the advice to take a
 new snapshot.
 

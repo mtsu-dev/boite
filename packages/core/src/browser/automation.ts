@@ -533,60 +533,64 @@ async function check(page: AgentPage, scope: Scope, selector: string, wanted: bo
   throw new Error(`the element stayed ${wanted ? 'unchecked' : 'checked'}; it may be a custom control, take a snapshot`);
 }
 
-interface ListOption { ref: string | null; name: string; value: string | null; disabled: boolean; selected: boolean }
-interface CustomList { kind: 'native' | 'combobox' | 'listbox'; multiple?: boolean; open?: boolean; options?: ListOption[] }
+interface ListPick { ref: string | null; name: string; disabled: boolean; selected: boolean }
+interface CustomList { kind: 'native' | 'combobox' | 'listbox'; multiple?: boolean; open?: boolean; count?: number; names?: string[]; picks?: (ListPick | null)[] }
 /** How long a combobox has to draw its options once clicked open. */
 const LIST_OPEN_MS = 2000;
-
-/** The option `wanted` names: its value, its name, then its name in any case, spaces evened out. */
-function optionFor(options: ListOption[], wanted: string): ListOption | undefined {
-  const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
-  const want = plain(wanted);
-  return options.find(option => option.value === wanted) ?? options.find(option => plain(option.name) === want)
-    ?? options.find(option => plain(option.name).toLowerCase() === want.toLowerCase());
-}
 
 /**
  * `select` on a `<select>`, or on a list a page builds itself: a combobox is
  * clicked open, as a person opens it, unless it is open already, and each
- * option is clicked with native input. An option the page marks disabled, or
- * none matching, is refused with the options listed; a combobox that lists
- * nothing once opened may want text first.
+ * option is clicked with native input. Every value is checked before the first
+ * click, so a value no option matches, an option the page marks disabled or
+ * several values for a single list leave the list as it was. A combobox that
+ * lists nothing once opened may want text first.
  */
 async function select(page: AgentPage, scope: Scope, selector: string, values: string[]): Promise<{ value: unknown; note?: string }> {
-  const read = () => run<CustomList>(scope.channel, `return K.customList(${js(selector)})`);
+  let opened = false, note: string | undefined;
+  const read = () => run<CustomList>(scope.channel, `return K.customList(${js(selector)}, ${js(values)}, ${opened})`);
   let list = await read();
   if (list.kind === 'native') return { value: await run(scope.channel, `return K.select(${js(selector)}, ${js(values)})`) };
-  if (values.length > 1 && !list.multiple && list.open) throw new Error(`this ${list.kind} takes one value`);
+  const open = async () => {
+    if (list.open && list.count) return;
+    if (list.kind === 'listbox') throw new Error(`${selector} lists no option to select; take a snapshot`);
+    const clicked = await click(page, scope, selector, { count: 1 });
+    if (clicked.closed) throw clicked.closed;
+    note ??= clicked.note;
+    opened = true;
+    // Open once the page says so; a page that never does is read as it stands when the wait ends.
+    for (const end = Date.now() + LIST_OPEN_MS; ; await sleep(50)) {
+      list = await read();
+      if ((list.open && list.count) || Date.now() >= end) break;
+    }
+    if (!list.count) throw new Error(`${selector} showed no options once clicked; a combobox that searches may need text first: fill it, then select`);
+  };
+  await open();
+  if (values.length > 1 && !list.multiple) throw new Error(`this ${list.kind} takes one value; nothing was selected`);
+  const refuse = (at: number) => {
+    const pick = list.picks?.[at];
+    if (!pick) throw new Error(`no option ${JSON.stringify(values[at])}; options are ${JSON.stringify(list.names ?? [])}${(list.count ?? 0) > 25 ? ` and ${(list.count ?? 0) - 25} more` : ''}`);
+    if (pick.disabled) throw new Error(`option ${JSON.stringify(pick.name)} is disabled; nothing was selected`);
+    if (!pick.ref) throw new Error('the page holds too many refs to name the option; take a snapshot, then click the option');
+    return { ...pick, ref: pick.ref };
+  };
+  values.forEach((_, at) => refuse(at));
   const picked: string[] = [];
-  let note: string | undefined;
-  for (const wanted of values) {
-    if (!list.open || !list.options?.length) {
-      if (list.kind === 'listbox') throw new Error(`${selector} lists no option to select; take a snapshot`);
-      const opened = await click(page, scope, selector, { count: 1 });
-      if (opened.closed) throw opened.closed;
-      note ??= opened.note;
-      // Open once the page says so; a page that never does is read as it stands when the wait ends.
-      for (const end = Date.now() + LIST_OPEN_MS; ; await sleep(50)) {
-        list = await read();
-        if ((list.open && list.options?.length) || Date.now() >= end) break;
+  try {
+    for (let at = 0; at < values.length; at++) {
+      // A list that closed after a pick is opened again; its options are read anew either way.
+      if (at > 0) { await sleep(30); list = await read(); await open(); }
+      const pick = refuse(at);
+      // A multiple list keeps an option picked: clicking it again would drop it.
+      if (!(list.multiple && pick.selected)) {
+        // A list in a popup window may close it with the click that picks.
+        if ((await click(page, scope, `@${pick.ref}`, { count: 1 })).closed) return { value: [...picked, pick.name], ...(note ? { note } : {}) };
       }
-      if (!list.options?.length) throw new Error(`${selector} showed no options once clicked; a combobox that searches may need text first: fill it, then select`);
-      if (values.length > 1 && !list.multiple) throw new Error(`this ${list.kind} takes one value`);
+      picked.push(pick.name);
     }
-    const options = list.options ?? [];
-    const option = optionFor(options, wanted);
-    if (!option) throw new Error(`no option ${JSON.stringify(wanted)}; options are ${JSON.stringify(options.slice(0, 25).map(o => o.name))}${options.length > 25 ? ` and ${options.length - 25} more` : ''}`);
-    if (option.disabled) throw new Error(`option ${JSON.stringify(option.name)} is disabled; nothing was selected`);
-    if (!option.ref) throw new Error('the page holds too many refs to name the option; take a snapshot, then click the option');
-    // A multiple list keeps an option picked: clicking it again would drop it.
-    if (!(list.multiple && option.selected)) {
-      // A list in a popup window may close it with the click that picks.
-      if ((await click(page, scope, `@${option.ref}`, { count: 1 })).closed) return { value: [...picked, option.name], ...(note ? { note } : {}) };
-    }
-    picked.push(option.name);
-    await sleep(30);
-    list = await read().catch(() => ({ kind: list.kind }));
+  } catch (error) {
+    if (!picked.length) throw error;
+    throw new Error(`selected ${JSON.stringify(picked)}, then: ${error instanceof Error ? error.message : String(error)}`);
   }
   return { value: picked, ...(note ? { note } : {}) };
 }

@@ -173,7 +173,8 @@ function agentKit() {
     const doc = seen.doc.deref();
     if (!doc || !seen.n || !doc.defaultView) return [];
     const found = [], stack = [doc.documentElement];
-    for (let walked = 0; stack.length && walked < SEARCH_MAX; walked++) {
+    let walked = 0;
+    for (; stack.length && walked < SEARCH_MAX; walked++) {
       const el = stack.pop();
       if (!el) continue;
       if (el.shadowRoot) stack.push(...el.shadowRoot.children);
@@ -183,6 +184,8 @@ function agentKit() {
       found.push(el);
       if (found.length > 5) break;
     }
+    // A search cut short proves no element is the only one.
+    if (stack.length && walked >= SEARCH_MAX && found.length <= 5) found.partial = true;
     return found;
   };
 
@@ -315,7 +318,9 @@ function agentKit() {
       const given = at > 0 && K.blocks.includes(block) && (block !== K.blocks[K.blocks.length - 1] || at <= K.used);
       if (el || given) {
         const seen = K.seen.get(ref[1]), found = seen ? twins(seen) : [];
-        if (found.length === 1) {
+        if (found.length === 1 && !found.partial) {
+          // The element it named, put back later, gets a ref of its own: one ref never names two elements.
+          if (el) K.ids.delete(el);
           K.refs.set(ref[1], new WeakRef(found[0]));
           if (!K.ids.has(found[0])) K.ids.set(found[0], ref[1]);
           K.followed = { ref: ref[1], line: seen.r + ' ' + JSON.stringify(seen.n) };
@@ -323,6 +328,7 @@ function agentKit() {
         }
         const what = seen ? seen.r + (seen.n ? ' ' + JSON.stringify(seen.n) : '') : '';
         const why = !seen ? '' : !seen.n ? ': its ' + what + ' left the page, and it had no name to find it again by'
+          : found.partial ? ': its ' + what + ' left the page, and the page is too large to tell whether one element took its place'
           : found.length ? ': its ' + what + ' left the page, and ' + (found.length > 5 ? 'more than 5' : found.length) + ' elements now have that role and name'
           : ': its ' + what + ' is no longer on it';
         throw new Error('ref @' + ref[1] + ' is stale because the page changed' + why + '; take a new snapshot');
@@ -634,30 +640,49 @@ function agentKit() {
    * A list `select` works on that is not a `<select>`: a combobox that opens
    * a listbox (Radix, Headless UI, MUI), or a listbox already on the page. Its
    * options are those of the listboxes it names with aria-controls or
-   * aria-owns, on it or on a combobox inside it; else, for a combobox whose
-   * page names none, the listboxes on screen. Each option gets a ref for the
-   * core's native click, from a block this document holds.
+   * aria-owns, on it or on a combobox inside it, else of a listbox inside it.
+   * For a combobox whose page names none, `opened` (the core clicked it) takes
+   * the one listbox that appeared since the read before that click; with
+   * several the list is a guess, so it is refused. Each value is matched here
+   * against every option, and a match gets a ref for the core's native click.
    */
-  K.customList = target => {
+  K.customList = (target, values = [], opened = false) => {
     const el = K.find(target), r = role(el);
     if (el.tagName === 'SELECT') return { kind: 'native' };
     const box = r === 'listbox' ? 'listbox' : r === 'combobox' || el.getAttribute('aria-haspopup') === 'listbox' ? 'combobox' : null;
     if (!box) throw new Error('select needs a <select>, a combobox or a listbox, and this is ' + (r ? 'a ' + r : 'a <' + el.tagName.toLowerCase() + '>') + '; click it, then click the option');
-    const doc = el.ownerDocument;
+    const doc = el.ownerDocument, expanded = el.getAttribute('aria-expanded') === 'true';
     const ids = [el, ...el.querySelectorAll('[role=combobox],input')].flatMap(at => (at.getAttribute('aria-controls') || '').split(/\s+/).concat((at.getAttribute('aria-owns') || '').split(/\s+/))).filter(Boolean);
     let lists = box === 'listbox' ? [el] : ids.map(id => doc.getElementById(id)).filter(Boolean);
-    if (box === 'combobox' && !lists.length) lists = Array.from(doc.querySelectorAll('[role=listbox]')).filter(visible);
-    const options = Array.from(new Set(lists.flatMap(list => Array.from(list.querySelectorAll('[role=option]'))))).filter(o => visible(o) && boxed(o));
-    const multiple = lists.some(list => list.getAttribute('aria-multiselectable') === 'true');
+    if (box === 'combobox' && !ids.length) {
+      lists = Array.from(el.querySelectorAll('[role=listbox]')).filter(visible);
+      if (!lists.length) {
+        const shown = Array.from(doc.querySelectorAll('[role=listbox]')).filter(visible);
+        const fresh = opened ? shown.filter(list => !K.listsBefore?.has(list)) : expanded ? shown : [];
+        if (!opened) K.listsBefore = new WeakSet(shown);
+        if (fresh.length > 1) throw new Error('the page does not say which list this combobox opens (no aria-controls), and ' + fresh.length + ' lists are on screen; click it, then click the option');
+        lists = fresh;
+      }
+    }
+    const plain = text => String(text).replace(/\s+/g, ' ').trim();
+    const options = Array.from(new Set(lists.flatMap(list => Array.from(list.querySelectorAll('[role=option]'))))).filter(o => visible(o) && boxed(o))
+      .map(o => ({ o, name: plain(name(o, 'option')), value: o.getAttribute('data-value') ?? o.getAttribute('value') }));
+    // Its value, its name, then its name in any case.
+    const match = wanted => {
+      const want = plain(wanted);
+      return options.find(at => at.value === wanted) ?? options.find(at => at.name === want) ?? options.find(at => at.name.toLowerCase() === want.toLowerCase());
+    };
     return {
-      kind: box, multiple,
-      open: box === 'listbox' || el.getAttribute('aria-expanded') === 'true' || (!!ids.length && options.length > 0),
-      options: options.slice(0, 200).map(o => ({
-        ref: refFor(o), name: name(o, 'option').replace(/\u00a0/g, ' '),
-        value: o.getAttribute('data-value') ?? o.getAttribute('value'),
-        disabled: o.getAttribute('aria-disabled') === 'true' || o.hasAttribute('data-disabled'),
-        selected: o.getAttribute('aria-selected') === 'true' || o.getAttribute('aria-checked') === 'true',
-      })),
+      kind: box, multiple: lists.some(list => list.getAttribute('aria-multiselectable') === 'true'),
+      open: box === 'listbox' || expanded || options.length > 0, count: options.length, names: options.slice(0, 25).map(at => at.name),
+      picks: values.map(wanted => {
+        const at = match(wanted);
+        return at ? {
+          ref: refFor(at.o), name: at.name,
+          disabled: at.o.getAttribute('aria-disabled') === 'true' || at.o.hasAttribute('data-disabled'),
+          selected: at.o.getAttribute('aria-selected') === 'true' || at.o.getAttribute('aria-checked') === 'true',
+        } : null;
+      }),
     };
   };
   K.get = (what, target, attr) => {

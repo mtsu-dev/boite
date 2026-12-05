@@ -181,7 +181,9 @@ const LISTS = `<!doctype html><title>Lists</title>
 <a href="#main" style="position:absolute;left:-9999px">Skip</a>
 <div id=clip style="height:30px;overflow:clip;margin-bottom:80px"><div style="height:60px"></div><button>Clipped</button></div>
 <div id=again><button onclick="document.title='saved'">Save</button></div>
-<button id=redraw onclick="again.innerHTML=again.innerHTML">Redraw</button>
+<button id=redraw onclick="window.first ??= again.firstElementChild; again.innerHTML=again.innerHTML">Redraw</button>
+<button id=loose role=combobox onclick="this.after(Object.assign(document.createElement('ul'), { role: 'listbox', innerHTML: '<li role=option>Pear</li>' }))">Loose</button>
+<button id=looser role=combobox onclick="for (let i = 0; i &lt; 2; i++) this.after(Object.assign(document.createElement('ul'), { role: 'listbox', innerHTML: '<li role=option>Pear</li>' }))">Looser</button>
 <div id=twice><button>Edit</button></div>
 <button id=double onclick="twice.innerHTML='<button>Edit</button><button>Edit</button>'">Double</button>
 <script>
@@ -203,6 +205,10 @@ fruit.onclick = () => {
     fruit.setAttribute('aria-controls', 'fruits'); fruit.setAttribute('aria-expanded', 'true');
   }, 150);
 };
+const many = document.createElement('ul');
+many.setAttribute('role', 'listbox'); many.setAttribute('aria-label', 'Many');
+for (let i = 1; i <= 230; i++) many.append(Object.assign(document.createElement('li'), { role: 'option', textContent: 'Item ' + i }));
+document.body.append(many);
 for (const option of document.querySelectorAll('[aria-label=Sizes] [role=option]')) option.onclick = () => option.setAttribute('aria-selected', String(option.getAttribute('aria-selected') !== 'true'));
 </script>`;
 

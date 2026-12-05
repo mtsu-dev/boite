@@ -86,7 +86,16 @@ real('select picks in a list a page builds, a click out of reach says why, and a
   // The list it left open is read as it is, with no second click to close it.
   expect(await thrown(command({ kind: 'select', selector: '#fruit', values: ['Mango'] }))).toThrow('no option "Mango"; options are ["Apple","Banana","Cherry pie"]');
   expect(await command({ kind: 'select', selector: '#fruit', values: ['a'] })).toMatchObject({ value: ['Apple'] });
-  expect(await thrown(command({ kind: 'select', selector: '#fruit', values: ['Apple', 'Cherry pie'] }))).toThrow('this combobox takes one value');
+  expect(await thrown(command({ kind: 'select', selector: '#fruit', values: ['Apple', 'Cherry pie'] }))).toThrow('this combobox takes one value; nothing was selected');
+  // A combobox the page ties to no list takes the one its click drew, never a list already on screen.
+  expect(await command({ kind: 'select', selector: '#loose', values: ['Pear'] })).toMatchObject({ value: ['Pear'] });
+  expect(await thrown(command({ kind: 'select', selector: '#looser', values: ['Pear'] }))).toThrow('the page does not say which list this combobox opens (no aria-controls), and 2 lists are on screen');
+  // Every value is checked before the first click: an unknown one leaves the list as it was.
+  expect(await thrown(command({ kind: 'select', selector: '[aria-label=Sizes]', values: ['Small', 'Huge'] }))).toThrow('no option "Huge"; options are ["Small","Large"]');
+  expect(await evaluate('document.querySelectorAll("[aria-label=Sizes] [aria-selected=true]").length')).toBe(0);
+  // Every option is searched, past the 25 an error lists.
+  expect(await command({ kind: 'select', selector: '[aria-label=Many]', values: ['Item 230'] })).toMatchObject({ value: ['Item 230'] });
+  expect(await thrown(command({ kind: 'select', selector: '[aria-label=Many]', values: ['Item 231'] }))).toThrow('"Item 25"] and 205 more');
   // A listbox on the page takes several values when it says so.
   expect(await command({ kind: 'select', selector: '[aria-label=Sizes]', values: ['Small', 'Large'] })).toMatchObject({ value: ['Small', 'Large'] });
   expect(await evaluate('[...document.querySelectorAll("[aria-label=Sizes] [aria-selected=true]")].map(o => o.textContent).join()')).toBe('Small,Large');
@@ -110,9 +119,19 @@ real('select picks in a list a page builds, a click out of reach says why, and a
   await command({ kind: 'click', selector: '#redraw' });
   expect(await command({ kind: 'click', selector: `@${save}` })).toMatchObject({ note: `the page replaced @${save}; the command went to the button "Save" that took its place` });
   expect(await evaluate('document.title')).toBe('saved');
+  // The button it named, put back, gets a ref of its own.
+  await evaluate('document.body.append(window.first), true');
+  const after = String((await command({ kind: 'snapshot', interactive: true })).text);
+  expect(after.split('\n').filter(line => line.includes(`[ref=${save}]`))).toHaveLength(1);
+  expect(after.split('\n').filter(line => line.includes('button "Save"'))).toHaveLength(2);
   // Two of them would be a guess: nothing is clicked.
   await command({ kind: 'click', selector: '#double' });
   expect(await thrown(command({ kind: 'click', selector: `@${edit}` }))).toThrow(`ref @${edit} is stale because the page changed: its button "Edit" left the page, and 2 elements now have that role and name; take a new snapshot`);
+
+  // A page too large to search whole never proves a single twin.
+  const lone = refOf(String((await command({ kind: 'snapshot', interactive: true })).text), 'button "Redraw"');
+  await evaluate('document.body.prepend(...Array.from({ length: 20001 }, () => document.createElement("i"))), redraw.replaceWith(redraw.cloneNode(true)), true');
+  expect(await thrown(command({ kind: 'click', selector: `@${lone}` }))).toThrow('the page is too large to tell whether one element took its place');
 
   // Another page numbers its refs from e1 again: one read on this page never reaches an element there,
   // even once that page has given out refs of its own (here, to name what covers a button).
