@@ -148,6 +148,10 @@ function held(store: RowSource<Delegated>, kind: 'question' | 'permission', thre
   return asks?.some(request => request.threadId === threadId) ?? false;
 }
 
+function hasOwnAsk(store: RowSource<Delegated>, threadId: ThreadId): boolean {
+  return held(store, 'question', threadId) || held(store, 'permission', threadId);
+}
+
 /**
  * A row's delegated agents, plus one asking when the machine holds a question
  * or a permission for the thread itself. The summary may not count that ask
@@ -157,7 +161,7 @@ export function rowAsks(store: RowSource<WorkingChildren | null>, threadId: Thre
 export function rowAsks(store: RowSource<Delegated>, threadId: ThreadId): Delegated;
 export function rowAsks(store: RowSource<Delegated | WorkingChildren>, threadId: ThreadId): Delegated | WorkingChildren {
   const children = store.subagents(threadId);
-  if (!held(store, 'question', threadId) && !held(store, 'permission', threadId)) return children;
+  if (!hasOwnAsk(store, threadId)) return children;
   if (typeof children === 'number') return { count: children, asking: 1 };
   return { count: children?.count ?? 0, since: children && 'since' in children ? children.since : null, asking: (children?.asking ?? 0) + 1 };
 }
@@ -166,7 +170,7 @@ export function rowAsks(store: RowSource<Delegated | WorkingChildren>, threadId:
 const LISTED: ReadonlySet<ThreadState> = new Set(['waiting', 'error', 'interrupted', 'done']);
 
 /** The states of work still going: the parent of a failed sub-agent that is in one of them deals with it. */
-const LIVE: ReadonlySet<ThreadState> = new Set(['working', 'delegating', 'monitoring', 'background', 'watching', 'queued']);
+const LIVE: ReadonlySet<ThreadState | null> = new Set(['working', 'delegating', 'monitoring', 'background', 'watching', 'queued']);
 
 /** What Activity reads: every live thread but team chats and council salons, which have no turn of their own to answer. */
 export function feedThread(thread: ThreadSummary): boolean {
@@ -177,14 +181,6 @@ export function feedThread(thread: ThreadSummary): boolean {
 export type ActivitySource<M> = { machine: M; thread: ThreadSummary };
 /** One Activity row: the thread that leads it and the threads whose event it shares, with its rank. */
 export type ActivityEvent<E> = { lead: E; helpers: E[]; rank: number };
-
-/**
- * What the user does about a listed thread, the line between two events: allow a permission, answer a question,
- * or the state itself (a failure, a stop, news). Two threads share a row only when this is the same.
- */
-function eventKind(store: RowSource<Delegated>, thread: ThreadSummary, kind: ThreadState): string {
-  return kind === 'waiting' ? activityKind(store, thread.id, kind)! : kind;
-}
 
 /** The stop shown in Activity, using message unread state only for older cores. */
 export function unreadInterruptionAt(thread: ThreadSummary): number | undefined {
@@ -218,8 +214,7 @@ export function activityThreadState(thread: ThreadSummary, delegated: Delegated)
 export function activityEvents<E extends ActivitySource<{ id: string; store: RowSource<Delegated> }>>(all: readonly E[]): ActivityEvent<E>[] {
   const stateOf = (entry: E) => activityThreadState(entry.thread, rowAsks(entry.machine.store, entry.thread.id));
   // A mochi comes in for its own request only: one its sub-agent holds is that sub-agent's row.
-  const ownAsk = (entry: E) => held(entry.machine.store, 'question', entry.thread.id) || held(entry.machine.store, 'permission', entry.thread.id);
-  const entries = all.filter(entry => feedThread(entry.thread) && (!entry.thread.agentSessionId || ownAsk(entry)));
+  const entries = all.filter(entry => feedThread(entry.thread) && (!entry.thread.agentSessionId || hasOwnAsk(entry.machine.store, entry.thread.id)));
   const key = (entry: E, id = entry.thread.id) => `${entry.machine.id}\n${id}`;
   const byKey = new Map(entries.map(entry => [key(entry), entry]));
   const parentOf = (entry: E) => entry.thread.parentThreadId ? byKey.get(key(entry, entry.thread.parentThreadId)) : undefined;
@@ -228,20 +223,15 @@ export function activityEvents<E extends ActivitySource<{ id: string; store: Row
     if (kind === null || !LISTED.has(kind)) return null;
     return kind === 'error' && !entry.thread.unread ? null : kind;
   };
-  // A sub-agent that failed while its parent still works is the parent's to handle: nothing asks the user yet.
-  const listed = entries.filter(entry => {
-    const kind = listedKind(entry);
-    if (kind === null) return false;
-    const parent = kind === 'error' || kind === 'interrupted' ? parentOf(entry) : undefined;
-    const parentKind = parent && stateOf(parent);
-    return !parentKind || !LIVE.has(parentKind);
-  });
-  // A sub-agent hangs under its parent: the parent comes in for it.
   const children = new Map<string, E[]>();
   const tops = new Map<string, E>();
-  for (const entry of listed) {
+  for (const entry of entries) {
+    const kind = listedKind(entry);
+    if (kind === null) continue;
     const parent = parentOf(entry);
     if (!parent) { tops.set(key(entry), entry); continue; }
+    // A sub-agent's failure or interruption is the parent's to handle while it still works.
+    if ((kind === 'error' || kind === 'interrupted') && LIVE.has(stateOf(parent))) continue;
     const parentKey = key(parent);
     const group = children.get(parentKey);
     if (group) group.push(entry);
@@ -251,10 +241,11 @@ export function activityEvents<E extends ActivitySource<{ id: string; store: Row
   const events: ActivityEvent<E>[] = [];
   for (const top of tops.values()) {
     const own = listedKind(top);
+    const helpers = children.get(key(top)) ?? [];
     // The parent's own event first, then its sub-agents', one row per kind of event.
-    const byKind = new Map<string, E[]>();
-    for (const entry of own ? [top, ...children.get(key(top)) ?? []] : children.get(key(top)) ?? []) {
-      const kind = eventKind(entry.machine.store, entry.thread, listedKind(entry)!);
+    const byKind = new Map<ActivityKind, E[]>();
+    for (const entry of own ? [top, ...helpers] : helpers) {
+      const kind = activityKind(entry.machine.store, entry.thread.id, listedKind(entry))!;
       const group = byKind.get(kind);
       if (group) group.push(entry);
       else byKind.set(kind, [entry]);
