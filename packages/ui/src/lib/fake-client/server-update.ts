@@ -6,8 +6,16 @@ import { updateHarness } from './provider-installs';
 export function initialServerUpdate(): ServerUpdateStatus {
   const query = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
   const phase = query.get('serverUpdate');
-  const offered = phase !== null && ['available', 'downloading', 'waiting', 'installing', 'error'].includes(phase);
-  return { mode: query.get('serverMode') === 'android' ? 'android' : 'systemd', currentVersion: '2.0.0-beta.1', channel: 'stable',
+  const offered = phase !== null && ['available', 'blocked', 'downloading', 'waiting', 'installing', 'error'].includes(phase);
+  const mode = query.get('serverMode') === 'android' ? 'android' : 'systemd';
+  // `serverMoved=1`: a nightly server the rule moved to Release, which installs the Release it found by itself;
+  // `serverMoved=waits`: the Release found does not keep the channel (v2.0.0), so it waits for the next one.
+  const moving = query.get('serverMoved');
+  const moved = moving === '1' || moving === 'waits' ? { at: new Date(Date.now() - 3_600_000).toISOString(), from: '2.1.0-nightly.20261201.1' } : null;
+  return { mode, currentVersion: moved ? moved.from : '2.0.0-beta.1', channel: 'stable',
+    choosesChannel: mode === 'systemd', movedToRelease: moved,
+    pendingMove: moved && { ...moved, install: moving === '1' && phase === 'available' ? 'auto' : 'waits' },
+    blocked: phase === 'blocked' ? { schema: 54, data: 55 } : null,
     phase: offered ? phase as ServerUpdateStatus['phase'] : phase === 'idle' ? 'idle' : 'current', version: offered ? '2.0.0-beta.2' : null,
     publishedAt: offered ? '2026-10-01T03:23:00Z' : null, checkedAt: phase === 'idle' ? null : Date.now(),
     received: phase === 'downloading' ? 24_000_000 : 0, total: phase === 'downloading' ? 60_000_000 : null,
@@ -25,7 +33,7 @@ export function initialDesktopUpdate(): DesktopUpdateStatus {
     error: phase === 'error' ? 'The release server did not answer.' : null };
 }
 
-export function serverUpdateMethods(ctx: FakeContext): Pick<FakeMethods, 'core.updateStatus' | 'core.updateInstall' | 'core.updateCancel' | 'core.updateEverything' | 'core.desktopUpdateReport' | 'core.desktopUpdateStatus'> {
+export function serverUpdateMethods(ctx: FakeContext): Pick<FakeMethods, 'core.updateStatus' | 'core.updateInstall' | 'core.updateCancel' | 'core.updateChannel' | 'core.updateEverything' | 'core.desktopUpdateReport' | 'core.desktopUpdateStatus'> {
   const moveDesktop = (patch: Partial<DesktopUpdateStatus>) => {
     if (!ctx.desktopUpdate) return;
     ctx.desktopUpdate = { ...ctx.desktopUpdate, ...patch };
@@ -61,13 +69,18 @@ export function serverUpdateMethods(ctx: FakeContext): Pick<FakeMethods, 'core.u
    */
   const install = (version: string, finish = false): ServerUpdateStatus => {
     if (!ctx.serverUpdate.version || ctx.serverUpdate.version !== version || !['systemd', 'android'].includes(ctx.serverUpdate.mode)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'core.updateInstall.version must match the available server update' });
+    // As the real core: a build that cannot read this server's data is shown, never installed.
+    const blocked = ctx.serverUpdate.phase === 'blocked' ? ctx.serverUpdate.blocked : null;
+    if (ctx.serverUpdate.phase === 'blocked') {
+      throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${version} reads journal schema ${blocked?.schema ?? 0}, older than this server's data (${blocked?.data ?? 0}): it waits for a build of the ${ctx.serverUpdate.channel} channel that reads it` });
+    }
     if (['downloading', 'waiting', 'installing'].includes(ctx.serverUpdate.phase)) return structuredClone(ctx.serverUpdate);
     const answer = move({ phase: 'downloading', received: 0, total: 60_000_000, error: null });
     setTimeout(() => { if (ctx.serverUpdate.phase === 'downloading') move({ phase: 'waiting', received: 60_000_000 }); }, 500);
     if (finish) {
       setTimeout(() => { if (ctx.serverUpdate.phase === 'waiting') move({ phase: 'installing' }); }, 2200);
       setTimeout(() => {
-        if (ctx.serverUpdate.phase === 'installing') move({ phase: 'current', currentVersion: version, version: null, publishedAt: null, received: 0, total: null });
+        if (ctx.serverUpdate.phase === 'installing') move({ phase: 'current', currentVersion: version, version: null, publishedAt: null, received: 0, total: null, pendingMove: null });
       }, 3400);
     }
     return answer;
@@ -101,5 +114,17 @@ export function serverUpdateMethods(ctx: FakeContext): Pick<FakeMethods, 'core.u
     'core.desktopUpdateStatus': async () => structuredClone(ctx.desktopUpdate),
     'core.updateCancel': async () => ['downloading', 'waiting'].includes(ctx.serverUpdate.phase)
       ? move({ phase: 'available', received: 0, total: null }) : structuredClone(ctx.serverUpdate),
+    // The shared params rule already refused Nightly without consent; the real core's refusals and its check at once.
+    'core.updateChannel': async ({ channel }) => {
+      if (ctx.serverUpdate.choosesChannel !== true) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: ctx.serverUpdate.mode === 'android' ? 'The Android server follows the channel set in the Boite Server app; change it there'
+          : 'Only a standalone Linux server run by a systemd user service keeps a channel; this one follows its installed build (docs/internals/server.md)' });
+      }
+      if (['downloading', 'waiting', 'installing'].includes(ctx.serverUpdate.phase)) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: `An update to ${ctx.serverUpdate.version ?? 'a new version'} is under way: cancel it before changing the channel` });
+      }
+      // Any choice of channel ends a move under way; the marker stays as history.
+      return move({ channel, phase: 'current', version: null, publishedAt: null, error: null, received: 0, total: null, checkedAt: Date.now(), pendingMove: null, blocked: null });
+    },
   };
 }

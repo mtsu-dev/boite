@@ -10,10 +10,13 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { freePort } from './cdp.ts';
+import { SUITE_ENV } from './suite-build.ts';
 
 // Vite hashes NODE_ENV into the cache it checks. `bun test` sets it to `test`;
 // warmed under any other value, the first test server would optimize again.
 process.env.NODE_ENV = 'test';
+// The fake-client bundle is the suite's build, as `tests/preload.ts` makes every test's.
+Object.assign(process.env, SUITE_ENV);
 
 async function preparationStep<T>(label: string, run: () => Promise<T>): Promise<T> {
   const started = performance.now();

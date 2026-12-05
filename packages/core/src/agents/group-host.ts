@@ -298,6 +298,7 @@ export class GroupBotHost {
           action: raw.action as never,
           ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
           ...(typeof raw.project === 'string' ? { project: raw.project } : {}),
+          ...(raw.recovery === 'check' || raw.recovery === 'folder' || raw.recovery === 'worktree' ? { recovery: raw.recovery } : {}),
         }, 'bot.act');
         return result;
       }

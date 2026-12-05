@@ -144,13 +144,13 @@ test('picking Release on a nightly fetches the older stable at once, and going b
   await updater.settled();
 
   // The owner's pick asks GitHub now, and the button that follows restarts.
-  expect(native.check).toHaveBeenCalledWith('stable', true);
+  expect(native.check).toHaveBeenCalledWith('stable', true, false);
   expect(native.download).toHaveBeenCalledOnce();
   expect(updater.snapshot).toMatchObject({ ...running, phase: 'ready', channel: 'stable', version: '2.0.0' });
 
-  await updater.switchChannel('nightly');
+  await updater.switchChannel('nightly', true);
   await updater.settled();
-  expect(native.check).toHaveBeenLastCalledWith('nightly', true);
+  expect(native.check).toHaveBeenLastCalledWith('nightly', true, true);
   expect(updater.snapshot).toMatchObject({ phase: 'current', channel: 'nightly' });
 
   // A release that cannot read what this nightly wrote is shown, never fetched.
@@ -162,6 +162,111 @@ test('picking Release on a nightly fetches the older stable at once, and going b
   // Other machines, and cores that know no such phase, hear of no update.
   expect(desktopStatusOf(updater.snapshot)).toMatchObject({ phase: 'current', version: null, channel: 'stable' });
   stop();
+});
+
+test('only a confirmed switch carries the consent to Nightly, and Release never does', async () => {
+  const native = backend({
+    check: vi.fn(async (channel: UpdateChannel, _force?: boolean, consent?: boolean) => {
+      if (channel === 'nightly' && !consent) throw new Error('Nightly needs your consent');
+      return snapshot({ channel });
+    })
+  });
+  const updater = new AppUpdater(native, new FakeClock(), () => true);
+  const stop = updater.start();
+  await updater.settled();
+
+  // A switch without the dialog's confirmation is refused by the shell and leaves Release in place.
+  await updater.switchChannel('nightly');
+  await updater.settled();
+  expect(native.check).toHaveBeenLastCalledWith('nightly', true, false);
+  expect(updater.snapshot).toMatchObject({ phase: 'error', channel: 'stable', error: 'Nightly needs your consent' });
+
+  await updater.switchChannel('nightly', true);
+  await updater.settled();
+  expect(native.check).toHaveBeenLastCalledWith('nightly', true, true);
+  expect(updater.snapshot).toMatchObject({ phase: 'current', channel: 'nightly' });
+  // The later automatic checks rely on the consent the shell recorded.
+  updater.check();
+  await updater.settled();
+  expect(native.check).toHaveBeenLastCalledWith('nightly', false, false);
+
+  await updater.switchChannel('stable', true);
+  await updater.settled();
+  expect(native.check).toHaveBeenLastCalledWith('stable', true, false);
+  stop();
+});
+
+test('the notice of the move to Release shows until seen, and seen it stays in the snapshot', async () => {
+  const moved = { at: '2026-12-03T09:00:00Z', from: '2.0.0-nightly.20261203.1', seen: false };
+  let current = snapshot({ currentVersion: moved.from, currentChannel: 'nightly', movedToRelease: moved });
+  const native = backend({
+    status: vi.fn(async () => current),
+    markMovedSeen: vi.fn(async () => (current = { ...current, movedToRelease: { ...moved, seen: true } }))
+  });
+  const updater = new AppUpdater(native, new FakeClock(), () => true);
+  const stop = updater.start();
+  await updater.settled();
+  expect(updater.movedNotice).toEqual(moved);
+
+  await updater.markMovedSeen();
+  expect(updater.movedNotice).toBeNull();
+  expect(updater.snapshot.movedToRelease).toEqual({ ...moved, seen: true });
+  // Once is enough, and a snapshot sent before the shell saved it cannot bring it back.
+  await updater.markMovedSeen();
+  expect(native.markMovedSeen).toHaveBeenCalledOnce();
+  updater.snapshot = { ...updater.snapshot, movedToRelease: moved };
+  expect(updater.movedNotice).toBeNull();
+  stop();
+});
+
+test('an app moved to Release installs the Release found without a click, and only then', async () => {
+  const moved = { at: '2026-12-03T09:00:00Z', from: '2.1.0-nightly.20261204.3', seen: false };
+  const nightly = snapshot({ currentVersion: moved.from, currentChannel: 'nightly', movedToRelease: moved });
+  const found = { ...nightly, phase: 'available' as const, version: '2.0.0' };
+  const run = async (status: UpdateSnapshot, checked: UpdateSnapshot = found) => {
+    const native = backend({
+      status: vi.fn(async () => status),
+      check: vi.fn(async () => checked),
+      download: vi.fn(async () => ({ ...checked, phase: 'ready' as const }))
+    });
+    const clock = new FakeClock();
+    const updater = new AppUpdater(native, clock, () => true);
+    const stop = updater.start();
+    await updater.moveSettled();
+    return { native, updater, clock, stop };
+  };
+
+  // No timer fired: the status read at start is enough.
+  const forced = await run(nightly);
+  expect(forced.native.check).toHaveBeenCalledWith('stable', true, false);
+  expect(forced.native.download).toHaveBeenCalledOnce();
+  expect(forced.native.install).toHaveBeenCalledOnce();
+  expect(forced.updater.snapshot.phase).toBe('waiting');
+  // The notice is still to read on the Release that starts.
+  expect(forced.native.markMovedSeen).toBeUndefined();
+  expect(forced.updater.movedNotice).toEqual(moved);
+  forced.stop();
+
+  // A Release that cannot read this data installs nothing; the timer tries again.
+  const blocked = await run(nightly, { ...found, phase: 'blocked' });
+  expect(blocked.native.install).not.toHaveBeenCalled();
+  (blocked.native.check as ReturnType<typeof vi.fn>).mockImplementation(async () => found);
+  [...blocked.clock.timeouts.values()][0]!();
+  await blocked.updater.moveSettled();
+  expect(blocked.native.install).toHaveBeenCalledOnce();
+  blocked.stop();
+
+  // Back on Nightly by choice, on the Release already, or never moved: nothing installs by itself.
+  for (const status of [
+    { ...nightly, channel: 'nightly' as const },
+    { ...nightly, currentVersion: '2.0.0', currentChannel: 'stable' as const },
+    { ...nightly, movedToRelease: null }
+  ]) {
+    const quiet = await run(status);
+    expect(quiet.native.check).not.toHaveBeenCalled();
+    expect(quiet.native.install).not.toHaveBeenCalled();
+    quiet.stop();
+  }
 });
 
 test('does nothing outside the desktop shell', () => {
@@ -263,7 +368,7 @@ test('only the owner\'s check asks the shell to skip its recent answer and GitHu
   updater.check('stable');
   await updater.settled();
 
-  expect(vi.mocked(native.check).mock.calls).toEqual([['stable', false], ['stable', false], ['stable', false], ['stable', true], ['stable', false]]);
+  expect(vi.mocked(native.check).mock.calls).toEqual([['stable', false, false], ['stable', false, false], ['stable', false, false], ['stable', true, false], ['stable', false, false]]);
   stop();
 });
 

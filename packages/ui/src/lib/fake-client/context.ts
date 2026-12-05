@@ -178,6 +178,8 @@ export interface FakeClientOptions {
   windowsDemo?: boolean;
   /** A thread that started a finished council, one under way and an older debate, with their salons, on `?fake=1&council=1`. */
   councilDemo?: boolean;
+  /** "Tidy the export dialog", whose worktree folder is gone and waits for a way out, on `?fake=1&folderGone=1`. */
+  folderGoneDemo?: boolean;
   /** The trace thread marked done an hour ago by a plugin granted `threads.write`, on `?fake=1&pluginArchive=1`. */
   pluginArchiveDemo?: boolean;
   /** Who this client is. `'session'` makes it a paired phone, refused like one. */
@@ -609,7 +611,7 @@ export class FakeContext {
     this.markdown = options.markdown ?? false;
     const coreId = options.coreId ?? `${secureId()}${secureId()}`;
     if (options.desktopApp) {
-      this.serverUpdate = { ...this.serverUpdate, mode: 'manual', phase: 'idle', version: null, publishedAt: null, received: 0, total: null, error: null };
+      this.serverUpdate = { ...this.serverUpdate, mode: 'manual', choosesChannel: false, phase: 'idle', version: null, publishedAt: null, received: 0, total: null, error: null };
       this.desktopUpdate = initialDesktopUpdate();
     }
     this.agentThreadId = options.agentThreadId ?? null;
@@ -642,7 +644,7 @@ export class FakeContext {
       version: options.version ?? '2.0.0-beta.1',
       coreId,
       protocolVersion: PROTOCOL_VERSION,
-      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
+      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
       os,
       channel: 'stable',
       pid: 4242,

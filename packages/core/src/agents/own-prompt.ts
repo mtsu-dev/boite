@@ -15,6 +15,16 @@ import { hostAgentsEnabled } from '../providers/resolve.ts';
 /** `{ turnId }`: the turn that carried the note, null once nothing is left to tell; one that did not end done gives it back. */
 export const OWN_PROMPT = 'agents:own-prompt:';
 
+/**
+ * A mochi's own turn (`TurnContext.mochi`): its conversation, a routine pass
+ * apart, a memory pass or its nightly tidy. A thread the mochi delegates or
+ * starts in a project is the user's kind of session and stays as it was.
+ */
+export function mochiTurn(core: Core, thread: ThreadSummary): boolean {
+  const workforce = core.workforce;
+  return !!thread.agentSessionId || workforce.apart.owns(thread.id) || workforce.memory.owns(thread.id);
+}
+
 /** The note itself: the files, what to keep from them and the one line the user hears. */
 export function ownPromptNote(paths: readonly string[], agentsMd: string): string {
   return [

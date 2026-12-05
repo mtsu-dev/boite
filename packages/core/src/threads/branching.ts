@@ -389,11 +389,13 @@ export class ThreadBranching {
 
   /** Return user-supplied conclusions as one durable coordination letter, never a Git merge. */
   async mergeBack(params: { threadId: ThreadId; summary: string; requestId: string }): Promise<AgentLetter> {
+    this.#threads.machineMoves.assertWritable(params.threadId);
     const fork = this.#threads.require(params.threadId);
     const origin = fork.forkOrigin;
     if (!origin || origin.threadId === fork.id) throw refused('threadId: expected a fork with a distinct recorded source', { threadId: fork.id });
     const source = this.#core.journal.getThread(origin.threadId);
     if (!source) throw refused('fork source no longer exists', { threadId: origin.threadId, expected: 'an existing source thread' });
+    this.#threads.machineMoves.assertWritable(source.id);
     if (source.archived) throw refused('fork source is archived', { threadId: source.id, expected: 'an unarchived source thread' });
     if (typeof params.summary !== 'string' || !params.summary.trim() || params.summary.length > 4000) throw invalidParams('summary: expected 1 to 4000 characters');
     if (typeof params.requestId !== 'string' || !params.requestId.trim() || params.requestId.length > 128) throw invalidParams('requestId: expected 1 to 128 characters');

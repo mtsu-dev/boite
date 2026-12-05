@@ -1,5 +1,5 @@
 import type { ComposerChoice, ComposerQueuedPrompt, ComposerRecord, ComposerValue, RpcEvents, RpcParams, ThreadSummary, Turn } from '@boite/contracts';
-import { composerInputThreadId, isComposerKey, privateTerminalComposerId } from '@boite/contracts';
+import { COMPACTION_FAILED, composerInputThreadId, isComposerKey, privateTerminalComposerId } from '@boite/contracts';
 import type { Core } from './core.ts';
 import type { Connection } from './router.ts';
 import { promptOrigin } from './client-preferences.ts';
@@ -189,6 +189,7 @@ export class Composer {
 
   #put(params: RpcParams<'composer.put'>, connection: Connection, parseValue: (value: unknown) => ComposerValue | null, returnsRecord = true): { accepted: boolean; record: ComposerRecord } {
     if (!params || !['inputs', 'drafts'].includes(params.section) || typeof params.id !== 'string' || !params.id || !Number.isSafeInteger(params.expectedRevision) || params.expectedRevision < 0) throw invalidParams('composer.put: expected section inputs/drafts, non-empty id and non-negative expectedRevision');
+    if (params.sendNowFor !== undefined && (typeof params.sendNowFor !== 'string' || !params.sendNowFor)) throw invalidParams('composer.put.sendNowFor: expected the id of a queued message');
     if (params.section === 'inputs' && composerInputThreadId(params.id) !== params.id) throw notFound('composer.id: expected an existing thread');
     // Soft-deleted rows remain undoable. Missing rows cannot adopt an offline
     // client's old input again, regardless of its remembered CAS revision.
@@ -224,11 +225,21 @@ export class Composer {
         }
       }
     }
-    const record = this.#atomic(() => this.storage.save(params.section, params.id, value, connection, returnsRecord ? connection.id : undefined));
+    // Send now that crossed a hold behind a failed compaction sends that message as is, the user's choice for it, and no other.
+    const forcedHead = params.section === 'inputs' && params.sendNow ? value?.input.queued[0] : undefined;
+    if (value && forcedHead?.request?.failed === COMPACTION_FAILED && forcedHead.id === params.sendNowFor) { const { failed: _failed, ...request } = forcedHead.request; forcedHead.request = request; value.input.paused = false; }
+    const newMessage = params.section === 'inputs' && value?.input.queued.some(item => !current.value?.input.queued.some(previous => previous.id === item.id));
+    if (newMessage || (params.section === 'inputs' && params.sendNow)) this.#core.threads.machineMoves.assertWritable(params.id);
+    const record = this.#atomic(() => {
+      const saved = this.storage.save(params.section, params.id, value, connection, returnsRecord ? connection.id : undefined);
+      if (newMessage) this.#core.threads.machineMoves.cancelForInput(params.id);
+      return saved;
+    });
     if (params.section === 'inputs') {
       // An emptied queue keeps the turn's boundary: the app's typing can reach the core after it, ahead of the prompt it queued before it.
       if (!record.value?.input.queued.length) this.#forced.delete(params.id);
-      else if (params.sendNow) this.#forced.set(params.id, record.value.input.queued[0]!.id);
+      // Send now arms only for the message it was clicked for, when the put names it: never a replacement at the head.
+      else if (params.sendNow && (params.sendNowFor === undefined || params.sendNowFor === record.value.input.queued[0]!.id)) this.#forced.set(params.id, record.value.input.queued[0]!.id);
     }
     this.#schedule([{ section: params.section, id: params.id }]);
     return { accepted: true, record };
@@ -276,6 +287,15 @@ export class Composer {
       const item = value.input.queued[0]!;
       const delivery = this.storage.delivery(item.id);
       if (delivery?.status === 'delivered') { this.#complete(section, recordId, item.id); continue; }
+      // A prompt sent after a compaction (the cold resume question) waits for it and is held when it failed: it was meant for the summary.
+      // A compaction the core stopped on its own (a shutdown) failed too; only the user's Stop lets the message go as is.
+      // Send now on this message sends it as is, stopping a compaction still
+      // running below; whatever the compaction became, the user chose.
+      if (section === 'inputs' && item.afterCompaction && !item.request && this.#forced.get(recordId) !== item.id) {
+        const compaction = this.#core.journal.getTurn(item.afterCompaction);
+        if (compaction?.status === 'queued' || compaction?.status === 'running') return;
+        if (compaction?.status === 'error' || (compaction?.status === 'stopped' && !this.#core.journal.stopRequested(compaction.id))) { this.#hold(section, recordId, item.id, COMPACTION_FAILED); return; }
+      }
       // An app that sent this prompt itself and died before the answer queues it
       // again under the same request id: the receipt says whether it arrived.
       // None means it never did, and its start goes once, as the receipt dedups
@@ -312,11 +332,13 @@ export class Composer {
           const target = this.#core.scheduler.stopTarget(id);
           const queued = target === undefined ? null : this.#core.journal.getTurn(target);
           if (queued?.status === 'queued' && this.#core.threads.limitResumes.isQuotaResume(queued)) this.#core.journal.requestStop(queued.id);
+          // The compaction this message waited on is stopped by the user's choice, not by a shutdown that would hold the message.
+          else if (target !== undefined && target === item.afterCompaction) this.#core.journal.requestStop(target);
           await Promise.race([this.#stopped, this.#core.scheduler.stopAndWait(id)]);
           continue;
         }
         const turn = active ? this.#core.journal.runningTurn(id) : null;
-        if (active && (!turn || boundary?.turnId !== turn.id || boundary.boundary === item.afterBoundary || item.request || isComposerActivity(item.text)
+        if (active && (!turn || boundary?.turnId !== turn.id || boundary.boundary === item.afterBoundary || item.request || item.afterCompaction || isComposerActivity(item.text)
           || !choice || !sameChoice(choice, choiceOf({ ...thread, ...turn.execution })))) return;
         const steeringReason = turn ? userSteeringUnavailable(this.#core, this.#core.threads, id, turn) : null;
         const handle = turn && cancel && steeringReason === 'unsupported' && runner.handles.get(id) === cancel.handle

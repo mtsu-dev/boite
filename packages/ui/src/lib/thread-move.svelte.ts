@@ -149,6 +149,20 @@ export function moveTargets(store: Store, thread: Pick<ThreadSummary, 'projectId
 }
 
 /**
+ * The rows of the same picker for a thread whose folder is gone
+ * (`folder-recovery.svelte.ts`): every project of its machine whose folder is
+ * there, its own included and checked, since picking it puts the thread back
+ * in the project's folder.
+ */
+export function recoverTargets(store: Store, thread: Pick<ThreadSummary, 'projectId'>, machine: Machine): ProjectRow[] {
+  return store.projects.filter((p) => p.missing !== true).map((p) => projectRow(p, machine, {
+    several: false,
+    active: p.id === thread.projectId,
+    label: p.archived === true ? fill(strings.threadMove.archivedProject, { project: projectName(p) }) : projectName(p),
+  }));
+}
+
+/**
  * The one way the UI moves a thread (row menu, title menu, drag). A running
  * turn asks first and the move waits for the turn to end; a second move
  * replaces the waiting one. Background work asks too: stop it with the move,
@@ -201,6 +215,14 @@ interface MoveRequest {
   projectId: ProjectId | null;
   /** Where the keyboard goes back when the picker closes without a move. */
   returnTo: HTMLElement | null;
+  /** Set for a thread whose folder is gone: a pick recovers it there instead of moving it (`recoverTargets`). */
+  recover?: RecoverChoice;
+}
+
+/** What a pick does for a thread whose folder is gone, and the "Open a folder" row where the shell has its dialog. */
+export interface RecoverChoice {
+  pick: (projectId: ProjectId) => void;
+  openFolder?: () => void;
 }
 
 /**
@@ -232,19 +254,30 @@ class MovePicker {
     this.popover.hide();
     if (!request) return;
     restoreFocus(request.returnTo);
-    void moveThread(request.store, request.threadId, projectId);
+    if (request.recover) request.recover.pick(projectId);
+    else void moveThread(request.store, request.threadId, projectId);
+  }
+
+  /** The "Open a folder" row of a recovery: the folder becomes a project, the thread recovers into it. */
+  openFolder(): void {
+    const request = this.request;
+    this.popover.hide();
+    if (!request) return;
+    restoreFocus(request.returnTo);
+    request.recover?.openFolder?.();
   }
 }
 
 export const movePicker = new MovePicker();
 
 /**
- * The project picker, opened from a pick of a thread menu. It opens where the
+ * The project picker, opened from a pick of a thread menu, or from the card
+ * of a thread whose folder is gone with `recover`. It opens where the
  * command palette does, inside the window on a computer and a phone; `anchor`,
  * the trigger of the menu it came from, gets the keyboard back.
  */
-export function openMovePicker(store: Store, thread: Pick<ThreadSummary, 'id' | 'projectId'>, anchor?: HTMLElement | null): void {
-  movePicker.open({ store, threadId: thread.id, projectId: thread.projectId, returnTo: anchor ?? focusedElement() });
+export function openMovePicker(store: Store, thread: Pick<ThreadSummary, 'id' | 'projectId'>, anchor?: HTMLElement | null, recover?: RecoverChoice): void {
+  movePicker.open({ store, threadId: thread.id, projectId: thread.projectId, returnTo: anchor ?? focusedElement(), ...(recover ? { recover } : {}) });
 }
 
 /**

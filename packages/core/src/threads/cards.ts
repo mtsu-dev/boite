@@ -367,6 +367,7 @@ export class ThreadCards {
    * background shell of its own, say), in a message of its own.
    */
   askAsync(params: { threadId: ThreadId; text: string; options?: string[]; multiple?: boolean; open?: string; decision?: unknown }): { questionId: RequestId } {
+    this.threads.machineMoves.assertWritable(params.threadId);
     const thread = this.threads.require(params.threadId);
     if (thread.archived) throw refused('cannot ask on an archived thread', { threadId: thread.id });
     // `boite ask --decide`: a mochi's decision card, checked and written down by its book.

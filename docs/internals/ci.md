@@ -730,10 +730,15 @@ shards. Files run sequentially within a shard with separate ports, data and
 browser profiles. Matrix `fail-fast: false` preserves other shards' results
 after a failure.
 
-The `Build UI` job builds both UIs once on Linux: `bun run build:ui` (artifact
-`ui-dist`) and the fake-client bundle
+The `Build UI` job builds both UIs once on Linux: the production UI
+(`bun tests/e2e/lib/prod-ui.ts`, artifact `ui-dist`) and the fake-client bundle
 (`bun tests/e2e/lib/warm.ts --build-only`, artifact `ui-e2e-fake`). The shards
-and stress download them instead of building about 31 s each on Windows.
+and stress download them instead of building about 31 s each on Windows. Both
+are the suite's build, a Dev one whatever the tree is stamped
+(`tests/e2e/lib/suite-build.ts`), and both live under `tests/e2e/.artifacts`:
+`packages/ui/dist`, which the server packagers and `tauri bundle` take as it
+is, keeps the stamped build. No release job downloads them; the desktop,
+server and Docker builds build the UI again from the stamped version.
 On `6004522f` (2026-10-17), the Linux UI of `app.yml` run 39065496375 and a
 Windows build of the same commit had the same 459 files and, chunk hashes aside,
 the same JavaScript, HTML and manifest. The only differences: lightningcss
@@ -944,11 +949,32 @@ only answers it needs no second review. mtsu-patrol skips a push of at most
 150 changed lines after such a review (a setting in its panel) and says so in
 its summary.
 
-Follow the [PR rules](../../AGENTS.md#follow-through-on-pull-requests): inspect CI
-and review findings together, verify and group fixes before pushing, and report
-unresolved bugs or unavailable reviews. Acknowledgements need no reply or repeat
-review request unless they contain a new finding. A regression test must catch
-a failure existing coverage cannot detect.
+### Following a pull request
+
+- A ready PR gets an mtsu-patrol review; a draft gets CI only. Without write
+  access, follow [working from a fork](../../CONTRIBUTING.md#working-from-a-fork).
+- Read every finding and the failures of every applicable job before changing
+  code. Verify each finding against the current head, fix the valid ones and
+  explain the rejected ones. Group related fixes into one verified push.
+- Track CI and reviews together; do not wait for one before reading the other.
+  A paused, quota-limited or delayed review is a status to report.
+- Reply in each thread with the fix commit and evidence, then resolve it. A
+  bot's acknowledgement is not a finding and needs no reply; mention a bot only
+  when a question needs its answer, and never request another review of a head
+  it is already reviewing.
+- Diagnose a failed job before retrying it; with the head unchanged, rerun only
+  the failed jobs. A merge-queue failure removes the PR
+  ([pull request runs](#pull-request-runs)): fix it like any failure, then
+  merge again.
+- Merge the base only when a conflict or a dependency requires it.
+- Done means required checks pass, the automatic review of the current head
+  has finished (or the head only answers a review with no critical or major
+  finding), and actionable findings are addressed. Otherwise report the head,
+  failing checks, unresolved finding links and the next action.
+- Commands, captures and reports cite the branch under review.
+- A regression test must catch a failure existing coverage cannot; extend an
+  existing scenario when it exercises the same behavior, and keep meaningful
+  assertions when making the suite faster.
 
 ## Security and labels
 

@@ -108,7 +108,22 @@ test('the UI build and the core build define the kind and the flags of the stamp
   const { defineFlags } = await import('../../packages/core/bin/defines.ts');
   const { buildKindOf } = await import('../../packages/contracts/src/experiments.ts');
   const uiVersion = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }).version;
-  for (const mode of ['production', 'mobile']) expect(config({ command: 'build', mode }).define).toMatchObject(featureDefines(uiVersion));
+  // Tests run with BOITE_BUILD_VERSION naming a Dev build (tests/preload.ts); a package build has none.
+  const named = process.env.BOITE_BUILD_VERSION;
+  delete process.env.BOITE_BUILD_VERSION;
+  try {
+    for (const mode of ['production', 'mobile']) {
+      const define = config({ command: 'build', mode }).define ?? {};
+      expect(define).toMatchObject(featureDefines(uiVersion));
+      expect(define).not.toHaveProperty('__BOITE_SUITE_BUILD__');
+    }
+    // A build of another version is compiled as that kind and takes it as the app's own build.
+    process.env.BOITE_BUILD_VERSION = '0.0.0-dev.0';
+    expect(config({ command: 'build', mode: 'production' }).define).toMatchObject({ ...featureDefines('0.0.0-dev.0'), __BOITE_SUITE_BUILD__: '"0.0.0-dev.0"', __BOITE_VERSION__: JSON.stringify(uiVersion) });
+  } finally {
+    if (named === undefined) delete process.env.BOITE_BUILD_VERSION;
+    else process.env.BOITE_BUILD_VERSION = named;
+  }
 
   // The compiled sidecar still invokes the Bun CLI.
   expect(defineFlags('2.0.0')).toEqual(Object.entries(featureDefines('2.0.0')).flatMap(([name, value]) => ['--define', `${name}=${value}`]));

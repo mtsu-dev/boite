@@ -9,7 +9,7 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, wri
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { PAIR_QUERY_PARAM } from '../../packages/contracts/src/index.ts';
-import { ensureProductionUi, productionUiIsFresh } from '../../tests/e2e/lib/prod-ui.ts';
+import { ensureStampedUi, stampedUiIsFresh } from '../../tests/e2e/lib/prod-ui.ts';
 import { processPlatform } from '../../packages/core/src/platform/index.ts';
 import { BRANCH_SCHEMA, copyDevData, coreUrl, devDataDir, lockHolder, messages, schemaState } from './dev-data.ts';
 
@@ -322,9 +322,9 @@ async function start(options: Options): Promise<void> {
   }
 
   if (options.build && !options.shell) {
-    const fresh = productionUiIsFresh();
+    const fresh = stampedUiIsFresh();
     if (!fresh) process.stderr.write('building the UI (packages/ui/dist is missing or older than its sources)\n');
-    ensureProductionUi();
+    ensureStampedUi();
     say(`ui      ${fresh ? 'packages/ui/dist is up to date' : 'rebuilt packages/ui/dist'}; the core runs from this checkout's sources`);
   }
 
@@ -411,7 +411,7 @@ async function restart(options: Options): Promise<void> {
   // Finish the build before committing to shutdown. The shell only launches
   // after the former process exits so it cannot start over the accepted handoff.
   const shell = state.shellPid !== undefined;
-  if (options.build && !shell) ensureProductionUi();
+  if (options.build && !shell) ensureStampedUi();
   if (state.shellPid !== undefined && ours(state.shellPid, state.shellIdentity)) {
     signal(state.shellPid);
     if (!await waitFor(() => ours(state.shellPid!, state.shellIdentity) ? null : true, 15_000, () => false)) {

@@ -10,7 +10,8 @@ so that each one reaches all the others.
    device. A machine in no group starts one named after itself.
 2. Press Copy link.
 3. On the other computer, open the same page and paste the link under Join.
-   That machine joins the group, with the phones added on it.
+   That machine joins the group, with the phones added on it. A machine
+   already in a group with other machines must leave it first.
 
 The link works once, for ten minutes, and whoever holds it joins: send it like
 a password. A phone scans the QR code of the same card instead
@@ -58,20 +59,21 @@ or when the network is public and must be marked private in Windows settings.
 
 ## Switch between machines
 
-- Opening a conversation switches the chat, the composer and Settings to its
-  machine. Nothing moves between machines.
+- Opening a conversation switches the chat and the composer to its machine.
 - The machine button at the foot of the sidebar, or the display menu over
   the thread list, narrows the list from All machines to one machine.
 - The command palette (Ctrl+K) finds conversations, projects and machine
   names. It lists conversations by state: Running, Finished, Done, then
   Archived once you type, each most recent first, before projects, mochis and
   commands. A new conversation's project picker lists every connected machine.
-- Each settings page that belongs to one machine has a machine picker on top.
-  It opens on the computer you are on, whatever machine the open conversation
-  runs on. A shortcut from a project's menu or an agent's request opens on
-  that project's machine, and Limits page in the Limits panel or a limit alert
-  opens on the machine it names.
-  Appearance and Experiments belong to the window.
+- Each settings page that belongs to one machine has a machine picker on top
+  once there is more than one machine to pick. It opens on the computer you
+  are on, or the main machine in a browser or on a phone, whatever machine the
+  open conversation runs on. A shortcut from a project's menu or an agent's
+  request opens on that project's machine, and Limits page in the Limits
+  panel or a limit alert opens on the machine it names. Appearance belongs to
+  this device; for Experiments, see
+  [experiments](experiments.md#how-the-switches-work).
 - In a browser or on a phone that reaches several machines, Main machine
   chooses where Boite opens; Last one used follows you. The desktop app
   always opens on the machine used last.
@@ -79,6 +81,32 @@ or when the network is public and must be marked private in Windows settings.
 Each machine's row in the group card holds its Machine name and Machine icon.
 They are saved on this device. A server can set its own name, see
 [server](server.md).
+
+## Move a conversation
+
+On desktop or phone, open the conversation's menu and choose **Move to
+another machine**. The destination needs **Threads from the other machines**
+enabled and a project for the same Git repository. For a project without Git,
+the folder name must match.
+
+The new conversation starts with recent messages as text and uses the same
+agent and model when available. For Git projects, the new worktree carries the
+current commit, staged and unstaged changes, and untracked files. Git transfers
+can carry up to 8 MiB. Ignored files stay in the original checkout.
+
+A move requested during a turn waits for it to finish. Sending a message or
+archiving the conversation in the meantime cancels the request. Send or clear
+any queued messages before moving. If the destination stops answering while
+it confirms the move, the original conversation stays locked and the move
+resumes once that machine reconnects. If the prepared folder disappears or
+the destination's branch, commit or transferred changes differ, the
+conversation stays on the original machine. After a successful move, the
+source stays read-only and **Open thread** opens the destination, even from
+the archive. You can still pin, archive or delete the source. An agent can
+propose a move in chat. You choose the machine.
+
+A failed move keeps its destination worktree if its files have changed or
+Boite cannot rule out a local writer while cleaning up untracked files.
 
 ## When a machine is off
 
@@ -94,8 +122,10 @@ also counts the machines where you must act, such as a machine that refused
 this device's key, which offers Add again.
 
 When the app starts while a machine is off, its list and the last 8
-conversations you opened there on this device still show. Each opens with the
-copy this device kept, under a notice that says it is a saved copy: you can
+conversations you opened there on this device still show. Boite keeps no copy
+of an incognito conversation, of one holding a Secret Drop card, or of one
+over 512 KB, and none in a browser that cannot encrypt its storage. Each
+opens with the copy this device kept, under a notice that says it is a saved copy: you can
 read it, but nothing sends until the machine answers. In the desktop app this
 also holds for this computer when its Boite does not start. Reconnect, or the
 machine coming back, brings every conversation up to date and keeps the one you
@@ -108,7 +138,7 @@ the machine refusing this device, erases these copies.
 | --- | --- | --- |
 | Settings | Group card | Every other machine follows this one's settings. A setting changed on a follower stays there with a star; click the star to follow again. |
 | Mochis | Group card | Hosts new mochis and the Contacts mochi. |
-| Threads from the other machines | A machine's row | Agents on other machines may start threads in this machine's projects and add its folders. Off by default. |
+| Threads from the other machines | A machine's row | Accept moved conversations. Agents on other machines may start threads in this machine's projects and add its folders. Off by default. |
 | Mochis from the other machines | A machine's row | A mochi of another machine may look after this machine's projects entrusted to it. Off by default. |
 
 The settings copy runs from a window connected to both machines, while it is
@@ -134,7 +164,7 @@ Agents of machines in a group can find and message each other
 
 | Action | Where | Effect |
 | --- | --- | --- |
-| Remove from the group | A machine's or a device's row | Every machine refuses it, as each one hears of it. |
+| Remove from the group | A machine's or a device's row | Every machine refuses it, as each one hears of it. Phones added on a removed machine stay in the group. |
 | Leave the group | This machine | This machine forgets the group; phones added on it leave too. |
 | Remove machine | A machine in the list | Forgets it on this device only, with the copies of its recent conversations. Agents and files stay. |
 
@@ -145,13 +175,14 @@ while the others are on, or have every machine leave and start a new group.
 ## Limits
 
 - A machine belongs to one group at most, of up to 32 machines and 200
-  devices.
+  devices. Over its life, removed ones included, a group takes at most 64
+  machines and 400 devices; past that, start a new group.
 - Clocks of two machines may differ by one minute at most.
 - Every machine needs a current Boite. An older one cannot add devices.
 - A group gives keys, not reach: a machine that is asleep stays listed and
   unreachable.
-- A page served from outside the group needs its origin in Advanced, Allowed
-  browser origins on each machine.
+- A page served from outside the group needs its origin in Settings, System,
+  Allowed browser origins on each machine.
 
 ## Going further
 

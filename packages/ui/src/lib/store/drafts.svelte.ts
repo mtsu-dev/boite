@@ -737,7 +737,7 @@ function savedInput(input: Input, assetId: (bytes: string) => string) {
     previewReferences: input.previewReferences && $state.snapshot(input.previewReferences),
     queued: input.queued.map(item => ({ ...(item.id ? { id: item.id } : {}), ...(item.choice ? { choice: $state.snapshot(item.choice) } : {}),
       ...(item.experiments ? { experiments: [...item.experiments] } : {}), ...(item.sentFrom !== undefined ? { sentFrom: item.sentFrom && { ...item.sentFrom } } : {}),
-      text: item.text, attachments: item.attachments.map(file), previewReferences: item.previewReferences && $state.snapshot(item.previewReferences),
+      ...(item.afterCompaction ? { afterCompaction: item.afterCompaction } : {}), text: item.text, attachments: item.attachments.map(file), previewReferences: item.previewReferences && $state.snapshot(item.previewReferences),
       ...(item.request ? { request: $state.snapshot(item.request) } : {}) })) };
 }
 
@@ -775,7 +775,9 @@ function restoreInput(value: unknown, assets: Map<string, string>): Input | null
     const choice = item.choice && typeof item.choice === 'object' && typeof item.choice.providerId === 'string' && typeof item.choice.accountId === 'string' ? item.choice as Choice : undefined;
     const experiments = Array.isArray(item.experiments) ? EXPERIMENT_IDS.filter(id => item.experiments.includes(id)) : undefined;
     const origin = sentFrom(item.sentFrom);
-    return { ...(id ? { id } : {}), ...(choice ? { choice } : {}), ...(experiments ? { experiments } : {}), ...(origin !== undefined ? { sentFrom: origin } : {}), text: item.text, attachments: attachments(item.attachments, assets), previewReferences: references(item.previewReferences), ...(request ? { request } : {}) };
+    // The compaction this prompt follows: lost, a restored queue could send it after a failed one.
+    const after = typeof item.afterCompaction === 'string' && item.afterCompaction ? { afterCompaction: item.afterCompaction } : {};
+    return { ...after, ...(id ? { id } : {}), ...(choice ? { choice } : {}), ...(experiments ? { experiments } : {}), ...(origin !== undefined ? { sentFrom: origin } : {}), text: item.text, attachments: attachments(item.attachments, assets), previewReferences: references(item.previewReferences), ...(request ? { request } : {}) };
   }) : [];
   return { ...empty(), text: raw.text, editing: typeof raw.editing === 'string' ? raw.editing : null,
     previewReferences: references(raw.previewReferences),

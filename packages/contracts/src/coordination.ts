@@ -2,6 +2,7 @@ import type { ProjectId, RequestId, ThreadId, Timestamp } from './ids';
 import type { PermissionRequest } from './permissions';
 import type { QuestionRequest } from './questions';
 import type { ThreadStatus, ThreadSummary, ThreadWake } from './threads';
+import type { ThreadFolderAction } from './thread-folder';
 import type { ContactCapabilities, SharedProjectRef, SharedThreadRef } from './shared-projects';
 import { TOOL_OUTPUT_INLINE_CHARS } from './message-preview';
 
@@ -228,6 +229,8 @@ export interface ProjectThreadRow {
   pullRequest: ThreadSummary['pullRequest'] | null;
   updatedAt: Timestamp;
   lastCompletedAt: Timestamp | null;
+  /** The missing folder of a thread waiting for a recovery (`ThreadSummary.folderGone`); absent otherwise and on older cores. */
+  folderGone?: string;
   /**
    * The machine of the group the thread is on, as `--machine` names it, when
    * it is not this one: a bot reaches it as `<machine>/<id>`.
@@ -247,7 +250,8 @@ export interface ProjectThreadDetail {
  * What a persistent agent does to a thread of a project entrusted to it.
  * Deleting threads and deciding tool permissions stay the owner's.
  */
-export type ResidentThreadAction = 'archive' | 'done' | 'unarchive' | 'stop' | 'rename' | 'move';
+/** `recover`: a `threads.recoverFolder` action (`recovery`) on a thread whose folder is gone; `folder` names one of the mochi's projects in `project`. */
+export type ResidentThreadAction = 'archive' | 'done' | 'unarchive' | 'stop' | 'rename' | 'move' | 'recover';
 /**
  * The calling agent and the projects the owner entrusted to it. Empty when
  * this thread is not such an agent's. A project of another machine of the
@@ -637,7 +641,7 @@ export interface CoordinationRpcMethods {
    * `project` (another project entrusted to it). Every action leaves a system
    * line in the target's timeline naming the agent.
    */
-  'resident.act': { params: { threadId: ThreadId; target: ThreadId; action: ResidentThreadAction; title?: string; project?: string; machine?: string }; result: { thread: ProjectThreadRow } };
+  'resident.act': { params: { threadId: ThreadId; target: ThreadId; action: ResidentThreadAction; title?: string; project?: string; recovery?: ThreadFolderAction; machine?: string }; result: { thread: ProjectThreadRow } };
   /** Answer or skip a pending question of a thread of its projects, marked as the agent's in that timeline. */
   'resident.answer': { params: { threadId: ThreadId; target: ThreadId; questionId: RequestId; optionIds: string[]; text?: string; skip?: boolean; machine?: string }; result: { ok: true } };
   /**

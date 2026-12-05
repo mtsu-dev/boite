@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPEN_AGENT_DEFAULTS, isReleaseVersion, type RpcEvents, type Settings } from '@boite/contracts';
+import { OPEN_AGENT_DEFAULTS, testBuildVersion, type RpcEvents, type Settings } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import type { CoreClient } from '../src/client.ts';
 import { Core, CORE_VERSION, type CoreOptions } from '../src/core.ts';
@@ -21,10 +21,10 @@ export interface TestCore {
 }
 
 /**
- * The suite runs as a build where experiments exist, on a Release commit too:
- * the tests of an experiment would otherwise fail on the day a Release is cut.
+ * The suite runs as a Dev build, on a Release or a Nightly commit too: the
+ * tests of a tagged feature would otherwise fail on the day one is stamped.
  */
-const TEST_VERSION = isReleaseVersion(CORE_VERSION) ? `${CORE_VERSION}-test.0` : CORE_VERSION;
+export const TEST_VERSION = testBuildVersion(CORE_VERSION);
 
 export interface TestCoreOptions {
   /** Restart fixtures can retain the address peers already trust, like an installed core. */
@@ -122,6 +122,8 @@ export async function startTestCore(options: TestCoreOptions = {}): Promise<Test
     host: '127.0.0.1',
     port: options.port ?? 0,
     ...(options.helloTimeoutMs === undefined ? {} : { helloTimeoutMs: options.helloTimeoutMs }),
+    // Read now, not when `server.ts` loaded: an end-to-end test names the UI it built first (`tests/e2e/lib/prod-ui.ts`).
+    ...(process.env.BOITE_UI_DIR ? { uiDir: process.env.BOITE_UI_DIR } : {}),
   });
 
   const clients: CoreClient[] = [];

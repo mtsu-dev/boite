@@ -27,11 +27,13 @@
  */
 import type {
   AgentLetter, AgentProfile, AgentWatch, AgentWatchPullRequest, Message, MessagePart, PermissionRequest, ProjectId, ProjectThreadDetail, ProjectThreadRow, QuestionRequest,
-  ResidentThreadAction, ResidentView, RpcParams, ThreadId, ThreadSummary, Turn,
+  ResidentThreadAction, ResidentView, RpcParams, ThreadFolderAction, ThreadId, ThreadSummary, Turn,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
+import { folderGoneOf } from '../threads/folder-gone-state.ts';
+import { recoverFolder } from '../threads/folder-recovery.ts';
 import { DESCENDANTS_DEPTH, deskLinks, deskPullRequest, descendantLinks } from './context.ts';
 import { NOTICE_BATCH_MS } from './runtime.ts';
 import type { AgentStore } from './store.ts';
@@ -57,7 +59,7 @@ const BELOW_MAX = 50;
 const FOLLOW = 'resident-follow:';
 /** The turn a desk thread stalled on, and since when it is silent (null once it spoke again). */
 const STALL = 'agents:stall:';
-const ACTIONS: readonly ResidentThreadAction[] = ['archive', 'done', 'unarchive', 'stop', 'rename', 'move'];
+const ACTIONS: readonly ResidentThreadAction[] = ['archive', 'done', 'unarchive', 'stop', 'rename', 'move', 'recover'];
 
 /**
  * One followed thread; older cores saved the time alone. `pr` is the pull
@@ -407,6 +409,12 @@ export class AgentProjects {
     this.#core.journal.setSetting(`${STALL}${threadId}`, stall);
   }
 
+  nextTickAt(now = Date.now()): number | null {
+    if (this.#closed) return null;
+    if (this.#deskIndex().size === 0 && this.#stalls.size === 0) return null;
+    return Math.max(now + 500, this.#checkedAt + STALL_CHECK_MS);
+  }
+
   /** Called on the agents' tick: every `STALL_CHECK_MS`, desk threads whose running turn went silent. */
   tick(now = Date.now()): void {
     if (this.#closed || now - this.#checkedAt < STALL_CHECK_MS) return;
@@ -645,7 +653,7 @@ export class AgentProjects {
    * the group: the same actions, each with a line in the target's timeline.
    * Deleting it and deciding its tool permissions are no action.
    */
-  async perform(steward: Steward, target: ThreadSummary, params: { action: ResidentThreadAction; title?: string; project?: string }, method: string): Promise<{ thread: ProjectThreadRow }> {
+  async perform(steward: Steward, target: ThreadSummary, params: { action: ResidentThreadAction; title?: string; project?: string; recovery?: ThreadFolderAction }, method: string): Promise<{ thread: ProjectThreadRow }> {
     const action = params.action;
     if (!ACTIONS.includes(action)) throw invalidParams(`${method}.action: expected one of ${ACTIONS.join(', ')}; deleting a thread stays the owner's`);
     const by = steward.by(target);
@@ -686,6 +694,17 @@ export class AgentProjects {
         this.#line(target.id, `Moved to ${project.name} by ${by}.`);
         break;
       }
+      case 'recover': {
+        // The same ways out as the owner's card; another folder is one of the mochi's own projects.
+        const recovery = params.recovery;
+        if (recovery !== 'check' && recovery !== 'folder' && recovery !== 'worktree') throw invalidParams(`${method}.recovery: expected check, folder or worktree`);
+        const project = recovery === 'folder' ? this.#core.projects.find(params.project, method, 'project') : null;
+        if (project !== null && !steward.projectIds.includes(project.id)) throw refused(`${method}.project: ${project.name} is not entrusted to this mochi`, { field: 'project', expected: 'one of its projects' });
+        const recovered = await recoverFolder(this.#core, { threadId: target.id, action: recovery, ...(project === null ? {} : { projectId: project.id }) });
+        if (recovered.folderGone) break;
+        this.#line(target.id, recovery === 'check' ? `Folder found again by ${by}.` : `Moved to ${recovered.cwd} by ${by}: its folder was gone.`);
+        break;
+      }
     }
     return { thread: this.row(this.#core.threads.require(target.id)) };
   }
@@ -722,6 +741,7 @@ export class AgentProjects {
     return `Projects the user entrusted to you: ${projects}. You look after every Boite thread in them. Code work happens in those threads, never in this conversation: `
       + '`boite thread new <project> <brief>` starts one (its agent codes, verifies and opens the pull request); `boite threads [--project <p>] [--archived]` lists them with your desk; `boite thread show <id>` reads one with its questions and last answer; '
       + '`boite thread send <id> <text>` steers one (it reaches it as your message, never as the user\'s); `boite thread done|archive|unarchive|stop <id>`, `boite thread rename <id> <title>`, `boite thread move <project> <id>`; '
+      + 'a thread whose line says `folder-gone=` sends nothing until `boite thread recover <id> check|worktree|folder <project>` checks the folder again or puts it in a fresh worktree or a project\'s folder; '
       + '`boite answer <id> <ask-id> <option-or-text...>` answers what it asked when you know what the user wants. Deleting threads and allowing tool permissions stay the user\'s: tell them. '
       + 'An event turn tells you when a thread on your desk ends a turn, and when any thread of your projects fails or asks the user something; its final answer comes with the event, so never poll. '
       + 'You may start a thread in any other project too: you drive the threads you start, never the others there. '
@@ -838,6 +858,7 @@ export class AgentProjects {
 
   row(thread: ThreadSummary): ProjectThreadRow {
     const project = thread.projectId === null ? null : this.#core.journal.getProject(thread.projectId);
+    const gone = folderGoneOf(this.#core.journal, thread);
     return {
       id: thread.id, title: thread.title, projectId: thread.projectId, project: project?.name ?? null,
       status: thread.status, archived: thread.archived, ...(thread.archived && thread.doneAt != null ? { done: true as const } : {}), branch: thread.branch,
@@ -845,6 +866,7 @@ export class AgentProjects {
       permissions: this.#core.threads.listPermissions(thread.id).length,
       pullRequest: thread.pullRequest ?? null,
       updatedAt: thread.updatedAt, lastCompletedAt: this.#core.journal.lastCompletedAt(thread.id),
+      ...(gone === null ? {} : { folderGone: gone.path }),
     };
   }
 

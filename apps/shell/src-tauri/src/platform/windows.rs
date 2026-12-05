@@ -147,3 +147,29 @@ pub(crate) fn suspend<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
         crate::shell_log::debug("webview", "shell.webview.suspend", format!("the hidden page could not be suspended: {error}"), serde_json::json!({}));
     }
 }
+
+/// Turns off per-webview browser conveniences the main app UI never uses
+/// (status bar and swipe back/forward). Profile-wide settings like autofill are
+/// left untouched so browser surfaces keep their own behavior.
+pub(crate) fn tune_main_webview<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings6;
+    use windows::core::Interface;
+    let queued = webview.with_webview(move |platform| {
+        let tuned = (|| -> windows::core::Result<()> { unsafe {
+            let settings = platform.controller().CoreWebView2()?.Settings()?;
+            let _ = settings.SetIsStatusBarEnabled(false);
+            if let Ok(swipe) = settings.cast::<ICoreWebView2Settings6>() {
+                let _ = swipe.SetIsSwipeNavigationEnabled(false);
+            }
+            Ok(())
+        }})();
+        if let Err(error) = tuned {
+            crate::shell_log::debug("webview", "shell.webview.tune",
+                format!("the main webview kept default browser settings: {error}"), serde_json::json!({}));
+        }
+    });
+    if let Err(error) = queued {
+        crate::shell_log::debug("webview", "shell.webview.tune",
+            format!("the main webview kept default browser settings: {error}"), serde_json::json!({}));
+    }
+}

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, decodedBytes, type Attachment, type ImageAttachment, type MessagePart, type ProviderDescriptor } from '@boite/contracts';
 import { FileReferences, fileReference, plannedFileReference } from '../src/attachments.ts';
-import { continuationInput, messageExcerpt, OMITTED_IDS, OMITTED_NOTE_LIMIT, omittedNote, RECENT_ROOM, stepTail, switchBackInput, switchGapFits, tailInput, TOOL_ENTRY_LIMIT, TOOL_LIMIT, toolPointer, type OmittedEntry } from '../src/continuation.ts';
+import { continuationInput, HISTORY_START_PREFIX, messageExcerpt, SUMMARY_LIMIT, OMITTED_IDS, OMITTED_NOTE_LIMIT, omittedNote, RECENT_ROOM, stepTail, switchBackInput, switchGapFits, tailInput, TOOL_ENTRY_LIMIT, TOOL_LIMIT, toolPointer, type OmittedEntry } from '../src/continuation.ts';
 import { Journal } from '../src/journal.ts';
 
 let dir: string;
@@ -121,6 +121,49 @@ test('the bounded walks build the prompt and images the full walk built, byte fo
   const missed = { turnId: 'turn-155', afterPart: null };
   expect(switchBackInput(journal, 'thr_long', missed, 'current', { prompt: 'x', attachments: [] }, provider).attachments.map(part => part.name)).toContain('shot-314.png');
   expect(() => switchBackInput(journal, 'thr_long', missed, 'current', { prompt: 'x', attachments: [] }, { ...provider, capabilities: { ...provider.capabilities, images: false } })).toThrow('historical images');
+});
+
+test('a summary compaction stands for every message before its divider, until a rewind removes it or a new conversation starts', () => {
+  const put = (id: string, turnId: string, role: 'user' | 'assistant', parts: MessagePart[], at: number): void => journal.putMessage({ id, threadId: 'thr_sum', turnId, role, state: 'complete', createdAt: at, parts });
+  const divider = (summary: string): MessagePart[] => [{ type: 'compaction', trigger: 'auto', preTokens: 250_000, postTokens: null, summary }];
+  const input = { prompt: 'next', attachments: [] };
+  const prompt = (upTo: string): string => continuationInput(journal, 'thr_sum', upTo, input, provider).prompt;
+  put('old', 'turn-1', 'user', [{ type: 'text', text: 'remember apricot' }], 1);
+  put('first-divider', 'turn-2', 'assistant', divider('The user wants apricot.'), 2);
+  // Nothing since the divider: the summary alone goes.
+  expect(prompt('turn-3')).toContain('<conversation-summary>\nThe user wants apricot.\n</conversation-summary>\n\nCurrent user request');
+  put('since', 'turn-3', 'user', [{ type: 'text', text: 'after the first cut' }], 3);
+  put('second-divider', 'turn-4', 'assistant', divider('Apricot, then the first cut.'), 4);
+  put('latest', 'turn-5', 'user', [{ type: 'text', text: 'after the second cut' }], 5);
+  // The newest divider stands for everything before it.
+  const built = prompt('turn-6');
+  expect(built).toContain('<conversation-summary>\nApricot, then the first cut.\n</conversation-summary>\n\n<conversation-history>');
+  expect(built).toContain('after the second cut');
+  for (const gone of ['remember apricot', 'after the first cut', 'The user wants apricot.']) expect(built).not.toContain(gone);
+  // A new conversation after it: neither the summaries nor what they replaced.
+  put('marker', 'turn-5', 'assistant', [{ type: 'text', text: 'new conversation' }], 6);
+  journal.setSetting(`${HISTORY_START_PREFIX}thr_sum`, { messageId: 'marker', turnId: 'turn-5', at: 6 });
+  expect(prompt('turn-6')).toBe('next');
+  journal.deleteSetting(`${HISTORY_START_PREFIX}thr_sum`);
+  // A rewind took the newest divider: the one before it stands again, with the messages since.
+  journal.db.query('DELETE FROM messages WHERE id IN (?, ?)').run('second-divider', 'marker');
+  const rewound = prompt('turn-6');
+  expect(rewound).toContain('<conversation-summary>\nThe user wants apricot.\n</conversation-summary>');
+  expect(rewound).toContain('after the first cut');
+  expect(rewound).not.toContain('remember apricot');
+});
+
+test('a summary and the messages after it share the bounds of a history', () => {
+  const put = (id: string, turnId: string, role: 'user' | 'assistant', text: string, at: number): void => journal.putMessage({ id, threadId: 'thr_long', turnId, role, state: 'complete', createdAt: at, parts: [{ type: 'text', text }] });
+  journal.putMessage({ id: 'divider', threadId: 'thr_long', turnId: 'turn-0', role: 'assistant', state: 'complete', createdAt: 0,
+    parts: [{ type: 'compaction', trigger: 'manual', preTokens: null, postTokens: null, summary: 's'.repeat(SUMMARY_LIMIT * 2) }] });
+  for (let i = 1; i <= 12; i++) put(`m${i}`, `turn-${i}`, i % 2 ? 'user' : 'assistant', `${i} ${'x'.repeat(8_000)}`, i);
+  const built = continuationInput(journal, 'thr_long', 'turn-13', { prompt: 'next', attachments: [] }, provider).prompt;
+  const summary = /<conversation-summary>\n([\s\S]*?)\n<\/conversation-summary>/.exec(built)![1]!;
+  const history = /<conversation-history>\n([\s\S]*?)\n<\/conversation-history>/.exec(built)![1]!;
+  expect(summary.length).toBeLessThanOrEqual(SUMMARY_LIMIT);
+  expect(summary.length + history.length).toBeLessThanOrEqual(12_000 + RECENT_ROOM + OMITTED_NOTE_LIMIT);
+  expect(history).toContain('12 x');
 });
 
 test('a switch back fits its gap only when the prompt it builds carries all of it, file paths included', () => {

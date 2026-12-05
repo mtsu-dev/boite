@@ -10,7 +10,8 @@ files and commands the agent names until then.
 1. The agent opens Secret Drop when it needs a secret or you tell it you're
    ready to provide one. The card above the message box shows its name and
    why it's needed.
-2. Type or paste the value in the field. It is never shown to the agent.
+2. Type or paste the value in the field, up to 16 KiB. It is never shown to
+   the agent.
 3. Pick how long the agent may use it: Once, This turn, 1 hour (the default)
    or Conversation.
 4. Press Send, or Decline to refuse.
@@ -28,7 +29,7 @@ Each use goes one of three ways:
 - as an environment variable for one command;
 - on the standard input of one command;
 - written as `NAME=value` in an env file inside the conversation's folder.
-  The file must be untracked by git and ignored, unless the agent asks
+  The file must be untracked by git, and ignored by git unless the agent asks
   otherwise. Other lines of the file stay as they were.
 
 Command output comes back with the value masked.
@@ -56,7 +57,7 @@ spend a Once key: the agent fixes the call and uses the same key again.
 ## See and revoke keys
 
 The receipt in the conversation says until when the key is kept, and its
-Revoke button erases it at once. Settings > Accounts > Keys for agents lists
+Revoke button erases it at once. Settings, Providers, Keys for agents lists
 every key a conversation holds, with the conversation, its limit and how many
 times it was used, each with its own Revoke. The agent sees the same list for
 its own conversation with `boite secret list` and can revoke a key it no
@@ -65,8 +66,7 @@ longer needs.
 ## No project secrets
 
 Boite keeps nothing for the project. There is no key store and no option to
-keep a value. Keys kept by an earlier version of Boite are erased when Boite
-starts, without being read.
+keep a value.
 
 ## From a phone or another device
 

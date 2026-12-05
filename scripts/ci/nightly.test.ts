@@ -31,3 +31,16 @@ test('the nightly plans the commit whose CI passed, even with the planner of an 
   const planner = workflow.split('\n').filter((line) => line.includes('scripts/ci/nightly.ts'));
   expect(planner).toEqual([expect.stringMatching(/^\s+GITHUB_SHA="\$NIGHTLY_SHA" bun scripts\/ci\/nightly\.ts /)]);
 });
+
+test('a draft nightly reaches no app and no server', () => {
+  type Job = { if?: string; with?: { tags?: string }; steps?: { run?: string; env?: Record<string, string> }[] };
+  const { jobs } = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/nightly.yml'), 'utf8')) as { jobs: Record<string, Job> };
+  // Apps read the feed, servers the moving image tag and the published releases.
+  expect(jobs['desktop-feed']!.if).toBe('${{ !inputs.draft }}');
+  expect(jobs['publish-image']!.with!.tags!.split('\n')[0]).toBe("${{ !inputs.draft && 'nightly' || '' }}");
+  const publish = jobs.release!.steps!.find((step) => step.run?.includes('gh release create'))!;
+  expect(publish.env!.NIGHTLY_DRAFT).toBe("${{ inputs.draft && 'true' || '' }}");
+  expect(publish.run).toMatch(/gh release create .*\$\{NIGHTLY_DRAFT:\+--draft\}/);
+  const edits = publish.run!.split('\n').filter((line) => line.includes('gh release edit'));
+  expect(edits.map((line) => line.includes('--draft=false'))).toEqual([false, true]);
+});

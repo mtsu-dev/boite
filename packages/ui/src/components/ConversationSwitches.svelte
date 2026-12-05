@@ -1,6 +1,6 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
-  import { chatPrefs, setChatPref } from '../lib/chat-prefs.svelte';
+  import { chatPrefs, COLD_RESUME, setChatPref } from '../lib/chat-prefs.svelte';
   import { keepScreenOn } from '../lib/keep-screen-on.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { setFeature } from '../lib/features';
@@ -8,6 +8,7 @@
   import { strings } from '../lib/strings';
   import SettingField from './SettingField.svelte';
   import SettingSwitch from './SettingSwitch.svelte';
+  import ChoiceSelect from './ChoiceSelect.svelte';
 
   /**
    * The conversation switches kept on this device, by topic: `list`, how the
@@ -17,7 +18,8 @@
    * the desktop app can do that), whether the integrated browser references
    * elements, how a turn's changes show and whether the message box corrects
    * what is typed (In the conversation, on the desktop and on a phone's own page),
-   * and whether this device's screen stays lit while the open conversation
+   * what a message to a long conversation whose prompt cache expired does
+   * (`lib/cold-resume.ts`: ask, or the answer this device kept), and whether this device's screen stays lit while the open conversation
    * works, where the device can hold it (`lib/keep-screen-on.svelte.ts`).
    */
   let { part, phone = false }: { part: 'list' | 'conversation'; phone?: boolean } = $props();
@@ -51,3 +53,12 @@
     {/snippet}
   </SettingField>
 {/each}
+{#if part === 'conversation'}
+  <!-- A phone's value row holds the title, wrapped, and the whole value: the effect waits behind the "i" there. -->
+  <SettingField title={strings.settings.coldResume} hint={phone ? undefined : effects.coldResume} help={strings.settings.coldResumeHint} field={false} class={phone ? 'value whole-value' : ''}>
+    {#snippet control()}
+      <ChoiceSelect label={strings.settings.coldResume} value={chatPrefs.coldResume} testid="cold-resume-current" optionTestid={(id) => `cold-resume-${id}`} row={phone}
+        options={COLD_RESUME.map((id) => ({ id, name: strings.settings.coldResumeValues[id] }))} onpick={(id) => setChatPref('coldResume', id)} />
+    {/snippet}
+  </SettingField>
+{/if}

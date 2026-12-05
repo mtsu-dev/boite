@@ -129,7 +129,7 @@ The existing Stop action cancels the maintenance turn. Paired devices may call i
 | Codex | `thread/compact/start`, completed by normal turn notifications |
 | Muse | `session/compact`; a `noop` ends the turn with a `nothing_to_compact` notice carrying the host's reason |
 | pi | `compact` RPC, completed by its response, whose `estimatedTokensAfter` is pi's own estimate of what is left; Stop closes the process because prompt abort does not cancel this RPC; its refusals `Nothing to compact (session too small)` and `Already compacted` end the turn with a `nothing_to_compact` notice, not an error |
-| ACP | `/compact` only when the session advertised that command |
+| ACP | `/compact` when the session advertised that command, else a compaction by summary (below) |
 | echo | `[compact]`, a deterministic test operation; the divider it draws says `manual`, while `[compact]` inside a prompt draws an `auto` one |
 
 Claude summary instructions are optional in Settings, Advanced, Compaction.
@@ -148,9 +148,44 @@ for each setting; no test checks that the guidance reaches Claude's summary
 request.
 
 The control is disabled while a turn runs, before a native session exists, or
-when the driver cannot compact. ACP must advertise the command. Compaction can make a provider
+when the driver cannot compact. An ACP thread waits until its session listed
+its commands, which a core restart forgets. Compaction can make a provider
 call and incur usage. No driver invents a post-compaction token count: without
 one the meter is pending ([After a compaction](#after-a-compaction)).
+### Compaction by summary
+
+An ACP agent that lists its commands without `compact`, such as Antigravity
+(agy 1.5 lists `/plan`, `/logout` and `/usage`), has no compaction Boite can
+call and no setting for its own threshold, so its session grows past any limit
+(a 267K reading under a 200K setting, 2026-12-04). Boite compacts it itself
+(`threads/summary-compact.ts`), on the same compact turn, manual or automatic:
+
+1. The agent gets `SUMMARY_PROMPT`, five sections and no tool calls, followed
+   by the user's `compactionSummary` instructions.
+2. Its answer never shows. Text is kept; thinking and tool cards are dropped;
+   an error, notice, hook or permission card still reaches the thread. The
+   progress reads compacting, as for a native compaction.
+3. Settled done on the same session, the turn gets the divider a native
+   compaction draws (`trigger`, `preTokens` from the last reading,
+   `postTokens: null`). The summary, the text after the last tool call,
+   masked like any message, rides on that divider as its `summary` field,
+   which no client draws. In the same transaction the thread drops its
+   session: new generation, pending meter, queued turns follow the new
+   session. Once that write commits, the warm process is released; a write
+   that was rolled back, and the turn then stopped, releases nothing.
+4. The next turn starts a fresh session whose prompt holds the newest summary
+   in `<conversation-summary>`, at most 32,000 characters, then the messages
+   after its divider as bounded excerpts
+   ([context transfer](model-switching.md#context-transfer)). The summary
+   takes the opening's place: what it holds past 12,000 characters comes out
+   of the recent exchanges' room.
+
+An answer with no text ends the turn in error (`NO_SUMMARY`) and keeps the
+session. Since the summary lives on its divider, a fork copies it, and a
+rewind that removes the newest divider leaves the one before it in force. A
+later new conversation drops them all. `acp-summary-compact.test.ts` and
+`continuation.test.ts` cover it.
+
 The protocol operations follow the [Codex app-server
 documentation](https://learn.chatgpt.com/docs/app-server#trigger-thread-compaction)
 and [pi RPC
@@ -213,7 +248,7 @@ not substitute a per-model threshold.
 | Claude | Measures the native output and compaction reserves locally, opens with a calibrated window and verifies the exact threshold before sending the prompt. An unsupported or clamped window keeps native policy and the between-turn fallback. |
 | Codex | Sends the owner's count as `model_auto_compact_token_limit` on thread start and resume; Codex performs compaction in its own loop. |
 | OpenCode 2 | Sends `compaction.buffer`, the model's window less the limit, in `OPENCODE_CONFIG_CONTENT`, so OpenCode compacts in its own loop at the limit. The window comes from the model list a process reads (the smaller of `limit.input` and `limit.context`), so the first process on a model keeps OpenCode's ceiling, the window less the larger of 15% and 16 000 tokens; the driver remembers the window per account, folder and model the agent actually runs, since a project's configuration may set its own limits (a thread on OpenCode's default model looks up what it last resolved to in its current folder, else what that folder last resolved to) and replaces an idle process whose buffer no longer matches before the next turn. A released, archived or deleted thread drops its own resolution, and the account's last live conversation leaving a folder drops that folder's resolution and windows (one resuming there starts on OpenCode's ceiling and gets its buffer at the next idle turn); a reloaded agent or a changed account drops that account's windows and resolutions; a live process notes again what it runs. No limit, or one at or above the window, sends no buffer. |
-| Muse, other ACP | Keep their native in-turn policy; Boite checks its limit between turns because these protocols expose no exact token-limit setter. |
+| Muse, other ACP | Keep their native in-turn policy; Boite checks its limit between turns because these protocols expose no exact token-limit setter. An ACP agent without `compact` is compacted [by summary](#compaction-by-summary). |
 | pi | Keeps its native in-turn policy and Boite checks its limit between turns, since RPC exposes no exact token-limit setter. With background compaction on, Boite's extension also holds the limit at each `turn_end` inside the run (below). |
 | echo | Checks between turns only. |
 
@@ -359,6 +394,144 @@ than one event. 60 000 keeps most of the gain of 40 000 while leaving the
 smaller contexts, where a fixed summary weighs most, alone. A wake within the
 hour opens before the timer fires and disarms it; what a compacted mochi loses
 is the detail its summary drops.
+
+### Resuming after a long pause
+
+The `cache-expiry` moment does not cover every pause. Its timer lives in the
+core's memory, so a restart drops it; a thread has none without a
+`promptCache` (a Codex session served by a provider other than `openai`, an
+agent with no published lifetime); and a delegation, a coordination letter or
+a goal can hold it off. The owner's next message then makes the provider read
+the whole conversation uncached.
+
+The composer asks first (`packages/ui/src/lib/cold-resume.ts`, called from
+`Composer.svelte` before a direct send). `coldPrefix` answers the context's
+tokens when all of these hold:
+
+- the reading is not pending and holds at least `COLD_RESUME_TOKENS`, 60 000,
+  the size `COLD_WAKE` uses for the same reason;
+- the thread's `promptCache` reads `cold` and not `switched`
+  (`lib/prompt-cache.ts`): a cache kept on a best-effort basis (`maybe`) is not
+  cold, and one of another model or account belongs to the switch warnings
+  (`lib/switch-warning.ts`);
+- with no `promptCache`, the last reading reported cache use
+  (`context.breakdown.cache`) and is at least `CACHE_LIFETIME_MS`, one hour,
+  old, the bound the switch warnings use. An agent that reports no cache reads
+  every request whole, so a pause changes nothing for it.
+
+A command, an edit, a queued send and an offline send are not asked. Neither
+is a send that changes the agent, account or model (`keepsModel` in
+`lib/composer-choice.ts`): the compaction would run on the old selection. That
+includes a thread stored on an alias such as `default` that resolves to
+another model than the configured default its chips show, since a send first
+moves it there, as `deliverySelection` does. The
+switch warnings (`lib/switch-warning.ts`) cover such a change only within an
+hour of the last reading, so a switch on a cold thread is asked nothing. A
+thread that cannot compact is not asked either: no `sessionId`, or
+`threads.capabilities` answering `compaction.available: false` (an ACP agent
+without a `compact` command among others) or failing.
+
+The check that something is cold (`coldAsks`) runs before any await, so a
+warm send empties the box at once. Once the core answered, after the question
+and after the compaction started, a send stops, leaving the text where it is,
+when the owner left the thread or the machine (a trip away and back included,
+by `navigationGeneration`), changed the box, or the thread's agent, account or
+model changed (its `selectionVersion`, from another device too). When the
+open thread is no longer at rest and cold by then (another device compacted
+it or sent to it), the message goes as is: no question, no second compaction. In the
+dialog a held Enter answers nothing, and Enter on the checkbox toggles it as
+Space does; in the composer a held Enter sends once, so its repeats never
+reach Send now on the queue the answer just filled. The dialog's buttons wrap
+to a second row when three long labels do not fit (French on a 320 px phone).
+
+The question is the shared confirm dialog: Compact, then send; Send as is;
+Cancel, with a Remember my choice on this device checkbox (`ConfirmRequest.remember`,
+read through `confirm.decide`, never kept on Cancel). The kept answer is
+`chatPrefs.coldResume` (`ask`, `compact`, `send`) in `localStorage`, beside the
+other per-device conversation switches, so a paired phone keeps its own and
+needs no settings write. Settings, General, In the conversation (a phone's
+Conversations page) sets it back. Compact, then send calls `threads.compact`
+with the prompt still in the box, where a reload keeps it as a draft, and once
+the core started it, moves the prompt into the composer queue with the chips'
+choice and `afterCompaction`, the compaction turn's id, and empties the box.
+Until then `coldBusy` holds that thread's other
+sends on that machine, so nothing overtakes or repeats it; other threads and
+machines send freely. The core refuses to steer into a compaction
+(`threads/user-steering.ts`), so the queue sends the prompt as the next turn
+when the compaction ends, on the real core and the fake alike. A turn another
+device started after the compaction is not steered into either: the prompt
+waits for it to end and goes as its own turn. The queue
+waits while that turn is queued or running and holds the prompt with
+`COMPACTION_FAILED` when it ended in error: the message was meant for the
+summary, so the owner chooses, from the held queue, to send it as is: its
+retry button, never a new send, which leaves it held (the queue shows the
+reason as `coldFailed`). A batch never joins prompts whose `afterCompaction`
+differs, and the device's journal keeps the field, so a reload cannot send it
+past the check. Send now on it skips the wait and the hold, the owner's
+explicit choice for that message: the queue stops a compaction still running
+and sends it as is, even when the compaction failed between the click and the
+request. A compaction the owner stopped (Stop, or Send now on that message,
+both recorded on the turn with `Journal.requestStop`) does not hold it
+either; one the core stopped itself at a shutdown holds it as a failure,
+including a running compaction a restart handoff closes `stopped` before its
+continuation. A compaction still queued that the handoff carries to the next
+core keeps the message waiting. A refused compaction leaves the text in
+the box.
+
+The hold reads the compaction turn's status, so a failed compaction must end
+its turn in error. An ACP agent reports it as `compaction_update` with
+`status: failed` and may still end its prompt with `end_turn` or
+`cancelled`: during a compaction turn (`operation: 'compact'`) that update
+fails the turn (`drivers/acp/updates.ts`), and a `cancelled` stop reason
+keeps that compaction's error unless the owner stopped it; the OpenCode 2 bridge fails it from
+`session.compaction.failed`. In an ordinary turn the same update only clears
+the compacting state. Claude and Codex end a compaction as any other turn,
+in error when the agent reports a failed result or turn; neither was tried
+on a live failed compaction. A Send now whose click crossed the hold lifts
+`COMPACTION_FAILED` and sends the message as is: the put names the message
+the click was for (`sendNowFor`), and the core and the fake arm Send now
+and lift the hold only when that message is still the head. An edit another
+device opens on the box during the question stops the send, leaving the text
+in the box: it never becomes a rewind.
+
+The question re-reads the open thread after `threads.capabilities` and after
+the answer: a thread no longer at rest (`threadActive`) or cold, a queue no
+longer empty, or a machine no longer connected takes the ordinary path, with
+nothing compacted in front. A thread resting in error after a failed turn is
+at rest and is asked. That path runs the composer's send again from the
+start, so a message queued meanwhile goes first, and a question the agent
+asked meanwhile leaves the text in the box rather than taking it as its
+answer. Text changed while the compaction
+starts stays in the box unsent: the compaction runs, the new words wait for
+their own Enter.
+
+Measured on 2026-12-04 over one owner's journal, user messages from
+2026-11-17 (when `cache-expiry` became the default) to 2026-12-04. A message
+counts after a pause longer than its cache's lifetime (Claude 5 minutes or an
+hour as reported, Codex and OpenAI models 30 minutes, others 30 minutes), its
+uncached prefix being its input plus cache writes:
+
+| Agent | User messages | After such a pause | Prefix ≥ 30k | ≥ 60k | ≥ 100k | Median prefix ≥ 60k |
+|---|---|---|---|---|---|---|
+| Claude | 268 | 59 | 50 | 20 | 15 | 125 119 |
+| Codex | 76 | 20 | 19 | 16 | 15 | 187 440 |
+| OpenCode 2 | 36 | 6 | 6 | 5 | 3 | 177 484 |
+
+Antigravity and Muse had no such message. Priced with `pricing/rates.json` on
+the messages of 60 000 tokens or more, with the 2026-11-15 trial's 3 250 token
+summary and 21 545 tokens left: compacting first reads the same cold prefix
+again, so that turn costs more, and every later request until the next pause
+or compaction reads the removed tokens no longer.
+
+| Agent | Prefix as is | Compact first, that turn | Later reads saved | Net gain |
+|---|---|---|---|---|
+| Claude | $25.10 | $30.08 | $39.84 | $34.86 |
+| Codex | $13.69 | $15.36 | $46.35 | $44.68 |
+| OpenCode 2 | $1.91 | $2.29 | $9.22 | $8.84 |
+
+The later saving is an estimate (the turn's cache reads divided by its prefix
+give its request count; later turns count until the next pause), and a
+summary drops detail, so the dialog asks rather than compacting by itself.
 
 ### Background compaction
 

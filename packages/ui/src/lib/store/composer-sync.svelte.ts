@@ -78,8 +78,8 @@ export class ComposerSync {
   #stashed = new Map<string, ComposerRecord>();
   /** Asset ids by bytes, then by kind, type and name: the core's id covers all four. */
   #assetIds = new Map<string, Map<string, string>>();
-  /** Records whose next put asks the core to skip its wait for a tool boundary. */
-  #forced = new Set<string>();
+  /** Records whose next put asks the core to skip its wait for a tool boundary, with the queued message the click was for. */
+  #forced = new Map<string, string | undefined>();
   /** The first list after the journal was read: a cache killed mid-write may still hold the record before the last one synced. */
   #startup = false;
   #bytes = new Map<string, string>();
@@ -264,7 +264,7 @@ export class ComposerSync {
   async sendNow(threadId: string): Promise<void> {
     const key = entryKey('inputs', threadId);
     this.#dirty.add(key);
-    this.#forced.add(key);
+    this.#forced.set(key, this.#localOf(this.#source(key))?.input.queued[0]?.id);
     await this.#flush(key);
   }
 
@@ -439,7 +439,7 @@ export class ComposerSync {
   #queueShape(entry: QueuedPrompt, privateMode = false): ComposerQueuedPrompt {
     return { id: entry.id ?? '', text: entry.text, attachments: entry.attachments.map(file => this.#fileShape(file, privateMode)),
       ...(entry.previewReferences?.length ? { previewReferences: references(entry.previewReferences) } : {}),
-      ...(entry.afterBoundary ? { afterBoundary: entry.afterBoundary } : {}),
+      ...(entry.afterBoundary ? { afterBoundary: entry.afterBoundary } : {}), ...(entry.afterCompaction ? { afterCompaction: entry.afterCompaction } : {}),
       ...(entry.choice ? { choice: { ...$state.snapshot(entry.choice) } } : {}),
       ...(entry.experiments ? { experiments: [...entry.experiments] } : {}),
       ...(entry.sentFrom !== undefined ? { sentFrom: entry.sentFrom && { ...entry.sentFrom } } : {}),
@@ -487,7 +487,7 @@ export class ComposerSync {
     };
     const queued: QueuedPrompt[] = value.input.queued.map(entry => ({ id: entry.id, text: entry.text, attachments: entry.attachments.map(file),
       ...(entry.previewReferences?.length ? { previewReferences: entry.previewReferences } : {}),
-      ...(entry.afterBoundary ? { afterBoundary: entry.afterBoundary } : {}),
+      ...(entry.afterBoundary ? { afterBoundary: entry.afterBoundary } : {}), ...(entry.afterCompaction ? { afterCompaction: entry.afterCompaction } : {}),
       ...(entry.choice ? { choice: entry.choice as Choice } : {}),
       ...(entry.experiments ? { experiments: [...entry.experiments] } : {}),
       ...(entry.sentFrom !== undefined ? { sentFrom: entry.sentFrom && { ...entry.sentFrom } } : {}),
@@ -746,7 +746,7 @@ export class ComposerSync {
         const expectedRevision = this.#known.get(key)?.revision ?? 0;
         if (section === 'drafts' && value?.input.queued.length) this.#launching.add(key);
         if (privateMode) for (const entry of value?.input.queued ?? []) this.#privateEntries.add(entry.id);
-        const result = await client.call('composer.put', { section, id, expectedRevision, value, ...(sendNow ? { sendNow: true as const } : {}) });
+        const result = await client.call('composer.put', { section, id, expectedRevision, value, ...(sendNow ? { sendNow: true as const, sendNowFor: this.#forced.get(key) } : {}) });
         if (epoch !== this.#epoch) return;
         const now = this.#localOf(this.#source(key));
         if (result.accepted) {

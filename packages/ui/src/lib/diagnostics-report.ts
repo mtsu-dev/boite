@@ -259,23 +259,39 @@ function watchPage(timers: Timers): () => void {
   window.addEventListener('unhandledrejection', onRejection);
 
   // A one-second tick that arrives late means the main thread was busy for the difference.
+  // Stop the tick while hidden so a page in the tray or minimized never wakes every second.
   let last = timers.now();
   let visible = typeof document === 'undefined' || document.visibilityState === 'visible';
-  const onVisibility = () => { visible = document.visibilityState === 'visible'; last = timers.now(); };
+  let tick: unknown = null;
+  const startTick = () => {
+    if (tick !== null) return;
+    last = timers.now();
+    tick = timers.setInterval(() => {
+      const now = timers.now();
+      const gap = now - last - FREEZE_TICK_MS;
+      last = now;
+      if (!visible || gap < FREEZE_MS || gap > SLEEP_MS) return;
+      firstReporter()?.push('warn', 'window', 'ui.frozen', `The interface stopped responding for ${seconds(gap)}`, { durationMs: gap });
+    }, FREEZE_TICK_MS);
+  };
+  const stopTick = () => {
+    if (tick === null) return;
+    timers.clearInterval(tick);
+    tick = null;
+  };
+  const onVisibility = () => {
+    visible = document.visibilityState === 'visible';
+    if (visible) startTick();
+    else stopTick();
+  };
   document.addEventListener('visibilitychange', onVisibility);
-  const tick = timers.setInterval(() => {
-    const now = timers.now();
-    const gap = now - last - FREEZE_TICK_MS;
-    last = now;
-    if (!visible || gap < FREEZE_MS || gap > SLEEP_MS) return;
-    firstReporter()?.push('warn', 'window', 'ui.frozen', `The interface stopped responding for ${seconds(gap)}`, { durationMs: gap });
-  }, FREEZE_TICK_MS);
+  if (visible) startTick();
 
   return () => {
     window.removeEventListener('error', onError);
     window.removeEventListener('unhandledrejection', onRejection);
     document.removeEventListener('visibilitychange', onVisibility);
-    timers.clearInterval(tick);
+    stopTick();
   };
 }
 

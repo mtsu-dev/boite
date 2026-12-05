@@ -88,10 +88,29 @@
     if (!client || !connected) return;
     const off = client.on('quotas.updated', value => current.accept(value));
     untrack(() => refresh());
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible' && store.visible) untrack(() => refresh());
-    }, 60_000);
-    return () => { off(); clearInterval(timer); };
+    const POLL_MS = 60_000;
+    let nextAt = Date.now() + POLL_MS;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stop = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+    const arm = () => {
+      stop();
+      if (document.visibilityState !== 'visible') return;
+      if (nextAt <= Date.now()) {
+        nextAt = Date.now() + POLL_MS;
+        if (store.visible) untrack(() => refresh());
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        if (document.visibilityState !== 'visible') return;
+        nextAt = Date.now() + POLL_MS;
+        if (store.visible) untrack(() => refresh());
+        arm();
+      }, Math.max(0, nextAt - Date.now()));
+    };
+    const onVisibility = () => { if (document.visibilityState === 'visible') arm(); else stop(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    arm();
+    return () => { off(); stop(); document.removeEventListener('visibilitychange', onVisibility); };
   });
 </script>
 

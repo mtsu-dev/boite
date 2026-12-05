@@ -48,17 +48,18 @@ export function contains(root: string, path: string): boolean {
  * shows as one directory entry, files the outer index tracks still count), and
  * a plain walk lists all but the skipped folders.
  */
-export async function overlap(core: Core, threadId: string, a: string, b: string): Promise<boolean> {
-  if (contains(a, b)) return listsAny(core, threadId, resolve(a), resolve(b));
-  if (contains(b, a)) return listsAny(core, threadId, resolve(b), resolve(a));
+export async function overlap(core: Core, threadId: string, a: string, b: string, signal?: AbortSignal): Promise<boolean> {
+  if (contains(a, b)) return listsAny(core, threadId, resolve(a), resolve(b), signal);
+  if (contains(b, a)) return listsAny(core, threadId, resolve(b), resolve(a), signal);
   return false;
 }
 
-async function listsAny(core: Core, threadId: string, root: string, path: string): Promise<boolean> {
+async function listsAny(core: Core, threadId: string, root: string, path: string, signal?: AbortSignal): Promise<boolean> {
+  signal?.throwIfAborted();
   const inner = relative(root, path);
   if (!inner) return true;
   const scope = gitScope(core, threadId);
-  const listed = await git(core, scope, root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', inner.split(sep).join('/')], 5000);
+  const listed = await git(core, scope, root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', inner.split(sep).join('/')], 5000, 'reading the changes', signal);
   // Same fallback as `snapshot`: without git, every folder but the skipped ones is walked.
   if (listed.code !== 0) return !inner.split(sep).some(part => SKIP.has(part));
   return listed.stdout.split('\0').some(name => name && !name.endsWith('/'));
@@ -177,7 +178,7 @@ export async function snapshot(core: Core, threadId: string, root: string, objec
   signal?.throwIfAborted();
   if (contains(root, core.dataDir)) throw new Error('workspace contains the core data directory');
   const scope = gitScope(core, threadId);
-  const listed = await git(core, scope, root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], 5000);
+  const listed = await git(core, scope, root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], 5000, 'reading the changes', signal);
   signal?.throwIfAborted();
   const names = listed.code === 0 ? [...new Set(listed.stdout.split('\0').filter(Boolean))] : await plainFiles(root, signal);
   if (names.length > FILE_LIMIT) throw new Error('workspace exceeds the 20000 file checkpoint limit');

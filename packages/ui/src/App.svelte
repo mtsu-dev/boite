@@ -24,6 +24,7 @@
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
   import MoveProjectPicker from './components/MoveProjectPicker.svelte';
+  import MoveMachinePicker from './components/MoveMachinePicker.svelte';
   import DragGhost from './components/DragGhost.svelte';
   import DropOverlay from './components/DropOverlay.svelte';
 
@@ -331,7 +332,7 @@
   const quitHint = new Closing();
   let quitting = $state(false);
   const requestQuit = desktopQuit(() => closingStores(workspace.machines), () => { quitting = true; });
-  onMount(() => { if (inShell) return installQuitGuard(requestQuit, error => { store.error = String(error); }); });
+  onMount(() => { if (inShell) return installQuitGuard(() => requestQuit({ reveal: true }), error => { store.error = String(error); }); });
   // The `zoom-wheel` chord, unbound by default, zooms the interface as `Ctrl+=` does (`lib/zoom.ts`), and
   // follows the Keyboard page and the file as the keys do; a browser tab keeps its own wheel.
   $effect(() => {
@@ -339,7 +340,7 @@
     return untrack(() => watchZoomWheel(chord, error => { store.error = errorText(error); }));
   });
   const quitHold = inShell
-    ? confirmedQuitHold(requestQuit, {
+    ? confirmedQuitHold(() => requestQuit({ reveal: false }), {
         onHolding: (holding) => {
           if (holding) quitHint.show();
           else quitHint.hide();
@@ -718,6 +719,7 @@
 
 <ContextMenu />
 <MoveProjectPicker />
+<MoveMachinePicker />
 <DragGhost />
 {#if tour && appViews.Onboarding.current}{@const Onboarding = appViews.Onboarding.current}<Onboarding {store} />{:else if appViews.PluginUpdateNotice.current}{@const PluginUpdateNotice = appViews.PluginUpdateNotice.current}<PluginUpdateNotice />{/if}
 {#if appViews.PluginUiHost.current}{@const PluginUiHost = appViews.PluginUiHost.current}<PluginUiHost />{/if}

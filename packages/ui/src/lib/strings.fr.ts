@@ -44,6 +44,7 @@ import { fr as connect } from './strings/fr/connect';
 import { fr as drop } from './strings/fr/drop';
 import { fr as sidebar } from './strings/fr/sidebar';
 import { fr as threadMove } from './strings/fr/threadMove';
+import { fr as folderRecovery } from './strings/fr/folderRecovery';
 import { fr as palette } from './strings/fr/palette';
 import { fr as imports } from './strings/fr/imports';
 import { fr as agentShape } from './strings/fr/agentShape';
@@ -149,6 +150,7 @@ export const fr: Translation = {
   ...drop,
   ...sidebar,
   ...threadMove,
+  ...folderRecovery,
   ...palette,
   ...imports,
   ...agentShape,

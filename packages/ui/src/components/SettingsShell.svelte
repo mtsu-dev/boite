@@ -299,6 +299,7 @@
     ['general', 'conversations', strings.settings.groupChanges],
     ['general', 'conversations', strings.settings.expandDiffs],
     ['general', 'conversations', strings.settings.typingCorrection],
+    ['general', 'conversations', strings.settings.coldResume],
     ...(keepScreenOn.available ? [['general', 'conversations', strings.settings.keepScreenOn] as [SettingsTab, string, string]] : []),
     ['general', 'app', strings.settings.terminalGpu],
     // The buttons people most often look for by name, the ones the old developer switch hid.

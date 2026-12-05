@@ -24,6 +24,7 @@ commands.allow = [
   "launch_at_login",
   "app_update_status",
   "app_update_check",
+  "app_update_moved_seen",
   "app_update_download",
   "app_update_install",
   "app_update_install_quietly",

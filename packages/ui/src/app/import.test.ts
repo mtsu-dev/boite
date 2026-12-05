@@ -1,6 +1,5 @@
 import { expect, vi } from 'vitest';
 import { store } from '../lib/store.svelte';
-import { appViews } from '../lib/app-views';
 import { followsDesktop, isExperimentEnabled, setExperiment } from '../lib/experiments';
 import type { FakeClient } from '../lib/fake-client';
 import { mountOnFake, press, query, test, waitFor } from '../test/app';
@@ -33,15 +32,24 @@ test('Import a session in the project menu lists the transcripts and opens the i
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=import]') !== null);
-  // A press on the entry loads the dialog's chunk before its click does (`lib/press-preload.ts`); a bare click does
-  // not. Loaded here first: a chunk slower than the fake's list read would open the dialog on its rows, past the
-  // reading state checked below.
-  await appViews.ImportDialog.load();
-  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=import]').click();
 
   // The dialog opens at once and says it is reading; the rows follow.
-  await waitFor(() => document.querySelector('[data-testid=import-dialog]') !== null);
-  expect(document.querySelector('[data-testid=import-loading]')).not.toBeNull();
+  const client = store.client as FakeClient;
+  const call = client.call.bind(client);
+  let releaseList!: () => void;
+  const listHeld = new Promise<void>(resolve => { releaseList = resolve; });
+  const held = vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    if (method === 'imports.list') await listHeld;
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  try {
+    query<HTMLButtonElement>('[data-testid=context-menu] [data-value=import]').click();
+    await waitFor(() => document.querySelector('[data-testid=import-dialog]') !== null);
+    expect(document.querySelector('[data-testid=import-loading]')).not.toBeNull();
+  } finally {
+    releaseList();
+    held.mockRestore();
+  }
   await waitFor(() => document.querySelectorAll('[data-testid=import-row]').length === 3);
   const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid=import-row]'));
   expect(rows.map((row) => row.querySelector('.title')?.textContent)).toEqual(['Finish the trace tab', 'Where the shell looks for a core', 'Sort the release notes by date']);

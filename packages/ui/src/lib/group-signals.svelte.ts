@@ -27,7 +27,14 @@ export interface GroupSignalTarget {
  * pass sleeps while the page is hidden; showing it again, or the network changing, retries at once.
  */
 export function watchGroupSignals(target: GroupSignalTarget, every: number): () => void {
-  const timer = setInterval(() => { if (!document.hidden) target.reconcile(); }, every);
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const startTimer = (): void => {
+    if (timer === null && !document.hidden) {
+      timer = setInterval(() => { if (document.hidden) { stopTimer(); return; } target.reconcile(); }, every);
+    }
+  };
+  const stopTimer = (): void => { if (timer !== null) { clearInterval(timer); timer = null; } };
+  startTimer();
   // Restoring a window can report both focus and visibility: one return, whose members are woken once.
   let shownAt = -Infinity, woken = new Set<string>(), away = false;
   const returning = (): Set<string> => {
@@ -37,7 +44,8 @@ export function watchGroupSignals(target: GroupSignalTarget, every: number): () 
   };
   const left = (): void => { away = true; shownAt = -Infinity; };
   const shown = (): void => {
-    if (document.hidden) { left(); return; }
+    if (document.hidden) { stopTimer(); left(); return; }
+    startTimer();
     away = false;
     target.wakeAll(returning());
     target.reconcile();
@@ -123,7 +131,7 @@ export function watchGroupSignals(target: GroupSignalTarget, every: number): () 
   connection?.addEventListener('change', moved);
   document.addEventListener('visibilitychange', shown);
   return () => {
-    clearInterval(timer);
+    stopTimer();
     if (settling !== null) clearTimeout(settling);
     window.removeEventListener('storage', heard);
     window.removeEventListener('online', online);

@@ -70,6 +70,7 @@ export interface CoreInfo {
     botMove?: boolean;
     /** `agents.move.queue|cancel` and `AgentStatus.leaving`: a move asked while the bot works waits for its turn to end. */
     botMoveQueue?: boolean;
+    threadMachineMove?: boolean;
     /** `threads.listChanges`: a reconnect reads only the threads that changed while it was away. */
     listChanges?: boolean;
     /** `threads.listChanges` can return the full list in byte-bounded pages. */
@@ -104,10 +105,36 @@ export interface CoreInfo {
 /** The server on one machine, independently of the desktop application's updater. */
 export interface ServerUpdateStatus {
   mode: 'systemd' | 'android' | 'docker' | 'manual';
-  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'waiting' | 'installing' | 'error';
+  /**
+   * `blocked`: `version` is the newest build of the channel, and it reads an
+   * older journal schema than this server's data holds, so nothing installs
+   * until a build of that channel reads it (docs/internals/server.md#update-channel).
+   */
+  phase: 'idle' | 'checking' | 'current' | 'available' | 'blocked' | 'downloading' | 'waiting' | 'installing' | 'error';
   currentVersion: string;
   version: string | null;
+  /** The channel the server follows: on a managed systemd server, the one stored in its data directory. */
   channel: 'stable' | 'nightly';
+  /** True where `core.updateChannel` sets the channel: a managed systemd server. Absent from a core before it. */
+  choosesChannel?: boolean;
+  /**
+   * History: the server followed Nightly without the owner's consent and
+   * moved to Release at a start (`from`, the nightly build it ran then). The
+   * marker is written once and kept, a later choice of channel included. Null
+   * when it never moved; absent from a core before the move.
+   */
+  movedToRelease?: { at: string; from: string } | null;
+  /**
+   * The move under way, stored with the channel: the server still runs the
+   * nightly build it moved from. `install` is `auto` when the Release offered
+   * keeps the channel (its latest.json says `server_channel`) and installs by
+   * itself, `held` when policy `updates.server: "check"` leaves it to the
+   * owner, `waits` until such a Release is offered. Any choice of channel
+   * clears it. Null otherwise; absent from a core before it.
+   */
+  pendingMove?: { at: string; from: string; install: 'auto' | 'held' | 'waits' } | null;
+  /** In the `blocked` phase: the journal schema `version` reads and the one this server's data holds. */
+  blocked?: { schema: number; data: number } | null;
   publishedAt: string | null;
   checkedAt: Timestamp | null;
   received: number;
@@ -155,6 +182,15 @@ export interface CoreRpcMethods {
   /** Confirm the version shown to the owner so a stale dialog cannot install another release. */
   'core.updateInstall': { params: { version: string }; result: ServerUpdateStatus };
   'core.updateCancel': { params: Record<string, never>; result: ServerUpdateStatus };
+  /**
+   * Owner only. The channel this machine's managed server follows, stored in
+   * its data directory; it checks that channel at once and answers after the
+   * check. Nightly needs `consent: true`, given once the owner confirmed the
+   * Switch to Nightly dialog; Release asks nothing and drops the consent.
+   * Refused on a Docker, Android or hand-made server, which keep their own
+   * channel, and while an update downloads, waits or installs.
+   */
+  'core.updateChannel': { params: { channel: 'stable' | 'nightly'; consent?: boolean }; result: ServerUpdateStatus };
   /**
    * Owner only. One click's worth of updates on this machine: every agent in
    * `agents` starts its update the way `providers.update` does, and Boite's

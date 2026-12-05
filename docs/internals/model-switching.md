@@ -248,7 +248,9 @@ instead of 11 (`bench/continuation.ts`, 2026-11-07).
 
 A thread whose last context reading is over 200,000 tokens asks before it moves
 to another account: the receiving agent gets these excerpts, not what the old
-session held, and a compaction summary is not part of them. A model change
+session held. A native compaction's summary is not part of them; after a
+[compaction by summary](context.md#compaction-by-summary) the stored summary
+goes first and the excerpts start after its divider. A model change
 inside one account keeps its session.
 
 Moving a thread to another project uses the same transfer on every driver but

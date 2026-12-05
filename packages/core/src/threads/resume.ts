@@ -330,6 +330,17 @@ export class ResumePlanner {
     if (entry.recovery !== previousRecovery) this.#announce(threadId);
   }
 
+  /** The reason the interrupted turn names no longer holds (its folder was replaced): its Resume stays, without it. */
+  forgetDetail(threadId: ThreadId, turnId: TurnId): void {
+    const record = this.#load();
+    const recovery = record[threadId]?.recovery;
+    if (recovery?.turnId !== turnId || recovery.detail === undefined) return;
+    const { detail: _, ...rest } = recovery;
+    record[threadId] = { ...record[threadId], recovery: rest };
+    this.#save(record);
+    this.#announce(threadId);
+  }
+
   /** Cancels automatic recovery while keeping the interrupted turn available for manual resume. */
   cancel(threadId: ThreadId, reason: string, allowAnotherSwitch = false): boolean {
     const record = this.#load();
