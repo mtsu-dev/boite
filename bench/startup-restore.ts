@@ -101,8 +101,8 @@ interface Marks {
   missed: string | null;
   /** Whether the effort chip was on screen in the frame the field first was reachable; null when it never was. */
   chip: boolean | null;
-  /** Whether the first input event left the field holding the key alone, with the restored conversation on screen. */
-  typedOn: boolean | null;
+  /** The conversation whose field the first input event left holding the key alone; null when it held more or none. */
+  typedOn: string | null;
 }
 /** `taps`: the taps on the phone's field before it took the focus, 0 on desktop. */
 interface Run extends Marks { kept: boolean; taps: number; /** The first input event in any field, kept or not. */ typedAny: number | null }
@@ -119,11 +119,13 @@ const PROBE = `(() => {
     }
   };
   const field = () => document.querySelector('[data-testid="composer-input"]');
+  const threadOf = (node) => node?.closest('[data-testid="composer"]')?.dataset.threadId ?? null;
   document.addEventListener('input', (event) => {
     if (event.target !== field() || marks.typed !== null) return;
     marks.typed = performance.now();
-    // A prefilled draft or another conversation's field would not count the key as taken where it had to be.
-    marks.typedOn = event.target.value === ${JSON.stringify(KEY)} && shown();
+    // A prefilled draft or another conversation's field would not count the key as taken where it had to be. The field
+    // may take it before the transcript is drawn: what counts is the conversation it belongs to.
+    marks.typedOn = event.target.value === ${JSON.stringify(KEY)} ? threadOf(event.target) : null;
   }, true);
   document.addEventListener('focusin', (event) => { if (event.target === field()) marks.focus ??= performance.now(); }, true);
   document.addEventListener('pointerdown', (event) => {
@@ -309,11 +311,12 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       await sleep(1_000);
       const marks = await page.evaluate<Marks>('window.__restore');
       if (PROFILE_OUT !== '') writeFileSync(PROFILE_OUT, JSON.stringify(((await page.send('Profiler.stop', {})) as { profile: unknown }).profile));
-      // A key typed into some field counts only in the conversation the launch had to restore: its input event came
-      // with that conversation on screen and an empty field, and at the end the field still holds the key alone with the
-      // conversation still shown. A run whose transcript never came failed to restore, whatever its field holds.
-      const kept = marks.transcript !== null && marks.typedOn === true && await page.evaluate<boolean>(`document.querySelector('[data-testid="composer-input"]')?.value === ${JSON.stringify(KEY)} &&
-        [...document.querySelectorAll('[data-testid="timeline"] [data-mid^="msg_fixture"]')].some(node => node.checkVisibility({ visibilityProperty: true }))`);
+      // A key typed into some field counts only in the conversation the launch had to restore: its first input event left
+      // that conversation's empty field holding the key, and at the end the same conversation's field still holds it
+      // alone. A run whose transcript never came failed to restore, whatever its field holds.
+      const end = await page.evaluate<{ value: string | null; thread: string | null }>(`(field => ({ value: field?.value ?? null,
+        thread: field?.closest('[data-testid="composer"]')?.dataset.threadId ?? null }))(document.querySelector('[data-testid="composer-input"]'))`);
+      const kept = marks.transcript !== null && marks.typedOn === longId && end.value === KEY && end.thread === longId;
       // The machine keeps the conversation's draft: the next run starts from an empty field again.
       await page.evaluate(`(field => { if (!field) return; field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('[data-testid="composer-input"]'))`);
       await sleep(1_500);

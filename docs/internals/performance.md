@@ -424,8 +424,9 @@ entry page and the socket; the service worker serves the cached assets. The
 relay does not delay the TCP handshake, so the slow link's times are a floor.
 A phase counts from the start of the first animation frame that shows it.
 A run keeps the key only if the long conversation's transcript was drawn, the
-field's first input event left it holding the key alone with that conversation
-on screen, and it still does so at the end. The first tap takes the field only when the field's focus was seen after it.
+field's first input event left that conversation's field holding the key
+alone, and that conversation's field still does so at the end. The field may
+take the key before the transcript is drawn (desktop, slow link). The first tap takes the field only when the field's focus was seen after it.
 The typed phase counts only a kept key: a lost one reads "never" in that row,
 and its raw input time stays in the run's line and the JSON (`typedAny`).
 
@@ -452,7 +453,11 @@ brackets):
 Two reruns of the change's last revisions the same day kept every cell at
 0 px moved, 5/5 keys kept and 5/5 first taps. At load about 6 the phases
 stayed within 15% of these, the typed key 5 to 7% later (283, 1202, 356 and
-1602 ms); at load about 12 they ran 10 to 50% later, as the load does.
+1602 ms); at load about 12 they ran 10 to 50% later, as the load does. A
+rerun of the final revision at load about 7, with a key counted by the
+conversation its field belongs to, kept every cell at 0 px, 5/5 keys and 5/5
+first taps; on desktop over the slow link the key went in at 394 ms, before
+the transcript at 476 ms.
 
 What the numbers show:
 
@@ -539,9 +544,9 @@ after the other with
 The machine's load was 15 during the before runs and 28 during the after runs,
 from other work: the times are not comparable between the two and are given
 for the after build only. The counts are what changed. A rerun of the phone
-cells on the final revision, at load 9, kept 0 px, 5/5 chips, 5/5 first
-taps and 5/5 keys, with the key typed at 1262 (2120) ms on loopback and
-2144 (2969) ms on the slow link.
+cells on the final revision, at load 13 to 24, kept 0 px, 5/5 chips, 5/5
+first taps and 5/5 keys, with the key typed at 1254 (1973) ms on loopback and
+3154 (3603) ms on the slow link.
 
 Two causes put the phone's field 48 px off, both on the way the models
 reach the composer:
