@@ -319,13 +319,11 @@ minutes per pass. A worktree qualifies when all of these hold:
 - `git status` lists nothing, untracked and ignored files included. Build
   folders such as `node_modules` keep the worktree too: deleting a tree by
   path cannot refuse a parent swapped for a link or a bind mount met on the
-  way, so nothing is deleted recursively. During removal Boite records the
-  move, checks the checkout in a private sibling directory and sets aside
-  each top-level file or folder that holds tracked files, then `.git`. Each
-  move names an entry of that directory itself, never a path through a
-  tracked folder that could be swapped for a link after it was checked; a
-  link moves as itself, and restoring walks folder by folder without following
-  links. The directory must be empty
+  way, so nothing is deleted recursively. A tracked file git status was told
+  to skip (assume-unchanged, or a skip-worktree entry present on disk) keeps
+  it as well. During removal Boite records the move, checks the checkout in a
+  private sibling directory and sets aside its tracked files. The directory
+  must be empty
   when removed, so a process with an open directory handle can still leave a
   file that stops cleanup. Boite restores that checkout, or recovers the
   recorded move on the next open after a crash. Once Git has removed its
@@ -354,10 +352,11 @@ minutes per pass. A worktree qualifies when all of these hold:
   already in the default branch, as when the work was pushed rebased,
   cherry-picked or squashed with no pull request. The default branch is the
   one new worktrees start from: what the followed remote's HEAD names
-  (`checkout.defaultRemote`, else `origin`, else the first remote), as that
-  remote and the local branch of that name have it; only when no remote HEAD
-  is known, `init.defaultBranch`, `main` or `master`; never the worktree's own
-  branch. Every path `git diff-tree` finds changed between the merge base and
+  (`checkout.defaultRemote`, else `origin`, else the first remote), read as a
+  symref so that it counts even when that branch is not fetched, as that
+  remote and the local branch of that name have it. Only when no remote HEAD
+  names a branch, the first local branch of `init.defaultBranch`, `main` and
+  `master`, alone. Never the worktree's own branch. Every path `git diff-tree` finds changed between the merge base and
   HEAD must have the same mode and object id in that branch. Replacements are
   off and no merge runs, so no merge driver can drop a change, and nothing is
   written. While git reads a graft file (`info/grafts` or `GIT_GRAFT_FILE`),
@@ -374,13 +373,16 @@ person or `git worktree prune` to drop, and never stops the rest of the
 project's pass. Every reason a worktree stays (a live thread, the grace hour,
 a detached HEAD, uncommitted, untracked or ignored files, commits in no other
 branch nor default branch, a folder gone) is logged as `worktrees.kept` when
-it changes for that worktree, not on every pass.
+a pass sees it change for that worktree, not on every pass. A worktree kept
+after its checks is looked at again only an hour later or once its HEAD moves
+(below), so a new reason can wait that long to be logged.
 
 `WorktreeSweep.removeSettled` takes the worktree the cleanup checked by the
-path git lists, its real path, branch and head, and goes on only while git
-lists that same worktree, read again before and under the registration lock: a
-checkout that replaced it at that path, or a path that now resolves elsewhere,
-stays. It applies the refusals of `worktrees.remove` without force, except
+path git lists, its real path, branch, head and folder (device, inode and
+change time, read before any check), and goes on only while git lists that
+same worktree in that same folder, read again before and under the
+registration lock: a checkout made again at that path, even on the same
+branch and commit, or a path that now resolves elsewhere, stays. It applies the refusals of `worktrees.remove` without force, except
 that a proved merged head passes, and so does a head whose changes it finds
 again in the default branch. As it takes its reservation, with no await
 between, it reads the linked pull requests again: one a live thread linked on
@@ -388,8 +390,10 @@ the branch meanwhile keeps the worktree. A folder that is gone by then keeps
 its registration, since `git worktree remove` would drop the HEAD and index
 nothing checked. Once the checkout is staged it takes Git's own `HEAD.lock`
 and `index.lock` in the worktree's admin folder, each a hard link to a marker
-written beforehand, and checks that HEAD is still the proved branch at the
-proved commit; the locks hold until Git has removed the registration, so no
+this removal created under a fresh name (exclusive create, so no file or link
+already there is written or removed), and checks that HEAD is still the
+proved branch at the proved commit and that the staged folder is the one
+checked; the locks hold until Git has removed the registration, so no
 other git can move HEAD to a commit, or stage work, that only that
 registration would keep. A reftable worktree, or a lock another git holds,
 keeps the worktree. After emptying the
@@ -401,7 +405,11 @@ checked out. When cleanup relies on another local or remote-tracking ref,
 one Git transaction verifies that ref and deletes the branch. If a fetch
 or prune changes the containing ref first, the branch stays. A head found in a
 default branch is checked again under the registration lock, and one
-transaction verifies that default branch and deletes the branch. Remote branches
+transaction verifies that default branch and deletes the branch. Just before
+any of these deletions, under that lock, the linked pull requests are read
+again: one a live thread linked while git removed the worktree keeps the
+branch. A native `git worktree add` of the branch in that moment does not
+take this lock and can be left on a deleted branch. Remote branches
 are left to the forge's own "delete head branch" setting. A worktree kept for
 a reason is looked at again an hour later, or as soon as its HEAD moves.
 

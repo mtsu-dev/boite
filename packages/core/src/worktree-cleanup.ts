@@ -11,7 +11,7 @@
  *
  * A registration whose folder is gone stays, for a person or
  * `git worktree prune` to drop, and never stops the rest of its project. Why
- * a worktree stays is logged when that reason changes, not on every pass.
+ * a worktree stays is logged when a pass sees that reason change, not on every pass.
  *
  * Only worktrees under a folder the core places them in are considered: the
  * project's `.boite/worktrees`, or the shared storage folder of that project.
@@ -33,7 +33,7 @@ import { occupiesCheckout } from './threads/occupancy.ts';
 import { withLoad } from './threads/records.ts';
 import { BRANCH_PREFIX, worktreeRoot } from './worktree.ts';
 import { autoRemoveWorktreesKey, worktreeRemovalKey } from './worktree-cleanup-state.ts';
-import { inside, realKey, WorktreeSweep, type Listed } from './worktree-sweep.ts';
+import { folderIdentity, inside, realKey, WorktreeSweep, type Listed } from './worktree-sweep.ts';
 
 /** How long every thread in a worktree must have been put away: Undo and second thoughts come first. */
 const SETTLED_GRACE_MS = 60 * 60_000;
@@ -290,6 +290,9 @@ export class WorktreeCleanup {
     if (worktree.branch === null) return 'a detached head: only a worktree on a branch is removed on its own';
     if (worktree.head === null) return 'git names no commit for it';
     const { branch, head } = worktree;
+    // Read before any check: the removal goes only from this same folder.
+    const folder = await folderIdentity(worktree.path);
+    if (folder === null) return 'its folder cannot be read';
     // The cheap reads first; `removeSettled` reads everything again before it removes.
     const left = await this.sweep.leftovers(project, worktree.path);
     const unsaved = [
@@ -332,7 +335,7 @@ export class WorktreeCleanup {
     const late = () => claimsBranch(openLinkedHeads(this.#core.journal), branch, remotes) ? `a live thread links an open pull request on ${branch}` : null;
     let removal: { branch: string | null; branchDeleted: boolean };
     try {
-      removal = await this.sweep.removeSettled(project, { path: worktree.path, key, branch, head }, merged, reason === 'applied', late);
+      removal = await this.sweep.removeSettled(project, { path: worktree.path, key, branch, head, folder }, merged, reason === 'applied', late);
     } catch (error) {
       return `the removal refused: ${messageOf(error)}`;
     }

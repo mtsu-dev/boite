@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync } from 'node:fs';
 import { link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
@@ -137,14 +138,22 @@ const LOCKED = ['HEAD', 'index'] as const;
 /**
  * Takes git's own locks on a worktree's HEAD and index: until they are
  * released or the registration goes, no git can move that HEAD or stage
- * anything. Each lock is a hard link to a marker written whole beforehand,
- * so a lock never exists without its mark. Why it cannot, or null.
+ * anything. Each lock is a hard link to a marker this attempt created under
+ * a fresh name and wrote whole beforehand, so a lock never exists without
+ * its mark and no file or link already there is written or removed. Why it
+ * cannot, or null.
  */
 async function lockCheckout(admin: string): Promise<string | null> {
   // A reftable keeps HEAD where a lock file does not reach.
   if (lstatSync(join(admin, 'reftable'), { throwIfNoEntry: false })) return 'its HEAD is in a reftable this removal cannot lock';
-  const mark = join(admin, 'boite-removal.mark');
-  await writeFile(mark, LOCK_MARK);
+  const mark = join(admin, `boite-removal-${randomUUID()}.mark`);
+  // `wx` creates or fails: it never opens what is already at that name, nor follows a link.
+  try { await writeFile(mark, LOCK_MARK, { flag: 'wx' }); }
+  catch (error) {
+    // Only a file this attempt created is removed.
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await unlink(mark).catch(() => undefined);
+    throw error;
+  }
   try {
     for (const name of LOCKED) {
       try { await link(mark, join(admin, `${name}.lock`)); }
@@ -189,44 +198,6 @@ async function setAside(staged: string, saved: string, files: string[]): Promise
   return null;
 }
 
-/**
- * Moves what holds the tracked files out of the staged checkout: each
- * top-level file or folder a tracked path starts with, then `.git`. Every
- * move names an entry of the staged folder itself, never a path through a
- * tracked folder that could become a link after it was checked; a link moves
- * as itself. Anything else in a moved folder is caught by the status of the
- * saved copy, or kept with the recovery.
- */
-async function setAsideCheckout(staged: string, saved: string, tracked: { mode: string; path: string }[]): Promise<string | null> {
-  const files = new Set<string>();
-  const folders = new Set<string>();
-  for (const { mode, path } of tracked) {
-    // A gitlink keeps its checkout, as a replaced directory does.
-    if (mode === '160000' && lstatSync(resolve(staged, path), { throwIfNoEntry: false })) return `checkout entry ${resolve(staged, path)} is not a file or symlink`;
-    const slash = path.indexOf('/');
-    if (slash === -1) files.add(path);
-    else folders.add(path.slice(0, slash));
-  }
-  files.add('.git');
-  const root = await realKey(staged);
-  await mkdir(saved, { recursive: true });
-  for (const name of [...files, ...folders]) {
-    const from = join(staged, name);
-    if (name === '' || name === '.' || name === '..' || dirname(from) !== staged || files.has(name) && folders.has(name)) throw refused(`invalid tracked path ${name}`, { path: staged });
-    await containedParent(root, from);
-    const info = await lstat(from).catch(error => {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
-    });
-    // An absent sparse entry needs no move.
-    if (!info) continue;
-    if (files.has(name) && !info.isFile() && !info.isSymbolicLink()) return `checkout entry ${from} is not a file or symlink`;
-    if (folders.has(name) && !info.isDirectory()) return `checkout entry ${from} is not a folder`;
-    await rename(from, join(saved, name));
-  }
-  return null;
-}
-
 /** A hard link publishes each saved file only if its old name is still free. */
 async function restoreFile(from: string, to: string): Promise<void> {
   try { await link(from, to); }
@@ -253,22 +224,15 @@ async function restoreSymlink(from: string, to: string): Promise<void> {
 
 async function putBack(saved: string, staged: string): Promise<void> {
   const root = await realKey(staged);
-  // Folder by folder, never through a saved link: a recursive listing follows links to folders.
-  const walk = async (dir: string): Promise<void> => {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const from = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        await walk(from);
-        continue;
-      }
-      const to = join(staged, relative(saved, from));
-      await containedParent(root, to);
-      await mkdir(dirname(to), { recursive: true });
-      if (entry.isSymbolicLink()) await restoreSymlink(from, to);
-      else await restoreFile(from, to);
-    }
-  };
-  await walk(saved);
+  for (const entry of await readdir(saved, { withFileTypes: true, recursive: true })) {
+    if (entry.isDirectory()) continue;
+    const from = join(entry.parentPath, entry.name);
+    const to = join(staged, relative(saved, from));
+    await containedParent(root, to);
+    await mkdir(dirname(to), { recursive: true });
+    if (entry.isSymbolicLink()) await restoreSymlink(from, to);
+    else await restoreFile(from, to);
+  }
   await emptyDirectories(saved);
 }
 
@@ -373,6 +337,9 @@ export interface CheckoutPreparation {
   undo(cwd: string, git: CheckoutGit, capture: (names: string[]) => Promise<string>): Promise<void>;
 }
 
+/** What a settled removal proved: the branch, its head and the folder (`lstat` device and inode) it checked. */
+export interface SettledCheckout { branch: string; head: string; folder: { dev: bigint; ino: bigint } }
+
 /**
  * Reclaims a clean directory only by rmdir, then asks Git to remove its
  * obsolete registration. With `settled`, the checkout must still be there
@@ -381,8 +348,11 @@ export interface CheckoutPreparation {
  * git can leave the proved commit, or stage work, that only this
  * registration would hold. Without its folder nothing is checked, so a
  * settled removal refuses: git would drop the registration's HEAD and index.
+ * A settled removal also refuses another folder than the one checked, and a
+ * tracked file git status was told to skip (assume-unchanged, or a present
+ * skip-worktree entry).
  */
-export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation, settled?: { branch: string; head: string }): Promise<CheckoutGitResult> {
+export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation, settled?: SettledCheckout): Promise<CheckoutGitResult> {
   if (!existsSync(path)) return settled ? failure(`${path} is gone: its registration stays with its HEAD and index`) : git(['worktree', 'remove', path]);
   const admin = await checkoutAdmin(path);
   if (!admin) return failure(`cannot verify the Git directory of ${path}`);
@@ -413,6 +383,9 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
       if (branch.code !== 0 || current.code !== 0 || branch.stdout.trim() !== `refs/heads/${settled.branch}` || current.stdout.trim() !== settled.head) {
         return failure(`${path} left ${settled.branch} at the commit its removal proved`);
       }
+      // A move keeps the folder itself: another checkout made at that path since the check is another folder.
+      const folder = lstatSync(staged, { bigint: true, throwIfNoEntry: false });
+      if (!folder || folder.dev !== settled.folder.dev || folder.ino !== settled.folder.ino) return failure(`${path} is no longer the checkout its removal checked`);
     }
     if (preparation) {
       // Check ownership again after moving out of the public path and before
@@ -432,16 +405,18 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
     const status = await git(statusArgs(staged));
     if (status.code !== 0) return status;
     if (status.stdout || status.stderr) return failure('the checkout has uncommitted files, including ignored files');
-    const tracked = await git(['-C', staged, 'ls-files', '-s', '-z']);
+    if (settled) {
+      // Status skips a file git was told not to look at: an edit there would show nowhere.
+      const flags = await git(['-C', staged, 'ls-files', '-v', '-z']);
+      if (flags.code !== 0) return flags;
+      const hidden = flags.stdout.split('\0').filter(Boolean).find(row => /^[a-z]/.test(row)
+        || row.startsWith('S ') && lstatSync(join(staged, row.slice(2)), { throwIfNoEntry: false }) !== undefined);
+      if (hidden !== undefined) return failure(`git status does not look at the tracked file ${hidden.slice(2)} (assume-unchanged or skip-worktree)`);
+    }
+    const tracked = await git(['-C', staged, 'ls-files', '-z']);
     if (tracked.code !== 0) return tracked;
-    const entries = tracked.stdout.split('\0').filter(Boolean).flatMap(row => {
-      const match = /^(\d{6}) [0-9a-f]+ \d\t([\s\S]+)$/.exec(row);
-      return match ? [{ mode: match[1]!, path: match[2]! }] : [];
-    });
-    // After an import undo, `saved` already holds some of these folders: move the files one by one.
-    const obstruction = preparation
-      ? await setAside(staged, saved, [...new Set(entries.map(entry => entry.path)), '.git'])
-      : await setAsideCheckout(staged, saved, entries);
+    const files = [...new Set(tracked.stdout.split('\0').filter(Boolean)), '.git'];
+    const obstruction = await setAside(staged, saved, files);
     if (obstruction !== null) return failure(obstruction);
     if (await checkoutAdmin(saved) !== admin) return failure('the Git directory changed during cleanup');
     const savedStatus = await git(statusArgs(saved));

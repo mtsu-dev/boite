@@ -5,7 +5,7 @@ import type { WorktreeEntry } from '@boite/contracts';
 import { realKey as removalKey } from '../src/checkout-removal.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoDriver } from '../src/drivers/echo.ts';
-import { parseWorktreeList, WorktreeSweep } from '../src/worktree-sweep.ts';
+import { folderIdentity, parseWorktreeList, WorktreeSweep } from '../src/worktree-sweep.ts';
 import { worktreeRoot } from '../src/worktree.ts';
 import { startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
@@ -457,7 +457,7 @@ describe('worktrees.remove', () => {
     const fresh = join(dirname(removable), 'reused-again');
     const sweep = new WorktreeSweep(harness.core);
     const entry = (await sweep.listed(row)).find((worktree) => worktree.branch === 'boite/reused')!;
-    const checked = { path: entry.path, key: await removalKey(entry.path), branch: 'boite/reused', head: sha };
+    const checked = { path: entry.path, key: await removalKey(entry.path), branch: 'boite/reused', head: sha, folder: (await folderIdentity(entry.path))! };
     let removed = false, listing = 0;
     let reusing: Promise<unknown> | null = null;
     const reuse = (): Promise<unknown> => (reusing = harness.core.worktrees.ensure('thr_reused', row, 'boite/reused', fresh).catch((error: unknown) => error));

@@ -566,7 +566,7 @@ describe('settled worktree cleanup', () => {
     const thread = await worktreeThread(project, 'Replaced entry');
     const spawn = harness.core.procs.spawn.bind(harness.core.procs);
     const listing = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
-      if (command === 'git' && args[0] === '-C' && args[2] === 'ls-files' && basename(args[1]!) === 'checkout') {
+      if (command === 'git' && args[0] === '-C' && args[2] === 'ls-files' && args[3] === '-z' && basename(args[1]!) === 'checkout') {
         const path = join(args[1]!, 'z-last');
         rmSync(path);
         mkdirSync(path);
@@ -1033,35 +1033,102 @@ describe('why a settled worktree stays', () => {
     ]);
   });
 
-  test.skipIf(process.platform === 'win32')('a tracked folder swapped for a link during the removal moves nothing from outside', async () => {
+  test.skipIf(process.platform === 'win32')('a file or link at the name of the removal\'s marker is never written through', async () => {
     const project = await repoProject();
-    mkdirSync(join(project.path, 'dir'));
-    writeFileSync(join(project.path, 'dir', 'file.txt'), 'same\n');
-    git(project.path, 'add', 'dir');
-    git(project.path, 'commit', '-qm', 'a folder');
-    const thread = await worktreeThread(project, 'Parent swapped');
-    const outside = join(harness.dataDir, 'outside');
-    mkdirSync(outside);
-    writeFileSync(join(outside, 'file.txt'), 'same\n');
+    const thread = await worktreeThread(project, 'Marker name taken');
+    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
+    const victim = join(harness.dataDir, 'victim.txt');
+    writeFileSync(victim, 'mine\n');
+    symlinkSync(victim, join(admin, 'boite-removal.mark'));
     await client.call('threads.archive', { threadId: thread.id });
-    let swapped = false;
-    const lstat = promisedFs.lstat;
-    const swapping = spyOn(promisedFs, 'lstat').mockImplementation((async (path: fs.PathLike, options?: fs.StatOptions) => {
-      const info = await lstat(path, options);
-      // Once the removal has looked at the tracked folder or a file in it, the folder becomes a link out.
-      const at = /^(.*\/\.boite-removing-[^/]+\/checkout\/dir)(\/|$)/.exec(String(path));
-      if (!swapped && at) {
-        swapped = true;
-        renameSync(at[1]!, join(harness.dataDir, 'swapped-dir'));
-        symlinkSync(outside, at[1]!);
-      }
-      return info;
-    }) as typeof promisedFs.lstat);
-    restoreSpawn = () => swapping.mockRestore();
 
-    await cleanup.run();
-    expect(swapped).toBe(true);
-    expect(readFileSync(join(outside, 'file.txt'), 'utf8')).toBe('same\n');
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, reason: 'clean' })]);
+    expect(readFileSync(victim, 'utf8')).toBe('mine\n');
+  });
+
+  test('a remote default whose branch is not fetched, or the one fallback chosen, never lets another local branch witness', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Only in an experimental main');
+    const sha = commitWork(thread.cwd);
+    // origin/HEAD names trunk, which this clone has not fetched: git skips the dangling symref when it lists refs.
+    git(project.path, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
+    writeFileSync(join(project.path, 'work.txt'), 'done\n');
+    git(project.path, 'add', 'work.txt');
+    git(project.path, 'commit', '-qm', 'experiment');
+    await client.call('threads.archive', { threadId: thread.id });
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
+
+    // No remote default at all: init.defaultBranch names trunk, as new worktrees start from it; main is not looked at.
+    git(project.path, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
+    git(project.path, 'branch', 'trunk', 'main~1');
+    git(project.path, 'config', 'init.defaultBranch', 'trunk');
+    const again = new WorktreeCleanup(harness.core, { graceMs: 0, startDelayMs: 3_600_000 });
+    try { expect(await again.run()).toEqual([]); }
+    finally { await again.close(); }
+    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
+  });
+
+  test('a fresh checkout of the same branch and commit at the checked path is not removed', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Checked out again');
+    await client.call('threads.archive', { threadId: thread.id });
+    const removeSettled = cleanup.sweep.removeSettled.bind(cleanup.sweep);
+    const replacing = spyOn(cleanup.sweep, 'removeSettled').mockImplementation(async (...args) => {
+      // After every check of the cleanup, another checkout takes the path on the same branch at the same commit.
+      git(project.path, 'worktree', 'remove', thread.cwd);
+      git(project.path, 'worktree', 'add', '-q', thread.cwd, thread.branch!);
+      return removeSettled(...args);
+    });
+    restoreSpawn = () => replacing.mockRestore();
+    const logs = cleanupLogs();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(git(thread.cwd, 'symbolic-ref', '--short', 'HEAD')).toBe(thread.branch!);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept')).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('another folder') }),
+    ]);
+  });
+
+  test('a pull request linked on the branch while git removes the worktree keeps the branch', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Claimed at branch deletion');
+    await client.call('threads.archive', { threadId: thread.id });
+    const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'echo');
+    if (account === undefined) throw new Error('no echo account');
+    const worker = await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Worker' });
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    const claiming = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
+      // After the reservation: a worker in another folder links its pull request on this branch.
+      if (command === 'git' && args[0] === 'worktree' && args[1] === 'remove') {
+        harness.core.journal.setSetting(`linked-pull-requests:${worker.id}`, [{
+          url: 'https://github.com/example/repo/pull/9', repository: 'example/repo', number: 9, title: 'work', state: 'OPEN', draft: false,
+          head: thread.branch, base: 'main', headRepository: 'example/repo', checkedAt: Date.now(),
+        }]);
+      }
+      return spawn(id, command, args, options);
+    });
+    restoreSpawn = () => claiming.mockRestore();
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, branchDeleted: false })]);
+    expect(branches(project)).toContain(thread.branch!);
+  });
+
+  test('a tracked file git was told not to look at keeps the worktree', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Assumed unchanged');
+    git(thread.cwd, 'update-index', '--assume-unchanged', 'README.md');
+    writeFileSync(join(thread.cwd, 'README.md'), 'edited, hidden from git status\n');
+    expect(git(thread.cwd, 'status', '--porcelain')).toBe('');
+    await client.call('threads.archive', { threadId: thread.id });
+    const logs = cleanupLogs();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept')).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('assume-unchanged') }),
+    ]);
+    expect(readFileSync(join(thread.cwd, 'README.md'), 'utf8')).toBe('edited, hidden from git status\n');
   });
 
   test('logs why a worktree stays once, and again only when the reason changes', async () => {

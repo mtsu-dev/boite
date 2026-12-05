@@ -9,7 +9,7 @@
  * a live thread stands in.
  */
 
-import { stat } from 'node:fs/promises';
+import { lstat, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { Project, ProjectId, ThreadId, ThreadSummary, WorktreeEntry } from '@boite/contracts';
 import type { Core } from './core.ts';
@@ -47,11 +47,21 @@ type BranchProof = { sha: string; branch: string | null; requireContainment?: tr
 /** A default branch as `for-each-ref` reads it. */
 interface DefaultHead { ref: string; oid: string }
 
+/** A folder itself: a checkout made again at the same path has another inode or change time. */
+export interface FolderIdentity { dev: bigint; ino: bigint; ctimeNs: bigint }
+
+/** `path`'s own identity (`lstat`), read before anything about it is checked; null without one. */
+export async function folderIdentity(path: string): Promise<FolderIdentity | null> {
+  const info = await lstat(path, { bigint: true }).catch(() => null);
+  return info === null ? null : { dev: info.dev, ino: info.ino, ctimeNs: info.ctimeNs };
+}
+
 /**
  * A worktree as the cleanup checked it, by the path git lists, its real key,
- * branch and head: the removal goes on only while git lists that same one.
+ * branch, head and folder: the removal goes on only while git lists that
+ * same one, in that same folder.
  */
-export interface CheckedWorktree { path: string; key: string; branch: string; head: string }
+export interface CheckedWorktree { path: string; key: string; branch: string; head: string; folder: FolderIdentity }
 
 /** Why the removal must stop at the reservation, or null: read with no await before it. */
 export type LateRefusal = () => string | null;
@@ -221,8 +231,9 @@ export class WorktreeSweep {
     const { path } = checked;
     const listed = await this.listed(project);
     const target = listed.find((worktree) => worktree.path === path);
-    if (target === undefined || target.main || await this.changedSince(project, target, checked) !== null) {
-      throw refused(`${path} is no longer the worktree the cleanup checked`, { projectId: project.id, path });
+    const changed = target === undefined ? 'git no longer lists it' : target.main ? 'it is the main checkout' : await this.changedSince(project, target, checked);
+    if (target === undefined || changed !== null) {
+      throw refused(`${path} is no longer the worktree the cleanup checked: ${changed}`, { projectId: project.id, path });
     }
     await assertCheckoutVacant(this.core, project, target.path);
     const entry = await this.describe(project, target, checked.key, await this.holders(project, listed));
@@ -237,11 +248,13 @@ export class WorktreeSweep {
     return { branch: checked.branch, branchDeleted };
   }
 
-  /** Why `worktree` is not the one `checked` names: another path, key, branch or head, or the project's own checkout. Null when it is. */
+  /** Why `worktree` is not the one `checked` names: another path, key, branch, head or folder, or the project's own checkout. Null when it is. */
   private async changedSince(project: Project, worktree: Listed, checked: CheckedWorktree): Promise<string | null> {
     if (worktree.path !== checked.path || worktree.branch !== checked.branch || worktree.head !== checked.head) return 'git lists another branch or head there';
     const key = await realKey(worktree.path);
     if (key !== checked.key || key === await realKey(project.path)) return 'its path resolves to another folder';
+    const folder = await folderIdentity(worktree.path);
+    if (folder === null || folder.dev !== checked.folder.dev || folder.ino !== checked.folder.ino || folder.ctimeNs !== checked.folder.ctimeNs) return 'another folder, or one changed since, is at its path';
     return null;
   }
 
@@ -259,7 +272,7 @@ export class WorktreeSweep {
     // Reserve immediately after the final occupancy check and hold through removal.
     const git = (args: string[], indexFile?: string) => this.git(project, project.path, args, indexFile);
     // A proof comes from `removeSettled` alone, for a checkout on its branch at the proved head.
-    const settled = typeof branchRule === 'string' || target.branch === null ? null : { branch: target.branch, head: branchRule.sha };
+    const settled = typeof branchRule === 'string' || target.branch === null || settledBy === undefined ? null : { branch: target.branch, head: branchRule.sha, folder: settledBy.checked.folder };
     const remove = () => {
       if (typeof branchRule === 'string') return git(removal);
       if (settled === null) throw refused(`${path} has a detached head: only a worktree on a branch is removed on its own`, { projectId: project.id, path });
@@ -285,14 +298,15 @@ export class WorktreeSweep {
     if (target.branch !== null) {
       const deleted = typeof branchRule === 'string'
         ? await this.registered(project, () => this.git(project, project.path, ['branch', branchRule === 'force' ? '-D' : '-d', target.branch!]))
-        : await this.deleteProvedBranch(project, target.branch, branchRule);
+        : await this.deleteProvedBranch(project, target.branch, branchRule, settledBy?.late);
       branchDeleted = deleted.code === 0;
       if (!branchDeleted) this.core.log('info', `kept the branch ${target.branch} after removing ${path}: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
     }
     return branchDeleted;
   }
 
-  private async deleteProvedBranch(project: Project, branch: string, proof: BranchProof): Promise<GitRun> {
+  /** `late` is asked again under the lock, with no await before the deletion starts. */
+  private async deleteProvedBranch(project: Project, branch: string, proof: BranchProof, late?: LateRefusal): Promise<GitRun> {
     if (proof.branch !== branch) return { code: 1, stdout: '', stderr: `the merge proof is for ${proof.branch ?? 'a detached head'}, not ${branch}` };
     // One locked section: `update-ref` does not refuse a branch a worktree has, so
     // no registration may take the branch back between the list and the deletion.
@@ -302,13 +316,18 @@ export class WorktreeSweep {
       const holder = parseWorktreeList(listed.stdout).find((worktree) => worktree.branch === branch);
       if (holder !== undefined) return { code: 1, stdout: '', stderr: `${branch} is checked out at ${holder.path}` };
       const own = `refs/heads/${branch}`;
+      // A live thread may have linked a pull request on the branch while git removed the worktree.
+      const update = (args: string[], transaction?: string): Promise<GitRun> => {
+        const why = late?.() ?? null;
+        return why !== null ? Promise.resolve({ code: 1, stdout: '', stderr: why }) : this.git(project, project.path, args, undefined, transaction);
+      };
       if (proof.applied) {
         // Read again under the lock; git verifies that default branch in the same transaction as the deletion.
         const base = await this.appliedIn(project, proof.sha, branch).catch(() => null);
         if (base === null) return { code: 1, stdout: '', stderr: 'its changes are no longer in a default branch' };
-        return this.git(project, project.path, ['update-ref', '--stdin'], undefined, `verify ${base.ref} ${base.oid}\noption no-deref\ndelete ${own} ${proof.sha}\n`);
+        return update(['update-ref', '--stdin'], `verify ${base.ref} ${base.oid}\noption no-deref\ndelete ${own} ${proof.sha}\n`);
       }
-      if (!proof.requireContainment) return this.git(project, project.path, ['update-ref', '-d', own, proof.sha]);
+      if (!proof.requireContainment) return update(['update-ref', '-d', own, proof.sha]);
       // `containingRefs` answers nothing while a graft file exists.
       let witness;
       try {
@@ -319,7 +338,7 @@ export class WorktreeSweep {
       if (!witness) return { code: 1, stdout: '', stderr: 'no other branch contains its commit' };
       // Git locks and verifies the containing ref in the same transaction as the deletion.
       const transaction = `verify ${witness.name} ${witness.oid}\noption no-deref\ndelete ${own} ${proof.sha}\n`;
-      return this.git(project, project.path, ['update-ref', '--stdin'], undefined, transaction);
+      return update(['update-ref', '--stdin'], transaction);
     });
   }
 
@@ -418,9 +437,11 @@ export class WorktreeSweep {
   /**
    * The project's default branch, as local reads see it and as new
    * worktrees start from (`Worktrees.defaultBase`): the branch the followed
-   * remote's HEAD names, as that remote and the local branch have it. Only
-   * when that is unknown, `init.defaultBranch`, `main` and `master`. One per
-   * commit, never `own`: a worktree on a local `main` does not witness itself.
+   * remote's HEAD names, read as a symref so that a name whose branch is
+   * not fetched still counts, as that remote and the local branch have it.
+   * Only when no remote HEAD names one, the first local branch of
+   * `init.defaultBranch`, `main` and `master`, alone. One per commit, never
+   * `own`: a worktree on a local `main` does not witness itself.
    */
   async defaultHeads(project: Project, own: string | null): Promise<DefaultHead[]> {
     const [refs, configured, remotes, preferred] = await Promise.all([
@@ -435,15 +456,28 @@ export class WorktreeSweep {
       const [ref, oid, symref] = line.split('\t');
       return { ref: ref!, oid: oid!, symref: symref ?? '' };
     });
+    const direct = (ref: string) => rows.find((entry) => entry.ref === ref && entry.symref === '');
     const remote = followedRemote(remotes.stdout.trim().split(/\s+/).filter(Boolean), preferred.code === 0 ? preferred.stdout.trim() : '');
-    const followed = remote === null ? undefined : rows.find((row) => row.ref === `refs/remotes/${remote}/HEAD`)?.symref;
-    const wanted = remote !== null && followed?.startsWith(`refs/remotes/${remote}/`)
-      ? [followed, `refs/heads/${followed.slice(`refs/remotes/${remote}/`.length)}`]
-      : [configured.code === 0 ? configured.stdout.trim() : '', 'main', 'master'].filter(Boolean).map((name) => `refs/heads/${name}`);
+    let wanted: string[] = [];
+    if (remote !== null) {
+      // `for-each-ref` skips a symref whose branch is missing; `symbolic-ref` still reads its name.
+      const prefix = `refs/remotes/${remote}/`;
+      const head = await this.read(project, project.path, ['symbolic-ref', '-q', `${prefix}HEAD`]);
+      if (head.code === 0 && head.stdout.trim().startsWith(prefix)) {
+        const followed = head.stdout.trim();
+        wanted = [followed, `refs/heads/${followed.slice(prefix.length)}`];
+      } else if (head.code !== 0 && head.code !== 1) {
+        throw refused(`git symbolic-ref failed in ${project.path}: ${head.stderr.trim() || `exit ${head.code}`}`, { projectId: project.id });
+      }
+    }
+    if (wanted.length === 0) {
+      const fallback = [configured.code === 0 ? configured.stdout.trim() : '', 'main', 'master'].filter(Boolean).map((name) => `refs/heads/${name}`).find((ref) => direct(ref) !== undefined);
+      if (fallback !== undefined) wanted = [fallback];
+    }
     const heads: DefaultHead[] = [];
     for (const ref of wanted) {
       if (own !== null && ref === `refs/heads/${own}`) continue;
-      const row = rows.find((entry) => entry.ref === ref && entry.symref === '');
+      const row = direct(ref);
       if (row && !heads.some((head) => head.oid === row.oid)) heads.push({ ref: row.ref, oid: row.oid });
     }
     return heads;
