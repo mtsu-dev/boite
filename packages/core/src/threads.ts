@@ -714,11 +714,9 @@ export class ThreadStore {
       createdAt: now,
     };
 
-    // Accept the prompt and its queued status in one commit before starting the driver.
+    // Accept the prompt and its queued status in one commit before starting the driver, immediate since
+    // its first statement reads and SQLite gives a transaction that already reads no busy wait to write.
     this.#core.bus.afterCommit(() => {
-      // Immediate: its first statement reads, and SQLite gives a transaction
-      // that already reads no busy wait for the write lock. Deferred, another
-      // connection writing for a moment refused the prompt at once.
       const accepted = this.#core.journal.db.transaction(() => {
         if (origin.kind === 'user') this.machineMoves.cancelForInput(threadId);
         let reservation: (() => void) | undefined, admitted: (() => void) | undefined;
