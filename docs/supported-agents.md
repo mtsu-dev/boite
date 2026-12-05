@@ -12,7 +12,7 @@ with the account you already pay for, and shows its work in one app.
 | [OpenCode 2](https://opencode.ai/v2/docs/) | OpenCode | Boite installs it | Install it yourself | From Boite |
 | [OpenCode 1](https://opencode.ai/docs/) (obsolete, replaced by OpenCode 2) | OpenCode | Boite installs it | Install it yourself | From Boite |
 | [Muse Code](https://developer.meta.com/ai/products/muse-code/) | Meta | Boite installs it | Install it yourself | From Boite |
-| Antigravity | Google | Boite installs it | Boite installs it | From Boite, with a Google account |
+| Antigravity | Google | Boite installs it on x64 | Boite installs it on Apple Silicon Macs and x64 Linux | From Boite, with a Google account |
 | [Grok](https://grok.com/build) | xAI | Install it yourself | Install it yourself | From Boite |
 | [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/installation) | Nous Research | Install it yourself | Install it yourself | From Boite, by choosing a model and its key |
 | [Mistral Vibe](https://github.com/mistralai/mistral-vibe#installation) | Mistral AI | Install it yourself | Install it yourself | From Boite, in a browser or with a Vibe key |
@@ -20,9 +20,11 @@ with the account you already pay for, and shows its work in one app.
 
 ## Connect an agent
 
-1. Open Settings, Providers and press Connect an AI.
-2. Pick your agent. Boite installs it when it can and tells you the download
-   size first. Otherwise it opens the agent's own installer page.
+1. With no agent connected, press Connect an AI under the message box and
+   pick your agent. In Settings, Providers, each agent's row shows its next
+   step instead, such as Install or Sign in.
+2. Boite installs the agent when it can and tells you the download size
+   first. Otherwise it opens the agent's own installer page.
 3. Follow the agent's sign-in prompts in the browser or in Boite's terminal.
    For pi, type `/login` in that terminal and choose your sign-in method. For
    Hermes Agent, choose a model and enter its key in Boite.

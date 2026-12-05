@@ -1,7 +1,8 @@
 # MCP servers
 
-Open **Settings > MCP Servers** on the machine that runs your agents. Add a
+Open **Settings, MCP Servers** on the machine that runs your agents. Add a
 server once and Boite makes it available to supported agents on that machine.
+Only the owner opens this page; a paired device does not have it.
 
 ## Add a server
 
@@ -83,6 +84,8 @@ shows **Connect** there too: you sign in, never the mochi.
 
 ## Supported agents
 
-Boite passes these servers to Claude, Codex, OpenCode 2, compatible Muse
-versions and ACP agents that support HTTP MCP. A conversation with MCP turned
-off or protected execution active skips these servers.
+Boite passes these servers to Claude, Codex, OpenCode 2, Muse 1.4.13 or later
+and ACP agents that support HTTP MCP. A conversation with MCP turned off or
+protected execution active skips these servers. When the machine's admin
+policy blocks MCP, the page says so, **Test** is unavailable and no
+conversation gets these servers.

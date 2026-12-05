@@ -1,8 +1,9 @@
 # Task manager
 
 The task manager shows what your agents cost each machine: CPU, memory, GPU,
-disk and network, per agent and per machine. Next to it, Settings, Protection
-keeps agents from filling the memory or stealing your screen and speakers.
+disk and network, per agent and per machine. Next to it, the protection
+settings keep agents from filling the memory or stealing your screen and
+speakers.
 
 ## Open the task manager
 
@@ -11,7 +12,8 @@ keeps agents from filling the memory or stealing your screen and speakers.
    the free space of each fixed disk, in red when less than 10% is free.
 2. Pick a machine's card to list its live processes, grouped by agent.
 3. Use Find an agent to search, and Sort by usage to order them by Most
-   memory, Most CPU, Most GPU, Most disk activity or Most network activity.
+   memory, Most CPU, Most disk activity or Most network activity. Most GPU
+   is added on a machine that measures each agent's GPU share.
 4. To end an agent's work, press Stop processes and confirm. Every process of
    that conversation stops.
 
@@ -40,18 +42,20 @@ What Boite measures for the whole machine depends on the system:
 
 ## One conversation's processes
 
-The panel's Trace surface lists the processes of the conversation on screen,
+The panel's Processes surface lists the processes of the conversation on screen,
 running ones first, then recent starts. Expand a row for its command, path,
 process IDs, CPU time and I/O. The header says All child processes tracked on
 Windows, or Limited process tracking elsewhere.
 
 ## Protect the machine
 
-Settings, Protection holds the protections below. They are on by default.
+The protections below are on by default.
 
 ### Peace and quiet
 
-These apply when the agents run on Windows:
+These apply when the agents run on Windows. The first two are in Settings,
+General, Windows and sound, the third in Settings, Memory and processes, Task
+manager.
 
 - Keep agent windows out of the foreground: a window an agent opens is sent
   behind, and Boite tries to give the focus back to the window you were in.
@@ -65,11 +69,13 @@ These apply when the agents run on Windows:
 Keep this machine awake while agents work: the machine that runs the agents
 does not go to sleep while a turn runs or waits in the queue, even with the
 app closed. A conversation waiting for your answer does not keep it awake, and
-the screen may still turn off. It is on by default; the switch sits with
-Stop what agents leave running. On a machine with nothing to hold it awake
+the screen may still turn off. It is on by default, in Settings, Memory and
+processes, Task manager. On a machine with nothing to hold it awake
 (Linux without systemd), the switch says so under its name.
 
 ### Resource limits
+
+These are in Settings, Memory and processes, Resource limits.
 
 - Protect available memory: over a limit, Boite stops the largest process
   tree an agent started, never the agent itself. Off also lifts the Windows
@@ -82,7 +88,8 @@ Stop what agents leave running. On a machine with nothing to hold it awake
 
 When Boite stops a process, a card "A process was stopped to free memory"
 appears in the notification corner, with the reason and a Memory settings
-button, whichever page or conversation is open. Close it with its X. Only the owner changes these settings: a paired phone cannot.
+button, whichever page or conversation is open. Close it with its X. Only the
+owner changes these settings: a paired phone cannot.
 
 ## On Linux and macOS
 
@@ -99,7 +106,7 @@ button, whichever page or conversation is open. Close it with its X. Only the ow
 
 ## Going further
 
-- [The right panel](panel.md): the Trace surface beside the chat.
+- [The right panel](panel.md): the Processes surface beside the chat.
 - [Terminal](terminal.md): your own shells, kept apart from the agent's work.
 - [Machines](machines.md): connect other machines and see them here.
 - [Usage](usage.md): tokens, cost and subscription limits.
