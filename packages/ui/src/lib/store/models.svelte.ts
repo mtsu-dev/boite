@@ -228,6 +228,15 @@ export class Models {
    * into the same rows (`retainRows`).
    */
   #saveLists: { providers: unknown; accounts: unknown; json: string } | null = null;
+  /** A save asked while the agents were the copy's (`saveModels`). */
+  #heldSave = false;
+
+  /** The machine's own providers and accounts are in: a save held under the copy's goes out now. */
+  releaseSave(): void {
+    if (!this.#heldSave) return;
+    this.#heldSave = false;
+    this.saveModels();
+  }
   #onPageHide: (() => void) | null = null;
 
   /**
@@ -238,6 +247,11 @@ export class Models {
    * providers and accounts of the moment it was asked for, not of the flush.
    */
   saveModels(): void {
+    // The startup copy keeps the open conversation's list too: a list that came after its last write is written again.
+    this.ctx.connection.startup.changed();
+    // Providers and accounts drawn from the saved copy are its own, encrypted and scoped: the plain cache waits for the
+    // machine's (`releaseSave`).
+    if (this.ctx.connection.startup.holdsCopyAgents()) { this.#heldSave = true; return; }
     const key = this.#modelCacheKey();
     const { providers, accounts } = this.ctx.store;
     const changed = key !== this.#saveKey || providers !== this.#saveLists?.providers || accounts !== this.#saveLists?.accounts;
@@ -247,8 +261,6 @@ export class Models {
     if (this.#saveLists === null || changed) {
       this.#saveLists = { providers, accounts, json: `"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)}` };
     }
-    // The startup copy keeps the open conversation's list too: a list that came after its last write is written again.
-    this.ctx.connection.startup.changed();
     if (this.#saveTimer !== null) return;
     this.#saveTimer = setTimeout(() => this.flushModels(), MODEL_CACHE_WRITE_MS);
     if (this.#onPageHide === null && typeof window !== 'undefined') {

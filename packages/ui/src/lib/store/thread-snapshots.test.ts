@@ -1358,9 +1358,12 @@ test('the copy\'s models leave with a purge that comes after the machine listed 
   expect(store.probedModels[key]).toBeUndefined();
 });
 
-test('a copy whose kept model list holds something other than models is read without its agents', async () => {
+test.each([
+  ['something other than a model', [null]],
+  ['a scale that is not a list', [{ id: 'm', name: 'M', effort: { levels: {}, default: 'high' } }]],
+])('a copy whose kept model list holds %s is read without its agents', async (_case, kept) => {
   const { snapshots, scope, write, backend, threads } = await returning();
-  await write({ agents: { providers: [], accounts: [], models: { key: 'echo::test', list: [null] } } });
+  await write({ agents: { providers: [], accounts: [], models: { key: 'echo::test', list: kept } } });
   const list = (await snapshots.readList(scope, backend.core!.coreId!))?.list;
   expect(list?.threads.map(row => row.id)).toEqual(threads.map(row => row.id));
   expect(list?.agents).toBeUndefined();
@@ -1386,6 +1389,48 @@ test('the copy\'s models leave once the machine lists its accounts without that 
   }
   expect(store.connection).toBe('ready');
   expect(store.probedModels[key]).toBeUndefined();
+});
+
+test('the copy\'s models leave when the account list says the account is gone, even if the agents never list', async () => {
+  const { store, backend, row, key, model } = await keptAgents();
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'providers.list') throw Object.assign(new Error('the agents could not be listed'), { code: RpcErrorCode.Internal });
+    const answer = await call(method as never, params);
+    return method === 'accounts.list' ? (answer as { id: string }[]).filter(account => account.id !== row.accountId) : answer;
+  }) as never);
+  let hello = false, probes = true;
+  onTestFinished(() => { probes = false; });
+  stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'providers.probe' && probes));
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  } finally {
+    hello = true;
+    await boot.catch(() => undefined);
+  }
+  await vi.waitFor(() => expect(store.accounts.some(account => account.id === row.accountId)).toBe(false));
+  expect(store.probedModels[key]).toBeUndefined();
+});
+
+test('a model list answered while the agents are still the copy\'s stays out of the plain models cache until the machine lists its own', async () => {
+  const { store, backend, row } = await keptAgents();
+  let hello = false, lists = true;
+  onTestFinished(() => { lists = false; });
+  stubSocket(backend, method => (method === 'hello' && !hello) || ((method === 'providers.list' || method === 'accounts.list') && lists));
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).toBe('Kept agent'));
+  hello = true;
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  await store.probeModels(row.providerId, row.accountId, true);
+  window.dispatchEvent(new Event('pagehide'));
+  const cached = () => Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1')).map(name => localStorage.getItem(name) ?? '');
+  expect(cached().some(entry => entry.includes('Kept agent'))).toBe(false);
+  lists = false;
+  await boot;
+  await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).not.toBe('Kept agent'));
+  window.dispatchEvent(new Event('pagehide'));
+  expect(cached().some(entry => entry.includes(`"${row.accountId}"`))).toBe(true);
 });
 
 test('the copy keeps the agents and the models of the open conversation\'s account', async () => {

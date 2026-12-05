@@ -285,7 +285,9 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       await sleep(1_000);
       const marks = await page.evaluate<Marks>('window.__restore');
       if (PROFILE_OUT !== '') writeFileSync(PROFILE_OUT, JSON.stringify(((await page.send('Profiler.stop', {})) as { profile: unknown }).profile));
-      const kept = await page.evaluate<boolean>(`document.querySelector('[data-testid="composer-input"]')?.value === ${JSON.stringify(KEY)}`);
+      // A key typed into some field counts only in the conversation the launch had to restore: a run whose transcript
+      // never came failed to restore, whatever its field holds.
+      const kept = marks.transcript !== null && await page.evaluate<boolean>(`document.querySelector('[data-testid="composer-input"]')?.value === ${JSON.stringify(KEY)}`);
       // The machine keeps the conversation's draft: the next run starts from an empty field again.
       await page.evaluate(`(field => { if (!field) return; field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('[data-testid="composer-input"]'))`);
       await sleep(1_500);
@@ -387,7 +389,8 @@ async function main(): Promise<void> {
   console.log(`| first tap on the field took it | ${results.map((result) => {
     if (result.device !== 'phone') return '-';
     const missed = [...new Set(result.runs.flatMap((run) => run.missed === null ? [] : [run.missed]))];
-    return `${result.runs.filter((run) => run.taps === 1 && run.missed === null).length}/${result.runs.length}${missed.length > 0 ? `, others reached ${missed.join(', ')}` : ''}`;
+    // Taken means one tap and the field's focus seen, not only no other control reached.
+    return `${result.runs.filter((run) => run.taps === 1 && run.missed === null && run.focus !== null).length}/${result.runs.length}${missed.length > 0 ? `, others reached ${missed.join(', ')}` : ''}`;
   }).join(' | ')} |`);
   console.log(`| typed key kept | ${results.map((result) => `${result.runs.filter((run) => run.kept).length}/${result.runs.length}`).join(' | ')} |`);
   if (JSON_OUT !== '') writeFileSync(JSON_OUT, `${JSON.stringify({ date: new Date().toISOString(), runs: RUNS, rttMs: RTT_MS, results }, null, 2)}\n`);

@@ -423,6 +423,8 @@ Each runs on loopback and behind a relay that adds 150 ms of round trip to the
 entry page and the socket; the service worker serves the cached assets. The
 relay does not delay the TCP handshake, so the slow link's times are a floor.
 A phase counts from the start of the first animation frame that shows it.
+A run keeps the key only if the long conversation's transcript was drawn, and
+the first tap takes the field only when the field's focus was seen after it.
 
 On 2026-12-05, Linux container, `chrome-headless-shell`, production build,
 5 runs each, load about 3 on 14 threads, medians in ms (worst run in

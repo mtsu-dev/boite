@@ -37,7 +37,7 @@ test('legacy catalog aliases share model controls and keep distinct favorite eff
 });
 
 /** A probe asks the startup copy to be written again: it keeps the open conversation's list. */
-const connection = { startup: { changed: () => undefined } };
+const connection = { startup: { changed: () => undefined, holdsCopyAgents: () => false } };
 
 function models(store: Record<string, unknown> = {}): Models {
   return new Models({ connection, store: { providers, accounts, endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data' }, ...store } } as unknown as StoreContext);

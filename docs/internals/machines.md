@@ -532,8 +532,11 @@ machine sends its own (`Models.showKept`), so a purge leaves none of it. It
 stays the copy's after the agents are listed, until that account's own list
 comes (`Models.keeps`): a purge before then still takes it, a client attached
 under the copy (`Store.attach` with the copy kept) keeps it, and it is written
-back only into the copy's own scope. It goes at once when the machine's
-account list no longer names that account. The composer asks the machine for
+back only into the copy's own scope. It goes as soon as the machine's
+account list no longer names that account, even if its providers never list.
+While the providers or accounts on screen are the copy's, nothing is written
+from them outside the copy: the plain models cache waits for the machine's
+lists, and the copy's agents go back only into the copy's own scope. The composer asks the machine for
 model lists only once it answers, not from the copy's agents before hello. A
 copy whose agents do not read as providers, accounts and models opens without
 them. The

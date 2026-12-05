@@ -418,7 +418,13 @@ export class StartupListState {
   }
 
   #showsAgents(agents: ShownAgents | null): boolean {
-    return !!agents && (agents.providers !== null || (agents.models !== null && this.ctx.models.keeps(agents.models)));
+    return !!agents && (agents.providers !== null || agents.accounts !== null || (agents.models !== null && this.ctx.models.keeps(agents.models)));
+  }
+
+  /** The Store's providers or accounts are still the copy's: nothing drawn from them is written outside the copy. */
+  holdsCopyAgents(): boolean {
+    const agents = this.#preview?.agents, { store } = this.ctx;
+    return !!agents && (store.providers === agents.providers || store.accounts === agents.accounts);
   }
 
   /**
@@ -446,19 +452,21 @@ export class StartupListState {
   }
 
   /**
-   * The machine listed its providers or its accounts: once both are its own, a purge leaves them alone. The copy's model
-   * list stays the copy's until the machine answers that account's own (`Models.keeps`), and goes at once when the
-   * machine no longer lists that account, which no answer of its own will replace. An account that only fails to list
-   * keeps it on screen as a failed probe keeps a cached list, until a purge or the next list.
+   * The machine listed its providers or its accounts: each list that is its own, a purge leaves alone. The copy's model
+   * list stays the copy's until the machine answers that account's own (`Models.keeps`), and goes as soon as the
+   * machine's account list no longer names that account, which no answer of its own will replace. An account that only
+   * fails to list keeps it on screen as a failed probe keeps a cached list, until a purge or the next list.
    */
   agentsLoaded(): void {
     const agents = this.#preview?.agents, { store, models } = this.ctx;
-    if (!agents || store.providers === agents.providers || store.accounts === agents.accounts) { this.changed(); return; }
-    agents.providers = null;
-    agents.accounts = null;
-    const kept = agents.models;
-    if (kept !== null && !store.accounts.some(account => probeKey(account.providerId, account.id) === kept)) models.dropKept(kept);
-    this.#settlePreview();
+    if (agents) {
+      if (store.providers !== agents.providers) agents.providers = null;
+      if (store.accounts !== agents.accounts) agents.accounts = null;
+      const kept = agents.models;
+      if (agents.accounts === null && kept !== null && !store.accounts.some(account => probeKey(account.providerId, account.id) === kept)) models.dropKept(kept);
+    }
+    // Lists answered while the agents were the copy's go to the models cache with the machine's own.
+    if (!this.holdsCopyAgents()) models.releaseSave();
     this.changed();
   }
 
@@ -471,6 +479,8 @@ export class StartupListState {
     if (store.providers.length === 0) return undefined;
     const key = open ? probeKey(open.providerId, open.accountId) : null;
     const preview = this.#preview;
+    // Providers or accounts still the copy's are written back only into the copy's own scope.
+    if (preview?.agents && preview.scope !== scope && this.holdsCopyAgents()) return undefined;
     const ours = key !== null && (!models.keeps(key) || (preview?.scope === scope && preview.agents?.models === key));
     const list = ours ? store.probedModels[key] : undefined;
     return {
