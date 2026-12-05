@@ -602,6 +602,12 @@ export const SCENARIOS: Record<string, Scenario> = {
     const cancelled = await env.call('core.updateCancel', {});
     same(cancelled.currentVersion, status.currentVersion, 'cancellation preserves the running version');
   },
+  'a server never moves to Nightly without the owner\'s confirmation': async env => {
+    const before = await env.call('core.updateStatus', {});
+    same((await refusedWith(env.call('core.updateChannel', { channel: 'nightly' }), RpcErrorCode.InvalidParams))['field'], 'consent', 'the missing field');
+    same((await refusedWith(env.call('core.updateChannel', { channel: 'nightly', consent: false }), RpcErrorCode.InvalidParams))['field'], 'consent', 'a refused confirmation');
+    same((await env.call('core.updateStatus', {})).channel, before.channel, 'the channel after both refusals');
+  },
   'questions.skip removes only its own pending card without another turn': async (env) => {
     const { setup, threadId, questionId } = await asked(env);
     const other = await thread(env, setup, 'other');
