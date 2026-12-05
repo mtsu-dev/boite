@@ -361,7 +361,11 @@ minutes per pass. A worktree qualifies when all of these hold:
   so no merge driver can drop a change, and nothing is written. Such a
   worktree goes but its branch stays: an equal tree says nothing of the
   commits behind it (one can hold work a later commit reverted), and the
-  disk space is in the worktree's files. Every git the sweep starts runs with
+  disk space is in the worktree's files. It stays whole while its own git
+  state, which goes with its registration, holds a commit neither its branch
+  nor that default branch reaches: any `refs/worktree/`, `refs/bisect/` or
+  `refs/rewritten/` ref of its own, or a commit its HEAD reflog names, as one
+  made while detached and left. Every git the sweep starts runs with
   `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE` set to a name under the
   running executable, where no file can exist, so no ancestry read
   (`--contains`, `merge-base`, `branch -d`) sees a replaced object or a
@@ -404,7 +408,9 @@ proved branch at the proved commit and that the staged folder is the one
 checked; the locks hold until Git has removed the registration, so no
 other git can move HEAD to a commit, or stage work, that only that
 registration would keep. A reftable worktree, or a lock another git holds,
-keeps the worktree. After emptying the
+keeps the worktree, and so does a filesystem that gives the marker no inode
+to compare. On the `applied` path, the worktree's own refs and HEAD reflog
+are read under those locks. After emptying the
 staged checkout with `rmdir`, it runs `git worktree remove` without `--force`
 to clear Git's registration. With a merge proof, it runs
 `git update-ref -d refs/heads/<branch> <sha>`, which deletes the branch

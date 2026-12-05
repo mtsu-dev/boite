@@ -167,19 +167,28 @@ async function lockCheckout(admin: string, mark: string): Promise<string | null>
   return null;
 }
 
+/** `mark`'s own identity (`lstat`, no link followed), or null when the filesystem gives it no inode to compare. */
+function markIdentity(admin: string, mark: string): { dev: bigint; ino: bigint } | null {
+  const own = lstatSync(join(admin, mark), { bigint: true, throwIfNoEntry: false });
+  return own?.isFile() && own.ino !== 0n ? { dev: own.dev, ino: own.ino } : null;
+}
+
 /**
  * Releases this removal's locks, then `mark`. A lock is this removal's only
  * while it is the very file `mark` is (device and inode, `lstat`, no link
  * followed, nothing read); `mark` exists until here, so its inode cannot
- * belong to another file meanwhile. Without `mark`, nothing is touched.
+ * belong to another file meanwhile. Without `mark`, or with no inode to
+ * compare, no lock is touched.
  */
 async function unlockCheckout(admin: string, mark: string): Promise<void> {
-  const own = lstatSync(join(admin, mark), { bigint: true, throwIfNoEntry: false });
-  if (!own?.isFile()) return;
-  for (const name of LOCKED) {
-    const lock = join(admin, `${name}.lock`);
-    const found = lstatSync(lock, { bigint: true, throwIfNoEntry: false });
-    if (found?.isFile() && found.dev === own.dev && found.ino === own.ino) await unlink(lock);
+  if (!lstatSync(join(admin, mark), { throwIfNoEntry: false })?.isFile()) return;
+  const own = markIdentity(admin, mark);
+  if (own !== null) {
+    for (const name of LOCKED) {
+      const lock = join(admin, `${name}.lock`);
+      const found = lstatSync(lock, { bigint: true, throwIfNoEntry: false });
+      if (found?.isFile() && found.dev === own.dev && found.ino === own.ino) await unlink(lock);
+    }
   }
   await unlink(join(admin, mark));
 }
@@ -243,11 +252,17 @@ async function putBack(saved: string, staged: string): Promise<void> {
   await emptyDirectories(saved);
 }
 
+/** Whether the checkout staged for `move` still names its recorded admin folder, by its `.git`, the saved one or the held one. */
+async function stagedOwned(move: CheckoutMove): Promise<boolean> {
+  const { staged, admin } = move;
+  return await checkoutAdmin(staged) === admin || await checkoutAdmin(savedAt(staged)) === admin || await checkoutAdmin(staged, heldPointerAt(staged)) === admin;
+}
+
 async function restoreCheckout(move: CheckoutMove, git: CheckoutGit): Promise<void> {
   const { path, staged, admin } = move;
   const saved = savedAt(staged);
   const pointer = heldPointerAt(staged);
-  if (await checkoutAdmin(staged) !== admin && await checkoutAdmin(saved) !== admin && await checkoutAdmin(staged, pointer) !== admin) {
+  if (!await stagedOwned(move)) {
     throw refused(`cannot prove the checkout staged for ${path} still belongs to ${admin}`, { path, staged });
   }
   if (lstatSync(path, { throwIfNoEntry: false })) throw refused(`cannot restore ${path}: it already exists; the checkout stays at ${staged}`, { path, staged });
@@ -272,8 +287,9 @@ export async function restoreInterruptedCheckout(core: Core, project: Project, p
   const atStaged = keys.includes(stagedKey);
   const atOriginal = keys.includes(originalKey);
   const halfMoved = atOriginal && !existsSync(move.path) && await checkoutAdmin(move.staged) === move.admin;
-  // A removal that stopped while it held the HEAD and index of this registration lets git use them again.
-  if (move.mark !== undefined && (atStaged || halfMoved)) await unlockCheckout(move.admin, move.mark);
+  // A removal that stopped while it held the HEAD and index of this registration lets git use them again,
+  // once the checkout git lists there still names the recorded admin folder.
+  if (move.mark !== undefined && (halfMoved || atStaged && await stagedOwned(move))) await unlockCheckout(move.admin, move.mark);
   if (atStaged || halfMoved) {
     await withVacantCheckout(core, project, move.staged, async () => {
       if (halfMoved) {
@@ -344,8 +360,18 @@ export interface CheckoutPreparation {
   undo(cwd: string, git: CheckoutGit, capture: (names: string[]) => Promise<string>): Promise<void>;
 }
 
-/** What a settled removal proved: the branch, its head and the folder (`lstat` device and inode) it checked. */
-export interface SettledCheckout { branch: string; head: string; folder: { dev: bigint; ino: bigint } }
+/**
+ * What a settled removal proved: the branch, its head and the folder (`lstat`
+ * device and inode) it checked. `held`, asked under the locks once the
+ * checkout is checked: why the worktree's own git state (`admin`) holds
+ * something the kept refs do not reach, or null.
+ */
+export interface SettledCheckout {
+  branch: string;
+  head: string;
+  folder: { dev: bigint; ino: bigint };
+  held?: (admin: string, staged: string) => Promise<string | null>;
+}
 
 /**
  * Reclaims a clean directory only by rmdir, then asks Git to remove its
@@ -390,6 +416,8 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
       core.journal.setSetting(key, { ...move, mark });
       await markCheckout(admin, mark);
       locked = mark;
+      // A lock is told from another git's by the marker's inode: without one, none is taken.
+      if (markIdentity(admin, mark) === null) return failure(`cannot hold the HEAD and index of ${path}: its filesystem gives the lock marker no inode to compare`);
       const unlockable = await lockCheckout(admin, mark);
       if (unlockable !== null) return failure(`cannot hold the HEAD and index of ${path}: ${unlockable}`);
       const branch = await git(['-C', staged, 'symbolic-ref', '-q', 'HEAD']);
@@ -400,6 +428,8 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
       // A move keeps the folder itself: another checkout made at that path since the check is another folder.
       const folder = lstatSync(staged, { bigint: true, throwIfNoEntry: false });
       if (!folder || folder.dev !== settled.folder.dev || folder.ino !== settled.folder.ino) return failure(`${path} is no longer the checkout its removal checked`);
+      const held = await settled.held?.(admin, staged) ?? null;
+      if (held !== null) return failure(held);
     }
     if (preparation) {
       // Check ownership again after moving out of the public path and before

@@ -479,6 +479,28 @@ describe('settled worktree cleanup', () => {
     expect(harness.core.journal.getSetting(key)).toBeUndefined();
   });
 
+  test('a recovery releases no lock when the checkout git lists at the staged path names another admin folder', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Staged under its own admin');
+    const other = await worktreeThread(project, 'Recorded admin');
+    const path = thread.cwd;
+    const staged = join(dirname(path), '.boite-removing-other', 'checkout');
+    // Same path and branch as recorded, but the recorded admin folder is another registration's.
+    const admin = await realKey(git(other.cwd, 'rev-parse', '--absolute-git-dir'));
+    const commit = git(path, 'rev-parse', 'HEAD');
+    mkdirSync(dirname(staged));
+    git(project.path, 'worktree', 'move', path, staged);
+    writeFileSync(join(admin, 'boite-removal-own.mark'), 'boite checkout removal\n');
+    linkSync(join(admin, 'boite-removal-own.mark'), join(admin, 'HEAD.lock'));
+    const key = `checkout-removal:${await realKey(path)}`;
+    harness.core.journal.setSetting(key, { path, staged, admin, commit, mark: 'boite-removal-own.mark' });
+
+    const recovery = restoreInterruptedCheckout(harness.core, harness.core.projects.require(project.id), path, thread.branch!, async (args, index) => gitResult(project.path, args, index));
+    expect(String((await rejection(recovery)).reason)).toContain('cannot prove the checkout staged');
+    expect(existsSync(join(admin, 'HEAD.lock'))).toBe(true);
+    expect(existsSync(join(admin, 'boite-removal-own.mark'))).toBe(true);
+  });
+
   test('inventories a completed interrupted removal after restart without compacting the saved files', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Interrupted removal');
@@ -811,6 +833,39 @@ describe('why a settled worktree stays', () => {
     expect((await summary(applied.id)).worktreeRemoved).toMatchObject({ reason: 'applied', branch: applied.branch, branchDeleted: false });
   });
 
+  test('an applied head keeps its checkout while a ref of its own or its HEAD reflog alone holds a commit', async () => {
+    const project = await repoProject();
+    const local = await worktreeThread(project, 'A worktree-local ref');
+    const reflog = await worktreeThread(project, 'A detached commit left behind');
+    commitWork(local.cwd);
+    // Another change, so that neither branch holds the other's commit.
+    writeFileSync(join(reflog.cwd, 'other.txt'), 'done\n');
+    git(reflog.cwd, 'add', 'other.txt');
+    git(reflog.cwd, 'commit', '-qm', 'other work');
+    // A commit no branch reaches, held by a ref of that worktree alone.
+    const aside = git(local.cwd, 'commit-tree', git(local.cwd, 'rev-parse', 'HEAD^{tree}'), '-m', 'aside');
+    git(local.cwd, 'update-ref', 'refs/worktree/aside', aside);
+    // A commit made while detached, then left for the branch: only the HEAD reflog names it.
+    git(reflog.cwd, 'checkout', '-q', '--detach');
+    git(reflog.cwd, 'commit', '-q', '--allow-empty', '-m', 'detached');
+    const detached = git(reflog.cwd, 'rev-parse', 'HEAD');
+    git(reflog.cwd, 'checkout', '-q', reflog.branch!);
+    for (const name of ['work.txt', 'other.txt']) writeFileSync(join(project.path, name), 'done\n');
+    git(project.path, 'add', 'work.txt', 'other.txt');
+    git(project.path, 'commit', '-qm', 'both, squashed');
+    for (const thread of [local, reflog]) await client.call('threads.archive', { threadId: thread.id });
+    const logs = cleanupLogs();
+
+    expect(await cleanup.run()).toEqual([]);
+    for (const thread of [local, reflog]) expect(existsSync(thread.cwd)).toBe(true);
+    expect(git(local.cwd, 'rev-parse', 'refs/worktree/aside')).toBe(aside);
+    expect(git(reflog.cwd, 'reflog', '--format=%H')).toContain(detached);
+    const kept = logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message);
+    expect(kept.find((message) => message.includes(local.cwd))).toContain('its own ref refs/worktree/aside would go with it');
+    expect(kept.find((message) => message.includes(reflog.cwd))).toContain(`its HEAD reflog holds ${detached}`);
+    for (const thread of [local, reflog]) expect(readdirSync(git(thread.cwd, 'rev-parse', '--absolute-git-dir')).filter((name) => name.endsWith('.lock') || name.startsWith('boite-removal'))).toEqual([]);
+  });
+
   test('a merge driver that keeps the default side, or a replaced object, never proves a head applied', async () => {
     const project = await repoProject();
     const driven = await worktreeThread(project, 'Edited what main edited too');
@@ -1110,7 +1165,7 @@ describe('why a settled worktree stays', () => {
     ]);
   });
 
-  test.skipIf(process.platform === 'win32')('a file or link at the name of the removal\'s marker is never written through', async () => {
+  test.skipIf(process.platform === 'win32')('a link at the marker\'s former fixed name, boite-removal.mark, is never written through', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Marker name taken');
     const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
@@ -1121,6 +1176,31 @@ describe('why a settled worktree stays', () => {
 
     expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, reason: 'clean' })]);
     expect(readFileSync(victim, 'utf8')).toBe('mine\n');
+  });
+
+  test('a filesystem that gives the lock marker no inode keeps the worktree, and no lock is taken', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'No inode to compare');
+    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
+    await client.call('threads.archive', { threadId: thread.id });
+    const logs = cleanupLogs();
+    const realSync = fs.lstatSync;
+    const sync = spyOn(fs, 'lstatSync').mockImplementation(((path: fs.PathLike, options?: object) => {
+      const found = realSync(path, options as never);
+      if (found === undefined || !String(path).endsWith('.mark')) return found;
+      return new Proxy(found, { get: (target, name) => {
+        if (name === 'ino') return typeof target.ino === 'bigint' ? 0n : 0;
+        const value = Reflect.get(target, name);
+        return typeof value === 'function' ? value.bind(target) : value;
+      } });
+    }) as typeof fs.lstatSync);
+    try { expect(await cleanup.run()).toEqual([]); }
+    finally { sync.mockRestore(); }
+    expect(existsSync(thread.cwd)).toBe(true);
+    expect(readdirSync(admin).filter((name) => name.endsWith('.lock') || name.startsWith('boite-removal'))).toEqual([]);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept')).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('gives the lock marker no inode to compare') }),
+    ]);
   });
 
   test('a remote default whose branch is not fetched, or the one fallback chosen, never lets another local branch witness', async () => {
