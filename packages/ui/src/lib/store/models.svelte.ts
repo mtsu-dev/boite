@@ -352,7 +352,7 @@ export class Models {
   async probeModelEffort(providerId: ProviderId, accountId: string, model: string): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;
-    if (!client) return;
+    if (!client || client.state !== 'ready') return;
     const key = `${probeKey(providerId, accountId)}::${model}`;
     const epoch = this.epochOf(providerId, accountId);
     const held = this.probeRequests.get(key);
@@ -428,6 +428,9 @@ export class Models {
     const attempted = this.probeAttempts.has(key);
     const stale = attempted && Date.now() - (this.probeTimes.get(key) ?? 0) >= MODEL_CATALOG_MAX_AGE_MS;
     if (!client) return Promise.resolve();
+    // Discovery from a composer drawn before hello (the saved copy's agents) would only fail: the connection asks
+    // nothing until it is ready, and the composer asks again when hello brings the machine's own providers.
+    if (!refresh && !options.validate && !options.look && client.state !== 'ready') return Promise.resolve();
     if (!refresh && attempted && !stale && !(options.validate && !this.confirmed.has(key))) {
       if (options.look) this.lookModels(providerId, accountId);
       return Promise.resolve();

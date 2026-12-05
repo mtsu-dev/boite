@@ -728,7 +728,9 @@ export class ThreadSnapshots {
       const list = await this.#read<StartupList>(machine, key, parsed =>
         (parsed?.principal === 'owner' || parsed?.principal === 'session') &&
         Array.isArray(parsed.projects) && Array.isArray(parsed.threads) && Array.isArray(parsed.collapsed) &&
-        (parsed.open === null || typeof parsed.open === 'string') && keptAgents(parsed.agents));
+        (parsed.open === null || typeof parsed.open === 'string'));
+      // Agents a copy cannot draw cost it only its chips: the conversations still open from it.
+      if (list && !keptAgents(list.agents)) delete list.agents;
       return list && { machine, list };
     } catch {
       return undefined;

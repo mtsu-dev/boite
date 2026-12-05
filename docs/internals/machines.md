@@ -532,7 +532,11 @@ machine sends its own (`Models.showKept`), so a purge leaves none of it. It
 stays the copy's after the agents are listed, until that account's own list
 comes (`Models.keeps`): a purge before then still takes it, a client attached
 under the copy (`Store.attach` with the copy kept) keeps it, and it is written
-back only into the copy's own scope. The
+back only into the copy's own scope. It goes at once when the machine's
+account list no longer names that account. The composer asks the machine for
+model lists only once it answers, not from the copy's agents before hello. A
+copy whose agents do not read as providers, accounts and models opens without
+them. The
 agents are written after the rows and only whole: a catalog too large for what
 the rows leave is left out, and a model list that arrives after a write is
 written again.

@@ -447,11 +447,18 @@ export class StartupListState {
 
   /**
    * The machine listed its providers or its accounts: once both are its own, a purge leaves them alone. The copy's model
-   * list stays the copy's until the machine answers that account's own (`Models.keeps`).
+   * list stays the copy's until the machine answers that account's own (`Models.keeps`), and goes at once when the
+   * machine no longer lists that account, which no answer of its own will replace. An account that only fails to list
+   * keeps it on screen as a failed probe keeps a cached list, until a purge or the next list.
    */
   agentsLoaded(): void {
-    const agents = this.#preview?.agents, { store } = this.ctx;
-    if (agents && store.providers !== agents.providers && store.accounts !== agents.accounts) { agents.providers = null; agents.accounts = null; }
+    const agents = this.#preview?.agents, { store, models } = this.ctx;
+    if (!agents || store.providers === agents.providers || store.accounts === agents.accounts) { this.changed(); return; }
+    agents.providers = null;
+    agents.accounts = null;
+    const kept = agents.models;
+    if (kept !== null && !store.accounts.some(account => probeKey(account.providerId, account.id) === kept)) models.dropKept(kept);
+    this.#settlePreview();
     this.changed();
   }
 

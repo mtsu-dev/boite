@@ -150,3 +150,20 @@ test('a look asks nothing for an account that is signed out or failing', () => {
   }
   expect(call).toHaveBeenCalledTimes(1);
 });
+
+test('model discovery waits for the machine to answer: drawn from the saved copy before hello, it asks nothing', async () => {
+  const account = { ...accounts[0]!, status: 'ok' };
+  const call = vi.fn(() => Promise.resolve({ models: [{ id: 'm', name: 'M' }], probedAt: 1 }));
+  const client = { state: 'connecting', call };
+  const store = { providers, accounts: [account], accountOf: () => account, modelsOf: () => [], probeModels: (provider: string, id: string) => cache.probeModels(provider, id) };
+  const cache: Models = new Models({ client, connection, store } as unknown as StoreContext);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  await cache.probeModels('claude', 'acc-1');
+  await cache.probeModelEffort('claude', 'acc-1', 'm');
+  expect(call).not.toHaveBeenCalled();
+  expect(warn).not.toHaveBeenCalled();
+  // Once it answers, the next look asks.
+  client.state = 'ready';
+  await cache.probeModels('claude', 'acc-1');
+  expect(call).toHaveBeenCalledTimes(1);
+});

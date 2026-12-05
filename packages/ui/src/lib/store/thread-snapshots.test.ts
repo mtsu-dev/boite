@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { RpcErrorCode, type Thread, type ThreadSummary } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
@@ -23,8 +23,9 @@ type Params = { threadId?: string; after?: string };
 let stores: Store[] = [];
 let clients: FakeClient[] = [];
 afterEach(() => {
+  const connections = new Set([...stores.map(store => store.client), ...clients]);
   for (const store of stores) store.detach();
-  for (const client of clients) client.close();
+  for (const client of connections) client?.close();
   stores = []; clients = [];
   setThreadSnapshots(undefined);
   localStorage.clear();
@@ -1357,10 +1358,34 @@ test('the copy\'s models leave with a purge that comes after the machine listed 
   expect(store.probedModels[key]).toBeUndefined();
 });
 
-test('a copy whose kept model list holds something other than models is not read', async () => {
-  const { snapshots, scope, write, backend } = await returning();
+test('a copy whose kept model list holds something other than models is read without its agents', async () => {
+  const { snapshots, scope, write, backend, threads } = await returning();
   await write({ agents: { providers: [], accounts: [], models: { key: 'echo::test', list: [null] } } });
-  expect(await snapshots.readList(scope, backend.core!.coreId!)).toBeUndefined();
+  const list = (await snapshots.readList(scope, backend.core!.coreId!))?.list;
+  expect(list?.threads.map(row => row.id)).toEqual(threads.map(row => row.id));
+  expect(list?.agents).toBeUndefined();
+});
+
+test('the copy\'s models leave once the machine lists its accounts without that one: no list of its own will replace them', async () => {
+  const { store, backend, row, key, model } = await keptAgents();
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    const answer = await call(method as never, params);
+    return method === 'accounts.list' ? (answer as { id: string }[]).filter(account => account.id !== row.accountId) : answer;
+  }) as never);
+  let hello = false, probes = true;
+  onTestFinished(() => { probes = false; });
+  // Nothing the machine could say of that account comes: only its account list tells.
+  stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'providers.probe' && probes));
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  } finally {
+    hello = true;
+    await boot;
+  }
+  expect(store.connection).toBe('ready');
+  expect(store.probedModels[key]).toBeUndefined();
 });
 
 test('the copy keeps the agents and the models of the open conversation\'s account', async () => {
