@@ -779,7 +779,7 @@
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-thread-id={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
+  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
     if (event.target !== event.currentTarget || event.key !== 'Escape') return;
     // The touch focus target shares the box's Escape handling, including pending questions.
     onkeydown(event);

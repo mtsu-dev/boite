@@ -232,15 +232,18 @@ describe('a restore of the plain models cache', () => {
     expect(Object.keys(stored()).sort()).toEqual([other, key].sort());
   });
 
-  test('keeps on disk the list of the account the copy still shows', () => {
-    cacheOf({ [key]: [{ id: 'm', name: 'M' }], [other]: [{ id: 'p', name: 'P' }] });
+  test('keeps on disk the list of the account the copy still shows, and shows it once the copy is purged', () => {
+    cacheOf({ [key]: [{ id: 'm', name: 'M', effort: scale }], [other]: [{ id: 'p', name: 'P' }] });
     const reader = acp();
-    reader.showKept(key, [{ id: 'm', name: 'M' }]);
+    reader.showKept(key, [{ id: 'k', name: 'K' }]);
     reader.probedModels = { ...reader.probedModels, [other]: [{ id: 'p', name: 'P2' }] };
     reader.saveModels();
     reader.restoreModels();
-    expect(stored()[key]).toEqual([{ id: 'm', name: 'M' }]);
+    expect(stored()[key]).toEqual([{ id: 'm', name: 'M', effort: scale }]);
     expect(stored()[other]).toEqual([{ id: 'p', name: 'P2' }]);
+    // The machine has not answered that account yet: the purge leaves the cache's list, scale included, on screen.
+    reader.dropKept(key);
+    expect(reader.modelsOf('opencode', 'acc-o')).toEqual([{ id: 'm', name: 'M', effort: scale }]);
   });
 
   test('makes a scale the copy lent before it the machine\'s when the cache names it: written, and kept by a purge', () => {

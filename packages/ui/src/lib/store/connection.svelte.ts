@@ -781,6 +781,19 @@ export class Connection {
     return promise;
   }
 
+  /** The machine's own lists of this load that are in: its providers (answer or `providers.updated` event) and accounts. */
+  #listsIn = new Set<'providers' | 'accounts'>();
+
+  /**
+   * The plain models cache holds lists under both the providers and the accounts: it is read back once the machine sent
+   * both on this load, never against rows still the copy's, and before any write held for them goes out.
+   */
+  listIn(list: 'providers' | 'accounts'): void {
+    if (this.#listsIn.has(list)) return;
+    this.#listsIn.add(list);
+    if (this.#listsIn.size === 2) this.ctx.models.restoreModels();
+  }
+
   async #load(client: Client, generation: number, epoch: number, ready: () => void): Promise<void> {
     const s = this.ctx.store;
     const { accounts, requests } = this.ctx;
@@ -813,10 +826,7 @@ export class Connection {
     const slice = <T>(asked: Promise<T>, apply: (value: T) => void, cancel?: () => void): Promise<void> => asked.then(value => {
       if (current()) apply(value); else cancel?.();
     }).catch(error => { cancel?.(); if (current()) this.ctx.fail(error); });
-    // The cache holds lists under both the providers and the accounts: it is read back once the machine sent both,
-    // never against rows still the copy's.
-    let listsIn = 0;
-    const restoreModels = () => { if (++listsIn === 2) this.ctx.models.restoreModels(); };
+    this.#listsIn = new Set();
     const primary = [
       slice(client.call('projects.list', {}), rows => {
         s.projects = retainRows(s.projects, this.ctx.projects.withPendingArchives(projectRead.apply(rows, s.projects)));
@@ -827,14 +837,15 @@ export class Connection {
       }, () => projectRead.cancel()),
       threadList,
       slice(client.call('providers.list', {}), value => {
-        if (revisions.providers !== this.ctx.metadataRevision.providers) { restoreModels(); return; }
+        // An answer outdated by `providers.updated` is dropped: that event already brought the providers in.
+        if (revisions.providers !== this.ctx.metadataRevision.providers) return;
         s.installStates = installStatesOf(value.loaded);
         this.ctx.accounts.takeProviders(value.loaded, value.rejected);
-        restoreModels();
+        this.listIn('providers');
       }),
       slice(client.call('accounts.list', {}), rows => {
         s.accounts = retainRows(s.accounts, accountRead.apply(rows, s.accounts));
-        restoreModels();
+        this.listIn('accounts');
         this.startup.agentsLoaded('accounts');
       }, () => accountRead.cancel()),
       slice(client.call('settings.get', {}), value => {

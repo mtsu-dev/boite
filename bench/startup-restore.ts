@@ -119,7 +119,7 @@ const PROBE = `(() => {
     }
   };
   const field = () => document.querySelector('[data-testid="composer-input"]');
-  const threadOf = (node) => node?.closest('[data-testid="composer"]')?.dataset.threadId ?? null;
+  const threadOf = (node) => node?.closest('[data-testid="composer"]')?.dataset.composerThread ?? null;
   document.addEventListener('input', (event) => {
     if (event.target !== field() || marks.typed !== null) return;
     marks.typed = performance.now();
@@ -315,7 +315,7 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       // that conversation's empty field holding the key, and at the end the same conversation's field still holds it
       // alone. A run whose transcript never came failed to restore, whatever its field holds.
       const end = await page.evaluate<{ value: string | null; thread: string | null }>(`(field => ({ value: field?.value ?? null,
-        thread: field?.closest('[data-testid="composer"]')?.dataset.threadId ?? null }))(document.querySelector('[data-testid="composer-input"]'))`);
+        thread: field?.closest('[data-testid="composer"]')?.dataset.composerThread ?? null }))(document.querySelector('[data-testid="composer-input"]'))`);
       const kept = marks.transcript !== null && marks.typedOn === longId && end.value === KEY && end.thread === longId;
       // The machine keeps the conversation's draft: the next run starts from an empty field again.
       await page.evaluate(`(field => { if (!field) return; field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('[data-testid="composer-input"]'))`);

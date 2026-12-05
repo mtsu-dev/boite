@@ -540,13 +540,15 @@ While the providers or accounts on screen are the copy's, nothing is written
 from them outside the copy: the plain models cache waits for the machine's
 lists, and the copy's agents go back only into the copy's own scope. The
 machine's providers are in whether they come as the answer to its list or as
-its `providers.updated` event first, which outdates that answer. That
+its `providers.updated` event first, which outdates that answer: the event
+counts as that list's arrival for the read-back below. That
 cache is read back once the machine has sent both its providers and its
 accounts, and only if both match the ones it was written under, never against
 rows still the copy's. Its lists go under this session's own before any write
 held for the machine's agents goes out, so the disk never holds this session's
 lists alone, and the list of an account the machine has not answered yet (the
-one the copy still shows) stays in it. A catalog the machine dropped on this
+one the copy still shows) stays in it; a purge of the copy before that answer
+shows the cache's list for that account instead. A catalog the machine dropped on this
 connection does not come back from it, and leaves the disk with that read, so
 the next launch does not bring it back either. A machine without the
 `catalogDrops` feature drops every list on any `providers.updated`, the

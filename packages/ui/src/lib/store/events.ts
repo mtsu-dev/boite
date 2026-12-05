@@ -416,6 +416,8 @@ export function listen(ctx: StoreContext, client: Client): void {
     s.installStates = installStatesOf(loaded);
     // As `providers.list` would have: its answer, outdated by this event, is then dropped (`Connection.#load`).
     ctx.accounts.takeProviders(loaded, rejected);
+    // The machine's providers are in: with its accounts, the plain models cache is read back before a held write goes.
+    ctx.connection.listIn('providers');
     // A core that names no drop dropped every list on any change.
     if (s.core?.features?.catalogDrops !== true) {
       models.dropProviderProbes([...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])]);

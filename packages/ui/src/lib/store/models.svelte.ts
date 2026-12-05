@@ -256,7 +256,9 @@ export class Models {
     this.#relend(key, scale => scale.kept ? null : scale);
     if (this.#kept?.key !== key) return;
     this.#kept = null;
-    this.#probed = Object.fromEntries(Object.entries(this.#probed).filter(([other]) => other !== key));
+    // The plain cache's list for that account, read back under the machine's agents, stands until the machine answers.
+    const cached = this.#restored[key];
+    this.#probed = cached ? { ...this.#probed, [key]: cached } : Object.fromEntries(Object.entries(this.#probed).filter(([other]) => other !== key));
   }
 
   /**

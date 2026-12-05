@@ -1673,8 +1673,7 @@ test('agents the machine sends as an event before its answer let the models cach
   expect(store.providerOf(row.providerId)?.name).toBe('Kept agent');
   expect(store.probedModels[key]?.length).toBeGreaterThan(0);
   pushed.event!('providers.updated', await backend.call('providers.list', {}));
-  release = true;
-  await boot;
+  // The page leaves while the outdated answer to its own list is still on its way.
   window.dispatchEvent(new Event('pagehide'));
   const cached = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
     .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, ModelInfo[]> }).models?.[key]);
@@ -1682,6 +1681,8 @@ test('agents the machine sends as an event before its answer let the models cach
   const kept = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
     .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, ModelInfo[]> }).models?.[otherKey]);
   expect(kept).toEqual([otherList]);
+  release = true;
+  await boot;
 });
 
 test('a send on a lent scale still asks the model\'s own read before it trusts the level', async () => {
