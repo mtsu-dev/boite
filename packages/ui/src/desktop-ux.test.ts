@@ -621,6 +621,25 @@ test('the sidebar folded, the title bar Activity carries the news dot, opens Act
   }
 });
 
+test('clicking the thread already open behind Activity leaves Activity for it', async () => {
+  await mountOnFake();
+  try {
+    await waitFor(() => document.querySelector('[data-testid=sidebar] [data-testid=thread-row]') !== null);
+    const row = query<HTMLButtonElement>('[data-testid=sidebar] [data-testid=thread-row]');
+    row.click();
+    await waitFor(() => store.openThread?.id === row.dataset['threadId']);
+    inbox.open = true;
+    await waitFor(() => document.querySelector('[data-testid=activity-list]') !== null);
+
+    query<HTMLButtonElement>(`[data-testid=sidebar] [data-testid=thread-row][data-thread-id="${row.dataset['threadId']}"]`).click();
+    await waitFor(() => !inbox.open, 200);
+    expect(inbox.open).toBe(false);
+    await waitFor(() => document.querySelector('[data-testid=activity-list]') === null);
+  } finally {
+    inbox.open = false;
+  }
+});
+
 /** No question or permission open in the project: a row's state is then its status alone. */
 function quiet(projectId: string) {
   const ids = new Set(store.threadsOf(projectId).map((thread) => thread.id));

@@ -1,4 +1,5 @@
 import { Store, store } from './store.svelte';
+import { inbox } from './inbox.svelte';
 import { handOver, type Box } from './store/drafts.svelte';
 import { showDeviceNotices, type AgentPane } from './store/layout.svelte';
 import { threadActive, type AgentAddress, type GroupCore } from '@boite/contracts';
@@ -610,6 +611,9 @@ export class Workspace {
     ++this.#generation;
     this.#moveTo(target);
     target.visible = true;
+    // A named thread or draft takes the card back from Activity, the one already open behind it included,
+    // which ActivityList.svelte's watch on the open thread cannot see change.
+    if (threadId || projectId !== undefined || options.draftId !== undefined) inbox.open = false;
     if (threadId) await (options.match ? target.open(threadId, true, options) : target.open(threadId));
     else if (projectId !== undefined || options.draftId !== undefined) target.startDraft(projectId, options);
     else {
