@@ -402,9 +402,11 @@ export const SCENARIOS: Record<string, Scenario> = {
   'agents.session.new starts an idle mochi over at once, marks who asked with the note, and refuses a note over the limit': async (env) => {
     const setup = await echo(env);
     const selection = { providerId: setup.provider.id, accountId: setup.account.id, model: setup.model, effort: null, permissionMode: 'default' as const };
-    const agent = await env.call('agents.profile.save', { value: { name: 'Fresh', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+    // Paused, it holds its introduction: an active mochi first streams it back through echo, 7 KB in
+    // 5 ms steps, which outran the wait on a loaded macOS runner.
+    const agent = await env.call('agents.profile.save', { value: { name: 'Fresh', domain: '', instructions: '', avatar: '', selection, status: 'paused' } });
     const { threadId } = await env.call('agents.open', { agentId: agent.id });
-    await until('the mochi thread to settle', async () => (await summary(env, threadId)).status === 'idle');
+    same((await summary(env, threadId)).status, 'idle', 'the mochi thread runs no turn');
     await refusedWith(env.call('agents.session.new', { agentId: agent.id, note: 'x'.repeat(4001) }), RpcErrorCode.InvalidParams);
     same(await env.call('agents.session.new', { agentId: agent.id, note: 'Next: the changelog.' }), { agentId: agent.id, threadId, when: 'done' }, 'an idle thread starts over at once');
     const marks = (await env.call('threads.get', { threadId })).messages.flatMap(message => message.parts.flatMap(part => part.type === 'text' && part.newConversation ? [part.newConversation] : []));
