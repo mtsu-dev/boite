@@ -30,6 +30,7 @@ import type { Core } from './core.ts';
 import { stagedForRemoval } from './checkout-removal.ts';
 import { messageOf } from './errors.ts';
 import { claimsBranch, openLinkedHeads, type LinkedHead } from './linked-pull-requests.ts';
+import type { MergedPrProof } from './pull-requests.ts';
 import { occupiesCheckout } from './threads/occupancy.ts';
 import { withLoad } from './threads/records.ts';
 import { BRANCH_PREFIX, worktreeRoot } from './worktree.ts';
@@ -214,20 +215,19 @@ export class WorktreeCleanup {
     const roots = await this.#roots(project);
     const own = await realKey(project.path);
     const reserved = await Promise.all(this.#core.drafts.reservedPaths().map(realKey));
-    const ours: { worktree: Listed; key: string }[] = [];
-    for (const worktree of listed) {
-      // A path on shared storage can take long to resolve: the pass stops between them, as on main.
-      if (this.#stopped(deadline) || budget.removals === 0) break;
-      if (worktree.main || stagedForRemoval(worktree.path)) continue;
-      const key = await realKey(worktree.path);
-      if (key !== own && roots.some((root) => key !== root && inside(root, key))) ours.push({ worktree, key });
-    }
     // A folder deleted outside git: nothing left to check, only a registration git keeps.
     const vanished = (worktree: Listed) => !existsSync(worktree.path) && this.#core.worktrees.reservations.holder(worktree.path) === null;
     const done: WorktreeCleanupResult[] = [];
     const seen = new Set<string>();
-    for (const { worktree, key } of ours) {
+    // One loop, as on main: each path is resolved and settled in turn, so a
+    // slow path on shared storage stops the pass only after what came before it.
+    for (const worktree of listed) {
       if (this.#stopped(deadline) || budget.removals === 0) break;
+      if (worktree.main || stagedForRemoval(worktree.path)) continue;
+      const key = await realKey(worktree.path);
+      // A resolution that used up the pass leaves that worktree to the next one.
+      if (this.#stopped(deadline)) break;
+      if (key === own || !roots.some((root) => key !== root && inside(root, key))) continue;
       seen.add(key);
       if (vanished(worktree)) {
         // A prune would also drop the HEAD and index of any worktree that is only unavailable for now.
@@ -304,7 +304,8 @@ export class WorktreeCleanup {
     // A person's hold: git's own remove and prune pass it by, and so does the cleanup.
     if (worktree.locked !== null) return `git keeps it locked${worktree.locked ? ` (${worktree.locked})` : ''}`;
     const { branch, head } = worktree;
-    // Read before any check: the removal goes only from this same folder.
+    // Captured before the contents and commit are checked: the removal goes
+    // only from this same folder, and a replacement after it is refused when seen.
     const folder = await folderIdentity(worktree.path);
     if (folder === null) return 'its folder cannot be read';
     // The cheap reads first; `removeSettled` reads everything again before it removes.
@@ -319,28 +320,29 @@ export class WorktreeCleanup {
     let merged: { sha: string; branch: string | null; number: number; url: string } | null = null;
     if (await this.sweep.unmerged(project, worktree)) {
       // Work that landed without a pull request, or under another head, is reported (`APPLIED`), never removed.
-      const unproved = async (): Promise<string> => {
-        if (await this.sweep.appliedIn(project, head, branch) !== null) return APPLIED;
-        const defaults = (await this.sweep.defaultHeads(project, branch)).map((base) => base.ref.replace(/^refs\/(heads|remotes)\//, ''));
-        return `commits on no other branch, not in ${defaults.length > 0 ? defaults.join(' or ') : 'a default branch'}, and no merged pull request names its head`;
-      };
       if (budget.proofs === 0) return null;
       budget.proofs--;
       const owner = standing.find((holder) => !holder.deleted) ?? standing[0];
+      let proof: MergedPrProof | null;
       try {
-        const proof = await this.#core.pullRequests.proveMerged({
+        proof = await this.#core.pullRequests.proveMerged({
           id: owner?.id ?? (`worktrees:${project.id}` as ThreadId),
           cwd: worktree.path,
           branch: owner?.branch ?? branch,
           projectId: project.id,
         });
-        if (proof === null || proof.sha !== head) return await unproved();
-        merged = { sha: proof.sha, branch: proof.branch, number: proof.number, url: proof.url };
-        reason = 'pr-merged';
       } catch {
         // No gh, no GitHub remote, a lookup that failed: the worktree waits for a later pass.
-        return await unproved();
+        proof = null;
       }
+      // Outside the lookup's `try`: a failed local read here is the worktree's error, not the forge's.
+      if (proof === null || proof.sha !== head) {
+        if (await this.sweep.appliedIn(project, head, branch) !== null) return APPLIED;
+        const defaults = (await this.sweep.defaultHeads(project, branch)).map((base) => base.ref.replace(/^refs\/(heads|remotes)\//, ''));
+        return `commits on no other branch, not in ${defaults.length > 0 ? defaults.join(' or ') : 'a default branch'}, and the cleanup could not verify a merged pull request for this head`;
+      }
+      merged = { sha: proof.sha, branch: proof.branch, number: proof.number, url: proof.url };
+      reason = 'pr-merged';
     }
     // A restore or a thread that arrived during the awaits above is one
     // `removeSettled` refuses: it checks every thread again as git deletes,

@@ -645,6 +645,32 @@ describe('settled worktree cleanup', () => {
     for (const path of [recent, mine, elsewhere, active]) expect(existsSync(path)).toBe(true);
   });
 
+  test('a worktree listed before a path whose resolution uses up the pass is still removed', async () => {
+    const project = await repoProject();
+    const root = worktreeRoot(project.path);
+    for (const name of ['one', 'two']) {
+      git(project.path, 'worktree', 'add', '-q', '-b', `boite/${name}`, join(root, name));
+      ageGitFiles(join(root, name));
+    }
+    // Whichever git lists second sits on slow shared storage: resolving it takes past the deadline.
+    const order = git(project.path, 'worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).map((line) => realpathSync(line.slice('worktree '.length)));
+    const [first, slow] = order.slice(1);
+    const now = Date.now.bind(Date);
+    let late = 0;
+    const clock = spyOn(Date, 'now').mockImplementation(() => now() + late);
+    const realpath = promisedFs.realpath.bind(promisedFs);
+    const resolving = spyOn(promisedFs, 'realpath').mockImplementation((async (path: string) => {
+      if (path === slow) late = 24 * 3_600_000;
+      return realpath(path);
+    }) as typeof promisedFs.realpath);
+    restoreSpawn = () => { resolving.mockRestore(); clock.mockRestore(); };
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ path: first, reason: 'clean' })]);
+    expect(existsSync(first!)).toBe(false);
+    expect(existsSync(slow!)).toBe(true);
+    expect(late).toBeGreaterThan(0);
+  });
+
   test('a worktree no thread stands in stays while a live thread links an open pull request on its branch', async () => {
     const project = await repoProject();
     const linked = join(worktreeRoot(project.path), 'linked');
@@ -1054,7 +1080,7 @@ describe('why a settled worktree stays', () => {
     expect(await cleanup.run()).toEqual([]);
     expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
     // A failed git read would say so instead: the dangling name was read, and nothing stood in for it.
-    expect(kept()).toEqual([expect.stringContaining('commits on no other branch, not in a default branch, and')]);
+    expect(kept()).toEqual([expect.stringContaining('commits on no other branch, not in a default branch, and the cleanup could not verify a merged pull request for this head')]);
 
     // No remote default at all: init.defaultBranch names trunk, as new worktrees start from it; main is not looked at.
     git(project.path, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
@@ -1174,6 +1200,35 @@ describe('why a settled worktree stays', () => {
     expect((await rejection(client.call('worktrees.remove', { projectId: project.id, path: thread.cwd }))).reason).toMatchObject({
       rpc: { message: expect.stringContaining('commits on no other branch') },
     });
+    expect(branches(project)).toContain(thread.branch!);
+  });
+
+  test('a local read that fails after the pull request lookup is the worktree\'s error, read once', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Default branch unreadable');
+    commitWork(thread.cwd);
+    await client.call('threads.archive', { threadId: thread.id });
+    let reads = 0;
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    const failing = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
+      // The lookup answers: its merged pull request names another commit.
+      if (command === 'gh') {
+        const pr = { number: 12, url: 'https://github.com/example/repo/pull/12', state: 'MERGED', headRefName: thread.branch, headRefOid: 'f'.repeat(40), headRepository: { name: 'repo' }, headRepositoryOwner: { login: 'example' }, isCrossRepository: false, mergedAt: '2026-10-15T10:00:00Z' };
+        return spawn(id, process.execPath, ['-e', `console.log(${JSON.stringify(JSON.stringify([pr]))})`], options);
+      }
+      // The default branch lookup's ref list fails; `--contains` reads go through.
+      if (command === 'git' && args.includes('for-each-ref') && !args.includes('--contains')) {
+        reads++;
+        return spawn(id, command, ['rev-parse', '--verify', '-q', 'refs/heads/no-such-branch'], options);
+      }
+      return spawn(id, command, args, options);
+    });
+    restoreSpawn = () => failing.mockRestore();
+    const logs = cleanupLogs();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(reads).toBe(1);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([expect.stringContaining('git could not check it: git for-each-ref failed')]);
     expect(branches(project)).toContain(thread.branch!);
   });
 

@@ -355,9 +355,9 @@ minutes per pass. A worktree qualifies when all of these hold:
   non-fork GitHub pull request has that exact commit as its head. The
   proof is the one [merged pull requests](#merged-pull-requests) use, so a
   squash or rebase merge counts. A worktree no thread stands in is asked for
-  by branch name only. These reads, `git status` and the removal itself
-  see the repository as the person's git does, replacements and grafts
-  included, as on `main` before.
+  by branch name only. As on `main`, the containing-ref read honours grafts
+  and turns replacements off (`--no-replace-objects`), while `git status`,
+  `branch -d` and the removal commands use the ordinary git view.
 
 A head on no other branch whose changes are already in the default branch,
 as when the work was pushed rebased, cherry-picked or squashed with no pull
@@ -398,7 +398,9 @@ after its checks is looked at again only an hour later or once its HEAD moves
 
 `WorktreeSweep.removeSettled` takes the worktree the cleanup checked by the
 path git lists, its real path, branch, head and folder (device, inode and
-change time, read before any check), and goes on only while git lists that
+change time, captured after the grace and occupancy checks and before the
+checkout's contents and commit are checked; a replacement after that
+snapshot is refused when it is seen), and goes on only while git lists that
 same worktree in that same folder, read again before and under the
 registration lock: a checkout made again at that path, even on the same
 branch and commit, or a path that now resolves elsewhere, stays. It applies

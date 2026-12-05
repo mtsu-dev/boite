@@ -59,7 +59,7 @@ interface DefaultHead { ref: string; oid: string }
 /** A folder itself: a checkout made again at the same path has another inode or change time. */
 export interface FolderIdentity { dev: bigint; ino: bigint; ctimeNs: bigint }
 
-/** `path`'s own identity (`lstat`), read before anything about it is checked; null without one. */
+/** `path`'s own identity (`lstat`), read before its contents and commit are checked; null without one. */
 export async function folderIdentity(path: string): Promise<FolderIdentity | null> {
   const info = await lstat(path, { bigint: true }).catch(() => null);
   return info === null ? null : { dev: info.dev, ino: info.ino, ctimeNs: info.ctimeNs };
