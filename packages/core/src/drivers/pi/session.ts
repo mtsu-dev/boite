@@ -649,7 +649,7 @@ export class PiSession {
       // Protected launch already removes every native/discovered resource.
       // --no-tools would also suppress its mandatory registered tools; the
       // captured toolsAllowed field still enforces a host tool-free context.
-      ...(this.#protection ? [] : contextArgs(ctx.thread.contextMode)),
+      ...(this.#protection ? [] : contextArgs(ctx.thread.contextMode, !!ctx.mochi)),
     ];
     const writeExtension = this.#protection?.asset ?? extensionWriter();
     // Explicit extensions precede discovery. Put effort first without moving launcher arguments or user hooks.

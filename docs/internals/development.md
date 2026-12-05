@@ -1222,6 +1222,7 @@ Real-provider tests use CLI logins and spend tokens. Run selected cases from
 | Variable | Test and boundary |
 | --- | --- |
 | `BOITE_E2E_CLAUDE=1` | `test/claude.live.test.ts`: turn, resume, native import and warm process |
+| `BOITE_E2E_CLAUDE_MOCHI=1` | `test/claude.mochi-brain.live.test.ts`: the CLI the SDK ships against a local stand-in for the API, so no login and no token; the user's CLAUDE.md files, hook, skill and output style reach a thread and not a [mochi](mochis.md#its-brain-and-nothing-else), and a deny rule holds for both |
 | `BOITE_E2E_OPENCODE=1` | `test/opencode.live.test.ts`: ACP turn and cold resume |
 | `BOITE_E2E_OPENCODE2=1` | `test/opencode2.live.test.ts`: OpenCode 2 native API turn, cold resume and plan mode; `BOITE_E2E_OPENCODE2_MODEL` names the model |
 | `BOITE_E2E_GROK=1` | `test/grok.live.test.ts`: default login, model/effort and cold resume; empty isolated homes can open sign-in |

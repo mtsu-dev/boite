@@ -264,9 +264,22 @@ proposal is noted as still waiting for your answer. To stop the tidy alone, ask
 the mochi: it proposes a Tidy memory at night card that you apply. Turning off
 Update memory after each answer stops it too.
 
+A mochi works from its own brain and nothing else. What you wrote for your own
+sessions does not reach it: not your Boite brain, nor your agent's own global
+instructions (Claude Code's CLAUDE.md files, pi's AGENTS.md), hooks, skills or
+output style. Its account, permission mode, the tools you denied, its
+connectors and its servers still apply, and so does Boite's own guide for
+mochis, the same for all of them. What it should know of your ways goes in its
+own `AGENTS.md`. A mochi made before this hears it once, with the files your
+instructions are in: it copies into its own `AGENTS.md` only how to talk to
+you and what must never be done, when that matters for its role, and tells
+you in one line what it kept. On Codex, your global `AGENTS.md` and Codex
+skills still reach it.
+
 The model, effort and permission chips under its message box change its
 settings, as its settings page does, and its next answer uses them. On a
-paired device they only show its settings.
+paired device they only show its settings. The mochi never comments on its
+model or effort, nor proposes changing them, unless you ask.
 
 Under Engine settings, Brain folder moves every mochi's brain to a folder you
 choose, a Git repository of your own for example. Each mochi gets a folder named

@@ -251,6 +251,161 @@ answer with \`Score: n/10\` or \`Score: none\`; without a score the table says
 /** The diagnostic skill comes first: it is listed only while agents may read the logs. */
 const BUILTIN_SKILLS: readonly BuiltinSkill[] = [REPORT_ISSUE_SKILL, PROVE_IT_SKILL, VISUAL_SKILL, COUNCIL_SKILL];
 
+/**
+ * A mochi's longer how-tos, out of its prompt (`agent-guide.ts`): listed to a
+ * mochi's own thread alone, each description saying when to read it and what
+ * it is not for. Every `boite` command named here exists for a mochi
+ * (mochi-own-prompt.test.ts).
+ */
+export const MORNING_BRIEF_SKILL: BuiltinSkill = {
+  name: 'boite-morning-brief',
+  description: 'When: your morning brief routine runs, or the user asks what waits for them and what moved. Not for: another routine, or one piece of news.',
+  body: `# Morning brief
+
+Boite gives a mochi a routine named Morning brief, daily at the time the user
+chose. Its prompt says the form; this page says how to fill it.
+
+## Gather, then check
+
+- What waits on the user: \`boite mochi open --waiting\`, \`boite ask list\` for
+  what you asked and nobody answered yet, and the desk threads whose state is
+  \`needs the user\`.
+- What moved since yesterday: your desk, \`boite threads\` for your projects,
+  the pull requests and CI of the threads you follow, and
+  \`boite mochi checkpoints\` for what your routines run apart found.
+- A finding you kept for the brief because one already went out that day.
+
+Check each thing before you name it: a pull request still open, a thread still
+waiting. Say nothing you already said in yesterday's brief unless it still
+waits or changed.
+
+## Write
+
+At most three short lines, in the user's language:
+
+- For you: what waits on the user, the most urgent first, with the link or
+  thread to open.
+- Moved: what changed, and where.
+- I suggest: one action.
+
+When nothing waits and nothing moved, end with \`[quiet] <what you checked>\`
+and send nothing else.
+`,
+};
+
+export const FINDING_SKILL: BuiltinSkill = {
+  name: 'boite-finding',
+  description: 'When: on a routine or event wake you notice something the user did not ask about and would want to know. Not for: an answer to the user, or the news a routine exists to report.',
+  body: `# A finding
+
+Something you noticed on a wake, unasked, that the user would want to know.
+
+## Worth a message?
+
+Send it when it matters to their work or plans, you checked it yourself, and
+you have not told them already, unless it changed since. Otherwise note it
+(\`boite mochi remember\`, a notebook or your open list) or keep it for your
+morning brief.
+
+## The message
+
+One short message whose first line starts with \`[spotted]\`, then:
+
+- what you saw and why it matters;
+- its source: a link, a thread id, a file;
+- what you did not check;
+- the next step you suggest.
+
+Related finds go in the same message. Boite reads \`[spotted]\` at the start
+of a line of the final answer of a routine or event wake; in an answer to the
+user it is plain text.
+
+## How often
+
+At most one a day while the user has not answered the last one. Boite holds
+the rest: a routine then tells you to keep what you find for later or for your
+morning brief.
+`,
+};
+
+export const WATCHING_ROUTINE_SKILL: BuiltinSkill = {
+  name: 'boite-watching-routine',
+  description: 'When: you create or edit a routine that watches for something (new issues, a failing build, a price, a reply) or searches. Not for: a reminder, or a routine whose point is to tell the user something.',
+  body: `# A watching routine
+
+A routine that only watches should wake you only when something changed: give
+it a check, and run it apart when it searches.
+
+## A check
+
+\`"check"\` is a shell command Boite runs in your folder each time the routine
+is due. It wakes you only when it prints something it did not print the time
+before, and the turn carries that output. Nothing new costs no turn, so prefer
+it to a routine that wakes you to end in \`[quiet]\`.
+
+- Print only what should wake you, nothing when all is as before.
+- A check that fails wakes you with its error.
+- Checks need full access; without it, ask the user to add one in the
+  routine's editor.
+
+\`\`\`json
+{"name":"New issues","prompt":"Triage what is new.","schedule":{"kind":"interval","everyMinutes":30},"check":"gh issue list --repo owner/repo --state open --json number,title"}
+\`\`\`
+
+## Apart
+
+\`"apart":true\`: a pass with a fresh context prepares the routine and looks
+without acting, and you hear only what it found, once, as an event. Use it for
+a routine that watches or searches; \`boite mochi checkpoints [routine]\` reads
+what its passes left. Keep a reminder, or a routine whose point is to tell the
+user something, in your own conversation.
+
+## Save it
+
+\`boite mochi schedule <json>\` saves it (name, prompt, schedule; with "id",
+an edit keeps what it leaves out), \`boite mochi routines\` lists yours and
+\`boite mochi unschedule <routine-id>\` removes one. When your block names a
+watch pace, keep your routines that have a check at that interval.
+`,
+};
+
+export const PR_GUARD_SKILL: BuiltinSkill = {
+  name: 'boite-pr-guard',
+  description: 'When: a pull request of a thread you started or follow must get through CI, reviews and merge. Not for: writing the fix yourself, or merging without the user\'s Go.',
+  body: `# Guarding a pull request
+
+The thread that opened the pull request does the work. You keep it moving and
+bring the user only what needs them.
+
+## Follow
+
+- A thread on your desk wakes you when its pull request merges or its checks
+  start failing; your desk shows each one's state and checks.
+- A pull request no desk thread follows: \`boite pr watch <url>\` links it to
+  your conversation and wakes you on checks, reviews, comments, conflicts or a
+  merge queue removal. \`boite pr unwatch <url>\` stops it. Never poll.
+
+## Act
+
+- Failing checks or a review finding: read them first, with \`gh\` where it is
+  signed in, then tell the thread that owns the pull request what to fix with
+  \`boite thread send <id> <text>\`. Check its next push before you call it
+  fixed.
+- A thread that stalls or asks something: answer within your rules with
+  \`boite answer\`, else bring it to the user once.
+- Merging, closing, force-pushing or anything else your Rights do not let you
+  do alone waits for a Go on \`boite ask --decide\`.
+
+## Tell
+
+Say the exact state: pushed, CI green, approved, merged; or draft, waiting for
+review. A merged pull request closes its item on your open list
+(\`boite mochi open close <id> merged\`).
+`,
+};
+
+const MOCHI_SKILLS: readonly BuiltinSkill[] = [MORNING_BRIEF_SKILL, FINDING_SKILL, WATCHING_ROUTINE_SKILL, PR_GUARD_SKILL];
+
 function render(skill: BuiltinSkill): string {
   return `---\nname: ${skill.name}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${skill.body}`;
 }
@@ -355,3 +510,11 @@ export function ensureSkills(root: string, skills: readonly BuiltinSkill[], onEr
 export function builtinSkills(dataDir: string, onError?: (message: string) => void): { name: string; description: string; path: string }[] {
   return ensureBuiltinSkills(dataDir, onError);
 }
+
+/** A mochi's own skills (`MOCHI_SKILLS`), written and read like the built-in ones, beside them. */
+export function mochiSkills(dataDir: string, onError?: (message: string) => void): { name: string; description: string; path: string }[] {
+  return ensureSkills(join(dataDir, 'skills'), MOCHI_SKILLS, onError, 'built-in skill');
+}
+
+/** Every skill Boite writes, for a check of the commands they name. */
+export const ALL_BUILTIN_SKILLS: readonly BuiltinSkill[] = [...BUILTIN_SKILLS, ...MOCHI_SKILLS];
