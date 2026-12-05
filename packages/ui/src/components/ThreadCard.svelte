@@ -73,7 +73,7 @@
   const away = $derived(owner.connection !== 'ready');
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
-  const place = $derived(placeName(where, bot));
+  const place = $derived(placeName(where, bot, thread.projectId !== null));
   /** "Offline" said once: on the place line, unless the card's head, the place's machine or the row's own state
       (work it last saw, ThreadState.svelte) already says it. */
   const chip = $derived(away && !placed && !where?.host?.away && stateForm(kind) !== 'work');

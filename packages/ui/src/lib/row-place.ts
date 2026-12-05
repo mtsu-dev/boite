@@ -7,9 +7,9 @@ type Placed = { machine: Host; project: Project | undefined; thread: Pick<Thread
 /** A row's place: its project's name, the machine as a place (`MachinePlace.svelte`), and both in words. */
 export type RowPlace = { project?: string; host?: HostMark; text: string };
 
-/** The place line's name, unless the bot's pill beside it already says it (a mochi's own conversation, a thread it runs outside any project). */
-export function placeName(where: RowPlace | undefined, bot: { name: string } | null): string | null {
-  return where?.project && where.project !== bot?.name ? where.project : null;
+/** The place line's name, unless it is the bot's pill beside it: a thread outside any project is placed by its bot's name. */
+export function placeName(where: RowPlace | undefined, bot: { name: string } | null, inProject: boolean): string | null {
+  return where?.project && (inProject || where.project !== bot?.name) ? where.project : null;
 }
 
 /**

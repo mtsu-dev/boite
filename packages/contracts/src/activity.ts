@@ -217,7 +217,9 @@ export function activityThreadState(thread: ThreadSummary, delegated: Delegated)
  */
 export function activityEvents<E extends ActivitySource<{ id: string; store: RowSource<Delegated> }>>(all: readonly E[]): ActivityEvent<E>[] {
   const stateOf = (entry: E) => activityThreadState(entry.thread, rowAsks(entry.machine.store, entry.thread.id));
-  const entries = all.filter(entry => feedThread(entry.thread) && (!entry.thread.agentSessionId || stateOf(entry) === 'waiting'));
+  // A mochi comes in for its own request only: one its sub-agent holds is that sub-agent's row.
+  const ownAsk = (entry: E) => held(entry.machine.store, 'question', entry.thread.id) || held(entry.machine.store, 'permission', entry.thread.id);
+  const entries = all.filter(entry => feedThread(entry.thread) && (!entry.thread.agentSessionId || ownAsk(entry)));
   const key = (entry: E, id = entry.thread.id) => `${entry.machine.id}\n${id}`;
   const byKey = new Map(entries.map(entry => [key(entry), entry]));
   const parentOf = (entry: E) => entry.thread.parentThreadId ? byKey.get(key(entry, entry.thread.parentThreadId)) : undefined;

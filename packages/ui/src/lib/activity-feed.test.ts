@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { stateInbox, type PermissionRequest, type QuestionRequest, type ThreadSummary } from '@boite/contracts';
+import { stateInbox, workingChildren, type PermissionRequest, type QuestionRequest, type ThreadSummary } from '@boite/contracts';
 import { activityFeed, feedOperation, readableThreads, storeNeeds } from './activity-feed';
 
 const NOW = Date.UTC(2026, 10, 7, 12);
@@ -133,4 +133,14 @@ test('Mark all as read clears every failure, stop and finish, never a decision; 
   // Once read, only the decisions are left.
   const after = activityFeed(threads.map(t => ({ machine, thread: { ...t, unread: t.id === 'stopped', ...(t.id === 'stopped' ? { interruptionReadAt: NOW } : {}) }, project: undefined })));
   expect(after.map(row => [row.thread.id, row.kind]).sort()).toEqual([['asks', 'question'], ['push', 'permission'], ['stopped', 'done']]);
+});
+
+test('a mochi comes into Activity for its own request only: a permission its sub-agent holds is the sub-agent\'s row', () => {
+  const mochi = thread('mochi', { status: 'running', agentSessionId: 'mochi' as ThreadSummary['agentSessionId'] });
+  const child = thread('child', { status: 'waiting', parentThreadId: 'mochi' as ThreadSummary['parentThreadId'] });
+  const permissions = [{ id: 'p', threadId: 'child', toolName: 'Bash', input: { command: 'pwd' }, description: null, createdAt: NOW }] as unknown as PermissionRequest[];
+  const children = workingChildren([mochi, child]);
+  const store = { pendingQuestions: [], pendingPermissions: permissions, subagents: (id: string) => children.get(id as ThreadSummary['id']) ?? null };
+  const feed = activityFeed([mochi, child].map(t => ({ machine: { id: 'local', store }, thread: t, project: undefined })));
+  expect(feed.map(row => [row.thread.id, row.kind, row.verb])).toEqual([['child', 'permission', 'allow']]);
 });

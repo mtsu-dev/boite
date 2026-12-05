@@ -57,6 +57,8 @@ test('S2: the inbox lists what Activity lists: no read failure, a mochi conversa
     thread('thr_child_failed', { status: 'error', unread: true, parentThreadId: 'thr_parent' } as Partial<ThreadSummary>),
   ];
   spyOn(harness.core.threads, 'list').mockReturnValue(threads);
+  // The mochi holds its own question; one only its sub-agent held would be the sub-agent's row.
+  spyOn(harness.core.threads, 'listQuestions').mockReturnValue([{ id: 'q_mochi', threadId: 'thr_mochi', text: 'Merge the fix?', options: [], createdAt: 1 }] as unknown as ReturnType<typeof harness.core.threads.listQuestions>);
   const inbox = reading(await readState(harness.core, 'inbox'), 'inbox').inbox;
   expect(inbox.map(row => [row.threadId, row.kind, row.section])).toEqual([
     ['thr_waiting', 'question', 'needs'],
