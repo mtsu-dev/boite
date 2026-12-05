@@ -111,12 +111,13 @@ describe('worktrees.list', () => {
     expect(entries).toHaveLength(7);
     expect(entries.some((entry) => realKey(entry.path) === realKey(project.path))).toBe(false);
     expect(byPath(entries, clean)).toEqual({
-      path: expect.any(String), branch: 'boite/clean', dirty: false, unmerged: false, missing: false,
+      path: expect.any(String), branch: 'boite/clean', dirty: false, unmerged: false, applied: false, missing: false,
       threadId: null, threadTitle: null, threadArchived: false,
     });
     expect(byPath(entries, modified)).toMatchObject({ dirty: true, unmerged: false });
     expect(byPath(entries, untracked)).toMatchObject({ dirty: true, unmerged: false });
-    expect(byPath(entries, unmerged)).toMatchObject({ dirty: false, unmerged: true });
+    // An empty commit changes nothing the default branch lacks: reported as applied, still unmerged.
+    expect(byPath(entries, unmerged)).toMatchObject({ dirty: false, unmerged: true, applied: true });
     expect(byPath(entries, kept)).toMatchObject({ dirty: false, unmerged: false });
     expect(byPath(entries, gone)).toMatchObject({ missing: true, dirty: false, unmerged: false, branch: 'boite/gone' });
     expect(byPath(entries, manual)).toMatchObject({ branch: null, dirty: false, unmerged: false, missing: false });

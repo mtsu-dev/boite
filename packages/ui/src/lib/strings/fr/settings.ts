@@ -408,6 +408,7 @@ export const fr: Translation = {
       remove: 'Supprimer',
       dirty: 'modifications non commitées',
       unmerged: 'commits sur aucune autre branche',
+      applied: 'ses changements sont déjà sur la branche par défaut ; rien n\'a été supprimé',
       missing: 'dossier disparu',
       heldBy: 'utilisé par « {title} »',
       archivedThread: 'fil archivé : « {title} »',

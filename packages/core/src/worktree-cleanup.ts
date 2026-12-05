@@ -2,14 +2,13 @@
  * Removes the worktrees the core created once their work is settled. A
  * worktree goes when every thread standing in it has been archived (or done,
  * or deleted) for an hour, it is on a branch, nothing in it is uncommitted or
- * ignored, and its head is on another branch, is already in the project's
- * default branch (it landed rebased, cherry-picked or squashed,
- * `WorktreeSweep.appliedIn`) or a merged pull request names that exact head.
- * The removal itself is `WorktreeSweep.removeSettled`, of that same
- * worktree only: a final check of the checkout, ignored files included, and
- * a branch deletion at the verified SHA, except on `applied`, where only
- * the tracked files go, in place: the branch, git's registration and the
- * checkout's `.git` file stay (`retireCheckout`).
+ * ignored, and its head is on another branch or a merged pull request
+ * names that exact head. The removal itself is `WorktreeSweep.removeSettled`,
+ * of that same worktree only: a final check of the checkout, ignored files
+ * included, and a branch deletion at the verified SHA. A head whose changes
+ * the default branch already has (it landed rebased, cherry-picked or
+ * squashed, `WorktreeSweep.appliedIn`) but no other proof stays whole, with
+ * its branch: that reason is logged, and Settings shows it.
  *
  * A registration whose folder is gone stays, for a person or
  * `git worktree prune` to drop, and never stops the rest of its project. Why
@@ -29,7 +28,6 @@ import { join, resolve } from 'node:path';
 import type { Project, ThreadId, ThreadSummary, ThreadWorktreeRemoval } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { stagedForRemoval } from './checkout-removal.ts';
-import { forgetRetirements, recoverRetirements, retiredCheckout } from './checkout-retire.ts';
 import { messageOf } from './errors.ts';
 import { claimsBranch, openLinkedHeads, type LinkedHead } from './linked-pull-requests.ts';
 import { occupiesCheckout } from './threads/occupancy.ts';
@@ -40,6 +38,14 @@ import { folderIdentity, inside, realKey, WorktreeSweep, type Listed } from './w
 
 /** How long every thread in a worktree must have been put away: Undo and second thoughts come first. */
 const SETTLED_GRACE_MS = 60 * 60_000;
+
+/**
+ * Why an unmerged head stays when the default branch already has its changes
+ * (`WorktreeSweep.appliedIn`): `worktrees.kept` carries it as its reason. A
+ * matching tree says nothing of the commits behind it, nor of the worktree's
+ * own git state, so this proof never removes anything.
+ */
+const APPLIED = 'applied';
 const START_DELAY_MS = 5 * 60_000;
 const INTERVAL_MS = 10 * 60_000;
 /** Removals per pass: a backlog of a hundred worktrees drains over an hour, not in one burst of git. */
@@ -139,10 +145,6 @@ export class WorktreeCleanup {
     const removed: WorktreeCleanupResult[] = [];
     const now = Date.now();
     for (const [key, until] of this.#kept) if (until <= now) this.#kept.delete(key);
-    // A retirement a crash cut short gets its files back before any worktree is looked at.
-    await recoverRetirements(this.#core).catch((error: unknown) => {
-      this.#core.log('warn', `could not put back an interrupted cleanup: ${messageOf(error)}`, { source: 'worktree-cleanup', event: 'worktrees.cleanupFailed' });
-    });
     let holders: Holder[] | null = null;
     let heads: LinkedHead[] | null = null;
     for (const project of this.#core.journal.listProjects()) {
@@ -213,16 +215,11 @@ export class WorktreeCleanup {
     const own = await realKey(project.path);
     const reserved = await Promise.all(this.#core.drafts.reservedPaths().map(realKey));
     const ours: { worktree: Listed; key: string }[] = [];
-    const keys = new Set<string>();
     for (const worktree of listed) {
       if (worktree.main || stagedForRemoval(worktree.path)) continue;
       const key = await realKey(worktree.path);
-      keys.add(key);
-      // A finished retirement: only git's own state is left, for a person to restore or remove.
-      if (retiredCheckout(this.#core, key, worktree.path)) continue;
       if (key !== own && roots.some((root) => key !== root && inside(root, key))) ours.push({ worktree, key });
     }
-    forgetRetirements(this.#core, project.id, keys);
     // A folder deleted outside git: nothing left to check, only a registration git keeps.
     const vanished = (worktree: Listed) => !existsSync(worktree.path) && this.#core.worktrees.reservations.holder(worktree.path) === null;
     const done: WorktreeCleanupResult[] = [];
@@ -271,7 +268,8 @@ export class WorktreeCleanup {
   #keep(project: Project, worktree: Listed, key: string, reason: string): void {
     if (this.#why.get(key)?.reason === reason) return;
     this.#why.set(key, { projectId: project.id, reason });
-    this.#core.log('info', `kept the worktree ${worktree.path}: ${reason}`, {
+    const text = reason === APPLIED ? 'its changes are already on the default branch (applied); nothing was removed, and its branch still holds commits on no other branch' : reason;
+    this.#core.log('info', `kept the worktree ${worktree.path}: ${text}`, {
       source: 'worktree-cleanup', event: 'worktrees.kept', data: { projectId: project.id, branch: worktree.branch, reason },
     });
   }
@@ -317,12 +315,13 @@ export class WorktreeCleanup {
     if (unsaved.length > 0) return unsaved.join('; ');
     let reason: ThreadWorktreeRemoval['reason'] = 'clean';
     let merged: { sha: string; branch: string | null; number: number; url: string } | null = null;
-    const unmerged = await this.sweep.unmerged(project, worktree);
-    // A local read before any GitHub call: work that landed without a pull request, or under another head.
-    if (unmerged && await this.sweep.appliedIn(project, head, branch) !== null) reason = 'applied';
-    else if (unmerged) {
-      const defaults = (await this.sweep.defaultHeads(project, branch)).map((base) => base.ref.replace(/^refs\/(heads|remotes)\//, ''));
-      const unproved = `commits on no other branch, not in ${defaults.length > 0 ? defaults.join(' or ') : 'a default branch'}, and no merged pull request names its head`;
+    if (await this.sweep.unmerged(project, worktree)) {
+      // Work that landed without a pull request, or under another head, is reported (`APPLIED`), never removed.
+      const unproved = async (): Promise<string> => {
+        if (await this.sweep.appliedIn(project, head, branch) !== null) return APPLIED;
+        const defaults = (await this.sweep.defaultHeads(project, branch)).map((base) => base.ref.replace(/^refs\/(heads|remotes)\//, ''));
+        return `commits on no other branch, not in ${defaults.length > 0 ? defaults.join(' or ') : 'a default branch'}, and no merged pull request names its head`;
+      };
       if (budget.proofs === 0) return null;
       budget.proofs--;
       const owner = standing.find((holder) => !holder.deleted) ?? standing[0];
@@ -333,12 +332,12 @@ export class WorktreeCleanup {
           branch: owner?.branch ?? branch,
           projectId: project.id,
         });
-        if (proof === null || proof.sha !== head) return unproved;
+        if (proof === null || proof.sha !== head) return await unproved();
         merged = { sha: proof.sha, branch: proof.branch, number: proof.number, url: proof.url };
         reason = 'pr-merged';
       } catch {
         // No gh, no GitHub remote, a lookup that failed: the worktree waits for a later pass.
-        return unproved;
+        return await unproved();
       }
     }
     // A restore or a thread that arrived during the awaits above is one
@@ -349,7 +348,7 @@ export class WorktreeCleanup {
     const late = () => claimsBranch(openLinkedHeads(this.#core.journal), branch, remotes) ? `a live thread links an open pull request on ${branch}` : null;
     let removal: { branch: string | null; branchDeleted: boolean };
     try {
-      removal = await this.sweep.removeSettled(project, { path: worktree.path, key, branch, head, folder }, merged, reason === 'applied', late);
+      removal = await this.sweep.removeSettled(project, { path: worktree.path, key, branch, head, folder }, merged, late);
     } catch (error) {
       return `the removal refused: ${messageOf(error)}`;
     }
@@ -366,7 +365,7 @@ export class WorktreeCleanup {
       const thread: ThreadSummary | null = holder.deleted ? null : this.#core.journal.getThread(holder.id);
       if (thread) this.#core.bus.emit('thread.updated', withLoad(this.#core, thread));
     }
-    const why = merged ? `pull request #${merged.number} merged` : reason === 'applied' ? 'its changes are already in a default branch' : 'nothing left that another branch lacks';
+    const why = merged ? `pull request #${merged.number} merged` : 'nothing left that another branch lacks';
     this.#core.log('info', `removed the settled worktree ${worktree.path} (${why})${removal.branch ? `, branch ${removal.branch} ${removal.branchDeleted ? 'deleted' : 'kept'}` : ''}`, {
       source: 'worktree-cleanup', event: 'worktrees.removed', data: { projectId: project.id, reason, branchDeleted: removal.branchDeleted },
     });

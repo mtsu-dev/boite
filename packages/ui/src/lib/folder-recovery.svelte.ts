@@ -16,7 +16,7 @@ export function removalInfo(removal: ThreadWorktreeRemoval): string {
   const when = relativeTime(removal.removedAt);
   const why = removal.reason === 'pr-merged' && removal.pullRequest
     ? fill(t.merged, { when, number: String(removal.pullRequest.number) })
-    : fill(removal.reason === 'applied' ? t.applied : t.clean, { when });
+    : fill(t.clean, { when });
   const branch = removal.branch === null ? '' : fill(removal.branchDeleted ? t.branchDeleted : t.branchKept, { branch: removal.branch });
   return `${why} ${branch}`.trim();
 }

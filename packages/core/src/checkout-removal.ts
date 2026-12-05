@@ -396,8 +396,7 @@ export interface SettledCheckout {
  * settled removal refuses: git would drop the registration's HEAD and index.
  * A settled removal also refuses another folder than the one checked, and a
  * tracked file git status was told to skip (assume-unchanged, or a present
- * skip-worktree entry). An `applied` worktree never comes here: it keeps its
- * registration (`retireCheckout`).
+ * skip-worktree entry).
  */
 export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation, settled?: SettledCheckout): Promise<CheckoutGitResult> {
   if (!existsSync(path)) return settled ? failure(`${path} is gone: its registration stays with its HEAD and index`) : git(['worktree', 'remove', path]);

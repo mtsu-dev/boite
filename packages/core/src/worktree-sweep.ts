@@ -20,7 +20,6 @@ import { fetchedRepositories } from './pull-requests.ts';
 
 export { inside } from './checkouts.ts';
 import { assertCheckoutVacant, publishInterruptedCheckoutRecoveries, realKey, removeCleanCheckout, restoreInterruptedCheckout, withVacantCheckout } from './checkout-removal.ts';
-import { retireCheckout, retiredCheckout } from './checkout-retire.ts';
 import { listCheckoutRecoveries } from './checkout-recovery.ts';
 export { realKey } from './checkout-removal.ts';
 import { followedRemote, withRegistration, worktreeRoot } from './worktree.ts';
@@ -49,15 +48,9 @@ interface GitRun {
 
 /**
  * How a branch may go once its worktree is removed: at `sha`, and with
- * `requireContainment` only while another branch holds that commit. With
- * `applied` (a default branch has every change of it, `appliedIn`), only the
- * worktree's files go: an equal tree says nothing of the commits behind it,
- * nor of the worktree's own git state, and the disk space is in the files.
- * The branch stays, and so do the registration, its admin folder and the
- * checkout's `.git` file (`retireCheckout`): HEAD, index and reflogs, which
- * gc reads, and private refs and ORIG_HEAD, which gc does not.
+ * `requireContainment` only while another branch holds that commit.
  */
-type BranchProof = { sha: string; branch: string | null; requireContainment?: true; applied?: true };
+type BranchProof = { sha: string; branch: string | null; requireContainment?: true };
 
 /** A default branch as `for-each-ref` reads it. */
 interface DefaultHead { ref: string; oid: string }
@@ -187,9 +180,12 @@ export class WorktreeSweep {
       Promise.all(listed.map((worktree) => realKey(worktree.path))),
       this.holders(project, listed),
     ]);
-    // A finished retirement has no files left to show; one still running, cut short or given its files back stays listed.
-    const linked = listed.flatMap((worktree, at) => (worktree.main || keys[at] === own || retiredCheckout(this.core, keys[at]!, worktree.path) ? [] : [{ worktree, key: keys[at] as string }]));
-    return inOrder(linked, DESCRIBE_AT_ONCE, ({ worktree, key }) => this.describe(project, worktree, key, holders));
+    const linked = listed.flatMap((worktree, at) => (worktree.main || keys[at] === own ? [] : [{ worktree, key: keys[at] as string }]));
+    // Read once for the list: whether a default branch already has the changes of an unmerged head. A failed read says no.
+    let defaults: Promise<DefaultHead[]> | null = null;
+    const applied = (worktree: Listed) => worktree.head === null ? Promise.resolve(false)
+      : this.appliedIn(project, worktree.head, worktree.branch, defaults ??= this.defaultHeads(project, null)).then((found) => found !== null, () => false);
+    return inOrder(linked, DESCRIBE_AT_ONCE, ({ worktree, key }) => this.describe(project, worktree, key, holders, applied));
   }
 
   async remove(params: { projectId: ProjectId; path: string; force?: boolean }): Promise<{ ok: true; branchDeleted: boolean }> {
@@ -237,20 +233,17 @@ export class WorktreeSweep {
    * other: git must still list that path, real key, branch and head, here and
    * again under the registration gate. An unmerged head passes only when
    * `merged` names it, the head of a pull request GitHub says was merged (a
-   * squash or rebase merge leaves those commits on no local branch), or, with
-   * `applied`, when a default branch already has every change of the head
-   * (`appliedIn`). Once the cleanup chose `applied` it stays the proof, even
-   * if another branch has come to hold the head since: only the files go
-   * and the registration stays. Only a worktree on a branch goes: a
+   * squash or rebase merge leaves those commits on no local branch). A head
+   * whose changes a default branch already has (`appliedIn`) proves nothing
+   * here: the cleanup keeps it. Only a worktree on a branch goes: a
    * detached head would lose its last reference if its witness went during
    * the removal. The checkout must still be there, on that branch at that
    * head once staged, under git's locks on its HEAD and index
    * (`removeCleanCheckout`). `late` is asked again as the removal takes its
    * reservation. The branch then goes only if it still points at that head
-   * and no other worktree has it, and never on `applied`. Any ignored file
-   * keeps the worktree.
+   * and no other worktree has it. Any ignored file keeps the worktree.
    */
-  async removeSettled(project: Project, checked: CheckedWorktree, merged: { sha: string; branch: string | null } | null, applied = false, late?: LateRefusal): Promise<{ branch: string | null; branchDeleted: boolean }> {
+  async removeSettled(project: Project, checked: CheckedWorktree, merged: { sha: string; branch: string | null } | null, late?: LateRefusal): Promise<{ branch: string | null; branchDeleted: boolean }> {
     const { path } = checked;
     const listed = await this.listed(project);
     const target = listed.find((worktree) => worktree.path === path);
@@ -262,11 +255,7 @@ export class WorktreeSweep {
     const entry = await this.describe(project, target, checked.key, await this.holders(project, listed));
     if (entry.missing) throw refused(`${path} is already gone`, { projectId: project.id, path });
     if (entry.dirty) throw refused('This worktree has uncommitted changes.', { projectId: project.id, path, dirty: true });
-    let proof: BranchProof | null = merged !== null && checked.head === merged.sha ? merged : null;
-    if (applied) {
-      // Contained by now or still applied: either way the files alone go.
-      proof = !entry.unmerged || await this.appliedIn(project, checked.head, checked.branch) !== null ? { sha: checked.head, branch: checked.branch, applied: true } : null;
-    }
+    const proof: BranchProof | null = merged !== null && checked.head === merged.sha ? merged : null;
     if (entry.unmerged && proof === null) throw refused('This worktree has commits on no other branch.', { projectId: project.id, path, unmerged: true });
     const branchDeleted = await this.detach(project, path, target, proof ?? { sha: checked.head, branch: checked.branch, requireContainment: true }, { checked, late });
     return { branch: checked.branch, branchDeleted };
@@ -288,9 +277,7 @@ export class WorktreeSweep {
    * `merged-only` lets git
    * keep a branch it does not see merged (`branch -d`); `force` deletes it
    * (`branch -D`); a proof deletes it only while it still points at the
-   * proved head (`update-ref -d` compares first) and no worktree has it. An
-   * `applied` proof removes no registration and no branch, and makes no git
-   * write: only the tracked files go, in place (`retireCheckout`).
+   * proved head (`update-ref -d` compares first) and no worktree has it.
    */
   private async detach(project: Project, path: string, target: Listed, branchRule: 'force' | 'merged-only' | BranchProof, settledBy?: { checked: CheckedWorktree; late?: LateRefusal }): Promise<boolean> {
     // A vanished directory loses its registration to the same unforced `remove` (git 2.55 exits 0 on it).
@@ -304,8 +291,6 @@ export class WorktreeSweep {
     const remove = () => {
       if (typeof branchRule === 'string') return git(removal);
       if (settled === null) throw refused(`${path} has a detached head: only a worktree on a branch is removed on its own`, { projectId: project.id, path });
-      // Only `applied` keeps a branch that may not hold every commit the worktree made: git keeps everything, only reads run.
-      if (branchRule.applied) return retireCheckout(this.core, project.id, target.path, settledBy!.checked.key, (args) => this.read(project, project.path, args), settled);
       return removeCleanCheckout(this.core, target.path, git, undefined, settled);
     };
     const removed = await this.registered(project, async (): Promise<GitRun> => {
@@ -338,7 +323,6 @@ export class WorktreeSweep {
   /** `late` is asked again under the lock, with no await before the deletion starts. */
   private async deleteProvedBranch(project: Project, branch: string, proof: BranchProof, late?: LateRefusal): Promise<GitRun> {
     if (proof.branch !== branch) return { code: 1, stdout: '', stderr: `the merge proof is for ${proof.branch ?? 'a detached head'}, not ${branch}` };
-    if (proof.applied) return { code: 1, stdout: '', stderr: 'its changes are in a default branch, but its commits and its registration stay' };
     // One locked section: `update-ref` does not refuse a branch a worktree has, so
     // no registration may take the branch back between the list and the deletion.
     return this.registered(project, async () => {
@@ -408,7 +392,8 @@ export class WorktreeSweep {
     };
   }
 
-  async describe(project: Project, worktree: Listed, key: string, holders: { key: string; thread: ThreadSummary }[]): Promise<WorktreeEntry> {
+  /** `applied` reads `WorktreeEntry.applied` for an unmerged head; false without it. */
+  async describe(project: Project, worktree: Listed, key: string, holders: { key: string; thread: ThreadSummary }[], applied?: (worktree: Listed) => Promise<boolean>): Promise<WorktreeEntry> {
     // A removal holds this checkout: no git may start in it, and it is about to be gone.
     const leaving = (): boolean => this.core.worktrees.reservations.holder(worktree.path) !== null;
     let missing = leaving() || !(await exists(worktree.path));
@@ -427,6 +412,7 @@ export class WorktreeSweep {
       branch: worktree.branch,
       dirty,
       unmerged,
+      applied: unmerged && applied !== undefined && await applied(worktree),
       missing,
       threadId: holder?.id ?? null,
       threadTitle: holder?.title ?? null,
@@ -516,10 +502,13 @@ export class WorktreeSweep {
    * with replacements and grafts off (`ANCESTRY_ENV`): no merge, no merge
    * driver, nothing written. Null when no default branch is known or a
    * change is missing. `own`, the worktree's branch, is no witness. It
-   * proves the files only: the branch keeps the commits.
+   * proves the files only, never the commits behind them: it is reported,
+   * and removes nothing. `heads`: `defaultHeads(project, null)`, read once
+   * for many heads.
    */
-  async appliedIn(project: Project, head: string, own: string | null): Promise<DefaultHead | null> {
-    for (const base of await this.defaultHeads(project, own)) {
+  async appliedIn(project: Project, head: string, own: string | null, heads?: Promise<DefaultHead[]>): Promise<DefaultHead | null> {
+    const bases = heads === undefined ? await this.defaultHeads(project, own) : (await heads).filter((base) => own === null || base.ref !== `refs/heads/${own}`);
+    for (const base of bases) {
       const fork = await this.read(project, project.path, ['merge-base', base.oid, head]);
       if (fork.code !== 0) continue;
       const [changed, differs] = await Promise.all([this.changedPaths(project, fork.stdout.trim(), head), this.changedPaths(project, base.oid, head)]);
