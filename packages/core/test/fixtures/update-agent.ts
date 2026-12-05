@@ -14,11 +14,20 @@
  * installs 1.2.0 once `<state file>.go` exists, so a test can look while it
  * runs; a gate still shut after 30 s fails it. With
  * `FAKE_HANG=1`, `--version` answers and then hangs with a child on its pipes.
+ *
+ * A copy of Bun standing for a standalone binary tells itself apart from the
+ * one that replaces it: `<state file>.identity` holds `{ id, otherwise }`,
+ * and `--version` run by any other file than the one `id` names prints
+ * `otherwise`, the version the replacement stands for.
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 
 const [stateFile = '', command = ''] = process.argv.slice(2);
-const installed = existsSync(stateFile) ? readFileSync(stateFile, 'utf8').trim() : '1.0.0';
+const identity = `${stateFile}.identity`;
+const replaced = existsSync(identity) ? JSON.parse(readFileSync(identity, 'utf8')) as { id: string; otherwise: string } : null;
+const installed = replaced !== null && statSync(process.execPath, { bigint: true }).ino.toString() !== replaced.id
+  ? replaced.otherwise
+  : existsSync(stateFile) ? readFileSync(stateFile, 'utf8').trim() : '1.0.0';
 
 if (command === '--version' && process.env['FAKE_HANG'] === '1') {
   // A launcher that answers, leaves a child holding its output pipe, and never exits.

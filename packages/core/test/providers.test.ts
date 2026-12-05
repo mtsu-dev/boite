@@ -436,7 +436,10 @@ describe('providers', () => {
       // Version 2 refuses `--port`, which version 1's line carries.
       expect(profile?.launch?.args).toEqual(['acp']);
       expect(profile?.isolation).toEqual({ XDG_DATA_HOME: '{isolationDir}', XDG_CONFIG_HOME: '{isolationDir}', XDG_STATE_HOME: '{isolationDir}/state' });
-      expect(profile?.update).toEqual({ args: ['upgrade'], latestNpm: '@opencode/cli' });
+      // A copy no installer owns gets the program of its platform's npm package.
+      const platform = { windows: 'windows', linux: 'linux', macos: 'darwin' }[os];
+      const binary = os === 'windows' ? 'opencode.exe' : 'opencode';
+      expect(profile?.update).toEqual({ args: ['upgrade'], latestNpm: '@opencode/cli', standalone: { npm: `@opencode/cli-${platform}-{arch}`, path: `package/bin/${binary}` } });
       // Delegation goes through Boite: OpenCode 2's own subagent tool is denied, in its own permission syntax.
       expect(JSON.parse(profile?.env?.['OPENCODE_CONFIG_CONTENT'] ?? '{}')).toEqual({ permissions: [{ action: 'subagent', resource: '*', effect: 'deny' }] });
       // The name both versions install under counts only at major 2 here, and only at major 1 for OpenCode 1.

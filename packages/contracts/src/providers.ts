@@ -119,6 +119,14 @@ export interface ProviderSelfUpdate {
    * updater still runs when the user asks for it.
    */
   args: string[];
+  /**
+   * Where the program of the release `latestNpm` names sits on npm, for a copy
+   * no installer owns: a binary copied into a folder of the user's own. Boite
+   * puts that member of the package's tarball in its place rather than run an
+   * updater that cannot tell how the copy was installed. `npm` is the package,
+   * `{arch}` standing for `x64` or `arm64`; `path` the member, `package/...`.
+   */
+  standalone?: { npm: string; path: string };
 }
 
 /**

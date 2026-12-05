@@ -107,6 +107,11 @@ for that machine and find the Agent updates card:
   skipped. If that reinstall fails too, the agent shows the error. An agent
   updated by its own tool, like Grok, gets no rollback: a failed update shows
   its error.
+- An agent program you copied into a folder yourself, such as OpenCode 2's,
+  is updated by Boite from the agent's published package. Only that file
+  changes. If the new version does not start, the one you had comes back and
+  the new version is skipped. If Boite cannot write that folder, the error says
+  so and what to do instead.
 - An agent whose newest version Boite cannot read shows Checks by itself and
   Run its updater.
 

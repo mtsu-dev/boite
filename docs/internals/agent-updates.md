@@ -50,7 +50,7 @@ lower on the same Providers page.
 | Route | Applies to | Installed version | Newest version | Update |
 | --- | --- | --- | --- | --- |
 | `managed` | a release Boite downloaded into its agents directory | the release record | the version the shipped descriptor pins, or the one its publisher names | `providers.install`, checksum included |
-| `self` | the user's own install, found on PATH or at a known path | the agent's `--version` | the npm `latest` tag, or the agent's own check | `npm install -g` for a global npm install of the `latestNpm` package, else the agent's own updater |
+| `self` | the user's own install, found on PATH or at a known path | the agent's `--version` | the npm `latest` tag, or the agent's own check | `npm install -g` for a global npm install of the `latestNpm` package, the program of its npm platform package for a [standalone copy](#standalone-copies), else the agent's own updater |
 
 A managed release only moves with a Boite release, because its URL and SHA-256
 are pinned in the descriptor, unless its install block names a publisher
@@ -82,6 +82,10 @@ A profile opts in with an `update` block:
 - `latestNpm`: an npm package whose `latest` tag names the newest release.
 - `latestArgs`: arguments that print JSON carrying `latestVersion`, for an
   agent that checks by itself. Grok uses `update --check --json`.
+- `standalone`: the npm platform package holding the program of each release,
+  `{arch}` standing for `x64` or `arm64`, and the program's path in its
+  tarball. It needs `latestNpm`, which names the release. OpenCode 2 names
+  `@opencode/cli-<system>-{arch}` and `package/bin/opencode[.exe]`.
 
 An executable candidate can carry `updateEnv`, set only when the updater runs
 from that candidate. It stands in for a launcher Boite skips: Codex's npm
@@ -145,6 +149,58 @@ it through apt whatever the descriptor's `update` block says:
 version is listed, no update is announced and `Run its updater` stays on the
 row. Claude, Codex, OpenCode, Grok and pi ship with a block that names its
 newest release. Muse Code has no updater, so it is not listed.
+
+### Standalone copies
+
+A program copied by hand into a folder of the user's own, such as OpenCode 2's
+binary copied to `~/.local/bin/opencode2.exe`, has no installer behind it.
+`opencode2 upgrade` then exits with 1 and `Could not detect the installation
+method`, and its `--method curl` needs a Bash that MinGit does not have
+(2026-12-05). When the profile's `update` block names `standalone`, Boite
+replaces such a copy itself. A copy is standalone by where it sits, never by
+what its updater prints: not a global npm install; no `node_modules`, `Cellar`,
+`Caskroom`, `WinGet`, `scoop` or `chocolatey` folder in its real path; not
+under `/nix/store/` or `/snap/`; not in the folder of one of the profile's
+`file` candidates (the agent's own installer, Boite's managed release); and a
+native executable of the system, not a script or a shim. On another
+architecture than x64 and arm64, and for any other copy, the agent's own
+updater runs as before. `packages/core/src/providers/update-standalone.ts`:
+
+1. The program's version is read. A copy already on the release or later is
+   left as it is, and the row is read again.
+2. The core's user must be able to create a file beside the program. When it
+   cannot, the update fails before any download, naming the folder and the two
+   ways out: let that user write it, or replace the program by hand with the
+   package's member.
+3. `<registry>/<package>/<version>` is read. Its tarball must come from the
+   registry's own origin with a SHA-512 `integrity`, the digest npm checks. A
+   package missing for this system fails with what to install instead. The
+   download fails after 30 s of silence, the whole update after 15 minutes.
+4. The tarball lands in `<dataDir>/agents/<id>/standalone/`, hashed as it is
+   written and refused on any other digest. Only the member is unpacked, by the
+   tar reader of managed installs, which refuses links and escaping paths. The
+   folder is deleted afterwards, whatever happened.
+5. The member is copied beside the program as `<program>.boite-new`, with the
+   program's permission bits on Linux and macOS.
+6. The swap waits, two minutes at most, until no process Boite started from the
+   agent is left. The update already released the agent's sessions and holds
+   its turns; a sign-in or a model check may still run it. Then, with nothing
+   awaited in between, the program becomes `<program>.boite-previous` and the
+   new file takes its name. Windows renames a running program but does not
+   delete it, so a copy the user still runs in a terminal goes on under its new
+   name.
+7. The version is read, twice at most. When the new program answers, the old
+   one is deleted. When it does not, it becomes `<program>.boite-failed`, the
+   old one gets its name back, and the release is skipped like a broken npm
+   release; the row says so.
+
+Nothing is written outside the program's folder and the data directory, and
+only the program changes: a copy of the same binary under another name beside
+it, such as `opencode.exe` next to `opencode2.exe`, keeps its version. The
+default build of the package is the one installed. OpenCode's `-baseline`
+builds for x64 processors without AVX2 and its `-musl` builds for Alpine are
+not chosen: such a machine gets a program that does not start, which step 7
+puts back and skips.
 
 Every run of an agent goes through the process registry under the synthetic
 thread `update:<provider id>`, so it is traced and capped like any other agent
@@ -337,7 +393,8 @@ The client treats that machine as having no updates and shows no error.
 
 Tests: `packages/core/test/updates.test.ts` runs a fixture agent with a real
 updater, and turns on the echo driver for pauses (`[tool:<ms>]` is a tool call
-that runs that long); `tests/e2e/agent-update-pause.test.ts` captures a paused
+that runs that long); `packages/core/test/update-standalone.test.ts` replaces a
+copy of Bun first on PATH from a local server playing the npm registry; `tests/e2e/agent-update-pause.test.ts` captures a paused
 and a resumed turn on a real core; `tests/e2e/harness-updates.test.ts` checks machine ownership and captures
 the update controls at desktop and phone widths on the fake client
 (`?fake=1&updates=1`).
