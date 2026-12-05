@@ -536,7 +536,9 @@ comes (`Models.keeps`): a purge before then still takes it, a client attached
 under the copy (`Store.attach` with the copy kept) keeps it, and it is written
 back only into the copy's own scope. It goes as soon as the machine's
 account list no longer names that account, even if its providers never list.
-While the providers or accounts on screen are the copy's, nothing is written
+A switch to another machine clears the last one's providers and accounts, so
+they are neither drawn for it nor written into its copy; the same machine at a
+new port keeps them. While the providers or accounts on screen are the copy's, nothing is written
 from them outside the copy: the plain models cache waits for the machine's
 lists, and the copy's agents go back only into the copy's own scope. The
 machine's providers are in whether they come as the answer to its list or as
@@ -547,7 +549,9 @@ accounts, and only if both match the ones it was written under, never against
 rows still the copy's. No write of that cache goes out on a connection before
 it was read back, whatever asked for one (an answer, a purge of the copy, the
 page leaving): its lists go under this session's own first, so the disk never
-holds this session's lists alone, and the list of an account the machine has not answered yet (the
+holds this session's lists alone, and it goes under the providers and accounts
+the cache was read back against; a write the last connection still held for
+its own read-back is dropped when the store attaches to the next one, and the list of an account the machine has not answered yet (the
 one the copy still shows) stays in it; a purge of the copy before that answer
 shows the cache's list for that account instead. A catalog the machine dropped on this
 connection does not come back from it, and leaves the disk with that read, so

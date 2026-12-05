@@ -246,6 +246,11 @@ export class Models {
     this.#restored = {};
     this.#droppedHere.clear();
     this.#readBack = false;
+    // A write the last connection held for its read-back never goes out: it would land under that machine's key with
+    // this one's lists.
+    this.#stopTimer();
+    this.#saveLists = null;
+    this.#heldSave = false;
     this.probedModels = {};
     if (kept) this.showKept(kept.key, kept.list);
   }
@@ -358,11 +363,8 @@ export class Models {
   #modelCacheKey(): string { return 'boite.models.v1:' + JSON.stringify([this.ctx.store.endpointUrl, this.ctx.store.core?.dataDir]); }
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
   #saveKey = '';
-  /**
-   * The lists the held write's models were probed under, and their JSON: read
-   * at the flush, they could already say what a later `accounts.list` wrote
-   * into the same rows (`retainRows`).
-   */
+  /** The lists the held write's models were probed under, and their JSON: read at the flush, they could already say
+   * what a later `accounts.list` wrote into the same rows (`retainRows`). */
   #saveLists: { providers: unknown; accounts: unknown; json: string } | null = null;
   /**
    * A save asked while the agents were the copy's (`saveModels`). A machine whose providers never list keeps it held
@@ -379,11 +381,9 @@ export class Models {
   #onPageHide: (() => void) | null = null;
 
   /**
-   * Writes the probed models to `localStorage` at most once a
-   * `MODEL_CACHE_WRITE_MS`, the state at the end of the burst; leaving the
-   * page or detaching the store writes what waits at once. Every probe used to serialize providers,
-   * accounts and all the lists on the main thread. The write carries the
-   * providers and accounts of the moment it was asked for, not of the flush.
+   * Writes the probed models to `localStorage` at most once a `MODEL_CACHE_WRITE_MS`, the state at the end of the
+   * burst; leaving the page or detaching the store writes what waits at once. Every probe used to serialize providers,
+   * accounts and all the lists on the main thread. The write carries the lists of the moment it was asked for.
    */
   saveModels(): void {
     // The startup copy keeps the open conversation's list too: a list that came after its last write is written again.
@@ -397,9 +397,7 @@ export class Models {
     // Another machine's cache, or models probed under other lists, is written before this one waits.
     if (this.#saveTimer !== null && changed) this.flushModels();
     this.#saveKey = key;
-    if (this.#saveLists === null || changed) {
-      this.#saveLists = { providers, accounts, json: `"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)}` };
-    }
+    if (this.#saveLists === null || changed) this.#saveUnder(providers, accounts);
     if (this.#saveTimer !== null) return;
     this.#saveTimer = setTimeout(() => this.flushModels(), MODEL_CACHE_WRITE_MS);
     if (this.#onPageHide === null && typeof window !== 'undefined') {
@@ -410,16 +408,23 @@ export class Models {
 
   #flush = () => this.flushModels();
 
+  #saveUnder(providers: unknown, accounts: unknown): void {
+    this.#saveLists = { providers, accounts, json: `"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)}` };
+  }
+
+  #stopTimer(): void {
+    if (this.#saveTimer !== null) clearTimeout(this.#saveTimer);
+    this.#saveTimer = null;
+    if (this.#onPageHide === null) return;
+    window.removeEventListener('pagehide', this.#onPageHide);
+    this.#onPageHide = null;
+  }
+
   /** The write `saveModels` holds, now; before this connection read the cache back, it waits for that read. */
   flushModels(): void {
     // Written before, it would hold this session's lists alone and lose the other accounts' the disk keeps.
     if (this.#saveTimer === null || !this.#readBack) return;
-    clearTimeout(this.#saveTimer);
-    this.#saveTimer = null;
-    if (this.#onPageHide !== null) {
-      window.removeEventListener('pagehide', this.#onPageHide);
-      this.#onPageHide = null;
-    }
+    this.#stopTimer();
     const lists = this.#saveLists;
     this.#saveLists = null;
     if (lists === null) return;
@@ -453,9 +458,11 @@ export class Models {
         this.#relend(lentKey, (scale, id) => scale.kept && this.#cacheNames(lentKey, id, scale.effort) ? { ...scale, kept: false } : scale);
       }
       this.probedModels = { ...this.#restored, ...this.probedModels };
+      // The write goes under the lists the cache was just read back against, or the next launch could not read it.
+      if (this.#saveTimer !== null) { this.#saveKey = key; this.#saveUnder(s.providers, s.accounts); }
     }
     // A write held for this session goes out now, over the lists just read back: the disk never holds this session's
-    // lists alone.
+    // lists alone. A write `flushModels` held back until this read (its timer already gone) goes out here too.
     this.flushModels();
   }
 

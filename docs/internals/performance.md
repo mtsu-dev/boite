@@ -544,9 +544,9 @@ after the other with
 The machine's load was 15 during the before runs and 28 during the after runs,
 from other work: the times are not comparable between the two and are given
 for the after build only. The counts are what changed. A rerun of the phone
-cells on the final revision, at load 14 to 25, kept 0 px, 5/5 chips, 5/5
-first taps and 5/5 keys, with the key typed at 2262 (2586) ms on loopback and
-2541 (2756) ms on the slow link.
+cells on the final revision, at load 11 to 19, kept 0 px, 5/5 chips, 5/5
+first taps and 5/5 keys, with the key typed at 1259 (1541) ms on loopback and
+2742 (3068) ms on the slow link.
 
 Two causes put the phone's field 48 px off, both on the way the models
 reach the composer:

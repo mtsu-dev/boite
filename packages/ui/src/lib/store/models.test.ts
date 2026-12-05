@@ -209,6 +209,20 @@ test('a purge of the copy takes off the scales the copy lent, not one an answer 
   expect(cache.modelsOf('opencode', 'acc-o').map(row => [row.id, row.effort])).toEqual([['a', undefined], ['b', scale]]);
 });
 
+test('a write the last machine held for its read-back never lands once the store moved to another', () => {
+  const cache = models();
+  const live = (cache as unknown as { ctx: { store: { endpointUrl: string } } }).ctx.store;
+  cache.takeProbed('claude::acc-1', [{ id: 'opus', name: 'Opus' }]);
+  cache.saveModels();
+  // The store detaches before that machine's lists came in, and attaches to another, which reads its own cache back.
+  cache.flushModels();
+  live.endpointUrl = 'ws://127.0.0.1:2';
+  cache.resetProbed(false);
+  cache.restoreModels();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(Object.keys(localStorage).filter(name => name.includes('127.0.0.1:1'))).toEqual([]);
+});
+
 describe('a restore of the plain models cache', () => {
   const opencode = { id: 'opencode', name: 'OpenCode', protocol: 'acp', models: [] };
   const scale = { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' };
@@ -248,6 +262,21 @@ describe('a restore of the plain models cache', () => {
     // Once read back, the write holds both.
     reader.restoreModels();
     expect(Object.keys(stored()).sort()).toEqual([other, key].sort());
+  });
+
+  test('a write asked under lists still incomplete goes out under the ones the cache was read back against', () => {
+    cacheOf({ [other]: [{ id: 'p', name: 'P' }] });
+    const reader: Models = models({ providers: [opencode], accounts: [], modelsOf: (provider: string, id: string) => reader.modelsOf(provider, id) });
+    const live = (reader as unknown as { ctx: { store: { accounts: unknown[] } } }).ctx.store;
+    // An answer comes while the machine's accounts are not all in yet; then they are, and the cache is read back.
+    reader.takeProbed(key, [{ id: 'm', name: 'M' }]);
+    reader.saveModels();
+    live.accounts = accounts;
+    reader.restoreModels();
+    const next = acp();
+    next.restoreModels();
+    expect(next.probedModels[other]).toEqual([{ id: 'p', name: 'P' }]);
+    expect(next.probedModels[key]).toEqual([{ id: 'm', name: 'M' }]);
   });
 
   test('keeps on disk the list of the account the copy still shows, and shows it once the copy is purged', () => {

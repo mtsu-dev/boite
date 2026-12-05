@@ -397,6 +397,8 @@ export class Connection {
     s.threads = [];
     // What the next core answers replaces these; one that cannot answer must not show the last one's.
     s.harnessUpdates = [];
+    // Another machine's agents, kept until it lists its own, would be drawn and written into its startup copy.
+    if (!reconnectingLocal) { s.providers = []; s.accounts = []; s.installStates = {}; this.ctx.accounts.rejectedProviders = []; }
     s.todos = {};
     s.resources = [];
     s.trace = [];
