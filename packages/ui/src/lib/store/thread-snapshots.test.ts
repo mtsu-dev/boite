@@ -616,7 +616,8 @@ test.each(['untouched', 'moved'] as const)('a copy read in the window after hell
   release();
   await new Promise(resolve => setTimeout(resolve, 50));
   expect(projectThreadView.working).toEqual(user === 'untouched' ? [key('p')] : []);
-  expect({ folds: { ...projectThreadView.folds }, recent: { ...projectThreadView.recent } }).toEqual(user === 'untouched' ? { folds, recent: layout.recent } : now);
+  // Saved before the Mochis category existed: the restore leaves that fold as it starts, open.
+  expect({ folds: { ...projectThreadView.folds }, recent: { ...projectThreadView.recent } }).toEqual(user === 'untouched' ? { folds: { ...folds, mochis: true }, recent: layout.recent } : now);
   startup.stop();
   projectThreadView.resetFolds();
 });

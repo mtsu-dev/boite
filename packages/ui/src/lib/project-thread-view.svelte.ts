@@ -7,13 +7,13 @@ export type ProjectThreadKind = typeof PROJECT_GROUPS[number];
  * user) or idle (no thread at all). Archived projects are not a section: they leave the list for their own fold.
  */
 export type ProjectSection = 'working' | 'open' | 'paused' | 'idle';
-/** Every fold of the Projects view: each section with a header, and the archived projects. */
-export type ProjectFold = Exclude<ProjectSection, 'open'> | 'archived';
+/** Every fold of the Projects view: each section with a header, the archived projects, and the Mochis category over them (SidebarMochis.svelte). */
+export type ProjectFold = Exclude<ProjectSection, 'open'> | 'archived' | 'mochis';
 /**
  * Each fold's state at launch, on desktop and phone alike: what holds work starts open, what holds no thread starts
  * closed. The startup snapshot can restore the folds left open on this device.
  */
-export const PROJECT_FOLDS_OPEN: Readonly<Record<ProjectFold, boolean>> = { working: true, paused: true, idle: false, archived: false };
+export const PROJECT_FOLDS_OPEN: Readonly<Record<ProjectFold, boolean>> = { working: true, paused: true, idle: false, archived: false, mochis: true };
 export interface ProjectGroupLayout {
   groups: Record<ProjectThreadKind, string[]>;
   folds?: Record<ProjectFold, boolean>;
@@ -42,7 +42,8 @@ class ProjectThreadView {
     for (const kind of PROJECT_GROUPS) {
       this[kind] = [...this[kind].filter(key => !keys.has(key)), ...(layout?.groups[kind] ?? [])];
     }
-    if (foreground && layout?.folds) this.folds = layout.folds;
+    // A layout saved before a fold existed leaves that fold as it starts.
+    if (foreground && layout?.folds) this.folds = { ...PROJECT_FOLDS_OPEN, ...layout.folds };
     if (foreground && layout?.recent) this.recent = layout.recent;
   }
 

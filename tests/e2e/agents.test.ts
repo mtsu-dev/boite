@@ -6,7 +6,7 @@ import { findChromium } from '../../packages/core/src/browser/chromium.ts';
 import { quietAgent, startTestCore, testProject, waitFor, type TestCore } from '../../packages/core/test/harness.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { ensureProductionUi } from './lib/prod-ui.ts';
-import { openSidebarBot, rightClick, sidebarBot } from './lib/bots.ts';
+import { openSidebarBot, rightClick, showRestingMochis, sidebarBot } from './lib/bots.ts';
 
 /**
  * The Agents page over a real core: the echo agent answers, the production UI
@@ -302,12 +302,14 @@ real('three mochis in the sidebar; a phone shows the list, then the conversation
 }, 120_000);
 
 // The app rail once pushed Settings and the machines off a short window when it held more bots than it could. The
-// sidebar's head folds the mochis at rest into faces that wrap, inside the list's one scroll.
-real('a short window with many mochis keeps the list\'s foot on screen and every face inside the list', async () => {
+// sidebar's Mochis category lists a card each inside the list's one scroll, those at rest past four under "N more at rest".
+real('a short window with many mochis keeps the list\'s foot on screen and every card inside the list', async () => {
   for (const name of ['Atlas', 'Cleo', 'Echo', 'Sage']) await agentOf(name, 'Keeps the short list full');
   // The shell's minimum height (window.rs).
   await page.send('Emulation.setDeviceMetricsOverride', { ...DESKTOP, height: 560 });
   try {
+    await page.waitFor(`document.querySelector('${id('sidebar-mochis-resting')}') || document.querySelectorAll('${id('sidebar-mochis')} ${id('sidebar-mochi')}').length >= 7`);
+    await showRestingMochis(page);
     await page.waitFor(`document.querySelectorAll('${id('sidebar-mochis')} ${id('sidebar-mochi')}').length >= 7`);
     await page.settleAnimations();
     const list = await page.evaluate<{ entries: number; inside: boolean; sideways: boolean; foot: number; footInside: boolean }>(`(() => {
@@ -334,8 +336,8 @@ test('a mochi\'s menu opens on its sidebar entry on a desktop and on its row\'s 
   await agentOf('Lyra', 'Keeps the calendar');
   const orion = (await agentOf('Orion', 'Watches the builds')).agent;
   const vega = (await agentOf('Vega', 'Reads the papers')).agent;
-  /** The faces of the mochis at rest, in the order the sidebar draws them; Mira, whose sign-in card still waits, has a row above. */
-  const faces = `${id('sidebar-mochis')} .faces ${id('sidebar-mochi')}[data-kind="bot"]`;
+  /** The cards of the mochis at rest, in the order the sidebar draws them; Mira, whose sign-in card still waits, comes above them. */
+  const faces = `${id('sidebar-mochis')} ${id('sidebar-mochi')}[data-kind="bot"]:is([data-state="idle"], [data-state="paused"])`;
   const order = `[...document.querySelectorAll('${faces}')].map(face => face.dataset.agentId)`;
   /** The menu a right click opens on a desktop, and a long press at the finger on a phone. */
   const menu = id('context-menu');
@@ -383,7 +385,7 @@ test('a mochi\'s menu opens on its sidebar entry on a desktop and on its row\'s 
   // Its conversation is the one open.
   expect(await page.evaluate(`document.querySelector('${menu} [data-value="open"]').disabled`)).toBe(true);
   await capture('menu-desktop.png');
-  // Pinned, the bot climbs to the first face, and its machine keeps the choice.
+  // Pinned, the bot climbs to the first card at rest, and its machine keeps the choice.
   await pick('pin');
   await page.waitFor(`${order}[0] === '${last}'`);
   expect((await profile(last)).pinned).toBe(true);

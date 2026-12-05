@@ -5,18 +5,23 @@
   /**
    * A project card's quiet threads, folded under one action (lib/card-fold.ts): "Show 3 more" shows them in place,
    * in the list's order, and "Show less" folds them back. A filled bar on the rows' width, the words then the
-   * chevron, the same control on a desktop card and a phone's.
+   * chevron, the same control on a desktop card and a phone's. The sidebar's Mochis category folds its cards at rest
+   * the same way, under its own words (`label`).
    */
-  let { count, open, ontoggle }: {
+  let { count, open, ontoggle, label, controls, testid = 'project-more' }: {
     /** The threads the fold hides. */
     count: number;
     open: boolean;
     ontoggle: () => void;
+    /** The words while folded, in place of "Show N more". */
+    label?: string;
+    controls?: string;
+    testid?: string;
   } = $props();
 </script>
 
-<button type="button" class="text small fold-more" data-testid="project-more" aria-expanded={open} onclick={ontoggle}>
-  <span class="ui-label">{open ? strings.sidebar.lessThreads : fill(strings.sidebar.moreThreads, { count: String(count) })}</span>
+<button type="button" class="text small fold-more" data-testid={testid} aria-expanded={open} aria-controls={controls} onclick={ontoggle}>
+  <span class="ui-label">{open ? strings.sidebar.lessThreads : label ?? fill(strings.sidebar.moreThreads, { count: String(count) })}</span>
   {#if open}<ChevronUp size={14} aria-hidden="true" />{:else}<ChevronDown size={14} aria-hidden="true" />{/if}
 </button>
 

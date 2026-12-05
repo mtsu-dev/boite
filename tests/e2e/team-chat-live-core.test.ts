@@ -61,11 +61,11 @@ test('the owner finds a team on the Mochis page on a desktop and a phone, reads 
     expect([said.code, said.err, told.code, told.err]).toEqual([0, '', 0, '']);
 
     // Desktop: the sidebar's head shows the team before the bots, its chat unread: a mark on its face, and its name
-    // read out with "nouvelles réponses".
+    // read out with its line, "Au repos", then "nouvelles réponses".
     const pin = sidebarTeam(team.id);
     const unread = `!!document.querySelector('${pin} [data-testid=sidebar-mochi-unread]')`;
     await page.waitFor(`${unread} === true`);
-    expect(await page.evaluate(`document.querySelector('${pin}').getAttribute('aria-label')`)).toBe('Skollheim, nouvelles réponses');
+    expect(await page.evaluate(`document.querySelector('${pin}').getAttribute('aria-label')`)).toBe('Skollheim, Au repos, nouvelles réponses');
     await page.settleAnimations();
     await page.screenshot(join(import.meta.dir, '.artifacts', 'team-chat-bots-desktop.png'));
     await page.click(pin);
@@ -77,7 +77,7 @@ test('the owner finds a team on the Mochis page on a desktop and a phone, reads 
     expect([await page.text('[data-testid=team-title]'), await page.text('[data-testid=team-room]')]).toEqual(['Skollheim', 'Salon d\'équipe · 2 mochis et vous']);
     // Opened, the chat reads as read, and its entry in the sidebar is the open one.
     await page.waitFor(`${unread} === false`);
-    expect(await page.evaluate(`[document.querySelector('${pin}').getAttribute('aria-current'), document.querySelector('${pin}').getAttribute('aria-label')]`)).toEqual(['page', 'Skollheim']);
+    expect(await page.evaluate(`[document.querySelector('${pin}').getAttribute('aria-current'), document.querySelector('${pin}').getAttribute('aria-label')]`)).toEqual(['page', 'Skollheim, Au repos']);
 
     // A post that names nobody wakes the whole team, bot by bot as @tous would.
     await page.type('[data-testid=team-composer-input]', 'Où en est-on ?');
