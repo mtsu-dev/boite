@@ -423,7 +423,7 @@ export class StartupListState {
   }
 
   #showsAgents(agents: ShownAgents | null): boolean {
-    return !!agents && (agents.providers !== null || this.#copyAccounts(agents) || (agents.models !== null && this.ctx.models.keeps(agents.models)));
+    return !!agents && (agents.providers !== null || this.#copyAccounts(agents) || (agents.models !== null && (this.ctx.models.keeps(agents.models) || this.ctx.models.lends(agents.models))));
   }
 
   /** Some account on screen is still a row the copy put there. */
@@ -436,6 +436,12 @@ export class StartupListState {
   holdsCopyAgents(): boolean {
     const agents = this.#preview?.agents;
     return !!agents && (this.ctx.store.providers === agents.providers || this.#copyAccounts(agents));
+  }
+
+  /** The account on screen under `accountId` is still a row the copy put there. */
+  isCopyAccount(accountId: string): boolean {
+    const rows = this.#preview?.agents?.accounts, account = this.ctx.store.accountOf(accountId);
+    return !!rows && !!account && rows.has(account);
   }
 
   /** Some account on screen is still the copy's: its label is not yet the machine's to share (old favorites). */

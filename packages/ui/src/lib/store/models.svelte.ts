@@ -118,22 +118,48 @@ export class Models {
   }
 
   /**
-   * The models (`key::model`) whose scale the copy showed and the machine's general list did not name: an ACP agent
-   * (OpenCode) names a model's scale only once a session is on it, so the chip keeps the copy's until that model's own
-   * read answers (`probeModelEffort`), rather than going out and coming back.
+   * Scales the copy showed that the machine's general list did not name, by probe key and model: an ACP agent
+   * (OpenCode) names a model's scale only once a session is on it. They are drawn over the machine's list
+   * (`modelsOf`), never put in it, so no cache or remembered name holds them, until the next answer for that
+   * account or a purge of the copy (`dropKept`).
    */
-  #carried = new Set<string>();
+  #lent = $state<Record<string, Record<string, NonNullable<ModelInfo['effort']>>>>({});
+  #lentViews = new Map<string, { list: ModelInfo[]; lent: Record<string, NonNullable<ModelInfo['effort']>>; view: ModelInfo[] }>();
 
-  #carryScales(key: string, before: ModelInfo[], models: ModelInfo[]): ModelInfo[] {
-    for (const entry of [...this.#carried]) if (entry.startsWith(`${key}::`)) this.#carried.delete(entry);
+  /** The copy's list gives way to the machine's: what it showed a scale for and the answer did not is lent. */
+  #lend(key: string, before: ModelInfo[], models: ModelInfo[]): void {
     const providerId = key.slice(0, key.indexOf('::'));
-    if (!this.keeps(key) || this.ctx.store.providers.find(provider => provider.id === providerId)?.protocol !== 'acp') return models;
-    return models.map(row => {
-      const shown = row.effort === undefined ? before.find(model => model.id === row.id)?.effort : undefined;
-      if (!shown) return row;
-      this.#carried.add(`${key}::${row.id}`);
-      return { ...row, effort: shown };
-    });
+    const lent: Record<string, NonNullable<ModelInfo['effort']>> = {};
+    if (this.keeps(key) && this.ctx.store.providers.find(provider => provider.id === providerId)?.protocol === 'acp') {
+      for (const row of models) {
+        const shown = row.effort === undefined ? before.find(model => model.id === row.id)?.effort : undefined;
+        if (shown) lent[row.id] = shown;
+      }
+    }
+    if (Object.keys(lent).length > 0) this.#lent = { ...this.#lent, [key]: lent };
+    else if (this.#lent[key]) this.#unlend(key);
+  }
+
+  #unlend(key: string): void {
+    const { [key]: _gone, ...rest } = this.#lent;
+    this.#lent = rest;
+    this.#lentViews.delete(key);
+  }
+
+  /** Some scale the copy showed is still drawn over the machine's list under `key`. */
+  lends(key: string): boolean {
+    return this.#lent[key] !== undefined;
+  }
+
+  /** The machine's list under `key` as drawn: with the copy's scales it lends (`#lent`). */
+  #drawn(key: string, list: ModelInfo[]): ModelInfo[] {
+    const lent = this.#lent[key];
+    if (!lent) return list;
+    const held = this.#lentViews.get(key);
+    if (held?.list === list && held.lent === lent) return held.view;
+    const view = list.map(row => row.effort === undefined && lent[row.id] ? { ...row, effort: lent[row.id] } : row);
+    this.#lentViews.set(key, { list, lent, view });
+    return view;
   }
 
   /** Whether the list under `key` is still the copy's: no answer of the machine replaced it. */
@@ -145,6 +171,8 @@ export class Models {
   resetProbed(keepKept: boolean): void {
     const kept = keepKept ? this.#kept : null;
     this.#kept = null;
+    this.#lent = {};
+    this.#lentViews.clear();
     this.probedModels = {};
     if (kept) this.showKept(kept.key, kept.list);
   }
@@ -152,17 +180,7 @@ export class Models {
   /** The copy's list goes with the copy, unless the machine already answered its own. */
   dropKept(key: string): void {
     // Scales the copy lent the machine's list go with it: the list stays as the machine named it.
-    const carried = [...this.#carried].filter(entry => entry.startsWith(`${key}::`));
-    if (carried.length > 0 && this.#kept?.key !== key) {
-      const lent = new Set(carried.map(entry => entry.slice(key.length + 2)));
-      for (const entry of carried) this.#carried.delete(entry);
-      this.probedModels = { ...this.probedModels, [key]: (this.probedModels[key] ?? []).map(row => {
-        if (!lent.has(row.id)) return row;
-        const { effort: _lent, ...own } = row;
-        return own;
-      }) };
-      return;
-    }
+    if (this.#lent[key]) this.#unlend(key);
     if (this.#kept?.key !== key) return;
     this.#kept = null;
     this.#probed = Object.fromEntries(Object.entries(this.#probed).filter(([other]) => other !== key));
@@ -176,7 +194,7 @@ export class Models {
    */
   takeProbed(key: string, models: ModelInfo[]): void {
     const before = this.probedModels[key] ?? [];
-    models = this.#carryScales(key, before, models);
+    this.#lend(key, before, models);
     // A model the list no longer has is no lost scale: only one still listed without its scale counts.
     if (before.some(model => model.effort !== undefined && models.some(row => row.id === model.id && row.effort === undefined))) {
       for (const attempt of [...this.effortAttempts]) if (attempt.startsWith(`${key}::`)) this.effortAttempts.delete(attempt);
@@ -221,7 +239,8 @@ export class Models {
     if (!this.ctx.store.owner) return;
     const shown = this.favorites.find(f => f.providerId === providerId && f.accountId === accountId && f.model.id === model.id && (f.effort ?? model.effort?.default) === model.effort?.default);
     if (shown) { modelFavorites.toggle(null, shown.items); return; }
-    const label = this.ctx.store.accountOf(accountId)?.label;
+    // A label is shared with every machine: only the machine's own account gives one, not a row still the copy's.
+    const label = this.ctx.connection.startup.isCopyAccount(accountId) ? undefined : this.ctx.store.accountOf(accountId)?.label;
     modelFavorites.toggle({ providerId, model: { id: model.id, name: model.name }, ...(label ? { account: label } : {}) });
   }
 
@@ -342,7 +361,7 @@ export class Models {
    */
   modelsOf(providerId: ProviderId, accountId: string | null): ModelInfo[] {
     const probed = accountId ? this.probedModels[probeKey(providerId, accountId)] : undefined;
-    if (probed) return probed;
+    if (probed) return this.#drawn(probeKey(providerId, accountId!), probed);
     const provider = this.ctx.store.providerOf(providerId);
     return provider?.protocol === 'claude-sdk' ? [] : provider?.models ?? [];
   }
@@ -411,7 +430,7 @@ export class Models {
       await s.probeModels(providerId, accountId);
       if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
       const listed = resolveModelSelection(s.modelsOf(providerId, accountId), model)?.model;
-      const lent = listed && this.#carried.has(`${probeKey(providerId, accountId)}::${listed.id}`);
+      const lent = listed && this.#lent[probeKey(providerId, accountId)]?.[listed.id] !== undefined;
       if (!listed || (listed.effort !== undefined && !lent) || this.effortAttempts.has(key)) return;
       this.effortAttempts.add(key);
       try {

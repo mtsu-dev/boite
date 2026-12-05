@@ -1365,6 +1365,7 @@ test.each([
   ['a kept model list holding something other than a model', listing([null])],
   ['a scale that is not a list', listing([{ id: 'm', name: 'M', effort: { levels: {}, default: 'high' } }])],
   ['a scale holding something other than a level', listing([{ id: 'm', name: 'M', effort: { levels: [null] } }])],
+  ['an alias that is not one', listing([{ id: 'm', name: 'M', aliases: [null] }])],
   ['an agent whose own models are not models', { providers: [{ id: 'echo', models: [{ id: 'm', name: 'M', effort: { levels: [{ label: 'High' }] } }] }], accounts: [], models: null }],
 ])('a copy with %s is read without its agents', async (_case, agents) => {
   const { snapshots, scope, write, backend, threads } = await returning();
@@ -1478,6 +1479,61 @@ test('an old favorite takes its account\'s label from the machine\'s account lis
   await boot;
   await vi.waitFor(() => expect(modelFavorites.current.items.map(item => item.model.id)).toContain(model.id));
   expect(shared()).not.toContain('Copy label');
+});
+
+test('a scale the copy lent an ACP agent\'s list is drawn over it, joins no cache, and goes with a purge', async () => {
+  const { store, backend, row, key, model, snapshots, scope } = await keptAgents();
+  const call = backend.call.bind(backend);
+  let targeted = true;
+  onTestFinished(() => { targeted = false; });
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'providers.probe') {
+      // OpenCode's general list names no scale; the model's own read waits.
+      if ((params as { model?: string }).model) { while (targeted) await new Promise(resolve => setTimeout(resolve, 5)); }
+      return { models: [{ id: model.id, name: model.name }], probedAt: Date.now() };
+    }
+    const answer = await call(method as never, params);
+    return method === 'providers.list'
+      ? { ...(answer as { loaded: { id: string }[] }), loaded: (answer as { loaded: { id: string }[] }).loaded.map(provider => provider.id === row.providerId ? { ...provider, protocol: 'acp' } : provider) }
+      : answer;
+  }) as never);
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  hello = true;
+  await boot;
+  void store.probeModelEffort(row.providerId, row.accountId, model.id);
+  await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.effort).toBeUndefined());
+  const shown = () => store.modelsOf(row.providerId, row.accountId).find(listed => listed.id === model.id)?.effort;
+  expect(shown()).toEqual(model.effort);
+  window.dispatchEvent(new Event('pagehide'));
+  const cached = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
+    .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, { name: string; effort?: unknown }[]> }).models?.[key]);
+  expect(cached).toContainEqual([{ id: model.id, name: model.name }]);
+  await snapshots.purgeScope(scope);
+  expect(shown()).toBeUndefined();
+  expect(store.probedModels[key]?.[0]?.name).toBe(model.name);
+});
+
+test('a model starred on an account still the copy\'s, its account list having failed, shares no label of the copy', async () => {
+  const { store, backend, row, model } = await keptAgents(accounts => accounts.map(account => ({ ...account, label: 'Copy label' })));
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'accounts.list') throw Object.assign(new Error('the accounts could not be listed'), { code: RpcErrorCode.Internal });
+    return call(method as never, params);
+  }) as never);
+  onTestFinished(() => { localStorage.clear(); modelFavorites.load(); });
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.accountOf(row.accountId)?.label).toBe('Copy label'));
+  hello = true;
+  await boot.catch(() => undefined);
+  expect(store.accountOf(row.accountId)?.label).toBe('Copy label');
+  store.toggleFavorite(row.providerId, row.accountId, model);
+  expect(modelFavorites.current.items.map(item => item.model.id)).toContain(model.id);
+  expect(localStorage.getItem(FAVORITES_CACHE_KEY) ?? '').not.toContain('Copy label');
 });
 
 test('the first look at the copy\'s model list asks the machine for its own without dropping the agent\'s catalog', async () => {

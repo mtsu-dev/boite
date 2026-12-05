@@ -136,10 +136,11 @@ function rowsWith(value: unknown, ...fields: string[]): boolean {
   return Array.isArray(value) && value.every(row => typeof row === 'object' && row !== null && fields.every(field => typeof (row as Record<string, unknown>)[field] === 'string'));
 }
 
-/** Models the chips can draw: its effort, when one has it, a list of levels. */
+/** Models the chips can draw: its effort, when one has it, a list of levels; its aliases, when it has some, rows. */
 function drawableModels(value: unknown): boolean {
-  return rowsWith(value, 'id', 'name') && (value as { effort?: { levels?: unknown } | null }[])
-    .every(model => model.effort == null || (typeof model.effort === 'object' && rowsWith(model.effort.levels, 'id', 'label')));
+  return rowsWith(value, 'id', 'name') && (value as { effort?: { levels?: unknown } | null; aliases?: unknown }[])
+    .every(model => (model.effort == null || (typeof model.effort === 'object' && rowsWith(model.effort.levels, 'id', 'label'))) &&
+      (model.aliases === undefined || rowsWith(model.aliases, 'id')));
 }
 
 function keptAgents(value: unknown): boolean {

@@ -448,9 +448,10 @@ brackets):
 | first tap on the field took it | - | 5/5 | - | 5/5 |
 | typed key kept | 5/5 | 5/5 | 5/5 | 5/5 |
 
-A rerun of the final change the same day, at load about 6, kept every cell
-at 0 px moved, 5/5 keys kept and 5/5 first taps; its phases stay within 15%
-of these, the typed key 5 to 7% later (283, 1202, 356 and 1602 ms).
+Two reruns of the change's last revisions the same day kept every cell at
+0 px moved, 5/5 keys kept and 5/5 first taps. At load about 6 the phases
+stayed within 15% of these, the typed key 5 to 7% later (283, 1202, 356 and
+1602 ms); at load about 12 they ran 10 to 50% later, as the load does.
 
 What the numbers show:
 
