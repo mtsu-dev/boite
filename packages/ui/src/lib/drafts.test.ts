@@ -727,3 +727,12 @@ test('a draft row that outlived its draft opens an empty draft, never another pa
   expect(store.composerStates.draft?.text ?? '').toBe('');
   expect(store.draftEntries.map(entry => entry.text)).toEqual(['An older parked draft']);
 });
+
+test('a prompt queued behind a compaction keeps that link through a restart', async () => {
+  const first = await ready('one');
+  first.composerStates['t-trace'] = { text: '', attachments: [], queued: [], sending: false, paused: true };
+  first.queuePrompt('t-trace', { text: 'Meant for the summary', attachments: [], afterCompaction: 'turn-compact' });
+  first.editComposerText('t-trace', 'Typed after it');
+  const restored = await ready('one');
+  expect(restored.composerStates['t-trace']?.queued[0]).toMatchObject({ text: 'Meant for the summary', afterCompaction: 'turn-compact' });
+});

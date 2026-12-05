@@ -305,6 +305,10 @@ manual downloads. `SHA256SUMS.txt` covers desktop/server payloads; stable
 publication also includes tested-image provenance metadata. Stable releases
 remain drafts until reviewed; nightlies publish automatically. The desktop
 updater excludes drafts and unsigned older releases.
+A nightly dispatched with `draft` is built and signed like any other but stays
+a draft: the nightly feed and the `nightly` image tag do not move, so no app or
+server is offered it. Dispatching the nightly again on the same commit without
+`draft` publishes that draft.
 After publication, `scripts/ci/desktop-feed.ts` advances the appropriate
 `desktop-feed-stable` or `desktop-feed-nightly` branch. Each branch serves a
 small `latest.json` index with the release tag. The workflow requires a
@@ -528,6 +532,8 @@ Merge commits are excluded because the commits they merge are already listed.
 Subjects starting with `feat`, `fix` and `perf` get their own sections; every
 other subject goes under "Other changes". A list with no typed subject has no
 headings.
+Each section lists its 8 latest entries (`SECTION_ENTRIES`); one line then
+counts the rest and links the commit history.
 
 For a stable release, the range starts at the previous published stable release
 reachable from that commit. A prerelease may start at a previous prerelease.

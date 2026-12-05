@@ -297,6 +297,9 @@
 .settings .page .switch-row.value .text { flex: none; }
 .settings .page .switch-row.value .info-tip, .settings .page .switch-row.value .policy-lock { position: relative; z-index: 1; }
 .settings .page .switch-row.value .choice-select { flex: 1; justify-content: flex-end; }
+/* A long label whose values are short words: the label wraps and the value stays whole. */
+.settings .page .switch-row.value.whole-value .text { flex: 1 1 0; min-width: 0; }
+.settings .page .switch-row.value.whole-value .choice-select { flex: none; }
 
 /* Rows a wrapper groups inside a card keep the card's line between them. */
 .settings .page .switch-row + .switch-row {

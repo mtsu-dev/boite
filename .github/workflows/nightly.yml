@@ -15,6 +15,10 @@ on:
         description: Build and test this ref without reserving a tag, signing or publishing anything.
         type: boolean
         default: false
+      draft:
+        description: Build, sign and upload the nightly as a draft release. No app, server or image is offered it until a later run without this publishes the same commit.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -178,6 +182,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           NIGHTLY_SHA: ${{ needs.prepare.outputs.sha }}
+          NIGHTLY_DRAFT: ${{ inputs.draft && 'true' || '' }}
         run: |
           # A tag reserved by an earlier failed publication, or by this job
           # before a rerun, is kept when it names this commit.
@@ -188,9 +193,10 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$NIGHTLY_SHA"
           fi
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
-          # A rerun after a newer nightly published must not move `nightly` back.
+          # A draft moves no tag that a server follows, and a rerun after a
+          # newer nightly published must not move `nightly` back.
           newest=$( (echo "$RELEASE_TAG"; jq -r '.[][] | select(.draft == false and (.tag_name | test("-nightly\\."))) | .tag_name' "$RUNNER_TEMP/released.json") | sort -V | tail -1)
-          echo "channel=$([[ "$newest" == "$RELEASE_TAG" ]] && echo nightly)" >> "$GITHUB_OUTPUT"
+          echo "channel=$([[ "$NIGHTLY_DRAFT" != true && "$newest" == "$RELEASE_TAG" ]] && echo nightly)" >> "$GITHUB_OUTPUT"
           # A rerun after the prerelease was published goes straight to the feed.
           published=$(jq --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag and .draft == false)] | length' "$RUNNER_TEMP/released.json")
           echo "published=$([[ "$published" != 0 ]] && echo true)" >> "$GITHUB_OUTPUT"
@@ -248,6 +254,7 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_ANNOUNCEMENT: ${{ inputs.announcement }}
           NIGHTLY_SHA: ${{ needs.prepare.outputs.sha }}
+          NIGHTLY_DRAFT: ${{ inputs.draft && 'true' || '' }}
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > released.json
           bun scripts/ci/changelog.ts released.json artifacts/release-notes.md artifacts android-server mobile
@@ -272,11 +279,17 @@ jobs:
               test "$(echo "$existing" | jq -r .target_commitish)" = "$NIGHTLY_SHA"
             fi
             gh release upload "$RELEASE_TAG" "${installers[@]}" "${apks[@]}" ./*.sig latest.json SHA256SUMS.txt --clobber
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false --notes-file release-notes.md
+            if [[ "$NIGHTLY_DRAFT" == true ]]; then
+              gh release edit "$RELEASE_TAG" --prerelease --latest=false --notes-file release-notes.md
+            else
+              gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false --notes-file release-notes.md
+            fi
           else
-            gh release create "$RELEASE_TAG" "${installers[@]}" "${apks[@]}" ./*.sig latest.json SHA256SUMS.txt --target "$NIGHTLY_SHA" --title "boite (de nuit) $RELEASE_TAG" --prerelease --latest=false --notes-file release-notes.md
+            gh release create "$RELEASE_TAG" "${installers[@]}" "${apks[@]}" ./*.sig latest.json SHA256SUMS.txt --target "$NIGHTLY_SHA" --title "boite (de nuit) $RELEASE_TAG" --prerelease --latest=false --notes-file release-notes.md ${NIGHTLY_DRAFT:+--draft}
           fi
       - name: Publish nightly desktop feed
+        # The feed is what apps read: a draft stays out of it.
+        if: ${{ !inputs.draft }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
