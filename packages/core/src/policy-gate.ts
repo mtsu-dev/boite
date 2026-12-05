@@ -47,6 +47,7 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'telemetry.retryForget': when('analytics', core => core.policy.analyticsCeiling() === 'off'),
 
   'core.updateInstall': when('updates.server', updatesOff('server')),
+  'core.updateChannel': when('updates.server', updatesOff('server')),
   'core.updateEverything': (core, params) => {
     if (Array.isArray(params.agents) && params.agents.length > 0 && updatesOff('agents')(core)) return ['updates.agents'];
     if (params.server !== undefined && params.server !== null && updatesOff('server')(core)) return ['updates.server'];

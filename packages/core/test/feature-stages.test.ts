@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EXPERIMENT_IDS, EXPERIMENT_STAGES, FEATURE_CUTS, buildKindOf, effectiveExperiments, experimentRefusal, experimentStartRefusal, featureCompiled, featureDefines, featureFlag, featureMarker, stageRuns, isReleaseVersion, listedExperiments, withFinished, type ClientPreferences, type ExperimentId } from '@boite/contracts';
+import { EXPERIMENT_IDS, EXPERIMENT_STAGES, FEATURE_CUTS, buildKindOf, effectiveExperiments, experimentRefusal, experimentStartRefusal, featureCompiled, featureDefines, featureFlag, featureMarker, stageRuns, isReleaseVersion, listedExperiments, testBuildVersion, withFinished, type ClientPreferences, type ExperimentId } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { echoThread, startTestCore, type TestCore } from './harness.ts';
 
@@ -52,6 +52,8 @@ test('a build has one of three kinds, read from its version', () => {
   // A build has the features tagged at or below its kind.
   expect((['release', 'nightly', 'dev'] as const).map(kind => (['release', 'nightly', 'dev'] as const).filter(stage => stageRuns(stage, kind))))
     .toEqual([['release'], ['release', 'nightly'], ['release', 'nightly', 'dev']]);
+  // A test run is a Dev build whatever the tree is stamped, and keeps a Dev stamp as it is.
+  expect(['2.0.0', '2.1.0-nightly.20261204.1', '2.0.0-beta.1', '2.1.0-test.0'].map(testBuildVersion)).toEqual(['2.0.0-test.0', '2.1.0-test.0', '2.0.0-beta.1', '2.1.0-test.0']);
 });
 
 test('a dev feature exists in a Dev build only, a nightly one in a Nightly and a Dev build', () => {

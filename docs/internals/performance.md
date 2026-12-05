@@ -204,7 +204,7 @@ about 30 waits over 0.5 s and one of 17.6 s. `rpc.slow` named some of them
 included, matched no request.
 
 The core now logs each stall of a second or more as `core.stall` (`info`, a
-warning from 5 s, `loop-watch.ts`): how late a 250 ms tick came, the CPU the
+warning from 5 s, `loop-watch.ts`): how late a 1 s tick came, the CPU the
 process spent meanwhile and the labelled work that ran in it, an RPC's
 handler up to its first await or its throw, or the deletion retention pass.
 The CPU counts every thread of the process, Workers included, so it hints at

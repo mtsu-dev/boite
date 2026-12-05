@@ -612,7 +612,7 @@ export class WorktreeSweep {
 
   /** `read` in the project's folder with `ANCESTRY_ENV`: for the `applied` report alone (`defaultHeads`, `appliedIn`). */
   private readAncestry(project: Project, args: string[]): Promise<GitRun> {
-    return readGit(this.core, traceId(project.id) as ThreadId, project.path, args, undefined, 'the worktree list', ANCESTRY_ENV);
+    return readGit(this.core, traceId(project.id) as ThreadId, project.path, args, undefined, 'the worktree list', undefined, ANCESTRY_ENV);
   }
 
   /** A registration command of the project's repository, behind the gate `Worktrees.add` holds. */

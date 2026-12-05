@@ -58,6 +58,7 @@ ${CONTROL_HELP}
   status                         git status of the working directory
   server check|update|cancel      check or update this server, or cancel the
                                  pending update; no thread needed as owner
+  server channel [stable|nightly] its channel; nightly needs --yes
   journal-check [table rowid]     bounded read-only journal diagnostics, owner only
   logs [--min-level warn] [--since 2h]
                                  Boite diagnostics. Use logs help for filters,

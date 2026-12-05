@@ -103,6 +103,9 @@ export class FrameQueue {
   readonly #detachedMethods = new Map<string, { all: number; agents: number }>();
   #warned = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
+  #queued = false;
+  #sliceStart: number | null = null;
+  #sliceReset: ReturnType<typeof setImmediate> | null = null;
   private count = 0;
   private bytes = 0;
   #closed = false;
@@ -188,13 +191,21 @@ export class FrameQueue {
     this.#closed = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
+    this.#clearSliceReset();
+    this.#sliceStart = null;
     for (const connection of this.#pending.keys()) this.drop(connection);
   }
 
   #pump(): void {
     this.#timer = null;
-    const deadline = performance.now() + SLICE_MS;
-    while (this.#pending.size > 0 && this.#active < MAX_ACTIVE && performance.now() < deadline) {
+    if (this.#sliceStart === null) {
+      this.#sliceStart = performance.now();
+      this.#armSliceReset();
+    }
+    const deadline = this.#sliceStart + SLICE_MS;
+    let yielded = false;
+    while (this.#pending.size > 0 && this.#active < MAX_ACTIVE) {
+      if (performance.now() >= deadline) { yielded = true; break; }
       let available: [ServerConnection, Pending, Lane] | undefined;
       for (const [connection, queue] of this.#pending) {
         if ((this.#activeByConnection.get(connection) ?? 0) >= MAX_ACTIVE_PER_CONNECTION
@@ -284,7 +295,7 @@ export class FrameQueue {
       try { void this.handle(connection, frame.raw, request.controller.signal).then(() => { complete(); frame.resolve(); }, error => { complete(); frame.reject(error); }); }
       catch (error) { complete(); frame.reject(error); }
     }
-    if (this.#active < MAX_ACTIVE) this.#schedule();
+    if (this.#active < MAX_ACTIVE) this.#schedule(yielded);
   }
 
   /**
@@ -300,8 +311,34 @@ export class FrameQueue {
     return interactive === undefined ? null : queue.interactive;
   }
 
-  #schedule(): void {
-    if (!this.#closed && this.#pending.size > 0 && this.#timer === null) this.#timer = setTimeout(() => this.#pump(), 1);
+  #armSliceReset(): void {
+    if (this.#sliceReset !== null) return;
+    this.#sliceReset = setImmediate(() => {
+      this.#sliceReset = null;
+      this.#sliceStart = null;
+    });
+    this.#sliceReset.unref?.();
+  }
+
+  #clearSliceReset(): void {
+    if (this.#sliceReset !== null) clearImmediate(this.#sliceReset);
+    this.#sliceReset = null;
+  }
+
+  #schedule(yieldMacro = false): void {
+    if (this.#closed || this.#pending.size === 0 || this.#timer !== null) return;
+    const spent = this.#sliceStart === null ? 0 : performance.now() - this.#sliceStart;
+    if (yieldMacro || spent >= SLICE_MS) {
+      this.#clearSliceReset();
+      this.#timer = setTimeout(() => { this.#sliceStart = null; this.#pump(); }, 0);
+      return;
+    }
+    if (this.#queued) return;
+    this.#queued = true;
+    queueMicrotask(() => {
+      this.#queued = false;
+      if (!this.#closed && this.#timer === null) this.#pump();
+    });
   }
 
   /** Whether detached requests fill a cap this connection's request falls under; `null` asks for an agent. */

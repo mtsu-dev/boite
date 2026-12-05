@@ -21,6 +21,21 @@ test('Android server updates share the real contract, version guard and cancella
   } finally { history.replaceState(null, '', url); }
 });
 
+test('a fake server refuses to install a build that cannot read its data, as the core does, and Update everything leaves it', async ({ createClient }) => {
+  const url = location.href;
+  history.replaceState(null, '', '/?serverUpdate=blocked&serverMoved=1');
+  try {
+    const client = await createClient({ delayMs: 0 });
+    const blocked = await client.call('core.updateStatus', { refresh: true });
+    expect(blocked).toMatchObject({ phase: 'blocked', blocked: { schema: 54, data: 55 }, pendingMove: { install: 'waits' } });
+    await expect(client.call('core.updateInstall', { version: blocked.version! })).rejects.toMatchObject({ code: RpcErrorCode.Refused, message: expect.stringContaining('journal schema 54') });
+    const everything = await client.call('core.updateEverything', { agents: [], server: blocked.version!, app: null });
+    expect([everything.server?.phase, everything.serverError]).toEqual(['blocked', expect.stringContaining('journal schema 54')]);
+    // A choice of channel ends the move; the marker stays.
+    expect(await client.call('core.updateChannel', { channel: 'stable' })).toMatchObject({ pendingMove: null, blocked: null, movedToRelease: { from: blocked.movedToRelease!.from } });
+  } finally { history.replaceState(null, '', url); }
+});
+
 test('done expiry mirrors the core while manual archives and restored history remain recoverable', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   expect((await client.call('settings.get', {})).threadDoneRetentionDays).toBe(3);

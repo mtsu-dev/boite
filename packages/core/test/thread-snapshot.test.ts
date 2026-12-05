@@ -55,6 +55,19 @@ test('a quiet return omits its unchanged payload and an unseen tool suffix still
   expect(fresh.messagesUnchanged).toBeUndefined();
   expect(fresh.messages).toHaveLength(1);
   expect(fresh.messagesSync?.hash).not.toBe(first.messagesSync?.hash);
+  // Populate the resume cache on the updated proof, then mutate the row from a second SQLite connection.
+  const quietAgain = await client.call('threads.get', { threadId, after: 'latest', compactTools: true, sync: fresh.messagesSync });
+  expect(quietAgain.messagesUnchanged).toBe(true);
+  const { Database } = await import('bun:sqlite');
+  const external = new Database(harness.core.journal.db.filename);
+  try {
+    const updatedParts = JSON.stringify([{ type: 'text', text: 'edited by external connection' }]);
+    external.query('UPDATE messages SET parts = ? WHERE id = ?').run(updatedParts, 'latest');
+  } finally { external.close(); }
+  const afterExternal = await client.call('threads.get', { threadId, after: 'latest', compactTools: true, sync: fresh.messagesSync });
+  expect(afterExternal.messagesUnchanged).toBeUndefined();
+  expect(afterExternal.messages).toHaveLength(1);
+  expect(afterExternal.messages[0]?.parts).toEqual([{ type: 'text', text: 'edited by external connection' }]);
 });
 
 test('compact attachment pages skip cached blobs and match legacy rows in both resume proofs', async () => {
@@ -162,4 +175,68 @@ test('a reconnect refreshes an older question answered outside the retained tail
     expect(refreshed.messagesFrom).toBeUndefined();
     expect(answer(refreshed)).toEqual(['Answered elsewhere']);
   } finally { release(); }
+});
+
+test('cached resume keeps active turns without messages and matches the 12 MiB tail cap', async () => {
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const { journal } = harness.core;
+  journal.putTurn({ id: 'done-1', threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 2, usage: null, error: null });
+  journal.putTurn({ id: 'done-2', threadId, status: 'done', queuedAt: 3, startedAt: 3, finishedAt: 4, usage: null, error: null });
+  journal.putMessage({ id: 'm1', threadId, turnId: 'done-1', role: 'assistant', state: 'complete', createdAt: 2, parts: [{ type: 'text', text: 'first' }] });
+  journal.putMessage({ id: 'm2', threadId, turnId: 'done-2', role: 'assistant', state: 'complete', createdAt: 4, parts: [{ type: 'text', text: 'second' }] });
+  // Queued turn with no journaled message yet: anchor is m2 (anchorIndex === 1), and resume must still include it.
+  journal.putTurn({ id: 'queued-3', threadId, status: 'queued', queuedAt: 5, startedAt: null, finishedAt: null, usage: null, error: null });
+
+  const first = await client.call('threads.get', { threadId, sync: true });
+  expect(first.messagesSync?.from).toBe('m2');
+  expect(first.turns.map(turn => turn.id)).toContain('queued-3');
+
+  const cachedResume = await client.call('threads.get', { threadId, after: 'm2', sync: first.messagesSync });
+  expect(cachedResume.messagesUnchanged).toBe(true);
+  expect(cachedResume.turns.map(turn => turn.id)).toEqual(['done-2', 'queued-3']);
+
+  // Single message above MESSAGE_PAGE_MAX_BYTES (12 MiB) but below RPC_MAX_FRAME_BYTES (16 MiB):
+  // listMessagesFrom rejects it, so the resume cache must not serve messagesUnchanged for it either.
+  const huge = await echoThread(harness, client, 'Huge');
+  journal.putTurn({ id: 'huge-turn', threadId: huge.threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 2, usage: null, error: null });
+  journal.putMessage({
+    id: 'huge-msg', threadId: huge.threadId, turnId: 'huge-turn', role: 'assistant', state: 'complete', createdAt: 2,
+    parts: [{ type: 'text', text: 'a'.repeat(13 * 1024 * 1024) }],
+  });
+  const hugeInitial = await client.call('threads.get', { threadId: huge.threadId, sync: true });
+  expect(hugeInitial.messagesSync?.from).toBe('huge-msg');
+  const hugeResume = await client.call('threads.get', { threadId: huge.threadId, after: 'huge-msg', sync: hugeInitial.messagesSync });
+  expect(hugeResume.messagesUnchanged).toBeUndefined();
+  expect(hugeResume.messages).toHaveLength(1);
+
+  // Advancing the anchor can push preceding (7 MiB) + moved prefix (7 MiB) past 12 MiB; cached resume must reject it just like uncached.
+  const bigPrefix = await echoThread(harness, client, 'BigPrefix');
+  for (const id of ['bp-1', 'bp-2', 'bp-3', 'bp-4']) {
+    journal.putTurn({ id, threadId: bigPrefix.threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 2, usage: null, error: null });
+  }
+  journal.putMessage({ id: 'bp-m1', threadId: bigPrefix.threadId, turnId: 'bp-1', role: 'assistant', state: 'complete', createdAt: 2, parts: [{ type: 'text', text: 'a'.repeat(7 * 1024 * 1024) }] });
+  const bpFirst = await client.call('threads.get', { threadId: bigPrefix.threadId, sync: true });
+  journal.putMessage({ id: 'bp-m2', threadId: bigPrefix.threadId, turnId: 'bp-2', role: 'assistant', state: 'complete', createdAt: 4, parts: [{ type: 'text', text: 'small' }] });
+  const bpStep1 = await client.call('threads.get', { threadId: bigPrefix.threadId, after: bpFirst.messagesSync!.from, sync: bpFirst.messagesSync });
+  expect(bpStep1.messagesSync?.from).toBe('bp-m2');
+  expect(bpStep1.messagesSync?.prefix?.count).toBe(1);
+  journal.putMessage({ id: 'bp-m3', threadId: bigPrefix.threadId, turnId: 'bp-3', role: 'assistant', state: 'complete', createdAt: 6, parts: [{ type: 'text', text: 'b'.repeat(7 * 1024 * 1024) }] });
+  journal.putMessage({ id: 'bp-m4', threadId: bigPrefix.threadId, turnId: 'bp-4', role: 'assistant', state: 'complete', createdAt: 8, parts: [{ type: 'text', text: 'tail' }] });
+  const bpStep2 = await client.call('threads.get', { threadId: bigPrefix.threadId, after: bpStep1.messagesSync!.from, sync: bpStep1.messagesSync });
+  expect(bpStep2.messagesSync?.from).toBe('bp-m4');
+  expect(bpStep2.messagesSync?.prefix?.count).toBe(3);
+  const bpVerify = await client.call('threads.get', { threadId: bigPrefix.threadId, after: bpStep2.messagesSync!.from, sync: bpStep2.messagesSync });
+  expect(bpVerify.messagesUnchanged).toBeUndefined();
+
+  // `fullText` belongs only to `messages.list`; `threads.get` ignores it identically on uncached and cached paths.
+  const ft = await echoThread(harness, client, 'FullText');
+  journal.putTurn({ id: 'ft-1', threadId: ft.threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 2, usage: null, error: null });
+  journal.putMessage({ id: 'ft-m1', threadId: ft.threadId, turnId: 'ft-1', role: 'assistant', state: 'complete', createdAt: 2, parts: [{ type: 'text', text: 'z'.repeat(9 * 1024 * 1024) }] });
+  const ftTrunc = await client.call('threads.get', { threadId: ft.threadId, compactToolParts: true, sync: true });
+  expect((ftTrunc.messages[0]?.parts[0] as { text?: string } | undefined)?.text?.length).toBeLessThan(9 * 1024 * 1024);
+  const ftUncached = await client.call('threads.get', { threadId: ft.threadId, compactToolParts: true, fullText: true } as never);
+  expect(ftUncached.messages[0]?.parts[0]).toEqual(ftTrunc.messages[0]?.parts[0]);
+  const ftResume = await client.call('threads.get', { threadId: ft.threadId, compactToolParts: true, fullText: true, after: ftTrunc.messagesSync!.from, sync: ftTrunc.messagesSync } as never);
+  expect(ftResume.messagesUnchanged).toBe(true);
 });

@@ -17,15 +17,17 @@ the grid to All, On or Off.
 
 To install a recommended plugin, press Install on its card.
 
-To install one from a repository:
+To install one from a repository, the machine hosting your core needs Git, and
+the repository must be readable without signing in: Boite does not use your
+Git credentials.
 
-1. Press From a URL and paste the Repository URL: its https URL, any page of
-   it, or `owner/repo` for GitHub.
-2. Optionally fill Branch, tag or commit. The default branch is used
-   otherwise.
-3. Press Preview. Boite reads the manifest and shows the source commit, the
-   download URL, its SHA-256, and what the plugin adds and reaches. Nothing is
-   downloaded or run yet.
+1. Press From a URL and paste the Repository URL: its https URL, `owner/repo`
+   for GitHub, or a page of it such as a branch, tag or commit page.
+2. Optionally fill Branch, tag or commit. Left blank, Boite uses the ref the
+   pasted page names, or the default branch.
+3. Press Preview. Boite fetches the repository, reads the manifest and shows
+   the source commit, the download URL, its SHA-256, and what the plugin adds
+   and reaches. The plugin's download is not fetched or run yet.
 4. Press Install. Boite installs exactly what the preview showed, even if the
    repository changed in between. A preview is valid for ten minutes.
 
@@ -62,8 +64,9 @@ the plugin should not get, then press Allow.
   you cannot untick.
 - Permissions limit what the plugin asks Boite. They do not limit what its
   program reads or runs on the machine, Boite's own files included.
-- No plugin ever reaches your accounts and sign-ins, your secrets, other
-  plugins, Boite's updates, pairing or your contacts.
+- No permission reaches your accounts and sign-ins, your secrets, other
+  plugins, Boite's updates, pairing or your contacts. A plugin granted Change
+  Boite's interface, or one that Reaches all of Boite, is not held to this.
 - To change its grants later, press the gear on its card, then Edit under
   Authorizations. A running service or app restarts with the new ones.
 - A message sent by a plugin names it under "By plugin". A conversation
@@ -132,9 +135,10 @@ Boite's own accounts in Settings, Providers keep their own login.
 
 ## Remove a plugin
 
-Press the gear on its card, then Uninstall, and confirm. Boite deletes the plugin's folder in
-its data directory. What the program saved elsewhere, such as saved logins,
-stays where it is.
+Press the gear on its card, then Uninstall, and confirm. Boite deletes the
+plugin's folder in its data directory. Boite keeps the plugin's own data
+folder, with any sign-ins it saved, and what the program saved elsewhere stays
+where it is.
 
 ## Limits
 

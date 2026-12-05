@@ -233,6 +233,16 @@ export class BotMoves {
     return queued === undefined ? null : { ...queued };
   }
 
+  nextTickAt(now = Date.now()): number | null {
+    if (this.#queued.size === 0) return null;
+    let earliest = Infinity;
+    for (const queued of this.#queued.values()) {
+      if (this.#moving.has(queued.agentId)) continue;
+      earliest = Math.min(earliest, Math.max(now + 500, this.#retryAt.get(queued.agentId) ?? now + 500));
+    }
+    return earliest === Infinity ? now + 500 : earliest;
+  }
+
   /** Every scheduler pass: each waiting move whose bot's threads are all idle starts. */
   sweep(): void {
     const now = Date.now();
@@ -260,6 +270,7 @@ export class BotMoves {
       if (typeof reason === 'string' && UNFINISHED.has(reason) && this.#queued.get(agent.id)?.requestId === queued.requestId) {
         if (!this.#retryAt.has(agent.id)) this.#core.agentRuntime.line(agent.id, `Not moved yet: ${message}. The move tries again every ${Math.round(this.retryMs / 1000)} seconds until it is cancelled.`);
         this.#retryAt.set(agent.id, Date.now() + this.retryMs);
+        this.#core.agentRuntime?.nudge(this.retryMs);
         return;
       }
       this.#unqueue(agent.id);

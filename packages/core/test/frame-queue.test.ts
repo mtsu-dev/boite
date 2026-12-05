@@ -378,3 +378,53 @@ test('background calls alone never hold more than six of a connection\'s slots, 
     expect(maximum).toBe(8);
   } finally { gate.resolve(); queue.close(); }
 });
+
+test('fast frames dispatch in a microtask, heavy slices yield to macrotasks, and idle gaps reset the slice', async () => {
+  const connection = { close: () => undefined } as unknown as ServerConnection;
+  const order: string[] = [];
+  const queue = new FrameQueue(async (_connection, raw) => {
+    order.push(raw);
+    if (raw === 'heavy') {
+      const stop = performance.now() + 8;
+      while (performance.now() < stop) { /* hold the slice past SLICE_MS */ }
+    }
+  });
+  try {
+    const fast = queue.enqueue(connection, 'fast');
+    await new Promise<void>(resolve => setTimeout(() => { order.push('timer-1'); resolve(); }, 0));
+    await fast;
+    expect(order).toEqual(['fast', 'timer-1']);
+
+    order.length = 0;
+    const heavy = queue.enqueue(connection, 'heavy');
+    const queued = queue.enqueue(connection, 'after-heavy');
+    await new Promise<void>(resolve => setTimeout(() => { order.push('timer-2'); resolve(); }, 0));
+    await Promise.all([heavy, queued]);
+    expect(order.indexOf('heavy')).toBe(0);
+    expect(order.indexOf('timer-2')).toBeLessThan(order.indexOf('after-heavy'));
+
+    await Bun.sleep(5);
+    order.length = 0;
+    const recovered = queue.enqueue(connection, 'after-idle');
+    await new Promise<void>(resolve => setTimeout(() => { order.push('timer-3'); resolve(); }, 0));
+    await recovered;
+    expect(order).toEqual(['after-idle', 'timer-3']);
+  } finally { queue.close(); }
+
+  // Synchronous work in Promise continuations (>1 ms per request) stays in the same microtask turn and must still yield.
+  let started = 0;
+  let startedBeforeTimer = 0;
+  const contQueue = new FrameQueue(async () => {
+    started++;
+    await Promise.resolve();
+    const stop = performance.now() + 1.5;
+    while (performance.now() < stop) { /* simulate post-await serialization */ }
+  });
+  try {
+    const batch = Array.from({ length: 32 }, (_, i) => contQueue.enqueue(connection, `req-${i}`));
+    await new Promise<void>(resolve => setTimeout(() => { startedBeforeTimer = started; resolve(); }, 0));
+    await Promise.all(batch);
+    expect(startedBeforeTimer).toBeGreaterThan(0);
+    expect(startedBeforeTimer).toBeLessThan(batch.length);
+  } finally { contQueue.close(); }
+});

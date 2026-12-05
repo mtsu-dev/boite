@@ -18,7 +18,8 @@ reviewed goals.
 3. Use Pause, Resume, Remove or Mark complete on that bar when you need to.
 
 When the agent stops on a blocker, the bar reads Waiting for your answer, and
-your next message resumes the goal. Goals work with every agent.
+your next message resumes the goal. Goals work with every agent. `/goal2`
+starts only in a top-level conversation, not in a subagent's.
 
 When the agent ends a turn while subagents or a workflow it started still run,
 the goal waits for them: the next turn comes after their results, not one
@@ -30,7 +31,8 @@ turn after another that only says they still run.
    conversation, in the same folder and permission mode, without the agent's
    history.
 2. The reviewer inspects the changes, runs the checks, edits nothing and gives
-   a verdict: Pass, Partial or Fail.
+   a verdict: Pass, Partial or Fail. A review that ends without one counts
+   as No verdict.
 3. Pass completes the goal. Any other verdict sends the findings back to the
    agent, which keeps working.
 4. After five reviews without a pass, the goal stops and waits for your reply.
@@ -56,12 +58,13 @@ works on your requests rather than on its own plan.
   tries, the final review decides.
 
 The bar shows the next open item and a count such as 3/5 done. On the desktop
-it opens the side panel's Tasks tab; on a paired device the list unfolds in
+it opens the side panel's Goal and todos tab; on a paired device the list unfolds in
 the bar. Press an item to see what you wrote.
 
-Settings, General, Agent replies, Checklist model picks the model. Automatic
-picks Opus at medium or Sol at high, the conversation's own agent first. Only
-the owner sees this setting.
+Settings, General, Agent replies, Checklist model picks the model, and its
+effort when the model offers levels. Automatic picks Opus at medium or Sol at
+high, the conversation's own agent first, and falls back to the
+conversation's own model. Only the owner sees this setting.
 
 ## Automatic goals
 

@@ -3,11 +3,13 @@ import {mkdirSync, realpathSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {Bus} from '../src/bus.ts';
 import type {Core} from '../src/core.ts';
+import {git} from '../src/git/read.ts';
 import {ProcRegistry} from '../src/procs.ts';
 import {createPosixPlatform} from '../src/platform/posix.ts';
 import {overlap, snapshot} from '../src/threads/checkpoint-files.ts';
 import {STOP_DEADLINE} from '../src/threads/turn-attempts.ts';
 import {echoThread, startTestCore, waitFor} from './harness.ts';
+import {thrown} from './settle.ts';
 
 test.each(['begin', 'end'] as const)('Stop frees the scheduler even while checkpoint %s is blocked', async phase => {
   const h = await startTestCore();
@@ -66,4 +68,35 @@ test.each(['snapshot', 'overlap'] as const)('protected checkpoint %s keeps provi
     expect(() => procs.protection.assert(id)).not.toThrow();
     expect(procs.liveCount(control)).toBe(1);
   } finally {await procs.close(); await h.stop();}
+}, 15000);
+
+test('aborting checkpoint begin or a git read before spawn launches no git process', async () => {
+  const h = await startTestCore();
+  const spawn = spyOn(h.core.procs, 'spawn');
+  try {
+    const owner = await h.connect();
+    const { threadId } = await echoThread(h, owner);
+    const thread = h.core.journal.getThread(threadId)!;
+    const beginAbort = new AbortController();
+    const originalWalk = h.core.journal.walkTurnMessages.bind(h.core.journal);
+    const walk = spyOn(h.core.journal, 'walkTurnMessages').mockImplementation((...args) => {
+      // Abort after workspaceRoot resolves, right before #capture awaits #pruned and launches git reads.
+      beginAbort.abort(new Error('stopped'));
+      return originalWalk(...args);
+    });
+    try {
+      await h.core.threads.codeCheckpoints.begin(thread, 'turn_aborted_begin', beginAbort.signal);
+    } finally { walk.mockRestore(); }
+    expect(spawn).not.toHaveBeenCalled();
+
+    const gitAbort = new AbortController();
+    const pending = git(h.core, threadId, thread.cwd, ['rev-parse', 'HEAD'], 5000, 'reading the changes', gitAbort.signal);
+    // Abort synchronously while inReadSlot is suspended awaiting readSlot().
+    gitAbort.abort(new Error('stopped'));
+    expect(await thrown(pending)).toThrow('stopped');
+    expect(spawn).not.toHaveBeenCalled();
+  } finally {
+    spawn.mockRestore();
+    await h.stop();
+  }
 }, 15000);
