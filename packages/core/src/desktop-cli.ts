@@ -130,8 +130,8 @@ async function agentDesktop(binary: string, args: string[], io: CliIo, env: Reco
   const command = [binary, ...args];
   // `--stdin` keeps a text out of the command line and agent-desktop's output: hand it the caller's pipe.
   const piped = env !== null && flagWords(args).includes('--stdin');
-  if (piped && !io.stdin) throw new Error(`${args[0]} --stdin reads piped text, which this caller does not provide`);
-  const text = piped ? new TextEncoder().encode(await io.stdin!()) : null;
+  if (piped && (!io.stdin || io.stdinIsTerminal)) throw new Error(`${args[0]} --stdin reads text piped or redirected from a file, which this caller does not provide`);
+  const text = piped ? new TextEncoder().encode(await io.stdin!(STDIN_LIMIT)) : null;
   if (text && text.byteLength > STDIN_LIMIT) throw new Error(`${args[0]} --stdin takes at most ${STDIN_LIMIT} bytes; ${text.byteLength} were piped`);
   const child = Bun.spawn({
     cmd: session?.kind === 'windows' ? desktopExecCommand(`WinSta0\\${session.display}`, command) : command,

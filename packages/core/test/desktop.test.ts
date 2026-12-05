@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { AGENT_ENV, RpcErrorCode, virtualDesktopCommandError, virtualDesktopSizeError } from '@boite/contracts';
-import { runCli } from '../src/cli.ts';
+import { readBounded, runCli } from '../src/cli.ts';
 import { desktopCommand, inBoiteWords } from '../src/desktop-cli.ts';
 import { AgentDesktopTool, type AgentDesktopRelease } from '../src/desktop/agent-desktop.ts';
 import { parse } from '../src/cli-args.ts';
@@ -119,8 +119,18 @@ test.skipIf(!posix)('--stdin hands agent-desktop the caller\'s piped text, kept 
     // A word after -- is text, not the flag: nothing is read.
     const text = await desktopCommand(['set-value', '@s1:e1', '--', '--stdin'], { ...io, stdin: async () => { throw new Error('read'); } }, client, 'thr');
     expect(text.output?.stdout).toBe('set-value|@s1:e1|--|--stdin|');
-    expect(await thrown(desktopCommand(['type', '@s1:e1', '--stdin'], io, client, 'thr'))).toThrow('type --stdin reads piped text, which this caller does not provide');
+    expect(await thrown(desktopCommand(['type', '@s1:e1', '--stdin'], io, client, 'thr'))).toThrow('type --stdin reads text piped or redirected from a file, which this caller does not provide');
+    // A terminal is no pipe: nothing is read, where reading would wait for an end of input.
+    expect(await thrown(desktopCommand(['type', '@s1:e1', '--stdin'], { ...io, stdinIsTerminal: true, stdin: async () => { throw new Error('read'); } }, client, 'thr'))).toThrow('which this caller does not provide');
     expect(await thrown(desktopCommand(['type', '@s1:e1', '--stdin'], { ...io, stdin: async () => 'x'.repeat(128 * 1024 + 1) }, client, 'thr'))).toThrow('takes at most 131072 bytes');
+    // A pipe still open past the bound is read no further: the refusal does not wait for its end.
+    let more!: ReadableStreamDefaultController<Uint8Array>;
+    const open = new ReadableStream<Uint8Array>({ start: controller => { more = controller; } });
+    more.enqueue(new Uint8Array(100_000).fill(120));
+    more.enqueue(new Uint8Array(40_000).fill(120));
+    expect((await readBounded(open, 128 * 1024)).length).toBe(128 * 1024 + 1);
+    const ended = new ReadableStream<Uint8Array>({ start: controller => { controller.enqueue(new TextEncoder().encode('é ok')); controller.close(); } });
+    expect(await readBounded(ended, 128 * 1024)).toBe('é ok');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
