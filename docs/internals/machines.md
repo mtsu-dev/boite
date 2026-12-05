@@ -566,10 +566,14 @@ was found or how its install goes), drops that one's model lists as the event
 the client missed while the link was down would have, except a list the machine
 answered during that reload. Each list counts against the rows it last came
 with, or that a live drop of their lists met (`accounts.updated`,
-`providers.catalogsDropped`): a reload cut off before its accounts came
-compares them on the next one, a list answered on the cut-off one counts as
-old there, and a descriptor a live `providers.updated` brought whose drop the
-link lost still counts as changed. The first load
+`accounts.removed`, `providers.updated`), a row a live event brought
+before its list ever came included: a reload cut off before its accounts came
+compares them on the next one, and a list answered on the cut-off one counts
+as old there. A live `providers.updated` drops at once the lists of each agent
+whose setup it changed, as the core's `providers.catalogsDropped` that follows
+does, so a list answered under the old setup, even during a reload, is never
+read back or written under the new one when the link drops between the two
+events. The first load
 compares against the startup copy's rows, so the copy's model list of an agent
 or account changed while the app was closed goes too. A descriptor change the
 row does not show (its launch, environment or model sources) shows in
@@ -578,8 +582,8 @@ data folder (`descriptor-revision.key`), so paired devices learn nothing of
 the descriptor's content; a provider row that carries it compares by it, its
 switch and its policy alone; a copy or a cache written under a core without
 it misses once after that core is updated. A key the core cannot save is
-logged, since each start then makes another. A core without that field leaves such a change to
-the next look, which answers the new list. So does an update that ran while the
+logged, since each start then makes another. A core without that field
+leaves such a change to the next look, which answers the new list. So does an update that ran while the
 link was down: it leaves the descriptor as it was. A write the last connection still held for
 its own read-back is dropped when the store attaches to the next one, and the list of an account the machine has not answered yet (the
 one the copy still shows) stays in it; a purge of the copy before that answer

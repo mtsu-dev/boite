@@ -53,16 +53,23 @@ export class AgentLists {
 
   /**
    * The client dropped the model lists of these rows as a live event of the machine said (`accounts.updated`,
-   * `providers.catalogsDropped`): the lists answered next are held under the rows now on screen.
+   * `providers.updated`): the lists answered next are held under the rows now on screen.
+   * A row a live event brought before its list ever came is held too, so a change while the link is down still shows.
    */
   droppedLive(list: List, ids: readonly string[]): void {
-    const rows = this.#rows[list];
-    if (!rows) return;
     const now = rowsOf(this.ctx.store[list], list === 'providers');
     for (const id of ids) {
       const row = now.get(id);
-      if (row === undefined) rows.delete(id); else rows.set(id, row);
+      if (row !== undefined) (this.#rows[list] ??= new Map()).set(id, row);
+      else this.#rows[list]?.delete(id);
     }
+  }
+
+  /** The providers whose setup differs between these rows and the store's, as the core compares them before it drops
+   * their lists (`providers.catalogsDropped`): changed, gone or new. */
+  changedProviders(before: readonly { id: string }[]): string[] {
+    const old = rowsOf(before, true), now = rowsOf(this.ctx.store.providers, true);
+    return [...new Set([...old.keys(), ...now.keys()])].filter(id => old.get(id) !== now.get(id));
   }
 
   /** Once the machine sent both lists on this load, the plain models cache, held under both, is read back. */

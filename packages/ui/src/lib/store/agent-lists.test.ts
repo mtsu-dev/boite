@@ -3,6 +3,8 @@ import { MODEL_CACHE_WRITE_MS, Models } from './models.svelte';
 import { AgentLists } from './agent-lists';
 import type { StoreContext } from './context';
 import { retainRows } from './snapshot-reads';
+import { listen } from './events';
+import type { Client } from '../client';
 
 const providers = [{ id: 'claude', name: 'Claude', protocol: 'acp', models: [] as unknown[], available: true, install: null as null | { latest: string }, descriptorRevision: 'r1' }];
 const accounts = [{ id: 'acc-1', providerId: 'claude', label: 'Main', status: 'ok' }, { id: 'acc-2', providerId: 'claude', label: 'Other', status: 'ok' }];
@@ -11,9 +13,10 @@ const later = [{ id: 'later', name: 'Later' }];
 
 /** A store on one core whose lists the machine sends on each load, with the real cache and its provenance. */
 function machine() {
-  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a' }, principal: 'owner', providers: providers.map(row => ({ ...row })), accounts: accounts.map(row => ({ ...row })), installStates: {} };
+  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a', features: { catalogDrops: true } }, principal: 'owner', providers: providers.map(row => ({ ...row })), accounts: accounts.map(row => ({ ...row })), installStates: {} };
   const startup = { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyProviders: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false };
-  const ctx = { client: {}, store, accounts: { rejectedProviders: [] }, connection: { startup } } as unknown as StoreContext & { connection: { agents: AgentLists } };
+  const accountsState = { rejectedProviders: [] as unknown[], loginChanges: new Map(), loginRevision: 0, takeProviders: (loaded: typeof providers) => { store.providers = loaded; } };
+  const ctx = { client: {}, store, accounts: accountsState, accountReads: { change: () => undefined }, connection: { startup }, metadataRevision: { providers: 0 }, off: [], clientGeneration: 0, currentClient: () => true } as unknown as StoreContext & { connection: { agents: AgentLists } };
   const models = new Models(ctx);
   Object.assign(ctx, { models });
   const lists = new AgentLists(ctx);
@@ -29,8 +32,12 @@ function machine() {
     if (now.accounts) store.accounts = retainRows(store.accounts, now.accounts);
     lists.listIn('accounts');
   };
+  /** The machine's live events, through the client's own handlers. */
+  const handlers: Record<string, (payload: unknown) => void> = {};
+  listen(ctx, { on: (name: string, handler: (payload: unknown) => void) => { handlers[name] = handler; return () => undefined; } } as unknown as Client);
+  const event = (name: string, payload: unknown) => handlers[name]!(payload);
   const cached = () => JSON.parse(localStorage.getItem('boite.models.v1:' + JSON.stringify([store.endpointUrl, store.core.dataDir])) ?? 'null') as { accounts: unknown; models: Record<string, unknown> } | null;
-  return { store, models, lists, load, cached };
+  return { store, models, lists, load, cached, event };
 }
 
 beforeEach(() => {
@@ -133,29 +140,59 @@ test('a list answered on a reload cut off before the accounts came counts as old
 });
 
 test('a descriptor a live event changed, its catalog drop lost with the link, drops that list at the next load', () => {
-  const { store, models, lists, load } = machine();
+  const { models, load, event } = machine();
   load();
   models.takeProbed('claude::acc-1', first);
   // `providers.updated` lands with the new descriptor; the link drops before `providers.catalogsDropped`.
   const changed = providers.map(provider => ({ ...provider, descriptorRevision: 'r2' }));
-  store.providers = retainRows(store.providers, changed);
-  lists.listIn('providers');
+  event('providers.updated', { loaded: changed, rejected: [] });
   load({ providers: changed });
   expect(models.probedModels['claude::acc-1']).toBeUndefined();
 });
 
 test('a list answered under an account a live event changed stays over two reloads, the first cut off before the accounts came', () => {
-  const { store, models, lists, load } = machine();
+  const { models, load, event } = machine();
   load();
   models.takeProbed('claude::acc-1', first);
   const renamed = accounts.map(account => account.id === 'acc-1' ? { ...account, label: 'Renamed' } : { ...account });
   // The link comes back; while its accounts.list waits, `accounts.updated` renames acc-1 and its new list answers.
   load({ accounts: 'cut' }, () => {
-    store.accounts = retainRows(store.accounts, renamed);
-    models.dropProbes('acc-1');
-    lists.droppedLive('accounts', ['acc-1']);
+    event('accounts.updated', renamed[0]);
     models.takeProbed('claude::acc-1', later);
   });
   load({ accounts: renamed });
   expect(models.probedModels['claude::acc-1']).toEqual(later);
+});
+
+test('a catalog answered during a reload under a descriptor a live event then replaced goes at once, its drop lost with the link', () => {
+  const { store, models, lists, load, cached, event } = machine();
+  load();
+  // The link comes back: the accounts are in, a catalog answers under the descriptor the core has, then
+  // `providers.updated` replaces it before providers.list answers, and the link drops before `providers.catalogsDropped`.
+  lists.loading();
+  lists.listIn('accounts');
+  models.takeProbed('claude::acc-1', first);
+  models.saveModels();
+  const changed = providers.map(provider => ({ ...provider, descriptorRevision: 'r2' }));
+  event('providers.updated', { loaded: changed, rejected: [] });
+  expect(models.probedModels['claude::acc-1']).toBeUndefined();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(cached()?.models['claude::acc-1']).toBeUndefined();
+  load({ providers: changed });
+  expect(models.probedModels['claude::acc-1']).toBeUndefined();
+  expect(store.providers[0]!.descriptorRevision).toBe('r2');
+});
+
+test('a catalog answered under an account a live event brought before the first accounts list goes once that account changed while the link was down', () => {
+  const { store, models, lists, load, event } = machine();
+  // A first start without a copy: nothing listed yet. `accounts.updated` brings acc-1 before accounts.list answers,
+  // its catalog answers, and the link drops.
+  store.accounts = [];
+  lists.loading();
+  lists.listIn('providers');
+  event('accounts.updated', { ...accounts[0] });
+  models.takeProbed('claude::acc-1', first);
+  // Meanwhile the account changes: the first whole list names it anew.
+  load({ accounts: [{ ...accounts[0]!, label: 'Signed in again' }] });
+  expect(models.probedModels['claude::acc-1']).toBeUndefined();
 });

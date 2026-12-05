@@ -417,11 +417,16 @@ export function listen(ctx: StoreContext, client: Client): void {
     ctx.metadataRevision.providers++;
     // A summary that just landed is newer than any progress this client kept.
     s.installStates = installStatesOf(loaded);
+    const before = s.providers;
     // As `providers.list` would have: its answer, outdated by this event, is then dropped (`Connection.#load`).
     ctx.accounts.takeProviders(loaded, rejected);
-    // A core that names no drop dropped every list on any change: the cache read back below leaves them out.
-    if (s.core?.features?.catalogDrops !== true) {
-      const dropped = [...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])];
+    // A core that names no drop dropped every list on any change. One that does drops the lists of the agents whose
+    // setup changed (`providers.catalogsDropped`): the client drops them now, so a list answered under the old setup
+    // is never read back or written under the new one, even when the link drops before that event.
+    const dropped = s.core?.features?.catalogDrops === true
+      ? ctx.connection.agents.changedProviders(before)
+      : [...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])];
+    if (dropped.length > 0) {
       models.dropProviderProbes(dropped);
       ctx.connection.agents.droppedLive('providers', dropped);
     }
@@ -432,7 +437,6 @@ export function listen(ctx: StoreContext, client: Client): void {
   // now refuses. The other agents' lists stand, as they do in the core.
   on('providers.catalogsDropped', ({ providerIds }) => {
     models.dropProviderProbes(providerIds);
-    ctx.connection.agents.droppedLive('providers', providerIds);
   });
   on('providers.probed', ({ providerId, accountId, models: probed }) => {
     models.takeProbed(probeKey(providerId, accountId), probed);
