@@ -202,8 +202,8 @@ embeds, and start inline fake cores, so `shellRust` follows those paths and the
 ones that select every check. 7 of the 100 PRs before 2026-10-19 touched them,
 yet all ran the tests: 3.6 runner minutes on Windows, 3.5 on Apple Silicon and
 0.9 on Linux per green PR run. Every check name is required; see
-[check names](#check-names) before renaming a job. The `release.yml` job names
-that `server-provenance.ts` checks stay fixed too.
+[check names](#check-names) before renaming a job. The `release-candidate.yml`
+job names that `server-provenance.ts` checks stay fixed too.
 
 Intel macOS packages are cross-built on the Apple Silicon runner with
 `BOITE_TARGET=x86_64-apple-darwin`. The core compiles for `bun-darwin-x64`, and
@@ -532,7 +532,9 @@ Fold-reveal coverage includes lazy rows arriving after the opening animation;
 the follow period starts when content is ready, and user input still cancels it.
 
 The Windows job shares release-profile Rust dependencies, builds the installer
-once, and stages its existing core beside the shell for native E2E. The shell's
+once, and stages its existing core beside the shell for native E2E. A build
+that does not publish signs its updater payload with a throwaway key, as the
+portable jobs do, so every run proves the `.sig` a release needs. The shell's
 Rust tests run beside it in their own job, which restores the same
 `desktop-release-v2` cache and never saves it: the test build turns on
 `tauri/test` and drops `custom-protocol`, so it needs neither the UI nor the
@@ -1029,21 +1031,24 @@ push cancels the pull request's labeler run still queued or running: on
 
 A `v<version>` tag must match package, Cargo and Tauri versions. Manual `release`
 uses those versions and creates its tag after checks; neither entry increments
-them. Full CI produces the tested signed desktop/server artifacts, updater
-manifest and checksums for a maintainer-reviewed draft. Nightlies publish a
+them. The release branch's push runs full CI in `release-candidate.yml`, which
+produces the tested signed desktop/server artifacts; `release.yml` only drafts
+from that run, with the updater manifest and checksums, for a maintainer-reviewed
+draft ([the release candidate](releasing.md#the-release-candidate)). Nightlies publish a
 prerelease automatically. [Releasing](releasing.md#signed-update-artifacts)
 owns signing and the nine updater targets.
 
-Stable release images build and smoke-test once per architecture in `server.yml`,
-using release-intended telemetry flags with networking disabled for smoke.
-Run-specific staging tags retain the tested digests. The draft stores
-`server-images.json` with SHA, version, tag, run ID/attempt and both digests, and
-includes it in checksums. This metadata survives the one-day workflow digest
-artifact retention.
+Stable release images build and smoke-test once per architecture in the release
+candidate's `server.yml` call, using release-intended telemetry flags with
+networking disabled for smoke. Run-specific staging tags retain the tested
+digests, and the candidate keeps the digest artifacts 30 days. The draft stores
+`server-images.json` (schema 2) with SHA, version, tag, the candidate's
+run ID/attempt, ref, event and both digests, and includes it in checksums. This
+metadata survives the workflow artifacts.
 
 On publication, `publish-server.yml` validates that metadata against the exact
-release, tag commit, workflow run/attempt and successful version, verification,
-image and draft jobs. Skipped or unrelated runs cannot supply proof. Publication
+release, tag commit, `release-candidate.yml` run/attempt and its successful
+version, verification and image jobs. Skipped or unrelated runs cannot supply proof. Publication
 promotes those digests without rebuilding to the version tag and the compatible
 `sha-<full commit>` alias. The SHA alias is mutable: stable and nightly builds
 of the same commit can have different channels and versions, and either can
