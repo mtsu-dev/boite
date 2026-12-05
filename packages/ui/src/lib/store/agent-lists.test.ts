@@ -2,26 +2,29 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MODEL_CACHE_WRITE_MS, Models } from './models.svelte';
 import { AgentLists } from './agent-lists';
 import type { StoreContext } from './context';
+import { retainRows } from './snapshot-reads';
 
-const providers = [{ id: 'claude', name: 'Claude', protocol: 'claude-sdk', models: [] }];
+const providers = [{ id: 'claude', name: 'Claude', protocol: 'claude-sdk', models: [] as unknown[], available: true, install: null as null | { latest: string } }];
 const accounts = [{ id: 'acc-1', providerId: 'claude', label: 'Main', status: 'ok' }, { id: 'acc-2', providerId: 'claude', label: 'Other', status: 'ok' }];
 const first = [{ id: 'first', name: 'First' }];
 const later = [{ id: 'later', name: 'Later' }];
 
 /** A store on one core whose lists the machine sends on each load, with the real cache and its provenance. */
 function machine() {
-  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a' }, principal: 'owner', providers, accounts, installStates: {} };
+  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a' }, principal: 'owner', providers: providers.map(row => ({ ...row })), accounts: accounts.map(row => ({ ...row })), installStates: {} };
   const startup = { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyProviders: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false };
   const ctx = { client: {}, store, accounts: { rejectedProviders: [] }, connection: { startup } } as unknown as StoreContext & { connection: { agents: AgentLists } };
   const models = new Models(ctx);
   Object.assign(ctx, { models });
   const lists = new AgentLists(ctx);
   ctx.connection.agents = lists;
-  /** One load: the providers, then the accounts, as the machine answers them now. */
-  const load = (now: Partial<typeof store> = {}) => {
+  /** One load: the providers, then the accounts, as the machine answers them now, written into the rows held. */
+  const load = (now: { providers?: typeof providers; accounts?: typeof accounts } = {}, between = () => {}) => {
     lists.loading();
-    Object.assign(store, now);
+    if (now.providers) store.providers = retainRows(store.providers, now.providers);
     lists.listIn('providers');
+    between();
+    if (now.accounts) store.accounts = retainRows(store.accounts, now.accounts);
     lists.listIn('accounts');
   };
   const cached = () => JSON.parse(localStorage.getItem('boite.models.v1:' + JSON.stringify([store.endpointUrl, store.core.dataDir])) ?? 'null') as { accounts: unknown; models: Record<string, unknown> } | null;
@@ -59,7 +62,8 @@ test('a catalog of an account that changed while the link was down goes, on scre
   models.takeProbed('claude::acc-1', first);
   models.saveModels();
   vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
-  // Meanwhile the account was signed in again elsewhere: the core dropped its catalog, the client heard nothing.
+  // Meanwhile the account was signed in again elsewhere: the core dropped its catalog, the client heard nothing. The
+  // reload writes the new label into the row the store holds.
   const renamed = accounts.map(account => account.id === 'acc-1' ? { ...account, label: 'Signed in again' } : { ...account });
   load({ accounts: renamed });
   expect(models.probedModels['claude::acc-1']).toBeUndefined();
@@ -70,13 +74,30 @@ test('a catalog of an account that changed while the link was down goes, on scre
   expect(cached()?.models).toEqual({ 'claude::acc-2': later });
 });
 
-test('a reload that brings the same rows keeps the catalogs probed under them', () => {
+test('a reload that brings the same rows keeps the catalogs probed under them, whatever the install says', () => {
   const { models, load, cached } = machine();
   load();
   models.takeProbed('claude::acc-1', first);
   models.saveModels();
   vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
-  load({ providers: providers.map(provider => ({ ...provider })), accounts: accounts.map(account => ({ ...account })) });
+  // The core read a newer release and found the agent elsewhere: it drops no list for that.
+  load({ providers: providers.map(provider => ({ ...provider, available: false, install: { latest: '9.9.9' } })), accounts: accounts.map(account => ({ ...account })) });
   expect(models.probedModels['claude::acc-1']).toEqual(first);
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
   expect(cached()?.models).toEqual({ 'claude::acc-1': first });
+});
+
+test('a catalog the core answers during a reload whose provider changed stays when the accounts come', () => {
+  const { models, load, cached } = machine();
+  load();
+  models.takeProbed('claude::acc-1', first);
+  models.takeProbed('claude::acc-2', first);
+  models.saveModels();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  // The descriptor changed while the link was down; its new list for one account answers before accounts.list.
+  load({ providers: providers.map(provider => ({ ...provider, models: [{ id: 'new', name: 'New' }] })), accounts: accounts.map(account => ({ ...account })) },
+    () => models.takeProbed('claude::acc-1', later));
+  expect(models.probedModels).toEqual({ 'claude::acc-1': later });
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(cached()?.models).toEqual({ 'claude::acc-1': later });
 });

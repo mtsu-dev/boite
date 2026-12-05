@@ -1851,6 +1851,27 @@ test('a core that replaced the copy\'s providers but not its accounts leaves no 
   expect(store.installStates).toEqual({});
 });
 
+test('an account renamed while the link was down loses its model list, on screen and in the cache the next launch reads', async () => {
+  const { store, backend } = await returning();
+  const pushed: Parameters<typeof stubSocket>[3] = {};
+  stubSocket(backend, () => false, [], pushed);
+  await store.boot();
+  const key = 'opencode::a-opencode';
+  const cacheKey = 'boite.models.v1:' + JSON.stringify([store.endpointUrl, store.core?.dataDir]);
+  const cached = () => JSON.parse(localStorage.getItem(cacheKey) ?? 'null') as { accounts: { id: string; label: string }[]; models: Record<string, unknown> } | null;
+  await store.probeModels('opencode', 'a-opencode');
+  const before = store.probedModels[key];
+  expect(before?.length).toBeGreaterThan(0);
+  await vi.waitFor(() => expect(cached()?.models[key]).toBeDefined(), { timeout: 4000 });
+  // The client hears nothing of it: the core drops that account's list, and the next accounts.list names it anew.
+  await backend.call('accounts.rename', { accountId: 'a-opencode', label: 'Renamed elsewhere' });
+  pushed.drop!();
+  await vi.waitFor(() => expect(store.accountOf('a-opencode')?.label).toBe('Renamed elsewhere'), { timeout: 5000 });
+  expect(store.probedModels[key]).not.toBe(before);
+  await vi.waitFor(() => expect(cached()?.accounts.find(account => account.id === 'a-opencode')?.label).toBe('Renamed elsewhere'), { timeout: 4000 });
+  expect(cached()?.models[key]).toBeUndefined();
+});
+
 test('a socket that comes back on another core at the address drops the agents the last one listed, shown and kept', async () => {
   const { snapshots, store, backend, scope } = await returning();
   let holdAgents = false;

@@ -561,8 +561,10 @@ lists of a load (the first, or a reload after the link came back) goes under
 the ones that load brings, cache or not, so the next launch can read it; one
 asked after keeps the lists of its moment, and one still waiting when a reload
 starts goes then, before a list of that reload joins it. A reload whose lists
-changed a provider or an account drops that one's model lists, as the event the
-client missed while the link was down would have. A write the last connection still held for
+changed an account, or a provider's descriptor, switch or policy (not where it
+was found or how its install goes), drops that one's model lists as the event
+the client missed while the link was down would have, except a list the machine
+answered during that reload. A write the last connection still held for
 its own read-back is dropped when the store attaches to the next one, and the list of an account the machine has not answered yet (the
 one the copy still shows) stays in it; a purge of the copy before that answer
 shows the cache's list for that account instead. A catalog the machine dropped on this

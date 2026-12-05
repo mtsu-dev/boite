@@ -304,14 +304,9 @@ export class Models {
     return `${this.probeEpoch}:${this.#dropped.get(`p:${providerId}`) ?? 0}:${this.#dropped.get(`a:${accountId}`) ?? 0}`;
   }
 
-  #drop(scope: string): void {
-    this.#dropped.set(scope, (this.#dropped.get(scope) ?? 0) + 1);
-    this.#droppedHere.add(scope);
-    this.#restored = Object.fromEntries(Object.entries(this.#restored).filter(([key]) => !droppedBy(scope, key)));
-  }
   /**
    * The provider (`p:<id>`) and account (`a:<id>`) scopes whose lists this connection dropped: the cache's stay out.
-   * It covers a drop before the restore; `#drop` filtering `#restored` covers one after it. Both orders happen.
+   * It covers a drop before the restore; `#dropLists` filtering `#restored` covers one after it. Both orders happen.
    */
   #droppedHere = new Set<string>();
   /** The keys a probe is running for, so the picker can say it is reading. */
@@ -865,32 +860,30 @@ export class Models {
   }
 
   /** What was probed for these providers, dropped: the core dropped the same lists. */
-  dropProviderProbes(providerIds: readonly ProviderId[]): void {
-    const prefixes = providerIds.map((id) => `${id}::`);
-    const dropped = (key: string) => prefixes.some((prefix) => key.startsWith(prefix));
-    for (const id of providerIds) this.#drop(`p:${id}`);
-    for (const key of this.probeAttempts) if (dropped(key)) this.probeAttempts.delete(key);
-    for (const key of this.confirmed) if (dropped(key)) this.confirmed.delete(key);
+  dropProviderProbes(providerIds: readonly ProviderId[]): void { this.#dropLists(providerIds.map(id => `p:${id}`)); }
+
+  /** What was probed for one account, dropped: the account itself changed. */
+  dropProbes(accountId: string): void { this.#dropLists([`a:${accountId}`]); }
+
+  /** The drops a reload finds the link missed (`AgentLists`): a list answered since it began (not one of `before`'s)
+   * stays, and no read is outdated, since every read the old link had died with it. */
+  dropMissed(scopes: string[], before: Record<string, ModelInfo[]>): void {
+    if (scopes.length > 0) this.#dropLists(scopes, key => this.probedModels[key] === before[key]);
+  }
+
+  #dropLists(scopes: string[], stale?: (key: string) => boolean): void {
+    const dropped = (key: string) => scopes.some(scope => droppedBy(scope, key)) && (stale?.(key) ?? true);
+    for (const scope of scopes) {
+      if (!stale) this.#dropped.set(scope, (this.#dropped.get(scope) ?? 0) + 1);
+      this.#droppedHere.add(scope);
+    }
+    this.#restored = Object.fromEntries(Object.entries(this.#restored).filter(([key]) => !scopes.some(scope => droppedBy(scope, key))));
+    const efforts = scopes.some(scope => scope.startsWith('p:'));
+    for (const keys of [this.probeAttempts, this.confirmed, ...(efforts ? [this.effortAttempts] : [])]) for (const key of keys) if (dropped(key)) keys.delete(key);
     for (const key of this.probeTimes.keys()) if (dropped(key)) this.probeTimes.delete(key);
-    for (const key of this.effortAttempts) if (dropped(key)) this.effortAttempts.delete(key);
     // A scale the copy lent was the old catalog's: the next list must not take it back.
     for (const key of Object.keys(this.#lent)) if (dropped(key)) this.#unlend(key);
     const kept = Object.entries(this.probedModels).filter(([key]) => !dropped(key));
-    if (kept.length !== Object.keys(this.probedModels).length) {
-      this.probedModels = Object.fromEntries(kept);
-      this.saveModels();
-    }
-  }
-
-  /** What was probed for one account, dropped: the account itself changed. */
-  dropProbes(accountId: string): void {
-    this.#drop(`a:${accountId}`);
-    for (const key of this.probeAttempts) if (key.endsWith(`::${accountId}`)) this.probeAttempts.delete(key);
-    for (const key of this.confirmed) if (key.endsWith(`::${accountId}`)) this.confirmed.delete(key);
-    for (const key of this.probeTimes.keys()) if (key.endsWith(`::${accountId}`)) this.probeTimes.delete(key);
-    const suffix = `::${accountId}`;
-    for (const key of Object.keys(this.#lent)) if (key.endsWith(suffix)) this.#unlend(key);
-    const kept = Object.entries(this.probedModels).filter(([key]) => !key.endsWith(suffix));
     if (kept.length !== Object.keys(this.probedModels).length) {
       this.probedModels = Object.fromEntries(kept);
       this.saveModels();
