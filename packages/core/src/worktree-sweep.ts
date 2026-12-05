@@ -19,7 +19,7 @@ import { inside, keyOf } from './checkouts.ts';
 import { fetchedRepositories } from './pull-requests.ts';
 
 export { inside } from './checkouts.ts';
-import { assertCheckoutVacant, publishInterruptedCheckoutRecoveries, realKey, removeCleanCheckout, restoreInterruptedCheckout, RETIRED_REASON, withVacantCheckout } from './checkout-removal.ts';
+import { assertCheckoutVacant, publishInterruptedCheckoutRecoveries, realKey, removeCleanCheckout, restoreInterruptedCheckout, RETIRED_REASON, stagedForRemoval, withVacantCheckout } from './checkout-removal.ts';
 import { listCheckoutRecoveries } from './checkout-recovery.ts';
 export { realKey } from './checkout-removal.ts';
 import { followedRemote, withRegistration, worktreeRoot } from './worktree.ts';
@@ -53,7 +53,8 @@ interface GitRun {
  * worktree's files go: an equal tree says nothing of the commits behind it,
  * nor of the worktree's own git state, and the disk space is in the files.
  * The branch stays, and the registration stays locked (`RETIRED_REASON`)
- * with its private refs, ORIG_HEAD, index and reflogs.
+ * with its admin folder: HEAD, index and reflogs, which gc reads, and its
+ * private refs and ORIG_HEAD, which gc does not.
  */
 type BranchProof = { sha: string; branch: string | null; requireContainment?: true; applied?: true };
 
@@ -185,8 +186,11 @@ export class WorktreeSweep {
       Promise.all(listed.map((worktree) => realKey(worktree.path))),
       this.holders(project, listed),
     ]);
-    // A retired one has no files left to show, and only git's unlock and prune take it away.
-    const linked = listed.flatMap((worktree, at) => (worktree.main || keys[at] === own || worktree.locked === RETIRED_REASON ? [] : [{ worktree, key: keys[at] as string }]));
+    // A finished retirement has no files left to show, and only git's unlock and prune take it away.
+    // One whose staged folder is still there may hold files: it stays listed.
+    const retired = await Promise.all(listed.map(async (worktree) => worktree.locked?.startsWith(RETIRED_REASON) === true
+      && stagedForRemoval(worktree.path) && await lstat(worktree.path).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT')));
+    const linked = listed.flatMap((worktree, at) => (worktree.main || keys[at] === own || retired[at] ? [] : [{ worktree, key: keys[at] as string }]));
     return inOrder(linked, DESCRIBE_AT_ONCE, ({ worktree, key }) => this.describe(project, worktree, key, holders));
   }
 

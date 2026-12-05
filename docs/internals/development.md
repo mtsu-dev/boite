@@ -363,12 +363,14 @@ minutes per pass. A worktree qualifies when all of these hold:
   (one can hold work a later commit reverted) nor of the worktree's own git
   state, and the disk space is in the files. Its branch stays, and so does
   its registration, locked with the reason
-  `boite: retired, files removed (applied)`: git keeps its admin folder with
-  its HEAD, index, `ORIG_HEAD`, `refs/worktree/`, `refs/bisect/` and
-  `refs/rewritten/` refs and reflogs, whatever writes them during the
-  removal. `git worktree prune` and `git worktree remove` pass a locked
-  registration by, so gc keeps what its refs and reflogs reach, and treats
-  `ORIG_HEAD` as it treats any other one, as no root. Once the cleanup chose
+  `boite: retired (applied), only its files are removed; attempt <id>`: git
+  keeps its admin folder with its HEAD, index, reflogs, `ORIG_HEAD` and
+  `refs/worktree/`, `refs/bisect/` and `refs/rewritten/` refs, whatever
+  writes them during the removal. `git worktree prune` and
+  `git worktree remove` pass a locked registration by. Gc reads a linked
+  worktree's HEAD, index and reflogs as roots, but not its loose private
+  refs nor its `ORIG_HEAD`: the files stay, and a commit only they name
+  can still go at the next gc, as for any worktree. Once the cleanup chose
   this proof it keeps it, even when another branch comes to hold the head
   before the removal. Every git the sweep starts runs with
   `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE` set to a name under the
@@ -410,20 +412,32 @@ following a link and without opening it), so a lock another git took first
 stays, and a recovery after a crash releases them only once git lists the
 recorded registration. It checks that HEAD is still the
 proved branch at the proved commit and that the staged folder is the one
-checked; the locks hold until Git has removed the registration, so no
-other git can move HEAD to a commit, or stage work, that only that
-registration would keep. A reftable worktree, or a lock another git holds,
+checked; the locks hold until Git has removed the registration or, on the
+`applied` path, until the folder is gone, so no other git can move HEAD to
+a commit, or stage work, that only that registration would keep. A reftable worktree, or a lock another git holds,
 keeps the worktree, and so does a filesystem that gives the marker no inode
 to compare. After emptying the staged checkout with `rmdir`, it runs
 `git worktree remove` without `--force` to clear Git's registration. On the
-`applied` path it never removes or prunes the registration: it locks it
-(`git worktree lock`) once the tracked files are set aside and before the
-folder is emptied, then releases its HEAD and index once the folder is gone.
-A file that appears meanwhile unlocks it and puts the checkout back, and a
-recovery after a crash leaves a locked registration whose staged folder is
-gone as it is. The cleanup, `worktrees.list` and so the sweep in Settings
-skip such a registration; `git worktree unlock` then `git worktree prune`
-drop it. With a merge proof, it runs
+`applied` path it never removes or prunes the registration. Its first step,
+while the checkout is still at its registered path and before anything
+moves, is its own lock: it creates the admin folder's `locked` exclusively
+(a link or any file already there refuses, nothing is followed), records
+its device and inode with the move in the journal before writing, writes
+the whole reason with this attempt's id in one write and syncs the file
+and the folder. A worktree git already keeps locked, by anyone, stays. Git
+then moves the checkout with `git worktree move -f -f`, the only way it
+moves a locked one, and no `git worktree prune` can take the registration
+while its pointer is away. Once the folder is gone, the lock stays and the
+HEAD and index are released. On any failure the checkout is moved back
+first and the lock released last, and only while it is that same file with
+that same text; an empty, partial or other lock stays where it is, with
+the checkout. A recovery after a crash reads `locked` and `gitdir` only as
+small regular files, never through a link, keeps a retirement it cannot
+prove its own pending, and leaves a locked registration whose staged
+folder is gone as it is. The cleanup skips staged paths, and
+`worktrees.list`, so the sweep in Settings, hides only such a finished
+retirement: one whose staged folder is still there stays listed.
+`git worktree unlock` then `git worktree prune` drop it. With a merge proof, it runs
 `git update-ref -d refs/heads/<branch> <sha>`, which deletes the branch
 only while it still points at the merged commit and no other worktree has it
 checked out. When cleanup relies on another local or remote-tracking ref,

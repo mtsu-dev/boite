@@ -506,6 +506,53 @@ describe('settled worktree cleanup', () => {
     expect(existsSync(join(admin, 'boite-removal-own.mark'))).toBe(true);
   });
 
+  /** The lock a retiring removal publishes in `admin`, and the journal's record of it. */
+  function ownLock(admin: string, attempt: string): { path: string; attempt: string; dev: string; ino: string } {
+    const path = join(admin, 'locked');
+    writeFileSync(path, `${RETIRED_REASON}; attempt ${attempt}\n`, { flag: 'wx' });
+    const own = fs.lstatSync(path, { bigint: true });
+    return { path, attempt, dev: String(own.dev), ino: String(own.ino) };
+  }
+
+  test('a recovery releases and passes no lock it cannot prove its own', async () => {
+    const project = await repoProject();
+    const stale = await worktreeThread(project, 'Staged under a lock with the bare reason');
+    const cut = await worktreeThread(project, 'Stopped as its lock was created');
+    const run = async (args: string[], index?: string) => gitResult(project.path, args, index);
+    const projectRow = harness.core.projects.require(project.id);
+    // Staged, and locked with the reason alone: a person's, or one this attempt never recorded.
+    const staged = join(dirname(stale.cwd), '.boite-removing-stale', 'checkout');
+    const staleAdmin = await realKey(git(stale.cwd, 'rev-parse', '--absolute-git-dir'));
+    const staleCommit = git(stale.cwd, 'rev-parse', 'HEAD');
+    mkdirSync(dirname(staged));
+    git(project.path, 'worktree', 'move', stale.cwd, staged);
+    git(project.path, 'worktree', 'lock', '--reason', RETIRED_REASON, staged);
+    const staleKey = `checkout-removal:${await realKey(stale.cwd)}`;
+    harness.core.journal.setSetting(staleKey, { path: stale.cwd, staged, admin: staleAdmin, commit: staleCommit, lock: { path: join(staleAdmin, 'locked'), attempt: 'stale' } });
+
+    const recovery = restoreInterruptedCheckout(harness.core, projectRow, stale.cwd, stale.branch!, run);
+    expect(String((await rejection(recovery)).reason)).toContain('cannot prove its own');
+    expect(readFileSync(join(staleAdmin, 'locked'), 'utf8').trim()).toBe(RETIRED_REASON);
+    expect(git(staged, 'rev-parse', 'HEAD')).toBe(staleCommit);
+    expect(harness.core.journal.getSetting(staleKey)).toBeDefined();
+
+    // Still at its path: the attempt was recorded, the lock created and nothing written in it yet.
+    const cutAdmin = await realKey(git(cut.cwd, 'rev-parse', '--absolute-git-dir'));
+    const cutCommit = git(cut.cwd, 'rev-parse', 'HEAD');
+    writeFileSync(join(cutAdmin, 'locked'), '');
+    const cutKey = `checkout-removal:${await realKey(cut.cwd)}`;
+    const cutStaged = join(dirname(cut.cwd), '.boite-removing-cut', 'checkout');
+    mkdirSync(dirname(cutStaged));
+    harness.core.journal.setSetting(cutKey, { path: cut.cwd, staged: cutStaged, admin: cutAdmin, commit: cutCommit, lock: { path: join(cutAdmin, 'locked'), attempt: 'cut' } });
+
+    await restoreInterruptedCheckout(harness.core, projectRow, cut.cwd, cut.branch!, run);
+    expect(readFileSync(join(cutAdmin, 'locked'), 'utf8')).toBe('');
+    expect(git(cut.cwd, 'rev-parse', 'HEAD')).toBe(cutCommit);
+    expect(git(cut.cwd, 'status', '--porcelain')).toBe('');
+    expect(harness.core.journal.getSetting(cutKey)).toBeUndefined();
+    expect(existsSync(dirname(cutStaged))).toBe(false);
+  });
+
   test('a recovery leaves a retired registration locked once its folder is empty, and unlocks one it can still put back', async () => {
     const project = await repoProject();
     const emptied = await worktreeThread(project, 'Stopped once emptied');
@@ -521,9 +568,9 @@ describe('settled worktree cleanup', () => {
       git(project.path, 'worktree', 'move', path, staged);
       writeFileSync(join(admin, 'boite-removal-own.mark'), 'boite checkout removal\n');
       linkSync(join(admin, 'boite-removal-own.mark'), join(admin, 'HEAD.lock'));
-      git(project.path, 'worktree', 'lock', '--reason', RETIRED_REASON, staged);
+      const lock = ownLock(admin, `retired-${at}`);
       const key = `checkout-removal:${await realKey(path)}`;
-      harness.core.journal.setSetting(key, { path, staged, admin, commit, mark: 'boite-removal-own.mark' });
+      harness.core.journal.setSetting(key, { path, staged, admin, commit, mark: 'boite-removal-own.mark', lock });
       return { thread, path, temporary, staged, admin, commit, key };
     }));
     // The first stopped after its folder was emptied: its tracked file saved, its pointer held.
@@ -901,6 +948,50 @@ describe('why a settled worktree stays', () => {
     restoreSpawn = () => spy.mockRestore();
   }
 
+  /** `during` runs once, while the removal has set the tracked files and `.git` aside (its status of `saved`). */
+  function whileSetAside(during: (staged: string) => void): void {
+    let done = false;
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    const spy = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
+      if (!done && command === 'git' && args[0] === '-C' && basename(args[1]!) === 'saved' && args.includes('status')) {
+        done = true;
+        during(join(dirname(args[1]!), 'checkout'));
+      }
+      return spawn(id, command, args, options);
+    });
+    restoreSpawn = () => spy.mockRestore();
+  }
+
+  /**
+   * `during` runs once, just before the retiring lock is published, by either
+   * writer: before `git worktree lock` starts, or before `admin`'s `locked`
+   * is opened (`file`, `during` by default). `write` replaces the write that
+   * publication makes in the file it opened.
+   */
+  function atPublication(admin: string, during: () => void, options: { file?: () => void; write?: (handle: promisedFs.FileHandle, bytes: Uint8Array) => Promise<unknown> } = {}): void {
+    beforeWorktree(['lock'], during);
+    const restoreLock = restoreSpawn;
+    const open = promisedFs.open;
+    let done = false;
+    const spy = spyOn(promisedFs, 'open').mockImplementation((async (path: fs.PathLike, flags?: string | number, mode?: fs.Mode) => {
+      const creates = typeof flags === 'number' && (flags & fs.constants.O_CREAT) !== 0;
+      if (done || !creates || basename(String(path)) !== 'locked' || basename(dirname(String(path))) !== basename(admin)) return open(path, flags, mode);
+      done = true;
+      (options.file ?? during)();
+      const handle = await open(path, flags, mode);
+      const write = options.write;
+      if (write === undefined) return handle;
+      return new Proxy(handle, {
+        get: (target, name) => {
+          if (name === 'write') return (bytes: Uint8Array) => write(target, bytes);
+          const value = Reflect.get(target, name, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    }) as typeof promisedFs.open);
+    restoreSpawn = () => { spy.mockRestore(); restoreLock?.(); };
+  }
+
   test('an applied head loses only its files: ORIG_HEAD stays, the registration stays locked and no pass comes back to it', async () => {
     const project = await repoProject();
     git(project.path, 'config', 'core.logAllRefUpdates', 'false');
@@ -949,7 +1040,7 @@ describe('why a settled worktree stays', () => {
     landOnMain(project, 'work.txt');
     await client.call('threads.archive', { threadId: thread.id });
     // Another git writes a ref of that worktree after every check, as its registration is settled.
-    beforeWorktree(['remove', 'lock'], () => git(project.path, '--git-dir', admin, 'update-ref', 'refs/worktree/late', aside));
+    whileSetAside(() => git(project.path, '--git-dir', admin, 'update-ref', 'refs/worktree/late', aside));
 
     expect(await cleanup.run()).toEqual([expect.objectContaining({ reason: 'applied', branch: thread.branch, branchDeleted: false })]);
     expect(existsSync(thread.cwd)).toBe(false);
@@ -1005,12 +1096,111 @@ describe('why a settled worktree stays', () => {
     commitWork(thread.cwd);
     landOnMain(project, 'work.txt');
     await client.call('threads.archive', { threadId: thread.id });
-    beforeWorktree(['lock'], (args) => writeFileSync(join(args.at(-1)!, 'late.txt'), 'late\n'));
+    whileSetAside((staged) => writeFileSync(join(staged, 'late.txt'), 'late\n'));
 
     expect(await cleanup.run()).toEqual([]);
     expect(readFileSync(join(thread.cwd, 'work.txt'), 'utf8')).toBe('done\n');
     expect(readFileSync(join(thread.cwd, 'late.txt'), 'utf8')).toBe('late\n');
     expect(registration(project, thread.branch!)).not.toContain('locked');
+  });
+
+  test('a prune while an applied worktree is set aside leaves its registration and its refs', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Pruned while set aside');
+    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
+    commitWork(thread.cwd);
+    const aside = git(thread.cwd, 'commit-tree', git(thread.cwd, 'rev-parse', 'HEAD^{tree}'), '-m', 'aside');
+    git(thread.cwd, 'update-ref', 'refs/worktree/kept', aside);
+    landOnMain(project, 'work.txt');
+    await client.call('threads.archive', { threadId: thread.id });
+    // Its `.git` is in `saved`: the registration points at a missing file, which is all an unlocked prune needs.
+    whileSetAside(() => git(project.path, 'worktree', 'prune'));
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ reason: 'applied', branch: thread.branch, branchDeleted: false })]);
+    expect(existsSync(thread.cwd)).toBe(false);
+    expect(registration(project, thread.branch!)).toContain(`locked ${RETIRED_REASON}`);
+    expect(git(project.path, 'rev-parse', `worktrees/${basename(admin)}/refs/worktree/kept`)).toBe(aside);
+  });
+
+  /** The checkout is still at `cwd`, on its branch at `sha`, with nothing to commit. */
+  function usable(cwd: string, sha: string): void {
+    expect(existsSync(cwd)).toBe(true);
+    expect(git(cwd, 'rev-parse', 'HEAD')).toBe(sha);
+    expect(git(cwd, 'status', '--porcelain')).toBe('');
+    expect(harness.core.journal.db.query("SELECT key FROM settings WHERE key GLOB 'checkout-removal:*'").all()).toEqual([]);
+  }
+
+  test('a lock another hand holds, before the cleanup or as its lock is published, keeps the worktree whole', async () => {
+    const project = await repoProject();
+    const early = await worktreeThread(project, 'Locked before the cleanup');
+    const late = await worktreeThread(project, 'Locked as the cleanup locks');
+    // Two different commits, both landed: one head on another's branch would be `clean`, not `applied`.
+    const shas = [commitWork(early.cwd)];
+    writeFileSync(join(late.cwd, 'late.txt'), 'done\n');
+    git(late.cwd, 'add', 'late.txt');
+    git(late.cwd, 'commit', '-qm', 'late');
+    shas.push(git(late.cwd, 'rev-parse', 'HEAD'));
+    landOnMain(project, 'work.txt', 'late.txt');
+    for (const thread of [early, late]) await client.call('threads.archive', { threadId: thread.id });
+    git(project.path, 'worktree', 'lock', '--reason', 'mine', early.cwd);
+    const lateAdmin = git(late.cwd, 'rev-parse', '--absolute-git-dir');
+    atPublication(lateAdmin, () => writeFileSync(join(lateAdmin, 'locked'), 'mine too\n'));
+
+    expect(await cleanup.run()).toEqual([]);
+    usable(early.cwd, shas[0]!);
+    usable(late.cwd, shas[1]!);
+    expect(registration(project, early.branch!)).toContain('locked mine');
+    expect(readFileSync(join(lateAdmin, 'locked'), 'utf8')).toBe('mine too\n');
+  });
+
+  test('a lock publication cut short keeps the checkout at its path, usable and locked', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Lock written in part');
+    const sha = commitWork(thread.cwd);
+    landOnMain(project, 'work.txt');
+    await client.call('threads.archive', { threadId: thread.id });
+    const locked = join(git(thread.cwd, 'rev-parse', '--absolute-git-dir'), 'locked');
+    // `git worktree lock` truncates, then its write stops partway; the exclusive create gets a short write.
+    atPublication(dirname(locked), () => writeFileSync(locked, 'boite: ret'), { file: () => undefined, write: (handle, bytes) => handle.write(bytes, 0, 10, 0) });
+
+    expect(await cleanup.run()).toEqual([]);
+    usable(thread.cwd, sha);
+    expect(readFileSync(locked, 'utf8')).toBe('boite: ret');
+    // The partial lock is not this cleanup's to drop: a later pass keeps the worktree too.
+    expect(await cleanup.run()).toEqual([]);
+    expect(existsSync(locked)).toBe(true);
+  });
+
+  test('a link where the lock goes is never followed and keeps the worktree', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'A link where the lock goes');
+    const sha = commitWork(thread.cwd);
+    landOnMain(project, 'work.txt');
+    await client.call('threads.archive', { threadId: thread.id });
+    const target = join(harness.dataDir, 'not-a-lock.txt');
+    writeFileSync(target, 'keep me\n');
+    const locked = join(git(thread.cwd, 'rev-parse', '--absolute-git-dir'), 'locked');
+    atPublication(dirname(locked), () => symlinkSync(target, locked));
+
+    expect(await cleanup.run()).toEqual([]);
+    usable(thread.cwd, sha);
+    expect(fs.lstatSync(locked).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, 'utf8')).toBe('keep me\n');
+  });
+
+  test('Settings lists a retiring worktree while its staged folder is there, and hides it once gone', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Stopped while retiring');
+    await client.call('threads.archive', { threadId: thread.id });
+    const staged = join(dirname(thread.cwd), '.boite-removing-listed', 'checkout');
+    mkdirSync(dirname(staged));
+    git(project.path, 'worktree', 'move', thread.cwd, staged);
+    git(project.path, 'worktree', 'lock', '--reason', RETIRED_REASON, staged);
+    const listed = async () => (await client.call('worktrees.list', { projectId: project.id })).map((entry) => basename(dirname(entry.path)));
+
+    expect(await listed()).toEqual(['.boite-removing-listed']);
+    rmSync(staged, { recursive: true });
+    expect(await listed()).toEqual([]);
   });
 
   test('a merge driver that keeps the default side, or a replaced object, never proves a head applied', async () => {
