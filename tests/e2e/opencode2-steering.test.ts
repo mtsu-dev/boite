@@ -4,12 +4,12 @@ import { join, resolve } from 'node:path';
 import { startTestCore } from '../../packages/core/test/harness.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { pairingUrlOf, mintPairing } from './lib/core.ts';
-import { ensureProductionUi } from './lib/prod-ui.ts';
+import { ensureProductionUi, UI_DIST } from './lib/prod-ui.ts';
 
 test('OpenCode 2 tools stay folded across automatic delivery and Send now interruption on desktop and phone', async () => {
   ensureProductionUi();
   const inheritedUi = process.env['BOITE_UI_DIR'];
-  process.env['BOITE_UI_DIR'] = resolve('packages/ui/dist');
+  process.env['BOITE_UI_DIR'] = UI_DIST;
   const core = await startTestCore();
   const client = await core.connect();
   let page: BrowserPage | undefined;

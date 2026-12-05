@@ -112,9 +112,13 @@ client. Development fixtures spend no provider tokens:
 Production bundles exclude the fake client and Svelte development runtime.
 Vite removes an orphan fake-client chunk and rejects shipped references to it.
 `ensureProductionUi` in `tests/e2e/lib/prod-ui.ts` rebuilds missing, stale or
-development assets with `NODE_ENV=production`. The core fixture clears inherited
-`BOITE_UI_DIR` unless the test explicitly supplies one, so installed assets
-cannot replace this checkout's UI.
+development assets with `NODE_ENV=production`, as the suite's build
+(`tests/e2e/lib/suite-build.ts`) in `tests/e2e/.artifacts/prod-ui`, never in
+`packages/ui/dist`, which the packagers take as it is. A `suite-build.json`
+beside it names the stamp and the build, so a restamped tree builds again. The
+core fixture serves that directory and clears an inherited `BOITE_UI_DIR`
+unless the test explicitly supplies one, so installed assets cannot replace
+this checkout's UI.
 
 The service worker never registers under `?fake=1`, so a rebuild is always what
 a reload shows. Run `svelte-check` before source-based browser scenarios: writing
@@ -730,8 +734,9 @@ bun run dev:instance stop
 ```
 
 Run it from the root of any checkout or worktree; it serves that checkout
-(`scripts/dev/instance.ts`). `start` rebuilds `packages/ui/dist` when it is
-missing or older than its sources, the test `ensureProductionUi` applies, and
+(`scripts/dev/instance.ts`). `start` rebuilds `packages/ui/dist` as the
+stamped version when it is missing, older than its sources or a development
+build (`ensureStampedUi` in `tests/e2e/lib/prod-ui.ts`), and
 runs the core from the sources, so the core needs no build. The core starts in
 the background with no window, on `--channel dev`, and the command returns once
 the ready line is there:
@@ -821,7 +826,7 @@ on Linux it stops when the WebKitGTK headers are missing
 bun run lint                # oxlint, fails on any warning
 bun run check               # lint, architecture and all declared TypeScript/Svelte checks
 bun run test                # isolated core file processes, then UI Vitest
-bun run build:ui            # production assets for core-backed browser tests
+bun tests/e2e/lib/prod-ui.ts # production assets for core-backed browser tests
 bun run e2e                 # builds UI, then runs tests/e2e
 bun scripts/check-docs.ts    # local documentation link targets
 ```

@@ -28,6 +28,17 @@ function hashBundle(path: string): string {
   }
 }
 
+/**
+ * The version these sources run as when it is not the stamped one: the test
+ * harness names a Dev build in `BOITE_BUILD_VERSION` (`tests/preload.ts`), so
+ * the tests of a tagged feature run on a tree stamped for a Release too. Read
+ * from the sources only: a bundle was compiled as its stamped kind
+ * (`__BOITE_BUILD_KIND__`) and keeps its version, whatever its environment says.
+ */
+export function sourceBuildVersion(env: Record<string, string | undefined> = process.env, compiled: boolean = typeof __BOITE_BUILD_KIND__ !== 'undefined'): string | undefined {
+  return compiled ? undefined : env.BOITE_BUILD_VERSION || undefined;
+}
+
 // Only what `boite-core cli` needs is imported above: every `boite` call an agent
 // makes starts here. The client, the contracts, the platform and the data lock
 // load in the branches that use them (scripts/architecture/cli-startup.ts).
@@ -438,7 +449,7 @@ export function main(argv: string[]): void {
       const entry = process.argv[1];
       const bundleHash = entry?.endsWith('.js') && existsSync(entry)
         ? hashBundle(entry) : undefined;
-      core = new Core({ dataDir, token, channel: flags.channel, bundleHash, onShutdown: () => shutdown(), dataDirKind: flags.dataDir || process.env.BOITE_DATA_DIR ? 'custom' : 'default' });
+      core = new Core({ dataDir, token, version: sourceBuildVersion(), channel: flags.channel, bundleHash, onShutdown: () => shutdown(), dataDirKind: flags.dataDir || process.env.BOITE_DATA_DIR ? 'custom' : 'default' });
     } catch (error) {
       // A journal from a newer release, among others: say why and leave the data as it is.
       unlock();
