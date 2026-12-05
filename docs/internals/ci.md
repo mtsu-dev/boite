@@ -446,8 +446,27 @@ Cargo, Vitest, the Bun store and BuildKit save caches only from `main`. Cargo na
 separate Windows release builds and each portable runner. Vitest stores
 transforms under `node_modules/.vitest-cache`; its namespace includes the shard,
 `bun.lock`, Svelte/Vitest configuration and `packages/ui/icon-plugin.ts`.
-Each Docker architecture has its own BuildKit scope. Agent dependency manifests
-are copied before source files, so a core edit does not reinstall CLIs.
+Each Docker architecture has its own BuildKit scope, `server-deps-<arch>`,
+which holds only the layers that do not depend on the sources: the Bun install,
+the agents' CLIs and the runtime OS packages, all built by the Dockerfile's
+`cache` target. Only `main` writes it, in a step of its own; every image build
+reads it and writes nothing. Agent dependency manifests are copied before
+source files, so a core edit does not reinstall CLIs.
+
+Before this split, the image build exported every layer in `mode=max`, the
+compiled sources included: about 450 MB per architecture and per main commit
+(eight `buildkit-blob` entries of 448 to 453 MB written to the cache between
+22:43 and 23:29 UTC on 2026-12-04), which filled the 10 GB repository limit and
+evicted the Rust caches, and the export took 186 s of the nightly's 350 s image
+job (run 47439844248). With the dependency stages apart, a source change adds
+no layer blob, only BuildKit's small cache index, which it rewrites on every
+export. On 2026-12-04 (run 47447436527, branch `bench/docker-cache`, a local
+cache standing in for GHA), commit B after commit A added 8 blobs and 106 MB
+to the old cache and none to the new one, the cache fell from 1734 to 1201 MB,
+and the image of commit B built in 98 s from the new cache on a fresh builder
+against 93 s with the old one. In that bench, exporting the `cache` target
+again once its layers were cached took 34 s; main's own timing comes with its
+first runs.
 
 Bun follows `packageManager` and installs with `--frozen-lockfile`. The setup
 action restores Bun's download store (`bun pm cache`) keyed on OS,

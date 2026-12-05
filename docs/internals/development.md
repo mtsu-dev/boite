@@ -227,15 +227,20 @@ Its entries include:
 | --- | --- |
 | `dirty` | Git status contains changes, including non-ignored untracked files |
 | `unmerged` | HEAD is on no other local branch or remote-tracking ref |
+| `applied` | `unmerged`, and its committed changes match the default branch (below); reported only, it removes nothing |
 | `missing` | Git lists a directory that no longer exists |
 | `threadId`, `threadTitle`, `threadArchived` | A thread in that folder or below it; active threads take priority |
 
 `worktrees.remove { projectId, path, force? }` is owner-only. It refuses paths
 outside Git's list, the main checkout and a worktree held by an unarchived
 thread, even with `force`. Without `force`, it also refuses dirty or unmerged
-worktrees. Removal uses `git worktree remove`, branch deletion and
-`git worktree prune --expire 1.hour.ago`. A missing directory loses its
-registration only; `branchDeleted: false` records when Git keeps the branch.
+worktrees. Removal uses `git worktree remove` and branch deletion, never
+`git worktree prune`, which would also drop the HEAD and index of any other
+worktree that is only unavailable for now. A manual removal of a missing
+directory drops its registration and then, like any manual removal, its
+branch: `git branch -d` when git sees it merged, `-D` with `force`. The
+automatic one refuses a missing directory.
+`branchDeleted: false` records when Git keeps the branch.
 Both RPCs trace Git under `worktrees:<projectId>`. The list describes four
 worktrees at once and keeps git's order. Its reads go through the Changes
 panel's reader (deadline, shared read slots, no index lock, no fsmonitor hook).
@@ -308,17 +313,24 @@ minutes per pass. A worktree qualifies when all of these hold:
 - Every thread whose `cwd` is that folder or below it was archived, marked done
   or deleted at least an hour ago, and none has a live process or terminal. An
   archive written by an older core counts from `updatedAt`.
-- With no thread standing there, the branch starts with `boite/` (or HEAD is
-  detached), no draft reservation names the folder, and git last wrote to it at
-  least an hour ago: the newest of the `.git` file and the HEAD, index and HEAD
-  log in its admin folder. PR lookups run git with `GIT_OPTIONAL_LOCKS=0`, so
+- HEAD is on a branch. A detached HEAD stays: once its folder goes, the
+  commit would hang on a witness ref that can move during the removal.
+- With no thread standing there, the branch starts with `boite/`, no draft
+  reservation names the folder, and git last wrote to it at least an hour ago:
+  the newest of the `.git` file and the HEAD, index and HEAD log in its admin
+  folder. PR lookups run git with `GIT_OPTIONAL_LOCKS=0`, so
   the cleanup's own reads do not move those dates.
 - No live, non-archived thread linked an open pull request whose head is the
   worktree's branch. A delegated worker often runs from another folder and
   makes its worktree with `git worktree add`; its `boite pr link` keeps it.
-- `git status` lists nothing, including ignored and untracked files. During
-  removal Boite records the move, checks the checkout in a private sibling
-  directory and sets aside its tracked files. The directory must be empty
+- `git status` lists nothing, untracked and ignored files included. Build
+  folders such as `node_modules` keep the worktree too: deleting a tree by
+  path cannot refuse a parent swapped for a link or a bind mount met on the
+  way, so nothing is deleted recursively. A tracked file git status was told
+  to skip (assume-unchanged, or a skip-worktree entry present on disk) keeps
+  it as well. During removal Boite records the move, checks the checkout in a
+  private sibling directory and sets aside its tracked files. The directory
+  must be empty
   when removed, so a process with an open directory handle can still leave a
   file that stops cleanup. Boite restores that checkout, or recovers the
   recorded move on the next open after a crash. Once Git has removed its
@@ -343,21 +355,88 @@ minutes per pass. A worktree qualifies when all of these hold:
   Listing publishes saved files from interrupted removals whose Git
   registrations are already gone, without compacting those files. It also
   removes inventory entries whose recovery paths are gone.
-- HEAD is on another local branch or remote-tracking ref, or a merged, non-fork
-  GitHub pull request has that exact commit as its head. The proof is the one
-  [merged pull requests](#merged-pull-requests) use, so a squash
-  or rebase merge counts. A worktree no thread stands in is asked for by branch
-  name only.
+- HEAD is on another local branch or remote-tracking ref, or a merged,
+  non-fork GitHub pull request has that exact commit as its head. The
+  proof is the one [merged pull requests](#merged-pull-requests) use, so a
+  squash or rebase merge counts. A worktree no thread stands in is asked for
+  by branch name only. As on `main`, the containing-ref read honours grafts
+  and turns replacements off (`--no-replace-objects`), while `git status`,
+  `branch -d` and the removal commands use the ordinary git view.
 
-`WorktreeSweep.removeSettled` reads the worktree again and applies the refusals
-of `worktrees.remove` without force, except that a proved merged head passes.
-After emptying the staged checkout with `rmdir`, it runs `git worktree remove`
-without `--force` to clear Git's registration. With a merge proof, it runs
+A head on no other branch whose changes are already in the default branch,
+as when the work was pushed rebased, cherry-picked or squashed with no pull
+request, is `applied`: reported, never removed. The default branch is the
+cleanup's own local lookup, with no network call: the branch the followed
+remote's HEAD names (`checkout.defaultRemote`, else `origin`, else the first
+remote), read as a symref so that it counts even when that branch is not
+fetched, as that remote and the local branch of that name have it. Only
+when no remote HEAD names a branch, the first local branch of
+`init.defaultBranch`, `main` and `master`, alone. New worktrees can start
+from another commit (the remote's advertised HEAD, or a sole local branch).
+Never the worktree's own branch. Every path `git diff-tree` finds changed
+between the merge base and HEAD must have the same mode and object id in
+that branch. Only these reads run with `GIT_NO_REPLACE_OBJECTS=1` and
+`GIT_GRAFT_FILE` set to a name under the running executable, where no file
+can exist, so they compare the commits and trees as recorded, and with
+`GIT_NO_LAZY_FETCH=1` (and `--no-lazy-fetch` on `merge-base` and
+`diff-tree`, which a Git older than 2.44 refuses): a partial clone missing an
+object fails the read instead of fetching it, and that branch counts as not
+verified, never as applied. The default branches are read once per check, and
+the kept line names only those compared: `not in` a branch when a changed path
+differs, `no history shared with` it, or that whether it has the changes
+could not be verified, with git's reason. No merge runs, so no
+merge driver can drop a change, and nothing is written. An equal tree says
+nothing of the commits behind it (one can hold work a later commit
+reverted) nor of the worktree's own git state (`ORIG_HEAD`, its private
+refs and reflogs), and the disk space it would free is mostly in ignored
+build output, which keeps a worktree anyway. So the cleanup keeps such a
+worktree whole with its branch and logs `worktrees.kept` with the reason
+`applied`, once per change of reason; `worktrees.list` reports it as
+`applied`, and Settings shows that its committed changes match the default
+branch and that nothing was removed (Remove still asks first when it holds
+uncommitted changes). A merged pull request that names its
+exact head still removes it as above. A person can remove it from Settings
+or with `git worktree remove`.
+
+A registration git still lists after its folder was deleted stays for a
+person or `git worktree prune` to drop, and never stops the rest of the
+project's pass. Every reason a worktree stays (a live thread, the grace hour,
+a detached HEAD, uncommitted, untracked or ignored files, commits in no other
+branch, `applied`, a folder gone) is logged as `worktrees.kept` when
+a pass sees it change for that worktree, not on every pass. A worktree kept
+after its checks is looked at again only an hour later or once its HEAD moves
+(below), so a new reason can wait that long to be logged.
+
+`WorktreeSweep.removeSettled` takes the worktree the cleanup checked by the
+path git lists, its real path, branch, head and folder (device, inode and
+change time, captured after the grace and occupancy checks and before the
+checkout's contents and commit are checked; a replacement after that
+snapshot is refused when it is seen), and goes on only while git lists that
+same worktree in that same folder, read again before and under the
+registration lock: a checkout made again at that path, even on the same
+branch and commit, or a path that now resolves elsewhere, stays. It applies
+the refusals of `worktrees.remove` without force, except that a proved
+merged head passes. As it takes its reservation, with no await between, it
+reads the linked pull requests again: one a live thread linked on the
+branch meanwhile keeps the worktree. A folder that is gone by then keeps its
+registration, because `git worktree remove` would drop a HEAD and an index
+that no check has read. The removal moves the checkout as on `main`; once
+staged, it reads that the staged folder is the one checked, on the proved
+branch at the proved commit, and that no tracked file is marked
+assume-unchanged or skip-worktree while present, before it removes anything.
+It takes no git lock: a git that moves HEAD or stages work between those
+reads and the removal is a race `main` already has. After emptying the
+staged checkout with `rmdir`, it runs `git worktree remove` without `--force` to clear Git's registration. The
+cleanup skips a path such a removal staged. With a merge proof, it runs
 `git update-ref -d refs/heads/<branch> <sha>`, which deletes the branch
 only while it still points at the merged commit and no other worktree has it
 checked out. When cleanup relies on another local or remote-tracking ref,
 one Git transaction verifies that ref and deletes the branch. If a fetch
-or prune changes the containing ref first, the branch stays. Remote branches
+or prune changes the containing ref first, the branch stays. Just before
+any of these deletions, under that lock, the linked pull requests are read
+again: one a live thread linked while git removed the worktree keeps the
+branch. A native `git worktree add` of the branch in that moment does not
+take this lock and can be left on a deleted branch. Remote branches
 are left to the forge's own "delete head branch" setting. A worktree kept for
 a reason is looked at again an hour later, or as soon as its HEAD moves.
 
