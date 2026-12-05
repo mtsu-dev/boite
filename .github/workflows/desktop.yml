@@ -120,7 +120,9 @@ jobs:
         with:
           workspaces: apps/shell/src-tauri -> target
           # v2: v1 held crates built with an explicit release profile, which no build uses any more.
-          shared-key: desktop-release-v2
+          # A published build's profile changes every crate's flags, so it has
+          # a cache of its own, which the nightly saves from main.
+          shared-key: desktop-release-v2${{ inputs.sign-updates && '-ship' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Restore the pinned Bun baseline runtime
         id: bun-baseline
@@ -241,7 +243,8 @@ jobs:
           workspaces: apps/shell/src-tauri -> target
           # Per runner and target: a cache built on Ubuntu 24.04 restored on 22.04 left crates rustc could not load.
           # v2: v1 held crates built with an explicit release profile, which no build uses any more.
-          shared-key: desktop-portable-${{ env.PORTABLE_RUNNER }}${{ env.BOITE_TARGET && format('-{0}', env.BOITE_TARGET) || '' }}-v2
+          # A published build has its own, as on Windows.
+          shared-key: desktop-portable-${{ env.PORTABLE_RUNNER }}${{ env.BOITE_TARGET && format('-{0}', env.BOITE_TARGET) || '' }}-v2${{ inputs.sign-updates && '-ship' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Set nightly artifact version
         if: inputs.channel == 'nightly' && inputs.version != ''
