@@ -411,56 +411,88 @@ app opens again on the conversation left open, on a device that keeps its
 encrypted copy. The real core holds the 200-message conversation of
 `tests/e2e/lib/long-thread.ts`. Each run is a fresh browser profile that opens
 it once, waits until the copy and the startup list are written, then starts
-again, measured from navigation start: desktop at 1280x900 with the owner's
-token, and a phone at 390x844, paired, that taps the field (and, when it opens
-on its list, the conversation's row first). Each runs on loopback and behind a
-relay that adds 150 ms of round trip, static files included.
+again, measured from navigation start:
+
+- desktop: a browser at 1280x900 with the owner's token. It is not the desktop
+  app, which loads its UI from itself, with no entry page or service worker;
+- phone: 390x844, paired, its CPU slowed 4 times as in `mobile-navigation.ts`.
+  It taps the conversation's row when it opens on its list, then the field,
+  each once it has stopped moving (a fade does not count).
+
+Each runs on loopback and behind a relay that adds 150 ms of round trip to the
+entry page and the socket; the service worker serves the cached assets. The
+relay does not delay the TCP handshake, so the slow link's times are a floor.
+A phase counts from the start of the first animation frame that shows it.
 
 On 2026-12-05, Linux container, `chrome-headless-shell`, production build,
-5 runs each, load 13.6 to 16.1 on 14 threads, medians in ms:
+5 runs each, load about 3 on 14 threads, medians in ms (worst run in
+brackets):
 
 | phase | desktop, loopback | phone, loopback | desktop, +150 ms RTT | phone, +150 ms RTT |
 | --- | ---: | ---: | ---: | ---: |
-| first contentful paint | 92 | 56 | 208 | 196 |
-| socket open | 205 | 167 | 419 | 460 |
-| first frame from the machine | 213 | 200 | 570 | 640 |
-| phone on its list: row tapped | never | never | never | 384 |
-| transcript drawn | 462 | 394 | 416 | 608 |
-| composer drawn | 436 | 394 | 340 | 650 |
-| composer focused (phone: tapped) | 436 | 572 | 340 | 1216 |
-| typed key in the composer | 483 | 626 | 355 | 1232 |
-| store ready (`boite:ready`) | 227 | 215 | 761 | 853 |
-| Send live with the key typed | 495 | 635 | 753 | 1242 |
+| first contentful paint | 44 (48) | 64 (72) | 192 (200) | 224 (364) |
+| socket open | 114 (130) | 356 (368) | 407 (409) | 888 (893) |
+| first frame from the machine | 118 (134) | 431 (440) | 559 (561) | 1064 (1073) |
+| phone on its list: row tapped | never | never | never | 900 (904) |
+| transcript drawn | 260 (285) | 890 (911) | 403 (459) | 1288 (1327) |
+| composer drawn | 260 (285) | 890 (911) | 335 (338) | 1105 (1115) |
+| composer focused (phone: tapped) | 244 (268) | 1087 (1124) | 325 (327) | 1481 (1502) |
+| typed key in the composer | 265 (292) | 1133 (1156) | 340 (343) | 1499 (1519) |
+| store ready (`boite:ready`) | 126 (143) | 465 (475) | 748 (753) | 1411 (1447) |
+| Send live with the key typed | 273 (298) | 1161 (1185) | 757 (762) | 1533 (1553) |
+| field moved after it was drawn, px | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
+| first tap on the field took it | - | 5/5 | - | 5/5 |
 | typed key kept | 5/5 | 5/5 | 5/5 | 5/5 |
 
 What the numbers show:
 
-- On loopback the machine answers in about 200 ms and the key goes in about
-  270 ms later on desktop. That gap is one main-thread stretch that builds the
-  first screen. A `--profile` of the desktop launch, read with source maps, splits
-  it: the thread list about 60 ms (its project cards 36), the conversation
-  view and its message list about 50, forced layouts about 30, the first date
-  formatters 14. The conversation shows 5 messages and the page about 560
-  elements, so the size of the transcript is not the cost; no single part
-  dominates. The stretch measured 150 to 270 ms with the machine under load.
-- On a phone the first tap waits about 180 ms more after the composer is drawn.
-  The touch events carry the time of the tap but reach the page up to 230 ms
-  later, while the main thread builds the thread list hidden behind the
-  conversation (about 50 ms) and evaluates the chunks fetched at idle. Moving
-  that fetch 3 s later still left 150 to 190 ms between the composer and the
-  focus, so most of the wait is building the hidden list.
-- On the slow link the saved copy takes the key about 215 ms before the
-  machine's first frame on desktop; Send turns live with the machine's page,
-  400 ms later, just before the store's ready mark. The transcript is drawn
-  about 75 ms after the composer: the page's read, several IndexedDB steps and
-  a decryption, waits behind the mount of the list.
-- A phone on the slow link opens on its saved list, then the conversation's
-  row is tapped; the composer counts once the slide brings it on screen, about
-  270 ms after the tap. When the machine's page lands during or after the
-  slide, the effort control joins the composer's option row, the row wraps and
-  the field moves up 48 px: in 2 of the 5 runs the first tap on the field reached the
-  control now under it, and the field took the focus only on the bench's
-  second tap, a second later, at 1.6 and 1.8 s.
+- On a phone on the slow link, the field used to rise 48 px after it was
+  drawn. The saved copy held the conversations but not the agents, so the
+  composer drawn from it showed a grey model chip and no effort control. When
+  the machine's agents and models came, the model's name and the effort
+  control filled in and, below 420 px, the row no longer fitted: the context
+  ring wrapped onto a second line. A tap aimed at the field in that gap
+  reached the effort control instead. The copy now also keeps the agents, the
+  accounts and the models of the open conversation's account
+  (`StartupList.agents`), so the row is drawn whole from the copy and stays
+  as it is when the machine answers. Before and after builds, alternated
+  three runs at a time:
+
+  | phone, +150 ms RTT | before | after |
+  | --- | ---: | ---: |
+  | field moved after it was drawn, px, CPU 4x | 48 (48) | 0 (0) |
+  | typed key kept, CPU 4x, 12 runs | 3/12, others reached composer-effort | 12/12 |
+  | composer drawn, CPU 4x | 1088 (1194) | 1106 (1317) |
+  | transcript drawn, CPU 4x | 1275 (1506) | 1280 (1428) |
+  | field moved after it was drawn, px, CPU 1x, 5 runs | 48 (48) | 0 (0) |
+  | typed key in the composer, CPU 1x, 5 runs | 743 (761) | 741 (750) |
+
+  The other phases do not change beyond the run-to-run spread. The before
+  build's typed key, 1445 (1720) ms in the 3 runs that kept it, is not a
+  baseline: those are the runs whose tap came before the move, and a
+  sequence that keeps only them reads faster than the after build, whose
+  every run types. At full CPU speed the tap comes after the move, so every
+  key went in before as well.
+- On a phone the main thread is busy without a break from the first script
+  to the conversation drawn, about 900 ms on loopback with the CPU slowed 4
+  times (250 ms at full speed). The machine is ready at 465 ms; the next
+  425 ms build the first screen. A `--profile` of the phone launch, read with
+  source maps, spreads it over Svelte's runtime building the app, the
+  conversation view and its message list (about 120 ms for the rows); no part
+  dominates, so there is no contained fix there.
+- On desktop loopback the machine answers within 120 ms, while the first
+  screen is still being built, so its live data lands first: the composer is
+  drawn about 140 ms later, once the store has handled the machine's answers
+  (its page of the conversation is about 130 KB). On the slow link the saved
+  copy draws the composer at 335 ms, 225 ms before the machine's first frame,
+  and Send turns live with the machine's page, just before the ready mark.
+  That is why the slow link takes the key sooner than loopback on desktop.
+- A phone on the slow link opens on its saved list, then the conversation
+  slides in after the row is tapped: its composer is drawn about 200 ms after
+  the tap, and the tap on the field lands about 380 ms later, once the 220 ms
+  slide has ended.
+  On loopback the machine answers before the list is placed, and the phone
+  opens on the conversation itself.
 
 ## Naming a long conversation
 

@@ -6,7 +6,7 @@
  * day, on a device that already holds its copy of the conversation.
  *
  *   bun run build:ui
- *   bun run bench/startup-restore.ts [--runs 5] [--rtt 150] [--only desktop|phone] [--link loopback|slow] [--json out.json]
+ *   bun run bench/startup-restore.ts [--runs 5] [--rtt 150] [--only desktop|phone] [--link loopback|slow] [--cpu 4] [--json out.json]
  *     [--profile launch.cpuprofile]
  *
  * The core holds the long conversation of `tests/e2e/lib/long-thread.ts` (200
@@ -19,18 +19,27 @@
  *   sent as soon as the composer holds the focus;
  * - phone: 390x844 with touch metrics, paired through a one-time grant, so the
  *   page signs with its device key; a phone user taps the field, so the field
- *   is tapped as soon as it is drawn, then the key sent.
+ *   is tapped once it is drawn and the slide that brings it in has ended, then
+ *   the key sent.
+ * The phone's CPU is slowed `--cpu` times (4 by default, about a mid-range
+ * phone's WebView, as `mobile-navigation.ts`); the desktop runs at full speed.
  * Each on loopback and through a relay that holds each direction for half of
- * `--rtt` (the static files cross it too, as for a phone on 4G or a desktop
- * opening another machine). The relay does not delay the TCP handshake.
+ * `--rtt`, as for a phone on 4G or a desktop opening another machine. The
+ * entry page and the socket cross it; the service worker serves the cached
+ * assets. The relay does not delay the TCP handshake, which a real link adds
+ * to the socket: the slow link's times are a floor.
  *
- * Times come from the page's clock (`performance.now()`, zero at navigation
- * start), read by a DOM observer: headless Chrome without a compositor runs no
- * animation frame, so "drawn" means in the document, the frame after.
- * The browser process start is not counted; `startup.ts` measures the shell.
+ * "desktop" is a desktop browser on the core's address: the desktop app loads
+ * its UI from the app itself, with no service worker and no entry page to
+ * fetch, and the browser process start is not counted (`startup.ts` measures
+ * the shell). Times come from the page's clock (`performance.now()`, zero at
+ * navigation start); "drawn" is the start of the first animation frame
+ * that shows it. Each cell is the median, the worst run in brackets.
  * `--profile` writes the CPU profile of the last measured launch, for Chrome
  * DevTools; build the UI with `bunx vite build --sourcemap` in `packages/ui`
- * to read it in source names.
+ * to read it in source names. Its launches open the worker's own file first,
+ * so the profiler runs in the page's process, and so start with the service
+ * worker running: read their profile, not their times.
  */
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
@@ -53,6 +62,7 @@ const ONLY = flag('only', '');
 const LINK = flag('link', '');
 const JSON_OUT = flag('json', '');
 const PROFILE_OUT = flag('profile', '');
+const CPU = Number(flag('cpu', '4'));
 const KEY = 'h';
 const RETAP_MS = 1_000;
 
@@ -76,12 +86,17 @@ interface Marks {
   send: number | null;
   /** The store's `boite:ready` mark. */
   ready: number | null;
+  /** Pixels, not a time: the farthest the field moved up or down after it was first reachable. */
+  jump: number;
+  /** Phone only: what the first tap aimed at the drawn field reached instead of it, by its test id. */
+  missed: string | null;
 }
-interface Run extends Marks { kept: boolean }
+/** `taps`: the taps on the phone's field before it took the focus, 0 on desktop. */
+interface Run extends Marks { kept: boolean; taps: number }
 
 /** Installed before the page's own scripts on every document of the measured launch. */
 const PROBE = `(() => {
-  const marks = window.__restore = { list: null, fcp: null, socket: null, hello: null, transcript: null, composer: null, focus: null, typed: null, send: null, ready: null };
+  const marks = window.__restore = { list: null, fcp: null, socket: null, hello: null, transcript: null, composer: null, focus: null, typed: null, send: null, ready: null, jump: 0, missed: null };
   const Native = WebSocket;
   window.WebSocket = class extends Native {
     constructor(...args) {
@@ -92,7 +107,11 @@ const PROBE = `(() => {
   };
   const field = () => document.querySelector('[data-testid="composer-input"]');
   document.addEventListener('input', (event) => { if (event.target === field()) marks.typed ??= performance.now(); }, true);
-  document.addEventListener('focusin', (event) => { if (event.target === field()) { look(); marks.focus ??= performance.now(); } }, true);
+  document.addEventListener('focusin', (event) => { if (event.target === field()) marks.focus ??= performance.now(); }, true);
+  document.addEventListener('pointerdown', (event) => {
+    if (marks.composer === null || marks.focus !== null || event.target === field()) return;
+    marks.missed ??= event.target.closest?.('[data-testid]')?.dataset.testid ?? event.target.nodeName;
+  }, true);
   // A message of the long conversation the user can see: on a phone, not the one kept hidden under the list.
   const shown = () => [...document.querySelectorAll('[data-testid="timeline"] [data-mid^="msg_fixture"]')].some(node => {
     if (!node.checkVisibility({ visibilityProperty: true })) return false;
@@ -106,7 +125,11 @@ const PROBE = `(() => {
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
     return x > 0 && x < innerWidth && y > 0 && y < innerHeight && node.contains(document.elementFromPoint(x, y));
   };
-  const look = () => {
+  // Read in each animation frame, where the layout is due anyway, so the probe forces none of its own. A state counts
+  // from the start of the first frame that shows it, a paint's few milliseconds before that frame is on screen: a
+  // message posted from the frame to time its end waited behind the page's own tasks, 30 ms late on a desktop.
+  let drawnAt = null;
+  const frame = () => {
     const now = performance.now();
     if (marks.transcript === null && shown()) marks.transcript = now;
     if (marks.composer === null && reachable(field())) marks.composer = now;
@@ -117,9 +140,15 @@ const PROBE = `(() => {
     if (marks.ready === null && ready) marks.ready = ready.startTime;
     const paint = performance.getEntriesByName('first-contentful-paint')[0];
     if (marks.fcp === null && paint) marks.fcp = paint.startTime;
+    // A field that moves once drawn takes a tap aimed at it somewhere else: the row under it changing height, say.
+    if (marks.composer !== null) {
+      const top = field()?.getBoundingClientRect().top;
+      if (top !== undefined) { drawnAt ??= top; marks.jump = Math.max(marks.jump, Math.round(Math.abs(top - drawnAt))); }
+    }
+    // On to the end of the run, the second after the key included: a late page can still move the field.
+    requestAnimationFrame(frame);
   };
-  new MutationObserver(look).observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
-  setInterval(look, 50);
+  requestAnimationFrame(frame);
 })()`;
 
 /** Whether this device holds an encrypted page of `threadId` and a startup list (`lib/thread-snapshots.ts`). */
@@ -157,13 +186,14 @@ const sleep = (ms: number) => Bun.sleep(ms);
  * that opens on its list (`placeStartupList`, when the saved list is drawn before the machine answers) gets a tap on
  * the conversation's row first.
  */
-async function typeWhenReady(page: BrowserPage, device: Device, longId: string, deadline: number): Promise<void> {
+async function typeWhenReady(page: BrowserPage, device: Device, longId: string, deadline: number): Promise<number> {
   const row = `[data-testid="mobile-thread-${longId}"]`;
   // One tap on the row, as a person would: a second one mid-slide lands on whatever comes in under it.
   let rowTapped = false;
   // One tap on the field too, and another only if the first went nowhere: the composer can still move when the
   // machine's page lands, and a tap aimed at it then reaches the button now under that point.
   let fieldTapped = 0;
+  let taps = 0;
   while (Date.now() < deadline) {
     const state = await page.evaluate<{ typed: boolean; focused: boolean; box: { x: number; y: number } | null; row: { x: number; y: number } | null }>(`(() => {
       const centre = (node) => {
@@ -172,16 +202,21 @@ async function typeWhenReady(page: BrowserPage, device: Device, longId: string, 
         const point = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
         return node.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
       };
+      // A node still sliding in: a point read now is somewhere else by the time the tap lands, so it counts once still.
+      // A fade moves nothing: the app's 220 ms fade-in leaves its list where a tap finds it.
+      const moves = (a) => a.effect.getKeyframes().some(frame => 'transform' in frame || 'translate' in frame || 'left' in frame || 'top' in frame);
+      const still = (node) => node && !document.getAnimations().some(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime) && a.effect.target instanceof Element && a.effect.target.contains(node) && moves(a)) ? centre(node) : null;
       const field = document.querySelector('[data-testid="composer-input"]');
-      return { typed: window.__restore?.typed != null, focused: !!field && document.activeElement === field, box: centre(field), row: centre(document.querySelector(${JSON.stringify(row)})) };
+      return { typed: window.__restore?.typed != null, focused: !!field && document.activeElement === field, box: still(field), row: still(document.querySelector(${JSON.stringify(row)})) };
     })()`).catch(() => ({ typed: false, focused: false, box: null, row: null }));
-    if (state.typed) return;
+    if (state.typed) return taps;
     const tap = async (point: { x: number; y: number }) => {
       await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
       await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     };
     if (device === 'phone' && !state.focused && state.box && Date.now() - fieldTapped > RETAP_MS) {
       fieldTapped = Date.now();
+      taps += 1;
       await tap(state.box);
     } else if (device === 'phone' && !state.box && state.row && !rowTapped) {
       rowTapped = true;
@@ -190,10 +225,11 @@ async function typeWhenReady(page: BrowserPage, device: Device, longId: string, 
     } else if (state.focused) {
       await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: KEY, code: `Key${KEY.toUpperCase()}`, text: KEY, unmodifiedText: KEY });
       await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: KEY, code: `Key${KEY.toUpperCase()}` });
-      if (await page.evaluate<boolean>('window.__restore?.typed != null').catch(() => false)) return;
+      if (await page.evaluate<boolean>('window.__restore?.typed != null').catch(() => false)) return taps;
     }
     await sleep(5);
   }
+  return taps;
 }
 
 async function once(target: string, firstUrl: () => Promise<string>, longId: string, device: Device): Promise<Run> {
@@ -230,17 +266,21 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
     page = await browser(profile, device);
     try {
       await page.send('Page.addScriptToEvaluateOnNewDocument', { source: PROBE });
+      if (device === 'phone' && CPU > 1) await page.send('Emulation.setCPUThrottlingRate', { rate: CPU });
       if (PROFILE_OUT !== '') {
-        // A page of the same origin first, so the profiler is on before the measured navigation begins.
-        await page.navigate(`${target}health`);
+        // A page of the same origin first, so the profiler is on before the measured navigation begins: the worker's
+        // file, which the worker lets through without keeping it as the app's page.
+        await page.navigate(`${target}sw.js`);
         await page.send('Profiler.enable', {});
         await page.send('Profiler.setSamplingInterval', { interval: 200 });
         await page.send('Profiler.start', {});
       }
       await page.send('Page.navigate', { url: target });
       const deadline = Date.now() + 60_000;
-      await typeWhenReady(page, device, longId, deadline);
-      await page.waitFor('window.__restore.transcript !== null && window.__restore.send !== null && window.__restore.ready !== null', Math.max(1, deadline - Date.now()));
+      const taps = await typeWhenReady(page, device, longId, deadline);
+      // A launch that never takes the key is a result, not a crash: its phases stay null and read "never".
+      await page.waitFor('window.__restore.transcript !== null && window.__restore.send !== null && window.__restore.ready !== null', Math.max(1, deadline - Date.now()))
+        .catch(() => undefined);
       // Long enough for a late page or reconnect to replace the field.
       await sleep(1_000);
       const marks = await page.evaluate<Marks>('window.__restore');
@@ -249,7 +289,7 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       // The machine keeps the conversation's draft: the next run starts from an empty field again.
       await page.evaluate(`(field => { field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('[data-testid="composer-input"]'))`);
       await sleep(1_500);
-      return { ...marks, kept };
+      return { ...marks, kept, taps };
     } finally {
       await page.close();
     }
@@ -265,7 +305,7 @@ function median(values: (number | null)[]): number | null {
   return present.length % 2 === 1 ? present[middle]! : (present[middle - 1]! + present[middle]!) / 2;
 }
 
-const PHASES: [keyof Marks, string][] = [
+const PHASES: [Exclude<keyof Marks, 'jump' | 'missed'>, string][] = [
   ['fcp', 'first contentful paint'],
   ['socket', 'socket open'],
   ['hello', 'first frame from the machine'],
@@ -311,7 +351,7 @@ async function main(): Promise<void> {
           const run = await once(`${base}/`, firstUrl, seeded.long, device);
           runs.push(run);
           const ms = (value: number | null) => value === null ? 'never' : `${Math.round(value)}`;
-          console.log(`${device} ${link} run ${index + 1}: ${PHASES.map(([key]) => `${key} ${ms(run[key])}`).join(', ')}${run.kept ? '' : ', TYPED KEY LOST'}`);
+          console.log(`${device} ${link} run ${index + 1}: ${PHASES.map(([key]) => `${key} ${ms(run[key])}`).join(', ')}${device === 'phone' ? `, taps ${run.taps}` : ''}, jump ${run.jump}${run.missed === null ? '' : `, missed on ${run.missed}`}${run.kept ? '' : ', TYPED KEY LOST'}`);
         }
         results.push({ device, link, runs });
       }
@@ -327,15 +367,28 @@ async function main(): Promise<void> {
 
   const label = (link: string) => link === 'slow' ? `+${RTT_MS} ms RTT` : 'loopback';
   // Shared machines skew every phase: the load says how far.
-  console.log(`\n${new Date().toISOString().slice(0, 10)}, ${RUNS} runs each, medians in ms from navigation start, ${seeded.messages}-message conversation restored, load ${loadavg().map((value) => value.toFixed(1)).join(' ')} on ${availableParallelism()} threads`);
+  console.log(`\n${new Date().toISOString().slice(0, 10)}, ${RUNS} runs each, medians (worst) in ms from navigation start, ${seeded.messages}-message conversation restored, phone CPU slowed ${CPU}x${PROFILE_OUT === '' ? '' : ', PROFILED: not comparable'}, load ${loadavg().map((value) => value.toFixed(1)).join(' ')} on ${availableParallelism()} threads`);
   console.log(`| phase | ${results.map((result) => `${result.device}, ${label(result.link)}`).join(' | ')} |`);
   console.log(`| --- | ${results.map(() => '---:').join(' | ')} |`);
   for (const [key, name] of PHASES) {
     console.log(`| ${name} | ${results.map((result) => {
-      const value = median(result.runs.map((run) => run[key]));
-      return value === null ? 'never' : String(Math.round(value));
+      const values = result.runs.map((run) => run[key]);
+      const value = median(values);
+      if (value === null) return 'never';
+      const missing = values.filter((one) => one === null).length;
+      const worst = Math.max(...values.filter((one): one is number => one !== null));
+      return `${Math.round(value)} (${Math.round(worst)})${missing > 0 ? `, never in ${missing}` : ''}`;
     }).join(' | ')} |`);
   }
+  console.log(`| field moved after it was drawn, px | ${results.map((result) => {
+    const values = result.runs.map((run) => run.jump);
+    return `${median(values)} (${Math.max(...values)})`;
+  }).join(' | ')} |`);
+  console.log(`| first tap on the field took it | ${results.map((result) => {
+    if (result.device !== 'phone') return '-';
+    const missed = [...new Set(result.runs.flatMap((run) => run.missed === null ? [] : [run.missed]))];
+    return `${result.runs.filter((run) => run.taps === 1 && run.missed === null).length}/${result.runs.length}${missed.length > 0 ? `, others reached ${missed.join(', ')}` : ''}`;
+  }).join(' | ')} |`);
   console.log(`| typed key kept | ${results.map((result) => `${result.runs.filter((run) => run.kept).length}/${result.runs.length}`).join(' | ')} |`);
   if (JSON_OUT !== '') writeFileSync(JSON_OUT, `${JSON.stringify({ date: new Date().toISOString(), runs: RUNS, rttMs: RTT_MS, results }, null, 2)}\n`);
 }
