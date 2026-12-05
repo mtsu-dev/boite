@@ -404,6 +404,182 @@ shown every time; with the snapshots, 33 ms [17, 33, 15, 34], the loading view
 never shown. The fake does not model payload size; the time after is the
 IndexedDB read, the decryption and the timeline's own drawing.
 
+## Back into the last conversation
+
+`bun run bench/startup-restore.ts` times the launch people do every day: the
+app opens again on the conversation left open, on a device that keeps its
+encrypted copy. The real core holds the 200-message conversation of
+`tests/e2e/lib/long-thread.ts`. Each run is a fresh browser profile that opens
+it once, waits until the copy and the startup list are written, then starts
+again, measured from navigation start:
+
+- desktop: a browser at 1280x900 with the owner's token. It is not the desktop
+  app, which loads its UI from itself, with no entry page or service worker;
+- phone: 390x844, paired, its CPU slowed 4 times as in `mobile-navigation.ts`.
+  It taps the conversation's row when it opens on its list, then the field,
+  each once it has stopped moving (a fade does not count).
+
+Each runs on loopback and behind a relay that adds 150 ms of round trip to the
+entry page and the socket; the service worker serves the cached assets. The
+relay does not delay the TCP handshake, so the slow link's times are a floor.
+A phase counts from the start of the first animation frame that shows it.
+A run keeps the key only if the long conversation's transcript was drawn, the
+field's first input event left that conversation's field holding the key
+alone, and that conversation's field still does so at the end. The field may
+take the key before the transcript is drawn (desktop, slow link). The first tap takes the field only when the field's focus was seen after it.
+The typed phase counts only a kept key: a lost one reads "never" in that row,
+and its raw input time stays in the run's line and the JSON (`typedAny`).
+
+On 2026-12-05, Linux container, `chrome-headless-shell`, production build,
+5 runs each, load about 3 on 14 threads, medians in ms (worst run in
+brackets):
+
+| phase | desktop, loopback | phone, loopback | desktop, +150 ms RTT | phone, +150 ms RTT |
+| --- | ---: | ---: | ---: | ---: |
+| first contentful paint | 44 (48) | 64 (72) | 192 (200) | 224 (364) |
+| socket open | 114 (130) | 356 (368) | 407 (409) | 888 (893) |
+| first frame from the machine | 118 (134) | 431 (440) | 559 (561) | 1064 (1073) |
+| phone on its list: row tapped | never | never | never | 900 (904) |
+| transcript drawn | 260 (285) | 890 (911) | 403 (459) | 1288 (1327) |
+| composer drawn | 260 (285) | 890 (911) | 335 (338) | 1105 (1115) |
+| composer focused (phone: tapped) | 244 (268) | 1087 (1124) | 325 (327) | 1481 (1502) |
+| typed key in the composer | 265 (292) | 1133 (1156) | 340 (343) | 1499 (1519) |
+| store ready (`boite:ready`) | 126 (143) | 465 (475) | 748 (753) | 1411 (1447) |
+| Send live with the key typed | 273 (298) | 1161 (1185) | 757 (762) | 1533 (1553) |
+| field moved after it was drawn, px | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
+| first tap on the field took it | - | 5/5 | - | 5/5 |
+| typed key kept | 5/5 | 5/5 | 5/5 | 5/5 |
+
+Two reruns of the change's last revisions the same day kept every cell at
+0 px moved, 5/5 keys kept and 5/5 first taps. At load about 6 the phases
+stayed within 15% of these, the typed key 5 to 7% later (283, 1202, 356 and
+1602 ms); at load about 12 they ran 10 to 50% later, as the load does. A
+rerun of the final revision at load about 7, with a key counted by the
+conversation its field belongs to, kept every cell at 0 px, 5/5 keys and 5/5
+first taps; on desktop over the slow link the key went in at 394 ms, before
+the transcript at 476 ms.
+
+What the numbers show:
+
+- On a phone on the slow link, the field used to rise 48 px after it was
+  drawn. The saved copy held the conversations but not the agents, so the
+  composer drawn from it showed a grey model chip and no effort control. When
+  the machine's agents and models came, the model's name and the effort
+  control filled in and, below 420 px, the row no longer fitted: the context
+  ring wrapped onto a second line. A tap aimed at the field in that gap
+  reached the effort control instead. The copy now also keeps the agents, the
+  accounts and the models of the open conversation's account
+  (`StartupList.agents`), so the row is drawn whole from the copy and stays
+  as it is when the machine answers. Before and after builds, alternated
+  three runs at a time, each a production UI build copied into
+  `packages/ui/dist` before
+  `BOITE_E2E_PREBUILT_UI=1 bun run bench/startup-restore.ts --runs 3 --only phone --link slow`,
+  four rounds each:
+
+  | phone, +150 ms RTT | before | after |
+  | --- | ---: | ---: |
+  | field moved after it was drawn, px, CPU 4x | 48 (48) | 0 (0) |
+  | typed key kept, CPU 4x, 12 runs | 3/12, others reached composer-effort | 12/12 |
+  | composer drawn, CPU 4x | 1088 (1194) | 1106 (1317) |
+  | transcript drawn, CPU 4x | 1275 (1506) | 1280 (1428) |
+  | typed key in the composer, CPU 4x | 1445 (1720), the 3 runs that kept it | 1510 (1738) |
+  | field moved after it was drawn, px, CPU 1x, 5 runs | 48 (48) | 0 (0) |
+  | typed key in the composer, CPU 1x, 5 runs | 743 (761) | 741 (750) |
+
+  The other phases do not change beyond the run-to-run spread. The before
+  build's typed key, 1445 (1720) ms in the 3 runs that kept it, is not a
+  baseline: those are the runs whose tap came before the move, and a
+  sequence that keeps only them reads faster than the after build, whose
+  every run types. At full CPU speed the tap comes after the move, so every
+  key went in before as well.
+- On a phone the main thread is busy without a break from the first script
+  to the conversation drawn, about 900 ms on loopback with the CPU slowed 4
+  times (250 ms at full speed). The machine is ready at 465 ms; the next
+  425 ms build the first screen. A `--profile` of the phone launch, read with
+  source maps, spreads it over Svelte's runtime building the app, the
+  conversation view and its message list (about 120 ms for the rows); no part
+  dominates, so there is no contained fix there.
+- On desktop loopback the machine answers within 120 ms, while the first
+  screen is still being built, so its live data lands first: the composer is
+  drawn about 140 ms later, once the store has handled the machine's answers
+  (its page of the conversation is about 130 KB). On the slow link the saved
+  copy draws the composer at 335 ms, 225 ms before the machine's first frame,
+  and Send turns live with the machine's page, just before the ready mark.
+  The key goes in at 340 ms, 220 ms before the machine's first frame; on
+  loopback it waits for the machine's answers and goes in at 265 ms.
+- A phone on the slow link opens on its saved list, then the conversation
+  slides in after the row is tapped: its composer is drawn about 200 ms after
+  the tap, and the tap on the field lands about 380 ms later, once the 220 ms
+  slide has ended.
+  On loopback the machine answers before the list is placed, and the phone
+  opens on the conversation itself.
+
+### On an agent that names a model's scale late
+
+`--agent acp` runs the same launch with the conversation on the ACP fixture
+(`packages/core/test/fixtures/acp-agent.ts`) on its `fake-smart` model at
+`high`. Like OpenCode, it names a model's effort scale only once a session is
+on that model, so its general list gives `fake-smart` no scale and a second
+read for that model alone does. Before each measured launch the bench changes
+the agent's descriptor and puts it back, so the machine forgets every list it
+read, as after a restart, while the device's models cache still matches the
+agent. The "effort chip drawn with the field" row says whether the effort
+control was on screen in the frame the field first was reachable.
+
+On 2026-12-05, same container, 5 runs each, before and after builds run one
+after the other with
+`BOITE_E2E_PREBUILT_UI=1 bun run bench/startup-restore.ts --agent acp --runs 5`:
+
+| | desktop, loopback | phone, loopback | desktop, +150 ms RTT | phone, +150 ms RTT |
+| --- | ---: | ---: | ---: | ---: |
+| field moved after it was drawn, px, before | 0 (0) | 48 (48) | 0 (0) | 48 (48) |
+| field moved after it was drawn, px, after | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
+| effort chip drawn with the field, before | 5/5 | 0/5 | 5/5 | 2/5 |
+| effort chip drawn with the field, after | 5/5 | 5/5 | 5/5 | 5/5 |
+| first tap on the field took it, before | - | 4/5 | - | 4/5 |
+| first tap on the field took it, after | - | 5/5 | - | 5/5 |
+| typed key kept, before / after | 5/5, 5/5 | 4/5, 5/5 | 5/5, 5/5 | 4/5, 5/5 |
+| typed key in the composer, after | 377 (445) | 1597 (1900) | 453 (483) | 2850 (4052) |
+
+The machine's load was 15 during the before runs and 28 during the after runs,
+from other work: the times are not comparable between the two and are given
+for the after build only. The counts are what changed. A rerun of the phone
+cells on the final revision, at load 13 to 17, kept 0 px, 5/5 chips, 5/5
+first taps and 5/5 keys, with the key typed at 2429 (2681) ms on loopback and
+2885 (2920) ms on the slow link.
+
+Two causes put the phone's field 48 px off, both on the way the models
+reach the composer:
+
+- The plain models cache was read back only when the account list answered,
+  and compared with the providers then on screen. When the account list came
+  first, the providers were still empty, the cache was refused, and the
+  composer was drawn with no model at all. It is now read back once the
+  machine has sent both lists.
+- The agent's general list, answered by a restarted machine, names no scale
+  for `fake-smart`. The cache and the copy showed one; the answer took it off
+  until the model's own read put it back, and the row under the field changed
+  height each time. The scale the list on screen showed
+  now stays drawn until that read answers, whatever list showed it: the copy,
+  the cache or an earlier answer ([machines](machines.md)).
+
+Desktop is unaffected: at 1280 px the effort control fits on the same row,
+so the field does not move when it comes and goes.
+
+### Not measured
+
+- The Android app. It loads its own `--mode mobile` files in Android's
+  WebView, with no service worker and no entry page to fetch
+  ([android-native](android-native.md)). The phone cells run the web bundle in
+  Chromium at phone size with a slowed CPU; they share the store, the
+  composer and the row that moved, not the WebView's start or its file
+  loading. Measuring it needs an arm64 phone on `adb`, which this run did not
+  have, and a build whose WebView a DevTools client can drive: the CI's APK is
+  a release build of a `tauri` without its `devtools` feature.
+- The desktop app. It loads its UI from itself in the system webview:
+  WebKitGTK on Linux has no DevTools protocol for this bench to drive, and
+  WebView2 needs Windows. Its start is in `bench/startup.ts`.
+
 ## Naming a long conversation
 
 `bun run bench/retitle.ts` creates 5,000 messages containing about 40 MB of text
@@ -2499,6 +2675,7 @@ bun run bench/bandwidth.ts --rtt 150          # bytes and time per scenario behi
 bun run bench/bandwidth.ts --only reply --runs 7   # first word, first sentence and delta frames of one streamed reply
 bun run bench/bandwidth.ts --core <other checkout>/packages/core/src/main.ts --sequence sequential
 bun run bench/startup.ts --exe <boite-shell.exe> --runs 7
+bun run bench/startup-restore.ts --runs 5 --rtt 150   # launch back into the last conversation: transcript, typed key, Send live
 bun bench/ui-frames.ts --noblur                # fps and main thread per UI scenario, software compositing
 bun bench/ui-frames.ts --ui <other checkout>/packages/ui --cpu 4 --size 1920x1080@1.5
 bun bench/ui-frames.ts --trace --only "typing,long thread scroll"   # layouts per window, and how many a script forced

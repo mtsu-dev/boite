@@ -1,5 +1,5 @@
-import { afterEach, expect, test, vi } from 'vitest';
-import { RpcErrorCode, type Thread, type ThreadSummary } from '@boite/contracts';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
+import { RpcErrorCode, type Account, type ModelInfo, type Thread, type ThreadSummary } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
 import { Workspace } from '../workspace.svelte';
@@ -15,6 +15,9 @@ import { StartupListState } from './startup-list.svelte';
 import { summaryOf } from '../thread-rows';
 import { unreachableFailure } from '../rpc-error';
 import { experimentOn } from '../experiments.svelte';
+import { chipChoice } from '../composer-choice';
+import { FAVORITES_CACHE_KEY, modelFavorites } from '../model-favorites.svelte';
+import { FAVORITES_KEY } from '../model-order';
 import { setExperiment } from '../experiments';
 
 type Params = { threadId?: string; after?: string };
@@ -22,8 +25,9 @@ type Params = { threadId?: string; after?: string };
 let stores: Store[] = [];
 let clients: FakeClient[] = [];
 afterEach(() => {
+  const connections = new Set([...stores.map(store => store.client), ...clients]);
   for (const store of stores) store.detach();
-  for (const client of clients) client.close();
+  for (const client of connections) client?.close();
   stores = []; clients = [];
   setThreadSnapshots(undefined);
   localStorage.clear();
@@ -725,7 +729,7 @@ test('a machine off at launch opens any of its recent conversations from this de
 
 /** The page's socket, answered by `backend`; a frame waits while `held` says so. Answers the methods answered; `asked` gets each frame sent. */
 function stubSocket(backend: FakeClient, held: (method: string, params: Record<string, unknown>) => boolean, asked: { method: string; params: Record<string, unknown> }[] = [],
-  pushed: { event?: (method: string, params: unknown) => void } = {}, principal: 'owner' | 'session' = 'owner'): string[] {
+  pushed: { event?: (method: string, params: unknown) => void; core?: unknown; drop?: () => void } = {}, principal: 'owner' | 'session' = 'owner'): string[] {
   const answered: string[] = [];
   class BootSocket {
     onopen: (() => void) | null = null;
@@ -735,13 +739,14 @@ function stubSocket(backend: FakeClient, held: (method: string, params: Record<s
     constructor() {
       queueMicrotask(() => this.onopen?.());
       pushed.event = (method, params) => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
+      pushed.drop = () => this.onclose?.({ code: 1006 });
     }
     send(raw: string) {
       const frame = JSON.parse(raw) as { id: number; method: string; params: Record<string, unknown> };
       asked.push(frame);
       const reply = () => void backend.call(frame.method as never, frame.params as never).then((result) => {
         answered.push(frame.method);
-        const answer = frame.method === 'hello' ? { core: backend.core, principal } : result;
+        const answer = frame.method === 'hello' ? { core: pushed.core ?? backend.core, principal } : result;
         this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: answer }) });
       }, (error: { code?: number; message?: string }) => {
         this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: error.code ?? RpcErrorCode.Internal, message: String(error.message) } }) });
@@ -1286,4 +1291,599 @@ test('revoking the old credential keeps a saved page of the new one', async () =
     hello = releasePage = true;
     await booting;
   }
+});
+
+/** A copy whose agents only it names: no live list or probe of another test can supply them. */
+async function keptAgents(accountsOf: (accounts: Account[]) => Account[] = accounts => accounts) {
+  const harness = await returning();
+  const row = harness.threads.find(thread => thread.id === 't-descriptors')!;
+  // The conversation's own model, with a scale no live list gives it.
+  const model = { id: row.model ?? 'kept-model', name: 'Kept model', effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' } };
+  const providers = (await harness.backend.call('providers.list', {})).loaded.map(provider =>
+    // The descriptor names no model: the scale comes from the copy's probed list alone, as for an agent that lists its models only when asked.
+    provider.id === row.providerId ? { ...provider, name: 'Kept agent', models: [] } : provider);
+  const accounts = accountsOf(await harness.backend.call('accounts.list', {}));
+  const key = `${row.providerId}::${row.accountId}`;
+  // The copy as a launch that drew these agents left it.
+  const rewrite = () => harness.write({ open: row.id, agents: { providers, accounts, models: { key, list: [model] } } });
+  await rewrite();
+  return { ...harness, row, model, key, rewrite };
+}
+
+test('a launch from the copy draws the open conversation\'s chips before the machine answers, so the row under the field does not change when it does', async () => {
+  const { store, backend, row, model } = await keptAgents();
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.openThread?.id).toBe(row.id));
+    expect(store.connection).not.toBe('ready');
+    const choice = chipChoice(store, store.openThread)!;
+    expect(store.providerOf(choice.providerId)?.name).toBe('Kept agent');
+    expect(store.accountOf(choice.accountId)?.id).toBe(row.accountId);
+    expect(store.modelOf(choice)?.effort?.levels.map(level => level.id)).toEqual(model.effort.levels.map(level => level.id));
+  } finally {
+    hello = true;
+    await boot;
+  }
+  // The machine's own lists take over.
+  expect(store.providerOf(row.providerId)?.name).not.toBe('Kept agent');
+});
+
+test('the copy\'s agents go with the rest of it when the machine answers as someone else', async () => {
+  const { store, backend, row } = await keptAgents();
+  let hello = false;
+  stubSocket(backend, method => (method === 'hello' && !hello) || (hello && method !== 'hello'), [], {}, 'session');
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).toBe('Kept agent'));
+  hello = true;
+  await vi.waitFor(() => expect(store.startupListPainted).toBe(false));
+  expect(store.providers).toEqual([]);
+  expect(store.accounts).toEqual([]);
+  expect(store.modelsOf(row.providerId, row.accountId)).toEqual([]);
+  void boot.catch(() => undefined);
+});
+
+test('the copy\'s models leave with a purge that comes after the machine listed its agents but not that account\'s models', async () => {
+  const { store, backend, key, model, snapshots, scope } = await keptAgents();
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  } finally {
+    hello = true;
+    await boot;
+  }
+  expect(store.connection).toBe('ready');
+  expect(store.providers.some(provider => provider.name === 'Kept agent')).toBe(false);
+  // The machine has not answered that account's list yet: the copy's stays on screen until it does.
+  expect(store.probedModels[key]?.[0]?.name).toBe(model.name);
+  await snapshots.purgeScope(scope);
+  expect(store.probedModels[key]).toBeUndefined();
+});
+
+const listing = (models: unknown) => ({ providers: [], accounts: [], models: { key: 'echo::test', list: models } });
+test.each([
+  ['a kept model list holding something other than a model', listing([null])],
+  ['a scale that is not a list', listing([{ id: 'm', name: 'M', effort: { levels: {}, default: 'high' } }])],
+  ['a scale holding something other than a level', listing([{ id: 'm', name: 'M', effort: { levels: [null] } }])],
+  ['an alias that is not one', listing([{ id: 'm', name: 'M', aliases: [null] }])],
+  ['an account whose label is not text', { providers: [], accounts: [{ id: 'a', providerId: 'echo', label: 42, identity: null }], models: null }],
+  ['an account whose identity is neither text nor null', { providers: [], accounts: [{ id: 'a', providerId: 'echo', label: 'A', identity: {} }], models: null }],
+  ['a speed that is not one', listing([{ id: 'm', name: 'M', speeds: [null, { id: 'fast', label: 'Fast' }] }])],
+  ['an agent without its capabilities', { providers: [{ id: 'echo', name: 'Echo', shortName: 'Echo', protocol: 'echo', models: [] }], accounts: [], models: null }],
+  ['an agent whose name is not text', { providers: [{ id: 'echo', name: 42, shortName: 'Echo', protocol: 'echo', capabilities: { approvals: true }, models: [] }], accounts: [], models: null }],
+  ['an agent whose own models are not models', { providers: [{ id: 'echo', name: 'Echo', shortName: 'Echo', protocol: 'echo', capabilities: { approvals: true }, models: [{ id: 'm', name: 'M', effort: { levels: [{ label: 'High' }] } }] }], accounts: [], models: null }],
+])('a copy with %s is read without its agents', async (_case, agents) => {
+  const { snapshots, scope, write, backend, threads } = await returning();
+  await write({ agents });
+  const list = (await snapshots.readList(scope, backend.core!.coreId!))?.list;
+  expect(list?.threads.map(row => row.id)).toEqual(threads.map(row => row.id));
+  expect(list?.agents).toBeUndefined();
+});
+
+test('the copy\'s models leave once the machine lists its accounts without that one: no list of its own will replace them', async () => {
+  const { store, backend, row, key, model } = await keptAgents();
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    const answer = await call(method as never, params);
+    return method === 'accounts.list' ? (answer as { id: string }[]).filter(account => account.id !== row.accountId) : answer;
+  }) as never);
+  let hello = false, probes = true;
+  onTestFinished(() => { probes = false; });
+  // Nothing the machine could say of that account comes: only its account list tells.
+  stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'providers.probe' && probes));
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  } finally {
+    hello = true;
+    await boot;
+  }
+  expect(store.connection).toBe('ready');
+  expect(store.probedModels[key]).toBeUndefined();
+});
+
+test('the copy\'s models leave when the account list says the account is gone, even if the agents never list', async () => {
+  const { store, backend, row, key, model } = await keptAgents();
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'providers.list') throw Object.assign(new Error('the agents could not be listed'), { code: RpcErrorCode.Internal });
+    const answer = await call(method as never, params);
+    return method === 'accounts.list' ? (answer as { id: string }[]).filter(account => account.id !== row.accountId) : answer;
+  }) as never);
+  let hello = false, probes = true;
+  onTestFinished(() => { probes = false; });
+  stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'providers.probe' && probes));
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  } finally {
+    hello = true;
+    await boot.catch(() => undefined);
+  }
+  await vi.waitFor(() => expect(store.accounts.some(account => account.id === row.accountId)).toBe(false));
+  expect(store.probedModels[key]).toBeUndefined();
+});
+
+test('a model list answered while the agents are still the copy\'s stays out of the plain models cache until the machine lists its own', async () => {
+  const { store, backend, row } = await keptAgents();
+  let hello = false, lists = true;
+  onTestFinished(() => { lists = false; });
+  stubSocket(backend, method => (method === 'hello' && !hello) || ((method === 'providers.list' || method === 'accounts.list') && lists));
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).toBe('Kept agent'));
+  hello = true;
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  await store.probeModels(row.providerId, row.accountId, true);
+  window.dispatchEvent(new Event('pagehide'));
+  const cached = () => Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1')).map(name => localStorage.getItem(name) ?? '');
+  expect(cached().some(entry => entry.includes('Kept agent'))).toBe(false);
+  lists = false;
+  await boot;
+  await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).not.toBe('Kept agent'));
+  window.dispatchEvent(new Event('pagehide'));
+  expect(cached().some(entry => entry.includes(`"${row.accountId}"`))).toBe(true);
+});
+
+test('an account the machine sent alone before its account list leaves the copy\'s other accounts the copy\'s, which a purge takes off', async () => {
+  const { store, backend, row, snapshots, scope } = await keptAgents();
+  const pushed: { event?: (method: string, params: unknown) => void } = {};
+  let hello = false, accounts = true;
+  onTestFinished(() => { accounts = false; });
+  stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'accounts.list' && accounts), [], pushed);
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).toBe('Kept agent'));
+  expect(store.accounts.some(account => account.id !== row.accountId)).toBe(true);
+  hello = true;
+  await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).not.toBe('Kept agent'));
+  const live = (await backend.call('accounts.list', {})).find(account => account.id === row.accountId)!;
+  pushed.event!('accounts.updated', live);
+  await vi.waitFor(() => expect(store.accountOf(row.accountId)).toEqual(live));
+  await snapshots.purgeScope(scope);
+  expect(store.accounts.map(account => account.id)).toEqual([row.accountId]);
+  accounts = false;
+  await boot;
+});
+
+test('an old favorite takes its account\'s label from the machine\'s account list, not from the copy\'s', async () => {
+  const { store, backend, row, model, snapshots, scope } = await keptAgents(accounts => accounts.map(account => ({ ...account, label: 'Copy label' })));
+  localStorage.setItem(FAVORITES_KEY, JSON.stringify([{ providerId: row.providerId, accountId: row.accountId, model: { id: model.id, name: model.name } }]));
+  modelFavorites.load();
+  onTestFinished(() => { localStorage.clear(); modelFavorites.load(); });
+  let hello = false, accounts = true;
+  onTestFinished(() => { accounts = false; });
+  stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'accounts.list' && accounts));
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.accountOf(row.accountId)?.label).toBe('Copy label'));
+  hello = true;
+  await vi.waitFor(() => expect(store.settings).not.toBeNull());
+  const shared = () => localStorage.getItem(FAVORITES_CACHE_KEY) ?? '';
+  expect(shared()).not.toContain('Copy label');
+  await snapshots.purgeScope(scope);
+  expect(shared()).not.toContain('Copy label');
+  accounts = false;
+  await boot;
+  await vi.waitFor(() => expect(modelFavorites.current.items.map(item => item.model.id)).toContain(model.id));
+  expect(shared()).not.toContain('Copy label');
+});
+
+/**
+ * A launch from the copy on an ACP agent (OpenCode): its general list names no scale, and the model's own read waits
+ * while `targeted` holds. `pushed.event` delivers a core event, as the core sends `providers.probed` beside its answer.
+ */
+async function lentScale() {
+  const harness = await keptAgents();
+  const { store, backend, row, key, model } = harness;
+  const call = backend.call.bind(backend);
+  const hold = { targeted: true, reads: 0 };
+  onTestFinished(() => { hold.targeted = false; });
+  const general = [{ id: model.id, name: model.name }];
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'providers.probe') {
+      if ((params as { model?: string }).model) {
+        hold.reads++;
+        while (hold.targeted) await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      return { models: general, probedAt: Date.now() };
+    }
+    const answer = await call(method as never, params);
+    return method === 'providers.list'
+      ? { ...(answer as { loaded: { id: string }[] }), loaded: (answer as { loaded: { id: string }[] }).loaded.map(provider => provider.id === row.providerId ? { ...provider, protocol: 'acp' } : provider) }
+      : answer;
+  }) as never);
+  let hello = false;
+  const pushed: { event?: (method: string, params: unknown) => void } = {};
+  stubSocket(backend, method => method === 'hello' && !hello, [], pushed);
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  hello = true;
+  await boot;
+  // The composer's first look asks for the general list.
+  await store.probeModels(row.providerId, row.accountId);
+  expect(store.probedModels[key]?.[0]?.effort).toBeUndefined();
+  const shown = () => store.modelsOf(row.providerId, row.accountId).find(listed => listed.id === model.id)?.effort;
+  // The core sends the list it answered as an event too.
+  const redeliver = () => pushed.event!('providers.probed', { providerId: row.providerId, accountId: row.accountId, models: general });
+  const push = (method: string, params: unknown) => pushed.event!(method, params);
+  return { ...harness, hold, shown, redeliver, push };
+}
+
+test('a scale the copy lent an ACP agent\'s list is drawn over it, joins no cache, and goes with a purge', async () => {
+  const { store, row, key, model, snapshots, scope, shown } = await lentScale();
+  void store.probeModelEffort(row.providerId, row.accountId, model.id);
+  expect(shown()).toEqual(model.effort);
+  window.dispatchEvent(new Event('pagehide'));
+  const cached = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
+    .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, { name: string; effort?: unknown }[]> }).models?.[key]);
+  expect(cached).toContainEqual([{ id: model.id, name: model.name }]);
+  await snapshots.purgeScope(scope);
+  expect(shown()).toBeUndefined();
+  expect(store.probedModels[key]?.[0]?.name).toBe(model.name);
+});
+
+test('the same general list delivered twice, as event and answer, keeps the lent scale until the model\'s own read answers', async () => {
+  const { model, shown, redeliver } = await lentScale();
+  expect(shown()).toEqual(model.effort);
+  redeliver();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(shown()).toEqual(model.effort);
+});
+
+test('a copy rewritten while a scale is lent keeps that scale for the next launch', async () => {
+  const { snapshots, scope, backend, key, model, redeliver } = await lentScale();
+  const writes = vi.spyOn(snapshots, 'writeList');
+  redeliver();
+  await vi.waitFor(() => expect(writes).toHaveBeenCalled(), { timeout: 3000 });
+  await writes.mock.results.at(-1)!.value;
+  const kept = (await snapshots.readList(scope, backend.core!.coreId!))?.list.agents?.models;
+  expect(kept?.key).toBe(key);
+  expect(kept?.list.find(listed => listed.id === model.id)?.effort).toEqual(model.effort);
+});
+
+test.each([
+  ['its account changed', 'accounts.updated'],
+  ['its agent dropped its catalog', 'providers.catalogsDropped'],
+])('a scale the copy lent goes when %s: the next general list does not bring it back', async (_case, event) => {
+  const { store, backend, row, key, model, shown, push } = await lentScale();
+  expect(shown()).toEqual(model.effort);
+  if (event === 'accounts.updated') push(event, (await backend.call('accounts.list', {})).find(account => account.id === row.accountId));
+  else push(event, { providerIds: [row.providerId] });
+  await vi.waitFor(() => expect(store.probedModels[key]).toBeUndefined());
+  await store.probeModels(row.providerId, row.accountId);
+  expect(store.probedModels[key]?.[0]?.name).toBe(model.name);
+  expect(shown()).toBeUndefined();
+});
+
+test('a scale the machine named, still drawn over its forced reread, is written into both caches and drawn by the next launch', async () => {
+  const { store, backend, threads, snapshots, scope, write } = await returning();
+  const row = threads.find(thread => thread.id === 't-descriptors')!;
+  const key = `${row.providerId}::${row.accountId}`;
+  await write({ open: row.id });
+  const model = { id: row.model ?? 'live-model', name: 'Live model' };
+  const effort = { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' };
+  const call = backend.call.bind(backend);
+  const hold = { targeted: false };
+  onTestFinished(() => { hold.targeted = false; });
+  // An ACP agent (OpenCode): only the model's own read names its scale.
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'providers.probe') {
+      if (!(params as { model?: string }).model) return { models: [model], probedAt: Date.now() };
+      while (hold.targeted) await new Promise(resolve => setTimeout(resolve, 5));
+      return { models: [{ ...model, effort }], probedAt: Date.now() };
+    }
+    const answer = await call(method as never, params);
+    return method === 'providers.list'
+      ? { ...(answer as { loaded: { id: string }[] }), loaded: (answer as { loaded: { id: string }[] }).loaded.map(provider => provider.id === row.providerId ? { ...provider, protocol: 'acp' } : provider) }
+      : answer;
+  }) as never);
+  stubSocket(backend, () => false);
+  await store.boot();
+  const shown = (on: Store) => on.modelsOf(row.providerId, row.accountId).find(listed => listed.id === model.id)?.effort;
+  await store.probeModels(row.providerId, row.accountId);
+  await store.probeModelEffort(row.providerId, row.accountId, model.id);
+  expect(shown(store)).toEqual(effort);
+  // A forced reread: the restarted agent's general list names no scale, the chip keeps the one it showed.
+  await store.probeModels(row.providerId, row.accountId, true);
+  expect(store.probedModels[key]?.[0]?.effort).toBeUndefined();
+  expect(shown(store)).toEqual(effort);
+  const writes = vi.spyOn(snapshots, 'writeList');
+  window.dispatchEvent(new Event('pagehide'));
+  await vi.waitFor(() => expect(writes).toHaveBeenCalled(), { timeout: 3000 });
+  await writes.mock.results.at(-1)!.value;
+  const cached = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
+    .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, ModelInfo[]> }).models?.[key]?.[0]?.effort);
+  expect(cached).toEqual([effort]);
+  const kept = (await snapshots.readList(scope, backend.core!.coreId!))?.list.agents?.models;
+  expect(kept?.key).toBe(key);
+  expect(kept?.list.find(listed => listed.id === model.id)?.effort).toEqual(effort);
+  // The next launches, the model's own read held: the chip draws the scale before and after the general list.
+  hold.targeted = true;
+  const relaunch = async (fromCopy: boolean) => {
+    const next = new Store();
+    stores.push(next);
+    let hello = !fromCopy;
+    stubSocket(backend, method => method === 'hello' && !hello);
+    const boot = next.boot();
+    // Drawn from the copy before hello, as on a slow link.
+    if (fromCopy) await vi.waitFor(() => expect(shown(next)).toEqual(effort));
+    hello = true;
+    await boot;
+    await next.probeModels(row.providerId, row.accountId);
+    expect(next.probedModels[key]?.[0]?.effort).toBeUndefined();
+    expect(shown(next)).toEqual(effort);
+    return next;
+  };
+  await relaunch(true);
+  const rewritten = vi.spyOn(snapshots, 'writeList');
+  window.dispatchEvent(new Event('pagehide'));
+  await vi.waitFor(() => expect(rewritten).toHaveBeenCalled(), { timeout: 3000 });
+  await rewritten.mock.results.at(-1)!.value;
+  // A third launch the copy no longer serves: the plain cache alone still names the scale the machine named.
+  await snapshots.purgeScope(scope);
+  await relaunch(false);
+});
+
+test('agents the machine sends as an event before its answer let the models cache write go out, keeping the other accounts\' lists', async () => {
+  const { store: first, backend, row, key, snapshots, rewrite } = await keptAgents();
+  // A first launch read another account's list into the plain cache.
+  const other = (await backend.call('accounts.list', {})).find(account => account.id === 'a-opencode')!;
+  const otherKey = `${other.providerId}::${other.id}`;
+  stubSocket(backend, () => false);
+  await first.boot();
+  await first.probeModels(other.providerId, other.id, true);
+  const otherList = first.probedModels[otherKey];
+  expect(otherList?.length).toBeGreaterThan(0);
+  const writes = vi.spyOn(snapshots, 'writeList');
+  window.dispatchEvent(new Event('pagehide'));
+  await vi.waitFor(() => expect(writes).toHaveBeenCalled(), { timeout: 3000 });
+  await writes.mock.results.at(-1)!.value;
+  await rewrite();
+  const store = new Store();
+  stores.push(store);
+  let hello = false, release = false;
+  const pushed: { event?: (method: string, params: unknown) => void } = {};
+  const answered = stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'providers.list' && !release), [], pushed);
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).toBe('Kept agent'));
+  hello = true;
+  await vi.waitFor(() => expect(answered).toContain('accounts.list'));
+  // A list answered while the agents are still the copy's waits for the machine's.
+  await store.probeModels(row.providerId, row.accountId, true);
+  expect(store.providerOf(row.providerId)?.name).toBe('Kept agent');
+  expect(store.probedModels[key]?.length).toBeGreaterThan(0);
+  pushed.event!('providers.updated', await backend.call('providers.list', {}));
+  // The page leaves while the outdated answer to its own list is still on its way.
+  window.dispatchEvent(new Event('pagehide'));
+  const cached = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
+    .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, ModelInfo[]> }).models?.[key]);
+  expect(cached).toEqual([store.probedModels[key]]);
+  const kept = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
+    .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, ModelInfo[]> }).models?.[otherKey]);
+  expect(kept).toEqual([otherList]);
+  release = true;
+  await boot;
+});
+
+test('a send on a lent scale still asks the model\'s own read before it trusts the level', async () => {
+  const { store, row, model, hold } = await lentScale();
+  void store.prepareDraftChoice({ providerId: row.providerId, accountId: row.accountId, permissionMode: 'default', model: model.id, effort: 'high' }, { background: true });
+  await vi.waitFor(() => expect(hold.reads).toBe(1));
+});
+
+test('the plain models cache comes back when the machine answers its accounts before its agents', async () => {
+  const { store, backend, threads } = await returning();
+  const row = threads.find(thread => thread.id === 't-descriptors')!;
+  const key = `${row.providerId}::${row.accountId}`;
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.probeModels(row.providerId, row.accountId, true);
+  const list = store.probedModels[key];
+  expect(list?.length).toBeGreaterThan(0);
+  window.dispatchEvent(new Event('pagehide'));
+  // The next launch, no copy of the agents kept: the agents' list lands after the accounts'.
+  const next = new Store();
+  stores.push(next);
+  const answered = stubSocket(backend, method => method === 'providers.list' && !answered.includes('accounts.list'));
+  await next.boot();
+  expect(next.probedModels[key]).toEqual(list);
+});
+
+test('the plain models cache waits for the machine\'s own accounts: one renamed since is not matched against the copy\'s', async () => {
+  const { store, backend, threads, write } = await returning();
+  const row = threads.find(thread => thread.id === 't-descriptors')!;
+  const key = `${row.providerId}::${row.accountId}`;
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.probeModels(row.providerId, row.accountId, true);
+  expect(store.probedModels[key]?.length).toBeGreaterThan(0);
+  window.dispatchEvent(new Event('pagehide'));
+  // The copy keeps the same agents, but no model list.
+  await write({ agents: { providers: store.providers, accounts: store.accounts, models: null } });
+  const label = store.accountOf(row.accountId)!.label;
+  await backend.call('accounts.rename', { accountId: row.accountId, label: 'Renamed since' });
+  const next = new Store();
+  stores.push(next);
+  let hello = false;
+  const answered = stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'accounts.list' && !answered.includes('providers.list')));
+  const boot = next.boot();
+  await vi.waitFor(() => expect(next.accountOf(row.accountId)?.label).toBe(label));
+  hello = true;
+  await boot;
+  expect(next.accountOf(row.accountId)?.label).toBe('Renamed since');
+  expect(next.probedModels[key]).toBeUndefined();
+});
+
+test('a model starred on an account still the copy\'s, its account list having failed, shares no label of the copy', async () => {
+  const { store, backend, row, model } = await keptAgents(accounts => accounts.map(account => ({ ...account, label: 'Copy label' })));
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'accounts.list') throw Object.assign(new Error('the accounts could not be listed'), { code: RpcErrorCode.Internal });
+    return call(method as never, params);
+  }) as never);
+  onTestFinished(() => { localStorage.clear(); modelFavorites.load(); });
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.accountOf(row.accountId)?.label).toBe('Copy label'));
+  hello = true;
+  await boot.catch(() => undefined);
+  expect(store.accountOf(row.accountId)?.label).toBe('Copy label');
+  store.toggleFavorite(row.providerId, row.accountId, model);
+  expect(modelFavorites.current.items.map(item => item.model.id)).toContain(model.id);
+  expect(localStorage.getItem(FAVORITES_CACHE_KEY) ?? '').not.toContain('Copy label');
+});
+
+test('the first look at the copy\'s model list asks the machine for its own without dropping the agent\'s catalog', async () => {
+  const { store, backend, row, key, model } = await keptAgents();
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello, asked);
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  hello = true;
+  await boot;
+  await store.probeModels(row.providerId, row.accountId);
+  const probe = asked.find(frame => frame.method === 'providers.probe' && frame.params.accountId === row.accountId);
+  expect(probe?.params).not.toHaveProperty('refresh');
+});
+
+test('the copy keeps the agents and the models of the open conversation\'s account', async () => {
+  const { snapshots, store, scope, backend } = await returning();
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.open('t-descriptors');
+  const choice = chipChoice(store, store.openThread)!;
+  const key = `${choice.providerId}::${choice.accountId}`;
+  store.probedModels = { ...store.probedModels, [key]: [{ id: 'listed', name: 'Listed' }] };
+  store.rememberStartupList();
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, backend.core!.coreId!))?.list).toMatchObject({
+    open: 't-descriptors',
+    agents: { providers: JSON.parse(JSON.stringify(store.providers)), accounts: JSON.parse(JSON.stringify(store.accounts)), models: { key, list: [{ id: 'listed', name: 'Listed' }] } }
+  }), { timeout: 4000 });
+});
+
+test('a machine paired again at its address writes into its copy no agents the last connection listed', async () => {
+  const { snapshots, store, backend, endpoint } = await returning();
+  let holdAgents = false;
+  stubSocket(backend, method => holdAgents && (method === 'providers.list' || method === 'accounts.list'));
+  await store.boot();
+  expect(store.providers.length).toBeGreaterThan(0);
+  // Paired again with a new key, as the add form does: its projects and conversations come, its agents not yet.
+  holdAgents = true;
+  store.client?.close();
+  store.detach();
+  const repaired = { url: endpoint.url, token: 'new-key', paired: true };
+  const scope = await tokenScope(repaired.url, repaired.token);
+  void store.connectEndpoint(repaired);
+  await vi.waitFor(() => expect(store.threads.length).toBeGreaterThan(0));
+  store.rememberStartupList();
+  const machine = backend.core!.coreId!;
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.threads.length).toBeGreaterThan(0), { timeout: 4000 });
+  expect((await snapshots.readList(scope, machine))?.list.agents).toBeUndefined();
+  // Its own lists come: the copy keeps them.
+  holdAgents = false;
+  store.rememberStartupList();
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.agents?.providers).toEqual(JSON.parse(JSON.stringify(store.providers))), { timeout: 4000 });
+  expect(store.providers.length).toBeGreaterThan(0);
+});
+
+test('a socket that comes back on another core at the address drops the agents the last one listed, shown and kept', async () => {
+  const { snapshots, store, backend, scope } = await returning();
+  let holdAgents = false;
+  const pushed: Parameters<typeof stubSocket>[3] = {};
+  stubSocket(backend, method => holdAgents && (method === 'providers.list' || method === 'accounts.list'), [], pushed);
+  await store.boot();
+  const client = store.client;
+  expect(store.providers.length).toBeGreaterThan(0);
+  // The same client reaches another core that takes its key: its conversations come, its agents not yet.
+  holdAgents = true;
+  const other = 'core-other';
+  pushed.core = { ...backend.core!, coreId: other };
+  pushed.drop!();
+  await vi.waitFor(() => expect(store.core?.coreId).toBe(other), { timeout: 5000 });
+  expect(store.client).toBe(client);
+  expect(store.providers).toEqual([]);
+  expect(store.accounts).toEqual([]);
+  store.rememberStartupList();
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, other))?.list.threads.length).toBeGreaterThan(0), { timeout: 4000 });
+  expect((await snapshots.readList(scope, other))?.list.agents).toBeUndefined();
+  holdAgents = false;
+});
+
+test('the copy\'s models leave no name behind when the machine answers as someone else', async () => {
+  const { store, backend, row, key, model } = await keptAgents();
+  let hello = false;
+  let holdLists = true;
+  stubSocket(backend, method => method === 'hello' ? !hello : holdLists, [], {}, 'session');
+  const boot = store.boot();
+  // Another account of the same agent, whose own list was never read: it names a model from what other lists said.
+  const elsewhere = { providerId: row.providerId, accountId: 'another-test-account', model: model.id, effort: null, permissionMode: null };
+  await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  hello = true;
+  await vi.waitFor(() => expect(store.startupListPainted).toBe(false));
+  const held = store.probedModels[key];
+  const named = store.modelOf(elsewhere as never)?.name;
+  holdLists = false;
+  await boot;
+  expect(held).toBeUndefined();
+  expect(named).not.toBe(model.name);
+});
+
+test('a model list that comes after the copy was written is written into it', async () => {
+  const { snapshots, store, scope, backend } = await returning();
+  const target = 't-descriptors';
+  const machine = backend.core!.coreId!;
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.open(target);
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.open).toBe(target), { timeout: 4000 });
+  const first = (await snapshots.readList(scope, machine))?.list.agents?.models;
+  const thread = store.openThread!;
+  await store.probeModels(thread.providerId, thread.accountId, true);
+  expect(store.probedModels[`${thread.providerId}::${thread.accountId}`]?.length).toBeGreaterThan(0);
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.agents?.models).not.toEqual(first), { timeout: 3000 });
+});
+
+test('a model list too large for the copy leaves the copy its conversations', async () => {
+  const { snapshots, store, scope, backend } = await returning();
+  const target = 't-descriptors';
+  const machine = backend.core!.coreId!;
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.open(target);
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.open).toBe(target), { timeout: 4000 });
+  const writeList = vi.spyOn(snapshots, 'writeList');
+  const thread = store.openThread!;
+  const key = `${thread.providerId}::${thread.accountId}`;
+  // About 2.1 MB of JSON: more than the whole copy may hold.
+  const catalog = Array.from({ length: 7200 }, (_, index) => ({ id: `test-model-${index}`, name: 'a'.repeat(280) }));
+  store.probedModels = { ...store.probedModels, [key]: catalog };
+  store.rememberStartupList();
+  await vi.waitFor(() => expect(writeList).toHaveBeenCalled(), { timeout: 4000 });
+  expect(await writeList.mock.results.at(-1)?.value).not.toBe(false);
+  const list = (await snapshots.readList(scope, machine))?.list;
+  expect(list?.open).toBe(target);
+  expect(list?.agents).toBeUndefined();
 });

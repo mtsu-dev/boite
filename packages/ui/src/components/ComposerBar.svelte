@@ -168,6 +168,8 @@
    * why on a click.
    */
   let botLocked = $derived(bot !== null && !botRoute);
+  /** Drawn from the saved copy before the machine answered: its chips show, a pick waits for the machine. */
+  const waking = $derived(store.startupListPainted && !store.booted && store.connection !== 'closed');
   let botHint = $derived(!bot ? '' : botLocked ? strings.agentSettingRequest.guestHint
     : fill(botGone ? strings.composer.botAccountGone : strings.composer.botSettings, { name: bot }));
   // The worktree switch exists where the core can honour it: a draft on a
@@ -321,7 +323,7 @@
     <ModelPicker bind:this={chip} {store} {choice} disabled={picking} readonly={botLocked} hint={botHint} onpick={pick} />
     {#if choice && (effortLevels.length > 0 || speeds.length > 0)}
       <!-- The effort is a slider of its own, read at rest: its level, the bolt while fast is on. -->
-      <EffortSlider bind:this={slider} levels={effortLevels} active={activeEffort} onpick={pickEffort} ondefault={agentDefault ? () => pickEffort(null) : undefined} {speeds} speed={speedOptions.speed} onspeed={(id) => void pick(speedOptions.pick(id))} readonly={botLocked} hint={botHint} />
+      <EffortSlider bind:this={slider} levels={effortLevels} active={activeEffort} onpick={pickEffort} ondefault={agentDefault ? () => pickEffort(null) : undefined} {speeds} speed={speedOptions.speed} onspeed={(id) => void pick(speedOptions.pick(id))} readonly={botLocked} disabled={waking} hint={botHint} />
     {/if}
     </div>
     <div class="line how">

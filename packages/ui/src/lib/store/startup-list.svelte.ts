@@ -1,13 +1,27 @@
-import { withoutTrailingSlashes, type ThreadSummary } from '@boite/contracts';
+import { withoutTrailingSlashes, type Thread, type ThreadSummary } from '@boite/contracts';
 import type { Client } from '../client';
 import { heldDeviceKey, loadSigner } from '../device-key';
 import type { Endpoint } from '../endpoint-storage';
 import { whenIdle } from '../idle';
 import { projectThreadView, type ProjectGroupLayout } from '../project-thread-view.svelte';
 import { projectKey } from '../project-view.svelte';
-import { deviceScope, SNAPSHOT_READ_WAIT_MS, STARTUP_LIST_BYTES, threadSnapshots, tokenScope, type StartupList } from '../thread-snapshots';
+import { deviceScope, SNAPSHOT_READ_WAIT_MS, STARTUP_LIST_BYTES, threadSnapshots, tokenScope, type KeptAgents, type StartupList } from '../thread-snapshots';
 import { summaryOf } from '../thread-rows';
+import { installStatesOf } from './accounts.svelte';
 import type { StoreContext } from './context';
+import { probeKey } from './models.svelte';
+
+/**
+ * The copy's agents as the Store holds them: a list the machine replaced is no longer the same object. The providers and
+ * accounts (null once both are live) and the open conversation's models (`Models.keeps`) are each the copy's until their
+ * own answer: a machine lists its agents at hello but probes an account's models only when asked.
+ */
+/**
+ * What the copy put in the Store of the agents. The providers as the list it set, which only a whole list of the
+ * machine's replaces; the accounts row by row, since the machine also sends one alone (`accounts.updated`) and the
+ * others stay the copy's until its account list; the probe key of the models it kept.
+ */
+interface ShownAgents { providers: unknown; accounts: Set<unknown> | null; models: string | null }
 
 const encoder = new TextEncoder();
 /** How long a copy shows with no hello before its notice says so: a machine that answers says hello well within it. */
@@ -124,6 +138,8 @@ export class StartupListState {
     history: Set<string>;
     /** The rows still the copy's: one the machine sent whole since (`heard`) is live, and a purge keeps it. */
     rows: { projects: Set<string>; threads: Set<string> };
+    /** The agents the copy put in the Store, as it holds them, until the machine lists its own (`agentsLoaded`). */
+    agents: ShownAgents | null;
   } | null = null;
   #projectsLoaded = false;
   #threadsLoaded = false;
@@ -289,7 +305,8 @@ export class StartupListState {
         this.#preview = {
           scope, machine, principal: list.principal, keys, folds: store.visible && list.layout?.folds !== undefined,
           projects: true, threads: true, history: new Set(this.history.map(row => row.id)),
-          rows: { projects: new Set(list.projects.map(project => project.id)), threads: new Set(list.threads.map(row => row.id)) }
+          rows: { projects: new Set(list.projects.map(project => project.id)), threads: new Set(list.threads.map(row => row.id)) },
+          agents: this.#showAgents(list.agents)
         };
         this.#hold({ machine, principal: list.principal });
         store.projects = list.projects;
@@ -402,7 +419,108 @@ export class StartupListState {
   /** Every part the copy showed was answered live: a purge has nothing of it left to take off. */
   #settlePreview(): void {
     const preview = this.#preview;
-    if (preview && this.#verified && !preview.projects && !preview.threads && !preview.history.size) this.#preview = null;
+    if (preview && this.#verified && !preview.projects && !preview.threads && !preview.history.size && !this.#showsAgents(preview.agents)) this.#preview = null;
+  }
+
+  #showsAgents(agents: ShownAgents | null): boolean {
+    return !!agents && (agents.providers !== null || this.#copyAccounts(agents) || (agents.models !== null && (this.ctx.models.keeps(agents.models) || this.ctx.models.lends(agents.models))));
+  }
+
+  /** Some account on screen is still a row the copy put there. */
+  #copyAccounts(agents: ShownAgents): boolean {
+    const rows = agents.accounts;
+    return !!rows && this.ctx.store.accounts.some(account => rows.has(account));
+  }
+
+  /** The Store's providers or some of its accounts are still the copy's: nothing drawn from them is written outside the copy. */
+  holdsCopyAgents(): boolean {
+    const agents = this.#preview?.agents;
+    return !!agents && (this.ctx.store.providers === agents.providers || this.#copyAccounts(agents));
+  }
+
+  /** The account on screen under `accountId` is still a row the copy put there. */
+  isCopyAccount(accountId: string): boolean {
+    const rows = this.#preview?.agents?.accounts, account = this.ctx.store.accountOf(accountId);
+    return !!rows && !!account && rows.has(account);
+  }
+
+  /** Some account on screen is still the copy's: its label is not yet the machine's to share (old favorites). */
+  holdsCopyAccounts(): boolean {
+    const agents = this.#preview?.agents;
+    return !!agents && this.#copyAccounts(agents);
+  }
+
+  /**
+   * The copy's agents, while the machine has listed none of its own: the composer's chips (the model, its effort,
+   * the permission) read them, so the row under the field is drawn whole before hello and stays as it is after.
+   */
+  #showAgents(agents: KeptAgents | undefined): ShownAgents | null {
+    const { store } = this.ctx;
+    if (!agents || store.providers.length > 0 || store.accounts.length > 0) return null;
+    store.providers = agents.providers;
+    store.installStates = installStatesOf(agents.providers);
+    store.accounts = agents.accounts;
+    const kept = agents.models && !store.probedModels[agents.models.key] ? agents.models : null;
+    if (kept) this.ctx.models.showKept(kept.key, kept.list);
+    // Read back through the Store: the rows as it holds them, which every partial update of the list keeps.
+    return { providers: store.providers, accounts: new Set(store.accounts), models: kept?.key ?? null };
+  }
+
+  /** What the copy showed of the agents and the machine did not replace goes with the rest of the copy. */
+  #dropAgents(agents: ShownAgents | null): void {
+    if (!agents) return;
+    const { store } = this.ctx;
+    if (store.providers === agents.providers) { store.providers = []; store.installStates = {}; }
+    const rows = agents.accounts;
+    if (rows && this.#copyAccounts(agents)) store.accounts = store.accounts.filter(account => !rows.has(account));
+    if (agents.models !== null) this.ctx.models.dropKept(agents.models);
+  }
+
+  /**
+   * The machine listed its providers or its accounts: each list that is its own, a purge leaves alone. The copy's model
+   * list stays the copy's until the machine answers that account's own (`Models.keeps`), and goes as soon as the
+   * machine's account list no longer names that account, which no answer of its own will replace. An account that only
+   * fails to list keeps it on screen as a failed probe keeps a cached list, until a purge or the next list.
+   * Its account list keeps the rows the copy put (`retainRows`), now the machine's own.
+   */
+  agentsLoaded(list: 'providers' | 'accounts'): void {
+    const agents = this.#preview?.agents, { store, models } = this.ctx;
+    if (agents) {
+      if (store.providers !== agents.providers) agents.providers = null;
+      if (list === 'accounts' || !this.#copyAccounts(agents)) agents.accounts = null;
+      const kept = agents.models;
+      if (agents.accounts === null && kept !== null && !store.accounts.some(account => probeKey(account.providerId, account.id) === kept)) models.dropKept(kept);
+    }
+    // Lists answered while the agents were the copy's go to the models cache with the machine's own, and old favorites
+    // take their labels from the machine's accounts.
+    if (!this.holdsCopyAgents()) models.releaseSave();
+    if (list === 'accounts') models.syncFavorites();
+    this.changed();
+  }
+
+  /**
+   * The agents a copy keeps: the composer of the conversation it opens on reads them before hello. A list still the
+   * shown copy's is written back only into that copy's own scope.
+   */
+  #keptAgents(open: Thread | null, scope: string): KeptAgents | undefined {
+    const { store, models } = this.ctx;
+    if (store.providers.length === 0) return undefined;
+    const key = open ? probeKey(open.providerId, open.accountId) : null;
+    const preview = this.#preview;
+    // Providers or accounts still the copy's are written back only into the copy's own scope.
+    if (preview?.agents && preview.scope !== scope && this.holdsCopyAgents()) return undefined;
+    // Lists neither the copy's nor sent by this client may be another machine's.
+    if (!this.holdsCopyAgents() && !this.ctx.connection.agents.listed()) return undefined;
+    const ours = key !== null && (!models.keeps(key) || (preview?.scope === scope && preview.agents?.models === key));
+    const answered = ours ? models.answeredOf(key) : undefined;
+    // A scale the machine or the plain cache named and the last answer did not stays with the list (`Models.answeredOf`);
+    // one the copy lent it (`Models.lends`) is written back only into the copy's own scope, so the next launch draws it
+    // again even when the model's own read never answers.
+    const list = answered && preview?.scope === scope && preview.agents?.models === key ? models.modelsOf(open!.providerId, open!.accountId) : answered;
+    return {
+      providers: $state.snapshot(store.providers), accounts: $state.snapshot(store.accounts),
+      models: key !== null && list ? { key, list: $state.snapshot(list) } : null
+    };
   }
 
   #projectKeys(endpoint: Endpoint, projects: StartupList['projects']): Map<string, string> {
@@ -455,6 +573,8 @@ export class StartupListState {
   }
 
   changed(): void {
+    // A model list the machine answered may have replaced the last of what the copy showed.
+    this.#settlePreview();
     const { store } = this.ctx;
     const machine = store.core?.coreId, principal = store.principal, scope = this.scope;
     const endpoint = this.#endpoint, snapshots = threadSnapshots();
@@ -483,6 +603,14 @@ export class StartupListState {
         if (!held.threads.some(row => row.id === id)) held.open = null;
         const threadBytes = encoder.encode(JSON.stringify(held.threads)).byteLength;
         let historyBudget = budget - threadBytes;
+        // The agents come after the rows, and only whole: a machine with a catalog too large for what is left keeps its
+        // list and its open conversation, and its composer draws its chips once the machine lists them.
+        const agents = this.#keptAgents(held.open ? shown : null, scope);
+        const agentBytes = agents ? encoder.encode(JSON.stringify(agents)).byteLength + ',"agents":'.length : 0;
+        if (agents && agentBytes <= historyBudget) {
+          held.agents = agents;
+          historyBudget -= agentBytes;
+        }
         const projectIds = new Set(projects.map(project => project.id));
         for (const saved of this.history) {
           if (this.#preview && this.#preview.scope !== scope && this.#preview.history.has(saved.id)) continue;
@@ -512,6 +640,7 @@ export class StartupListState {
     store.projects = [];
     store.collapsedProjects = [];
     store.threads = [];
+    this.#dropAgents(preview.agents);
     threads.clearStartup();
     this.projectIdentity = undefined;
     this.#hold(null);
@@ -545,6 +674,7 @@ export class StartupListState {
         store.projects = store.projects.filter(project => !preview.rows.projects.has(project.id));
       }
       if (preview.threads) store.threads = store.threads.filter(row => !preview.rows.threads.has(row.id));
+      this.#dropAgents(preview.agents);
       this.#preview = null;
       this.#shownOpen = null;
     }

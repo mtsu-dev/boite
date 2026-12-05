@@ -287,6 +287,26 @@ test('changing a Store endpoint drops the previous machine composer and element 
   }
 });
 
+test('changing a Store endpoint drops the previous machine agents: the next one\'s copy never carries them', async ({ ready }) => {
+  const { store, client } = await ready();
+  expect(store.providers.length).toBeGreaterThan(0);
+  expect(store.accounts.length).toBeGreaterThan(0);
+  const saved = Object.entries(localStorage);
+  // The next machine answers nothing yet: its agents' lists are still on their way.
+  const connect = vi.spyOn(store, 'connect').mockResolvedValue();
+  const open = vi.spyOn(store, 'openWhereLeft').mockResolvedValue();
+  try {
+    await store.connectTo('https://second.test', 'fixture-token');
+    expect(store.providers).toEqual([]);
+    expect(store.accounts).toEqual([]);
+  } finally {
+    connect.mockRestore(); open.mockRestore();
+    store.client?.close(); store.detach(); client.close();
+    localStorage.clear();
+    for (const [key, value] of saved) localStorage.setItem(key, value);
+  }
+});
+
 test('a machine whose first hello fails gets its folds back once its transport connects by itself', async ({ ready, createStore }) => {
   // An earlier visit folded a project on this machine.
   const before = await ready();

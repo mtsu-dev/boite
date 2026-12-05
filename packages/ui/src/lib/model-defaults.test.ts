@@ -50,7 +50,9 @@ test("an agent's new list that drops a model's effort scale asks for that scale 
     expect(asked).toHaveLength(1);
     // The agent was updated outside Boite: its new list names no scale for that model yet.
     await store.probeModels('opencode', 'a-opencode', true);
-    expect(scale()).toBeUndefined();
+    // The chip keeps the scale it showed until the model's own read answers; the machine's list holds none.
+    expect(scale()).toBe('high');
+    expect(store.probedModels['opencode::a-opencode']?.find(row => row.id === model.id)?.effort).toBeUndefined();
     await store.probeModelEffort('opencode', 'a-opencode', model.id);
     expect(asked).toHaveLength(2);
     expect(scale()).toBe('high');

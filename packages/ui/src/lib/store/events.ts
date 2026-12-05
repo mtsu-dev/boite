@@ -74,6 +74,7 @@ export function listen(ctx: StoreContext, client: Client): void {
           // reading it here is what keeps the owner-only calls out of the very
           // first load, and what refreshes it after a reconnect.
           s.principal = client.principal;
+          ctx.connection.agents.heard();
           ctx.connection.startup.verify(client);
           // A client that failed its first hello can reach ready without Store.connect.
           ctx.projects.restoreFolds();
@@ -412,14 +413,16 @@ export function listen(ctx: StoreContext, client: Client): void {
   });
   on('providers.updated', ({ loaded, rejected }) => {
     ctx.metadataRevision.providers++;
-    s.providers = loaded;
-    s.rejectedProviders = rejected;
     // A summary that just landed is newer than any progress this client kept.
     s.installStates = installStatesOf(loaded);
-    // A core that names no drop dropped every list on any change.
+    // As `providers.list` would have: its answer, outdated by this event, is then dropped (`Connection.#load`).
+    ctx.accounts.takeProviders(loaded, rejected);
+    // A core that names no drop dropped every list on any change: the cache read back below leaves them out.
     if (s.core?.features?.catalogDrops !== true) {
       models.dropProviderProbes([...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])]);
     }
+    // The machine's providers are in: with its accounts, the plain models cache is read back before a held write goes.
+    ctx.connection.agents.listIn('providers');
   });
   // The core dropped these agents' lists; holding them would offer a model it
   // now refuses. The other agents' lists stand, as they do in the core.

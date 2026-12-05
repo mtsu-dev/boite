@@ -50,6 +50,12 @@ export const MODEL_CACHE_WRITE_MS = 1_000;
  * builds no string, where comparing two `JSON.stringify` results serialized
  * every provider and account on each accounts list.
  */
+/** A list under `key` belongs to a dropped provider (`p:<id>`) or account (`a:<id>`) scope. */
+function droppedBy(scope: string, key: string): boolean {
+  const id = scope.slice(2);
+  return scope.startsWith('p:') ? key.startsWith(`${id}::`) : key.endsWith(`::${id}`);
+}
+
 export function sameJson(live: unknown, stored: unknown): boolean {
   if (live === stored) return true;
   if (live === undefined) return stored === null;
@@ -76,6 +82,8 @@ export function sameJson(live: unknown, stored: unknown): boolean {
  */
 
 /** A model read in flight, with the drops it was asked under (`epochOf`). */
+/** A scale drawn over a list that names none (`Models.#lent`), and whether the copy showed it. */
+interface LentScale { effort: NonNullable<ModelInfo['effort']>; kept: boolean }
 interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown }
 export class Models {
   prefs = $state<ComposerPrefs>(defaultPrefs());
@@ -92,7 +100,173 @@ export class Models {
    */
   #probed = $state<Record<string, ModelInfo[]>>({});
   get probedModels(): Record<string, ModelInfo[]> { return this.#probed; }
-  set probedModels(value: Record<string, ModelInfo[]>) { this.#probed = value; remember(value); }
+  set probedModels(value: Record<string, ModelInfo[]>) {
+    const kept = this.#kept;
+    if (kept && value[kept.key] !== kept.list) this.#kept = null;
+    this.#probed = value;
+    remember(this.#answered());
+  }
+  /**
+   * The open conversation's list as the startup copy kept it, offered before
+   * hello like a probe's answer (`showKept`) until the machine sends its own.
+   * It joins neither `seenModels` nor the models cache: a copy purged at hello
+   * leaves no name of it behind.
+   */
+  #kept: { key: string; list: ModelInfo[] } | null = null;
+  /** The lists the machine answered: `probedModels` without the copy's. */
+  #answered(): Record<string, ModelInfo[]> {
+    const kept = this.#kept;
+    return kept ? Object.fromEntries(Object.entries(this.#probed).filter(([key]) => key !== kept.key)) : this.#probed;
+  }
+
+  showKept(key: string, list: ModelInfo[]): void {
+    this.#kept = { key, list };
+    this.#probed = { ...this.#probed, [key]: list };
+    this.#kept.list = this.#probed[key]!;
+  }
+
+  /**
+   * Scales the list shown before (the copy's, the plain cache's or an earlier answer) named and the machine's general
+   * list did not, by probe key and model: an ACP agent (OpenCode) names a model's scale only once a session is on it,
+   * and a restarted core has forgotten every session but the current one. They are drawn over the machine's list
+   * (`modelsOf`), never put in it. One the copy showed (`kept`) is written back only into the copy's own scope; one an
+   * answer of the machine or the plain cache named goes into both caches with the list (`answeredOf`), so the next
+   * launch draws it again. A general list answered again (the core sends it as an event and as an answer) keeps them;
+   * the model's own read, an answer naming its scale or dropping it, a drop of the account's or agent's lists, or a
+   * purge of the copy (`dropKept`) ends them.
+   */
+  #lent = $state<Record<string, Record<string, LentScale>>>({});
+  /** The plain models cache's lists as `restoreModels` read them back on this connection. */
+  #restored: Record<string, ModelInfo[]> = {};
+  #lentViews = new Map<string, { list: ModelInfo[]; lent: Record<string, LentScale>; view: ModelInfo[] }>();
+
+  /**
+   * The list shown gives way to the machine's answer: what it showed a scale for and the answer did not is lent. A
+   * later answer keeps what was lent and still names no scale, except for `read`, the model that answer read on its own.
+   */
+  #lend(key: string, before: ModelInfo[], models: ModelInfo[], read?: string): void {
+    const providerId = key.slice(0, key.indexOf('::'));
+    const held = this.#lent[key];
+    // Keyed by model id, which the agent names: no prototype, so `constructor` reads as no scale.
+    const lent: Record<string, LentScale> = Object.create(null);
+    if (this.ctx.store.providers.find(provider => provider.id === providerId)?.protocol === 'acp') {
+      // The list shown is the copy's until the machine's first answer replaces it.
+      const kept = this.keeps(key);
+      for (const row of models) {
+        if (row.effort !== undefined || row.id === read) continue;
+        const effort = before.find(model => model.id === row.id)?.effort;
+        const shown = held?.[row.id] ?? (effort && { effort, kept: kept && !this.#cacheNames(key, row.id, effort) });
+        if (shown) lent[row.id] = shown;
+      }
+    }
+    const ids = Object.keys(lent);
+    if (ids.length === 0) { if (held) this.#unlend(key); return; }
+    // The same scales lent again draw the same view.
+    if (held && ids.length === Object.keys(held).length && ids.every(id => held[id] === lent[id])) return;
+    this.#lent = { ...this.#lent, [key]: lent };
+  }
+
+  /**
+   * The plain models cache, as it was read back at this connection (`restoreModels`), names this scale for this
+   * model: then a scale the copy showed is no longer its own.
+   */
+  #cacheNames(key: string, id: string, effort: NonNullable<ModelInfo['effort']>): boolean {
+    const named = this.#restored[key]?.find(row => row.id === id)?.effort;
+    return named !== undefined && sameJson(effort, named);
+  }
+
+  /** Scales lent under `key`, `keep` choosing which stay and how: none left ends the lend. */
+  #relend(key: string, keep: (scale: LentScale, id: string) => LentScale | null): void {
+    const held = this.#lent[key];
+    if (!held) return;
+    const lent: Record<string, LentScale> = Object.create(null);
+    let changed = false;
+    for (const [id, scale] of Object.entries(held)) {
+      const next = keep(scale, id);
+      if (next !== scale) changed = true;
+      if (next) lent[id] = next;
+    }
+    if (!changed) return;
+    if (Object.keys(lent).length === 0) this.#unlend(key);
+    else this.#lent = { ...this.#lent, [key]: lent };
+  }
+
+  #unlend(key: string): void {
+    const { [key]: _gone, ...rest } = this.#lent;
+    this.#lent = rest;
+    this.#lentViews.delete(key);
+  }
+
+  /** Some scale the copy showed is still drawn over the machine's list under `key`. */
+  lends(key: string): boolean {
+    return this.#lent[key] !== undefined;
+  }
+
+  /** The machine's list under `key` as drawn: with the scales it is lent (`#lent`). */
+  #drawn(key: string, list: ModelInfo[]): ModelInfo[] {
+    const lent = this.#lent[key];
+    if (!lent) return list;
+    const held = this.#lentViews.get(key);
+    if (held?.list === list && held.lent === lent) return held.view;
+    const view = list.map(row => {
+      const scale = row.effort === undefined ? lent[row.id] : undefined;
+      return scale ? { ...row, effort: scale.effort } : row;
+    });
+    this.#lentViews.set(key, { list, lent, view });
+    return view;
+  }
+
+  /** The machine's list under `key` as the caches keep it: with the scales lent by anything but the copy. */
+  #written(key: string, list: ModelInfo[]): ModelInfo[] {
+    const lent = this.#lent[key];
+    if (!lent) return list;
+    return list.map(row => {
+      const scale = row.effort === undefined ? lent[row.id] : undefined;
+      return scale && !scale.kept ? { ...row, effort: scale.effort } : row;
+    });
+  }
+
+  /** The list the machine answered under `key`, as the caches keep it (`#written`). */
+  answeredOf(key: string): ModelInfo[] | undefined {
+    const list = this.probedModels[key];
+    return list && this.#written(key, list);
+  }
+
+  /** Whether the list under `key` is still the copy's: no answer of the machine replaced it. */
+  keeps(key: string): boolean {
+    return this.#kept?.key === key;
+  }
+
+  /** A new client: the lists the last one answered go, the copy's stays while the copy does (`keepKept`). */
+  resetProbed(keepKept: boolean): void {
+    const kept = keepKept ? this.#kept : null;
+    this.#kept = null;
+    this.#lent = {};
+    this.#lentViews.clear();
+    this.#restored = {};
+    this.#droppedHere.clear();
+    this.#readBack = false;
+    // A write the last connection held for its read-back never goes out: it would land under that machine's key with
+    // this one's lists.
+    this.#stopTimer();
+    this.#saveLists = null;
+    this.#heldSave = false;
+    this.probedModels = {};
+    if (kept) this.showKept(kept.key, kept.list);
+  }
+
+  /** The copy's list goes with the copy, unless the machine already answered its own. */
+  dropKept(key: string): void {
+    // Scales the copy lent the machine's list go with it: the list stays as the machine named it, with the scales an
+    // answer of the machine or the plain cache lent it.
+    this.#relend(key, scale => scale.kept ? null : scale);
+    if (this.#kept?.key !== key) return;
+    this.#kept = null;
+    // The plain cache's list for that account, read back under the machine's agents, stands until the machine answers.
+    const cached = this.#restored[key];
+    if (cached) this.probedModels = { ...this.#probed, [key]: cached };
+    else this.#probed = Object.fromEntries(Object.entries(this.#probed).filter(([other]) => other !== key));
+  }
 
   /**
    * A list the core answered for a provider and account. When it no longer
@@ -100,8 +274,9 @@ export class Models {
    * names scales per session, as OpenCode does), the efforts already asked for
    * on that account may be asked again.
    */
-  takeProbed(key: string, models: ModelInfo[]): void {
+  takeProbed(key: string, models: ModelInfo[], read?: string): void {
     const before = this.probedModels[key] ?? [];
+    this.#lend(key, before, models, read);
     // A model the list no longer has is no lost scale: only one still listed without its scale counts.
     if (before.some(model => model.effort !== undefined && models.some(row => row.id === model.id && row.effort === undefined))) {
       for (const attempt of [...this.effortAttempts]) if (attempt.startsWith(`${key}::`)) this.effortAttempts.delete(attempt);
@@ -131,7 +306,14 @@ export class Models {
 
   #drop(scope: string): void {
     this.#dropped.set(scope, (this.#dropped.get(scope) ?? 0) + 1);
+    this.#droppedHere.add(scope);
+    this.#restored = Object.fromEntries(Object.entries(this.#restored).filter(([key]) => !droppedBy(scope, key)));
   }
+  /**
+   * The provider (`p:<id>`) and account (`a:<id>`) scopes whose lists this connection dropped: the cache's stay out.
+   * It covers a drop before the restore; `#drop` filtering `#restored` covers one after it. Both orders happen.
+   */
+  #droppedHere = new Set<string>();
   /** The keys a probe is running for, so the picker can say it is reading. */
   probingModels = $state<string[]>([]);
 
@@ -146,7 +328,8 @@ export class Models {
     if (!this.ctx.store.owner) return;
     const shown = this.favorites.find(f => f.providerId === providerId && f.accountId === accountId && f.model.id === model.id && (f.effort ?? model.effort?.default) === model.effort?.default);
     if (shown) { modelFavorites.toggle(null, shown.items); return; }
-    const label = this.ctx.store.accountOf(accountId)?.label;
+    // A label is shared with every machine: only the machine's own account gives one, not a row still the copy's.
+    const label = this.ctx.connection.startup.isCopyAccount(accountId) ? undefined : this.ctx.store.accountOf(accountId)?.label;
     modelFavorites.toggle({ providerId, model: { id: model.id, name: model.name }, ...(label ? { account: label } : {}) });
   }
 
@@ -164,7 +347,8 @@ export class Models {
       const settings = await client.call('settings.set', { modelFavorites: favorites });
       if (client === this.ctx.client) this.ctx.store.settings = settings;
     },
-    accountsReady: () => this.ctx.store.accounts.length > 0,
+    // The copy's accounts are not the machine's yet: an old favorite waits for the labels its account list gives.
+    accountsReady: () => this.ctx.store.accounts.length > 0 && !this.ctx.connection.startup.holdsCopyAccounts(),
     accountLabel: (accountId, providerId) => {
       const account = this.ctx.store.accountOf(accountId);
       return account?.providerId === providerId ? account.label : null;
@@ -179,31 +363,41 @@ export class Models {
   #modelCacheKey(): string { return 'boite.models.v1:' + JSON.stringify([this.ctx.store.endpointUrl, this.ctx.store.core?.dataDir]); }
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
   #saveKey = '';
-  /**
-   * The lists the held write's models were probed under, and their JSON: read
-   * at the flush, they could already say what a later `accounts.list` wrote
-   * into the same rows (`retainRows`).
-   */
+  /** The lists the held write's models were probed under, and their JSON: read at the flush, they could already say
+   * what a later `accounts.list` wrote into the same rows (`retainRows`). */
   #saveLists: { providers: unknown; accounts: unknown; json: string } | null = null;
+  /** A save asked while the agents were the copy's (`saveModels`). A machine whose providers never list keeps it held
+   * for the session: the next launch reads the copy, which `changed` keeps writing, and only this cache misses it. */
+  #heldSave = false;
+
+  /** The machine's own providers and accounts are in: a save held under the copy's goes out now. */
+  releaseSave(): void {
+    if (!this.#heldSave) return;
+    this.#heldSave = false;
+    this.saveModels();
+  }
   #onPageHide: (() => void) | null = null;
 
   /**
-   * Writes the probed models to `localStorage` at most once a
-   * `MODEL_CACHE_WRITE_MS`, the state at the end of the burst; leaving the
-   * page or detaching the store writes what waits at once. Every probe used to serialize providers,
-   * accounts and all the lists on the main thread. The write carries the
-   * providers and accounts of the moment it was asked for, not of the flush.
+   * Writes the probed models to `localStorage` at most once a `MODEL_CACHE_WRITE_MS`, the state at the end of the
+   * burst; leaving the page or detaching the store writes what waits at once. Every probe used to serialize providers,
+   * accounts and all the lists on the main thread. The write carries the lists of the moment it was asked for.
    */
   saveModels(): void {
+    // The startup copy keeps the open conversation's list too: a list that came after its last write is written again.
+    this.ctx.connection.startup.changed();
+    // Providers and accounts drawn from the saved copy are its own, encrypted and scoped: the plain cache waits for the
+    // machine's (`releaseSave`).
+    if (this.ctx.connection.startup.holdsCopyAgents()) { this.#heldSave = true; return; }
     const key = this.#modelCacheKey();
     const { providers, accounts } = this.ctx.store;
     const changed = key !== this.#saveKey || providers !== this.#saveLists?.providers || accounts !== this.#saveLists?.accounts;
     // Another machine's cache, or models probed under other lists, is written before this one waits.
     if (this.#saveTimer !== null && changed) this.flushModels();
     this.#saveKey = key;
-    if (this.#saveLists === null || changed) {
-      this.#saveLists = { providers, accounts, json: `"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)}` };
-    }
+    // Lists this client has not sent (empty, partial or the last connection's): the read-back with its own captures those.
+    if (!this.ctx.connection.agents.listed()) this.#saveLists = null;
+    else if (this.#saveLists === null || changed) this.#saveUnder(providers, accounts);
     if (this.#saveTimer !== null) return;
     this.#saveTimer = setTimeout(() => this.flushModels(), MODEL_CACHE_WRITE_MS);
     if (this.#onPageHide === null && typeof window !== 'undefined') {
@@ -214,33 +408,61 @@ export class Models {
 
   #flush = () => this.flushModels();
 
-  /** The write `saveModels` holds, now. */
-  flushModels(): void {
-    if (this.#saveTimer === null) return;
-    clearTimeout(this.#saveTimer);
+  #saveUnder(providers: unknown, accounts: unknown): void {
+    this.#saveLists = { providers, accounts, json: `"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)}` };
+  }
+
+  #stopTimer(): void {
+    if (this.#saveTimer !== null) clearTimeout(this.#saveTimer);
     this.#saveTimer = null;
-    if (this.#onPageHide !== null) {
-      window.removeEventListener('pagehide', this.#onPageHide);
-      this.#onPageHide = null;
-    }
+    if (this.#onPageHide === null) return;
+    window.removeEventListener('pagehide', this.#onPageHide);
+    this.#onPageHide = null;
+  }
+
+  /** The write `saveModels` holds, now; before this connection read the cache back, it waits for that read. */
+  flushModels(): void {
+    // Written before, it would hold this session's lists alone and lose the other accounts' the disk keeps.
+    if (this.#saveTimer === null || !this.#readBack) return;
+    this.#stopTimer();
     const lists = this.#saveLists;
     this.#saveLists = null;
     if (lists === null) return;
-    try { localStorage.setItem(this.#saveKey, `{${lists.json},"models":${JSON.stringify(this.probedModels)}}`); }
+    // A list read back from the cache that the machine has not answered yet (the one the copy still shows) stays.
+    const models = { ...this.#restored, ...Object.fromEntries(Object.entries(this.#answered()).map(([key, list]) => [key, this.#written(key, list)])) };
+    try { localStorage.setItem(this.#saveKey, `{${lists.json},"models":${JSON.stringify(models)}}`); }
     catch { /* Storage unavailable: keep the in-memory cache. */ }
   }
 
+  /** Whether this connection read the plain models cache back (`restoreModels`): no write goes out before. */
+  #readBack = false;
+
   restoreModels(): void {
+    this.#readBack = true;
     const s = this.ctx.store;
     const key = this.#modelCacheKey();
-    // A write still held is what the cache holds now.
+    let cached: { providers?: unknown; accounts?: unknown; models?: Record<string, unknown> } | null = null;
+    try { cached = JSON.parse(localStorage.getItem(key) ?? 'null'); }
+    catch { /* A malformed cache is read again from the agent. */ }
+    if (cached && typeof cached === 'object' && sameJson(s.providers, cached.providers ?? null) && sameJson(s.accounts, cached.accounts ?? null)) {
+      // A catalog the machine dropped on this connection stays out: the cache still holds the old one.
+      const dropped = [...this.#droppedHere];
+      const valid = Object.entries(cached.models ?? {}).filter((entry): entry is [string, ModelInfo[]] =>
+        Array.isArray(entry[1]) && entry[1].every(m => typeof m?.id === 'string' && typeof m?.name === 'string'));
+      const entries = valid.filter(([listKey]) => !dropped.some(scope => droppedBy(scope, listKey)));
+      this.#restored = Object.fromEntries(entries);
+      // The disk loses it too, or the next launch would read it back: the drop found nothing of this session to write.
+      if (entries.length !== valid.length) this.saveModels();
+      // A scale the copy lent that the cache names too is the machine's, as the cache's own would be.
+      for (const lentKey of Object.keys(this.#lent)) {
+        this.#relend(lentKey, (scale, id) => scale.kept && this.#cacheNames(lentKey, id, scale.effort) ? { ...scale, kept: false } : scale);
+      }
+      this.probedModels = { ...this.#restored, ...this.probedModels };
+    }
+    if (this.#saveTimer !== null && this.#saveLists === null) { this.#saveKey = key; this.#saveUnder(s.providers, s.accounts); }
+    // A write held for this session goes out now, over the lists just read back: the disk never holds this session's
+    // lists alone. A write held back until this read goes out here too, under these lists if it was asked before them.
     this.flushModels();
-    try {
-      const cached = JSON.parse(localStorage.getItem(key) ?? 'null');
-      if (!cached || !sameJson(s.providers, cached.providers ?? null) || !sameJson(s.accounts, cached.accounts ?? null)) return;
-      const entries = Object.entries(cached.models ?? {}).filter(([, models]) => Array.isArray(models) && models.every(m => typeof m?.id === 'string' && typeof m?.name === 'string'));
-      this.probedModels = { ...Object.fromEntries(entries) as Record<string, ModelInfo[]>, ...this.probedModels };
-    } catch { /* A missing or malformed cache is read again from the agent. */ }
   }
 
   /**
@@ -249,7 +471,7 @@ export class Models {
    */
   modelsOf(providerId: ProviderId, accountId: string | null): ModelInfo[] {
     const probed = accountId ? this.probedModels[probeKey(providerId, accountId)] : undefined;
-    if (probed) return probed;
+    if (probed) return this.#drawn(probeKey(providerId, accountId!), probed);
     const provider = this.ctx.store.providerOf(providerId);
     return provider?.protocol === 'claude-sdk' ? [] : provider?.models ?? [];
   }
@@ -307,7 +529,7 @@ export class Models {
   async probeModelEffort(providerId: ProviderId, accountId: string, model: string): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;
-    if (!client) return;
+    if (!client || client.state !== 'ready') return;
     const key = `${probeKey(providerId, accountId)}::${model}`;
     const epoch = this.epochOf(providerId, accountId);
     const held = this.probeRequests.get(key);
@@ -318,12 +540,13 @@ export class Models {
       await s.probeModels(providerId, accountId);
       if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
       const listed = resolveModelSelection(s.modelsOf(providerId, accountId), model)?.model;
-      if (!listed || listed.effort !== undefined || this.effortAttempts.has(key)) return;
+      const lent = listed && this.#lent[probeKey(providerId, accountId)]?.[listed.id] !== undefined;
+      if (!listed || (listed.effort !== undefined && !lent) || this.effortAttempts.has(key)) return;
       this.effortAttempts.add(key);
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, model: listed.id });
         if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
-        this.takeProbed(probeKey(providerId, accountId), models);
+        this.takeProbed(probeKey(providerId, accountId), models, listed.id);
         this.confirmed.add(probeKey(providerId, accountId));
         this.saveModels();
       } catch (error) {
@@ -383,6 +606,9 @@ export class Models {
     const attempted = this.probeAttempts.has(key);
     const stale = attempted && Date.now() - (this.probeTimes.get(key) ?? 0) >= MODEL_CATALOG_MAX_AGE_MS;
     if (!client) return Promise.resolve();
+    // Discovery from a composer drawn before hello (the saved copy's agents) would only fail: the connection asks
+    // nothing until it is ready, and the composer asks again when hello brings the machine's own providers.
+    if (!refresh && !options.validate && !options.look && client.state !== 'ready') return Promise.resolve();
     if (!refresh && attempted && !stale && !(options.validate && !this.confirmed.has(key))) {
       if (options.look) this.lookModels(providerId, accountId);
       return Promise.resolve();
@@ -391,7 +617,9 @@ export class Models {
     if (!refresh && (account?.status === 'unauthenticated' || account?.status === 'error')) return Promise.resolve();
     this.probeAttempts.add(key);
     this.probeTimes.set(key, Date.now());
-    const force = refresh || (!options.validate && (stale || (!attempted && this.probedModels[key] !== undefined)));
+    // A list cached on this device is refreshed on its first look; the saved copy's is not: the machine answers with
+    // its own catalog, and a forced read would drop the one the agent holds (ACP) for a general list without its scales.
+    const force = refresh || (!options.validate && (stale || (!attempted && this.probedModels[key] !== undefined && !this.keeps(key))));
     const epoch = this.epochOf(providerId, accountId);
     if (!this.probingModels.includes(key)) this.probingModels = [...this.probingModels, key];
     const pending: ProbeRequest = { request: Promise.resolve(), reportFailure: refresh, epoch };
@@ -399,7 +627,7 @@ export class Models {
       try {
         const { models } = await client.call('providers.probe', { providerId, accountId, ...(force ? { refresh: true } : {}), ...(options.model ? { model: options.model } : {}) });
         if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
-        this.takeProbed(key, models);
+        this.takeProbed(key, models, options.model);
         this.confirmed.add(key);
         this.saveModels();
       } catch (error) {
@@ -595,7 +823,9 @@ export class Models {
     // The core listed this model on this connection: it accepts it without a
     // second read, which would wait behind a refresh still running.
     const known = this.catalogHas(choice.providerId, choice.accountId, choice.model) &&
-      (provider.protocol !== 'acp' || choice.effort === null || this.#resolve(provider.id, s.modelsOf(provider.id, choice.accountId), choice.model)?.model.effort !== undefined);
+      // The machine's own list, not a scale the copy lent it: a lent level is checked by the model's own read.
+      (provider.protocol !== 'acp' || choice.effort === null ||
+        this.#resolve(provider.id, this.probedModels[probeKey(provider.id, choice.accountId)] ?? s.modelsOf(provider.id, choice.accountId), choice.model)?.model.effort !== undefined);
     if (!known && ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi'].includes(provider.protocol)) {
       const client = this.ctx.client;
       if (!client) return null;
@@ -643,6 +873,8 @@ export class Models {
     for (const key of this.confirmed) if (dropped(key)) this.confirmed.delete(key);
     for (const key of this.probeTimes.keys()) if (dropped(key)) this.probeTimes.delete(key);
     for (const key of this.effortAttempts) if (dropped(key)) this.effortAttempts.delete(key);
+    // A scale the copy lent was the old catalog's: the next list must not take it back.
+    for (const key of Object.keys(this.#lent)) if (dropped(key)) this.#unlend(key);
     const kept = Object.entries(this.probedModels).filter(([key]) => !dropped(key));
     if (kept.length !== Object.keys(this.probedModels).length) {
       this.probedModels = Object.fromEntries(kept);
@@ -657,6 +889,7 @@ export class Models {
     for (const key of this.confirmed) if (key.endsWith(`::${accountId}`)) this.confirmed.delete(key);
     for (const key of this.probeTimes.keys()) if (key.endsWith(`::${accountId}`)) this.probeTimes.delete(key);
     const suffix = `::${accountId}`;
+    for (const key of Object.keys(this.#lent)) if (key.endsWith(suffix)) this.#unlend(key);
     const kept = Object.entries(this.probedModels).filter(([key]) => !key.endsWith(suffix));
     if (kept.length !== Object.keys(this.probedModels).length) {
       this.probedModels = Object.fromEntries(kept);

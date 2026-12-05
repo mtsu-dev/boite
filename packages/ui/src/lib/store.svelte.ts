@@ -172,7 +172,7 @@ export class Store {
     this.terminalThreads = [];
     this.loginTerminals = [];
     ctx.client = client;
-    this.probedModels = {};
+    ctx.models.resetProbed(keepStartup);
     ctx.models.probeEpoch++;
     ctx.models.probeAttempts.clear();
     ctx.models.forgetConfirmed();
