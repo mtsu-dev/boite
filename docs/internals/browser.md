@@ -525,9 +525,8 @@ overflow or `clip-path` cuts it away at that point.
 a page builds itself, `K.customList` reads a combobox (`role=combobox`, or
 `aria-haspopup=listbox`) or a listbox: the options of the listboxes it names
 with `aria-controls` or `aria-owns`, on it or on a combobox or input inside it,
-else of a listbox inside it. A combobox whose page names no list takes the one
-listbox its click drew, and is refused when it drew several; one found open
-is clicked closed first. The core clicks
+else of a listbox inside it. A combobox tied to its list in none of these ways
+is refused once opened: a list on screen may be another control's. The core clicks
 a closed combobox open with native input, as a person would, waits up to 2 s
 for it to say `aria-expanded="true"` and list options, then the kit matches
 each value against every option: its `data-value` or `value`, its name, then
@@ -1104,7 +1103,8 @@ name no longer shared drops its hint. It counts a name in a frame of the same
 origin apart from its page's, and lists all ten buttons of a frame of another
 site below 550 hinted icon buttons, within the size and with a quiet repeat.
 On a page of lists it selects in a combobox drawn as a portal after a delay,
-refuses its disabled option, an unknown value and two values, selects two
+refuses its disabled option, an unknown value, two values and a combobox tied
+to no list, selects two
 options of a multiple listbox, refuses a click on a target hidden each way,
 disabled by a fieldset or `aria-disabled` (then clicks the latter forced), off
 screen or clipped, follows a ref to a button drawn again, refuses one with two

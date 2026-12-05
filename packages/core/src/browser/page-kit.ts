@@ -641,13 +641,10 @@ function agentKit() {
    * a listbox (Radix, Headless UI, MUI), or a listbox already on the page. Its
    * options are those of the listboxes it names with aria-controls or
    * aria-owns, on it or on a combobox inside it, else of a listbox inside it.
-   * For a combobox whose page names none, `opened` (the core clicked it) takes
-   * the one listbox that appeared since the read before that click; with
-   * several the list is a guess, so it is refused. Such a combobox found open
-   * is `loose`: the core closes it, then opens it. Each value is matched here
+   * A list tied to it in no such way is never guessed from the lists on screen. Each value is matched here
    * against every option, and a match gets a ref for the core's native click.
    */
-  K.customList = (target, values = [], opened = false) => {
+  K.customList = (target, values = []) => {
     const el = K.find(target), r = role(el);
     if (el.tagName === 'SELECT') return { kind: 'native' };
     const box = r === 'listbox' ? 'listbox' : r === 'combobox' || el.getAttribute('aria-haspopup') === 'listbox' ? 'combobox' : null;
@@ -655,17 +652,7 @@ function agentKit() {
     const doc = el.ownerDocument, expanded = el.getAttribute('aria-expanded') === 'true';
     const ids = [el, ...el.querySelectorAll('[role=combobox],input')].flatMap(at => (at.getAttribute('aria-controls') || '').split(/\s+/).concat((at.getAttribute('aria-owns') || '').split(/\s+/))).filter(Boolean);
     let lists = box === 'listbox' ? [el] : ids.map(id => doc.getElementById(id)).filter(Boolean);
-    if (box === 'combobox' && !ids.length) {
-      lists = Array.from(el.querySelectorAll('[role=listbox]')).filter(visible);
-      if (!lists.length) {
-        const shown = Array.from(doc.querySelectorAll('[role=listbox]')).filter(visible);
-        // Open already, it tells nothing of which list is its own: `loose` asks the core to close it first.
-        const fresh = opened ? shown.filter(list => !K.listsBefore?.has(list)) : [];
-        if (!opened) K.listsBefore = new WeakSet(shown);
-        if (fresh.length > 1) throw new Error('the page does not say which list this combobox opens (no aria-controls), and ' + fresh.length + ' lists are on screen; click it, then click the option');
-        lists = fresh;
-      }
-    }
+    if (box === 'combobox' && !ids.length) lists = Array.from(el.querySelectorAll('[role=listbox]'));
     const plain = text => String(text).replace(/\s+/g, ' ').trim();
     const options = Array.from(new Set(lists.flatMap(list => Array.from(list.querySelectorAll('[role=option]'))))).filter(o => visible(o) && boxed(o))
       .map(o => ({ o, name: plain(name(o, 'option')), value: o.getAttribute('data-value') ?? o.getAttribute('value') }));
@@ -676,7 +663,7 @@ function agentKit() {
     };
     return {
       kind: box, multiple: lists.some(list => list.getAttribute('aria-multiselectable') === 'true'),
-      loose: box === 'combobox' && !opened && expanded && !ids.length && !el.querySelector('[role=listbox]'),
+      linked: lists.length > 0,
       open: box === 'listbox' || expanded || options.length > 0, count: options.length, names: options.slice(0, 25).map(at => at.name),
       picks: values.map(wanted => {
         const at = match(wanted);

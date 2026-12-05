@@ -534,7 +534,7 @@ async function check(page: AgentPage, scope: Scope, selector: string, wanted: bo
 }
 
 interface ListPick { ref: string | null; name: string; disabled: boolean; selected: boolean }
-interface CustomList { kind: 'native' | 'combobox' | 'listbox'; multiple?: boolean; loose?: boolean; open?: boolean; count?: number; names?: string[]; picks?: (ListPick | null)[] }
+interface CustomList { kind: 'native' | 'combobox' | 'listbox'; multiple?: boolean; linked?: boolean; open?: boolean; count?: number; names?: string[]; picks?: (ListPick | null)[] }
 /** How long a combobox has to draw its options once clicked open. */
 const LIST_OPEN_MS = 2000;
 
@@ -547,33 +547,23 @@ const LIST_OPEN_MS = 2000;
  * lists nothing once opened may want text first.
  */
 async function select(page: AgentPage, scope: Scope, selector: string, values: string[]): Promise<{ value: unknown; note?: string }> {
-  let opened = false, note: string | undefined;
-  const read = () => run<CustomList>(scope.channel, `return K.customList(${js(selector)}, ${js(values)}, ${opened})`);
+  let note: string | undefined;
+  const read = () => run<CustomList>(scope.channel, `return K.customList(${js(selector)}, ${js(values)})`);
   let list = await read();
   if (list.kind === 'native') return { value: await run(scope.channel, `return K.select(${js(selector)}, ${js(values)})`) };
-  if (list.loose) {
-    // Open already and tied to no list: closed, then opened, the list its click draws is surely its own.
-    const closed = await click(page, scope, selector, { count: 1 });
-    if (closed.closed) throw closed.closed;
-    note = closed.note;
-    for (const end = Date.now() + LIST_OPEN_MS; ; await sleep(50)) {
-      list = await read();
-      if (!list.loose || Date.now() >= end) break;
-    }
-    if (list.loose) throw new Error(`${selector} is open, names no list (no aria-controls) and does not close when clicked; click the option`);
-  }
   const open = async () => {
     if (list.open && list.count) return;
     if (list.kind === 'listbox') throw new Error(`${selector} lists no option to select; take a snapshot`);
     const clicked = await click(page, scope, selector, { count: 1 });
     if (clicked.closed) throw clicked.closed;
     note ??= clicked.note;
-    opened = true;
     // Open once the page says so; a page that never does is read as it stands when the wait ends.
     for (const end = Date.now() + LIST_OPEN_MS; ; await sleep(50)) {
       list = await read();
       if ((list.open && list.count) || Date.now() >= end) break;
     }
+    // A list on screen the page does not tie to it may belong to any other control.
+    if (!list.linked) throw new Error(`${selector} ties no list to itself (no aria-controls or aria-owns), so its options cannot be told from another list's; click it, then click the option`);
     if (!list.count) throw new Error(`${selector} showed no options once clicked; a combobox that searches may need text first: fill it, then select`);
   };
   await open();
