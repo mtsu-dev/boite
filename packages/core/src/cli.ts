@@ -689,7 +689,8 @@ export function processIo(): CliIo {
     err: (text) => process.stderr.write(text),
     env: process.env,
     cwd: process.cwd(),
-    stdin: () => Bun.stdin.text(),
+    // A terminal is no pipe: reading it would wait for an end of input nobody types.
+    ...(process.stdin.isTTY ? {} : { stdin: () => Bun.stdin.text() }),
   };
 }
 

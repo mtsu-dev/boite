@@ -52,8 +52,10 @@ boite desktop stop
   `boite desktop <command>`, the form that reaches this desktop; an app's own
   text in a snapshot stays as the app wrote it. `--stdin` (`type`,
   `set-value`) passes the text piped to `boite desktop` on to agent-desktop,
-  which keeps it off the command line and out of its output. `mcp`, a stdio
-  server, and `sandbox`, a machine of its own, are refused everywhere.
+  which keeps it off the command line and out of its output, up to its own
+  bound of 128 KiB; a terminal is no pipe and is refused. `mcp`, a stdio
+  server, and `sandbox`, a machine of its own, are refused everywhere, and the
+  guide keeps naming them `agent-desktop`.
 
 On Linux, agent-desktop's `--headed` sends real keys and clicks through the X
 server instead of accessibility actions. It is safe there, since nobody else
@@ -236,8 +238,8 @@ running apps and the processes under them:
   `--window-id`.
 - A ref from a snapshot is accepted right after the command, as
   `snapshot --root` and as `wait --element`: snapshots only reach those apps.
-- `wait --surface`, `--menu` and `--menu-closed` need `--app`: agent-desktop
-  ignores `--window-id` there and watches the front app.
+- `wait --window`, `--text`, `--surface`, `--menu` and `--menu-closed` need
+  `--app`: agent-desktop ignores `--window-id` there and watches the front app.
 - A command with no target, which would read the user's front app, is
   refused.
 - `list-apps` and `list-windows` show only those apps.

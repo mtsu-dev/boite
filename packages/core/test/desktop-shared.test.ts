@@ -87,13 +87,15 @@ test('on macOS a command reaches only the apps the conversation started', () => 
   expect(macosTargetProblem(['click', '--timeout-ms', '1', '@s8f3k2p9:e1'], windows, owned)).toContain('takes its ref right after it');
   expect(macosTargetProblem(['wait', '--element', '@s8f3k2p9:e1'], windows, owned)).toBeNull();
   expect(macosTargetProblem(['wait', '--element', '@s8f3k2p9:e1', '--predicate', 'actionable', '--wait-timeout', '5000'], windows, owned)).toBeNull();
-  expect(macosTargetProblem(['wait', '--element', '@s8f3k2p9:e1', '--text', 'Saved'], windows, owned)).toContain('needs --app or --window-id');
+  expect(macosTargetProblem(['wait', '--element', '@s8f3k2p9:e1', '--text', 'Saved'], windows, owned)).toContain('wait --text needs --app');
   expect(macosTargetProblem(['snapshot', '--root', '@s8f3k2p9:e1', '-i', '--compact'], windows, owned)).toBeNull();
   expect(macosTargetProblem(['snapshot', '--root', 'e1', '-i'], windows, owned)).toContain('needs --app or --window-id');
   expect(macosTargetProblem(['wait', '--element', '@s8f3k2p9:e1', '--app', 'Safari'], windows, owned)).toContain('start it with boite desktop run');
   // wait --surface and --menu watch the front app whatever --window-id says: only --app aims them.
   expect(macosTargetProblem(['wait', '--surface', 'menu', '--window-id', 'w-1'], windows, owned)).toContain('wait --surface needs --app');
   expect(macosTargetProblem(['wait', '--menu', '--window-id', 'w-1'], windows, owned)).toContain('wait --menu needs --app');
+  expect(macosTargetProblem(['wait', '--text', 'Saved', '--window-id', 'w-1'], windows, owned)).toContain('wait --text needs --app');
+  expect(macosTargetProblem(['wait', '--window', 'Notes', '--window-id', 'w-1'], windows, owned)).toContain('wait --window needs --app');
   expect(macosTargetProblem(['wait', '--element', '@s8f3k2p9:e1', '--surface=sheet'], windows, owned)).toContain('wait --surface needs --app');
   expect(macosTargetProblem(['wait', '--surface', 'sheet', '--app', 'Preview'], windows, owned)).toBeNull();
   // close-app names its app as its first word.

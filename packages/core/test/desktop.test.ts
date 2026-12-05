@@ -120,6 +120,7 @@ test.skipIf(!posix)('--stdin hands agent-desktop the caller\'s piped text, kept 
     const text = await desktopCommand(['set-value', '@s1:e1', '--', '--stdin'], { ...io, stdin: async () => { throw new Error('read'); } }, client, 'thr');
     expect(text.output?.stdout).toBe('set-value|@s1:e1|--|--stdin|');
     expect(await thrown(desktopCommand(['type', '@s1:e1', '--stdin'], io, client, 'thr'))).toThrow('type --stdin reads piped text, which this caller does not provide');
+    expect(await thrown(desktopCommand(['type', '@s1:e1', '--stdin'], { ...io, stdin: async () => 'x'.repeat(128 * 1024 + 1) }, client, 'thr'))).toThrow('takes at most 131072 bytes');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -249,6 +250,8 @@ test('agent-desktop\'s guide and help speak boite desktop, and its prose and app
   expect(inBoiteWords('```bash\\nsession_id=$(agent-desktop session start --name doc)\\n  agent-desktop session end "$session_id"\\n```'))
     .toBe('```bash\\nsession_id=$(boite desktop session start --name doc)\\n  boite desktop session end "$session_id"\\n```');
   expect(inBoiteWords('`AGENT_DESKTOP_HOME` or `~/.agent-desktop` stays')).toBe('`AGENT_DESKTOP_HOME` or `~/.agent-desktop` stays');
+  // boite desktop refuses these two, so the guide keeps agent-desktop's own name for them.
+  expect(inBoiteWords('```bash\\nagent-desktop sandbox start demo\\nagent-desktop mcp\\nagent-desktop snapshot\\n```')).toBe('```bash\\nagent-desktop sandbox start demo\\nagent-desktop mcp\\nboite desktop snapshot\\n```');
 });
 
 describe.skipIf(!posix)('the agent-desktop Boite installs', () => {
