@@ -121,7 +121,17 @@ adds headings, text and the containers around them; `-c` drops the containers,
 `-d 3` stops at a depth, `-s "#main"` keeps one part and `-u` adds link urls.
 `click @e5`, `fill @e3 ada@example.com`, `type`, `select`, `check`, `press Enter`,
 `hover` and `scrollintoview` act on a ref, a CSS selector matching one element or
-`text=Continue`. An element keeps its ref for as long as it stays in its
+`text=Continue`. `click` and `dblclick` take agent-browser's
+`--button left|right|middle|back|forward` and `--modifiers <list>` (`alt`,
+`control`, `meta`, `shift`, joined by a comma or a plus): `click @e4 --button right`
+opens the page's context menu, `click @e4 --modifiers control,shift` holds
+both keys, and `dblclick` sends two whole clicks, then `dblclick`. A click
+through the DOM (`--force` past a cover) refuses `back` and `forward`, which
+only the browser acts on ([actions and input](browser.md#actions-and-input)).
+A control whose name is empty, or the same as another's in its document, carries a hint after its ref,
+`- button [ref=e2] hint="icon:icon-trash; in:Blue mug"`, read from its icon, its
+image's file name, its `data-testid`, `name` or `id` and the text of its row;
+the hint is not part of the name a target matches. An element keeps its ref for as long as it stays in its
 document, a new element takes the next unused number, and a navigation starts
 over at `e1`: an old ref works without a new snapshot, a removed element's is
 refused as stale and a ref from an earlier page is refused by name. A

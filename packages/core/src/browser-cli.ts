@@ -1,6 +1,6 @@
 import { writeFileSync, openSync, writeSync, closeSync, renameSync, unlinkSync, linkSync, copyFileSync, constants, lstatSync, realpathSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
-import { browserActionError, browserDownloadName, type BrowserNetworkCall, type BrowserNetworkDetail, type BrowserRecipe, BROWSER_DOWNLOAD_CHUNK_BYTES, type BrowserDownload, BROWSER_PRESETS, type BrowserReply, BROWSER_RECORDING_CHUNK_BYTES, BROWSER_RECORDING_MAX_BYTES, BROWSER_RECORDING_TYPES, type BrowserAction, type BrowserBlockingCommand, type BrowserPreset, type BrowserStuckAction, type BrowserRecordingCodec, type BrowserRecordingFrameRate } from '@boite/contracts';
+import { browserActionError, browserDownloadName, type BrowserNetworkCall, type BrowserNetworkDetail, type BrowserRecipe, BROWSER_DOWNLOAD_CHUNK_BYTES, type BrowserDownload, BROWSER_PRESETS, type BrowserReply, BROWSER_RECORDING_CHUNK_BYTES, BROWSER_RECORDING_MAX_BYTES, BROWSER_RECORDING_TYPES, type BrowserAction, type BrowserBlockingCommand, type BrowserPreset, type BrowserStuckAction, type BrowserRecordingCodec, type BrowserRecordingFrameRate, type BrowserModifier, type BrowserMouseButton, BROWSER_MODIFIERS, BROWSER_MOUSE_BUTTONS } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import type { CliIo } from './cli.ts';
 import { BROWSER_HEADERS } from './browser/network.ts';
@@ -30,7 +30,9 @@ Pages
   snapshot [-i] [-c] [-d <n>] [-s <css>] [-u] [--full]
                                   the page tree with refs: -i interactive elements only, -c no
                                   containers, -d depth, -s scope, -u link urls; repeated on the same
-                                  page it prints the changes, --full the whole tree
+                                  page it prints the changes, --full the whole tree. A control
+                                  with no name, or another's, has a hint="..." after its ref: its
+                                  icon, image file, data-testid, name or id, and its row's text
   back | forward | reload | close
   show                          display the current tab in this conversation's panel
   tab [list] | tab new <url> [--profile <name>] | tab <id> | tab close [<id>]
@@ -41,6 +43,9 @@ Actions
                                   the target (a cookie banner, a dialog) refuses the click and is
                                   named with its controls' refs: deal with it first, or --force
                                   clicks through the DOM, which a page can tell from a person's
+    [--button right|middle]       click and dblclick: right opens the page's context menu, middle
+    [--modifiers shift,control]   fires auxclick (also back, forward); alt, control, meta, shift
+                                  are held during the click. dblclick is two clicks, then dblclick
   fill <target> <text>            replace a field's text; type <target> <text> adds to it
   select <target> <value...>      options of a <select> by value or label
   press <key>                     Enter, Tab, Escape, Control+a, ArrowDown, F5...
@@ -170,10 +175,32 @@ function parseSnapshot(context: BrowserParseContext): BrowserAction {
   return action;
 }
 
+// A Map, not an object: `constructor` or `__proto__` must not read an inherited property as a key.
+const MODIFIER_NAMES = new Map<string, BrowserModifier>([['alt', 'alt'], ['control', 'control'], ['ctrl', 'control'], ['meta', 'meta'], ['cmd', 'meta'], ['command', 'meta'], ['shift', 'shift']]);
+
+/** agent-browser's `--modifiers` list: names joined by a comma or a plus, in any case, with ctrl, cmd and command as aliases. */
+function parseModifiers(list: string, command = 'click'): BrowserModifier[] {
+  const keys = new Set<BrowserModifier>();
+  for (const part of list.split(/[,+]/)) {
+    const key = MODIFIER_NAMES.get(part.trim().toLowerCase());
+    if (!key) throw new Error(`browser ${command} --modifiers: unknown modifier ${JSON.stringify(part.trim())}; use alt, control, meta or shift, joined by a comma`);
+    keys.add(key);
+  }
+  return BROWSER_MODIFIERS.filter(key => keys.has(key));
+}
+
 function parseClick(context: BrowserParseContext): BrowserAction {
   const { rest, command, need, none } = context;
   const force = flag(rest, '--force');
-  const selector = need(0, 'a target'); rest.shift(); none(); const action: BrowserAction = { kind: 'click', selector, ...(command === 'dblclick' ? { count: 2 as const } : {}), ...(force ? { force } : {}) }; return action;
+  const button = option(rest, '--button', command)?.toLowerCase(), modifiers = option(rest, '--modifiers', command);
+  if (button !== undefined && !(BROWSER_MOUSE_BUTTONS as readonly string[]).includes(button)) throw new Error(`browser ${command} --button takes ${BROWSER_MOUSE_BUTTONS.join(', ')}`);
+  const keys = modifiers === undefined ? [] : parseModifiers(modifiers, command);
+  const selector = need(0, 'a target'); rest.shift(); none();
+  const action: BrowserAction = {
+    kind: 'click', selector, ...(command === 'dblclick' ? { count: 2 as const } : {}), ...(force ? { force } : {}),
+    ...(button && button !== 'left' ? { button: button as BrowserMouseButton } : {}), ...(keys.length ? { modifiers: keys } : {}),
+  };
+  return action;
 }
 
 function parseSelector(context: BrowserParseContext): BrowserAction {
