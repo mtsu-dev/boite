@@ -9,12 +9,14 @@ import type { StoreContext } from './context';
 export class AgentLists {
   /** The machine's own lists of this load that are in: its providers (answer or `providers.updated` event) and accounts. */
   #in = new Set<'providers' | 'accounts'>();
-  /** The client, and the core and principal its hello named, that sent both lists; kept over a reload on the same ones. */
-  #by: { client: Client | null; as: string } | null = null;
+  /** The client that sent both lists; kept over a reload on the same client. */
+  #by: Client | null = null;
+  /** Who the last hello named; anything the machine sent before (lists, catalogs) is that core's and principal's. */
+  #heard: string | null = null;
 
   constructor(private readonly ctx: StoreContext) {}
 
-  /** A new load of the machine's lists: the read-back waits for both again. */
+  /** A new load of the machine's lists: the read-back and the cache's writes wait for both again. */
   loading(): void { this.#in = new Set(); }
 
   /** Once the machine sent both lists on this load, the plain models cache, held under both, is read back. */
@@ -22,25 +24,31 @@ export class AgentLists {
     if (this.#in.has(list)) return;
     this.#in.add(list);
     if (this.#in.size !== 2) return;
-    this.#by = { client: this.ctx.client, as: this.#answeredAs() };
+    this.#by = this.ctx.client;
     this.ctx.models.restoreModels();
   }
 
-  /** Whether the providers and accounts in the store are the ones the attached client sent, as the core it reaches now. */
-  listed(): boolean { return this.#by?.client === this.ctx.client && this.#by.as === this.#answeredAs(); }
+  /** Whether the providers and accounts in the store are the ones the attached client sent: a hello that named another
+   * core or principal since dropped them (`heard`). */
+  listed(): boolean { return this.#by !== null && this.#by === this.ctx.client; }
 
-  /** At each hello, once the store took its core and principal: agents another core or principal listed go, from the
-   * store and the models, before they are drawn. */
+  /** Whether this load brought both lists in: the plain cache writes under nothing older, an account renamed meanwhile. */
+  loaded(): boolean { return this.listed() && this.#in.size === 2; }
+
+  /**
+   * At each hello, once the store took its core and principal (asked twice for one, the second does nothing): what
+   * another core or principal sent, its lists and its catalogs, goes before it is drawn or written. The copy's own
+   * agents stay: the copy is checked against the hello on its own (`StartupListState.verify`).
+   */
   heard(): void {
-    if (this.#by === null || this.#by.as === this.#answeredAs()) return;
-    this.forget();
-    this.ctx.models.resetProbed(false);
-  }
-
-  /** Who the last hello said answers: the core and the principal the lists belong to. */
-  #answeredAs(): string {
     const { core, principal } = this.ctx.store;
-    return JSON.stringify([core?.coreId ?? core?.dataDir ?? null, principal]);
+    const now = JSON.stringify([core?.coreId ?? core?.dataDir ?? null, principal]);
+    const before = this.#heard;
+    this.#heard = now;
+    if (before === null || before === now) return;
+    const copy = this.ctx.connection.startup.holdsCopyAgents();
+    if (!copy) this.forget();
+    this.ctx.models.resetProbed(copy);
   }
 
   /** Another machine's agents, kept until it lists its own, would be drawn and written into its startup copy. */

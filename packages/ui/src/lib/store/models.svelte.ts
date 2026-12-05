@@ -378,16 +378,12 @@ export class Models {
   }
   #onPageHide: (() => void) | null = null;
 
-  /**
-   * Writes the probed models to `localStorage` at most once a `MODEL_CACHE_WRITE_MS`, the state at the end of the
-   * burst; leaving the page or detaching the store writes what waits at once. Every probe used to serialize providers,
-   * accounts and all the lists on the main thread. The write carries the lists of the moment it was asked for.
-   */
+  /** Writes the probed models to `localStorage` at most once a `MODEL_CACHE_WRITE_MS`, the state at the end of the
+   * burst; leaving the page or detaching the store writes what waits at once, under the lists of when it was asked. */
   saveModels(): void {
     // The startup copy keeps the open conversation's list too: a list that came after its last write is written again.
     this.ctx.connection.startup.changed();
-    // Providers and accounts drawn from the saved copy are its own, encrypted and scoped: the plain cache waits for the
-    // machine's (`releaseSave`).
+    // Agents drawn from the saved copy are its own, encrypted and scoped: the plain cache waits for the machine's.
     if (this.ctx.connection.startup.holdsCopyAgents()) { this.#heldSave = true; return; }
     const key = this.#modelCacheKey();
     const { providers, accounts } = this.ctx.store;
@@ -396,7 +392,7 @@ export class Models {
     if (this.#saveTimer !== null && changed) this.flushModels();
     this.#saveKey = key;
     // Lists this client has not sent (empty, partial or the last connection's): the read-back with its own captures those.
-    if (!this.ctx.connection.agents.listed()) this.#saveLists = null;
+    if (!this.ctx.connection.agents.loaded()) this.#saveLists = null;
     else if (this.#saveLists === null || changed) this.#saveUnder(providers, accounts);
     if (this.#saveTimer !== null) return;
     this.#saveTimer = setTimeout(() => this.flushModels(), MODEL_CACHE_WRITE_MS);
@@ -409,7 +405,11 @@ export class Models {
   #flush = () => this.flushModels();
 
   #saveUnder(providers: unknown, accounts: unknown): void {
-    this.#saveLists = { providers, accounts, json: `"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)}` };
+    this.#saveLists = { providers, accounts, json: `"as":${JSON.stringify(this.#as())},"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)}` };
+  }
+
+  /** The core and the principal the lists came from: another core behind the same address and data folder has its own. */
+  #as(): unknown[] { return [this.ctx.store.core?.coreId ?? null, this.ctx.store.principal ?? null];
   }
 
   #stopTimer(): void {
@@ -422,12 +422,11 @@ export class Models {
 
   /** The write `saveModels` holds, now; before this connection read the cache back, it waits for that read. */
   flushModels(): void {
-    // Written before, it would hold this session's lists alone and lose the other accounts' the disk keeps.
-    if (this.#saveTimer === null || !this.#readBack) return;
+    // Before the read-back or this load's lists, it would lose the other accounts' lists the disk keeps (`restoreModels`).
+    if (this.#saveTimer === null || !this.#readBack || this.#saveLists === null) return;
     this.#stopTimer();
     const lists = this.#saveLists;
     this.#saveLists = null;
-    if (lists === null) return;
     // A list read back from the cache that the machine has not answered yet (the one the copy still shows) stays.
     const models = { ...this.#restored, ...Object.fromEntries(Object.entries(this.#answered()).map(([key, list]) => [key, this.#written(key, list)])) };
     try { localStorage.setItem(this.#saveKey, `{${lists.json},"models":${JSON.stringify(models)}}`); }
@@ -441,10 +440,11 @@ export class Models {
     this.#readBack = true;
     const s = this.ctx.store;
     const key = this.#modelCacheKey();
-    let cached: { providers?: unknown; accounts?: unknown; models?: Record<string, unknown> } | null = null;
+    let cached: { as?: unknown; providers?: unknown; accounts?: unknown; models?: Record<string, unknown> } | null = null;
     try { cached = JSON.parse(localStorage.getItem(key) ?? 'null'); }
     catch { /* A malformed cache is read again from the agent. */ }
-    if (cached && typeof cached === 'object' && sameJson(s.providers, cached.providers ?? null) && sameJson(s.accounts, cached.accounts ?? null)) {
+    const same = (field: 'as' | 'providers' | 'accounts', now: unknown) => sameJson(now, cached?.[field] ?? null);
+    if (cached && typeof cached === 'object' && same('as', this.#as()) && same('providers', s.providers) && same('accounts', s.accounts)) {
       // A catalog the machine dropped on this connection stays out: the cache still holds the old one.
       const dropped = [...this.#droppedHere];
       const valid = Object.entries(cached.models ?? {}).filter((entry): entry is [string, ModelInfo[]] =>

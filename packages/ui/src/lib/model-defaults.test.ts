@@ -196,7 +196,8 @@ test('the first ACP draft probes its default model scale and preserves a later e
 });
 
 test('a cached remote model waits for the restarted core catalog before creating its thread', async ({ ready }) => {
-  const { store: first } = await ready({ delayMs: 0 });
+  // A restart keeps the core's identity: another core behind the address would not read this catalog.
+  const { store: first } = await ready({ delayMs: 0, coreId: 'core-restarted' });
   const accountId = first.accountsOf('codex')[0]!.id;
   await first.probeModels('codex', accountId);
   const choice = { providerId: 'codex', accountId, model: 'codex-demo', effort: 'high', speed: 'fast', permissionMode: 'plan' as const };
@@ -204,7 +205,7 @@ test('a cached remote model waits for the restarted core catalog before creating
   first.detach();
 
   // The browser retains its catalog while a restarted remote core has none.
-  const { store, client } = await ready({ delayMs: 0 });
+  const { store, client } = await ready({ delayMs: 0, coreId: 'core-restarted' });
   expect(store.modelsOf('codex', accountId).some(model => model.id === choice.model)).toBe(true);
   store.startDraft(store.projects[0]!.id);
   store.remember(choice);
@@ -231,11 +232,11 @@ test('a cached remote model waits for the restarted core catalog before creating
 
 test('a failed catalog read preserves the draft and its cached selection', async ({ ready }) => {
   // The catalog comes from browser storage, so the core is asked before the thread is made.
-  const { store: first } = await ready({ delayMs: 0 });
+  const { store: first } = await ready({ delayMs: 0, coreId: 'core-restarted' });
   const accountId = first.accountsOf('codex')[0]!.id;
   await first.probeModels('codex', accountId);
   first.detach();
-  const { store, client } = await ready({ delayMs: 0 });
+  const { store, client } = await ready({ delayMs: 0, coreId: 'core-restarted' });
   const choice = { providerId: 'codex', accountId, model: 'codex-demo', effort: 'high', permissionMode: 'default' as const };
   store.startDraft(store.projects[0]!.id);
   store.remember(choice);

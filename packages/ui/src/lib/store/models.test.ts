@@ -40,7 +40,7 @@ test('legacy catalog aliases share model controls and keep distinct favorite eff
 /** A probe asks the startup copy to be written again: it keeps the open conversation's list. */
 // Whether the store's providers and accounts are the ones the client sent (`AgentLists.listed`).
 let listed = true;
-const connection = { agents: { listed: () => listed }, startup: { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false } };
+const connection = { agents: { listed: () => listed, loaded: () => listed }, startup: { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false } };
 
 function models(store: Record<string, unknown> = {}): Models {
   return new Models({ connection, store: { providers, accounts, endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data' }, ...store } } as unknown as StoreContext);
@@ -95,6 +95,10 @@ test('a restore compares the lists without serializing them, and keeps a cache o
   const other = models({ accounts: [{ ...accounts[0], label: 'Renamed' }] });
   other.restoreModels();
   expect(other.probedModels).toEqual({});
+  // Another core behind the same address and data folder, listing the same agents, has catalogs of its own.
+  const elsewhere = models({ core: { dataDir: 'D:/data', coreId: 'another-core' } });
+  elsewhere.restoreModels();
+  expect(elsewhere.probedModels).toEqual({});
 });
 
 test('a held write keeps the accounts its models were probed under when the list changes', () => {
@@ -265,6 +269,23 @@ describe('a restore of the plain models cache', () => {
     // Once read back, the write holds both.
     reader.restoreModels();
     expect(Object.keys(stored()).sort()).toEqual([other, key].sort());
+  });
+
+  test('a write asked while a reload has not brought both lists goes out under the ones it brings', () => {
+    const reader = acp();
+    const live = (reader as unknown as { ctx: { store: { accounts: unknown[] } } }).ctx.store;
+    reader.restoreModels();
+    // The link came back: a catalog answers before accounts.list, which says an account was renamed meanwhile.
+    listed = false;
+    reader.takeProbed(key, [{ id: 'm', name: 'M' }]);
+    reader.saveModels();
+    vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+    live.accounts = accounts.map(account => ({ ...account, label: 'Renamed' }));
+    listed = true;
+    reader.restoreModels();
+    const next: Models = models({ providers: [opencode], accounts: live.accounts, modelsOf: (provider: string, id: string) => next.modelsOf(provider, id) });
+    next.restoreModels();
+    expect(next.probedModels[key]).toEqual([{ id: 'm', name: 'M' }]);
   });
 
   test.each([['the cache holds the other accounts', true], ['no cache yet', false]])('a write asked before the client sent its lists goes out under them: %s', (_case, cached) => {

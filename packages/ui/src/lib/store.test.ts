@@ -1555,11 +1555,12 @@ describe('Store', () => {
   });
 
   test('cached models survive reload and remain visible during a forced refresh', async ({ ready }) => {
-    const first = await ready();
+    // The same machine both times: another core behind the address has catalogs of its own.
+    const first = await ready({ coreId: 'core-reload' });
     await first.store.probeModels('opencode', 'a-opencode');
     const expected = first.store.modelsOf('opencode', 'a-opencode');
     first.store.detach();
-    const { store, client } = await ready();
+    const { store, client } = await ready({ coreId: 'core-reload' });
     expect(store.modelsOf('opencode', 'a-opencode')).toEqual(expected);
     const original = client.call.bind(client);
     let release!: () => void;

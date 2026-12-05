@@ -1809,6 +1809,26 @@ test('a machine paired again at its address writes into its copy no agents the l
   expect(store.providers.length).toBeGreaterThan(0);
 });
 
+test('a core that sent one list and a catalog, then the client reaches another core, leaves neither behind', async () => {
+  const { store, backend } = await returning();
+  let holdAccounts = true, holdProviders = false;
+  const pushed: Parameters<typeof stubSocket>[3] = {};
+  stubSocket(backend, method => (holdAccounts && method === 'accounts.list') || (holdProviders && method === 'providers.list'), [], pushed);
+  void store.boot().catch(() => undefined);
+  await vi.waitFor(() => expect(store.providers.length).toBeGreaterThan(0), { timeout: 5000 });
+  // The first core answered a catalog while its accounts were still on their way.
+  store.probedModels = { ...store.probedModels, 'echo::from-first': [{ id: 'first-model', name: 'First model' }] };
+  const client = store.client;
+  holdProviders = true;
+  pushed.core = { ...backend.core!, coreId: 'core-other' };
+  pushed.drop!();
+  await vi.waitFor(() => expect(store.core?.coreId).toBe('core-other'), { timeout: 5000 });
+  expect(store.client).toBe(client);
+  expect(store.providers).toEqual([]);
+  expect(store.probedModels['echo::from-first']).toBeUndefined();
+  holdAccounts = holdProviders = false;
+});
+
 test('a socket that comes back on another core at the address drops the agents the last one listed, shown and kept', async () => {
   const { snapshots, store, backend, scope } = await returning();
   let holdAgents = false;
