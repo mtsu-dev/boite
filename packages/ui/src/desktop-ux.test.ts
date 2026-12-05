@@ -329,25 +329,54 @@ test('the Mochis category lists what needs you first, then what works, then the 
   }
 });
 
-test("a card lists the threads its mochi still handles, each with its project, and they stay in their project's card", async () => {
+test("a card folds the threads its mochi still handles until it opens, its line keeping their most urgent state; opened, each lists with its project, one card at a time, and they stay in their project's card", async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
   try {
-    const desk = () => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochi-card] [data-testid=sidebar-mochi-desk] [data-testid=thread-row]')];
-    await waitFor(() => desk().length > 0);
-    const row = desk()[0]!;
-    const owner = row.closest<HTMLElement>('[data-testid=sidebar-mochi-card]')!.querySelector<HTMLElement>('[data-testid=sidebar-mochi]')!;
+    const head = (name: string) => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochis-category] [data-testid=sidebar-mochi]')]
+      .find(item => item.querySelector('.name')?.textContent === name);
+    const card = (name: string) => head(name)!.closest<HTMLElement>('[data-testid=sidebar-mochi-card]')!;
+    const desk = (name: string) => [...card(name).querySelectorAll<HTMLElement>('[data-testid=sidebar-mochi-desk] [data-testid=thread-row]')];
+    const fold = (name: string) => document.getElementById(head(name)!.getAttribute('aria-controls') ?? '');
+    await waitFor(() => !!head('Nova') && !!head('Iris') && desk('Nova').length > 0);
     const snapshot = await store.client!.call('agents.snapshot', {});
-    const handled = snapshot.watches.filter(watch => watch.agentId === owner.dataset['agentId'] && watch.origin !== 'touched').map(watch => watch.threadId);
-    expect(desk().every(item => handled.includes(item.dataset['threadId']!))).toBe(true);
+    const handled = snapshot.watches.filter(watch => watch.agentId === head('Nova')!.dataset['agentId'] && watch.origin !== 'touched').map(watch => watch.threadId);
+    expect(desk('Nova').every(item => handled.includes(item.dataset['threadId']!))).toBe(true);
+    // A thread no mochi handles on screen, so none of their cards has a reason to open.
+    const elsewhere = store.threads.find(entry => !entry.agentSessionId && !snapshot.watches.some(watch => watch.threadId === entry.id))!;
+    await store.open(elsewhere.id);
+    await waitFor(() => store.openThread?.id === elsewhere.id);
+
+    // Folded at first: the card is its head, the threads out of reach, and the one that waits on the user shows on the
+    // line as on a folded project's (ProjectRollup). A card without threads folds nothing.
+    expect(head('Nova')!.getAttribute('aria-expanded')).toBe('false');
+    expect(fold('Nova')!.inert).toBe(true);
+    expect(card('Nova').querySelector('[data-testid=project-rollup]')?.getAttribute('data-state')).toBe('waiting');
+    expect(head('Iris')!.hasAttribute('aria-expanded')).toBe(false);
+
+    // A click opens its conversation and its threads, which stay open while it is on screen.
+    head('Nova')!.click();
+    await waitFor(() => head('Nova')!.getAttribute('aria-current') === 'page' && head('Nova')!.getAttribute('aria-expanded') === 'true');
+    expect(fold('Nova')!.inert).toBe(false);
+    expect(card('Nova').querySelector('[data-testid=project-rollup]')).toBeNull();
+    const row = desk('Nova')[0]!;
     const thread = store.threads.find(entry => entry.id === row.dataset['threadId'])!;
     const project = store.projects.find(entry => entry.id === thread.projectId)!;
     expect(row.closest('.thread')?.querySelector('[data-testid=thread-project]')?.textContent).toBe(project.name);
-    // The same thread, in its project's card too, under its "Show N more" or not.
-    const card = query(`[data-testid=project][data-project-id="${project.id}"]`);
-    const more = card.querySelector<HTMLButtonElement>('[data-testid=project-more][aria-expanded=false]');
+
+    // Another mochi opened folds it again: one card open at a time.
+    head('Iris')!.click();
+    await waitFor(() => head('Iris')!.getAttribute('aria-current') === 'page' && head('Nova')!.getAttribute('aria-expanded') === 'false');
+
+    // One of its threads opened, from its project's card, unfolds it: the same thread lists there too.
+    store.showChat();
+    const projectCard = query(`[data-testid=project][data-project-id="${project.id}"]`);
+    const more = projectCard.querySelector<HTMLButtonElement>('[data-testid=project-more][aria-expanded=false]');
     if (more) { more.click(); flushSync(); }
-    expect(document.querySelector(`[data-testid=project] [data-testid=thread-row][data-thread-id="${thread.id}"]`)).not.toBeNull();
+    const inProject = document.querySelector<HTMLElement>(`[data-testid=project] [data-testid=thread-row][data-thread-id="${thread.id}"]`);
+    expect(inProject).not.toBeNull();
+    inProject!.click();
+    await waitFor(() => store.openThread?.id === thread.id && head('Nova')!.getAttribute('aria-expanded') === 'true');
   } finally {
     store.showChat();
   }

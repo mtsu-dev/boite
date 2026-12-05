@@ -13,9 +13,13 @@ wait on you. Inside, each mochi has a card like a project's: its picture, its
 name and a line with what it does right now and how long it has run, what it
 asks you in amber, why it failed, or its next wake. A chip says Your turn,
 Failed, Working or Queued. The ones that need you come first, then the ones at
-work, then the rest. Under a mochi are the threads it started, was handed or
-follows and has not finished, each with its project's name; they stay in their
-project's card too. A mochi at rest without threads shows only its line; past
+work, then the rest. A mochi's threads, the ones it started, was handed or
+follows and has not finished, stay folded under its card until you click it:
+its conversation opens and its threads show, each with its project's name,
+while you stay on it or on one of them. Opening another mochi folds them again.
+Folded, a mark beside the name says what they do, as on a folded project: the
+amber dot when one waits on you, the red disc when one failed, the turning arc
+while one works. They stay in their project's card too. A mochi at rest without threads shows only its line; past
 four of them, the others wait under "3 more at rest", which opens them in
 place. A circle runs around the picture while the mochi works; a mochi with
 unread answers shows how many, and a team shows a dot. Click a card to open

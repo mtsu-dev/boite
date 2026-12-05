@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { Bot as BotIcon, MessageSquare, Plus } from '@lucide/svelte';
-  import type { AgentProfile, AgentWatch } from '@boite/contracts';
+  import type { AgentProfile } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { count } from '../lib/format';
@@ -24,6 +24,7 @@
   import { railOrder } from '../lib/rail-order.svelte';
   import { projectThreadView } from '../lib/project-threads.svelte';
   import { asksCount, deskInHand, DESK_UNDER_MOCHI, mochiGroup, mochiLine, moveInGroup, orderMochis, restingLabel, type MochiEntry } from '../lib/sidebar-mochis';
+  import { deskRollup, deskThreads, holdsOpen, type DeskThread } from '../lib/mochi-desk';
   import FoldHeader from './FoldHeader.svelte';
   import FoldMore from './FoldMore.svelte';
   import ForYou from './ForYou.svelte';
@@ -35,7 +36,8 @@
    * teams of every machine and, folded or open, says how many need the user. Inside, a card each (MochiCard.svelte):
    * the ones that need the user first, then the ones at work, then the rest, each group in the order the user dragged
    * (lib/rail-order.svelte.ts), the arrow keys, Home and End moving a focused card within its group. Under a card, the
-   * threads its mochi still handles (MochiDeskRows.svelte), which its project's card lists as well. Past four cards at
+   * threads its mochi still handles (MochiDeskRows.svelte), which its project's card lists as well: folded, its line
+   * saying their most urgent state, until its conversation or one of them is on screen, one card at a time. Past four cards at
    * rest without threads, the others fold under "N more at rest". A right click or a long press gives the menu the
    * mochi lists share (``agentMenuItems``), a team's its chat's. The "+" makes a mochi or a team.
    */
@@ -71,12 +73,23 @@
     ...bots.map(bot => ({ key: `${bot.machine.id}:bot:${bot.row.profile.id}`, kind: 'bot' as const, bot, state: botState(bot) }))
   ], entry => entry.key));
 
-  /** The threads each mochi still handles, from its machine's desks (read while the category is open). */
+  /** The threads each mochi still handles, from its machine's desks (read while the category is open), each on the machine that holds it. */
   const desks = $derived(new Map(entries.map(entry => [entry.key, deskOf(entry)])));
-  function deskOf(entry: MochiEntry): AgentWatch[] {
+  function deskOf(entry: MochiEntry): DeskThread[] {
     if (!DESK_UNDER_MOCHI || entry.kind !== 'bot') return [];
-    return deskInHand(agentDirectory(entry.bot.machine.store).snapshot?.watches ?? [], entry.bot.row.profile.id);
+    const watches = deskInHand(agentDirectory(entry.bot.machine.store).snapshot?.watches ?? [], entry.bot.row.profile.id);
+    return deskThreads(entry.bot.machine, watches, machines);
   }
+  /**
+   * The one card whose threads show: the mochi whose conversation is on screen, else the one that handles the thread
+   * on screen. Opening another mochi or another thread folds it again.
+   */
+  const unfolded = $derived.by(() => {
+    const picked = entries.find(entry => selectedOf(entry));
+    if (picked) return picked.key;
+    const open = store.openThread?.id;
+    return entries.find(entry => holdsOpen(desks.get(entry.key) ?? [], store, open))?.key ?? null;
+  });
   // Every machine's snapshot carries every desk while the open category lists them, none otherwise. One reader per
   // machine: a machine that joins the group takes its own without the others reading again, one that leaves gives it back.
   const deskReaders = new Map<Store, () => void>();
@@ -276,8 +289,12 @@
 {#snippet card(entry: MochiEntry)}
   {@const unread = unreadOf(entry)}
   {@const line = lineOf(entry)}
-  <MochiCard {entry} selected={selectedOf(entry)} {unread} {line} label={partsOf(entry, unread, line.text).join(', ')}
-    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : undefined} desk={desks.get(entry.key) ?? []}
+  {@const desk = desks.get(entry.key) ?? []}
+  {@const threadsShown = unfolded === entry.key}
+  {@const rollup = threadsShown ? null : deskRollup(desk)}
+  {@const rollupWords = rollup ? fill(rollup.count === 1 ? strings.sidebar.rollupOne : strings.sidebar.rollupMany, { count: String(rollup.count), state: strings.sidebar.state[rollup.kind] }) : null}
+  <MochiCard {entry} selected={selectedOf(entry)} {unread} {line} label={partsOf(entry, unread, rollupWords ? `${line.text}, ${rollupWords}` : line.text).join(', ')}
+    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : undefined} {desk} unfolded={threadsShown} {rollup}
     dragging={reorder.dragging === entry.key} onopen={() => openEntry(entry)} onmenu={(event) => menu(event, entry)}
     onkeydown={(event) => keys(event, entry)} onpointerdown={(event) => reorder.start(event, entry.key)} />
 {/snippet}

@@ -5,6 +5,7 @@ import { Store, store as primaryStore } from '../lib/store.svelte';
 import { followDesktopOf, setExperiment, writeExperiments } from '../lib/experiments';
 import { workspace } from '../lib/workspace.svelte';
 import { agentDirectory } from '../lib/agent-directory.svelte';
+import { openAgent } from '../lib/agents.svelte';
 import { projectThreadView } from '../lib/project-threads.svelte';
 import SidebarMochis from './SidebarMochis.svelte';
 
@@ -77,4 +78,31 @@ test('a machine that joins the open Mochis category reads its desks without the 
   projectThreadView.toggleFold('mochis');
   await settle();
   expect(agentDirectory(home.store).allDesks).toBe(false);
+});
+
+test("a mochi of the group's other machine keeps its threads folded until the window opens it there, and folds them again once the window leaves it", async () => {
+  const home = await machine('home', false);
+  const away = await machine('away', true);
+  followDesktopOf(home.store);
+  setExperiment('resident-agents', true);
+  workspace.machines = [home.machine, away.machine]; workspace.active = home.store;
+  // Each directory's first snapshot is in: a reader that came during it would wait for the next one.
+  await settle();
+  // The sidebar draws the window's machine, as App passes it.
+  const view = mount(SidebarMochis, { target: document.body, props: { get store() { return workspace.active; } } });
+  closers.push(() => { void unmount(view); });
+  const head = () => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochi][data-machine-id="away"]')].find(item => item.querySelector('.name')?.textContent === 'Nova');
+  await vi.waitFor(() => expect(head()?.closest('[data-testid=sidebar-mochi-card]')?.querySelector('[data-testid=sidebar-mochi-desk]')).toBeTruthy());
+  expect(head()!.getAttribute('aria-expanded')).toBe('false');
+  expect(document.getElementById(head()!.getAttribute('aria-controls')!)!.inert).toBe(true);
+
+  // A click on the card shows the Mochis page there, which opens the conversation.
+  const novaId = head()!.dataset['agentId']!;
+  workspace.showAgents(away.store, novaId);
+  await openAgent(away.store, novaId);
+  await vi.waitFor(() => expect(head()!.getAttribute('aria-expanded')).toBe('true'));
+  expect(document.getElementById(head()!.getAttribute('aria-controls')!)!.inert).toBe(false);
+
+  workspace.showAgents(home.store);
+  await vi.waitFor(() => expect(head()!.getAttribute('aria-expanded')).toBe('false'));
 });

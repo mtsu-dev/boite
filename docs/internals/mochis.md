@@ -65,7 +65,15 @@ waiting or failed first, then working or queued, then the rest
 `MochiDeskRows.svelte` lists the desk threads it started, was handed or follows
 and still handles (`deskInHand`, the `handling` part of `splitDesk`), as
 classic `ThreadCard` rows with the project's name on their place line; a
-thread of another machine of the group lists once this client reaches it.
+thread of another machine of the group lists once this client reaches it
+(`lib/mochi-desk.ts` `deskThreads`). Those rows sit in a `disclosure-fold`,
+folded and `inert`, the head carrying `aria-expanded` and `aria-controls`; one
+card unfolds at a time, derived and never stored: the mochi whose conversation
+the window shows (`selectedOf`), else the one whose desk holds the window's open
+thread (`holdsOpen`). Opening another mochi or another thread folds it again.
+Folded, the head's name line carries `ProjectRollup` over those threads
+(`deskRollup`: the most urgent state but Done, Needs you drawn with the rows'
+amber dot or failure disc), and the head's spoken name says it.
 Those threads stay in their project cards too; `DESK_UNDER_MOCHI` is the one
 switch that removes the double listing. While the category is open and lists
 desks, each machine's `AgentDirectory` reads every desk (`readDesks`,
