@@ -17,6 +17,8 @@ import { AgentsView, openAgent } from './lib/agents.svelte';
 import { saveAgent } from './lib/agent-menu';
 import { teamsOf } from './lib/teams.svelte';
 import { botEngine } from './lib/agents-view.svelte';
+import { inbox } from './lib/inbox.svelte';
+import { announcements } from './lib/announcements.svelte';
 
 /**
  * The desktop behaviours the UX audit found broken, on the whole app over the
@@ -482,6 +484,38 @@ test('typed confirmation supports Enter and cancellation restores focus', async 
   expect(confirm.current).not.toBeNull();
   press(field, 'Enter');
   expect(await deletion).toBe(true);
+});
+
+test('the sidebar folded, the title bar Activity carries the news dot, opens Activity and reads one card at a time', async () => {
+  await mountOnFake('/?fake=1&announcements=seed&contactNotice=0');
+  try {
+    store.sidebarCollapsed = true;
+    await waitFor(() => document.querySelector('[data-testid=titlebar] [data-testid=titlebar-activity]') !== null);
+    const button = query<HTMLButtonElement>('[data-testid=titlebar] [data-testid=titlebar-activity]');
+    expect(button.getAttribute('aria-label')).toBe(strings.mobile.activity);
+    await waitFor(() => button.querySelector('[data-testid=activity-news-dot]') !== null);
+    expect(document.getElementById(button.getAttribute('aria-describedby')!)!.textContent).toBe('News from Boite, 2 unread');
+    expect(button.getAttribute('aria-current')).toBeNull();
+
+    button.click();
+    flushSync();
+    expect(inbox.open).toBe(true);
+    expect(button.getAttribute('aria-current')).toBe('page');
+    await waitFor(() => document.querySelector('[data-testid=activity-news] [data-testid=announcement]') !== null);
+    // Opening one card reads that card only.
+    query<HTMLButtonElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-open]').click();
+    await waitFor(() => announcements.unread === 1);
+    await waitFor(() => document.getElementById(button.getAttribute('aria-describedby')!)!.textContent === 'News from Boite, 1 unread');
+
+    button.click();
+    flushSync();
+    expect(inbox.open).toBe(false);
+    expect(button.getAttribute('aria-current')).toBeNull();
+  } finally {
+    inbox.open = false;
+    store.sidebarCollapsed = false;
+    announcements.follow(null, false);
+  }
 });
 
 /** No question or permission open in the project: a row's state is then its status alone. */

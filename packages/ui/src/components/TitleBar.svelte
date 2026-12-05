@@ -129,6 +129,15 @@
 
 <WindowResizeHandles />
 
+<!-- Activity from the bar, with the news dot (ActivityNewsDot.svelte): beside the edge's Settings when no list column
+     shows (`narrow` false), or before the narrow shell's Settings below 720 px (`narrow` true). One button for both. -->
+{#snippet activityButton(narrow: boolean)}
+  {@const id = narrow ? 'titlebar-narrow-activity' : 'titlebar-activity'}
+  <button type="button" class={['ghost icon', narrow ? 'narrow-activity' : 'edge-settings', { on: activity }]} aria-current={activity ? 'page' : undefined} title={strings.mobile.activity} aria-label={strings.mobile.activity}
+    aria-describedby="{id}-news" data-testid={id} onclick={toggleActivity}><Inbox size={narrow ? 17 : 16} strokeWidth={1.75} />
+    {#if !narrow || mobile.current}<Deferred part={parts.ActivityNewsDot} quiet>{#snippet children(ActivityNewsDot)}<ActivityNewsDot {store} id="{id}-news" place="foot" />{/snippet}</Deferred>{/if}</button>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header class="titlebar" class:browser={!inShell} class:mac={macShell} class:edge class:linux={linuxFrame} onmousedown={dragWindow} data-testid="titlebar">
   {#if foldable}
@@ -155,9 +164,7 @@
     <!-- With no list column visible, its foot's Activity, its mochis and its foot's Settings stay one press away here.
          Activity carries the news dot (ActivityNewsDot.svelte), so the Boite team's messages stay in reach before the
          first project and mochi. -->
-    <button type="button" class="ghost icon edge-settings" class:on={activity} aria-current={activity ? 'page' : undefined} title={strings.mobile.activity} aria-label={strings.mobile.activity}
-      aria-describedby="titlebar-activity-news" data-testid="titlebar-activity" onclick={toggleActivity}><Inbox size={16} strokeWidth={1.75} />
-      <Deferred part={parts.ActivityNewsDot} quiet>{#snippet children(ActivityNewsDot)}<ActivityNewsDot {store} id="titlebar-activity-news" place="foot" />{/snippet}</Deferred></button>
+    {@render activityButton(false)}
     {#if experimentOn('resident-agents') && store.page !== 'agents'}
       <button type="button" class="ghost icon edge-settings" title={strings.agents.heading} aria-label={strings.agents.heading}
         data-testid="nav-agents" data-preload-view="agents" onclick={() => store.showAgents()}><Bot size={16} strokeWidth={1.75} /></button>
@@ -168,9 +175,7 @@
   {#if inShell && store.booted && store.page !== 'settings'}
     <!-- A shell window narrower than a phone has no list foot, drawer open or not: Activity, its news dot with it,
          and Settings stay one press away here. -->
-    <button type="button" class="ghost icon narrow-activity" class:on={activity} aria-current={activity ? 'page' : undefined} title={strings.mobile.activity} aria-label={strings.mobile.activity}
-      aria-describedby="titlebar-narrow-activity-news" data-testid="titlebar-narrow-activity" onclick={toggleActivity}><Inbox size={17} strokeWidth={1.75} />
-      {#if mobile.current}<Deferred part={parts.ActivityNewsDot} quiet>{#snippet children(ActivityNewsDot)}<ActivityNewsDot {store} id="titlebar-narrow-activity-news" place="foot" />{/snippet}</Deferred>{/if}</button>
+    {@render activityButton(true)}
     <button type="button" class="ghost icon narrow-settings" title={strings.sidebar.settings} aria-label={strings.sidebar.settings}
       data-testid="titlebar-settings" onclick={() => store.showSettings()}><Settings size={17} strokeWidth={1.75} /></button>
   {/if}
