@@ -1296,7 +1296,8 @@ async function keptAgents() {
   // The conversation's own model, with a scale no live list gives it.
   const model = { id: row.model ?? 'kept-model', name: 'Kept model', effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' } };
   const providers = (await harness.backend.call('providers.list', {})).loaded.map(provider =>
-    provider.id === row.providerId ? { ...provider, name: 'Kept agent', models: [model] } : provider);
+    // The descriptor names no model: the scale comes from the copy's probed list alone, as for an agent that lists its models only when asked.
+    provider.id === row.providerId ? { ...provider, name: 'Kept agent', models: [] } : provider);
   const accounts = await harness.backend.call('accounts.list', {});
   const key = `${row.providerId}::${row.accountId}`;
   await harness.write({ open: row.id, agents: { providers, accounts, models: { key, list: [model] } } });
@@ -1335,6 +1336,31 @@ test('the copy\'s agents go with the rest of it when the machine answers as some
   expect(store.accounts).toEqual([]);
   expect(store.modelsOf(row.providerId, row.accountId)).toEqual([]);
   void boot.catch(() => undefined);
+});
+
+test('the copy\'s models leave with a purge that comes after the machine listed its agents but not that account\'s models', async () => {
+  const { store, backend, key, model, snapshots, scope } = await keptAgents();
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  } finally {
+    hello = true;
+    await boot;
+  }
+  expect(store.connection).toBe('ready');
+  expect(store.providers.some(provider => provider.name === 'Kept agent')).toBe(false);
+  // The machine has not answered that account's list yet: the copy's stays on screen until it does.
+  expect(store.probedModels[key]?.[0]?.name).toBe(model.name);
+  await snapshots.purgeScope(scope);
+  expect(store.probedModels[key]).toBeUndefined();
+});
+
+test('a copy whose kept model list holds something other than models is not read', async () => {
+  const { snapshots, scope, write, backend } = await returning();
+  await write({ agents: { providers: [], accounts: [], models: { key: 'echo::test', list: [null] } } });
+  expect(await snapshots.readList(scope, backend.core!.coreId!)).toBeUndefined();
 });
 
 test('the copy keeps the agents and the models of the open conversation\'s account', async () => {

@@ -456,7 +456,10 @@ What the numbers show:
   accounts and the models of the open conversation's account
   (`StartupList.agents`), so the row is drawn whole from the copy and stays
   as it is when the machine answers. Before and after builds, alternated
-  three runs at a time:
+  three runs at a time, each a production UI build copied into
+  `packages/ui/dist` before
+  `BOITE_E2E_PREBUILT_UI=1 bun run bench/startup-restore.ts --runs 3 --only phone --link slow`,
+  four rounds each:
 
   | phone, +150 ms RTT | before | after |
   | --- | ---: | ---: |
@@ -464,6 +467,7 @@ What the numbers show:
   | typed key kept, CPU 4x, 12 runs | 3/12, others reached composer-effort | 12/12 |
   | composer drawn, CPU 4x | 1088 (1194) | 1106 (1317) |
   | transcript drawn, CPU 4x | 1275 (1506) | 1280 (1428) |
+  | typed key in the composer, CPU 4x | 1445 (1720), the 3 runs that kept it | 1510 (1738) |
   | field moved after it was drawn, px, CPU 1x, 5 runs | 48 (48) | 0 (0) |
   | typed key in the composer, CPU 1x, 5 runs | 743 (761) | 741 (750) |
 

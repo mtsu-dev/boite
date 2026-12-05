@@ -131,11 +131,16 @@ export interface KeptAgents {
   models: { key: string; list: ModelInfo[] } | null;
 }
 
+/** Each item an object with a string field of each name: what the composer's chips read before hello. */
+function rowsWith(value: unknown, ...fields: string[]): boolean {
+  return Array.isArray(value) && value.every(row => typeof row === 'object' && row !== null && fields.every(field => typeof (row as Record<string, unknown>)[field] === 'string'));
+}
+
 function keptAgents(value: unknown): boolean {
   if (value === undefined) return true;
   const agents = value as Partial<KeptAgents> | null;
-  return typeof agents === 'object' && agents !== null && Array.isArray(agents.providers) && Array.isArray(agents.accounts) &&
-    (agents.models === null || (typeof agents.models?.key === 'string' && Array.isArray(agents.models.list)));
+  return typeof agents === 'object' && agents !== null && rowsWith(agents.providers, 'id') && rowsWith(agents.accounts, 'id') &&
+    (agents.models === null || (typeof agents.models?.key === 'string' && rowsWith(agents.models.list, 'id', 'name')));
 }
 
 export function transcriptKey(threadId: string, scope?: string): string {

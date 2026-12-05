@@ -77,6 +77,7 @@
 
   /** Opens the popover once its chunk is there (a slash command, a removed account's chip); a read-only chip says why instead. */
   export async function reveal() {
+    // The shortcut does what a click does on the faded chip: nothing until the machine answers, a moment after.
     if (waiting) return;
     if (readonly) { note.show(); return; }
     if (!popover.open) toggle();

@@ -11,7 +11,11 @@ import { installStatesOf } from './accounts.svelte';
 import type { StoreContext } from './context';
 import { probeKey } from './models.svelte';
 
-/** The copy's agents as the Store holds them: a list the machine replaced is no longer the same object. */
+/**
+ * The copy's agents as the Store holds them: a list the machine replaced is no longer the same object. The providers and
+ * accounts (null once both are live) and the open conversation's models (`Models.keeps`) are each the copy's until their
+ * own answer: a machine lists its agents at hello but probes an account's models only when asked.
+ */
 interface ShownAgents { providers: unknown; accounts: unknown; models: string | null }
 
 const encoder = new TextEncoder();
@@ -410,7 +414,11 @@ export class StartupListState {
   /** Every part the copy showed was answered live: a purge has nothing of it left to take off. */
   #settlePreview(): void {
     const preview = this.#preview;
-    if (preview && this.#verified && !preview.projects && !preview.threads && !preview.history.size && !preview.agents) this.#preview = null;
+    if (preview && this.#verified && !preview.projects && !preview.threads && !preview.history.size && !this.#showsAgents(preview.agents)) this.#preview = null;
+  }
+
+  #showsAgents(agents: ShownAgents | null): boolean {
+    return !!agents && (agents.providers !== null || (agents.models !== null && this.ctx.models.keeps(agents.models)));
   }
 
   /**
@@ -437,20 +445,27 @@ export class StartupListState {
     if (agents.models !== null) this.ctx.models.dropKept(agents.models);
   }
 
-  /** The machine listed its providers or its accounts: once both are its own, a purge leaves the agents alone. */
+  /**
+   * The machine listed its providers or its accounts: once both are its own, a purge leaves them alone. The copy's model
+   * list stays the copy's until the machine answers that account's own (`Models.keeps`).
+   */
   agentsLoaded(): void {
     const agents = this.#preview?.agents, { store } = this.ctx;
-    if (agents && store.providers !== agents.providers && store.accounts !== agents.accounts) this.#preview!.agents = null;
-    this.#settlePreview();
+    if (agents && store.providers !== agents.providers && store.accounts !== agents.accounts) { agents.providers = null; agents.accounts = null; }
     this.changed();
   }
 
-  /** The agents a copy keeps: the composer of the conversation it opens on reads them before hello. */
-  #keptAgents(open: Thread | null): KeptAgents | undefined {
-    const { store } = this.ctx;
+  /**
+   * The agents a copy keeps: the composer of the conversation it opens on reads them before hello. A list still the
+   * shown copy's is written back only into that copy's own scope.
+   */
+  #keptAgents(open: Thread | null, scope: string): KeptAgents | undefined {
+    const { store, models } = this.ctx;
     if (store.providers.length === 0) return undefined;
     const key = open ? probeKey(open.providerId, open.accountId) : null;
-    const list = key === null ? undefined : store.probedModels[key];
+    const preview = this.#preview;
+    const ours = key !== null && (!models.keeps(key) || (preview?.scope === scope && preview.agents?.models === key));
+    const list = ours ? store.probedModels[key] : undefined;
     return {
       providers: $state.snapshot(store.providers), accounts: $state.snapshot(store.accounts),
       models: key !== null && list ? { key, list: $state.snapshot(list) } : null
@@ -507,6 +522,8 @@ export class StartupListState {
   }
 
   changed(): void {
+    // A model list the machine answered may have replaced the last of what the copy showed.
+    this.#settlePreview();
     const { store } = this.ctx;
     const machine = store.core?.coreId, principal = store.principal, scope = this.scope;
     const endpoint = this.#endpoint, snapshots = threadSnapshots();
@@ -537,7 +554,7 @@ export class StartupListState {
         let historyBudget = budget - threadBytes;
         // The agents come after the rows, and only whole: a machine with a catalog too large for what is left keeps its
         // list and its open conversation, and its composer draws its chips once the machine lists them.
-        const agents = this.#keptAgents(held.open ? shown : null);
+        const agents = this.#keptAgents(held.open ? shown : null, scope);
         const agentBytes = agents ? encoder.encode(JSON.stringify(agents)).byteLength + ',"agents":'.length : 0;
         if (agents && agentBytes <= historyBudget) {
           held.agents = agents;

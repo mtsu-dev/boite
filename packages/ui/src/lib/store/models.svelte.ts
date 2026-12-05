@@ -117,6 +117,19 @@ export class Models {
     this.#kept.list = this.#probed[key]!;
   }
 
+  /** Whether the list under `key` is still the copy's: no answer of the machine replaced it. */
+  keeps(key: string): boolean {
+    return this.#kept?.key === key;
+  }
+
+  /** A new client: the lists the last one answered go, the copy's stays while the copy does (`keepKept`). */
+  resetProbed(keepKept: boolean): void {
+    const kept = keepKept ? this.#kept : null;
+    this.#kept = null;
+    this.probedModels = {};
+    if (kept) this.showKept(kept.key, kept.list);
+  }
+
   /** The copy's list goes with the copy, unless the machine already answered its own. */
   dropKept(key: string): void {
     if (this.#kept?.key !== key) return;

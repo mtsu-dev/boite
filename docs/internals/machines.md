@@ -528,7 +528,11 @@ answers, and live rows replace the cached data in place. The agents stay the
 copy's until `providers.list` and `accounts.list` answer, and a purge in that
 window takes them off with the rest of the copy. The kept model list stays out
 of the names remembered across accounts and of the models cache until the
-machine sends its own (`Models.showKept`), so a purge leaves none of it. The
+machine sends its own (`Models.showKept`), so a purge leaves none of it. It
+stays the copy's after the agents are listed, until that account's own list
+comes (`Models.keeps`): a purge before then still takes it, a client attached
+under the copy (`Store.attach` with the copy kept) keeps it, and it is written
+back only into the copy's own scope. The
 agents are written after the rows and only whole: a catalog too large for what
 the rows leave is left out, and a model list that arrives after a write is
 written again.
