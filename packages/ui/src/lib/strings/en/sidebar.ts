@@ -89,7 +89,6 @@ export const strings = {
       clean: 'Boite removed this thread\'s worktree {when}: every commit in it was already on another branch.',
       branchDeleted: 'Branch {branch} was deleted.',
       branchKept: 'Branch {branch} is still there.',
-      startHere: 'Start a new thread here',
       done: 'This thread is done and its folder was cleaned up.'
     },
     allProjects: 'All projects',

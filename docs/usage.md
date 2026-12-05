@@ -30,7 +30,7 @@ Open Settings, Usage.
 - Each provider keeps its own colour on every chart.
 - A machine that is not connected is named above the page and left out of
   the totals.
-- On a phone, Usage and Limits sit under Settings, Machines.
+- On a phone, Usage and Limits are separate entries under Agents in Settings.
 
 ## The API estimate
 
@@ -118,7 +118,7 @@ cache is warm can cost less input, depending on the provider and model.
 | Agent | Timer |
 | --- | --- |
 | Claude Code | Five minutes or one hour, as the agent reports |
-| Codex on OpenAI | 30 minutes for GPT-5.6 and later |
+| Codex on OpenAI | 30 minutes for GPT-5.6 and later. Older GPT models start at 30 minutes, then read maybe until 24 hours after the last cache use |
 | pi | As Claude on Anthropic, as Codex on OpenAI |
 | OpenCode | Five minutes on Anthropic models, as Codex on OpenAI |
 | Grok, Antigravity, Muse Code | No timer |
@@ -132,7 +132,8 @@ Only the owner sees it.
 While a conversation waits on its agents or workflows, Boite sends a one-word
 turn shortly before the cache lapses, for at most 12 hours by default (1 to
 24). Each ping counts as usage, and a ping that misses the cache ends the
-pings.
+pings. One wait sends at most 12 pings on a five-minute Claude cache, 20 on a
+one-hour Claude cache and 10 on a 30-minute OpenAI cache.
 
 ## Going further
 

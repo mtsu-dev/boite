@@ -216,6 +216,9 @@ export function drawUpdate(turn: AcpTurn, update: Update, sessionId = turn.sessi
       else if (status === 'completed' || status === 'failed' || status === 'cancelled') turn.activeCompactions.delete(compactionId);
       else break;
       if (status === 'completed') endCompaction(turn, compactionId);
+      // A compaction the user asked for that failed fails its turn, even when
+      // the prompt then ends normally: a message queued behind it waits on it.
+      if (status === 'failed' && turn.ctx.turn?.execution?.operation === 'compact') turn.fail(error ?? 'the compaction failed');
       turn.outputRevision += 1;
       turn.ctx.reportProgress?.(turn.activeCompactions.size > 0 ? 'compacting' : 'working', error ?? null);
       break;

@@ -34,12 +34,12 @@ import {
   AGENT_BUILTINS, AGENT_DAILY_BUDGET, AGENT_NOTIFY, AGENT_WATCH_MINUTES, AGENT_PICTURE_MAX_BYTES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX,
   checkAgentRights, type AgentRights,
   type AgentBuiltin, type AgentMoveResult, type AgentNotify, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSchedule, type AgentSelection, type AgentSession,
-  type CoordinationPeer, type Message, type MoveNotice, type RpcParams, type ThreadSummary, type Turn,
+  type CoordinationPeer, type MoveNotice, type RpcParams, type ThreadSummary,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams, refused, RpcFailure } from '../errors.ts';
 import { newId } from '../ids.ts';
-import { messageExcerpt } from '../continuation.ts';
+import { checkMoveHistory, moveHistory, movedHistoryRows, type MoveHistory } from '../threads/move-history.ts';
 import { PeerGone, PeerRefusal } from '../coordination-wire.ts';
 import { machineArg, memberNamed } from '../threads/group-spawn.ts';
 import { checkEffort, selectionFor } from '../threads/selection.ts';
@@ -57,10 +57,6 @@ import { boolean, ids, integer, object, oneOf, text } from './validation.ts';
 const MOVED_BRAIN_FILES = ['AGENTS.md', 'MEMORY.md', MEMORY_ARCHIVE] as const;
 /** What the brain files may weigh together, in UTF-8 bytes. */
 const MOVE_BRAIN_MAX = 96_000;
-/** The conversation excerpts a move carries, in characters, newest first; each message is cut by `messageExcerpt`. */
-const MOVE_HISTORY_MAX = 48_000;
-/** At most this many messages of the conversation. */
-const MOVE_MESSAGES_MAX = 200;
 /** Facts still waiting for the bot. */
 const MOVE_FACTS_MAX = 100;
 /**
@@ -91,8 +87,6 @@ export interface MoveHooks {
   forgetThread(threadId: string): void;
 }
 
-/** One carried message: its excerpt, its role, the turn it belonged to (counted within the move) and when it was written. */
-interface MovedMessage { role: Message['role']; text: string; turn: number; at: number }
 interface MovedRoutine { name: string; prompt: string; schedule: AgentSchedule; enabled: boolean; spent: boolean; check?: string; builtin?: 'morning' }
 interface MovedSettings { autoMemory: boolean; nightlyTidy?: boolean; eventWakes: boolean; addProjects: boolean; dailyBudgetUsd: number | null; subagents: { enabled: boolean; paused: boolean; anyModel: boolean } }
 /** One waiting fact: `written` orders the versions of a key on the source. */
@@ -118,7 +112,7 @@ export interface BotMovePayload {
   settings: MovedSettings | null;
   brain: Partial<Record<(typeof MOVED_BRAIN_FILES)[number], string>>;
   routines: MovedRoutine[];
-  history: { messages: MovedMessage[]; omitted: number };
+  history: MoveHistory;
   facts: MovedFact[];
 }
 
@@ -240,6 +234,16 @@ export class BotMoves {
     return queued === undefined ? null : { ...queued };
   }
 
+  nextTickAt(now = Date.now()): number | null {
+    if (this.#queued.size === 0) return null;
+    let earliest = Infinity;
+    for (const queued of this.#queued.values()) {
+      if (this.#moving.has(queued.agentId)) continue;
+      earliest = Math.min(earliest, Math.max(now + 500, this.#retryAt.get(queued.agentId) ?? now + 500));
+    }
+    return earliest === Infinity ? now + 500 : earliest;
+  }
+
   /** Every scheduler pass: each waiting move whose bot's threads are all idle starts. */
   sweep(): void {
     const now = Date.now();
@@ -267,6 +271,7 @@ export class BotMoves {
       if (typeof reason === 'string' && UNFINISHED.has(reason) && this.#queued.get(agent.id)?.requestId === queued.requestId) {
         if (!this.#retryAt.has(agent.id)) this.#core.agentRuntime.line(agent.id, `Not moved yet: ${message}. The move tries again every ${Math.round(this.retryMs / 1000)} seconds until it is cancelled.`);
         this.#retryAt.set(agent.id, Date.now() + this.retryMs);
+        this.#core.agentRuntime?.nudge(this.retryMs);
         return;
       }
       this.#unqueue(agent.id);
@@ -392,7 +397,7 @@ export class BotMoves {
         ...(this.#store.pictures.has(agent.avatar) ? { picture: this.#store.pictures.get(agent.avatar).dataUrl } : {}),
       },
       settings, brain, routines,
-      history: thread === null ? { messages: [], omitted: 0 } : this.#history(thread.id),
+      history: thread === null ? { messages: [], omitted: 0 } : moveHistory(this.#core.journal, thread.id),
       facts: this.#facts(agent.id),
     };
     // The text a bot carries must fit; its picture rides along only in the room left, since the sealed body has one bound
@@ -407,24 +412,6 @@ export class BotMoves {
       return { ...payload, profile };
     }
     return payload;
-  }
-
-  /** The newest messages within `MOVE_HISTORY_MAX` characters, oldest first, and how many older ones stay behind. */
-  #history(threadId: string): BotMovePayload['history'] {
-    const messages: MovedMessage[] = [];
-    const turns = new Map<string, number>();
-    let size = 0, omitted = 0;
-    for (const message of this.#core.journal.walkMessages(threadId, { newestFirst: true })) {
-      const excerpt = messageExcerpt(message);
-      if (!excerpt) continue;
-      if (omitted > 0 || messages.length >= MOVE_MESSAGES_MAX || size + excerpt.length > MOVE_HISTORY_MAX) { omitted += 1; continue; }
-      if (!turns.has(message.turnId)) turns.set(message.turnId, turns.size);
-      messages.push({ role: message.role, text: excerpt, turn: turns.get(message.turnId)!, at: message.createdAt });
-      size += excerpt.length;
-    }
-    // Turns were counted newest first: oldest first, they count up.
-    const last = turns.size - 1;
-    return { messages: messages.reverse().map(message => ({ ...message, turn: last - message.turn })), omitted };
   }
 
   /** What a refusal or a silence of the target becomes for the owner. Nothing changed here. */
@@ -705,24 +692,11 @@ export class BotMoves {
   /** The carried excerpts as finished turns of the new thread, which its first turn sends to a fresh session (`continuationInput`). */
   #seed(threadId: string, history: BotMovePayload['history']): ThreadSummary {
     const thread = this.#core.threads.require(threadId);
-    const turns = new Map<number, Turn>();
-    const messages: Message[] = [];
-    for (const moved of history.messages) {
-      let turn = turns.get(moved.turn);
-      if (turn === undefined) {
-        turn = { id: newId('trn_'), threadId, status: 'done', queuedAt: moved.at, startedAt: moved.at, finishedAt: moved.at, usage: null, error: null };
-        turns.set(moved.turn, turn);
-      }
-      turn.finishedAt = Math.max(turn.finishedAt ?? moved.at, moved.at);
-      messages.push({ id: newId('msg_'), threadId, turnId: turn.id, role: moved.role, parts: [{ type: 'text', text: moved.text }], state: 'complete', createdAt: moved.at });
-    }
-    if (history.omitted > 0 && messages.length > 0) {
-      messages.unshift({ id: newId('msg_'), threadId, turnId: messages[0]!.turnId, role: 'system', parts: [{ type: 'text', text: `${history.omitted} older messages stayed on the machine this mochi came from.` }], state: 'complete', createdAt: messages[0]!.createdAt });
-    }
+    const { turns, messages } = movedHistoryRows(threadId, history, 'mochi');
     // Generation 1 with no session: the first turn carries this history to a fresh session, as a fork does.
     const next: ThreadSummary = { ...thread, sessionId: null, sessionGeneration: 1, updatedAt: Date.now() };
-    this.#core.journal.append({ type: 'thread.moved.in', threadId, version: 1, payload: { turns: turns.size, messages: messages.length } }, () => {
-      for (const turn of turns.values()) this.#core.journal.putTurn(turn);
+    this.#core.journal.append({ type: 'thread.moved.in', threadId, version: 1, payload: { turns: turns.length, messages: messages.length } }, () => {
+      for (const turn of turns) this.#core.journal.putTurn(turn);
       for (const message of messages) this.#core.journal.putMessage(message);
       this.#core.journal.putThread(next);
     });
@@ -812,23 +786,7 @@ function readPayload(raw: unknown): BotMovePayload {
       ...(entry.builtin === undefined ? {} : { builtin: oneOf(entry.builtin, `${field}.builtin`, ['morning'] as const) }),
     };
   });
-  if (routines.filter(routine => routine.builtin).length > 1) throw invalidParams('bot.move.routines: expected at most one morning brief');
-  object(raw.history, 'bot.move.history');
-  const h = raw.history;
-  if (!Array.isArray(h.messages) || h.messages.length > MOVE_MESSAGES_MAX) throw invalidParams(`bot.move.history.messages: expected at most ${MOVE_MESSAGES_MAX} messages`);
-  let size = 0;
-  const messages = h.messages.map((entry: unknown, index: number): MovedMessage => {
-    const field = `bot.move.history.messages[${index}]`;
-    object(entry, field);
-    const message = {
-      role: oneOf(entry.role, `${field}.role`, ['user', 'assistant', 'system'] as const), text: text(entry.text, `${field}.text`, MOVE_HISTORY_MAX),
-      turn: integer(entry.turn, `${field}.turn`, 0, MOVE_MESSAGES_MAX), at: integer(entry.at, `${field}.at`, 0, Number.MAX_SAFE_INTEGER),
-    };
-    size += message.text.length;
-    if (size > MOVE_HISTORY_MAX) throw invalidParams(`bot.move.history.messages: expected at most ${MOVE_HISTORY_MAX} characters in all`);
-    return message;
-  });
-  const omitted = integer(h.omitted, 'bot.move.history.omitted', 0, Number.MAX_SAFE_INTEGER);
+  const history = checkMoveHistory(raw.history, 'bot.move.history');
   if (!Array.isArray(raw.facts) || raw.facts.length > MOVE_FACTS_MAX) throw invalidParams(`bot.move.facts: expected at most ${MOVE_FACTS_MAX} facts`);
   const facts = raw.facts.map((entry: unknown, index: number) => {
     object(entry, `bot.move.facts[${index}]`);
@@ -837,7 +795,7 @@ function readPayload(raw: unknown): BotMovePayload {
       written: integer(entry.written, `bot.move.facts[${index}].written`, 0, Number.MAX_SAFE_INTEGER),
     };
   });
-  return { v: 1, requestId, from, profile, settings, brain, routines, history: { messages, omitted }, facts };
+  return { v: 1, requestId, from, profile, settings, brain, routines, history, facts };
 }
 
 /** The three lists a moving mochi carries, checked as a profile save checks them. */

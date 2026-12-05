@@ -517,6 +517,21 @@ See [Live stream](devices.md#live-stream).
 
 ## Verification
 
+The suites run as a Dev build whatever the tree is stamped, so a tagged
+feature keeps its tests on the day a Release or a Nightly is cut.
+`testBuildVersion` in contracts names that build (`2.0.0` gives
+`2.0.0-test.0`, a Dev stamp stays). The core harness and the UI test setup take
+it, and `tests/preload.ts` puts it in `BOITE_BUILD_VERSION` for the end-to-end
+suite (`tests/e2e/lib/suite-build.ts`): the UI it builds or serves is compiled
+as that build, in `tests/e2e/.artifacts` and never in `packages/ui/dist`, and a
+core run from the sources takes it as its version (`sourceBuildVersion` in
+`packages/core/src/main.ts`). A core bundle ignores the variable, and a
+packaged UI has no feature compiled above its stamp, so no shipped app can
+turn a cut feature on with it. `shell.test.ts` drives the shell the desktop or
+the nightly workflow packaged, as its stamp made it, so its own cases cover
+what that build has; the browser files it starts run in test processes of
+their own, as the suite's build.
+
 `packages/core/test/feature-stages.test.ts` covers build kinds, tags and flags,
 Release reads for teams and councils before any app has reported, and the
 automatic goal switch. It checks settings cards in Nightly and Release,

@@ -56,6 +56,7 @@ import type { SubscriptionProxyRpcEvents, SubscriptionProxyRpcMethods } from './
 import type { TerminalsRpcEvents, TerminalsRpcMethods } from './terminals';
 import type { SharedProjectsRpcEvents, SharedProjectsRpcMethods } from './shared-projects';
 import type { ThreadsRpcEvents, ThreadsRpcMethods } from './threads';
+import type { ThreadFolderRpcMethods } from './thread-folder';
 import type { PromptSuggestionsRpcEvents } from './prompt-suggestions';
 import type { TodosRpcEvents, TodosRpcMethods } from './todos';
 import type { TraceRpcEvents, TraceRpcMethods } from './trace';
@@ -76,7 +77,9 @@ export * from './mcp-input';
 export * from './plugin-source';
 export * from './projects';
 export * from './threads';
+export * from './thread-folder';
 export * from './rewind';
+export * from './thread-moves';
 export * from './owner-thread';
 export * from './agent-tasks';
 export * from './prompt-suggestions';
@@ -163,6 +166,7 @@ export interface RpcMethods extends
   McpRpcMethods,
   ProjectsRpcMethods,
   ThreadsRpcMethods,
+  ThreadFolderRpcMethods,
   UsageRpcMethods,
   TurnsRpcMethods,
   MessagesRpcMethods,
@@ -262,7 +266,7 @@ export {
 export {
   BUILD_KINDS, FEATURE_CUTS, buildKindOf, featureCompiled, featureDefines, featureFlag, featureMarker, featureRuns, isExperimentId, markFeature, stageRuns,
   EXPERIMENT_IDS, EXPERIMENT_STAGES, FINISHED_EXPERIMENT_IDS, withFinished, effectiveExperiments, experimentListed, experimentRefusal, experimentStartRefusal, experimentsRun,
-  isReleaseVersion, listedExperiments,
+  isReleaseVersion, listedExperiments, testBuildVersion,
   EXPERIMENT_SETTINGS, experimentOfSetting, experimentalSettingRefusal, holdExperimentalSettings, isSettingExperiment, keepStoredExperimentalSettings,
   type BuildKind, type ExperimentId, type ExperimentalSetting, type FeatureStage, type FinishedExperimentId, type SettingExperimentId,
 } from './experiments.ts';

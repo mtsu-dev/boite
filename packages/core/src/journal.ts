@@ -376,7 +376,7 @@ export class Journal {
         this.db.query('DELETE FROM workflow_requests WHERE run_id IN (SELECT id FROM workflow_runs WHERE root_id = ?)').run(id);
         this.db.query('DELETE FROM workflow_runs WHERE root_id = ?').run(id);
         deleteComposerInput(this.db, id, this.collectComposerAssets);
-        for (const prefix of ['merged-pr-archive:', 'linked-pull-requests:', 'pr-watches:', 'activity:', 'activity-input:', 'activity-choice:', 'move-note:', 'compaction-tail:', 'history-start:', 'agents:handoff:', 'agents:new-session:', 'session-totals:', 'brain-sent:', 'coordination-sent:', 'account-sessions:', 'memory-notices:', 'coordination:', 'coordination-autopause:', 'delegation:', 'delegation-turns:', 'delegation-episode:', 'delegation-follow-up-end:', 'delegation-worktree:', 'spawn-origin:', 'spawns:', 'worktree-removed:', 'remote-parent:', 'created-by:', 'deferred-answers:', 'background-loss:', 'background-loss-hold:']) this.deleteSetting(`${prefix}${id}`);
+        for (const prefix of ['merged-pr-archive:', 'linked-pull-requests:', 'pr-watches:', 'activity:', 'activity-input:', 'activity-choice:', 'move-note:', 'compaction-tail:', 'history-start:', 'agents:handoff:', 'agents:new-session:', 'session-totals:', 'brain-sent:', 'coordination-sent:', 'account-sessions:', 'memory-notices:', 'coordination:', 'coordination-autopause:', 'delegation:', 'delegation-turns:', 'delegation-episode:', 'delegation-follow-up-end:', 'delegation-worktree:', 'spawn-origin:', 'spawns:', 'worktree-removed:', 'folder-gone:', 'remote-parent:', 'created-by:', 'deferred-answers:', 'background-loss:', 'background-loss-hold:', 'thread-machine-out:']) this.deleteSetting(`${prefix}${id}`);
         this.db.query('DELETE FROM threads WHERE id = ?').run(id);
         this.db.query('DELETE FROM thread_deletions WHERE thread_id = ?').run(id);
       }
@@ -522,6 +522,7 @@ export class Journal {
     const parts = this.stream.track(message);
     runWrite(this.db, 'INSERT OR REPLACE INTO messages (id, thread_id, turn_id, role, parts, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       message.id, message.threadId, message.turnId, message.role, parts, message.state, message.createdAt);
+    this.checkpoints?.noteActivity();
     if (message.parts.some(isNativeAgentPart)) this.markNativeAgents(message.id, message.threadId);
   }
 
@@ -876,22 +877,20 @@ export class Journal {
   }
 
   setSetting(key: string, value: unknown): void {
-    this.db
-      .query('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
-      .run(key, JSON.stringify(value ?? null));
+    this.db.query('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, JSON.stringify(value ?? null));
+    this.checkpoints?.noteActivity();
   }
 
   deleteSetting(key: string): void {
-    this.db.query('DELETE FROM settings WHERE key = ?').run(key);
+    this.db.query('DELETE FROM settings WHERE key = ?').run(key); this.checkpoints?.noteActivity();
   }
 
   private writeEvent(event: JournalEvent): void {
     // The message row holds what these said: one INSERT per part change bought nothing.
     if (UNWRITTEN.has(event.type)) return;
     const payload = TRAIL_ONLY.has(event.type) ? trailOf(event.payload) : event.payload;
-    this.db
-      .query('INSERT INTO events (thread_id, ts, type, version, payload) VALUES (?, ?, ?, ?, ?)')
-      .run(event.threadId, event.ts ?? Date.now(), event.type, event.version, JSON.stringify(payload ?? null));
+    this.db.query('INSERT INTO events (thread_id, ts, type, version, payload) VALUES (?, ?, ?, ?, ?)').run(event.threadId, event.ts ?? Date.now(), event.type, event.version, JSON.stringify(payload ?? null));
+    this.checkpoints?.noteActivity();
     projectQuestion(this.db, event.type, event.threadId, event.payload);
     if (event.threadId && (event.type === 'thread.rewound' || (event.type === 'thread.archived' && (event.payload as ThreadSummary).archived))) {
       this.deleteSetting(`deferred-answers:${event.threadId}`);

@@ -136,3 +136,15 @@ test('a Mark done that cannot run says why on its row', () => {
   (store as { connection: string }).connection = 'connecting';
   expect(done(thread())).toMatchObject({ disabled: true, hint: 'Not connected' });
 });
+
+test('a moved thread is pinned, archived and deleted from its menu, but a transfer in flight offers nothing to change', () => {
+  const store = stub();
+  const target = { coreId: 'c2', machine: 'Builder', projectId: 'p2', project: 'Port' };
+  const ids = (t: ThreadSummary) => threadMenuItems(store, t, { open: false, showDone: true, prLoading: false }).filter(item => !item.separator).map(item => item.id);
+  const moved = thread({ machineMove: { status: 'moved', target, thread: { threadId: 't9', title: 'Port', projectId: 'p2', project: 'Port', machine: 'Builder' } } });
+  expect(ids(moved)).toEqual(['open', 'pin', 'copy-thread-id', 'archive', 'delete']);
+  expect(threadToolItems(store, moved)).toEqual([]);
+  for (const status of ['moving', 'confirming'] as const) {
+    expect(ids(thread({ machineMove: status === 'moving' ? { status, target } : { status, target, reason: '' } }))).toEqual(['open', 'copy-thread-id']);
+  }
+});

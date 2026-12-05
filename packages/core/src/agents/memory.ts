@@ -194,6 +194,14 @@ export class MemoryKeeper {
   }
   #running(agentId: string): boolean { return this.passRunning(agentId) || this.tidy.running(agentId); }
 
+  nextTickAt(now = Date.now()): number | null {
+    let earliest = Infinity;
+    for (const keeper of this.#keepers.values()) earliest = Math.min(earliest, Math.max(now + 500, keeper.startedAt + MEMORY_PASS_MAX_MS));
+    const tidyAt = this.tidy.nextTickAt(now);
+    if (tidyAt !== null && tidyAt < earliest) earliest = tidyAt;
+    return earliest === Infinity ? null : earliest;
+  }
+
   /** Stop passes past their limit, and start the tidies due. Called on the agent runtime's tick. */
   tick(): void {
     for (const [threadId, keeper] of this.#keepers) {

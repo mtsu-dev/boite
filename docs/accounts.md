@@ -14,13 +14,14 @@ agents through a subscription gateway.
    press Send. Codex works the other way: Boite shows a code and you enter it
    on the sign-in page.
 
-OpenCode, Grok, Mistral Vibe and pi open a terminal under the row. In pi,
-type `/login` and choose your sign-in method. Follow the terminal's prompts,
-then press Close the terminal once you are signed in.
+OpenCode, Grok, Hermes Agent, Mistral Vibe and pi open a terminal under the
+row. In pi, type `/login` and choose your sign-in method. In Hermes Agent,
+choose a model and enter its key. Follow the terminal's prompts, then press
+Close the terminal once you are signed in.
 
 - Antigravity signs in with a Google account.
-- On a phone you cannot sign in or manage accounts. Do it from the computer
-  that runs Boite.
+- On a phone connected as the owner, Settings, Providers works as on a
+  computer. Other paired devices cannot open it.
 
 ## Your command-line login
 
@@ -71,13 +72,15 @@ Before each start, Boite takes them from your usual agent folder:
 | Codex | `config.toml`, `hooks.json`, `AGENTS.md`, `skills`, `rules`, `prompts`, `plugins` |
 | Grok | `config.toml`, `hooks`, `AGENTS.md`, `AGENT.md`, `skills`, `trusted_folders.toml`, `installed-plugins` |
 | pi | `settings.json`, `AGENTS.md`, `APPEND_SYSTEM.md`, `SYSTEM.md`, `extensions`, `skills`, `prompts`, `themes` |
-| OpenCode | `opencode.json`, `opencode.jsonc`, `AGENTS.md`, `package.json`, its plugin, agent, command and skill folders, and `node_modules` |
+| OpenCode | `opencode.json`, `opencode.jsonc`, `AGENTS.md`, `package.json`, its plugin, agent, command and skill folders, and `node_modules`; OpenCode 2 also shares `cli.json` |
 | Antigravity | Your user skills from `~/.gemini`; its MCP servers and settings stay out |
+| Hermes Agent | `skills`, `SOUL.md` |
 | Mistral Vibe | `config.toml`, `AGENTS.md`, `agents`, `prompts`, `skills`, `skills.toml`, `tools`, `plugins`, `hooks.toml`, `trusted_folders.toml` |
 
 An API key set inside a shared settings file applies to every account that
 uses the file. A path Boite could not share is shown under the account in
-Settings, Brain, Hooks; the agent starts without it.
+Settings, Instructions and skills, Scripts your agents run; the agent starts
+without it.
 
 ## When an account is signed out or removed
 
@@ -88,7 +91,8 @@ Settings, Brain, Hooks; the agent starts without it.
   Account removed. Press it to sign in or pick another model.
 - Removing a Boite account signs it out of Boite and deletes its files. The
   confirmation says how many conversations still use it. You cannot remove
-  an account while one of its turns runs or waits in the queue.
+  an account while one of its turns runs or waits in the queue, or while a
+  mochi uses it as its account, an allowed route or a subagent profile.
 - Boite never rotates accounts by itself. [Plugins](plugins.md) can manage
   pools of accounts.
 
@@ -96,6 +100,8 @@ Settings, Brain, Hooks; the agent starts without it.
 
 As an option, Claude Code, Codex and both OpenCode versions can go through a
 gateway you run, and Grok and Antigravity too when the gateway is Douane.
+Muse Code goes through Douane when Douane pools a Meta subscription with at
+least one account that is not disabled.
 Antigravity then uses the Google accounts Douane pools, with no Google sign-in
 in Boite. Antigravity's models, Gemini among them, run only in Antigravity:
 Google bans an account used anywhere else, so the other agents are never
@@ -112,7 +118,9 @@ Douane and CLIProxyAPI.
 While it is on:
 
 - Each proxied agent shows one account named after the gateway, and this
-  machine's own sign-ins are not used for it.
+  machine's own sign-ins are not used for it. OpenCode is the exception: it
+  adds the gateway beside its own providers, and this machine's OpenCode Go
+  sign-in still serves `opencode-go/` models.
 - Limits shows the gateway's limits, or opens its dashboard inside Boite.
   The Use Douane (or Use CLIProxyAPI) switch there turns the gateway on and
   off, from a phone too.

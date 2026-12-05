@@ -219,8 +219,8 @@
           const from = providerName(store, thread.providerId);
           const to = providerName(store, target.providerId);
           const go = await confirm.ask({
-            title: fill(strings.composer.switchTitle, { tokens: formatTokens(thread.context?.tokens ?? 0), provider: to }),
-            body: fill(strings.composer.switchBody, { provider: to }),
+            title: fill(strings.composer.switchTitle, { provider: to }),
+            body: fill(strings.composer.switchBody, { tokens: formatTokens(thread.context?.tokens ?? 0), provider: to }),
             confirmLabel: strings.composer.switchConfirm,
             cancelLabel: fill(strings.composer.switchCancel, { provider: from }),
           });

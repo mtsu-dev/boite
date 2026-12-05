@@ -40,6 +40,15 @@
       return;
     }
     trapModalTab(event, card);
+    // A held Enter, the one that sent the message behind this question, answers nothing: it would press the focused button unread.
+    if (event.key === 'Enter' && event.repeat) { event.preventDefault(); event.stopPropagation(); return; }
+    // A text field answers on Enter; a checkbox (Remember my choice) toggles, as Space does.
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'checkbox' && card?.contains(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.target.click();
+      return;
+    }
     if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement && card?.contains(event.target)) {
       event.preventDefault();
       event.stopPropagation();
@@ -85,6 +94,9 @@
           <span id="confirm-note-hint">{note.hint}</span>
           <span class="note-count" data-testid="confirm-note-count">{fill(note.count, { count: count(confirm.typed.length), max: count(note.max) })}</span>
         </div>
+      {/if}
+      {#if request.remember}
+        <label class="remember"><input type="checkbox" data-testid="confirm-remember" bind:checked={confirm.remember} /><span>{request.remember}</span></label>
       {/if}
       <div class="actions">
         <button type="button" class="ghost" data-cancel data-testid="confirm-cancel" onclick={() => confirm.answer(false)}>
@@ -154,8 +166,21 @@
   }
   .note-count { margin-left: auto; font-variant-numeric: tabular-nums; }
 
+  .remember {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+    font-size: var(--text-sm);
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+  }
+  .remember input { margin: 0; accent-color: var(--color-accent); }
+
+  /* Three long labels (a French phone) take two rows rather than leaving the card. */
   .actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-2);
     margin-top: var(--space-4);

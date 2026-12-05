@@ -30,12 +30,17 @@ export interface ComposerAttachment {
   assetId: string;
 }
 
+/** Why a prompt queued behind a failed compaction (`ComposerQueuedPrompt.afterCompaction`) is held. */
+export const COMPACTION_FAILED = 'The compaction before this message failed; send it as is or compact again.';
+
 export interface ComposerQueuedPrompt {
   id: string;
   text: string;
   attachments: ComposerAttachment[];
   previewReferences?: PreviewReference[];
   afterBoundary?: string;
+  /** The compaction turn this prompt follows: it goes once that turn is done, and is held if the compaction fails. */
+  afterCompaction?: string;
   choice?: ComposerChoice;
   /** The enqueueing app's experiments, retained across reconnect and restart. */
   experiments?: ExperimentId[];
@@ -132,8 +137,12 @@ export interface ComposerRpcMethods {
     params: { threadId: string; prompt: string; clientRequestId: string };
     result: { requestId: string; status: 'queued' | 'held' | 'sent'; turnId?: string; reason?: string };
   };
-  /** sendNow interrupts the active turn before delivering queued input as a new turn. Pending cards still hold delivery. */
-  'composer.put': { params: Pick<ComposerRecord, 'section' | 'id' | 'value'> & { expectedRevision: number; sendNow?: true }; result: { accepted: boolean; record: ComposerRecord } };
+  /**
+   * sendNow interrupts the active turn before delivering queued input as a new turn. Pending cards still hold delivery.
+   * `sendNowFor` names the queued message the click was for: only that one, still at the head, has a hold behind a
+   * failed compaction (`COMPACTION_FAILED`) lifted.
+   */
+  'composer.put': { params: Pick<ComposerRecord, 'section' | 'id' | 'value'> & { expectedRevision: number; sendNow?: true; sendNowFor?: string }; result: { accepted: boolean; record: ComposerRecord } };
   'composer.asset.put': { params: { attachment: Attachment; incognito?: true }; result: { assetId: string } };
   'composer.asset.get': { params: { assetId: string }; result: Attachment };
 }

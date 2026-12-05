@@ -42,11 +42,29 @@ export class ContactMailboxes {
   #prunedAt = 0;
 
   readonly #core: Core;
-  constructor(core: Core) {
+  readonly #onWork: (() => void) | undefined;
+  constructor(core: Core, onWork?: () => void) {
     this.#core = core;
+    this.#onWork = onWork;
     this.#off = core.bus.onAny(name => {
-      if (name === 'contacts.updated' || name === 'group.updated') queueMicrotask(() => this.tick());
+      if (name === 'contacts.updated' || name === 'group.updated') {
+        this.#onWork?.();
+        queueMicrotask(() => this.tick());
+      }
     });
+  }
+
+  #isAdmitted(box: Mailbox): boolean {
+    try { this.#admitted(box); return true; } catch { return false; }
+  }
+
+  hasWork(): boolean {
+    if (this.#busy.size > 0) return true;
+    if (this.#sources().some(route => !this.route(route.threadId, route.coreId))) return true;
+    const boxes = this.#mailboxes();
+    if (boxes.some(box => !box.notified && !this.#isAdmitted(box))) return true;
+    if (!boxes.length || contactsOff(this.#core) || !this.#initialized) return false;
+    return this.#core.journal.db.query('SELECT 1 FROM temp.contact_route_attempts LIMIT 1').get() !== null;
   }
 
   #self(): string { return this.#core.coordination.card().coreId; }
@@ -313,6 +331,7 @@ export class ContactMailboxes {
     const existing = boxes.find(box => box.source.coreId === source.coreId && box.source.threadId === source.threadId && box.coreId === contact.coreId && box.stamp === stamp && box.contactAt === contactAt);
     const box: Mailbox = { id: existing?.id ?? `${PREFIX}${randomUUID()}`, source, coreId: contact.coreId, name: contact.name, contactAt, stamp, sentAt: Math.max(existing?.sentAt ?? 0, sentAt) };
     this.#core.journal.setSetting(MAILBOXES, [...boxes.filter(entry => entry.id !== box.id), box]);
+    this.#onWork?.();
     return box;
   }
   #valid(box: Mailbox): void {
@@ -330,6 +349,7 @@ export class ContactMailboxes {
     const now = Date.now();
     const wire: AgentLetter = { id: randomUUID(), origin: 'contact', from: { coreId: box.coreId, threadId: request.id, title: `Answer to your request to ${name}`.slice(0, 200), machine: name, resources: '', status: 'idle', mode: 'brief' }, to: { coreId: this.#self(), threadId: box.id }, toTitle: box.source.title, text: body, replyTo: null, createdAt: now, expiresAt: now + RESIDENT_LETTER_TTL_MS, status: 'received', error: null, contact: { coreId: box.coreId, name } };
     this.#store(box.id, 'in', wire, { ...wire, to: { coreId: box.source.coreId, threadId: box.source.threadId } });
+    this.#onWork?.();
     queueMicrotask(() => this.tick());
     return true;
   }
@@ -350,6 +370,7 @@ export class ContactMailboxes {
     else delete accepted.origin;
     const canonical = { ...accepted, to: { coreId: box.source.coreId, threadId: box.source.threadId }, toTitle: box.source.title, toProject: box.source.project, toMachine: box.source.machine };
     const stored = this.#store(box.id, 'in', accepted, canonical);
+    this.#onWork?.();
     queueMicrotask(() => this.tick());
     return stored.wire;
   }

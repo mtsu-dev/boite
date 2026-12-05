@@ -34,9 +34,12 @@ import { CodeCheckpoints } from './threads/code-checkpoints.ts';
 import { ThreadCards } from './threads/cards.ts';
 import { AUTO_COMPACT_LABEL, AutoCompaction } from './threads/auto-compact.ts';
 import { BackgroundCompaction } from './threads/background-compact.ts';
+import { SummaryCompaction } from './threads/summary-compact.ts';
+import { compactRefusal } from './threads/compact-refusal.ts';
 import { CacheKeepalive } from './threads/cache-keepalive.ts';
 import { DeferredInput } from './threads/deferred.ts';
 import { MOVE_NOTE_PREFIX, pendingMove, ThreadMove } from './threads/move.ts';
+import { ThreadMachineMoves } from './threads/move-machine.ts';
 import { ThreadSpawns } from './threads/spawn.ts';
 import { checkTurnRequest, titleOf } from './threads/inputs.ts';
 import { RestartHandoff } from './threads/handoff.ts';
@@ -113,6 +116,7 @@ export class ThreadStore {
   readonly codeCheckpoints: CodeCheckpoints;
   /** `threads.move`. */
   readonly moves: ThreadMove;
+  readonly machineMoves: ThreadMachineMoves;
   /** `agent.spawn`. */
   readonly spawns: ThreadSpawns;
   /** `agent.done`: the agent's own Done, applied when its turn ends. */
@@ -121,6 +125,8 @@ export class ThreadStore {
   readonly autoCompact: AutoCompaction;
   /** The experimental `backgroundCompaction` setting: copies compacted ahead of the limit. */
   readonly backgroundCompact: BackgroundCompaction;
+  /** Compaction for an agent without its own: a summary, then a fresh session (`threads/summary-compact.ts`). */
+  readonly summaryCompaction: SummaryCompaction;
   /** The native session each account of a thread left, for a switch back (`threads/account-sessions.ts`). */
   readonly accountSessions: AccountSessions;
   /** The `cacheKeepalive` setting: pings that keep a waiting thread's prompt cache warm. */
@@ -157,10 +163,12 @@ export class ThreadStore {
     this.branching = new ThreadBranching(core, this);
     this.codeCheckpoints = new CodeCheckpoints(core);
     this.moves = new ThreadMove(core, this);
+    this.machineMoves = new ThreadMachineMoves(core, this);
     this.spawns = new ThreadSpawns(core, this);
     this.agentDone = new AgentDoneRequests(core, this);
     this.autoCompact = new AutoCompaction(core, this);
     this.backgroundCompact = new BackgroundCompaction(core, this);
+    this.summaryCompaction = new SummaryCompaction(core);
     this.accountSessions = new AccountSessions(core);
     this.cacheKeepalive = new CacheKeepalive(core, this);
     this.resumes = new ResumePlanner(core, this);
@@ -324,6 +332,7 @@ export class ThreadStore {
     speed?: string | null;
     permissionMode?: ThreadSummary['permissionMode'];
   }, resumeOnSwitch = false): ThreadSummary {
+    this.machineMoves.assertWritable(params.threadId);
     const thread = this.require(params.threadId);
     this.#checkSelection(thread, params.expectedSelectionVersion);
     const next: ThreadSummary = { ...thread };
@@ -415,6 +424,7 @@ export class ThreadStore {
   }
 
   archive(threadId: ThreadId, archived: boolean, onlyIfIdle = false, plugin?: { pluginId: string; pluginName: string }): ThreadSummary {
+    this.machineMoves.assertManageable(threadId);
     const thread = this.require(threadId);
     if (archived && onlyIfIdle) assertIdleFamily(this.#core, threadId, plugin ? 'automatic' : 'explicit');
     if (!archived && (this.#removing.has(threadId) || this.#core.projects.isRemoving(thread.projectId))) {
@@ -428,6 +438,7 @@ export class ThreadStore {
         const dismissed = [...new Set([...(state.dismissed ?? []), ...(state.binding ? [state.binding.url] : [])])];
         this.#core.journal.setSetting(archiveStateKey(threadId), { ...state, reason: undefined, generation: state.generation + 1, dismissed, restoredCheckout: { projectId: thread.projectId, cwd: thread.cwd, branch: thread.branch } });
       } else {
+        this.machineMoves.forgetOnArchive(threadId);
         const state = archiveState(this.#core.journal, threadId);
         // A plugin's archive (threads/plugin-archive.ts) names it; any other drops an automatic one's reason.
         const reason = plugin ? { type: 'plugin' as const, ...plugin, archivedAt: Date.now() } : undefined;
@@ -500,6 +511,7 @@ export class ThreadStore {
   }
 
   async remove(threadId: ThreadId): Promise<void> {
+    this.machineMoves.assertManageable(threadId);
     const root = this.require(threadId);
     if (root.agentSessionId || root.parentThreadId) {
       throw refused('threadId: delete a conversation from its parent; a mochi\'s thread goes when the mochi is archived', { threadId, field: 'threadId', expected: 'a top-level conversation without agentSessionId' });
@@ -548,6 +560,7 @@ export class ThreadStore {
   purgeDeleted(): void { purgeExpiredThreads(this.#core); }
 
   pin(threadId: ThreadId, pinned: boolean): ThreadSummary {
+    this.machineMoves.assertManageable(threadId);
     const thread = this.require(threadId);
     // Pinning twice is not a change: no journal row, no event, the same summary back.
     if (thread.pinned === pinned) return this.#withLoad(thread);
@@ -562,6 +575,7 @@ export class ThreadStore {
    * thread with no prompt yet, or while an earlier ask is still running.
    */
   retitle(threadId: ThreadId): Promise<ThreadSummary> {
+    this.machineMoves.assertWritable(threadId);
     return this.titles.retitle(threadId);
   }
 
@@ -574,25 +588,27 @@ export class ThreadStore {
     return this.startTurn(threadId, { prompt: protocol === 'echo' ? '[compact]' : '/compact', ...(automatic ? { display: AUTO_COMPACT_LABEL } : {}) }, { kind: 'compact', automatic }, { expectedSelectionVersion });
   }
 
-  /** Why this thread's agent cannot compact, or null. */
+  /** Why this thread's agent cannot compact, or null (`threads/compact-refusal.ts`). */
   compactRefusal(thread: ThreadSummary): string | null {
-    // A provider Boite no longer has, `providers/retired.ts`, runs nothing: there is nothing to compact.
-    const protocol = this.#core.providers.get(thread.providerId)?.protocol;
-    if (protocol === undefined) return 'this thread\'s provider is not installed';
-    if (!thread.sessionId) return 'this thread has no native session to compact';
-    if (protocol === 'acp' && !this.agentState.commands.get(thread.id)?.some((command) => command.name === 'compact')) {
-      return 'this agent has not advertised a compact command';
-    }
-    return null;
+    return compactRefusal(this.#core, thread);
   }
 
+  readonly #rewinding = new Set<ThreadId>();
+
+  isRewinding(threadId: ThreadId): boolean { return this.#rewinding.has(threadId); }
+
   /** Edit a sent message: it and everything after it leave the thread (`threads/branching.ts`). */
-  rewind(threadId: ThreadId, messageId: MessageId, images = false): Promise<ThreadRewind> {
-    return this.branching.rewind(threadId, messageId, images);
+  async rewind(threadId: ThreadId, messageId: MessageId, images = false): Promise<ThreadRewind> {
+    this.machineMoves.assertWritable(threadId);
+    if (this.isRewinding(threadId)) throw refused('A message edit is already in progress', { threadId });
+    this.#rewinding.add(threadId);
+    try { return await this.branching.rewind(threadId, messageId, images); }
+    finally { this.#rewinding.delete(threadId); }
   }
 
   /** A new thread with the history up to and including a message (`threads/branching.ts`). */
   fork(threadId: ThreadId, messageId: MessageId, worktree: boolean): Promise<ThreadSummary> {
+    this.machineMoves.assertWritable(threadId);
     return this.branching.fork(threadId, messageId, worktree);
   }
 
@@ -701,6 +717,7 @@ export class ThreadStore {
     // Accept the prompt and its queued status in one commit before starting the driver.
     this.#core.bus.afterCommit(() => {
       const accepted = this.#core.journal.db.transaction(() => {
+        if (origin.kind === 'user') this.machineMoves.cancelForInput(threadId);
         let reservation: (() => void) | undefined, admitted: (() => void) | undefined;
         this.#core.journal.append({ type: 'turn.queued', threadId, version: 1, payload: turn }, () => {
           reservation = this.#core.delegation.prepareTurnReservation(threadId, operation);
@@ -834,6 +851,7 @@ export class ThreadStore {
   }
 
   recoverTurn(params: RpcParams<'turns.recover'>): Turn {
+    this.machineMoves.assertWritable(params.threadId);
     return this.#recovery.recover(params);
   }
 

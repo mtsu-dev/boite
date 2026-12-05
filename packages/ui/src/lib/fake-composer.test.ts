@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { RpcErrorCode, type ComposerChoice, type ComposerRecord, type ComposerValue } from '@boite/contracts';
+import { COMPACTION_FAILED, RpcErrorCode, type ComposerChoice, type ComposerRecord, type ComposerValue } from '@boite/contracts';
 import { FakeClient } from './fake-client';
 
 const clients: FakeClient[] = [];
@@ -277,4 +277,55 @@ test('a live mode update does not hide an effort change and return in the fake',
   await client.call('composer.put', { section: 'inputs', id: thread.id, expectedRevision: saved.revision, value: saved.value, sendNow: true });
   expect(await queuedIds(client, thread.id)).toEqual(['mode-after-effort-return']);
   expect(await userTexts(client, thread.id)).not.toContain('Wait for the new selection');
+});
+
+test.each([false, true])('as the core, a prompt queued behind a compaction that failed is held, unless Send now asked for it (%s)', async (sendNow) => {
+  // `?retry=usage-unknown` leaves t-trace's last turn failed: it stands in for the compaction.
+  window.history.replaceState(null, '', '/?retry=usage-unknown');
+  try {
+    const client = await ready();
+    const thread = await client.call('threads.get', { threadId: 't-trace' });
+    const failed = thread.turns.at(-1)!;
+    expect(failed.status).toBe('error');
+    const choice: ComposerChoice = { providerId: thread.providerId, accountId: thread.accountId, model: thread.model,
+      effort: thread.effort, permissionMode: thread.permissionMode, speed: thread.speed ?? null };
+    const queued = value('');
+    queued.input.queued.push({ id: 'after-compact', text: 'Meant for the summary', attachments: [], choice, afterCompaction: failed.id });
+    await client.call('composer.put', { section: 'inputs', id: 't-trace', expectedRevision: 0, value: queued, ...(sendNow ? { sendNow, sendNowFor: 'after-compact' } : {}) });
+    const sent = async () => (await client.call('threads.get', { threadId: 't-trace' })).messages.some(message => message.parts.some(part => part.type === 'text' && part.text === 'Meant for the summary'));
+    if (sendNow) {
+      await vi.waitFor(async () => expect(await sent()).toBe(true));
+      return;
+    }
+    await vi.waitFor(async () => {
+      const input = (await client.call('composer.list', {})).find(row => row.id === 't-trace')!.value!.input;
+      expect(input.paused).toBe(true);
+      expect(input.queued[0]?.request?.failed).toBe(COMPACTION_FAILED);
+    });
+    expect(await sent()).toBe(false);
+    // A Send now that crossed the hold arrives with the held record merged in: it still sends the message as is.
+    const held = (await client.call('composer.list', {})).find(row => row.id === 't-trace')!;
+    await client.call('composer.put', { section: 'inputs', id: 't-trace', expectedRevision: held.revision, value: held.value!, sendNow: true, sendNowFor: 'gone-message' });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(await sent()).toBe(false);
+    const still = (await client.call('composer.list', {})).find(row => row.id === 't-trace')!;
+    await client.call('composer.put', { section: 'inputs', id: 't-trace', expectedRevision: still.revision, value: still.value!, sendNow: true, sendNowFor: 'after-compact' });
+    await vi.waitFor(async () => expect(await sent()).toBe(true));
+  } finally { window.history.replaceState(null, '', '/'); }
+});
+
+test('as the core, a prompt meant for a summary waits for a turn started after the compaction instead of steering into it', async () => {
+  const client = await ready(20);
+  const thread = await client.call('threads.get', { threadId: 't-trace' });
+  // Any finished turn stands in for the compaction that already ended.
+  const compaction = thread.turns.findLast(turn => turn.status === 'done')!;
+  await client.call('turns.start', { threadId: thread.id, prompt: '[tool] Review the workspace' });
+  const working = (await client.call('threads.get', { threadId: thread.id })).turns.at(-1)!;
+  const queued = value('');
+  queued.input.queued.push({ id: 'after-compact', text: 'Meant for the summary', attachments: [], choice: choiceOf(thread), afterCompaction: compaction.id });
+  await client.call('composer.put', { section: 'inputs', id: thread.id, expectedRevision: 0, value: queued });
+  await vi.waitFor(async () => expect(await queuedIds(client, thread.id)).toEqual([]), { timeout: 3000 });
+  const message = (await client.call('threads.get', { threadId: thread.id })).messages
+    .find(entry => entry.role === 'user' && entry.parts.some(part => part.type === 'text' && part.text === 'Meant for the summary'))!;
+  expect(message.turnId).not.toBe(working.id);
 });

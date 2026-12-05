@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
-import { MESSAGE_PAGE, MESSAGE_PAGE_MAX, boundedMessageWindow, pageBytes, pageBytesProblem, resumeAnchor, snapshotOptionsProblem } from '@boite/contracts';
+import { MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, boundedMessageWindow, pageBytes, pageBytesProblem, resumeAnchor, snapshotOptionsProblem } from '@boite/contracts';
 import type { Message, MessageSync, RpcParams, Thread, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core';
+import type { Journal } from '../journal';
 import { invalidParams, refused } from '../errors';
 import type { AgentState } from './agent-state';
 import { readMemoryEvents } from './memory-read';
@@ -11,18 +11,71 @@ import { contactHistoryHold } from '../contacts/letter-scopes';
 
 type PageTransport = ReturnType<typeof pageTransport>;
 type Options = Pick<RpcParams<'threads.get'>, 'limit' | 'maxBytes' | 'compactTools' | 'compactFiles' | 'compactImages' | 'compactToolParts' | 'omitThinking' | 'omitTools' | 'around' | 'sync' | 'open'>;
+
+const optionsKey = (options: Options) =>
+  `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}`;
+
 // A deferred part hashes its stored digest, so a hidden change still invalidates a proof.
-const withDigests = (_key: string, value: unknown) => {
-  if (value === null || typeof value !== 'object') return value;
-  const digest = previewDigests.get(value);
-  if (digest === undefined) return value;
-  const attachment = attachmentProofs.get(value);
-  return attachment === undefined ? { ...value, outputDigest: digest } : { ...attachment, dataDigest: digest };
-};
+// Only message parts carry preview digests, so rewrite only affected parts and keep JSON.stringify on its fast path.
+function withPartDigests(messages: Message[]): Message[] {
+  let changed = false;
+  const out = messages.map((message) => {
+    let partsChanged = false;
+    const parts = message.parts.map((part) => {
+      if (part === null || typeof part !== 'object') return part;
+      const digest = previewDigests.get(part);
+      if (digest === undefined) return part;
+      partsChanged = true;
+      const attachment = attachmentProofs.get(part);
+      return attachment === undefined ? { ...part, outputDigest: digest } : { ...attachment, dataDigest: digest };
+    });
+    if (!partsChanged) return message;
+    changed = true;
+    return { ...message, parts };
+  });
+  return changed ? out : messages;
+}
+
 /** Over the rows as read, deferred content included: the same rows read with other options are another proof. */
-const hash = (messages: Message[], options: Options) => createHash('sha256')
-  .update(`${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}`)
-  .update(JSON.stringify(messages, withDigests)).digest('base64url');
+const hash = (messages: Message[], key: string) => new Bun.CryptoHasher('sha256')
+  .update(key)
+  .update(JSON.stringify(withPartDigests(messages)))
+  .digest('base64url');
+
+interface CachedResume {
+  dbStamp: string;
+  proof: MessageSync;
+  tailCount: number;
+  tailTurns: Turn[];
+  anchorOffset: number;
+}
+const PROOF_CACHE_MAX = 64;
+const proofCaches = new WeakMap<Journal, Map<string, CachedResume>>();
+
+function dbStamp(journal: Journal): string {
+  const changes = (journal.db.query('SELECT total_changes() AS n').get() as { n: number }).n;
+  const version = (journal.db.query('PRAGMA data_version').get() as { data_version: number }).data_version;
+  return `${changes}:${version}`;
+}
+
+function proofCacheOf(journal: Journal): Map<string, CachedResume> {
+  let cache = proofCaches.get(journal);
+  if (!cache) proofCaches.set(journal, cache = new Map());
+  return cache;
+}
+
+function sameProof(a: MessageSync, b: MessageSync): boolean {
+  if (a.from !== b.from || a.hash !== b.hash) return false;
+  if (!a.prefix && !b.prefix) return true;
+  return !!a.prefix && !!b.prefix && a.prefix.first === b.prefix.first && a.prefix.count === b.prefix.count && a.prefix.hash === b.prefix.hash;
+}
+
+function rememberProof(journal: Journal, cacheKey: string, entry: CachedResume): void {
+  const cache = proofCacheOf(journal);
+  cache.delete(cacheKey);
+  cache.set(cacheKey, entry);
+  if (cache.size > PROOF_CACHE_MAX) cache.delete(cache.keys().next().value!);
+}
 
 /** Validate new options before an opening can change the socket or unread state. */
 function checkSnapshotOptions(options: Options): void {
@@ -39,16 +92,47 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   // The snapshot contains buffered text; later events contain only subsequent text.
   core.journal.flushDeltas();
   core.bus.flush();
+  const key = optionsKey(options);
+  const known = options.sync && options.sync !== true ? options.sync : undefined;
+  const canCache = !core.journal.hasOpenMessages();
+  const stamp = options.sync && canCache ? dbStamp(core.journal) : null;
+  const cacheKey = `${thread.id}\0${key}`;
+  if (known && after !== undefined && stamp !== null) {
+    const cached = proofCaches.get(core.journal)?.get(cacheKey);
+    if (cached && cached.dbStamp === stamp && limit >= cached.tailCount && sameProof(cached.proof, known) && cached.proof.from === after) {
+      return {
+        ...thread,
+        messagesFrom: after,
+        messagesSync: cached.proof,
+        messagesUnchanged: true as const,
+        messages: [],
+        memoryEvents: readMemoryEvents(core.journal, thread.id),
+        commands: state.commands.get(thread.id) ?? [],
+        background: state.background.get(thread.id) ?? [],
+        suggestion: state.suggestions.get(thread.id) ?? null,
+        backgroundHistory: state.backgroundHistory.list(thread.id),
+        activity: core.activity.get(thread.id),
+        messagesBefore: null,
+        messageOffset: cached.anchorOffset,
+        turns: [...cached.tailTurns],
+        ...contactHistoryHold(core, thread.id),
+      };
+    }
+  }
   const from = after === undefined ? null : core.journal.messageRowid(thread.id, after);
   // Budgets apply to what the client receives, so compacted parts never block
   // a page. The proof covers the stored rows, deferred content included.
-  const transport = pageTransport(options, options.compactImages ? core.media.lookup(thread.id) : undefined);
-  const known = options.sync && options.sync !== true ? options.sync : undefined;
+  const transport = pageTransport({
+    compactTools: options.compactTools, compactFiles: options.compactFiles,
+    compactImages: options.compactImages, compactToolParts: options.compactToolParts,
+    omitThinking: options.omitThinking, omitTools: options.omitTools,
+  }, options.compactImages ? core.media.lookup(thread.id) : undefined);
   const prefix = known?.prefix;
-  const preceding = from === null || !prefix ? undefined : prefix.count === 0 ? [] :
-    core.journal.listMessagePage(thread.id, { ...transport, beforeRowid: from, limit: prefix.count }).messages;
+  const precedingPage = from === null || !prefix ? undefined : prefix.count === 0 ? { messages: [], sent: [] } :
+    core.journal.listMessagePage(thread.id, { ...transport, beforeRowid: from, limit: prefix.count });
+  const preceding = precedingPage?.messages;
   const verified = !prefix || (preceding && known?.from === after && prefix.count === preceding.length
-    && prefix.first === (preceding[0]?.id ?? after) && prefix.hash === hash(preceding, options));
+    && prefix.first === (preceding[0]?.id ?? after) && prefix.hash === hash(preceding, key));
   const tail = from === null || !verified ? null : core.journal.listMessagesFrom(thread.id, from, limit, transport.project, transport);
   // A tail is what the client misses, whole; only a page is cut to `maxBytes`.
   const page = tail === null ? pageAround(core, thread.id, options.around, limit, transport, pageBytes(options.maxBytes)) : { ...tail, before: null, after: null };
@@ -56,14 +140,40 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   const anchor = options.sync ? resumeAnchor({ messages: page.messages, turns }) : null;
   const anchorIndex = anchor === null ? -1 : page.messages.findIndex(message => message.id === anchor);
   const heldPrefix = tail === null ? page.messages.slice(0, anchorIndex) : preceding && [...preceding, ...page.messages.slice(0, anchorIndex)];
+  const reusePrefixHash = tail !== null && anchorIndex === 0 && verified && prefix !== undefined;
   const proof: MessageSync | undefined = anchor === null ? undefined : {
-    from: anchor, hash: hash(page.messages.slice(anchorIndex), options),
+    from: anchor, hash: hash(page.messages.slice(anchorIndex), key),
     ...(heldPrefix && heldPrefix.length <= MESSAGE_PAGE_MAX ? {
-      prefix: { first: heldPrefix[0]?.id ?? anchor, count: heldPrefix.length, hash: hash(heldPrefix, options) },
+      prefix: { first: heldPrefix[0]?.id ?? anchor, count: heldPrefix.length, hash: reusePrefixHash ? prefix.hash : hash(heldPrefix, key) },
     } : {}),
   };
   const unchanged = tail !== null && after !== undefined && known?.from === after &&
-    known.hash === (proof?.from === after ? proof.hash : hash(tail.messages, options));
+    known.hash === (proof?.from === after ? proof.hash : hash(tail.messages, key));
+  const messageOffset = positionOf(core, thread.id, tail === null ? page.messages[0]?.id : after);
+  if (proof && stamp !== null && (page.after === null || page.after === undefined) && dbStamp(core.journal) === stamp) {
+    const tailMessages = anchorIndex === 0 ? page.messages : page.messages.slice(anchorIndex);
+    const tailSent = anchorIndex === 0 ? page.sent : page.sent.slice(anchorIndex);
+    // `listMessagesFrom` rejects even a single message above MESSAGE_PAGE_MAX_BYTES; match that cap before caching.
+    const fitsResumeTail = tail !== null || tailSent.length !== 1 || Buffer.byteLength(JSON.stringify(tailSent[0])) + 2 <= MESSAGE_PAGE_MAX_BYTES;
+    // When the anchor advances across a resume, preceding + moved prefix can exceed MESSAGE_PAGE_MAX_BYTES;
+    // uncached `listMessagePage` would cut a multi-message prefix above that ceiling and reject the proof.
+    let fitsPrefix = true;
+    if (proof.prefix && tail !== null && anchorIndex > 0 && precedingPage) {
+      const heldPrefixSent = [...precedingPage.sent, ...page.sent.slice(0, anchorIndex)];
+      if (heldPrefixSent.length > 1) fitsPrefix = Buffer.byteLength(JSON.stringify(heldPrefixSent)) <= MESSAGE_PAGE_MAX_BYTES;
+    }
+    if (fitsResumeTail && fitsPrefix) {
+      const tailTurnIds = new Set(tailMessages.map(message => message.turnId));
+      const tailTurns = anchorIndex === 0 ? turns : turns.filter(turn => tailTurnIds.has(turn.id) || turn.status === 'running' || turn.status === 'queued');
+      rememberProof(core.journal, cacheKey, {
+        dbStamp: stamp,
+        proof,
+        tailCount: tailMessages.length,
+        tailTurns,
+        anchorOffset: messageOffset + anchorIndex,
+      });
+    }
+  }
   return {
     ...thread,
     ...(tail === null || after === undefined ? {} : { messagesFrom: after }),
@@ -78,7 +188,7 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
     activity: core.activity.get(thread.id),
     messagesBefore: page.before,
     ...(page.after === null ? {} : { messagesAfter: page.after }),
-    messageOffset: positionOf(core, thread.id, tail === null ? page.messages[0]?.id : after),
+    messageOffset,
     turns,
     ...contactHistoryHold(core, thread.id),
   };
