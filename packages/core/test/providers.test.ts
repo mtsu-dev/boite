@@ -377,6 +377,22 @@ describe('providers', () => {
     }
   });
 
+  test('a revision key that cannot be saved is told, and still serves the run', () => {
+    const other = mkdtempSync(join(tmpdir(), 'boite-revision-'));
+    try {
+      // A folder where the key goes: nothing can be written there.
+      mkdirSync(join(other, 'descriptor-revision.key'));
+      const warnings: string[] = [];
+      const registry = new ProviderRegistry(other, message => warnings.push(message));
+      const revision = registry.list().loaded[0]!.descriptorRevision;
+      expect(revision).toEqual(expect.any(String));
+      expect(registry.list().loaded[0]!.descriptorRevision).toBe(revision);
+      expect(warnings).toEqual([expect.stringContaining('descriptor revision key could not be saved')]);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
   test('an unsupported executable resolver is rejected at its field', () => {
     const body = validDescriptor();
     body.profiles = { windows: { detect: {}, executable: [{ kind: 'registry', value: 'anything' }], isolation: {} } };

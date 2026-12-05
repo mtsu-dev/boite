@@ -131,3 +131,31 @@ test('a list answered on a reload cut off before the accounts came counts as old
   load({ accounts: accounts.map(account => account.id === 'acc-1' ? { ...account, label: 'Signed in again' } : { ...account }) });
   expect(models.probedModels['claude::acc-1']).toBeUndefined();
 });
+
+test('a descriptor a live event changed, its catalog drop lost with the link, drops that list at the next load', () => {
+  const { store, models, lists, load } = machine();
+  load();
+  models.takeProbed('claude::acc-1', first);
+  // `providers.updated` lands with the new descriptor; the link drops before `providers.catalogsDropped`.
+  const changed = providers.map(provider => ({ ...provider, descriptorRevision: 'r2' }));
+  store.providers = retainRows(store.providers, changed);
+  lists.listIn('providers');
+  load({ providers: changed });
+  expect(models.probedModels['claude::acc-1']).toBeUndefined();
+});
+
+test('a list answered under an account a live event changed stays over two reloads, the first cut off before the accounts came', () => {
+  const { store, models, lists, load } = machine();
+  load();
+  models.takeProbed('claude::acc-1', first);
+  const renamed = accounts.map(account => account.id === 'acc-1' ? { ...account, label: 'Renamed' } : { ...account });
+  // The link comes back; while its accounts.list waits, `accounts.updated` renames acc-1 and its new list answers.
+  load({ accounts: 'cut' }, () => {
+    store.accounts = retainRows(store.accounts, renamed);
+    models.dropProbes('acc-1');
+    lists.droppedLive('accounts', ['acc-1']);
+    models.takeProbed('claude::acc-1', later);
+  });
+  load({ accounts: renamed });
+  expect(models.probedModels['claude::acc-1']).toEqual(later);
+});

@@ -11,7 +11,7 @@ test('agents a core without catalog drops sends drop its lists before the plain 
     store: { core: { features: {} }, probedModels: {}, installStates: {} },
     accounts: { takeProviders: () => order.push('take') },
     models: { dropProviderProbes: () => order.push('drop') },
-    connection: { agents: { listIn: (list: string) => order.push(`in ${list}`) } },
+    connection: { agents: { listIn: (list: string) => order.push(`in ${list}`), droppedLive: (list: string) => order.push(`live ${list}`) } },
     metadataRevision: { providers: 0 },
     off: [],
     clientGeneration: 0,
@@ -19,5 +19,5 @@ test('agents a core without catalog drops sends drop its lists before the plain 
   } as unknown as StoreContext;
   listen(ctx, client as unknown as Client);
   handlers['providers.updated']!({ loaded: [{ id: 'opencode' }], rejected: [] });
-  expect(order).toEqual(['take', 'drop', 'in providers']);
+  expect(order).toEqual(['take', 'drop', 'live providers', 'in providers']);
 });

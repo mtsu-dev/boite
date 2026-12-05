@@ -216,8 +216,12 @@ export class ProviderRegistry {
   /** Each descriptor read, keyed-hashed once: the same content as the probe cache compares (`sameSetupAs`). */
   readonly #revisions = new WeakMap<ProviderDescriptor, string>();
 
-  constructor(dataDir: string) {
+  /** Told when the revision key cannot be saved: every start then makes another, and clients drop their lists each time. */
+  readonly #warn: (message: string) => void;
+
+  constructor(dataDir: string, warn: (message: string) => void = () => {}) {
     this.#dataDir = dataDir;
+    this.#warn = warn;
     this.installs = new InstallManager(dataDir);
     // Before the first resolution: a candidate that names a major resolves at once from what the last run read.
     loadVersions(join(dataDir, VERSIONS_FILE));
@@ -253,12 +257,14 @@ export class ProviderRegistry {
     try { text = readFileSync(file, 'utf8').trim(); } catch { /* the first start, or a key to replace */ }
     if (/^[0-9a-f]{64}$/.test(text)) return this.#revisionKey = Buffer.from(text, 'hex');
     const key = randomBytes(32);
-    // A key that cannot be saved still serves this run; the next one makes another, and clients drop their lists once.
+    // A key that cannot be saved still serves this run; the next one makes another, and clients drop their lists again.
     try {
       mkdirSync(this.#dataDir, { recursive: true });
       writeFileSync(file, `${key.toString('hex')}\n`, { mode: 0o600 });
       if (process.platform !== 'win32') chmodSync(file, 0o600);
-    } catch { /* kept in memory */ }
+    } catch (error) {
+      this.#warn(`the descriptor revision key could not be saved, so clients drop their model lists at every start: ${error instanceof Error ? error.message : String(error)}`);
+    }
     return this.#revisionKey = key;
   }
 

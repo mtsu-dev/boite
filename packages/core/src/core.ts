@@ -436,7 +436,7 @@ export class Core {
       (moved) => this.bus.emit('client.desktopExperiments', moved),
       this.version,
     );
-    this.providers = new ProviderRegistry(this.dataDir);
+    this.providers = new ProviderRegistry(this.dataDir, message => this.logs.warn(message, { source: 'providers', event: 'provider.revision-key-failed' }));
     this.providers.loadSwitches(this.journal.getSetting(PROVIDER_SWITCHES));
     this.providers.policyBlock = (id) => {
       const key = this.policy.providerBlock(id);

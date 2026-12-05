@@ -27,8 +27,9 @@ export class AgentLists {
   #by: Client | null = null;
   /** Who the last hello named; anything the machine sent before (lists, catalogs) is that core's and principal's. */
   #heard: string | null = null;
-  /** The rows each list last came with, as live events then kept them: a load that brings a row otherwise drops the
-   * model lists probed under it. A load cut off before a list came leaves that list's rows as they were. */
+  /** The rows each list last came with, or that a live drop of their lists (`droppedLive`) met: a load that brings a
+   * row otherwise drops the model lists probed under it. A row a live event changed, its drop lost with the link,
+   * still counts as changed; a load cut off before a list came leaves that list's rows as they were. */
   #rows: Partial<Record<List, Rows>> = {};
   /** The model lists on screen when this load began: the ones answered since were answered under its rows. */
   #probedAtLoad: Record<string, ModelInfo[]> = {};
@@ -40,8 +41,6 @@ export class AgentLists {
   loading(): void {
     const { models, store } = this.ctx;
     models.flushModels();
-    // Live events since a list came are not changes the link missed; a list `heard` or `forget` let go stays untracked.
-    for (const list of this.#in) if (this.#rows[list]) this.#rows[list] = rowsOf(store[list], list === 'providers');
     // Before any list of this core, the copy's rows stand for its last ones: its model list of an agent changed while
     // the app was closed goes as a reload's would.
     const startup = this.ctx.connection.startup;
@@ -50,6 +49,20 @@ export class AgentLists {
     if (!this.#rows.accounts && copied.length > 0) this.#rows.accounts = rowsOf(copied, false);
     this.#probedAtLoad = models.probedModels;
     this.#in = new Set();
+  }
+
+  /**
+   * The client dropped the model lists of these rows as a live event of the machine said (`accounts.updated`,
+   * `providers.catalogsDropped`): the lists answered next are held under the rows now on screen.
+   */
+  droppedLive(list: List, ids: readonly string[]): void {
+    const rows = this.#rows[list];
+    if (!rows) return;
+    const now = rowsOf(this.ctx.store[list], list === 'providers');
+    for (const id of ids) {
+      const row = now.get(id);
+      if (row === undefined) rows.delete(id); else rows.set(id, row);
+    }
   }
 
   /** Once the machine sent both lists on this load, the plain models cache, held under both, is read back. */

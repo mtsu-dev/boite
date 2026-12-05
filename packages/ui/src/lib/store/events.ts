@@ -366,6 +366,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     // The core forgets its probe for a changed account; so does the UI, or
     // the picker offers a model the core no longer accepts.
     models.dropProbes(account.id);
+    ctx.connection.agents.droppedLive('accounts', [account.id]);
   });
   // The five below also reach the client that made the call, so every handler
   // has to survive being applied twice.
@@ -376,6 +377,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     const { [accountId]: _gone, ...rest } = s.logins;
     s.logins = rest;
     models.dropProbes(accountId);
+    ctx.connection.agents.droppedLive('accounts', [accountId]);
   });
   on('brain.configured', () => { void s.loadBrainCommands(); });
   on('subscriptionProxy.quotasUpdated', quotas => accounts.acceptProxyQuotas(quotas));
@@ -419,7 +421,9 @@ export function listen(ctx: StoreContext, client: Client): void {
     ctx.accounts.takeProviders(loaded, rejected);
     // A core that names no drop dropped every list on any change: the cache read back below leaves them out.
     if (s.core?.features?.catalogDrops !== true) {
-      models.dropProviderProbes([...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])]);
+      const dropped = [...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])];
+      models.dropProviderProbes(dropped);
+      ctx.connection.agents.droppedLive('providers', dropped);
     }
     // The machine's providers are in: with its accounts, the plain models cache is read back before a held write goes.
     ctx.connection.agents.listIn('providers');
@@ -428,6 +432,7 @@ export function listen(ctx: StoreContext, client: Client): void {
   // now refuses. The other agents' lists stand, as they do in the core.
   on('providers.catalogsDropped', ({ providerIds }) => {
     models.dropProviderProbes(providerIds);
+    ctx.connection.agents.droppedLive('providers', providerIds);
   });
   on('providers.probed', ({ providerId, accountId, models: probed }) => {
     models.takeProbed(probeKey(providerId, accountId), probed);
