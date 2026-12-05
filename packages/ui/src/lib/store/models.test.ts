@@ -256,12 +256,19 @@ describe('a restore of the plain models cache', () => {
     expect(reader.modelsOf('opencode', 'acc-o')[0]?.effort).toEqual(scale);
   });
 
-  test('brings back no catalog the machine dropped before it', () => {
-    cacheOf({ [key]: [{ id: 'm', name: 'M' }] });
+  test('brings back no catalog the machine dropped before it, on this launch or the next, and keeps the others', () => {
+    const codex = 'codex::acc-c';
+    cacheOf({ [key]: [{ id: 'm', name: 'M' }], [codex]: [{ id: 'c', name: 'C' }] });
     const reader = acp();
+    // The drop finds nothing probed in this session: no write of its own waits.
     reader.dropProviderProbes(['opencode']);
     reader.restoreModels();
     expect(reader.probedModels[key]).toBeUndefined();
+    expect(reader.probedModels[codex]).toEqual([{ id: 'c', name: 'C' }]);
+    const next = acp();
+    next.restoreModels();
+    expect(next.probedModels[key]).toBeUndefined();
+    expect(next.probedModels[codex]).toEqual([{ id: 'c', name: 'C' }]);
   });
 });
 

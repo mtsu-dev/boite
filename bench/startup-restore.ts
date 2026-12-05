@@ -101,13 +101,15 @@ interface Marks {
   missed: string | null;
   /** Whether the effort chip was on screen in the frame the field first was reachable; null when it never was. */
   chip: boolean | null;
+  /** Whether the first input event left the field holding the key alone, with the restored conversation on screen. */
+  typedOn: boolean | null;
 }
 /** `taps`: the taps on the phone's field before it took the focus, 0 on desktop. */
 interface Run extends Marks { kept: boolean; taps: number; /** The first input event in any field, kept or not. */ typedAny: number | null }
 
 /** Installed before the page's own scripts on every document of the measured launch. */
 const PROBE = `(() => {
-  const marks = window.__restore = { list: null, fcp: null, socket: null, hello: null, transcript: null, composer: null, focus: null, typed: null, send: null, ready: null, jump: 0, missed: null, chip: null };
+  const marks = window.__restore = { list: null, fcp: null, socket: null, hello: null, transcript: null, composer: null, focus: null, typed: null, send: null, ready: null, jump: 0, missed: null, chip: null, typedOn: null };
   const Native = WebSocket;
   window.WebSocket = class extends Native {
     constructor(...args) {
@@ -117,7 +119,12 @@ const PROBE = `(() => {
     }
   };
   const field = () => document.querySelector('[data-testid="composer-input"]');
-  document.addEventListener('input', (event) => { if (event.target === field()) marks.typed ??= performance.now(); }, true);
+  document.addEventListener('input', (event) => {
+    if (event.target !== field() || marks.typed !== null) return;
+    marks.typed = performance.now();
+    // A prefilled draft or another conversation's field would not count the key as taken where it had to be.
+    marks.typedOn = event.target.value === ${JSON.stringify(KEY)} && shown();
+  }, true);
   document.addEventListener('focusin', (event) => { if (event.target === field()) marks.focus ??= performance.now(); }, true);
   document.addEventListener('pointerdown', (event) => {
     if (marks.composer === null || marks.focus !== null || event.target === field()) return;
@@ -302,9 +309,11 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       await sleep(1_000);
       const marks = await page.evaluate<Marks>('window.__restore');
       if (PROFILE_OUT !== '') writeFileSync(PROFILE_OUT, JSON.stringify(((await page.send('Profiler.stop', {})) as { profile: unknown }).profile));
-      // A key typed into some field counts only in the conversation the launch had to restore: a run whose transcript
-      // never came failed to restore, whatever its field holds.
-      const kept = marks.transcript !== null && await page.evaluate<boolean>(`document.querySelector('[data-testid="composer-input"]')?.value === ${JSON.stringify(KEY)}`);
+      // A key typed into some field counts only in the conversation the launch had to restore: its input event came
+      // with that conversation on screen and an empty field, and at the end the field still holds the key alone with the
+      // conversation still shown. A run whose transcript never came failed to restore, whatever its field holds.
+      const kept = marks.transcript !== null && marks.typedOn === true && await page.evaluate<boolean>(`document.querySelector('[data-testid="composer-input"]')?.value === ${JSON.stringify(KEY)} &&
+        [...document.querySelectorAll('[data-testid="timeline"] [data-mid^="msg_fixture"]')].some(node => node.checkVisibility({ visibilityProperty: true }))`);
       // The machine keeps the conversation's draft: the next run starts from an empty field again.
       await page.evaluate(`(field => { if (!field) return; field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('[data-testid="composer-input"]'))`);
       await sleep(1_500);
@@ -325,7 +334,7 @@ function median(values: (number | null)[]): number | null {
   return present.length % 2 === 1 ? present[middle]! : (present[middle - 1]! + present[middle]!) / 2;
 }
 
-const PHASES: [Exclude<keyof Marks, 'jump' | 'missed' | 'chip'>, string][] = [
+const PHASES: [Exclude<keyof Marks, 'jump' | 'missed' | 'chip' | 'typedOn'>, string][] = [
   ['fcp', 'first contentful paint'],
   ['socket', 'socket open'],
   ['hello', 'first frame from the machine'],

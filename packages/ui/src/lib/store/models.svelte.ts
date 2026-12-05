@@ -300,7 +300,10 @@ export class Models {
     this.#droppedHere.add(scope);
     this.#restored = Object.fromEntries(Object.entries(this.#restored).filter(([key]) => !droppedBy(scope, key)));
   }
-  /** The provider (`p:<id>`) and account (`a:<id>`) scopes whose lists this connection dropped: the cache's stay out. */
+  /**
+   * The provider (`p:<id>`) and account (`a:<id>`) scopes whose lists this connection dropped: the cache's stay out.
+   * It covers a drop before the restore; `#drop` filtering `#restored` covers one after it. Both orders happen.
+   */
   #droppedHere = new Set<string>();
   /** The keys a probe is running for, so the picker can say it is reading. */
   probingModels = $state<string[]>([]);
@@ -430,10 +433,12 @@ export class Models {
     if (cached && typeof cached === 'object' && sameJson(s.providers, cached.providers ?? null) && sameJson(s.accounts, cached.accounts ?? null)) {
       // A catalog the machine dropped on this connection stays out: the cache still holds the old one.
       const dropped = [...this.#droppedHere];
-      const entries = Object.entries(cached.models ?? {}).filter((entry): entry is [string, ModelInfo[]] =>
-        Array.isArray(entry[1]) && entry[1].every(m => typeof m?.id === 'string' && typeof m?.name === 'string') &&
-        !dropped.some(scope => droppedBy(scope, entry[0])));
+      const valid = Object.entries(cached.models ?? {}).filter((entry): entry is [string, ModelInfo[]] =>
+        Array.isArray(entry[1]) && entry[1].every(m => typeof m?.id === 'string' && typeof m?.name === 'string'));
+      const entries = valid.filter(([listKey]) => !dropped.some(scope => droppedBy(scope, listKey)));
       this.#restored = Object.fromEntries(entries);
+      // The disk loses it too, or the next launch would read it back: the drop found nothing of this session to write.
+      if (entries.length !== valid.length) this.saveModels();
       // A scale the copy lent that the cache names too is the machine's, as the cache's own would be.
       for (const lentKey of Object.keys(this.#lent)) {
         this.#relend(lentKey, (scale, id) => scale.kept && this.#cacheNames(lentKey, id, scale.effort) ? { ...scale, kept: false } : scale);

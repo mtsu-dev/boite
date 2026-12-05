@@ -423,8 +423,9 @@ Each runs on loopback and behind a relay that adds 150 ms of round trip to the
 entry page and the socket; the service worker serves the cached assets. The
 relay does not delay the TCP handshake, so the slow link's times are a floor.
 A phase counts from the start of the first animation frame that shows it.
-A run keeps the key only if the long conversation's transcript was drawn, and
-the first tap takes the field only when the field's focus was seen after it.
+A run keeps the key only if the long conversation's transcript was drawn, the
+field's first input event left it holding the key alone with that conversation
+on screen, and it still does so at the end. The first tap takes the field only when the field's focus was seen after it.
 The typed phase counts only a kept key: a lost one reads "never" in that row,
 and its raw input time stays in the run's line and the JSON (`typedAny`).
 
@@ -538,9 +539,9 @@ after the other with
 The machine's load was 15 during the before runs and 28 during the after runs,
 from other work: the times are not comparable between the two and are given
 for the after build only. The counts are what changed. A rerun of the phone
-cells on the final revision, at load 12, kept 0 px, 5/5 chips, 5/5 first
-taps and 5/5 keys, with the key typed at 1393 (1804) ms on loopback and
-2428 (2631) ms on the slow link.
+cells on the final revision, at load 9, kept 0 px, 5/5 chips, 5/5 first
+taps and 5/5 keys, with the key typed at 1262 (2120) ms on loopback and
+2144 (2969) ms on the slow link.
 
 Two causes put the phone's field 48 px off, both on the way the models
 reach the composer:
@@ -567,7 +568,9 @@ so the field does not move when it comes and goes.
   ([android-native](android-native.md)). The phone cells run the web bundle in
   Chromium at phone size with a slowed CPU; they share the store, the
   composer and the row that moved, not the WebView's start or its file
-  loading. Measuring it needs a phone on `adb`, which this run did not have.
+  loading. Measuring it needs an arm64 phone on `adb`, which this run did not
+  have, and a build whose WebView a DevTools client can drive: the CI's APK is
+  a release build of a `tauri` without its `devtools` feature.
 - The desktop app. It loads its UI from itself in the system webview:
   WebKitGTK on Linux has no DevTools protocol for this bench to drive, and
   WebView2 needs Windows. Its start is in `bench/startup.ts`.
