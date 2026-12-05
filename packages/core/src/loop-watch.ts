@@ -12,7 +12,7 @@
  */
 
 /** How often the watch ticks; a tick later than its period plus `MIN_STALL_MS` is a stall. */
-const TICK_MS = 250;
+const TICK_MS = 1_000;
 const MIN_STALL_MS = 1_000;
 /** Work shorter than this is not worth naming in a stall. */
 const NOTE_MS = 50;

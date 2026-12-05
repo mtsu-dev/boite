@@ -25,9 +25,10 @@ import { RemoteDelegation } from './delegation/remote.ts';
 import { childBusy, childQuestions, childSnapshot, localMember, teamState } from './delegation/members.ts';
 import { sentBack } from './workflows/follow-up.ts';
 import type { Connection } from './router.ts';
-import { delegationLetters, INCOMPLETE_PROVIDER_DELIVERY, pendingMail, stoppedQueuedLetter } from './delegation/pending-mail.ts';
+import { delegationLetters, INCOMPLETE_PROVIDER_DELIVERY, pendingMail, stoppedQueuedLetter, sweepPendingMail } from './delegation/pending-mail.ts';
 import { composerOwnsFollowUp } from './threads/stopped-input.ts';
 import { stageComposerResult, clearComposerResult, composerResultSuppressed, stageChildStop, stopUnscheduled } from './delegation/composer-results.ts';
+import { DeadlineTimer } from './timers.ts';
 
 interface AgentRow { thread_id: string; root_id: string; request_id: string; fingerprint: string; profile_id: string; task: string }
 interface LetterRow { data: string; fingerprint: string }
@@ -54,7 +55,7 @@ export class Delegation {
   /** Permission requests of delegated agents, by id: when their parent hears of one still open. */
   readonly #permissionWakes = new Map<RequestId, { threadId: string; at: number }>();
   readonly #off: () => void;
-  readonly #timer: ReturnType<typeof setInterval>;
+  readonly #timer = new DeadlineTimer(() => this.#tick());
 
   readonly #core: Core;
 
@@ -74,9 +75,12 @@ export class Delegation {
       snapshot: threadId => childSnapshot(core, threadId),
       prepareStop: (threadId, reportResult) => this.#prepareStop(threadId, reportResult),
       instructed: threadId => { this.#stopped.delete(threadId); },
-      file: (letter, rootId, senderId, recipientId, requestId, fingerprint) => this.#core.journal.append({ type: 'delegation.sent', threadId: rootId, version: 1, payload: letter }, () => {
-        this.#core.journal.db.query('INSERT OR IGNORE INTO delegation_messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(letter.id, rootId, senderId, recipientId, requestId, fingerprint, letter.status, letter.createdAt, JSON.stringify(letter));
-      }),
+      file: (letter, rootId, senderId, recipientId, requestId, fingerprint) => {
+        this.#core.journal.append({ type: 'delegation.sent', threadId: rootId, version: 1, payload: letter }, () => {
+          this.#core.journal.db.query('INSERT OR IGNORE INTO delegation_messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(letter.id, rootId, senderId, recipientId, requestId, fingerprint, letter.status, letter.createdAt, JSON.stringify(letter));
+        });
+        if (letter.status === 'received') this.#schedule();
+      },
       update: (letter, status, error) => this.#update(letter, status, error),
     });
     // A core that died preserves relationships/results, but restarts no paid work: a team
@@ -144,10 +148,11 @@ export class Delegation {
         this.#cardClosed(event.threadId, event.requestId);
       }
     });
-    // The tick remains for expiry and a steer a driver was not ready for.
-    this.#timer = setInterval(() => this.#tick(), 1000);
-    this.#timer.unref?.();
+    // The tick remains for expiry and a steer a driver was not ready for; arm it only when work is pending.
+    if (pendingMail(core.journal.db).length > 0) this.#schedule();
   }
+
+  #schedule(): void { if (!this.#closed) this.#timer.schedule(1000); }
 
   #track(job: Promise<void>): void {
     this.#jobs.add(job);
@@ -233,7 +238,9 @@ export class Delegation {
   }
   /** The tick skips a held team's mail, so a resume hands over its backlog now. */
   #handOver(rootId: string): void {
-    for (const row of this.#core.journal.db.query("SELECT DISTINCT recipient_id FROM delegation_messages WHERE root_id = ? AND status = 'received'").all(rootId) as { recipient_id: string }[]) this.#kick(row.recipient_id);
+    const waiting = this.#core.journal.db.query("SELECT DISTINCT recipient_id FROM delegation_messages WHERE root_id = ? AND status = 'received'").all(rootId) as { recipient_id: string }[];
+    if (waiting.length > 0) this.#schedule();
+    for (const row of waiting) this.#kick(row.recipient_id);
     this.#track(recoverComposerResults(this.#core, rootId));
   }
   validateConfig(value: DelegationConfig, previous?: DelegationConfig): DelegationConfig { return checkConfig(this.#core, value, previous); }
@@ -427,6 +434,7 @@ export class Delegation {
       this.#core.journal.db.query('INSERT INTO delegation_messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(letter.id, root.id, sender.id, recipient.id, requestId, fingerprint, letter.status, letter.createdAt, JSON.stringify(letter));
     });
     if (recipient.archived) this.retirements.revive(recipient, post); else post();
+    if (letter.status === 'received') this.#schedule();
     for (const id of [sender.id, recipient.id]) this.#core.threads.runner.noteMail(id, letter.createdAt);
     // An explicit new instruction resumes this child only. It cannot resume a paused team.
     this.#stopped.delete(recipient.id);
@@ -442,6 +450,7 @@ export class Delegation {
     this.#core.journal.append({ type: 'delegation.delivery', threadId: letter.to.threadId, version: 1, payload: { id: letter.id, status, error } }, () => {
       this.#core.journal.db.query('UPDATE delegation_messages SET status = ?, data = ? WHERE id = ?').run(status, JSON.stringify({ ...letter, status, error }), letter.id);
     });
+    if (status === 'received') this.#schedule();
     this.#core.bus.whenCommitted(() => {
       const thread = this.#core.journal.getThread(letter.to.threadId);
       if (thread) this.#changed(thread.parentThreadId ?? thread.id);
@@ -634,6 +643,7 @@ export class Delegation {
     else if (!child?.parentThreadId || !this.delegated(child.id)) return;
     else this.#changed(child.parentThreadId);
     this.#permissionWakes.set(request.id, { threadId: child.id, at: Date.now() });
+    this.#schedule();
   }
   #wake(child: ThreadSummary, requestId: RequestId, text: string): void {
     if (this.remote.parentOf(child.id)) { this.remote.letter(child.id, { origin: 'question', requestId: `question:${requestId}`, text }); return; }
@@ -669,7 +679,7 @@ export class Delegation {
   /** Re-reads a child's wait: keeps watching it while a wake is expected, tells its parent or its run once it is interrupted. */
   #settleWait(thread: ThreadSummary): void {
     const wait = withLoad(this.#core, thread).backgroundWait ?? null;
-    if (wait?.state === 'waiting' && wait.until !== null) this.#wakeDeadlines.set(thread.id, wait.until);
+    if (wait?.state === 'waiting' && wait.until !== null) { this.#wakeDeadlines.set(thread.id, wait.until); this.#schedule(); }
     else this.#wakeDeadlines.delete(thread.id);
     // A step its parent sent back to work waits for that parent, as a subagent does, not for its run.
     const step = this.#core.workflows.owns(thread.id) && !sentBack(this.#core, thread.id);
@@ -831,6 +841,7 @@ export class Delegation {
     for (const threadId of this.#core.threads.agentState.backgroundHistory.takeInterrupted()) this.#backgroundChanged(threadId);
     // A child for a parent elsewhere whose cut did not go on: that stop is final now.
     this.remote.restate();
+    if (pendingMail(this.#core.journal.db).length > 0 || this.#permissionWakes.size > 0 || this.#wakeDeadlines.size > 0) this.#schedule();
     return resumed;
   }
   /** What an agent reads about its team on a turn ([guide](./delegation/guide.ts)). */
@@ -848,21 +859,10 @@ export class Delegation {
     });
   }
   #tick(): void {
-    if (this.#closed) return;
-    // The journal closed without this module: nothing left to deliver or expire, so the timer stops.
-    if (this.#core.journal.isClosed()) { clearInterval(this.#timer); return; }
+    if (this.#closed || this.#core.journal.isClosed()) return;
     // A result never expires, so only other letters are parsed. A paused or off team takes no
     // mail; its letters wait for the owner, whose resume kicks them (`configure`).
-    const rows = pendingMail(this.#core.journal.db);
-    const recipients = new Set<string>(), configs = new Map<string, DelegationConfig>();
-    for (const row of rows) {
-      const letter = row.data === null ? null : JSON.parse(row.data) as AgentLetter;
-      if (letter && letter.expiresAt <= Date.now()) { this.#update(letter, 'expired', 'Message expired before delivery'); continue; }
-      if (recipients.has(row.recipient_id)) continue;
-      let config = configs.get(row.root_id);
-      if (config === undefined) configs.set(row.root_id, config = this.config(row.root_id));
-      if (config.enabled && !config.paused) recipients.add(row.recipient_id);
-    }
+    const { pending, recipients } = sweepPendingMail(this.#core.journal.db, rootId => this.config(rootId), letter => this.#update(letter, 'expired', 'Message expired before delivery'));
     for (const threadId of recipients) this.#track(this.#deliver(threadId).catch(error => { if (this.#live()) this.#core.log('warn', `delegation ${threadId}: ${messageOf(error)}`); }));
     // A wake that did not come in time: the child is done, or interrupted, and its row says so.
     const now = Date.now();
@@ -883,6 +883,7 @@ export class Delegation {
       if (thread.parentThreadId) this.#changed(thread.parentThreadId);
       else this.remote.state(threadId);
     }
+    if (pending > 0 || this.#permissionWakes.size > 0 || this.#wakeDeadlines.size > 0) this.#schedule();
   }
   #remove(threadId: string): void {
     this.remote.removed(threadId);
@@ -894,6 +895,6 @@ export class Delegation {
     this.#core.journal.db.query('DELETE FROM delegated_agents WHERE thread_id = ? OR root_id = ?').run(threadId, threadId);
     this.#core.journal.db.query('DELETE FROM delegation_messages WHERE root_id = ? OR sender_id = ? OR recipient_id = ?').run(threadId, threadId, threadId);
   }
-  beginClose(): void { this.waits.close(); this.remote.close(); this.#closing.abort(); clearInterval(this.#timer); this.#off(); this.#summaries.clear(); this.#pendingChanges.clear(); this.#nativeActive.clear(); this.#wakeDeadlines.clear(); this.#permissionWakes.clear(); }
+  beginClose(): void { this.waits.close(); this.remote.close(); this.#closing.abort(); this.#timer.clear(); this.#off(); this.#summaries.clear(); this.#pendingChanges.clear(); this.#nativeActive.clear(); this.#wakeDeadlines.clear(); this.#permissionWakes.clear(); }
   async close(): Promise<void> { this.beginClose(); }
 }

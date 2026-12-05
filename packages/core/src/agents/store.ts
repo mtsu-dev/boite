@@ -172,6 +172,7 @@ export class AgentStore {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Invalidation, at most once a second: the first change goes at once, the rest of the second after it. */
   changed(): void {
+    this.core.agentRuntime?.nudge();
     if (this.timer) return;
     const wait = this.last + CHANGED_EVERY_MS - Date.now();
     const emit = () => {

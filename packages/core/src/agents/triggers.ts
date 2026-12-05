@@ -384,6 +384,7 @@ export class AgentTriggers {
       const retry = this.#watchRetries.get(trigger.id);
       const delayMs = reason === 'limit' ? WATCH_RETRY_MAX_MS : retry ? Math.min(retry.delayMs * 2, WATCH_RETRY_MAX_MS) : WATCH_RETRY_MS;
       this.#watchRetries.set(trigger.id, { folder: project.path, at: Date.now() + delayMs, delayMs });
+      this.#core.agentRuntime?.nudge(delayMs);
       if (!retry || this.#records.find('trigger', trigger.id)?.watchUnavailableReason !== reason) {
         this.#core.log('warn', `trigger ${trigger.id}: could not watch its project: ${messageOf(error)}`);
         this.#watchStatus(trigger.id, true, reason);
@@ -410,6 +411,7 @@ export class AgentTriggers {
         onAnchor: realPath => { this.#writeAnchor(trigger.id, { folder: project.path, realPath }); },
       });
       this.#watches.set(trigger.id, { folder: project.path, ...watch });
+      this.#core.agentRuntime?.nudge();
     } catch (error) { failed(error); return; }
   }
 
@@ -584,10 +586,12 @@ export class AgentTriggers {
     // Keep coalescing into an already busy-queued wake without converting it to a cooldown deferral.
     if (existing && !existing.deferred) {
       this.#pending.set(trigger.id, { ...existing, event: merged, fileWatch: fileWatch ?? existing.fileWatch });
+      this.#core.agentRuntime?.nudge();
       return { outcome: 'queued', turnId: null };
     }
     if (this.#cooldown(trigger) > 0) {
       this.#pending.set(trigger.id, { event: merged, requestId, fileWatch, deferred: true });
+      this.#core.agentRuntime?.nudge();
       if (trigger.lastOutcome !== 'queued') this.#outcome(trigger.id, null, 'queued', Date.now());
       return { outcome: 'queued', turnId: null };
     }
@@ -609,6 +613,7 @@ export class AgentTriggers {
     const queue = wake.test ? this.#pendingTests : this.#pending;
     if (held === 'busy' || held === 'off') {
       queue.set(trigger.id, wake.deferred ? { ...wake, deferred: undefined } : wake);
+      this.#core.agentRuntime?.nudge();
       if (!wake.test && wake.event.kind === 'webhook' && !fromTick && at !== null) this.#recordWebhookAt(trigger.id, at);
       if (!fromTick || trigger.lastOutcome !== 'queued') {
         this.#outcome(trigger.id, null, 'queued', at ?? Date.now());
@@ -650,6 +655,14 @@ export class AgentTriggers {
       lastFiredAt: nextFiredAt, lastOutcome: outcome, lastOutcomeAt: outcomeAt,
     });
     this.#core.workforce.changed();
+  }
+
+  nextTickAt(now = Date.now()): number | null {
+    if (this.#watches.size > 0 || this.#pending.size > 0 || this.#pendingTests.size > 0) return now + 500;
+    if (this.#watchRetries.size === 0) return null;
+    let earliest = Infinity;
+    for (const retry of this.#watchRetries.values()) earliest = Math.min(earliest, retry.at);
+    return Math.max(now + 500, earliest);
   }
 
   /** The mochi scheduler checks file watch roots and retries unavailable watches and pending events. */

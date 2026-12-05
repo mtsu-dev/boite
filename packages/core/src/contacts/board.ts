@@ -357,6 +357,8 @@ export class SharedBoard {
         // Both calls capture their current scheduler/process records synchronously, before awaiting exit.
         await Promise.all(captured.flatMap(id => [this.core.scheduler.stopAndWait(id), this.core.procs.stopAndWait(id)]));
         if (fingerprint(this.core.journal.getSetting(bindingKey) ?? null) !== fingerprint(binding)) throw refused('board.stop: the user replaced the worker activity during stop');
+        // Sweep any process launched while the turn was winding down before scheduler settlement.
+        if (captured.some(id => this.core.procs.liveCount(id) > 0)) await Promise.all(captured.map(id => this.core.procs.stopAndWait(id)));
       }
       const current = this.core.activity.get(p.worker.threadId);
       let unsettled: {threadId: string; processes: number; status?: string} | undefined;

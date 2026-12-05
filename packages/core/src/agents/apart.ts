@@ -250,6 +250,13 @@ export class ApartRuns {
     }
   }
 
+  nextTickAt(now = Date.now()): number | null {
+    if (this.#lost.length > 0) return now;
+    let next = this.#sweepAt;
+    for (const run of this.#runs.values()) next = Math.min(next, Math.max(now + 500, run.startedAt + APART_PASS_MAX_MS));
+    return next;
+  }
+
   /** Stops passes past their limit, ends the ones a restart lost and sweeps old checkpoints. Called on the agent runtime's tick. */
   tick(now = Date.now()): void {
     for (const run of this.#lost.splice(0)) {
