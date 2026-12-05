@@ -287,7 +287,7 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       if (PROFILE_OUT !== '') writeFileSync(PROFILE_OUT, JSON.stringify(((await page.send('Profiler.stop', {})) as { profile: unknown }).profile));
       const kept = await page.evaluate<boolean>(`document.querySelector('[data-testid="composer-input"]')?.value === ${JSON.stringify(KEY)}`);
       // The machine keeps the conversation's draft: the next run starts from an empty field again.
-      await page.evaluate(`(field => { field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('[data-testid="composer-input"]'))`);
+      await page.evaluate(`(field => { if (!field) return; field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('[data-testid="composer-input"]'))`);
       await sleep(1_500);
       return { ...marks, kept, taps };
     } finally {

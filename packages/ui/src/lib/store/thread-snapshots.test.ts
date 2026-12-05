@@ -1351,3 +1351,59 @@ test('the copy keeps the agents and the models of the open conversation\'s accou
     agents: { providers: JSON.parse(JSON.stringify(store.providers)), accounts: JSON.parse(JSON.stringify(store.accounts)), models: { key, list: [{ id: 'listed', name: 'Listed' }] } }
   }), { timeout: 4000 });
 });
+
+test('the copy\'s models leave no name behind when the machine answers as someone else', async () => {
+  const { store, backend, row, key, model } = await keptAgents();
+  let hello = false;
+  let holdLists = true;
+  stubSocket(backend, method => method === 'hello' ? !hello : holdLists, [], {}, 'session');
+  const boot = store.boot();
+  // Another account of the same agent, whose own list was never read: it names a model from what other lists said.
+  const elsewhere = { providerId: row.providerId, accountId: 'another-test-account', model: model.id, effort: null, permissionMode: null };
+  await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  hello = true;
+  await vi.waitFor(() => expect(store.startupListPainted).toBe(false));
+  const held = store.probedModels[key];
+  const named = store.modelOf(elsewhere as never)?.name;
+  holdLists = false;
+  await boot;
+  expect(held).toBeUndefined();
+  expect(named).not.toBe(model.name);
+});
+
+test('a model list that comes after the copy was written is written into it', async () => {
+  const { snapshots, store, scope, backend } = await returning();
+  const target = 't-descriptors';
+  const machine = backend.core!.coreId!;
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.open(target);
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.open).toBe(target), { timeout: 4000 });
+  const first = (await snapshots.readList(scope, machine))?.list.agents?.models;
+  const thread = store.openThread!;
+  await store.probeModels(thread.providerId, thread.accountId, true);
+  expect(store.probedModels[`${thread.providerId}::${thread.accountId}`]?.length).toBeGreaterThan(0);
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.agents?.models).not.toEqual(first), { timeout: 3000 });
+});
+
+test('a model list too large for the copy leaves the copy its conversations', async () => {
+  const { snapshots, store, scope, backend } = await returning();
+  const target = 't-descriptors';
+  const machine = backend.core!.coreId!;
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.open(target);
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.open).toBe(target), { timeout: 4000 });
+  const writeList = vi.spyOn(snapshots, 'writeList');
+  const thread = store.openThread!;
+  const key = `${thread.providerId}::${thread.accountId}`;
+  // About 2.1 MB of JSON: more than the whole copy may hold.
+  const catalog = Array.from({ length: 7200 }, (_, index) => ({ id: `test-model-${index}`, name: 'a'.repeat(280) }));
+  store.probedModels = { ...store.probedModels, [key]: catalog };
+  store.rememberStartupList();
+  await vi.waitFor(() => expect(writeList).toHaveBeenCalled(), { timeout: 4000 });
+  expect(await writeList.mock.results.at(-1)?.value).not.toBe(false);
+  const list = (await snapshots.readList(scope, machine))?.list;
+  expect(list?.open).toBe(target);
+  expect(list?.agents).toBeUndefined();
+});

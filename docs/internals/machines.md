@@ -526,7 +526,12 @@ applies a pick. The saved credential selects
 the list before hello. The core's identity and principal are checked when it
 answers, and live rows replace the cached data in place. The agents stay the
 copy's until `providers.list` and `accounts.list` answer, and a purge in that
-window takes them off with the rest of the copy.
+window takes them off with the rest of the copy. The kept model list stays out
+of the names remembered across accounts and of the models cache until the
+machine sends its own (`Models.showKept`), so a purge leaves none of it. The
+agents are written after the rows and only whole: a catalog too large for what
+the rows leave is left out, and a model list that arrives after a write is
+written again.
 
 Until that hello, the list's core id and principal stand in for the live ones
 (`StartupListState.identity`): `DeviceSnapshots` reads (`mayHold`, `read`, never

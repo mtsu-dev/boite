@@ -12,7 +12,7 @@ import type { StoreContext } from './context';
 import { probeKey } from './models.svelte';
 
 /** The copy's agents as the Store holds them: a list the machine replaced is no longer the same object. */
-interface ShownAgents { providers: unknown; accounts: unknown; models: { key: string; list: unknown } | null }
+interface ShownAgents { providers: unknown; accounts: unknown; models: string | null }
 
 const encoder = new TextEncoder();
 /** How long a copy shows with no hello before its notice says so: a machine that answers says hello well within it. */
@@ -424,8 +424,8 @@ export class StartupListState {
     store.installStates = installStatesOf(agents.providers);
     store.accounts = agents.accounts;
     const kept = agents.models && !store.probedModels[agents.models.key] ? agents.models : null;
-    if (kept) store.probedModels = { ...store.probedModels, [kept.key]: kept.list };
-    return { providers: store.providers, accounts: store.accounts, models: kept ? { key: kept.key, list: store.probedModels[kept.key]! } : null };
+    if (kept) this.ctx.models.showKept(kept.key, kept.list);
+    return { providers: store.providers, accounts: store.accounts, models: kept?.key ?? null };
   }
 
   /** What the copy showed of the agents and the machine did not replace goes with the rest of the copy. */
@@ -434,10 +434,7 @@ export class StartupListState {
     const { store } = this.ctx;
     if (store.providers === agents.providers) { store.providers = []; store.installStates = {}; }
     if (store.accounts === agents.accounts) store.accounts = [];
-    const models = agents.models;
-    if (models && store.probedModels[models.key] === models.list) {
-      store.probedModels = Object.fromEntries(Object.entries(store.probedModels).filter(([key]) => key !== models.key));
-    }
+    if (agents.models !== null) this.ctx.models.dropKept(agents.models);
   }
 
   /** The machine listed its providers or its accounts: once both are its own, a purge leaves the agents alone. */
@@ -530,8 +527,7 @@ export class StartupListState {
         const { hostname, dataDir, channel } = store.core!;
         const layout = projectThreadView.snapshot(new Set(this.#projectKeys(endpoint, projects).values()), store.visible);
         const history: ThreadSummary[] = [];
-        const agents = this.#keptAgents(id ? shown : null);
-        const held: StartupList = { principal, projectIdentity: { hostname, dataDir, channel }, layout, projects, collapsed, open: id, threads: [], history, ...agents ? { agents } : {} };
+        const held: StartupList = { principal, projectIdentity: { hostname, dataDir, channel }, layout, projects, collapsed, open: id, threads: [], history };
         const budget = STARTUP_LIST_BYTES - encoder.encode(JSON.stringify(held)).byteLength;
         const live = new Map(store.threads.map(row => [row.id, row]));
         if (shown && id && !live.has(id) && !this.#pages.has(id) && !this.#preview?.history.has(id)) live.set(id, summaryOf(shown));
@@ -539,6 +535,14 @@ export class StartupListState {
         if (!held.threads.some(row => row.id === id)) held.open = null;
         const threadBytes = encoder.encode(JSON.stringify(held.threads)).byteLength;
         let historyBudget = budget - threadBytes;
+        // The agents come after the rows, and only whole: a machine with a catalog too large for what is left keeps its
+        // list and its open conversation, and its composer draws its chips once the machine lists them.
+        const agents = this.#keptAgents(held.open ? shown : null);
+        const agentBytes = agents ? encoder.encode(JSON.stringify(agents)).byteLength + ',"agents":'.length : 0;
+        if (agents && agentBytes <= historyBudget) {
+          held.agents = agents;
+          historyBudget -= agentBytes;
+        }
         const projectIds = new Set(projects.map(project => project.id));
         for (const saved of this.history) {
           if (this.#preview && this.#preview.scope !== scope && this.#preview.history.has(saved.id)) continue;

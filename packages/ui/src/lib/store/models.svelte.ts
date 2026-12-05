@@ -92,7 +92,37 @@ export class Models {
    */
   #probed = $state<Record<string, ModelInfo[]>>({});
   get probedModels(): Record<string, ModelInfo[]> { return this.#probed; }
-  set probedModels(value: Record<string, ModelInfo[]>) { this.#probed = value; remember(value); }
+  set probedModels(value: Record<string, ModelInfo[]>) {
+    const kept = this.#kept;
+    if (kept && value[kept.key] !== kept.list) this.#kept = null;
+    this.#probed = value;
+    remember(this.#answered());
+  }
+  /**
+   * The open conversation's list as the startup copy kept it, offered before
+   * hello like a probe's answer (`showKept`) until the machine sends its own.
+   * It joins neither `seenModels` nor the models cache: a copy purged at hello
+   * leaves no name of it behind.
+   */
+  #kept: { key: string; list: ModelInfo[] } | null = null;
+  /** The lists the machine answered: `probedModels` without the copy's. */
+  #answered(): Record<string, ModelInfo[]> {
+    const kept = this.#kept;
+    return kept ? Object.fromEntries(Object.entries(this.#probed).filter(([key]) => key !== kept.key)) : this.#probed;
+  }
+
+  showKept(key: string, list: ModelInfo[]): void {
+    this.#kept = { key, list };
+    this.#probed = { ...this.#probed, [key]: list };
+    this.#kept.list = this.#probed[key]!;
+  }
+
+  /** The copy's list goes with the copy, unless the machine already answered its own. */
+  dropKept(key: string): void {
+    if (this.#kept?.key !== key) return;
+    this.#kept = null;
+    this.#probed = Object.fromEntries(Object.entries(this.#probed).filter(([other]) => other !== key));
+  }
 
   /**
    * A list the core answered for a provider and account. When it no longer
@@ -204,6 +234,8 @@ export class Models {
     if (this.#saveLists === null || changed) {
       this.#saveLists = { providers, accounts, json: `"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)}` };
     }
+    // The startup copy keeps the open conversation's list too: a list that came after its last write is written again.
+    this.ctx.connection.startup.changed();
     if (this.#saveTimer !== null) return;
     this.#saveTimer = setTimeout(() => this.flushModels(), MODEL_CACHE_WRITE_MS);
     if (this.#onPageHide === null && typeof window !== 'undefined') {
@@ -226,7 +258,7 @@ export class Models {
     const lists = this.#saveLists;
     this.#saveLists = null;
     if (lists === null) return;
-    try { localStorage.setItem(this.#saveKey, `{${lists.json},"models":${JSON.stringify(this.probedModels)}}`); }
+    try { localStorage.setItem(this.#saveKey, `{${lists.json},"models":${JSON.stringify(this.#answered())}}`); }
     catch { /* Storage unavailable: keep the in-memory cache. */ }
   }
 

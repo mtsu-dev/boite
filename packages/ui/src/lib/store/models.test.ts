@@ -36,8 +36,11 @@ test('legacy catalog aliases share model controls and keep distinct favorite eff
   }
 });
 
+/** A probe asks the startup copy to be written again: it keeps the open conversation's list. */
+const connection = { startup: { changed: () => undefined } };
+
 function models(store: Record<string, unknown> = {}): Models {
-  return new Models({ store: { providers, accounts, endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data' }, ...store } } as unknown as StoreContext);
+  return new Models({ connection, store: { providers, accounts, endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data' }, ...store } } as unknown as StoreContext);
 }
 
 beforeEach(() => {
@@ -89,7 +92,7 @@ test('a restore compares the lists without serializing them, and keeps a cache o
 
 test('a held write keeps the accounts its models were probed under when the list changes', () => {
   const store = { providers, accounts: accounts.map((account) => ({ ...account })), endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data' } };
-  const cache = new Models({ store } as unknown as StoreContext);
+  const cache = new Models({ connection, store } as unknown as StoreContext);
   cache.probedModels = { 'claude::acc-1': [{ id: 'opus', name: 'Opus' }] };
   cache.saveModels();
   // accounts.list lands with the account renamed and signed out, written into
