@@ -303,6 +303,10 @@ manual downloads. `SHA256SUMS.txt` covers desktop/server payloads; stable
 publication also includes tested-image provenance metadata. Stable releases
 remain drafts until reviewed; nightlies publish automatically. The desktop
 updater excludes drafts and unsigned older releases.
+A nightly dispatched with `draft` is built and signed like any other but stays
+a draft: the nightly feed and the `nightly` image tag do not move, so no app or
+server is offered it. Dispatching the nightly again on the same commit without
+`draft` publishes that draft.
 After publication, `scripts/ci/desktop-feed.ts` advances the appropriate
 `desktop-feed-stable` or `desktop-feed-nightly` branch. Each branch serves a
 small `latest.json` index with the release tag. The workflow requires a

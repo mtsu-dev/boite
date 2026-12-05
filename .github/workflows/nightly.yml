@@ -15,6 +15,10 @@ on:
         description: Build and test this ref without reserving a tag, signing or publishing anything.
         type: boolean
         default: false
+      draft:
+        description: Build, sign and upload the nightly as a draft release. No app, server or image is offered it until a later run without this publishes the same commit.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -190,8 +194,9 @@ jobs:
     with:
       # The SHA tag is a compatibility alias shared with stable publication;
       # channel/version changes can replace it. Pin the version tag or digest.
+      # A draft moves no tag that a server follows.
       tags: |
-        nightly
+        ${{ !inputs.draft && 'nightly' || '' }}
         ${{ needs.revision.outputs.tag }}
         sha-${{ needs.ci.outputs.sha }}
 
@@ -235,6 +240,7 @@ jobs:
           RELEASE_TAG: ${{ needs.revision.outputs.tag }}
           RELEASE_ANNOUNCEMENT: ${{ inputs.announcement }}
           NIGHTLY_SHA: ${{ needs.ci.outputs.sha }}
+          NIGHTLY_DRAFT: ${{ inputs.draft && 'true' || '' }}
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > released.json
           bun scripts/ci/changelog.ts released.json artifacts/release-notes.md artifacts android-server mobile
@@ -259,14 +265,20 @@ jobs:
               test "$(echo "$existing" | jq -r .target_commitish)" = "$NIGHTLY_SHA"
             fi
             gh release upload "$RELEASE_TAG" "${installers[@]}" "${apks[@]}" ./*.sig latest.json SHA256SUMS.txt --clobber
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false --notes-file release-notes.md
+            if [[ "$NIGHTLY_DRAFT" == true ]]; then
+              gh release edit "$RELEASE_TAG" --prerelease --latest=false --notes-file release-notes.md
+            else
+              gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false --notes-file release-notes.md
+            fi
           else
-            gh release create "$RELEASE_TAG" "${installers[@]}" "${apks[@]}" ./*.sig latest.json SHA256SUMS.txt --target "$NIGHTLY_SHA" --title "boite (de nuit) $RELEASE_TAG" --prerelease --latest=false --notes-file release-notes.md
+            gh release create "$RELEASE_TAG" "${installers[@]}" "${apks[@]}" ./*.sig latest.json SHA256SUMS.txt --target "$NIGHTLY_SHA" --title "boite (de nuit) $RELEASE_TAG" --prerelease --latest=false --notes-file release-notes.md ${NIGHTLY_DRAFT:+--draft}
           fi
 
   desktop-feed:
     name: Publish nightly desktop feed
     needs: [revision, release]
+    # The feed is what apps read: a draft stays out of it.
+    if: ${{ !inputs.draft }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
