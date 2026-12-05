@@ -18,6 +18,8 @@ export interface FakeWorktree {
   branch: string | null;
   dirty: boolean;
   unmerged: boolean;
+  /** Unmerged, with every change already on the default branch: reported, never removed by the cleanup. */
+  applied?: boolean;
   missing: boolean;
   /**
    * Whether `git branch -d` would take the branch once the worktree is gone.
@@ -43,7 +45,7 @@ export function seedWorktrees(): FakeWorktree[] {
     { ...base, projectId: 'p-boite', path: `${BOITE_ROOT}\\rework-the-parser`, branch: 'boite/rework-the-parser', unmerged: true },
     { ...base, projectId: 'p-boite', path: `${BOITE_ROOT}\\fix-the-login`, branch: 'boite/fix-the-login' },
     { ...base, projectId: 'p-boite', path: `${BOITE_ROOT}\\try-a-bigger-cache`, branch: 'boite/try-a-bigger-cache', dirty: true },
-    { ...base, projectId: 'p-boite', path: `${BOITE_ROOT}\\spike-the-tray`, branch: 'boite/spike-the-tray', unmerged: true },
+    { ...base, projectId: 'p-boite', path: `${BOITE_ROOT}\\spike-the-tray`, branch: 'boite/spike-the-tray', unmerged: true, applied: true },
     { ...base, projectId: 'p-boite', path: `${BOITE_ROOT}\\old-bench`, branch: 'boite/old-bench', missing: true },
     { ...base, projectId: 'p-boite', path: 'C:\\src\\boite-release', branch: 'release/2.0', branchMerged: false },
     { ...base, projectId: 'p-notes', path: 'C:\\src\\.boite-worktrees\\notes\\sort-the-journal', branch: 'boite/sort-the-journal' }
@@ -164,6 +166,7 @@ function describe(ctx: FakeContext, worktree: FakeWorktree): WorktreeEntry {
     branch: worktree.branch,
     dirty: worktree.missing ? false : worktree.dirty,
     unmerged: worktree.unmerged,
+    applied: worktree.unmerged && worktree.applied === true,
     missing: worktree.missing,
     threadId: (holder?.id ?? null) as ThreadId | null,
     threadTitle: holder?.title ?? null,

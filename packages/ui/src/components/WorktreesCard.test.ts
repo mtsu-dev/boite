@@ -19,7 +19,7 @@ async function settle() {
 }
 
 const entry = (name: string, extra: Partial<WorktreeEntry> = {}): WorktreeEntry => ({
-  path: `C:\\w\\${name}`, branch: `boite/${name}`, dirty: false, unmerged: false, missing: false,
+  path: `C:\\w\\${name}`, branch: `boite/${name}`, dirty: false, unmerged: false, applied: false, missing: false,
   threadId: null, threadTitle: null, threadArchived: false, ...extra
 });
 
@@ -77,4 +77,29 @@ test('a worktree holding changes asks first, then goes with force', async () => 
   await settle();
   expect(call).toHaveBeenCalledWith('worktrees.remove', { projectId: 'p-1', path: 'C:\\w\\dirty', force: true });
   expect(rows()).not.toContain('C:\\w\\dirty');
+});
+
+test('a row whose committed changes match the default branch is flagged, out of the sweep, and still asks before Remove when dirty', async () => {
+  const call = vi.fn(async (method: string) => method === 'worktrees.list'
+    ? [entry('landed', { unmerged: true, applied: true, dirty: true }), entry('pending', { unmerged: true })]
+    : { ok: true, branchDeleted: true });
+  const store = {
+    owner: true, connection: 'ready', error: null, settingsSection: { id: 'worktrees', request: 1 },
+    client: { call }, projects: [{ id: 'p-1', name: 'boite', path: 'C:\\w\\boite', createdAt: 0, repository: true }]
+  };
+  running = mount(WorktreesCard, { target: document.body, props: { store: store as never } });
+  flushSync();
+  await settle();
+  const flagsOf = (name: string) => [...document.querySelectorAll(`[data-path="C:\\\\w\\\\${name}"] .flag`)].map((flag) => flag.textContent);
+  expect(flagsOf('landed')).toEqual(['uncommitted changes', 'commits on no other branch', 'its committed changes match the default branch; nothing was removed']);
+  expect(flagsOf('pending')).toEqual(['commits on no other branch']);
+  expect(document.querySelector('[data-testid=worktrees-sweep]')).toBeNull();
+
+  document.querySelector<HTMLButtonElement>('[data-path="C:\\\\w\\\\landed"] button')!.click();
+  await settle();
+  expect(confirm.current?.body).toContain('uncommitted changes');
+  expect(call).not.toHaveBeenCalledWith('worktrees.remove', expect.anything());
+  confirm.answer(false);
+  await settle();
+  expect(call).not.toHaveBeenCalledWith('worktrees.remove', expect.anything());
 });

@@ -69,13 +69,18 @@ export async function assertCheckoutVacant(core: Core, project: Project, path: s
   }
 }
 
-/** No await separates the final occupancy check and reservation, held through the actual deletion. */
-export async function withVacantCheckout<T>(core: Core, project: Project, path: string, remove: () => Promise<T>, aliases: readonly string[] = [], retiringThreadId?: ThreadId): Promise<T> {
+/**
+ * No await separates the final occupancy check, `late` and the reservation,
+ * held through the actual deletion.
+ */
+export async function withVacantCheckout<T>(core: Core, project: Project, path: string, remove: () => Promise<T>, aliases: readonly string[] = [], retiringThreadId?: ThreadId, late?: () => string | null): Promise<T> {
   const keys = await Promise.all([path, ...aliases].map(realKey));
   for (;;) {
     const holder = (await occupancy(core, path, retiringThreadId))();
     if (holder === 'moved') continue;
     refuseOccupied(project, path, holder);
+    const why = late?.() ?? null;
+    if (why !== null) throw refused(why, { projectId: project.id, path });
     core.worktrees.reservations.assertFree(path, 'another checkout removal');
     const release = core.worktrees.reservations.reserve(path, keys);
     try { return await remove(); }
@@ -282,9 +287,24 @@ export interface CheckoutPreparation {
   undo(cwd: string, git: CheckoutGit, capture: (names: string[]) => Promise<string>): Promise<void>;
 }
 
-/** Reclaims a clean directory only by rmdir, then asks Git to remove its obsolete registration. */
-export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation): Promise<CheckoutGitResult> {
-  if (!existsSync(path)) return git(['worktree', 'remove', path]);
+/** What a settled removal proved: the branch, its head and the folder (`lstat` device and inode) it checked. */
+export interface SettledCheckout {
+  branch: string;
+  head: string;
+  folder: { dev: bigint; ino: bigint };
+}
+
+/**
+ * Reclaims a clean directory only by rmdir, then asks Git to remove its
+ * obsolete registration. With `settled`, the checkout must still be there,
+ * at that head before the move, and once staged still be the folder
+ * checked, on that branch at that head. Without its folder nothing is
+ * checked, so a settled removal refuses: git would drop the registration's
+ * HEAD and index. A settled removal also refuses a tracked file git status
+ * was told to skip (assume-unchanged, or a present skip-worktree entry).
+ */
+export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation, settled?: SettledCheckout): Promise<CheckoutGitResult> {
+  if (!existsSync(path)) return settled ? failure(`${path} is gone: its registration stays with its HEAD and index`) : git(['worktree', 'remove', path]);
   const admin = await checkoutAdmin(path);
   if (!admin) return failure(`cannot verify the Git directory of ${path}`);
   const key = await moveKey(path);
@@ -293,6 +313,7 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
   if (head.code !== 0) return head;
   const commit = head.stdout.trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) return failure(`cannot verify the Git commit of ${path}`);
+  if (settled && commit !== settled.head) return failure(`${path} is no longer at the commit its removal proved`);
   const temporary = mkdtempSync(join(dirname(path), TEMPORARY_PREFIX));
   const staged = join(temporary, 'checkout');
   const saved = savedAt(staged);
@@ -303,6 +324,16 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
     core.journal.setSetting(key, move);
     const moved = await git(['worktree', 'move', path, staged]);
     if (moved.code !== 0) return moved;
+    if (settled) {
+      // A move keeps the folder itself: another checkout made at that path since the check is another folder.
+      const folder = lstatSync(staged, { bigint: true, throwIfNoEntry: false });
+      if (!folder || folder.dev !== settled.folder.dev || folder.ino !== settled.folder.ino) return failure(`${path} is no longer the checkout its removal checked`);
+      const branch = await git(['-C', staged, 'symbolic-ref', '-q', 'HEAD']);
+      const current = await git(['-C', staged, 'rev-parse', '--verify', 'HEAD^{commit}']);
+      if (branch.code !== 0 || current.code !== 0 || branch.stdout.trim() !== `refs/heads/${settled.branch}` || current.stdout.trim() !== settled.head) {
+        return failure(`${path} left ${settled.branch} at the commit its removal proved`);
+      }
+    }
     if (preparation) {
       // Check ownership again after moving out of the public path and before
       // undoing any of the unpublished transfer's imported changes.
@@ -321,6 +352,14 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
     const status = await git(statusArgs(staged));
     if (status.code !== 0) return status;
     if (status.stdout || status.stderr) return failure('the checkout has uncommitted files, including ignored files');
+    if (settled) {
+      // Status skips a file git was told not to look at: an edit there would show nowhere.
+      const flags = await git(['-C', staged, 'ls-files', '-v', '-z']);
+      if (flags.code !== 0) return flags;
+      const hidden = flags.stdout.split('\0').filter(Boolean).find(row => /^[a-z]/.test(row)
+        || row.startsWith('S ') && lstatSync(join(staged, row.slice(2)), { throwIfNoEntry: false }) !== undefined);
+      if (hidden !== undefined) return failure(`git status does not look at the tracked file ${hidden.slice(2)} (assume-unchanged or skip-worktree)`);
+    }
     const tracked = await git(['-C', staged, 'ls-files', '-z']);
     if (tracked.code !== 0) return tracked;
     const files = [...new Set(tracked.stdout.split('\0').filter(Boolean)), '.git'];
