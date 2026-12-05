@@ -80,6 +80,8 @@ interface Consent {
   forget: string[];
   firstRun: boolean;
   pingDay: string;
+  /** The version the last ping reported: an update pings again the same day. */
+  pingVersion?: string;
   choice?: ChoiceReceipt;
 }
 export interface TelemetryEvent extends EnhancedDetails {
@@ -163,6 +165,7 @@ export class Telemetry {
             (saved.installId !== null && !UUID.test(saved.installId)) ||
             !Array.isArray(saved.forget) || saved.forget.some(id => !UUID.test(id)) ||
             typeof saved.firstRun !== 'boolean' || typeof saved.pingDay !== 'string' ||
+            (saved.pingVersion !== undefined && typeof saved.pingVersion !== 'string') ||
             (saved.mode === 'enhanced' && !saved.installId) ||
             (saved.choice !== undefined && (!saved.choice || !MODES.includes(saved.choice.mode) ||
               !UUID.test(saved.choice.uuid) || typeof saved.choice.pending !== 'boolean'))) throw invalid('telemetry.json: expected valid consent and UUID identifiers');
@@ -284,9 +287,10 @@ export class Telemetry {
 
   #ping(): void {
     const day = new Date().toISOString().slice(0, 10);
-    if (this.#mode === 'off' || this.#consent.pingDay === day) return;
+    if (this.#mode === 'off' || (this.#consent.pingDay === day && this.#consent.pingVersion === this.#core.version)) return;
     this.track('ping');
     this.#consent.pingDay = day;
+    this.#consent.pingVersion = this.#core.version;
     this.#save();
   }
 

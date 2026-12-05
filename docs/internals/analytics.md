@@ -70,7 +70,7 @@ can place an installation in both groups.
 | Event | Trigger | Additional properties |
 |---|---|---|
 | `first_run` | First activation on this host | None |
-| `ping` | First active queue cycle of a UTC day | None |
+| `ping` | First active queue cycle of a UTC day, and again after an update | None |
 | `app_launched` | Host startup or enabling a mode | `duration_ms` |
 | `session_ended` | Orderly host shutdown | `duration_ms` |
 | `project_added` | A project is added | None |
