@@ -43,8 +43,13 @@
   $effect(() => {
     if (!cache) return;
     now = Date.now();
-    const tick = setInterval(() => { now = Date.now(); }, PROMPT_CACHE_TICK_MS);
-    return () => clearInterval(tick);
+    let tick: ReturnType<typeof setInterval> | null = null;
+    const start = () => { if (tick === null && !document.hidden) tick = setInterval(() => { now = Date.now(); }, PROMPT_CACHE_TICK_MS); };
+    const stop = () => { if (tick !== null) { clearInterval(tick); tick = null; } };
+    const onVisibility = () => { if (document.hidden) stop(); else { now = Date.now(); start(); } };
+    document.addEventListener('visibilitychange', onVisibility);
+    start();
+    return () => { stop(); document.removeEventListener('visibilitychange', onVisibility); };
   });
   const remaining = (seconds: number) => { const span = cacheSpan(seconds); return span.unit === 'hours' ? strings.thread.hours(span.n) : strings.thread.minutes(span.n); };
   const cacheLabel = $derived(!cacheNow ? null : cacheNow.kind === 'cold' ? strings.thread.cacheChipCold

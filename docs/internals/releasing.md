@@ -433,8 +433,9 @@ cover startup phases with their duration, the OS build and WebView version,
 core attach, spawn, readiness, exits and restarts, window and tray actions,
 updater steps, panics and, on Windows, WebView2 `ProcessFailed` events. A
 command that holds the main thread over 250 ms is a `debug` line, over 2 s a
-`warn`. A watchdog posts a no-op to the main thread every second
-(`src/watchdog.rs`). When 5 s pass without an answer it writes one
+`warn`. A watchdog posts a no-op to the main thread every second while the window
+is visible or a hang episode is open, and every 10 s while minimized or hidden
+in the tray (`src/watchdog.rs`). When 5 s pass without an answer it writes one
 `shell.main-thread.blocked` error naming the running command or the last
 window event, plus `IsHungAppWindow` on Windows and the main thread's id. While
 the thread stays blocked it writes `shell.main-thread.still-blocked` errors at
@@ -525,6 +526,8 @@ Merge commits are excluded because the commits they merge are already listed.
 Subjects starting with `feat`, `fix` and `perf` get their own sections; every
 other subject goes under "Other changes". A list with no typed subject has no
 headings.
+Each section lists its 8 latest entries (`SECTION_ENTRIES`); one line then
+counts the rest and links the commit history.
 
 For a stable release, the range starts at the previous published stable release
 reachable from that commit. A prerelease may start at a previous prerelease.

@@ -74,3 +74,97 @@ test('an older shell without presence leaves the page\'s own signals', async () 
   expect(seen).toEqual([true]);
   stop();
 });
+
+test('shared presence watchers poll once, pause polling while hidden, and throttle rapid pointermove while attentive', async () => {
+  vi.useFakeTimers();
+  let visibility: DocumentVisibilityState = 'visible';
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const presence: Presence = { idleMs: 0, foreground: true };
+  const source = vi.fn(async () => presence);
+  const activeA = vi.fn();
+  const seenA: boolean[] = [], seenB: boolean[] = [];
+
+  const stopA = watchAttention((v) => seenA.push(v), activeA, source, 60_000);
+  const stopB = watchAttention((v) => seenB.push(v), undefined, source, 120_000);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(source).toHaveBeenCalledTimes(1);
+  expect(seenA).toEqual([true]);
+  expect(seenB).toEqual([true]);
+
+  // One poll per interval shared across both watchers.
+  await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
+  expect(source).toHaveBeenCalledTimes(2);
+
+  // Rapid pointermove burst while already attentive is throttled.
+  activeA.mockClear();
+  for (let i = 0; i < 20; i++) {
+    vi.advanceTimersByTime(10);
+    window.dispatchEvent(new Event('pointermove'));
+  }
+  expect(activeA.mock.calls.length).toBeLessThanOrEqual(2);
+
+  // Hiding stops the presence poll completely until visible again.
+  const callsBeforeHide = source.mock.calls.length;
+  visibility = 'hidden';
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS * 4);
+  expect(source).toHaveBeenCalledTimes(callsBeforeHide);
+  expect(seenA.at(-1)).toBe(false);
+  expect(seenB.at(-1)).toBe(false);
+
+  visibility = 'visible';
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(source).toHaveBeenCalledTimes(callsBeforeHide + 1);
+  expect(seenA.at(-1)).toBe(true);
+  expect(seenB.at(-1)).toBe(true);
+
+  stopA();
+  stopB();
+});
+
+test('a stale presence rejection does not overwrite a newer reading or disable polling, and disposers are idempotent', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+
+  let rejectFirst!: (error: Error) => void;
+  let calls = 0;
+  const source = vi.fn(() => {
+    calls += 1;
+    if (calls === 1) return new Promise<Presence>((_, reject) => { rejectFirst = reject; });
+    return Promise.resolve<Presence>({ idleMs: 0, foreground: false });
+  });
+
+  const seen: boolean[] = [];
+  const stop1 = watchAttention((v) => seen.push(v), undefined, source, 60_000);
+  expect(source).toHaveBeenCalledTimes(1);
+
+  // Trigger a newer reading that resolves with foreground: false before the first rejects.
+  await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
+  expect(source).toHaveBeenCalledTimes(2);
+  expect(seen.at(-1)).toBe(false);
+
+  rejectFirst(new Error('stale ipc error'));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(seen.at(-1)).toBe(false);
+
+  // Polling stays alive on the next tick.
+  await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
+  expect(source).toHaveBeenCalledTimes(3);
+
+  // Stop and remount; calling the stale stop1 again must not evict the new hub or double polls.
+  stop1();
+  const stop2 = watchAttention(() => {}, undefined, source, 60_000);
+  stop1();
+  const stop3 = watchAttention(() => {}, undefined, source, 60_000);
+  await vi.advanceTimersByTimeAsync(0);
+  const countAfterRemount = source.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(PRESENCE_POLL_MS);
+  expect(source).toHaveBeenCalledTimes(countAfterRemount + 1);
+
+  stop2();
+  stop3();
+});

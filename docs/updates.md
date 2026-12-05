@@ -59,10 +59,12 @@ follows the same rule.
 ### Moved to Release automatically
 
 An app that follows Nightly without having confirmed Switch to Nightly? moves
-to Release by itself the first time it starts. The update button at the foot
-of the sidebar shows Boite is out in Release!, and on a wide window its card
-opens once with that message. Got it, closing the card or starting an update
-from it puts the message away. To stay on Nightly, choose it again in
+to Release by itself the first time it starts, then downloads the Release and
+restarts into it without asking; work in progress gets a short wait first. The
+Android app offers the Release on its Update button instead. The update button
+at the foot of the sidebar shows Boite is out in Release!, and on a wide window
+its card opens once with that message. Got it, closing the card or starting an
+update from it puts the message away. To stay on Nightly, choose it again in
 Settings, Machines and updates and confirm.
 
 When the Release found cannot read your data yet, the card says so and Boite

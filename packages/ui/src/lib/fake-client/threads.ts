@@ -775,7 +775,7 @@ export function threadMethods(ctx: FakeContext) {
       requireFakeCwd(ctx, thread);
       if (params.expectedSelectionVersion !== undefined && params.expectedSelectionVersion !== (thread.selectionVersion ?? 0)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the model selection changed' });
       if (!thread.sessionId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'this thread has no native session to compact' });
-      if (ctx.providers.find((p) => p.id === thread.providerId)?.protocol === 'acp' && !thread.commands.some((c) => c.name === 'compact')) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'this agent has not advertised a compact command' });
+      // The core compacts an ACP agent without `/compact` by a summary; the fake's commands are always listed.
       return ctx.startTurn(params.threadId, '[compact]', [], 'compact');
     },
     // The core's `threads/branching.ts`: the same refusals, by field. The fake

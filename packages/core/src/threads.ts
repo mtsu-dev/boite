@@ -34,6 +34,8 @@ import { CodeCheckpoints } from './threads/code-checkpoints.ts';
 import { ThreadCards } from './threads/cards.ts';
 import { AUTO_COMPACT_LABEL, AutoCompaction } from './threads/auto-compact.ts';
 import { BackgroundCompaction } from './threads/background-compact.ts';
+import { SummaryCompaction } from './threads/summary-compact.ts';
+import { compactRefusal } from './threads/compact-refusal.ts';
 import { CacheKeepalive } from './threads/cache-keepalive.ts';
 import { DeferredInput } from './threads/deferred.ts';
 import { MOVE_NOTE_PREFIX, pendingMove, ThreadMove } from './threads/move.ts';
@@ -123,6 +125,8 @@ export class ThreadStore {
   readonly autoCompact: AutoCompaction;
   /** The experimental `backgroundCompaction` setting: copies compacted ahead of the limit. */
   readonly backgroundCompact: BackgroundCompaction;
+  /** Compaction for an agent without its own: a summary, then a fresh session (`threads/summary-compact.ts`). */
+  readonly summaryCompaction: SummaryCompaction;
   /** The native session each account of a thread left, for a switch back (`threads/account-sessions.ts`). */
   readonly accountSessions: AccountSessions;
   /** The `cacheKeepalive` setting: pings that keep a waiting thread's prompt cache warm. */
@@ -164,6 +168,7 @@ export class ThreadStore {
     this.agentDone = new AgentDoneRequests(core, this);
     this.autoCompact = new AutoCompaction(core, this);
     this.backgroundCompact = new BackgroundCompaction(core, this);
+    this.summaryCompaction = new SummaryCompaction(core);
     this.accountSessions = new AccountSessions(core);
     this.cacheKeepalive = new CacheKeepalive(core, this);
     this.resumes = new ResumePlanner(core, this);
@@ -583,16 +588,9 @@ export class ThreadStore {
     return this.startTurn(threadId, { prompt: protocol === 'echo' ? '[compact]' : '/compact', ...(automatic ? { display: AUTO_COMPACT_LABEL } : {}) }, { kind: 'compact', automatic }, { expectedSelectionVersion });
   }
 
-  /** Why this thread's agent cannot compact, or null. */
+  /** Why this thread's agent cannot compact, or null (`threads/compact-refusal.ts`). */
   compactRefusal(thread: ThreadSummary): string | null {
-    // A provider Boite no longer has, `providers/retired.ts`, runs nothing: there is nothing to compact.
-    const protocol = this.#core.providers.get(thread.providerId)?.protocol;
-    if (protocol === undefined) return 'this thread\'s provider is not installed';
-    if (!thread.sessionId) return 'this thread has no native session to compact';
-    if (protocol === 'acp' && !this.agentState.commands.get(thread.id)?.some((command) => command.name === 'compact')) {
-      return 'this agent has not advertised a compact command';
-    }
-    return null;
+    return compactRefusal(this.#core, thread);
   }
 
   readonly #rewinding = new Set<ThreadId>();
