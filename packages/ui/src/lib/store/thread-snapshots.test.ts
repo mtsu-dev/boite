@@ -729,7 +729,7 @@ test('a machine off at launch opens any of its recent conversations from this de
 
 /** The page's socket, answered by `backend`; a frame waits while `held` says so. Answers the methods answered; `asked` gets each frame sent. */
 function stubSocket(backend: FakeClient, held: (method: string, params: Record<string, unknown>) => boolean, asked: { method: string; params: Record<string, unknown> }[] = [],
-  pushed: { event?: (method: string, params: unknown) => void } = {}, principal: 'owner' | 'session' = 'owner'): string[] {
+  pushed: { event?: (method: string, params: unknown) => void; core?: unknown; drop?: () => void } = {}, principal: 'owner' | 'session' = 'owner'): string[] {
   const answered: string[] = [];
   class BootSocket {
     onopen: (() => void) | null = null;
@@ -739,13 +739,14 @@ function stubSocket(backend: FakeClient, held: (method: string, params: Record<s
     constructor() {
       queueMicrotask(() => this.onopen?.());
       pushed.event = (method, params) => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
+      pushed.drop = () => this.onclose?.({ code: 1006 });
     }
     send(raw: string) {
       const frame = JSON.parse(raw) as { id: number; method: string; params: Record<string, unknown> };
       asked.push(frame);
       const reply = () => void backend.call(frame.method as never, frame.params as never).then((result) => {
         answered.push(frame.method);
-        const answer = frame.method === 'hello' ? { core: backend.core, principal } : result;
+        const answer = frame.method === 'hello' ? { core: pushed.core ?? backend.core, principal } : result;
         this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: answer }) });
       }, (error: { code?: number; message?: string }) => {
         this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: error.code ?? RpcErrorCode.Internal, message: String(error.message) } }) });
@@ -1801,6 +1802,33 @@ test('a machine paired again at its address writes into its copy no agents the l
   const machine = backend.core!.coreId!;
   await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.threads.length).toBeGreaterThan(0), { timeout: 4000 });
   expect((await snapshots.readList(scope, machine))?.list.agents).toBeUndefined();
+  // Its own lists come: the copy keeps them.
+  holdAgents = false;
+  store.rememberStartupList();
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.agents?.providers).toEqual(JSON.parse(JSON.stringify(store.providers))), { timeout: 4000 });
+  expect(store.providers.length).toBeGreaterThan(0);
+});
+
+test('a socket that comes back on another core at the address drops the agents the last one listed, shown and kept', async () => {
+  const { snapshots, store, backend, scope } = await returning();
+  let holdAgents = false;
+  const pushed: Parameters<typeof stubSocket>[3] = {};
+  stubSocket(backend, method => holdAgents && (method === 'providers.list' || method === 'accounts.list'), [], pushed);
+  await store.boot();
+  const client = store.client;
+  expect(store.providers.length).toBeGreaterThan(0);
+  // The same client reaches another core that takes its key: its conversations come, its agents not yet.
+  holdAgents = true;
+  const other = 'core-other';
+  pushed.core = { ...backend.core!, coreId: other };
+  pushed.drop!();
+  await vi.waitFor(() => expect(store.core?.coreId).toBe(other), { timeout: 5000 });
+  expect(store.client).toBe(client);
+  expect(store.providers).toEqual([]);
+  expect(store.accounts).toEqual([]);
+  store.rememberStartupList();
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, other))?.list.threads.length).toBeGreaterThan(0), { timeout: 4000 });
+  expect((await snapshots.readList(scope, other))?.list.agents).toBeUndefined();
   holdAgents = false;
 });
 

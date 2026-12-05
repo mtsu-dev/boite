@@ -18,6 +18,7 @@ import { retainRows, type SnapshotRead } from './snapshot-reads';
 import { applyThreadChanges, readThreadList } from './thread-list';
 import { CaughtUp } from './caught-up.svelte';
 import { desktopShell } from '../shell-platform';
+import { AgentLists } from './agent-lists';
 import { StartupListState } from './startup-list.svelte';
 import { drawShellCopy, resolveStartupEndpoint } from './shell-copy';
 
@@ -84,8 +85,9 @@ export class Connection {
   #signed = false;
 
   readonly startup: StartupListState;
+  readonly agents: AgentLists;
 
-  constructor(private readonly ctx: StoreContext) { this.startup = new StartupListState(ctx); }
+  constructor(private readonly ctx: StoreContext) { this.startup = new StartupListState(ctx); this.agents = new AgentLists(ctx); }
 
   /**
    * What this client may ask of the core. A paired device reaches the list in `packages/core/src/access.ts` and nothing
@@ -397,8 +399,7 @@ export class Connection {
     s.threads = [];
     // What the next core answers replaces these; one that cannot answer must not show the last one's.
     s.harnessUpdates = [];
-    // Another machine's agents, kept until it lists its own, would be drawn and written into its startup copy.
-    if (!reconnectingLocal) { s.providers = []; s.accounts = []; s.installStates = {}; this.ctx.accounts.rejectedProviders = []; }
+    if (!reconnectingLocal) this.agents.forget();
     s.todos = {};
     s.resources = [];
     s.trace = [];
@@ -553,6 +554,7 @@ export class Connection {
       if (this.localCore) noteThisComputer(core.hostname);
       this.connection = client.state;
       this.principal = client.principal;
+      this.agents.heard();
       this.startup.verify(client);
       this.pairingRequired = false;
       void this.#handOverKey(client, core);
@@ -783,21 +785,6 @@ export class Connection {
     return promise;
   }
 
-  /** The machine's own lists of this load that are in: its providers (answer or `providers.updated` event) and accounts. */
-  #listsIn = new Set<'providers' | 'accounts'>();
-  /** The client that sent the providers and accounts in the store: another's (the last machine at this address) are not. */
-  #listedBy: Client | null = null;
-  agentsListed(): boolean { return this.#listedBy !== null && this.#listedBy === this.ctx.client; }
-
-  /** Once the machine sent both lists on this load, the plain models cache, held under both, is read back. */
-  listIn(list: 'providers' | 'accounts'): void {
-    if (this.#listsIn.has(list)) return;
-    this.#listsIn.add(list);
-    if (this.#listsIn.size !== 2) return;
-    this.#listedBy = this.ctx.client;
-    this.ctx.models.restoreModels();
-  }
-
   async #load(client: Client, generation: number, epoch: number, ready: () => void): Promise<void> {
     const s = this.ctx.store;
     const { accounts, requests } = this.ctx;
@@ -830,7 +817,7 @@ export class Connection {
     const slice = <T>(asked: Promise<T>, apply: (value: T) => void, cancel?: () => void): Promise<void> => asked.then(value => {
       if (current()) apply(value); else cancel?.();
     }).catch(error => { cancel?.(); if (current()) this.ctx.fail(error); });
-    this.#listsIn = new Set();
+    this.agents.loading();
     const primary = [
       slice(client.call('projects.list', {}), rows => {
         s.projects = retainRows(s.projects, this.ctx.projects.withPendingArchives(projectRead.apply(rows, s.projects)));
@@ -845,11 +832,11 @@ export class Connection {
         if (revisions.providers !== this.ctx.metadataRevision.providers) return;
         s.installStates = installStatesOf(value.loaded);
         this.ctx.accounts.takeProviders(value.loaded, value.rejected);
-        this.listIn('providers');
+        this.agents.listIn('providers');
       }),
       slice(client.call('accounts.list', {}), rows => {
         s.accounts = retainRows(s.accounts, accountRead.apply(rows, s.accounts));
-        this.listIn('accounts');
+        this.agents.listIn('accounts');
         this.startup.agentsLoaded('accounts');
       }, () => accountRead.cancel()),
       slice(client.call('settings.get', {}), value => {

@@ -396,7 +396,7 @@ export class Models {
     if (this.#saveTimer !== null && changed) this.flushModels();
     this.#saveKey = key;
     // Lists this client has not sent (empty, partial or the last connection's): the read-back with its own captures those.
-    if (!this.ctx.connection.agentsListed()) this.#saveLists = null;
+    if (!this.ctx.connection.agents.listed()) this.#saveLists = null;
     else if (this.#saveLists === null || changed) this.#saveUnder(providers, accounts);
     if (this.#saveTimer !== null) return;
     this.#saveTimer = setTimeout(() => this.flushModels(), MODEL_CACHE_WRITE_MS);

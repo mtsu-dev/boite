@@ -11,7 +11,7 @@ test('agents a core without catalog drops sends drop its lists before the plain 
     store: { core: { features: {} }, probedModels: {}, installStates: {} },
     accounts: { takeProviders: () => order.push('take') },
     models: { dropProviderProbes: () => order.push('drop') },
-    connection: { listIn: (list: string) => order.push(`in ${list}`) },
+    connection: { agents: { listIn: (list: string) => order.push(`in ${list}`) } },
     metadataRevision: { providers: 0 },
     off: [],
     clientGeneration: 0,

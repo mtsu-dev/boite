@@ -38,9 +38,9 @@ test('legacy catalog aliases share model controls and keep distinct favorite eff
 });
 
 /** A probe asks the startup copy to be written again: it keeps the open conversation's list. */
-// Whether the store's providers and accounts are the ones the client sent (`Connection.agentsListed`).
+// Whether the store's providers and accounts are the ones the client sent (`AgentLists.listed`).
 let listed = true;
-const connection = { agentsListed: () => listed, startup: { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false } };
+const connection = { agents: { listed: () => listed }, startup: { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false } };
 
 function models(store: Record<string, unknown> = {}): Models {
   return new Models({ connection, store: { providers, accounts, endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data' }, ...store } } as unknown as StoreContext);

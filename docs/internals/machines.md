@@ -540,7 +540,9 @@ A switch to another machine clears the last one's providers and accounts, so
 they are neither drawn for it nor written into its copy; the same machine at a
 new port keeps them. Whatever path attached the client (a switch, a machine
 paired again at its address), the copy keeps only providers and accounts that
-client sent, or the copy's own. While the providers or accounts on screen are the copy's, nothing is written
+client sent, or the copy's own; a hello that names another core or principal
+than the one that sent them (the same client reaching another core at the
+address) drops them from the screen and the models before anything draws them. While the providers or accounts on screen are the copy's, nothing is written
 from them outside the copy: the plain models cache waits for the machine's
 lists, and the copy's agents go back only into the copy's own scope. The
 machine's providers are in whether they come as the answer to its list or as

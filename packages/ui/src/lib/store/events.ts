@@ -74,6 +74,7 @@ export function listen(ctx: StoreContext, client: Client): void {
           // reading it here is what keeps the owner-only calls out of the very
           // first load, and what refreshes it after a reconnect.
           s.principal = client.principal;
+          ctx.connection.agents.heard();
           ctx.connection.startup.verify(client);
           // A client that failed its first hello can reach ready without Store.connect.
           ctx.projects.restoreFolds();
@@ -421,7 +422,7 @@ export function listen(ctx: StoreContext, client: Client): void {
       models.dropProviderProbes([...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])]);
     }
     // The machine's providers are in: with its accounts, the plain models cache is read back before a held write goes.
-    ctx.connection.listIn('providers');
+    ctx.connection.agents.listIn('providers');
   });
   // The core dropped these agents' lists; holding them would offer a model it
   // now refuses. The other agents' lists stand, as they do in the core.
